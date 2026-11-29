@@ -2,6 +2,28 @@ import XCTest
 
 // Attach to the normal launch; never launch/activate, capture or request input.
 final class StartupGateTests: XCTestCase {
+    // App screenshots use device pixels; crop before converting each pixel to sRGB.
+    private func assertContinuousTabSurface(_ screenshot: XCUIScreenshot) throws {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        func rgb(_ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
+            let rect = CGRect(x: floor(x * CGFloat(image.width)), y: floor(y * CGFloat(image.height)),
+                              width: 1, height: 1)
+            let sample = try XCTUnwrap(image.cropping(to: rect))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: bytes, count: 3))
+        }
+        for x: CGFloat in [0.02, 0.98] {
+            let page = try rgb(x, 0.50)
+            for y: CGFloat in [0.04, 0.11, 0.96] {
+                XCTAssertEqual(try rgb(x, y), page, "Tab background changes at (\(x), \(y))")
+            }
+        }
+    }
+
     func testRecordHome() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "co.innosage.labs.airecorder")
@@ -28,7 +50,9 @@ final class StartupGateTests: XCTestCase {
         XCTAssertTrue(ready.waitForExistence(timeout: 2) && ready.isHittable)
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertLessThanOrEqual(ProcessInfo.processInfo.systemUptime - responseStarted, 10, "Responsiveness deadline")
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        let recordScreen = app.screenshot()
+        try assertContinuousTabSurface(recordScreen)
+        let screenshot = XCTAttachment(screenshot: recordScreen)
         screenshot.name = "Record home after stability and navigation"
         screenshot.lifetime = .keepAlways
         add(screenshot)
