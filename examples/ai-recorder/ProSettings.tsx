@@ -1,6 +1,8 @@
+import { SettingsRow } from "./ui/SettingsRow";
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Host, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
+import { settingsAvailability, settingsCapabilities } from "./SettingsCapabilities";
 import { ServiceChoice } from "./ServiceChoice";
 import { gatewayAvailable } from "./GatewayConnection";
 import { supportsProUpload } from "./NativeUpload";
@@ -15,49 +17,74 @@ function accessFor(id: ServiceId) {
   return id === 'openai' ? openAIAccess : clientForService(id);
 }
 
+function capabilitiesFor(id: ServiceId) {
+  return settingsCapabilities(id, supportsProUpload, id !== 'openai' && gatewayAvailable(id));
+}
+
+function keyStatusLabel(configured: boolean | undefined, busy: boolean) {
+  if (configured === undefined) return busy ? 'Loading…' : 'Key status unavailable';
+  return configured ? 'Key saved' : 'No key saved for this service';
+}
+
 export function ProSettings({ onClose }: { onClose: () => void }) {
   const { mode, palette, spacing, typography } = useTheme();
   const android = Platform.OS === 'android';
+  const ios = Platform.OS === 'ios';
+  const native = android || ios;
   const [managingKeys, setManagingKeys] = useState(false);
   const working = useRef(false);
   const key = useNativeState("");
-  const [service, setService] = useState<ServiceId>("staging");
-  const access = accessFor(service);
+  const [service, setService] = useState<ServiceId>();
+  const access = service && accessFor(service);
   const isOpenAI = service === "openai";
-  const environment = service === "production" ? "Production" : "Staging";
-  const canConfigureKey = isOpenAI || supportsProUpload;
+  const capabilities = service && capabilitiesFor(service);
+  const canConfigureKey = capabilities?.canManageKey === true;
   const [hasKey, setHasKey] = useState(false);
-  const [configured, setConfigured] = useState(false);
+  const [configured, setConfigured] = useState<boolean>();
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
+  const showManageKeys = canConfigureKey || configured === true;
+  const keyStatus = keyStatusLabel(configured, busy);
+  const availabilityDescription = service && capabilities ? settingsAvailability(service, capabilities) : undefined;
   useEffect(() => {
     let active = true;
     void selectedService().then(async id => {
-      const profile = await accessFor(id).profile();
-      if (active) { setService(id); setConfigured(!!profile); }
-    }).catch(() => { if (active) setMessage("Could not read the transcription settings."); })
+      if (!active) return;
+      setService(id);
+      try {
+        const profile = await accessFor(id).profile();
+        if (active) setConfigured(!!profile);
+      } catch {
+        if (active) setMessage("Could not read the key status for this service.");
+      }
+    }).catch(() => { if (active) setMessage("Could not read the saved transcription settings."); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, []);
   async function changeService(id: ServiceId) {
-    if (busy || working.current || id === service) return;
+    if (busy || working.current || id === service || !capabilitiesFor(id).selectable) return;
     working.current = true;
     setBusy(true);
     setMessage("");
     key.set("");
     setHasKey(false);
     try {
-      const profile = await accessFor(id).profile();
       await selectService(id);
       setService(id);
-      setConfigured(!!profile);
-      setMessage("Default saved for new transcriptions. Existing jobs keep their service.");
+      setConfigured(undefined);
+      try {
+        const profile = await accessFor(id).profile();
+        setConfigured(!!profile);
+        setMessage("Default saved for new transcriptions. Existing jobs keep their service.");
+      } catch {
+        setMessage("Default saved. Could not read the key status for this service.");
+      }
     } catch {
       setMessage("Could not change service. Previous selection retained.");
     } finally { working.current = false; setBusy(false); }
   }
   async function save() {
-    if (!canConfigureKey || busy || working.current) return;
+    if (!access || !canConfigureKey || busy || working.current) return;
     working.current = true;
     setBusy(true);
     setMessage("");
@@ -79,7 +106,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     }
   }
   async function remove() {
-    if (busy || working.current) return;
+    if (!access || busy || working.current) return;
     working.current = true;
     setBusy(true);
     try {
@@ -106,47 +133,56 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   }
   return (
     <Modal onRequestClose={goBack}>
-      <DetailShell title={android ? managingKeys ? 'Transcription service' : 'Settings' : 'Transcription service'}
-        quietTitle={android} onBack={goBack} backLabel={managingKeys ? 'Back to transcription service' : 'Back to settings'} backDisabled={busy}>
-        <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
+      <DetailShell compactBack
+        title={android
+          ? (managingKeys ? 'Transcription service' : 'Settings')
+          : managingKeys ? 'Service keys' : 'Transcription service'}
+        quietTitle={android}
+        onBack={goBack}
+        backLabel={managingKeys ? 'Back to transcription service' : 'Back to settings'}
+        backDisabled={busy}>
+        <KeyboardAvoidingView behavior={ios ? "padding" : "height"} style={{ flex: 1 }}>
         <ScrollView
+          contentInsetAdjustmentBehavior={ios ? "automatic" : undefined}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: android ? spacing.xxl : spacing.lg, gap: spacing.md }}
         >
           {!managingKeys ? <>
             {android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Transcription service</Text> : null}
             <Text style={{ color: palette.muted }}>
-              {android ? 'Applies to new transcriptions. Existing jobs keep their original service.' : 'Choose the service for new transcriptions.'}
+              {native ? 'Applies to new transcriptions. Existing jobs keep their original service.' : 'Choose the service for new transcriptions.'}
             </Text>
-            <ServiceChoice service={service} busy={busy} onChange={id => void changeService(id)} />
+            <ServiceChoice service={service} busy={busy} canSelect={id => capabilitiesFor(id).selectable} onChange={id => void changeService(id)} />
+            {ios && availabilityDescription ? <Text style={{ color: palette.muted }}>{availabilityDescription}</Text> : null}
+            {ios && service && configured === undefined && !busy ? <Text style={{ color: palette.muted }}>{keyStatus}</Text> : null}
           </> : null}
-          {android && !managingKeys ? (
-            <Host matchContents={{ vertical: true }} colorScheme={mode}>
-              <ListItem colors={{ containerColor: palette.background, contentColor: palette.text }}
-                onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
-                <NativeText>Manage service keys</NativeText>
-              </ListItem>
-            </Host>
-          ) : <>
+          {native && !managingKeys ? (
+            showManageKeys ? (
+              ios ? (
+                <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                  <SettingsRow title="Manage service keys" value={keyStatus} disclosure disabled={busy}
+                    onPress={() => { setMessage(''); setManagingKeys(true); }} />
+                </View>
+              ) : (
+                <Host matchContents={{ vertical: true }} colorScheme={mode}>
+                  <ListItem colors={{ containerColor: palette.background, contentColor: palette.text }}
+                    onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
+                    <NativeText>Manage service keys</NativeText>
+                  </ListItem>
+                </Host>
+              )
+            ) : null
+          ) : service ? <>
           {android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Service keys</Text> : null}
           <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>{services[service].label}</Text>
           <Text style={{ color: palette.muted }}>
-            {isOpenAI ? 'Use your OpenAI Platform project key. Recordings go directly to OpenAI and use your project’s API quota.'
-              : !supportsProUpload ? service === 'production'
-                ? 'Production Pro is unavailable on iOS. Select Staging Free access or OpenAI direct.'
-                : 'Use Free access for staging transcriptions. Pro uploads are unavailable on iOS.'
-              : gatewayAvailable(service)
-                ? `Free guest access is available. Add and verify an optional ${environment} Pro key.`
-                : `${environment} Free access is unavailable in this build. A ${environment} Pro key is required.`}
+            {availabilityDescription}
             {' '}Keys are saved separately. Changing service does not transfer your key or restart existing jobs.
           </Text>
           <Text style={{ color: palette.text }}>
-            {configured ? "Key saved" : "No key saved for this service"}
+            {keyStatus}
           </Text>
           {canConfigureKey ? <>
-          <Text style={{ color: palette.text }}>
-            {isOpenAI ? "M4A recordings under 25 MB." : "Pro supports recordings up to 4 hours and 512 MiB."}
-          </Text>
           <Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
             <TextInput
               accessibilityLabel={isOpenAI ? "OpenAI API key" : `${service} InnoSage Pro API key`}
@@ -169,10 +205,10 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
           <ActionButton title={busy ? "Checking…" : "Verify and save key"} variant="primary"
             disabled={busy || !hasKey} onPress={save} />
           </> : null}
-          {configured ? (
+          {configured === true ? (
             <ActionButton title="Remove key" variant="outlined" disabled={busy} onPress={remove} />
           ) : null}
-          </>}
+          </> : null}
           {message ? (
             <Text
               accessibilityLiveRegion="polite"
@@ -188,3 +224,12 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  iosGroup: {
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+});

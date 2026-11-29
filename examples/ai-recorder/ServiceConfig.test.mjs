@@ -38,3 +38,26 @@ test('service profiles remain isolated through save, wrong-environment validatio
   assert.equal((await clients.staging.profile()).key, 'synthetic-staging-key');
   assert.equal(calls.length, 3); // No automatic retry or other-environment fallback.
 });
+
+test('preferences use installed capabilities independently of service provisioning', async () => {
+  const { settingsCapabilities } = await import('./SettingsCapabilities.ts');
+  assert.deepEqual(settingsCapabilities('openai', false, false),
+    { selectable: true, canManageKey: true, freeRoute: false });
+  assert.deepEqual(settingsCapabilities('staging', false, false),
+    { selectable: true, canManageKey: false, freeRoute: false });
+  assert.deepEqual(settingsCapabilities('production', false, false),
+    { selectable: false, canManageKey: false, freeRoute: false });
+  assert.deepEqual(settingsCapabilities('staging', false, true),
+    { selectable: true, canManageKey: false, freeRoute: true });
+  assert.deepEqual(settingsCapabilities('production', true, false),
+    { selectable: true, canManageKey: true, freeRoute: false });
+});
+
+test('Settings names the installed route and limits without inferring provisioning', async () => {
+  const { settingsAvailability, settingsCapabilities } = await import('./SettingsCapabilities.ts');
+  const status = (id, pro, free) => settingsAvailability(id, settingsCapabilities(id, pro, free));
+  assert.match(status('staging', false, false), /Staging Free is unavailable in this build/);
+  assert.match(status('staging', false, true), /15 minutes and 50 MB.*first explicit submission/);
+  assert.match(status('production', true, false), /Production Free is unavailable.*verified key.*4 hours and 512 MiB/);
+  assert.match(status('openai', false, false), /project key.*under 25 MB/);
+});

@@ -68,11 +68,18 @@ export async function platformGate({ platform, source, candidate, output, target
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
       command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift')]);
       const derived = join(output, 'derived');
-      command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGNING_ALLOWED=NO']);
+      // Let Xcode embed this app’s own simulated keychain identity for the preference test.
+      command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGN_IDENTITY=-']);
       const built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app, derived, fault, onFault })); receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
+      receipt.stage = 'settings-preference';
+      const settingsLog = command('xcodebuild', ['test-without-building', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder',
+        '-configuration', 'Release', '-derivedDataPath', derived, '-destination', `id=${uuid}`, '-parallel-testing-enabled', 'NO',
+        '-only-testing:StartupGateUITests/SettingsPreferenceTests/testDefaultSurvivesRelaunch',
+        '-resultBundlePath', join(output, 'settings.xcresult')]);
+      requireThat(/testDefaultSurvivesRelaunch.*passed/.test(settingsLog), 'Settings persistence test did not pass');
     } else if (platform === 'web') {
       receipt.stage = 'build'; const directory = join(output, 'export');
       command('./node_modules/.bin/expo', ['export', '--platform', 'web', '--output-dir', directory]);

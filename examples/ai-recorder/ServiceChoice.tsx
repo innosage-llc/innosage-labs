@@ -2,13 +2,13 @@ import { Pressable, Text, View } from 'react-native';
 import { Host, RadioButton } from '@expo/ui/jetpack-compose';
 import { services, type ServiceId } from './ServiceConfig';
 import { useTheme } from './ui/theme';
-export type ServiceChoiceProps = { service: ServiceId; busy: boolean; onChange: (id: ServiceId) => void };
-export function ServiceChoice({ service, busy, onChange }: ServiceChoiceProps) {
+export type ServiceChoiceProps = { service: ServiceId | undefined; canSelect: (id: ServiceId) => boolean; busy: boolean; onChange: (id: ServiceId) => void };
+export function ServiceChoice({ service, busy, onChange, canSelect }: ServiceChoiceProps) {
   const { mode, palette, spacing, typography } = useTheme();
-  return <>{(['production', 'staging', 'openai'] as const).map(id => (
+  return <>{(['production', 'staging', 'openai'] as const).filter(id => canSelect(id) || id === service).map(id => (
     <Pressable key={id} accessibilityRole="radio" accessibilityLabel={services[id].label}
-      accessibilityState={{ checked: service === id, disabled: busy }}
-      disabled={busy} onPress={() => onChange(id)}
+      accessibilityState={{ checked: service === id, disabled: busy || !canSelect(id) }}
+      disabled={busy || !canSelect(id)} onPress={() => onChange(id)}
       style={({ pressed }) => ({
         flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingVertical: spacing.sm, gap: spacing.lg,
         backgroundColor: pressed ? palette.surface : palette.background,
@@ -18,7 +18,7 @@ export function ServiceChoice({ service, busy, onChange }: ServiceChoiceProps) {
       </Text>
       <View importantForAccessibility="no-hide-descendants" pointerEvents="none">
         <Host matchContents colorScheme={mode}>
-          <RadioButton selected={service === id} enabled={!busy} colors={{ selectedColor: palette.accent, unselectedColor: palette.muted }} />
+          <RadioButton selected={service === id} enabled={!busy && canSelect(id)} colors={{ selectedColor: palette.accent, unselectedColor: palette.muted }} />
         </Host>
       </View>
     </Pressable>

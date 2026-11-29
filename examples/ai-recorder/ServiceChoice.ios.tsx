@@ -1,11 +1,40 @@
-import { Host, Picker } from '@expo/ui';
+import { SettingsRow } from './ui/SettingsRow';
+import { StyleSheet, View } from 'react-native';
 import { services, type ServiceId } from './ServiceConfig';
 import type { ServiceChoiceProps } from './ServiceChoice';
-export function ServiceChoice({ service, busy, onChange }: ServiceChoiceProps) {
-  const supported: ServiceId[] = ['staging', 'openai'];
-  return <Host matchContents><Picker selectedValue={service} enabled={!busy}
-    onValueChange={id => { if (id !== 'production') onChange(id); }}>
-    {service === 'production' ? <Picker.Item key="production" value="production" label="Production Pro (unavailable on iOS)" /> : null}
-    {supported.map(id => <Picker.Item key={id} value={id} label={services[id].label} />)}
-  </Picker></Host>;
+import { useTheme } from './ui/theme';
+
+const serviceOrder: readonly ServiceId[] = ['production', 'staging', 'openai'];
+
+export function ServiceChoice({ service, busy, onChange, canSelect }: ServiceChoiceProps) {
+  const { palette } = useTheme();
+  const options = serviceOrder.filter(id => canSelect(id) || service === id);
+
+  return (
+    <View style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+      {options.map((id, index) => {
+        const selectable = canSelect(id);
+        const selected = service === id;
+        return (
+          <View key={id}>
+            {index > 0 ? <View style={[styles.divider, { backgroundColor: palette.border, marginLeft: 16 }]} /> : null}
+            <SettingsRow title={services[id].label} selected={selected} disabled={busy || !selectable}
+              onPress={() => onChange(id)} />
+          </View>
+        );
+      })}
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  group: {
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+  },
+});

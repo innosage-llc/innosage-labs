@@ -112,11 +112,10 @@ test('iOS offers only usable defaults and routes a remembered Production choice 
   const choices = graph('ios').get(resolve(root, 'ServiceChoice.ios.tsx'));
   const transcript = readFileSync(resolve(root, 'Transcript.tsx'), 'utf8');
   const settings = readFileSync(resolve(root, 'ProSettings.tsx'), 'utf8');
-  assert.match(choices, /const supported: ServiceId\[\] = \['staging', 'openai'\]/);
-  assert.match(choices, /service === 'production' [^\n]+unavailable on iOS/);
-  assert.match(choices, /if \(id !== 'production'\) onChange/);
+  assert.match(choices, /filter\(id => canSelect\(id\) \|\| service === id\)/);
+  assert.match(choices, /disabled=\{busy \|\| !selectable\}/);
   assert.match(transcript, /isProduction=\{service === 'production'\}/);
-  assert.match(settings, /const canConfigureKey = isOpenAI \|\| supportsProUpload/);
+  assert.match(settings, /canSelect=\{id => capabilitiesFor\(id\)\.selectable\}/);
 });
 
 test('iOS config declares its identity and microphone purpose without broad file sharing', () => {
