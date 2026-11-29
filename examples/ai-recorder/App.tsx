@@ -550,7 +550,7 @@ const styles = StyleSheet.create({
   support: { fontSize: 14, lineHeight: 21 },
   cardTitle: { fontSize: 17, lineHeight: 24, fontWeight: '600' },
   valueCard: { padding: 20, gap: 12, borderRadius: 24 },
-  iosGroup: { borderRadius: 12, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  iosGroup: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   recordingBanner: { paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
   notice: { padding: 16, gap: 8 },
 });

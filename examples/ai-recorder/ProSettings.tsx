@@ -50,8 +50,12 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     void selectedService().then(async id => {
       if (!active) return;
       setService(id);
-      const profile = await accessFor(id).profile();
-      if (active) setConfigured(!!profile);
+      try {
+        const profile = await accessFor(id).profile();
+        if (active) setConfigured(!!profile);
+      } catch {
+        if (active) setMessage("Could not read the key status for this service.");
+      }
     }).catch(() => { if (active) setMessage("Could not read the saved transcription settings."); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
@@ -128,7 +132,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   }
   return (
     <Modal onRequestClose={goBack}>
-      <DetailShell
+      <DetailShell compactBack
         title={android
           ? (managingKeys ? 'Transcription service' : 'Settings')
           : managingKeys ? 'Service keys' : 'Transcription service'}
@@ -185,9 +189,6 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
             {keyStatus}
           </Text>
           {canConfigureKey ? <>
-          <Text style={{ color: palette.text }}>
-            {isOpenAI ? "M4A recordings under 25 MB." : "Pro supports recordings up to 4 hours and 512 MiB."}
-          </Text>
           <Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
             <TextInput
               accessibilityLabel={isOpenAI ? "OpenAI API key" : `${service} InnoSage Pro API key`}
@@ -232,6 +233,8 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
 
 const styles = StyleSheet.create({
   iosGroup: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderRadius: 12,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
