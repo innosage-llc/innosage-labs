@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Host, Icon, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
-import ChevronIcon from "@expo/material-symbols/chevron_right.xml";
-import { settingsCapabilities } from "./SettingsCapabilities";
+import { settingsAvailability, settingsCapabilities } from "./SettingsCapabilities";
 import { ServiceChoice } from "./ServiceChoice";
 import { gatewayAvailable } from "./GatewayConnection";
 import { supportsProUpload } from "./NativeUpload";
@@ -21,21 +20,6 @@ function capabilitiesFor(id: ServiceId) {
   return settingsCapabilities(id, supportsProUpload, id !== 'openai' && gatewayAvailable(id));
 }
 
-function serviceAvailabilityDescription(id: ServiceId, caps: ReturnType<typeof capabilitiesFor>) {
-  if (id === 'openai') {
-    return 'OpenAI is direct with your OpenAI Platform project key. Recordings go directly to OpenAI and use your project’s API quota.';
-  }
-  const environment = id === 'production' ? 'Production' : 'Staging';
-  if (caps.freeRoute) {
-    return caps.canManageKey
-      ? `${environment} Free route is configured in this build; guest access is provisioned only on your first explicit submission. You can also add and verify an optional ${environment} Pro key.`
-      : `${environment} Free route is configured in this build; guest access is provisioned only on your first explicit submission. Pro uploads are unavailable on this device.`;
-  }
-  return caps.canManageKey
-    ? `${environment} Free is unavailable in this build. A ${environment} Pro key is required.`
-    : `${environment} Free is unavailable in this build and Pro is unavailable on this device.`;
-}
-
 function keyStatusLabel(configured: boolean | undefined, busy: boolean) {
   if (configured === undefined) return busy ? 'Loading…' : 'Key status unavailable';
   return configured ? 'Key saved' : 'No key saved for this service';
@@ -49,18 +33,18 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   const [managingKeys, setManagingKeys] = useState(false);
   const working = useRef(false);
   const key = useNativeState("");
-  const [service, setService] = useState<ServiceId>("staging");
-  const access = accessFor(service);
+  const [service, setService] = useState<ServiceId>();
+  const access = service && accessFor(service);
   const isOpenAI = service === "openai";
-  const capabilities = capabilitiesFor(service);
-  const canConfigureKey = capabilities.canManageKey;
+  const capabilities = service && capabilitiesFor(service);
+  const canConfigureKey = capabilities?.canManageKey === true;
   const [hasKey, setHasKey] = useState(false);
   const [configured, setConfigured] = useState<boolean>();
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
   const showManageKeys = canConfigureKey || configured === true;
   const keyStatus = keyStatusLabel(configured, busy);
-  const availabilityDescription = serviceAvailabilityDescription(service, capabilities);
+  const availabilityDescription = service && capabilities ? settingsAvailability(service, capabilities) : undefined;
   useEffect(() => {
     let active = true;
     void selectedService().then(async id => {
@@ -95,7 +79,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     } finally { working.current = false; setBusy(false); }
   }
   async function save() {
-    if (!canConfigureKey || busy || working.current) return;
+    if (!access || !canConfigureKey || busy || working.current) return;
     working.current = true;
     setBusy(true);
     setMessage("");
@@ -117,7 +101,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     }
   }
   async function remove() {
-    if (busy || working.current) return;
+    if (!access || busy || working.current) return;
     working.current = true;
     setBusy(true);
     try {
@@ -163,8 +147,9 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
             <Text style={{ color: palette.muted }}>
               {native ? 'Applies to new transcriptions. Existing jobs keep their original service.' : 'Choose the service for new transcriptions.'}
             </Text>
-            <ServiceChoice service={service} busy={busy} onChange={id => void changeService(id)} />
-            {ios ? <Text style={{ color: palette.muted }}>{availabilityDescription}</Text> : null}
+            <ServiceChoice service={service} busy={busy} canSelect={id => capabilitiesFor(id).selectable} onChange={id => void changeService(id)} />
+            {ios && availabilityDescription ? <Text style={{ color: palette.muted }}>{availabilityDescription}</Text> : null}
+            {ios && service && configured === undefined && !busy ? <Text style={{ color: palette.muted }}>{keyStatus}</Text> : null}
           </> : null}
           {native && !managingKeys ? (
             showManageKeys ? (
@@ -174,7 +159,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
                     <ListItem
                       colors={{ containerColor: palette.surface, contentColor: palette.text, supportingContentColor: palette.muted }}
                       supportingText={keyStatus}
-                      trailing={<Icon name={ChevronIcon} size={20} color={palette.muted} />}
+                      trailing={<Icon name="chevron.forward" size={20} color={palette.muted} />}
                       onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
                       <NativeText textStyle={{ fontWeight: '600' }}>Manage service keys</NativeText>
                     </ListItem>
@@ -189,7 +174,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
                 </Host>
               )
             ) : null
-          ) : <>
+          ) : service ? <>
           {android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Service keys</Text> : null}
           <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>{services[service].label}</Text>
           <Text style={{ color: palette.muted }}>
@@ -228,7 +213,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
           {configured === true ? (
             <ActionButton title="Remove key" variant="outlined" disabled={busy} onPress={remove} />
           ) : null}
-          </>}
+          </> : null}
           {message ? (
             <Text
               accessibilityLiveRegion="polite"

@@ -513,7 +513,7 @@ function RecorderScreen() {
                 onPress={phase === 'idle' ? () => setShowPro(true) : undefined}
                 colors={{ containerColor: palette.surface, contentColor: palette.text, supportingContentColor: palette.muted }}
                 supportingText={currentServiceText}
-                trailing={<Icon name={ChevronIcon} size={20} color={palette.muted} />}>
+                trailing={<Icon name="chevron.forward" size={20} color={palette.muted} />}>
                 <NativeText textStyle={{ fontWeight: '600' }}>Transcription service</NativeText>
               </ListItem>
             </Host>
