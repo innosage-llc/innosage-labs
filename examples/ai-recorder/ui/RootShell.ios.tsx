@@ -1,7 +1,7 @@
 import { View, StatusBar } from 'react-native';
 import { Host } from '@expo/ui';
 import { Button, NavigationStack, RNHostView, TabView, Toolbar, ToolbarItem, VStack } from '@expo/ui/swift-ui';
-import { disabled, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, background, disabled, labelStyle, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
 import { destinations, type RootDestination } from './navigation';
 import type { RootShellProps } from './RootShell';
 import { useTheme } from './theme';
@@ -17,7 +17,11 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
         if (enabled && destinations.some(item => item.id === value)) onSelect(value as RootDestination);
       }} modifiers={[disabled(!enabled)]}>
         {destinations.map(destination => {
-          const modifiers = [navigationTitle(destination.label), navigationBarTitleDisplayMode('inline')];
+          const modifiers = [
+            background(palette.background),
+            navigationTitle(destination.label),
+            navigationBarTitleDisplayMode('inline'),
+          ];
           const content = <RNHostView>
             <View style={{ flex: 1, backgroundColor: palette.background }}>{selected === destination.id ? children : null}</View>
           </RNHostView>;
@@ -29,8 +33,9 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
               {action ? <Toolbar modifiers={modifiers}>
                 <VStack>{content}</VStack>
                 <Toolbar.Content><ToolbarItem placement="topBarTrailing">
-                  <Button label={action.importing ? 'Importing audio' : 'Import audio'}
-                    onPress={action.onPress} modifiers={[disabled(action.disabled)]} />
+                  <Button label={action.accessibilityName} systemImage="square.and.arrow.down"
+                    onPress={action.onPress}
+                    modifiers={[labelStyle('iconOnly'), disabled(action.disabled), accessibilityLabel(action.accessibilityName)]} />
                 </ToolbarItem></Toolbar.Content>
               </Toolbar> : <VStack modifiers={modifiers}>{content}</VStack>}
             </NavigationStack>
