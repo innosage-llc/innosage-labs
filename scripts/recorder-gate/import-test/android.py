@@ -179,11 +179,17 @@ tap('Manage service keys')
 tap('OpenAI API key')
 adb('shell','input','text','sk-offline-library-fixture')
 adb('shell','input','keyevent','4')
+marker = uuid.uuid4().hex
+adb('shell','log','-t','LibraryImportControl',marker)
 tap('Verify and save key')
 find('Could not reach OpenAI',True)
+trace = adb('logcat','-d','-s','LibraryImportControl:I').split(marker, 1)
+assert len(trace) == 2
+host_hits = len(re.findall(r'LibraryImportControl: observed OpenAI verification host', trace[1]))
+assert host_hits > 0, 'verification tap missed the process selector'
 positive = storage('network')
 assert int(positive['requests']) > 0 and int(positive['launches']) == 5 and no_default_network(), positive
 (out/'library-android.json').write_text(json.dumps({'id':first['id'],'sha256':expected,'airplaneMode':True,
     'noDefaultNetwork':True,'monitoredLaunches':int(network['launches']),'processProxyHttpAttempts':int(network['requests']),
-    'expoFetchControlAttempts':int(positive['requests']),
+    'expoFetchControlAttempts':host_hits,
     'cases':['cancel','repeat','forged','damaged','save-failure','retry','offline-playback']}))

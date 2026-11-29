@@ -15,8 +15,8 @@ import java.io.File
 class RecorderMediaProbeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderMediaProbe")
-    // Both paths are in Recorder-owned internal storage. rename(2) is atomic
-    // on the same filesystem on every supported Android API, including 24–25.
+    // Both directories share Recorder’s private filesystem. link(2) publishes
+    // complete files atomically and never overwrites an existing identity.
     AsyncFunction("promoteImport") { id: String ->
       require(Regex("""Import-[0-9]+-[a-f0-9-]+\.m4a""").matches(id))
       val documents = requireNotNull(appContext.reactContext).filesDir
@@ -26,14 +26,22 @@ class RecorderMediaProbeModule : Module() {
       val stagedLabel = File(imports, "$id.name")
       val label = File(dir, "$id.name")
       val target = File(dir, id)
-      require(staged.isFile && stagedLabel.isFile && !target.exists() && !label.exists())
-      android.system.Os.rename(stagedLabel.path, label.path)
+      require(staged.isFile && stagedLabel.isFile)
+      android.system.Os.link(stagedLabel.path, label.path)
       try {
-        android.system.Os.rename(staged.path, target.path)
+        android.system.Os.remove(stagedLabel.path)
+        android.system.Os.link(staged.path, target.path)
+        try {
+          android.system.Os.remove(staged.path)
+        } catch (error: android.system.ErrnoException) {
+          android.system.Os.remove(target.path)
+          throw error
+        }
       } catch (error: android.system.ErrnoException) {
         android.system.Os.remove(label.path)
         throw error
       }
+
     }
     AsyncFunction("decodedSamples") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {

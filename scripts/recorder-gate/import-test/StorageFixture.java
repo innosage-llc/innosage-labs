@@ -23,11 +23,26 @@ import android.os.FileObserver;
 // against the app. It needs no permissions or product-side test switches.
 public class StorageFixture extends Instrumentation {
   private FileObserver stagedWrites;
+  private FileObserver publishedLabels;
 
-  private void observeStaging(File directory, SharedPreferences counts) {
-    stagedWrites = new FileObserver(directory.getPath(), FileObserver.CLOSE_WRITE) {
+  private void observeStaging(File directory, File library, SharedPreferences counts) {
+    publishedLabels = new FileObserver(library.getPath(), FileObserver.CREATE | FileObserver.DELETE) {
       @Override public void onEvent(int event, String name) {
-        if (name != null && name.endsWith(".name")) counts.edit().putBoolean("labelStaged", true).commit();
+        if (name == null || !name.endsWith(".m4a.name")) return;
+        if (event == FileObserver.CREATE) counts.edit().putBoolean("publishedLabel", true).commit();
+        if (event == FileObserver.DELETE) counts.edit().putBoolean("removedLabel", true).commit();
+      }
+    };
+    publishedLabels.startWatching();
+    stagedWrites = new FileObserver(directory.getPath(), FileObserver.CREATE | FileObserver.CLOSE_WRITE) {
+      @Override public void onEvent(int event, String name) {
+        if (name == null) return;
+        if (event == FileObserver.CREATE && name.endsWith(".m4a.pending")) {
+          String id = name.substring(0, name.length() - ".pending".length());
+          if (new File(library, id).mkdir()) counts.edit().putString("collision", id).commit();
+        }
+        if (event != FileObserver.CLOSE_WRITE) return;
+        if (name.endsWith(".name")) counts.edit().putBoolean("labelStaged", true).commit();
         if (name != null && name.endsWith(".pending")) counts.edit().putBoolean("audioStaged", true).commit();
       }
     };
@@ -44,6 +59,8 @@ public class StorageFixture extends Instrumentation {
           synchronized (counts) {
             String key = "library-control.invalid".equals(uri.getHost()) ? "controls" : "requests";
             counts.edit().putInt(key, counts.getInt(key, 0) + 1).commit();
+            if ("api.openai.com".equalsIgnoreCase(uri.getHost()))
+              android.util.Log.i("LibraryImportControl", "observed OpenAI verification host");
           }
           return Collections.singletonList(closed);
         }
@@ -91,7 +108,7 @@ public class StorageFixture extends Instrumentation {
           new Thread(() -> {
             try {
               observeRequests(counts, args.getString("okHttpClass"));
-              if (counts.getBoolean("blockPromotion", false)) observeStaging(stage, counts);
+              if (counts.getBoolean("blockPromotion", false)) observeStaging(stage, dir, counts);
               android.util.Log.i("LibraryImportControl", "ready " + args.getString("run") + " pid=" + android.os.Process.myPid());
             } catch (Exception failure) {
               android.util.Log.e("LibraryImportControl", "probe failed", failure);
@@ -108,16 +125,18 @@ public class StorageFixture extends Instrumentation {
           if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("fixture directory unavailable");
           if (dir.list().length != 0 || (!stage.isDirectory() && !stage.mkdir()) || stage.list().length != 0)
             throw new IOException("expected an empty fixture Library and staging directory");
-          // Same UID, isolated emulator sandbox. Stage remains writable; the OS
-          // rejects the rename into Library after both inputs have been written.
-          android.system.Os.chmod(dir.getPath(), 0500);
+          // Reserve the final audio pathname as a fixture-owned empty directory
+          // after staging starts. The sidecar publishes, then link(audio) gets EEXIST.
           counts.edit().putBoolean("blockPromotion", true).commit();
           break;
         case "unblock":
-          android.system.Os.chmod(dir.getPath(), 0700);
-          if (!counts.getBoolean("labelStaged", false) || !counts.getBoolean("audioStaged", false) ||
-              dir.list().length != 0 || stage.list().length != 0)
-            throw new IOException("failed native promotion did not roll back the staged pair");
+          String collision = counts.getString("collision", "");
+          if (!collision.matches("Import-[0-9]+-[a-f0-9-]+\\.m4a")) throw new IOException("missing test collision");
+          File reservation = new File(dir, collision);
+          if (!counts.getBoolean("publishedLabel", false) || !counts.getBoolean("removedLabel", false) ||
+              !counts.getBoolean("labelStaged", false) || !counts.getBoolean("audioStaged", false) ||
+              !reservation.isDirectory() || !reservation.delete() || dir.list().length != 0 || stage.list().length != 0)
+            throw new IOException("failed audio publication did not roll back the published sidecar and staged pair");
           counts.edit().remove("blockPromotion").commit();
           break;
         case "inspect":

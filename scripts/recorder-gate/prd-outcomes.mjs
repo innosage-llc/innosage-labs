@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, basename, join } from 'node:path';
+import { dirname, basename, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PLATFORMS, sameCandidate, requireThat } from './core.mjs';
 
@@ -57,13 +57,21 @@ export function verifyMountedFile(root,platform,file) {
 
 export function verifyMetroConfiguration(source) {
   requireThat(!process.env.EXPO_OVERRIDE_METRO_CONFIG, 'unregistered Expo Metro config override');
-  for (const dir of [source, join(source,'examples'), join(source,app)]) {
+  // An enclosing npm workspace can extend Expo's search beyond this checkout.
+  // Inspect all ancestors before running the bundler, even without node_modules.
+  for (let dir = resolve(source,app); ; dir = dirname(dir)) {
     const manifests = [join(dir,'package.json')];
     const settings = ['', 'js','cjs','mjs','json','ts','cts','mts'].flatMap(ext =>
       ['metro.config'+(ext ? '.'+ext : ''), '.config/metro'+(ext ? '.'+ext : '')].map(file => join(dir,file)));
     requireThat(!settings.some(file => existsSync(file)) &&
       manifests.every(file => !existsSync(file) || !Object.hasOwn(JSON.parse(readFileSync(file,'utf8')),'metro')),
       'unregistered Recorder Metro resolver configuration');
+    if (dir === resolve(source,app) && existsSync(manifests[0])) {
+      const manifest = JSON.parse(readFileSync(manifests[0],'utf8'));
+      requireThat(['browser','react-native'].every(key => !Object.hasOwn(manifest,key)),
+        'unregistered Recorder package redirect');
+    }
+    if (dir === dirname(dir)) break;
   }
 }
 

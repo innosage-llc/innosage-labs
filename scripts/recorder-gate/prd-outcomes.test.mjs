@@ -62,3 +62,16 @@ test('inherited Expo resolver overrides fail before running a custom resolver', 
     else process.env.EXPO_OVERRIDE_METRO_CONFIG = previous;
   }
 });
+
+test('Metro cannot load a parent workspace config or redirect the app through its package', t => {
+  const parent = mkdtempSync(join(tmpdir(), 'library-workspace-'));
+  t.after(() => rmSync(parent,{recursive:true,force:true}));
+  const checkout = join(parent,'checkout');
+  const project = join(checkout,'examples/ai-recorder');
+  mkdirSync(project,{recursive:true});
+  writeFileSync(join(parent,'metro.config.js'),'');
+  assert.throws(() => requiredOutcomes(checkout,{},[]), /unregistered Recorder Metro/);
+  rmSync(join(parent,'metro.config.js'));
+  writeFileSync(join(project,'package.json'), JSON.stringify({browser:{'./App.tsx':'./other.tsx'}}));
+  assert.throws(() => requiredOutcomes(checkout,{},[]), /unregistered Recorder package redirect/);
+});
