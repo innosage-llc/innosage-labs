@@ -24,6 +24,7 @@ export async function pickAudio(): Promise<ImportSelection | undefined> {
   if (selection.canceled) return;
   const asset = selection.assets[0];
   const cached = new File(asset.uri);
+  const mediaProbe = () => requireNativeModule('RecorderMediaProbe');
   let handle: ReturnType<File['open']> | undefined;
   return {
     name: asset.name,
@@ -33,7 +34,7 @@ export async function pickAudio(): Promise<ImportSelection | undefined> {
       handle.offset = offset;
       return handle.readBytes(length);
     },
-    decodedSamples: () => requireNativeModule('RecorderMediaProbe').decodedSamples(cached.uri),
+    decodedSamples: () => mediaProbe().decodedSamples(cached.uri),
     async commit(id) {
       recordings.create({ idempotent: true });
       const destination = new File(recordings, id);
@@ -45,7 +46,7 @@ export async function pickAudio(): Promise<ImportSelection | undefined> {
         await cached.copy(staged);
         if (staged.size !== cached.size) throw new Error('Incomplete recording copy');
         await label.write(asset.name);
-        await requireNativeModule('RecorderMediaProbe').promoteImport(id);
+        await mediaProbe().promoteImport(id);
       } catch (error) {
         try { if (label.exists) label.delete(); }
         finally { if (staged.exists) staged.delete(); }
