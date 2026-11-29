@@ -75,6 +75,18 @@ export function verifyMetroConfiguration(source) {
   }
 }
 
+// Expo generates these scripts after preflight and sources them during bundling.
+// A fresh gate build only needs the selected Node runtime.
+export function verifyXcodeEnvironment(ios) {
+  for (const name of ['.xcode.env','.xcode.env.local']) {
+    const file = join(ios,name);
+    if (!existsSync(file)) continue;
+    const lines = readFileSync(file,'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+    requireThat(lines.every(line => line === 'export NODE_BINARY=$(command -v node)' ||
+      line === 'export NODE_BINARY='+process.execPath), 'unregistered Recorder Xcode bundle environment');
+  }
+}
+
 export function requiredOutcomes(source, candidate, paths) {
   verifyMetroConfiguration(source);
   requireThat(JSON.parse(readFileSync(join(source,app,'package.json'),'utf8')).main === 'index.ts',

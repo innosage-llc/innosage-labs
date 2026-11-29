@@ -27,3 +27,6 @@ The late-failure fixture uses a writable sibling staging directory and a read-on
 The exact Release compile caught the Android SDK spelling of POSIX removal. Use the public API-level-21 Os.remove for sidecar rollback when the second rename fails.
 
 Independent review on 6078e34 exposed a first-operation-only fault. Android now publishes immutable file links without replacement. The emulator reserves just the final audio name, observes the visible label created and removed, and checks both directories on cold reopen. The control tap must hit its expected verification host before returning the offline error. Metro preflight checks enclosing workspace configs and Recorder package redirects.
+
+4027270 review follow-up: the final Android rename now consumes the staging name and commits as the last operation. The mounted picker fault runs against read-only Library storage. A separate deterministic native collision calls the same production primitive against a reserved name and checks the label rollback. Each launch now also retains PID-scoped HTTP events. The gate checks generated Xcode environment files immediately before the Release build.
+The Markdown Files gate retains its native cancel/save and exact-byte checks. It waits for the remote picker to mount on a cold Simulator after recordings showed the Save UI opening beyond the prior six-second deadline.

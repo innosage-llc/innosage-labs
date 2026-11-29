@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { changedOutcomes, requiredOutcomes, verifyOutcome, verifyMountedFile } from './prd-outcomes.mjs';
+import { changedOutcomes, requiredOutcomes, verifyOutcome, verifyMountedFile, verifyXcodeEnvironment } from './prd-outcomes.mjs';
 const matrix = row => '## Candidate outcomes\n' + row + '\n## Exceptions\n';
 const row = '| <!-- outcome:library-import --> import | Android | iOS | Web |';
 test('changed PRD outcomes require mapped entries on all three platforms', () => {
@@ -74,4 +74,13 @@ test('Metro cannot load a parent workspace config or redirect the app through it
   rmSync(join(parent,'metro.config.js'));
   writeFileSync(join(project,'package.json'), JSON.stringify({browser:{'./App.tsx':'./other.tsx'}}));
   assert.throws(() => requiredOutcomes(checkout,{},[]), /unregistered Recorder package redirect/);
+});
+
+test('Expo can source its selected Node path while Xcode resolver overrides fail', t => {
+  const ios = mkdtempSync(join(tmpdir(), 'library-xcode-'));
+  t.after(() => rmSync(ios,{recursive:true,force:true}));
+  writeFileSync(join(ios,'.xcode.env.local'),'export NODE_BINARY='+process.execPath);
+  verifyXcodeEnvironment(ios);
+  writeFileSync(join(ios,'.xcode.env.local'),'export EXPO_OVERRIDE_METRO_CONFIG=other');
+  assert.throws(() => verifyXcodeEnvironment(ios),/Xcode bundle environment/);
 });

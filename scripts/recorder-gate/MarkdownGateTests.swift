@@ -39,11 +39,16 @@ final class MarkdownGateTests: XCTestCase {
         add(image)
     }
 
-    private func openSavePicker() throws {
+    private func openSavePicker() throws -> XCUIElement {
         tap("Share transcript (.md)")
         if systemControl("Save to Files", timeout: 3) == nil { recorder.swipeUp() }
         try XCTUnwrap(systemControl("Save to Files", timeout: 8)).tap()
-        XCTAssertNotNil(systemControl("DOCPicker.dismissButton", kind: .button, timeout: 6))
+        // Files runs out of process. Its first appearance can lag the share-sheet tap
+        // while the fresh Simulator starts the local file provider.
+        let cancel = match(recorder, "DOCPicker.dismissButton", .button)
+        if cancel.waitForExistence(timeout: 18), cancel.isHittable { return cancel }
+        return try XCTUnwrap(systemControl("DOCPicker.dismissButton", kind: .button, timeout: 12),
+                             "Files picker unavailable: " + recorder.debugDescription)
     }
 
     private func waitForOriginalReader() {
@@ -69,15 +74,14 @@ final class MarkdownGateTests: XCTestCase {
         XCTAssertTrue(match(recorder, "Original marker only", .staticText, partial: true).waitForExistence(timeout: 8))
         XCTAssertFalse(match(recorder, "Saved revision café", .staticText, partial: true).exists)
 
-        try openSavePicker()
-        try XCTUnwrap(systemControl("DOCPicker.dismissButton", kind: .button)).tap()
+        try openSavePicker().tap()
         if systemControl("Save to Files", timeout: 2) != nil {
             recorder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         }
         waitForOriginalReader()
         capture("markdown-cancellation-returned")
 
-        try openSavePicker()
+        _ = try openSavePicker()
         for _ in 0..<3 {
             if match(recorder, "DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage, Title: On My iPhone", .any).exists { break }
             if let local = systemControl("DOC.sidebar.item.On My iPhone", kind: .cell, timeout: 2) {

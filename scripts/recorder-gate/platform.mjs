@@ -7,7 +7,7 @@ import { root, run, runAsync, validateIntegration, sourceIdentity, cli, loadCand
 import { androidObservation } from './android.mjs';
 import { iosObservation } from './ios.mjs';
 import { observeNativeMarkdown, requiresNativeMarkdown } from './native-markdown.mjs';
-import { requiredOutcomes, verifyOutcome, verifyMetroConfiguration } from './prd-outcomes.mjs';
+import { requiredOutcomes, verifyOutcome, verifyMetroConfiguration, verifyXcodeEnvironment } from './prd-outcomes.mjs';
 import { observeImport } from './import-test/observe.mjs';
 import { webObservation } from './web.mjs';
 
@@ -73,6 +73,7 @@ export async function platformGate({ platform, source, candidate, output, target
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
       command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift')]);
+      verifyXcodeEnvironment(join(app,'ios'));
       derived = join(output, 'derived');
       command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGNING_ALLOWED=NO']);
       built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');

@@ -32,7 +32,8 @@ tools = sdk / 'build-tools/36.0.0'
 jar = sdk / 'platforms/android-35/android.jar'
 classes = work / 'classes'
 classes.mkdir()
-run(['javac', '--release', '8', '-cp', jar, '-d', classes, here / 'StorageFixture.java'])
+run(['javac', '--release', '8', '-cp', jar, '-d', classes, here / 'StorageFixture.java',
+     app/'modules/recorder-media-probe/android/src/main/java/co/innosage/recorderprobe/ImportFiles.java'])
 run([tools / 'd8', '--min-api', '28', '--lib', jar, '--output', work, *classes.rglob('*.class')])
 unsigned = work / 'unsigned.apk'
 run([tools / 'aapt', 'package', '-M', here / 'AndroidManifest.xml', '-I', jar, '-F', unsigned])
@@ -48,6 +49,7 @@ assert signer(apk) == signer(helper)
 adb('install','-r',helper)
 
 active_pid = None
+import_observers = []
 
 def check_observed_process():
     if active_pid is not None:
@@ -99,6 +101,7 @@ def launch():
         ready = re.search(r'ready '+marker+r' pid=(\d+)', log)
         if ready:
             active_pid = ready[1]
+            import_observers.append(active_pid)
             break
         time.sleep(.2)
     else:
@@ -145,6 +148,7 @@ select('Labs146Damaged.m4a')
 find('Choose an M4A containing an MP4 audio track.')
 assert storage('inspect').get('count') == '0'
 # Obstruct the real final rename after staging starts. Restart before inspecting cleanup.
+storage('collision')
 storage('block')
 launch()
 select(label)
@@ -166,6 +170,12 @@ tap('Play '+label)
 # elapsed value may have reached its end before a stable tree is returned.
 find('Elapsed 0:03')
 assert storage('inspect') == first
+# Positive native HTTP controls on every launch also anchor the retained log window.
+trace = adb('logcat','-d','-s','LibraryImportControl:I')
+assert len(set(import_observers)) == 4
+for pid in import_observers:
+    assert re.search(r'ready [a-f0-9]+ pid='+pid+r'\b',trace)
+    assert not re.search(r'observed request pid='+pid+r'\b',trace), 'HTTP during offline import'
 network = storage('network')
 assert network.get('launches') == '4' and network.get('requests') == '0' and no_default_network(), network
 # Separate positive control after the zero-attempt import receipt is captured.
