@@ -1,7 +1,7 @@
 import { View, StatusBar } from 'react-native';
 import { Host } from '@expo/ui';
 import { Button, NavigationStack, RNHostView, TabView, Toolbar, ToolbarItem, VStack } from '@expo/ui/swift-ui';
-import { disabled, labelStyle, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, disabled, labelStyle, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
 import { destinations, type RootDestination } from './navigation';
 import type { RootShellProps } from './RootShell';
 import { useTheme } from './theme';
@@ -30,7 +30,8 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
                 <VStack>{content}</VStack>
                 <Toolbar.Content><ToolbarItem placement="topBarTrailing">
                   <Button label={action.accessibilityName} systemImage="square.and.arrow.down"
-                    onPress={action.onPress} modifiers={[labelStyle('iconOnly'), disabled(action.disabled)]} />
+                    onPress={action.onPress}
+                    modifiers={[labelStyle('iconOnly'), disabled(action.disabled), accessibilityLabel(action.accessibilityName)]} />
                 </ToolbarItem></Toolbar.Content>
               </Toolbar> : <VStack modifiers={modifiers}>{content}</VStack>}
             </NavigationStack>
