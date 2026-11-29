@@ -22,19 +22,16 @@ import android.os.FileObserver;
 // Installed only on the gate emulator. The OS verifies this test APK's signature
 // against the app. It needs no permissions or product-side test switches.
 public class StorageFixture extends Instrumentation {
-  private FileObserver promotionFault;
+  private FileObserver stagedWrites;
 
-  private void armPromotionFault(File directory, SharedPreferences counts) {
-    promotionFault = new FileObserver(directory.getPath(), FileObserver.CREATE) {
+  private void observeStaging(File directory, SharedPreferences counts) {
+    stagedWrites = new FileObserver(directory.getPath(), FileObserver.CLOSE_WRITE) {
       @Override public void onEvent(int event, String name) {
-        if (name == null || !name.matches("Import-[0-9]+-[a-f0-9-]+\\.m4a\\.pending")) return;
-        String id = name.substring(0, name.length() - ".pending".length());
-        // A directory cannot be replaced by the production rename of a regular file.
-        // Leave it empty and remove only this fixture-owned path on the cold check.
-        if (new File(directory, id).mkdir()) counts.edit().putString("obstruction", id).commit();
+        if (name != null && name.endsWith(".name")) counts.edit().putBoolean("labelStaged", true).commit();
+        if (name != null && name.endsWith(".pending")) counts.edit().putBoolean("audioStaged", true).commit();
       }
     };
-    promotionFault.startWatching();
+    stagedWrites.startWatching();
   }
 
   // The app's HttpURLConnection and OkHttp transports use the process proxy
@@ -87,14 +84,15 @@ public class StorageFixture extends Instrumentation {
     Bundle result = new Bundle();
     try {
       File dir = new File(getTargetContext().getFilesDir(), "recordings");
+      File stage = new File(getTargetContext().getFilesDir(), ".recorder-imports");
       SharedPreferences counts = getTargetContext().getSharedPreferences("library_import_gate", 0);
       switch (args.getString("mode", "")) {
         case "observe":
           new Thread(() -> {
             try {
               observeRequests(counts, args.getString("okHttpClass"));
-              if (counts.getBoolean("blockPromotion", false)) armPromotionFault(dir, counts);
-              android.util.Log.i("LibraryImportControl", "ready " + args.getString("run"));
+              if (counts.getBoolean("blockPromotion", false)) observeStaging(stage, counts);
+              android.util.Log.i("LibraryImportControl", "ready " + args.getString("run") + " pid=" + android.os.Process.myPid());
             } catch (Exception failure) {
               android.util.Log.e("LibraryImportControl", "probe failed", failure);
               finish(Activity.RESULT_CANCELED, new Bundle());
@@ -108,16 +106,19 @@ public class StorageFixture extends Instrumentation {
           break;
         case "block":
           if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("fixture directory unavailable");
-          if (dir.list().length != 0) throw new IOException("expected an empty fixture Library");
+          if (dir.list().length != 0 || (!stage.isDirectory() && !stage.mkdir()) || stage.list().length != 0)
+            throw new IOException("expected an empty fixture Library and staging directory");
+          // Same UID, isolated emulator sandbox. Stage remains writable; the OS
+          // rejects the rename into Library after both inputs have been written.
+          android.system.Os.chmod(dir.getPath(), 0500);
           counts.edit().putBoolean("blockPromotion", true).commit();
           break;
         case "unblock":
-          String id = counts.getString("obstruction", "");
-          if (!id.matches("Import-[0-9]+-[a-f0-9-]+\\.m4a")) throw new IOException("promotion fault never fired");
-          File obstruction = new File(dir, id);
-          if (dir.list().length != 1 || !obstruction.isDirectory() || !obstruction.delete())
-            throw new IOException("promotion left a recording or sidecar at cold reopen");
-          counts.edit().remove("obstruction").remove("blockPromotion").commit();
+          android.system.Os.chmod(dir.getPath(), 0700);
+          if (!counts.getBoolean("labelStaged", false) || !counts.getBoolean("audioStaged", false) ||
+              dir.list().length != 0 || stage.list().length != 0)
+            throw new IOException("failed native promotion did not roll back the staged pair");
+          counts.edit().remove("blockPromotion").commit();
           break;
         case "inspect":
           File[] files = dir.listFiles();

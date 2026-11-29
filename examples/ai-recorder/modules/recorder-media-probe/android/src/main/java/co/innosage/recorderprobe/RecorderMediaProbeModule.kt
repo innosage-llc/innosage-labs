@@ -19,11 +19,21 @@ class RecorderMediaProbeModule : Module() {
     // on the same filesystem on every supported Android API, including 24–25.
     AsyncFunction("promoteImport") { id: String ->
       require(Regex("""Import-[0-9]+-[a-f0-9-]+\.m4a""").matches(id))
-      val dir = File(requireNotNull(appContext.reactContext).filesDir, "recordings")
-      val staged = File(dir, "$id.pending")
+      val documents = requireNotNull(appContext.reactContext).filesDir
+      val dir = File(documents, "recordings")
+      val imports = File(documents, ".recorder-imports")
+      val staged = File(imports, "$id.pending")
+      val stagedLabel = File(imports, "$id.name")
+      val label = File(dir, "$id.name")
       val target = File(dir, id)
-      require(staged.isFile && !target.exists())
-      android.system.Os.rename(staged.path, target.path)
+      require(staged.isFile && stagedLabel.isFile && !target.exists() && !label.exists())
+      android.system.Os.rename(stagedLabel.path, label.path)
+      try {
+        android.system.Os.rename(staged.path, target.path)
+      } catch (error: android.system.ErrnoException) {
+        android.system.Os.unlink(label.path)
+        throw error
+      }
     }
     AsyncFunction("decodedSamples") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {

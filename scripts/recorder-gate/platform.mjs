@@ -7,7 +7,7 @@ import { root, run, runAsync, validateIntegration, sourceIdentity, cli, loadCand
 import { androidObservation } from './android.mjs';
 import { iosObservation } from './ios.mjs';
 import { observeNativeMarkdown, requiresNativeMarkdown } from './native-markdown.mjs';
-import { requiredOutcomes, verifyOutcome } from './prd-outcomes.mjs';
+import { requiredOutcomes, verifyOutcome, verifyMetroConfiguration } from './prd-outcomes.mjs';
 import { observeImport } from './import-test/observe.mjs';
 import { webObservation } from './web.mjs';
 
@@ -41,6 +41,8 @@ export async function platformGate({ platform, source, candidate, output, target
   try {
     sourceIdentity(source, candidate);
     validateIntegration(candidate, source);
+    const paths = changedPaths(run('git',['diff','--name-status','-z','--find-renames',candidate.base,candidate.head],{cwd:source}));
+    verifyMetroConfiguration(source);
     receipt.inputs = Object.fromEntries(['app.json','package.json','package-lock.json'].map(name => [name, sha(readFileSync(join(app,name)))]));
     receipt.node = process.version;
     requireThat(!fault || ['terminate', 'missing-entry'].includes(fault), 'unsupported fault');
@@ -77,7 +79,6 @@ export async function platformGate({ platform, source, candidate, output, target
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app, derived, fault, onFault })); receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
-      const paths = changedPaths(run('git', ['diff', '--name-status', '-z', '--find-renames', candidate.base, candidate.head], { cwd: source }));
       if (!fault && requiresNativeMarkdown(source, paths)) {
         receipt.stage = 'native-markdown';
         receipt.nativeMarkdown = observeNativeMarkdown({ command, source, output, candidate, uuid, derived, appArtifact: receipt.artifact });
@@ -89,7 +90,6 @@ export async function platformGate({ platform, source, candidate, output, target
       receipt.stage = 'launch-observe'; Object.assign(receipt, await webObservation({ source, directory, output, fault, onFault }));
     } else throw new Error('unknown platform');
     if (!fault) {
-      const paths = changedPaths(run('git',['diff','--name-status','-z','--find-renames',candidate.base,candidate.head],{cwd:source}));
       receipt.outcomes = {};
       for (const key of requiredOutcomes(source,candidate,paths)) {
         requireThat(key === 'library-import', 'implement the required runtime observer: '+key);

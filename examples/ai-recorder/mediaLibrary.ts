@@ -4,6 +4,7 @@ import { requireNativeModule } from 'expo';
 import type { ImportSelection } from './libraryImport';
 
 const recordings = new Directory(Paths.document, 'recordings');
+const imports = new Directory(Paths.document, '.recorder-imports');
 
 // Native Recorder sources are managed by the platform file adapter.
 export async function verifyTranscriptionMedia(_file: File, _signal?: AbortSignal) { return true; }
@@ -37,18 +38,20 @@ export async function pickAudio(): Promise<ImportSelection | undefined> {
     decodedSamples: () => mediaProbe().decodedSamples(cached.uri),
     async commit(id) {
       recordings.create({ idempotent: true });
+      imports.create({ idempotent: true });
       const destination = new File(recordings, id);
-      const staged = new File(recordings, id + '.pending');
+      const staged = new File(imports, id + '.pending');
+      const stagedLabel = new File(imports, id + '.name');
       const label = new File(recordings, id + '.name');
-      if (destination.exists || label.exists || staged.exists) throw new Error('Recording ID in use');
+      if (destination.exists || label.exists || staged.exists || stagedLabel.exists) throw new Error('Recording ID in use');
       // Only the last rename makes the recording visible to listRecordings.
       try {
         await cached.copy(staged);
         if (staged.size !== cached.size) throw new Error('Incomplete recording copy');
-        await label.write(asset.name);
+        await stagedLabel.write(asset.name);
         await mediaProbe().promoteImport(id);
       } catch (error) {
-        try { if (label.exists) label.delete(); }
+        try { if (stagedLabel.exists) stagedLabel.delete(); }
         finally { if (staged.exists) staged.delete(); }
         throw error;
       }

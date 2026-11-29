@@ -47,7 +47,16 @@ def signer(path):
 assert signer(apk) == signer(helper)
 adb('install','-r',helper)
 
+active_pid = None
+
+def check_observed_process():
+    if active_pid is not None:
+        assert adb('shell','pidof',package) == active_pid, 'Recorder restarted outside the observer'
+
 def storage(mode):
+    global active_pid
+    check_observed_process()
+    active_pid = None
     response = adb('shell','am','instrument','-w','-e','mode',mode,'co.innosage.labs.importfixture/.StorageFixture')
     assert 'INSTRUMENTATION_CODE: -1' in response, response
     return dict(re.findall(r'INSTRUMENTATION_RESULT: (\w+)=(.*)',response))
@@ -81,17 +90,23 @@ ok_http = re.search(r'^okhttp3\.OkHttpClient -> ([^:]+):$', mapping, re.M)
 assert ok_http, 'missing shipped OkHttp client in the exact Release mapping'
 
 def launch():
+    global active_pid
     assert no_default_network(), 'emulator still has a default network'
     marker = uuid.uuid4().hex
     adb('shell','am','instrument','-e','mode','observe','-e','run',marker,'-e','okHttpClass',ok_http[1],'co.innosage.labs.importfixture/.StorageFixture')
     for _ in range(25):
-        if 'ready ' + marker in adb('logcat','-d','-s','LibraryImportControl:I'):
+        log = adb('logcat','-d','-s','LibraryImportControl:I')
+        ready = re.search(r'ready '+marker+r' pid=(\d+)', log)
+        if ready:
+            active_pid = ready[1]
             break
         time.sleep(.2)
     else:
-        raise RuntimeError('Release HTTP observer did not attach')
+        raise RuntimeError('Release HTTP observer did not attach: '+log[-2500:])
     adb('shell','am','start','-W','-n',package+'/.MainActivity')
+    check_observed_process()
     tap('Library')
+    check_observed_process()
 
 def select(filename):
     tap('Import audio')
@@ -153,6 +168,22 @@ find('Elapsed 0:03')
 assert storage('inspect') == first
 network = storage('network')
 assert network.get('launches') == '4' and network.get('requests') == '0' and no_default_network(), network
+# Separate positive control after the zero-attempt import receipt is captured.
+# Verify the mounted Expo fetch path with a synthetic, deliberately invalid value.
+# The emulator has no network, and every HTTP route is redirected to closed loopback.
+launch()
+tap('Settings')
+tap('Transcription service')
+tap('OpenAI')
+tap('Manage service keys')
+tap('OpenAI API key')
+adb('shell','input','text','sk-offline-library-fixture')
+adb('shell','input','keyevent','4')
+tap('Verify and save key')
+find('Could not reach OpenAI',True)
+positive = storage('network')
+assert int(positive['requests']) > 0 and int(positive['launches']) == 5 and no_default_network(), positive
 (out/'library-android.json').write_text(json.dumps({'id':first['id'],'sha256':expected,'airplaneMode':True,
     'noDefaultNetwork':True,'monitoredLaunches':int(network['launches']),'processProxyHttpAttempts':int(network['requests']),
+    'expoFetchControlAttempts':int(positive['requests']),
     'cases':['cancel','repeat','forged','damaged','save-failure','retry','offline-playback']}))

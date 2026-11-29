@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,17 @@ test('an unregistered App.ts shadowing the mounted Recorder entry is rejected', 
 test('a custom Metro resolver cannot redirect the registered Recorder entry', t => {
   const root = mkdtempSync(join(tmpdir(), 'library-resolver-'));
   t.after(() => rmSync(root,{recursive:true,force:true}));
-  writeFileSync(join(root,'metro.config.js'),'module.exports = {};');
+  mkdirSync(join(root,'metro.config'));
+  writeFileSync(join(root,'metro.config/index.js'),'module.exports = {};');
   assert.throws(() => requiredOutcomes(root,{},['metro.config.js']), /unregistered Recorder Metro/);
+});
+
+test('inherited Expo resolver overrides fail before running a custom resolver', () => {
+  const previous = process.env.EXPO_OVERRIDE_METRO_CONFIG;
+  process.env.EXPO_OVERRIDE_METRO_CONFIG = '/test-only/unused.cjs';
+  try { assert.throws(() => requiredOutcomes('.',{},[]),/config override/); }
+  finally {
+    if (previous === undefined) delete process.env.EXPO_OVERRIDE_METRO_CONFIG;
+    else process.env.EXPO_OVERRIDE_METRO_CONFIG = previous;
+  }
 });

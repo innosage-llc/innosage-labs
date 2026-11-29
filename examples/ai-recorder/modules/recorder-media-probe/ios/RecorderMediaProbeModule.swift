@@ -10,10 +10,18 @@ public class RecorderMediaProbeModule: Module {
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
       else { throw CocoaError(.fileWriteInvalidFileName) }
       let library = docs.appendingPathComponent("recordings", isDirectory: true)
-      let source = library.appendingPathComponent(id + ".pending")
+      let imports = docs.appendingPathComponent(".recorder-imports", isDirectory: true)
+      let source = imports.appendingPathComponent(id + ".pending")
+      let stagedLabel = imports.appendingPathComponent(id + ".name")
+      let label = library.appendingPathComponent(id + ".name")
       let destination = library.appendingPathComponent(id)
-      guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0
+      guard renamex_np(stagedLabel.path, label.path, UInt32(RENAME_EXCL)) == 0
       else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+      if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) != 0 {
+        let error = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        try FileManager.default.removeItem(at: label)
+        throw error
+      }
     }
     AsyncFunction("decodedSamples") { (uri: String) -> Int in
       guard let url = URL(string: uri), url.isFileURL,
