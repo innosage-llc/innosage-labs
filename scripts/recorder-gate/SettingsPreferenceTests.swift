@@ -14,15 +14,21 @@ final class SettingsPreferenceTests: XCTestCase {
             XCTAssertTrue(preference.waitForExistence(timeout: 5), "Settings needs a service preference row")
             return preference
         }
+        func tapNearLeadingEdge(_ row: XCUIElement) {
+            XCTAssertLessThanOrEqual(row.frame.minX, 18)
+            XCTAssertGreaterThanOrEqual(row.frame.width, app.frame.width - 38)
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)).tap()
+        }
         app.launch()
-        preferenceRow(showing: "Staging").tap()
+        tapNearLeadingEdge(preferenceRow(showing: "Staging"))
         let direct = button("OpenAI")
         XCTAssertTrue(direct.waitForExistence(timeout: 5))
-        direct.tap()
+        tapNearLeadingEdge(direct)
         let manage = button("Manage service keys")
         XCTAssertTrue(manage.waitForExistence(timeout: 5))
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
-        manage.tap()
+        tapNearLeadingEdge(manage)
         XCTAssertTrue(app.secureTextFields["OpenAI API key"].firstMatch.waitForExistence(timeout: 5))
         app.terminate()
         app.launch()

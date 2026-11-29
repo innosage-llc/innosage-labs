@@ -1,6 +1,7 @@
+import { SettingsRow } from "./ui/SettingsRow";
 import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Host, Icon, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
+import { Host, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
 import { settingsAvailability, settingsCapabilities } from "./SettingsCapabilities";
 import { ServiceChoice } from "./ServiceChoice";
 import { gatewayAvailable } from "./GatewayConnection";
@@ -159,15 +160,8 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
             showManageKeys ? (
               ios ? (
                 <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-                  <Host matchContents={{ vertical: true }} style={{ width: '100%' }} colorScheme={mode}>
-                    <ListItem
-                      colors={{ containerColor: palette.surface, contentColor: palette.text, supportingContentColor: palette.muted }}
-                      supportingText={keyStatus}
-                      trailing={<Icon name="chevron.forward" size={20} color={palette.muted} />}
-                      onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
-                      <NativeText textStyle={{ fontWeight: '600' }}>Manage service keys</NativeText>
-                    </ListItem>
-                  </Host>
+                  <SettingsRow title="Manage service keys" value={keyStatus} disclosure disabled={busy}
+                    onPress={() => { setMessage(''); setManagingKeys(true); }} />
                 </View>
               ) : (
                 <Host matchContents={{ vertical: true }} colorScheme={mode}>
@@ -233,8 +227,6 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
 
 const styles = StyleSheet.create({
   iosGroup: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
     borderRadius: 12,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

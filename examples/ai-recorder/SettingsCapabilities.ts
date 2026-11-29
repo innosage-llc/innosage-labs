@@ -11,7 +11,7 @@ export function settingsCapabilities(service: ServiceId, proUpload: boolean, fre
 }
 
 export function settingsAvailability(service: ServiceId, caps: ReturnType<typeof settingsCapabilities>) {
-  if (service === 'openai') return 'OpenAI uses your project key and API quota. M4A recordings must be under 25 MB.';
+  if (service === 'openai') return 'Recordings go directly to OpenAI using your project key and API quota. M4A recordings must be under 25 MB.';
   const name = service === 'production' ? 'Production' : 'Staging';
   const free = caps.freeRoute
     ? `${name} Free is configured in this build for recordings up to 15 minutes and 50 MB. Guest access is provisioned on the first explicit submission.`

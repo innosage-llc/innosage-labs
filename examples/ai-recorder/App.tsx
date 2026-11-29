@@ -26,8 +26,7 @@ import { services } from './ServiceConfig';
 import { Directory, File, Paths } from 'expo-file-system';
 import { getDocumentAsync } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
-import { Host, Icon, ListItem, Text as NativeText } from '@expo/ui';
-import ChevronIcon from '@expo/material-symbols/chevron_right.xml';
+import { SettingsRow } from './ui/SettingsRow';
 import { getCaptureSession } from './captureOwner';
 
 // Web launch/navigation is supported; native filesystem capture/import is not.
@@ -496,27 +495,14 @@ function RecorderScreen() {
         onViewInLibrary={viewSavedRecording}
       /> : destination === 'settings' ? Platform.OS === 'android' ? (
         <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingTop: spacing.md }}>
-          <Host matchContents={{ vertical: true }} colorScheme={mode}>
-            <ListItem onPress={phase === 'idle' ? () => setShowPro(true) : undefined}
-              colors={{ containerColor: palette.background, contentColor: palette.text, supportingContentColor: palette.muted }}
-              supportingText={currentServiceText}
-              trailing={<Icon name={ChevronIcon} size={24} color={palette.muted} />}>
-              <NativeText textStyle={{ fontWeight: '600' }}>Transcription service</NativeText>
-            </ListItem>
-          </Host>
+          <SettingsRow title="Transcription service" value={currentServiceText} disclosure
+            disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
         </ScrollView>
       ) : Platform.OS === 'ios' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg }}>
           <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <Host matchContents={{ vertical: true }} style={{ width: '100%' }} colorScheme={mode}>
-              <ListItem
-                onPress={phase === 'idle' ? () => setShowPro(true) : undefined}
-                colors={{ containerColor: palette.surface, contentColor: palette.text, supportingContentColor: palette.muted }}
-                supportingText={currentServiceText}
-                trailing={<Icon name="chevron.forward" size={20} color={palette.muted} />}>
-                <NativeText textStyle={{ fontWeight: '600' }}>Transcription service</NativeText>
-              </ListItem>
-            </Host>
+            <SettingsRow title="Transcription service" value={currentServiceText} disclosure
+              disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
           </View>
         </ScrollView>
       ) : <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
@@ -550,7 +536,7 @@ const styles = StyleSheet.create({
   support: { fontSize: 14, lineHeight: 21 },
   cardTitle: { fontSize: 17, lineHeight: 24, fontWeight: '600' },
   valueCard: { padding: 20, gap: 12, borderRadius: 24 },
-  iosGroup: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  iosGroup: { borderRadius: 12, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   recordingBanner: { paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
   notice: { padding: 16, gap: 8 },
 });

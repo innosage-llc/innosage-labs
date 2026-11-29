@@ -113,7 +113,7 @@ test('iOS offers only usable defaults and routes a remembered Production choice 
   const transcript = readFileSync(resolve(root, 'Transcript.tsx'), 'utf8');
   const settings = readFileSync(resolve(root, 'ProSettings.tsx'), 'utf8');
   assert.match(choices, /filter\(id => canSelect\(id\) \|\| service === id\)/);
-  assert.match(choices, /!busy && selectable/);
+  assert.match(choices, /disabled=\{busy \|\| !selectable\}/);
   assert.match(transcript, /isProduction=\{service === 'production'\}/);
   assert.match(settings, /canSelect=\{id => capabilitiesFor\(id\)\.selectable\}/);
 });
