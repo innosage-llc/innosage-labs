@@ -31,7 +31,7 @@ class RecorderMediaProbeModule : Module() {
       try {
         android.system.Os.rename(staged.path, target.path)
       } catch (error: android.system.ErrnoException) {
-        android.system.Os.unlink(label.path)
+        android.system.Os.remove(label.path)
         throw error
       }
     }
