@@ -72,7 +72,7 @@ export async function platformGate({ platform, source, candidate, output, target
       command('xcrun', ['simctl', 'boot', uuid], { timeout: 30000 }); command('xcrun', ['simctl', 'bootstatus', uuid, '-b'], { timeout: 180000 });
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
-      command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift')]);
+      command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift'), process.execPath]);
       verifyXcodeEnvironment(join(app,'ios'));
       derived = join(output, 'derived');
       command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGNING_ALLOWED=NO']);

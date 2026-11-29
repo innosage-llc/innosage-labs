@@ -1,3 +1,4 @@
+import { checkBundleInputs } from './check-ios-bundle.mjs';
 import test from 'node:test';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -83,4 +84,13 @@ test('Expo can source its selected Node path while Xcode resolver overrides fail
   verifyXcodeEnvironment(ios);
   writeFileSync(join(ios,'.xcode.env.local'),'export EXPO_OVERRIDE_METRO_CONFIG=other');
   assert.throws(() => verifyXcodeEnvironment(ios),/Xcode bundle environment/);
+});
+
+test('the effective Xcode invocation rejects a changed entry after environment sourcing', t => {
+  const root = mkdtempSync(join(tmpdir(), 'library-effective-xcode-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,'other.ts'),'');
+  assert.throws(() => checkBundleInputs(root,{PROJECT_ROOT:root,ENTRY_FILE:'other.ts'}), /unexpected effective/);
+  writeFileSync(join(root,'.xcode.env.updates'),'export ENTRY_FILE=other.ts');
+  assert.throws(() => verifyXcodeEnvironment(root), /Xcode bundle environment/);
 });

@@ -30,3 +30,5 @@ Independent review on 6078e34 exposed a first-operation-only fault. Android now 
 
 4027270 review follow-up: the final Android rename now consumes the staging name and commits as the last operation. The mounted picker fault runs against read-only Library storage. A separate deterministic native collision calls the same production primitive against a reserved name and checks the label rollback. Each launch now also retains PID-scoped HTTP events. The gate checks generated Xcode environment files immediately before the Release build.
 The Markdown Files gate retains its native cancel/save and exact-byte checks. It waits for the remote picker to mount on a cold Simulator after recordings showed the Save UI opening beyond the prior six-second deadline.
+
+ff47de7 independent review confirmed Android publication, controls and the V6 artifact. The Release Simulator now checks the actual entry, Node, Expo CLI, bundling command and resolver overrides after the final Xcode environment source and before the React Native bundle invocation. A refresh failure after a committed import keeps a truthful saved message.

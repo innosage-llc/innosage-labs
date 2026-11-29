@@ -284,9 +284,10 @@ function RecorderScreen() {
     try {
       const result = await importLibraryAudio(pickAudio, () => `Import-${Date.now()}-${randomUUID()}.m4a`);
       setMessage(importMessages[result.kind]);
-      if (result.kind === 'saved') setFiles(listRecordings());
-    } catch {
-      setMessage('Could not import the audio. Check available storage and try again.');
+      if (result.kind === 'saved') {
+        try { setFiles(listRecordings()); }
+        catch { setMessage('Audio imported to this device. Reopen Library to refresh the list.'); }
+      }
     } finally {
       setCapturePhase('idle');
     }
