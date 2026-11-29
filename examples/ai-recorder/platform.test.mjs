@@ -116,7 +116,7 @@ test('iOS offers only usable defaults and routes a remembered Production choice 
   assert.match(choices, /service === 'production' [^\n]+unavailable on iOS/);
   assert.match(choices, /if \(id !== 'production'\) onChange/);
   assert.match(transcript, /isProduction=\{service === 'production'\}/);
-  assert.match(settings, /const canConfigureKey = isOpenAI \|\| supportsProUpload/);
+  assert.match(settings, /const canConfigureKey = capabilitiesFor\(service\)\.canManageKey/);
 });
 
 test('iOS config declares its identity and microphone purpose without broad file sharing', () => {

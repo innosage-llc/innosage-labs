@@ -73,6 +73,12 @@ export async function platformGate({ platform, source, candidate, output, target
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app, derived, fault, onFault })); receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
+      receipt.stage = 'settings-preference';
+      const settingsLog = command('xcodebuild', ['test-without-building', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder',
+        '-configuration', 'Release', '-derivedDataPath', derived, '-destination', `id=${uuid}`, '-parallel-testing-enabled', 'NO',
+        '-only-testing:StartupGateUITests/SettingsPreferenceTests/testDefaultSurvivesRelaunch',
+        '-resultBundlePath', join(output, 'settings.xcresult')]);
+      requireThat(/testDefaultSurvivesRelaunch.*passed/.test(settingsLog), 'Settings persistence test did not pass');
     } else if (platform === 'web') {
       receipt.stage = 'build'; const directory = join(output, 'export');
       command('./node_modules/.bin/expo', ['export', '--platform', 'web', '--output-dir', directory]);
