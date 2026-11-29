@@ -56,6 +56,16 @@ export function verifyMountedFile(root,platform,file) {
 }
 
 export function requiredOutcomes(source, candidate, paths) {
+  for (const dir of [source, join(source,'examples'), join(source,app)]) {
+    const manifests = [join(dir,'package.json')];
+    const settings = ['js','cjs','mjs','json','ts','cts','mts'].flatMap(ext =>
+      ['metro.config.'+ext, '.config/metro.'+ext].map(file => join(dir,file)));
+    requireThat(!settings.some(file => existsSync(file)) &&
+      manifests.every(file => !existsSync(file) || !Object.hasOwn(JSON.parse(readFileSync(file,'utf8')),'metro')),
+      'unregistered Recorder Metro resolver configuration');
+  }
+  requireThat(JSON.parse(readFileSync(join(source,app,'package.json'),'utf8')).main === 'index.ts',
+    'unregistered Recorder package entry');
   const read = file => readFileSync(join(source,file),'utf8');
   const git = (...args) => execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']});
   let base = candidate.base;
@@ -96,7 +106,7 @@ export function verifyOutcome(receipt, platform, candidate, artifact) {
   requireThat(receipt.outcome === 'library-import' && /^Import-\d+-[a-f0-9-]+\.m4a$/.test(receipt.id) &&
     receipt.sha256 === '07b0d24a10e960aa9b45bfff066318cd946da98d521d39b2ad2e51f8575fecb7', 'Library identity or fixture digest missing');
   if (platform === 'android') requireThat(receipt.airplaneMode === true && receipt.noDefaultNetwork === true &&
-    receipt.monitoredLaunches === 4 && receipt.reactNativeHttpAttempts === 0, 'missing emulator network controls');
+    receipt.monitoredLaunches === 4 && receipt.processProxyHttpAttempts === 0, 'missing emulator network controls');
   if (platform === 'ios') requireThat(receipt.offline === 'Simulator Recorder HTTP transport' && receipt.offlineLaunches === 4,
     'missing Simulator network failure controls');
   const cases = ['cancel','repeat','forged','damaged','save-failure','retry', 'offline-playback'];

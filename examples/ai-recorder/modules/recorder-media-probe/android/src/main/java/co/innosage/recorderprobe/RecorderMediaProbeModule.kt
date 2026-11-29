@@ -15,6 +15,16 @@ import java.io.File
 class RecorderMediaProbeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderMediaProbe")
+    // Both paths are in Recorder-owned internal storage. rename(2) is atomic
+    // on the same filesystem on every supported Android API, including 24–25.
+    AsyncFunction("promoteImport") { id: String ->
+      require(Regex("""Import-[0-9]+-[a-f0-9-]+\.m4a""").matches(id))
+      val dir = File(requireNotNull(appContext.reactContext).filesDir, "recordings")
+      val staged = File(dir, "$id.pending")
+      val target = File(dir, id)
+      require(staged.isFile && !target.exists())
+      android.system.Os.rename(staged.path, target.path)
+    }
     AsyncFunction("decodedSamples") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {
         val source = Uri.parse(uri)

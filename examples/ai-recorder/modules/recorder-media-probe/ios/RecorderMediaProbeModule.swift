@@ -1,9 +1,20 @@
 import AVFoundation
+import Darwin
 import ExpoModulesCore
 
 public class RecorderMediaProbeModule: Module {
   public func definition() -> ModuleDefinition {
     Name("RecorderMediaProbe")
+    AsyncFunction("promoteImport") { (id: String) in
+      guard id.range(of: #"^Import-[0-9]+-[a-f0-9-]+\.m4a$"#, options: .regularExpression) != nil,
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+      else { throw CocoaError(.fileWriteInvalidFileName) }
+      let library = docs.appendingPathComponent("recordings", isDirectory: true)
+      let source = library.appendingPathComponent(id + ".pending")
+      let destination = library.appendingPathComponent(id)
+      guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0
+      else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    }
     AsyncFunction("decodedSamples") { (uri: String) -> Int in
       guard let url = URL(string: uri), url.isFileURL,
             let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,

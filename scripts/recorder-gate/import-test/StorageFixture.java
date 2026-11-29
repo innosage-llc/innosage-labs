@@ -4,41 +4,82 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.os.Bundle;
 import android.content.SharedPreferences;
-import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.URL;
+import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
+
 import java.security.MessageDigest;
-import java.util.Arrays;
+import android.os.FileObserver;
 
 // Installed only on the gate emulator. The OS verifies this test APK's signature
 // against the app. It needs no permissions or product-side test switches.
 public class StorageFixture extends Instrumentation {
-  // Instrument the installed Release app's React Native HTTP builder before the Activity
-  // starts. Keep counts across the cold launches. No request URLs or bodies are recorded.
-  private void observeRequests(SharedPreferences counts) throws Exception {
-    ClassLoader loader = getTargetContext().getClassLoader();
-    Class<?> builder = loader.loadClass("com.facebook.react.modules.network.CustomClientBuilder");
-    Class<?> networking = loader.loadClass("com.facebook.react.modules.network.NetworkingModule");
-    Object observer = Proxy.newProxyInstance(loader, new Class<?>[]{builder}, (proxy, method, args) -> {
-      if (method.getName().equals("apply")) {
-        synchronized (counts) {
-          counts.edit().putInt("requests", counts.getInt("requests", 0) + 1).commit();
-        }
+  private FileObserver promotionFault;
+
+  private void armPromotionFault(File directory, SharedPreferences counts) {
+    promotionFault = new FileObserver(directory.getPath(), FileObserver.CREATE) {
+      @Override public void onEvent(int event, String name) {
+        if (name == null || !name.matches("Import-[0-9]+-[a-f0-9-]+\\.m4a\\.pending")) return;
+        String id = name.substring(0, name.length() - ".pending".length());
+        // A directory cannot be replaced by the production rename of a regular file.
+        // Leave it empty and remove only this fixture-owned path on the cold check.
+        if (new File(directory, id).mkdir()) counts.edit().putString("obstruction", id).commit();
       }
-      return null;
+    };
+    promotionFault.startWatching();
+  }
+
+  // The app's HttpURLConnection and OkHttp transports use the process proxy
+  // selector. Count HTTP(S) attempts before DNS and route them only to loopback.
+  private void observeRequests(SharedPreferences counts, String okHttpClass) throws Exception {
+    Proxy closed = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 9));
+    ProxySelector.setDefault(new ProxySelector() {
+      @Override public List<Proxy> select(URI uri) {
+        if ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) {
+          synchronized (counts) {
+            String key = "library-control.invalid".equals(uri.getHost()) ? "controls" : "requests";
+            counts.edit().putInt(key, counts.getInt(key, 0) + 1).commit();
+          }
+          return Collections.singletonList(closed);
+        }
+        return Collections.singletonList(Proxy.NO_PROXY);
+      }
+      @Override public void connectFailed(URI uri, SocketAddress address, IOException failure) {}
     });
-    networking.getMethod("setCustomClientBuilder", builder).invoke(null, observer);
-    // Exercise the production builder callback with no socket or real URL.
-    Class<?> clientBuilder = loader.loadClass("okhttp3.OkHttpClient$Builder");
-    Object companion = networking.getField("Companion").get(null);
-    java.lang.reflect.Method apply = companion.getClass().getDeclaredMethod("applyCustomBuilder", clientBuilder);
-    apply.setAccessible(true);
-    int before = counts.getInt("requests", 0);
-    apply.invoke(companion, clientBuilder.getConstructor().newInstance());
-    if (counts.getInt("requests", 0) != before + 1) throw new Exception("Missing HTTP positive control");
-    if (!counts.edit().putInt("requests", before).putInt("launches", counts.getInt("launches", 0) + 1).commit())
-      throw new Exception("HTTP observer unavailable");
+    int before = counts.getInt("controls", 0);
+    java.net.HttpURLConnection probe = (java.net.HttpURLConnection)
+        new URL("https://library-control.invalid/").openConnection();
+    probe.setConnectTimeout(1000);
+    try {
+      probe.connect();
+      throw new IllegalStateException("loopback rejection control unexpectedly connected");
+    } catch (IOException expected) {
+      if (counts.getInt("controls", 0) <= before) throw new IOException("proxy selector did not observe control", expected);
+    } finally { probe.disconnect(); }
+    // Expo fetch creates its OkHttp client lazily. Verify the client shipped in this
+    // exact minified APK captured our selector. Its mapped class name comes from R8.
+    Class<?> clientType = getTargetContext().getClassLoader().loadClass(okHttpClass);
+    Object client = clientType.getConstructor().newInstance();
+    int controls = counts.getInt("controls", 0);
+    for (java.lang.reflect.Field field : clientType.getDeclaredFields()) {
+      if (field.getType() != ProxySelector.class) continue;
+      field.setAccessible(true);
+      ProxySelector clientSelector = (ProxySelector) field.get(client);
+      if (clientSelector != ProxySelector.getDefault()) throw new IOException("OkHttp bypassed observer");
+      if (!clientSelector.select(URI.create("https://library-control.invalid/")).equals(Collections.singletonList(closed)))
+        throw new IOException("OkHttp control escaped loopback");
+    }
+    if (counts.getInt("controls", 0) != controls + 1) throw new IOException("missing OkHttp control");
+    if (!counts.edit().putInt("launches", counts.getInt("launches", 0) + 1).commit())
+      throw new IOException("could not save launch observation");
   }
 
   public void onCreate(Bundle args) {
@@ -46,12 +87,19 @@ public class StorageFixture extends Instrumentation {
     Bundle result = new Bundle();
     try {
       File dir = new File(getTargetContext().getFilesDir(), "recordings");
-      byte[] sentinel = "Library Import storage fixture".getBytes("UTF-8");
       SharedPreferences counts = getTargetContext().getSharedPreferences("library_import_gate", 0);
       switch (args.getString("mode", "")) {
         case "observe":
-          observeRequests(counts);
-          android.util.Log.i("LibraryImportControl", "ready " + args.getString("run"));
+          new Thread(() -> {
+            try {
+              observeRequests(counts, args.getString("okHttpClass"));
+              if (counts.getBoolean("blockPromotion", false)) armPromotionFault(dir, counts);
+              android.util.Log.i("LibraryImportControl", "ready " + args.getString("run"));
+            } catch (Exception failure) {
+              android.util.Log.e("LibraryImportControl", "probe failed", failure);
+              finish(Activity.RESULT_CANCELED, new Bundle());
+            }
+          }, "library-http-control").start();
           // The shell starts MainActivity in this instrumented process.
           return;
         case "network":
@@ -59,14 +107,17 @@ public class StorageFixture extends Instrumentation {
           result.putString("requests", Integer.toString(counts.getInt("requests", 0)));
           break;
         case "block":
-          if (dir.isDirectory() && dir.list().length == 0 && !dir.delete()) throw new Exception("Fixture directory busy");
-          if (!dir.createNewFile()) throw new Exception("Expected fresh Library");
-          try (FileOutputStream out = new FileOutputStream(dir)) { out.write(sentinel); }
+          if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("fixture directory unavailable");
+          if (dir.list().length != 0) throw new IOException("expected an empty fixture Library");
+          counts.edit().putBoolean("blockPromotion", true).commit();
           break;
         case "unblock":
-          if (!dir.isFile() || dir.length() != sentinel.length ||
-              !Arrays.equals(java.nio.file.Files.readAllBytes(dir.toPath()), sentinel) || !dir.delete())
-            throw new Exception("Unexpected fixture state");
+          String id = counts.getString("obstruction", "");
+          if (!id.matches("Import-[0-9]+-[a-f0-9-]+\\.m4a")) throw new IOException("promotion fault never fired");
+          File obstruction = new File(dir, id);
+          if (dir.list().length != 1 || !obstruction.isDirectory() || !obstruction.delete())
+            throw new IOException("promotion left a recording or sidecar at cold reopen");
+          counts.edit().remove("obstruction").remove("blockPromotion").commit();
           break;
         case "inspect":
           File[] files = dir.listFiles();

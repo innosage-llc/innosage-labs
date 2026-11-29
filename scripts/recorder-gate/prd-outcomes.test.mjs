@@ -44,3 +44,10 @@ test('an unregistered App.ts shadowing the mounted Recorder entry is rejected', 
   writeFileSync(join(root,'App.ts'),'');
   assert.throws(() => verifyMountedFile(root,'ios','App.tsx'),/ambiguous entry/);
 });
+
+test('a custom Metro resolver cannot redirect the registered Recorder entry', t => {
+  const root = mkdtempSync(join(tmpdir(), 'library-resolver-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,'metro.config.js'),'module.exports = {};');
+  assert.throws(() => requiredOutcomes(root,{},['metro.config.js']), /unregistered Recorder Metro/);
+});

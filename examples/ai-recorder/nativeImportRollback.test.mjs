@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 // Exercise the native adapter's directory listing and rollback through the Expo
-// API boundary. Model the old Android rename fallback failing after its copy.
-test('a partially promoted native import disappears on reopen and can be retried', async t => {
+// API boundary. A failed atomic rename must discard both staging files.
+test('a failed native promotion disappears on reopen and can be retried', async t => {
   const files = new Map();
   let failPromotion = true;
   class File {
@@ -15,8 +15,8 @@ test('a partially promoted native import disappears on reopen and can be retried
     write(bytes) { files.set(this.name, bytes); }
     delete() { files.delete(this.name); }
     rename(name) {
+      if (failPromotion) throw Error('injected rename failure');
       files.set(name, files.get(this.name));
-      if (failPromotion) throw Error('injected partial rename');
       this.delete();
       this.name = name;
     }
@@ -32,7 +32,7 @@ test('a partially promoted native import disappears on reopen and can be retried
   const sources = {
     'expo-file-system': "export const {File,Directory}=globalThis[Symbol.for('test.import.expo')]; export const Paths={}, FileMode={};",
     'expo-document-picker': "export async function getDocumentAsync(){return {assets:[{uri:'cache',name:'tone.M4A'}]}}",
-    'expo': 'export function requireNativeModule(){}',
+    'expo': "export function requireNativeModule(){return {promoteImport(id){const {File}=globalThis[Symbol.for('test.import.expo')];new File(id+'.pending').rename(id)}}}",
   };
   const hooks = registerHooks({resolve(name, context, next) {
     return Object.hasOwn(sources,name) ? {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(sources[name])} : next(name,context);
@@ -43,7 +43,7 @@ test('a partially promoted native import disappears on reopen and can be retried
   const original = Buffer.from([1,2,3,4]);
   files.set('cache',original);
   const picked = await adapter.pickAudio();
-  await assert.rejects(picked.commit('import.m4a'),/partial rename/);
+  await assert.rejects(picked.commit('import.m4a'),/rename failure/);
   picked.dispose();
   const reopened = await load(2);
   assert.deepEqual(reopened.listRecordings(),[]);

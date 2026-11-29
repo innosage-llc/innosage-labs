@@ -76,10 +76,14 @@ def tap(label, prefix=False, repeat=False):
 def no_default_network():
     return re.search(r'^Active default network: none$', adb('shell','dumpsys','connectivity'), re.M | re.I) is not None
 
+mapping = (app/'android/app/build/outputs/mapping/release/mapping.txt').read_text()
+ok_http = re.search(r'^okhttp3\.OkHttpClient -> ([^:]+):$', mapping, re.M)
+assert ok_http, 'missing shipped OkHttp client in the exact Release mapping'
+
 def launch():
     assert no_default_network(), 'emulator still has a default network'
     marker = uuid.uuid4().hex
-    adb('shell','am','instrument','-e','mode','observe','-e','run',marker,'co.innosage.labs.importfixture/.StorageFixture')
+    adb('shell','am','instrument','-e','mode','observe','-e','run',marker,'-e','okHttpClass',ok_http[1],'co.innosage.labs.importfixture/.StorageFixture')
     for _ in range(25):
         if 'ready ' + marker in adb('logcat','-d','-s','LibraryImportControl:I'):
             break
@@ -125,8 +129,7 @@ find('Choose an M4A containing an MP4 audio track.')
 select('Labs146Damaged.m4a')
 find('Choose an M4A containing an MP4 audio track.')
 assert storage('inspect').get('count') == '0'
-# The app must already be mounted when the path becomes unavailable. Instrumentation
-# runs before launch so listRecordings must also tolerate the missing directory.
+# Obstruct the real final rename after staging starts. Restart before inspecting cleanup.
 storage('block')
 launch()
 select(label)
@@ -134,6 +137,7 @@ find('Could not import the audio. Check available storage and try again.')
 storage('unblock')
 assert storage('inspect').get('count') == '0'
 launch()
+assert not any(n.get('text','').startswith(label) for n in nodes())
 select(label)
 find(label,True)
 (out/'library-android.png').write_bytes(run(['adb','-s',serial,'exec-out','screencap','-p']))
@@ -150,5 +154,5 @@ assert storage('inspect') == first
 network = storage('network')
 assert network.get('launches') == '4' and network.get('requests') == '0' and no_default_network(), network
 (out/'library-android.json').write_text(json.dumps({'id':first['id'],'sha256':expected,'airplaneMode':True,
-    'noDefaultNetwork':True,'monitoredLaunches':int(network['launches']),'reactNativeHttpAttempts':int(network['requests']),
+    'noDefaultNetwork':True,'monitoredLaunches':int(network['launches']),'processProxyHttpAttempts':int(network['requests']),
     'cases':['cancel','repeat','forged','damaged','save-failure','retry','offline-playback']}))
