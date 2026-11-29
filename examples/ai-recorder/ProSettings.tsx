@@ -32,7 +32,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   const environment = service === "production" ? "Production" : "Staging";
   const canConfigureKey = capabilitiesFor(service).canManageKey;
   const [hasKey, setHasKey] = useState(false);
-  const [configured, setConfigured] = useState(false);
+  const [configured, setConfigured] = useState<boolean>();
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -42,7 +42,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
       setService(id);
       const profile = await accessFor(id).profile();
       if (active) setConfigured(!!profile);
-    }).catch(() => { if (active) setMessage("Could not read the transcription settings."); })
+    }).catch(() => { if (active) setMessage("Could not read the saved transcription settings."); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, []);
@@ -54,11 +54,16 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     key.set("");
     setHasKey(false);
     try {
-      const profile = await accessFor(id).profile();
       await selectService(id);
       setService(id);
-      setConfigured(!!profile);
-      setMessage("Default saved for new transcriptions. Existing jobs keep their service.");
+      setConfigured(undefined);
+      try {
+        const profile = await accessFor(id).profile();
+        setConfigured(!!profile);
+        setMessage("Default saved for new transcriptions. Existing jobs keep their service.");
+      } catch {
+        setMessage("Default saved. Could not read the key status for this service.");
+      }
     } catch {
       setMessage("Could not change service. Previous selection retained.");
     } finally { working.current = false; setBusy(false); }

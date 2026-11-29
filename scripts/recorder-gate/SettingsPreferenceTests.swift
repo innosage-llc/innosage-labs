@@ -7,14 +7,15 @@ final class SettingsPreferenceTests: XCTestCase {
         func button(_ label: String) -> XCUIElement {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
         }
-        func enterSettings() {
+        func preferenceRow(showing service: String) -> XCUIElement {
             app.buttons["Settings"].firstMatch.tap()
-            let preference = button("Transcription service")
+            let preference = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
+                "Transcription service", service, service)).firstMatch
             XCTAssertTrue(preference.waitForExistence(timeout: 5), "Settings needs a service preference row")
-            preference.tap()
+            return preference
         }
         app.launch()
-        enterSettings()
+        preferenceRow(showing: "Staging").tap()
         let direct = button("OpenAI")
         XCTAssertTrue(direct.waitForExistence(timeout: 5))
         direct.tap()
@@ -22,12 +23,9 @@ final class SettingsPreferenceTests: XCTestCase {
         XCTAssertTrue(manage.waitForExistence(timeout: 5))
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         manage.tap()
-        XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["OpenAI API key"].firstMatch.waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
-        app.buttons["Settings"].firstMatch.tap()
-        let saved = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "OpenAI")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 5), "Settings must show the persisted default after a cold launch")
+        XCTAssertTrue(preferenceRow(showing: "OpenAI").isHittable)
     }
 }
