@@ -17,11 +17,12 @@ public final class ImportFiles {
     File label = new File(library, id + ".name");
     File target = new File(library, id);
     if (!audio.isFile() || !stagedLabel.isFile()) throw new IOException("Incomplete staged recording");
-    // The exclusive sidecar link reserves this ID across concurrent imports.
-    Os.link(stagedLabel.getPath(), label.getPath());
+    // createNewFile uses O_EXCL. Android's application sandbox permits creating
+    // a file and renaming within private storage, including on API 24.
+    if (!label.createNewFile()) throw new IOException("Recording ID already reserved");
     try {
       if (target.exists()) throw new IOException("Recording ID already exists");
-      Os.remove(stagedLabel.getPath());
+      Os.rename(stagedLabel.getPath(), label.getPath());
       // Both directories belong to Recorder on the same filesystem. This final
       // rename commits the audio and consumes its staging name in one operation.
       Os.rename(audio.getPath(), target.getPath());

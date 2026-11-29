@@ -32,3 +32,5 @@ Independent review on 6078e34 exposed a first-operation-only fault. Android now 
 The Markdown Files gate retains its native cancel/save and exact-byte checks. It waits for the remote picker to mount on a cold Simulator after recordings showed the Save UI opening beyond the prior six-second deadline.
 
 ff47de7 independent review confirmed Android publication, controls and the V6 artifact. The Release Simulator now checks the actual entry, Node, Expo CLI, bundling command and resolver overrides after the final Xcode environment source and before the React Native bundle invocation. A refresh failure after a committed import keeps a truthful saved message.
+
+The real Android app sandbox rejected hard links on the API 35 emulator. Switched ID reservation to exclusive file creation followed by atomic renames in private storage. Both cold failure paths still use normal Android filesystem operations.

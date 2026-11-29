@@ -286,7 +286,7 @@ function RecorderScreen() {
       setMessage(importMessages[result.kind]);
       if (result.kind === 'saved') {
         try { setFiles(listRecordings()); }
-        catch { setMessage('Audio imported to this device. Reopen Library to refresh the list.'); }
+        catch { setMessage('Audio imported to this device. Restart Recorder to refresh the list.'); }
       }
     } finally {
       setCapturePhase('idle');
