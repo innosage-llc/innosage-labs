@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
 import { Host, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
+import { settingsCapabilities } from "./SettingsCapabilities";
 import { ServiceChoice } from "./ServiceChoice";
 import { gatewayAvailable } from "./GatewayConnection";
 import { supportsProUpload } from "./NativeUpload";
@@ -15,6 +16,10 @@ function accessFor(id: ServiceId) {
   return id === 'openai' ? openAIAccess : clientForService(id);
 }
 
+function capabilitiesFor(id: ServiceId) {
+  return settingsCapabilities(id, supportsProUpload, id !== 'openai' && gatewayAvailable(id));
+}
+
 export function ProSettings({ onClose }: { onClose: () => void }) {
   const { mode, palette, spacing, typography } = useTheme();
   const android = Platform.OS === 'android';
@@ -25,7 +30,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   const access = accessFor(service);
   const isOpenAI = service === "openai";
   const environment = service === "production" ? "Production" : "Staging";
-  const canConfigureKey = isOpenAI || supportsProUpload;
+  const canConfigureKey = capabilitiesFor(service).canManageKey;
   const [hasKey, setHasKey] = useState(false);
   const [configured, setConfigured] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -33,14 +38,16 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     let active = true;
     void selectedService().then(async id => {
+      if (!active) return;
+      setService(id);
       const profile = await accessFor(id).profile();
-      if (active) { setService(id); setConfigured(!!profile); }
+      if (active) setConfigured(!!profile);
     }).catch(() => { if (active) setMessage("Could not read the transcription settings."); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, []);
   async function changeService(id: ServiceId) {
-    if (busy || working.current || id === service) return;
+    if (busy || working.current || id === service || !capabilitiesFor(id).selectable) return;
     working.current = true;
     setBusy(true);
     setMessage("");
