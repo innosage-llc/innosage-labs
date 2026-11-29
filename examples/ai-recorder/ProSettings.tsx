@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
-import { Host, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Host, Icon, ListItem, Text as NativeText, TextInput, useNativeState } from "@expo/ui";
+import ChevronIcon from "@expo/material-symbols/chevron_right.xml";
 import { settingsCapabilities } from "./SettingsCapabilities";
 import { ServiceChoice } from "./ServiceChoice";
 import { gatewayAvailable } from "./GatewayConnection";
@@ -20,21 +21,46 @@ function capabilitiesFor(id: ServiceId) {
   return settingsCapabilities(id, supportsProUpload, id !== 'openai' && gatewayAvailable(id));
 }
 
+function serviceAvailabilityDescription(id: ServiceId, caps: ReturnType<typeof capabilitiesFor>) {
+  if (id === 'openai') {
+    return 'OpenAI is direct with your OpenAI Platform project key. Recordings go directly to OpenAI and use your project’s API quota.';
+  }
+  const environment = id === 'production' ? 'Production' : 'Staging';
+  if (caps.freeRoute) {
+    return caps.canManageKey
+      ? `${environment} Free route is configured in this build; guest access is provisioned only on your first explicit submission. You can also add and verify an optional ${environment} Pro key.`
+      : `${environment} Free route is configured in this build; guest access is provisioned only on your first explicit submission. Pro uploads are unavailable on this device.`;
+  }
+  return caps.canManageKey
+    ? `${environment} Free is unavailable in this build. A ${environment} Pro key is required.`
+    : `${environment} Free is unavailable in this build and Pro is unavailable on this device.`;
+}
+
+function keyStatusLabel(configured: boolean | undefined, busy: boolean) {
+  if (configured === undefined) return busy ? 'Loading…' : 'Key status unavailable';
+  return configured ? 'Key saved' : 'No key saved for this service';
+}
+
 export function ProSettings({ onClose }: { onClose: () => void }) {
   const { mode, palette, spacing, typography } = useTheme();
   const android = Platform.OS === 'android';
+  const ios = Platform.OS === 'ios';
+  const native = android || ios;
   const [managingKeys, setManagingKeys] = useState(false);
   const working = useRef(false);
   const key = useNativeState("");
   const [service, setService] = useState<ServiceId>("staging");
   const access = accessFor(service);
   const isOpenAI = service === "openai";
-  const environment = service === "production" ? "Production" : "Staging";
-  const canConfigureKey = capabilitiesFor(service).canManageKey;
+  const capabilities = capabilitiesFor(service);
+  const canConfigureKey = capabilities.canManageKey;
   const [hasKey, setHasKey] = useState(false);
   const [configured, setConfigured] = useState<boolean>();
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
+  const showManageKeys = canConfigureKey || configured === true;
+  const keyStatus = keyStatusLabel(configured, busy);
+  const availabilityDescription = serviceAvailabilityDescription(service, capabilities);
   useEffect(() => {
     let active = true;
     void selectedService().then(async id => {
@@ -118,42 +144,60 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
   }
   return (
     <Modal onRequestClose={goBack}>
-      <DetailShell title={android ? managingKeys ? 'Transcription service' : 'Settings' : 'Transcription service'}
-        quietTitle={android} onBack={goBack} backLabel={managingKeys ? 'Back to transcription service' : 'Back to settings'} backDisabled={busy}>
-        <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
+      <DetailShell
+        title={android
+          ? (managingKeys ? 'Transcription service' : 'Settings')
+          : managingKeys ? 'Service keys' : 'Transcription service'}
+        quietTitle={android}
+        onBack={goBack}
+        backLabel={managingKeys ? 'Back to transcription service' : 'Back to settings'}
+        backDisabled={busy}>
+        <KeyboardAvoidingView behavior={ios ? "padding" : "height"} style={{ flex: 1 }}>
         <ScrollView
+          contentInsetAdjustmentBehavior={ios ? "automatic" : undefined}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: android ? spacing.xxl : spacing.lg, gap: spacing.md }}
         >
           {!managingKeys ? <>
             {android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Transcription service</Text> : null}
             <Text style={{ color: palette.muted }}>
-              {android ? 'Applies to new transcriptions. Existing jobs keep their original service.' : 'Choose the service for new transcriptions.'}
+              {native ? 'Applies to new transcriptions. Existing jobs keep their original service.' : 'Choose the service for new transcriptions.'}
             </Text>
             <ServiceChoice service={service} busy={busy} onChange={id => void changeService(id)} />
+            {ios ? <Text style={{ color: palette.muted }}>{availabilityDescription}</Text> : null}
           </> : null}
-          {android && !managingKeys ? (
-            <Host matchContents={{ vertical: true }} colorScheme={mode}>
-              <ListItem colors={{ containerColor: palette.background, contentColor: palette.text }}
-                onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
-                <NativeText>Manage service keys</NativeText>
-              </ListItem>
-            </Host>
+          {native && !managingKeys ? (
+            showManageKeys ? (
+              ios ? (
+                <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+                  <Host matchContents={{ vertical: true }} style={{ width: '100%' }} colorScheme={mode}>
+                    <ListItem
+                      colors={{ containerColor: palette.surface, contentColor: palette.text, supportingContentColor: palette.muted }}
+                      supportingText={keyStatus}
+                      trailing={<Icon name={ChevronIcon} size={20} color={palette.muted} />}
+                      onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
+                      <NativeText textStyle={{ fontWeight: '600' }}>Manage service keys</NativeText>
+                    </ListItem>
+                  </Host>
+                </View>
+              ) : (
+                <Host matchContents={{ vertical: true }} colorScheme={mode}>
+                  <ListItem colors={{ containerColor: palette.background, contentColor: palette.text }}
+                    onPress={!busy ? () => { setMessage(''); setManagingKeys(true); } : undefined}>
+                    <NativeText>Manage service keys</NativeText>
+                  </ListItem>
+                </Host>
+              )
+            ) : null
           ) : <>
           {android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Service keys</Text> : null}
           <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>{services[service].label}</Text>
           <Text style={{ color: palette.muted }}>
-            {isOpenAI ? 'Use your OpenAI Platform project key. Recordings go directly to OpenAI and use your project’s API quota.'
-              : !supportsProUpload ? service === 'production'
-                ? 'Production Pro is unavailable on iOS. Select Staging Free access or OpenAI direct.'
-                : 'Use Free access for staging transcriptions. Pro uploads are unavailable on iOS.'
-              : gatewayAvailable(service)
-                ? `Free guest access is available. Add and verify an optional ${environment} Pro key.`
-                : `${environment} Free access is unavailable in this build. A ${environment} Pro key is required.`}
+            {availabilityDescription}
             {' '}Keys are saved separately. Changing service does not transfer your key or restart existing jobs.
           </Text>
           <Text style={{ color: palette.text }}>
-            {configured ? "Key saved" : "No key saved for this service"}
+            {keyStatus}
           </Text>
           {canConfigureKey ? <>
           <Text style={{ color: palette.text }}>
@@ -181,7 +225,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
           <ActionButton title={busy ? "Checking…" : "Verify and save key"} variant="primary"
             disabled={busy || !hasKey} onPress={save} />
           </> : null}
-          {configured ? (
+          {configured === true ? (
             <ActionButton title="Remove key" variant="outlined" disabled={busy} onPress={remove} />
           ) : null}
           </>}
@@ -200,3 +244,12 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  iosGroup: {
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+});

@@ -142,7 +142,8 @@ function RecorderScreen() {
   const [sharePending, setSharePending] = useState(false);
   const [handoff, dispatchHandoff] = useReducer(handoffReducer, initialHandoff);
   const library = useRef<LibraryViewHandle>(null);
-  const [serviceLabel, setServiceLabel] = useState<string>(services.staging.label);
+  const [serviceLabel, setServiceLabel] = useState<string>();
+  const [serviceState, setServiceState] = useState<'loading' | 'ready' | 'error'>('loading');
   const player = useAudioPlayer();
   const playback = useAudioPlayerStatus(player);
   // Clear before the old player's deferred release; old cleanup cannot clear a newer binding.
@@ -197,9 +198,23 @@ function RecorderScreen() {
 
   useEffect(() => {
     let current = true;
-    void selectedService().then(id => { if (current) setServiceLabel(services[id].label); }).catch(() => {});
+    void selectedService()
+      .then(id => {
+        if (!current) return;
+        setServiceLabel(services[id].label);
+        setServiceState('ready');
+      })
+      .catch(() => {
+        if (!current) return;
+        setServiceLabel(undefined);
+        setServiceState('error');
+      });
     return () => { current = false; };
   }, [showPro]);
+
+  const currentServiceText = serviceState === 'ready' && serviceLabel
+    ? serviceLabel
+    : serviceState === 'loading' ? 'Loading…' : 'Unavailable';
 
   function navigate(next: RootDestination) {
     if (!canSwitchDestination(session.getSnapshot().phase) || next === destination) return;
@@ -484,18 +499,32 @@ function RecorderScreen() {
           <Host matchContents={{ vertical: true }} colorScheme={mode}>
             <ListItem onPress={phase === 'idle' ? () => setShowPro(true) : undefined}
               colors={{ containerColor: palette.background, contentColor: palette.text, supportingContentColor: palette.muted }}
-              supportingText={serviceLabel}
+              supportingText={currentServiceText}
               trailing={<Icon name={ChevronIcon} size={24} color={palette.muted} />}>
               <NativeText textStyle={{ fontWeight: '600' }}>Transcription service</NativeText>
             </ListItem>
           </Host>
+        </ScrollView>
+      ) : Platform.OS === 'ios' ? (
+        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg }}>
+          <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Host matchContents={{ vertical: true }} style={{ width: '100%' }} colorScheme={mode}>
+              <ListItem
+                onPress={phase === 'idle' ? () => setShowPro(true) : undefined}
+                colors={{ containerColor: palette.surface, contentColor: palette.text, supportingContentColor: palette.muted }}
+                supportingText={currentServiceText}
+                trailing={<Icon name={ChevronIcon} size={20} color={palette.muted} />}>
+                <NativeText textStyle={{ fontWeight: '600' }}>Transcription service</NativeText>
+              </ListItem>
+            </Host>
+          </View>
         </ScrollView>
       ) : <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Services and access</Text>
         <Text style={[styles.copy, { color: palette.muted }]}>Recordings and saved results stay on this device. Services are used only when you request transcription or a summary.</Text>
         <View style={[styles.valueCard, { backgroundColor: palette.surface }]}>
           <Text style={[styles.cardTitle, { color: palette.text }]}>Transcription service</Text>
-          <Text style={[styles.support, { color: palette.muted }]}>{serviceLabel}</Text>
+          <Text style={[styles.support, { color: palette.muted }]}>{currentServiceText}</Text>
           <Text style={[styles.support, { color: palette.muted }]}>Choose the service for new transcriptions. Existing jobs keep the service they started with.</Text>
           <ActionButton title="Choose service and manage keys" variant="primary" disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
         </View>
@@ -521,6 +550,7 @@ const styles = StyleSheet.create({
   support: { fontSize: 14, lineHeight: 21 },
   cardTitle: { fontSize: 17, lineHeight: 24, fontWeight: '600' },
   valueCard: { padding: 20, gap: 12, borderRadius: 24 },
+  iosGroup: { borderRadius: 12, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   recordingBanner: { paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
   notice: { padding: 16, gap: 8 },
 });
