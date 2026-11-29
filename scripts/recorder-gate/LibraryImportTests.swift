@@ -38,11 +38,36 @@ final class LibraryImportTests: XCTestCase {
         if open.waitForExistence(timeout: 1), open.isEnabled { open.tap() }
     }
 
-    func testCancelRepeatAndReject() {
+    // Sample the empty Library gutter outside the native toolbar and tab buttons.
+    // App screenshots use device pixels; crop before converting each pixel to sRGB.
+    private func assertContinuousLibrarySurface(_ screenshot: XCUIScreenshot) throws {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        func rgb(_ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
+            let rect = CGRect(x: floor(x * CGFloat(image.width)), y: floor(y * CGFloat(image.height)),
+                              width: 1, height: 1)
+            let sample = try XCTUnwrap(image.cropping(to: rect))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: bytes, count: 3))
+        }
+        for x: CGFloat in [0.02, 0.98] {
+            let page = try rgb(x, 0.50)
+            for y: CGFloat in [0.04, 0.11, 0.96] {
+                XCTAssertEqual(try rgb(x, y), page, "Library background changes at (\(x), \(y))")
+            }
+        }
+    }
+
+    func testCancelRepeatAndReject() throws {
         XCTAssertEqual(app.buttons.matching(identifier: "Import audio").count, 1)
         XCTAssertEqual(action.label, "Import audio")
         XCTAssertTrue(action.isEnabled && action.isHittable)
-        let picture = XCTAttachment(screenshot: app.screenshot())
+        let screenshot = app.screenshot()
+        try assertContinuousLibrarySurface(screenshot)
+        let picture = XCTAttachment(screenshot: screenshot)
         picture.name = "Library import toolbar"
         picture.lifetime = .keepAlways
         add(picture)

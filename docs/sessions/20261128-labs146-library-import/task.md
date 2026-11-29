@@ -35,3 +35,5 @@ ff47de7 independent review confirmed Android publication, controls and the V6 ar
 
 The real Android app sandbox rejected hard links on the API 35 emulator. Switched ID reservation to exclusive file creation followed by atomic renames in private storage. Both cold failure paths still use normal Android filesystem operations.
 Updated the required generated-XCTest-project fixture to include the Expo build phase and its selected Node runtime. It now checks the bundle guard executes after environment loading and directly before the React Native invocation.
+
+Build 19 surface follow-up (#139/#146). Release iPhone 17 Pro showed white shell bands above and below the #FFFBFE page on Record, Library and Settings in both system appearances. Android's exposed light/dark strips matched its semantic page color. Apply the shared background at the native scene boundary and sample the mounted Library's two gutters in the existing Release XCTest. Keep the present iOS light policy, native navigation, import behavior and Android/Web implementations.
