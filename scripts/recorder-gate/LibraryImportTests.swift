@@ -8,6 +8,9 @@ final class LibraryImportTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app.launchEnvironment["RECORDER_LIBRARY_OFFLINE_RUN"] = UUID().uuidString
+        if name.contains("testCancelRepeatAndReject") {
+            app.launchEnvironment["RECORDER_OBSERVE_PICKER_BUSY"] = "1"
+        }
         app.launch()
         let tab = app.buttons.matching(NSPredicate(format: "label IN %@", ["Library", "folder"])).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 12))
@@ -37,12 +40,16 @@ final class LibraryImportTests: XCTestCase {
 
     func testCancelRepeatAndReject() {
         XCTAssertEqual(app.buttons.matching(identifier: "Import audio").count, 1)
-        XCTAssertTrue(action.isHittable)
+        XCTAssertEqual(action.label, "Import audio")
+        XCTAssertTrue(action.isEnabled && action.isHittable)
         let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = "Library import toolbar"
         picture.lifetime = .keepAlways
         add(picture)
         action.doubleTap()
+        let busy = app.buttons.matching(NSPredicate(format: "label == %@", "Importing audio")).firstMatch
+        XCTAssertTrue(busy.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertFalse(busy.isEnabled)
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         cancel.tap()

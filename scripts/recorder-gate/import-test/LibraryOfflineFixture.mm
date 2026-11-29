@@ -5,6 +5,32 @@
 #error LibraryOfflineFixture is restricted to Simulator test builds.
 #endif
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+
+// Hold only the first real Files presentation in the named XCTest. This makes the
+// mounted SwiftUI busy state observable before the system sheet hides the toolbar.
+@interface UIViewController (LibraryPickerObservation)
+@end
+@implementation UIViewController (LibraryPickerObservation)
++ (void)load {
+  if (![NSProcessInfo.processInfo.environment[@"RECORDER_OBSERVE_PICKER_BUSY"] isEqualToString:@"1"]) return;
+  Method present = class_getInstanceMethod(self, @selector(presentViewController:animated:completion:));
+  Method observed = class_getInstanceMethod(self, @selector(library_present:animated:completion:));
+  method_exchangeImplementations(present, observed);
+}
+- (void)library_present:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
+  static BOOL held;
+  if (!held && [vc isKindOfClass:UIDocumentPickerViewController.class]) {
+    held = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      [self library_present:vc animated:animated completion:completion];
+    });
+  } else {
+    [self library_present:vc animated:animated completion:completion];
+  }
+}
+@end
 // Public C export from React Native's RCTHTTPRequestHandler.h. The prebuilt
 // React framework exposes this symbol; the test app only needs its Foundation ABI.
 extern "C" void RCTSetCustomNSURLSessionConfigurationProvider(NSURLSessionConfiguration *(^provider)(void));

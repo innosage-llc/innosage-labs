@@ -45,12 +45,15 @@ export async function pickAudio(): Promise<ImportSelection | undefined> {
         await cached.copy(staged);
         if (staged.size !== cached.size) throw new Error('Incomplete recording copy');
         await label.write(asset.name);
-        await staged.move(destination);
+        staged.rename(id);
       } catch (error) {
+        // The picker owns this freshly allocated path. Older Android runtimes
+        // may copy during rename; discard a partial destination before returning.
+        if (destination.exists) destination.delete();
         if (label.exists) label.delete();
         throw error;
       } finally {
-        // File.move updates the File object's URI. Reopen the staging path.
+        // File.rename updates the File object's URI. Reopen the staging path.
         const pending = new File(recordings, id + '.pending');
         if (pending.exists) pending.delete();
       }

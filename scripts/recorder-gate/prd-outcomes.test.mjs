@@ -1,7 +1,10 @@
 import test from 'node:test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { changedOutcomes, requiredOutcomes, verifyOutcome } from './prd-outcomes.mjs';
+import { changedOutcomes, requiredOutcomes, verifyOutcome, verifyMountedFile } from './prd-outcomes.mjs';
 const matrix = row => '## Candidate outcomes\n' + row + '\n## Exceptions\n';
 const row = '| <!-- outcome:library-import --> import | Android | iOS | Web |';
 test('changed PRD outcomes require mapped entries on all three platforms', () => {
@@ -31,4 +34,13 @@ test('observer installation and gate wiring alone require the three-platform Lib
     assert.deepEqual(requiredOutcomes(source, candidate, [path]), ['library-import'], path);
   }
   assert.deepEqual(requiredOutcomes(source, candidate, ['examples/ai-cmo-workbench/README.md']), []);
+});
+
+test('an unregistered App.ts shadowing the mounted Recorder entry is rejected', t => {
+  const root = mkdtempSync(join(tmpdir(), 'library-entry-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,'App.tsx'),'');
+  assert.doesNotThrow(() => verifyMountedFile(root,'ios','App.tsx'));
+  writeFileSync(join(root,'App.ts'),'');
+  assert.throws(() => verifyMountedFile(root,'ios','App.tsx'),/ambiguous entry/);
 });

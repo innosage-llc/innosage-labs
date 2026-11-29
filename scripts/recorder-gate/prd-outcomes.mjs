@@ -41,6 +41,20 @@ export function changedOutcomes(before, after, promiseChanged) {
   });
 }
 
+export function verifyMountedFile(root,platform,file) {
+  const stem = file.replace(/(?:\.(?:android|ios|web|native))?\.tsx?$/, '');
+  // Metro prefers platform, then native, then the unsuffixed implementation.
+  const names = new Set(readdirSync(dirname(join(root,file))));
+  const suffixes = [platform,...(platform === 'web' ? [] : ['native']),''];
+  const available = suffixes.flatMap(suffix => ['ts','tsx','js','jsx','mjs','cjs','json'].map(ext =>
+    [stem,suffix,ext].filter(Boolean).join('.'))).filter(name => names.has(basename(name)));
+  // More than one extension makes resolution depend on Metro's extension order.
+  requireThat(available.every(name => name.split('.').at(-1) === file.split('.').at(-1)),
+    'ambiguous entry or adapter: '+available.join(', '));
+  const selected = available[0];
+  requireThat(selected === file, 'unregistered '+platform+' adapter or entry: '+selected);
+}
+
 export function requiredOutcomes(source, candidate, paths) {
   const read = file => readFileSync(join(source,file),'utf8');
   const git = (...args) => execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']});
@@ -62,12 +76,7 @@ export function requiredOutcomes(source, candidate, paths) {
     for (const file of files) requireThat(existsSync(join(source,app,file)), 'missing outcome source: '+file);
     for (const [platform, adapters] of Object.entries(contract.adapters)) {
       for (const file of [contract.entry, ...adapters].filter(name => /\.tsx?$/.test(name))) {
-        const stem = file.replace(/(?:\.(?:android|ios|web|native))?\.tsx?$/, '');
-        // Metro prefers platform, then native, then the unsuffixed implementation.
-        const suffixes = [platform,...(platform === 'web' ? [] : ['native']),''];
-        const selected = suffixes.flatMap(suffix => ['tsx','ts','jsx','js'].map(ext =>
-          [stem,suffix,ext].filter(Boolean).join('.'))).find(name => existsSync(join(source,app,name)));
-        requireThat(selected === file, 'unregistered '+platform+' adapter or entry: '+selected);
+        verifyMountedFile(join(source,app),platform,file);
       }
     }
     for (const policy of contract.policy) {
@@ -86,6 +95,8 @@ export function verifyOutcome(receipt, platform, candidate, artifact) {
     receipt.artifact === artifact?.sha256 && /^[0-9a-f]{64}$/.test(receipt.artifact), 'outcome evidence missing or stale');
   requireThat(receipt.outcome === 'library-import' && /^Import-\d+-[a-f0-9-]+\.m4a$/.test(receipt.id) &&
     receipt.sha256 === '07b0d24a10e960aa9b45bfff066318cd946da98d521d39b2ad2e51f8575fecb7', 'Library identity or fixture digest missing');
+  if (platform === 'android') requireThat(receipt.airplaneMode === true && receipt.noDefaultNetwork === true &&
+    receipt.monitoredLaunches === 4 && receipt.reactNativeHttpAttempts === 0, 'missing emulator network controls');
   if (platform === 'ios') requireThat(receipt.offline === 'Simulator Recorder HTTP transport' && receipt.offlineLaunches === 4,
     'missing Simulator network failure controls');
   const cases = ['cancel','repeat','forged','damaged','save-failure','retry', 'offline-playback'];

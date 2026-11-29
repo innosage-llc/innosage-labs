@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+// Exercise the native adapter's directory listing and rollback through the Expo
+// API boundary. Model the old Android rename fallback failing after its copy.
+test('a partially promoted native import disappears on reopen and can be retried', async t => {
+  const files = new Map();
+  let failPromotion = true;
+  class File {
+    constructor(parent, name) { this.name = name ?? parent; }
+    get exists() { return files.has(this.name); }
+    get size() { return files.get(this.name)?.length ?? 0; }
+    copy(target) { files.set(target.name, files.get(this.name)); }
+    write(bytes) { files.set(this.name, bytes); }
+    delete() { files.delete(this.name); }
+    rename(name) {
+      files.set(name, files.get(this.name));
+      if (failPromotion) throw Error('injected partial rename');
+      this.delete();
+      this.name = name;
+    }
+  }
+  class Directory {
+    get exists() { return true; }
+    create() {}
+    list() { return [...files.keys()].filter(name => name !== 'cache').map(name => new File(name)); }
+  }
+  const key = Symbol.for('test.import.expo');
+  globalThis[key] = {File, Directory};
+  t.after(() => { delete globalThis[key]; });
+  const sources = {
+    'expo-file-system': "export const {File,Directory}=globalThis[Symbol.for('test.import.expo')]; export const Paths={}, FileMode={};",
+    'expo-document-picker': "export async function getDocumentAsync(){return {assets:[{uri:'cache',name:'tone.M4A'}]}}",
+    'expo': 'export function requireNativeModule(){}',
+  };
+  const hooks = registerHooks({resolve(name, context, next) {
+    return Object.hasOwn(sources,name) ? {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(sources[name])} : next(name,context);
+  }});
+  t.after(() => hooks.deregister());
+  const load = serial => import('./mediaLibrary.ts?reopen='+serial);
+  const adapter = await load(1);
+  const original = Buffer.from([1,2,3,4]);
+  files.set('cache',original);
+  const picked = await adapter.pickAudio();
+  await assert.rejects(picked.commit('import.m4a'),/partial rename/);
+  picked.dispose();
+  const reopened = await load(2);
+  assert.deepEqual(reopened.listRecordings(),[]);
+  assert.equal(files.size,0);
+  files.set('cache',original);
+  failPromotion = false;
+  const retry = await reopened.pickAudio();
+  await retry.commit('import.m4a');
+  retry.dispose();
+  assert.deepEqual((await load(3)).listRecordings().map(file => file.name),['import.m4a']);
+  assert.deepEqual(files.get('import.m4a'), original);
+  assert.equal(files.get('import.m4a.name'),'tone.M4A');
+});

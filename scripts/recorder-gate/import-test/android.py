@@ -9,6 +9,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+import uuid
 
 serial, app, out, apk = sys.argv[1:]
 app, out, apk = map(Path, (app, out, apk))
@@ -72,7 +73,19 @@ def tap(label, prefix=False, repeat=False):
     command = 'input tap ' + point
     adb('shell',command + ('; ' + command if repeat else ''))
 
+def no_default_network():
+    return re.search(r'^Active default network: none$', adb('shell','dumpsys','connectivity'), re.M | re.I) is not None
+
 def launch():
+    assert no_default_network(), 'emulator still has a default network'
+    marker = uuid.uuid4().hex
+    adb('shell','am','instrument','-e','mode','observe','-e','run',marker,'co.innosage.labs.importfixture/.StorageFixture')
+    for _ in range(25):
+        if 'ready ' + marker in adb('logcat','-d','-s','LibraryImportControl:I'):
+            break
+        time.sleep(.2)
+    else:
+        raise RuntimeError('Release HTTP observer did not attach')
     adb('shell','am','start','-W','-n',package+'/.MainActivity')
     tap('Library')
 
@@ -94,7 +107,13 @@ before = storage('inspect')
 assert before.get('count') == '0', before
 # Only the emulator's networking is disabled.
 adb('shell','cmd','connectivity','airplane-mode','enable')
+adb('shell','svc','wifi','disable')
 assert adb('shell','settings','get','global','airplane_mode_on') == '1'
+for _ in range(30):
+    if no_default_network():
+        break
+    time.sleep(.25)
+assert no_default_network()
 launch()
 assert len([n for n in nodes() if n.get('content-desc') == 'Import audio']) == 1
 tap('Import audio',repeat=True)
@@ -128,5 +147,8 @@ tap('Play '+label)
 # elapsed value may have reached its end before a stable tree is returned.
 find('Elapsed 0:03')
 assert storage('inspect') == first
+network = storage('network')
+assert network.get('launches') == '4' and network.get('requests') == '0' and no_default_network(), network
 (out/'library-android.json').write_text(json.dumps({'id':first['id'],'sha256':expected,'airplaneMode':True,
+    'noDefaultNetwork':True,'monitoredLaunches':int(network['launches']),'reactNativeHttpAttempts':int(network['requests']),
     'cases':['cancel','repeat','forged','damaged','save-failure','retry','offline-playback']}))
