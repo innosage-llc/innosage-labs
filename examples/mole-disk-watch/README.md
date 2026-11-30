@@ -5,6 +5,19 @@ database at the root of your home directory can grow quietly, too. This
 example uses [Mole](https://github.com/tw93/Mole) to track both on macOS and
 writes a review when either grows or the startup disk runs low.
 
+## Install or update with your agent
+
+Paste this into a chat with an agent that can run local commands on your Mac.
+
+```text
+Set up Mole Disk Watch on this Mac. Follow https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/mole-disk-watch/llms.txt to install or update what’s needed, then show me the user manual.
+```
+
+The agent checks what's installed, shows the plan, applies it, and verifies
+the manual. A fresh setup is on demand. Updates keep the existing daily
+schedule. Add “enable daily checks” to the prompt to request scheduling.
+Setup does not launch a disk scan or cleanup.
+
 ## Start with what's taking up space
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support
@@ -38,23 +51,21 @@ A large simulator directory can take several minutes to scan.
 
 ## Schedule it
 
-Run from your logged-in macOS account:
+To enable daily checks yourself, run from the example checkout in your
+logged-in macOS account.
 
 ```sh
-python3 disk_watch.py install
+python3 -B disk_watch.py install --schedule --plan
+python3 -B disk_watch.py install --schedule
 launchctl print "gui/$(id -u)/co.innosage.labs.disk-watch"
 ```
 
-The `help` manual and the agent skill both include **Install Disk Watch**
-so you can review the prerequisites and daily schedule before choosing it.
-
-The installer copies the script to Application Support and installs a
-per-user LaunchAgent and the `mole-disk-watch` skill in `~/.agents/skills`.
-It checks once when loaded and daily at 09:00 local time. Use
-`install --hour 14` for 14:00. A check missed during sleep runs on wake if the
-agent is still loaded. The check requires a logged-in user session. As with
-other macOS notifications, system settings and Focus determine banner
-visibility. [Apple's scheduling documentation](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/ScheduledJobs.html)
+Omit `--schedule` for on-demand setup or to keep an existing schedule
+as configured. A new daily job runs at 09:00 local time by default. Use
+`install --schedule --hour 14` for 14:00. A check missed during sleep runs
+on wake if the agent is still loaded. The check requires a logged-in user
+session. System settings and Focus determine banner visibility.
+[Apple's scheduling documentation](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/ScheduledJobs.html)
 
 | Alert | Trigger |
 | --- | --- |
@@ -161,6 +172,7 @@ python3 -B -m unittest -v
 ```
 
 The tests cover alert thresholds, weekly comparison, simulator filtering,
-Git object accounting, cleanup previews, and before/after receipts with
-synthetic inputs. The example reads metadata and sizes locally and
-includes no telemetry or cleanup execution.
+Git object accounting, cleanup previews, before/after receipts, and the
+installer's fresh setup and update paths using synthetic inputs. The
+example reads metadata and sizes locally and includes no telemetry or
+cleanup execution.
