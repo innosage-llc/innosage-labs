@@ -75,6 +75,41 @@ Use the wrapper to review those options. Run any reset as a separate,
 explicitly authorized cleanup and verify the resulting device count,
 home Git path and free space afterward.
 
+## Preview more cleanup
+
+Run `python3 disk_watch.py review` on demand, using the repository copy or
+the installed script in Application Support. It writes `cleanup-review.md`
+and private Mole preview logs in the same directory. If Docker Desktop is
+running, it reads build-cache totals from its local Unix socket. It
+puts candidates with estimated savings first, then orders comparable
+entries by rebuild cost and impact. It recommends reviewing older unused
+build cache before broad caches. The report calls out Docker volumes, active
+worktrees, Trash, and offline development caches for protection.
+[Docker disk usage documentation](https://docs.docker.com/reference/cli/docker/system/df/)
+
+Mole's `clean` and `purge` commands run in dry-run mode for up to 60 seconds
+each. Use `review --timeout 120` for larger scans. The report labels
+incomplete previews and publishes a total only when it recognizes a
+completed summary. Review the exact candidates locally before deciding
+on a removal batch. The daily job continues to use `check`.
+
+## Measure a cleanup batch
+
+For an explicitly authorized cleanup, use the same batch label immediately
+before and after the action. This example uses a synthetic label:
+
+```sh
+python3 disk_watch.py measure before --batch example-batch
+python3 disk_watch.py measure after --batch example-batch
+```
+
+The initial command accepts optional `--estimated-bytes` and
+`--folder-bytes` values. The private `cleanup-batches.json` receipt records
+them separately from the observed change in available filesystem bytes.
+Only one baseline can be pending. Use `measure cancel --batch NAME` when
+an action is abandoned. Background disk activity can affect the delta.
+These commands measure and write receipts only.
+
 To stop scheduled checks, unload this specific job and move its plist out of
 `~/Library/LaunchAgents` in Finder. Existing reports stay available.
 
@@ -105,6 +140,6 @@ python3 -B -m unittest -v
 ```
 
 The tests cover alert thresholds, weekly comparison, simulator filtering,
-and Git object accounting with synthetic inputs. The example reads
-metadata and sizes locally and includes no telemetry, cleanup, or
-external service integration.
+Git object accounting, cleanup previews, and before/after receipts with
+synthetic inputs. The example reads metadata and sizes locally and
+includes no telemetry or cleanup execution.
