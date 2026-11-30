@@ -12,7 +12,8 @@ export function clientForService(id: InnoSageServiceId) {
   if (!client) {
     const config = services[id];
     client = new ProClient(config.workerURL, config.routerURL,
-      (url, init) => fetch(url, init), SecureStore, uploadRecording);
+      (url, init) => fetch(url, init), SecureStore, uploadRecording,
+      id === 'staging' && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1');
     clients.set(id, client);
   }
   return client;

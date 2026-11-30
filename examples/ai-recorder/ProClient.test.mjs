@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { ProClient } from './ProClient.ts';
 
-function fixture() {
+function fixture(deviceVoice = false) {
   const values = new Map();
   const store = { getItemAsync: async key => values.get(key) ?? null,
     setItemAsync: async (key, value) => { values.set(key, value); },
@@ -40,12 +40,17 @@ function fixture() {
       return Response.json({ state: state.phase });
     }
     assert.equal(init.headers.Authorization, 'Bearer ' + 'c'.repeat(32));
+    if (url.endsWith('/speakers')) {
+      if (state.speakerError) return Response.json({ error: state.speakerError.code }, { status: state.speakerError.http });
+      if (state.loseSpeakers) throw new TypeError('Temporary transfer failure');
+      return Response.json(state.speakerData);
+    }
     if (url.endsWith('/transcript')) return new Response('[00:00.000 - 00:01.000] Synthetic original.');
     if (url.endsWith('/cleanup')) { state.cleanup++; return Response.json({ state: 'CLEANED' }); }
     if (state.rejectStatusOnce) { state.rejectStatusOnce = false; return Response.json({ error: 'capability_denied' }, { status: 401 }); }
-    return Response.json({ state: state.phase });
+    return Response.json({ state: state.phase, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
   }
-  const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); });
+  const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice);
   const operation = { id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`, lane: 'pro',
     workerURL: worker, accountScope: state.scope, sourceBytes: 60_000_000, identifySpeakers: false };
   const file = { size: operation.sourceBytes };
@@ -159,4 +164,87 @@ test('early Router capability rejection renews the same operation and surfaces t
   assert.equal(result.state, 'CLEANED');
   assert.equal(f.state.reservations, 2);
   assert.equal(f.state.uploads, 0);
+});
+
+
+test('a completed numbered upload persists match bounds only for its original account, session and audio', async () => {
+  const f = fixture(true);
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = true;
+  const hash = 'b'.repeat(64);
+  await f.client.upload(f.operation, 'meeting.m4a', f.file, async () => hash);
+  f.state.phase = 'COMPLETED';
+  f.state.speakerData = {
+    schema_version: 'draft-speaker-attribution/v1', requested: true, status: 'completed', duration_ms: 4400,
+    segments: [{ start_ms: 200, end_ms: 4400, text: 'Saved meeting.' }],
+    annotations: [{ index: 0, speaker: 'SPEAKER_01', reason: 'unique_full_coverage' }],
+  };
+  const result = await f.client.read(f.operation, 'meeting.m4a');
+  assert.deepEqual(result.speakerLabeling.localMatch, { audioSha256: hash, windows: [{ speaker: 'SPEAKER_01', startMs: 200, endMs: 4400 }] });
+  const proofKey = [...f.values.keys()].find(key => key.endsWith('.voice-source'));
+  assert.ok(proofKey);
+  for (const proof of ['different/tx_synthetic/' + hash, f.operation.accountScope + '/different/' + hash]) {
+    f.values.set(proofKey, proof);
+    const other = await f.client.read(f.operation, 'meeting.m4a');
+    assert.equal(other.speakerLabeling.localMatch, undefined);
+    assert.match(other.speakerLabeling.transcript, /Speaker 1: Saved meeting/);
+  }
+  await f.client.cleanup(f.operation, 'meeting.m4a');
+  assert.equal(f.values.has(proofKey), false);
+});
+
+
+test('a single speaker, two speakers and identification off keep their distinct service results', async () => {
+  for (const [enabled, ids] of [[true, ['SPEAKER_01']], [true, ['SPEAKER_01', 'SPEAKER_02']], [false, ['SPEAKER_01']]]) {
+    const f = fixture();
+    await f.client.configure('synthetic-pro-key');
+    f.operation.identifySpeakers = enabled;
+    f.state.phase = 'COMPLETED';
+    f.state.speakerData = {
+      schema_version: 'draft-speaker-attribution/v1', requested: true, status: 'completed', duration_ms: 2000,
+      segments: ids.map((_, i) => ({ start_ms: i * 1000, end_ms: (i + 1) * 1000, text: 'Spoken.' })),
+      annotations: ids.map((speaker, index) => ({ index, speaker, reason: 'unique_full_coverage' })),
+    };
+    const result = await f.client.read(f.operation, 'test.m4a');
+    assert.equal(f.state.mode, enabled);
+    assert.match(result.transcript, /Synthetic original/);
+    assert.equal(f.calls.filter(x => x.url.endsWith('/speakers')).length, enabled ? 1 : 0);
+    if (enabled) {
+      const rows = result.speakerLabeling.transcript.split('\n');
+      assert.equal(rows.length, ids.length);
+      rows.forEach((row, i) => assert.match(row, new RegExp('Speaker ' + (i + 1) + ': Spoken')));
+      assert.equal(result.speakerLabeling.localMatch, undefined);
+    } else assert.equal(result.speakerLabeling, undefined);
+  }
+});
+
+test('unfinished or contradictory speaker results retain ASR without assigning a voice; a lost transfer remains retryable', async () => {
+  const f = fixture(true);
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = true;
+  f.state.phase = 'COMPLETED';
+  for (const status of ['failed', 'unusable', 'interrupted', undefined]) {
+    f.state.summary = status && { requested: true, status };
+    const result = await f.client.read(f.operation, 'test.m4a');
+    assert.match(result.transcript, /Synthetic original/);
+    assert.deepEqual(result.speakerLabeling, { requested: true, status: status ?? 'unavailable' });
+  }
+  assert.equal(f.calls.filter(x => x.url.endsWith('/speakers')).length, 0);
+  f.state.summary = { requested: true, status: 'completed' };
+  f.state.speakerData = { requested: false, status: 'failed', segments: [], annotations: [] };
+  assert.deepEqual((await f.client.read(f.operation, 'test.m4a')).speakerLabeling, { requested: true, status: 'invalid' });
+  for (const [http, code] of [[409,'speaker_result_unavailable'],[404,'session_not_found']]) {
+    f.state.speakerError = { http, code };
+    const result = await f.client.read(f.operation, 'test.m4a');
+    assert.match(result.transcript, /Synthetic original/);
+    assert.deepEqual(result.speakerLabeling, { requested: true, status: 'unavailable' });
+  }
+  for (const [http, code] of [[409,'transcript_not_ready'],[503,'temporarily_unavailable'],[401,'authorization']]) {
+    f.state.speakerError = { http, code };
+    await assert.rejects(f.client.read(f.operation, 'test.m4a'));
+  }
+  delete f.state.speakerError;
+  f.state.loseSpeakers = true;
+  await assert.rejects(f.client.read(f.operation, 'test.m4a'), /Temporary transfer failure/);
+  assert.equal(f.state.cleanup, 0);
 });

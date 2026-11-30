@@ -9,3 +9,4 @@ ios/
 dist-ios/
 dist-android/
 dist-web/
+modules/recorder-voice/android/build/

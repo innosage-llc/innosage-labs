@@ -26,7 +26,7 @@ function graph(platform) {
         JSON.parse(readFileSync(base, 'utf8'));
         continue;
       }
-      const target = [`.${platform}.tsx`, `.${platform}.ts`, '.native.tsx', '.native.ts', '.tsx', '.ts']
+      const target = /\.tsx?$/.test(specifier) && existsSync(base) ? base : [`.${platform}.tsx`, `.${platform}.ts`, '.native.tsx', '.native.ts', '.tsx', '.ts']
         .map(ext => base + ext).find(existsSync);
       assert.ok(target, `Unresolved local import ${specifier} in ${file}`);
       visit(target);

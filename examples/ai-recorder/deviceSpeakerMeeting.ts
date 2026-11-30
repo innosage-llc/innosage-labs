@@ -1,0 +1,38 @@
+import { structuredSpeakerTranscript } from './speakerTranscript.ts';
+import type { ProOperation } from './ProClient';
+import type { SpeakerResult } from './transcriptCompletion';
+
+export type DeviceTurn = { timestamp?: string; endTimestamp?: string; text: string; speakerId?: string };
+
+/** Only the service's numbered timeline can supply a speaker identity. Keep the user's edited text separate. */
+export function deviceSpeakerMeeting(original: string, attributed: string) {
+  const result = structuredSpeakerTranscript(original, attributed);
+  if (!result) return;
+  const turns: DeviceTurn[] = result.turns.map(({ timestamp, speaker, text }) => ({
+    timestamp, text, ...(speaker !== 'Unknown speaker' ? { speakerId: 'SPEAKER_0' + speaker.slice(-1) } : {}),
+  }));
+  if (!turns.some(turn => turn.speakerId)) return;
+  return { readable: result.readable, turns };
+}
+
+/** Reader text can contain speaker names typed by the user. Only the saved job and its service attribution establish identity. */
+export function deviceReaderAccess(operation: ProOperation | undefined, stagingOrigin: string, owner: string | null | undefined,
+  restoring: boolean, original: string, speakers?: SpeakerResult) {
+  if (restoring) return { message: 'Checking the saved transcription…' } as const;
+  if (operation?.lane !== 'pro' || operation.workerURL !== stagingOrigin || !/^[a-f0-9]{64}$/.test(operation.accountScope)) {
+    return { message: 'This transcript has no verified Staging Pro origin. For a new transcription, choose InnoSage · Staging in Settings, use Pro, and turn on Identify speakers.' } as const;
+  }
+  if (owner === undefined) return { message: 'Checking the Staging Pro account…' } as const;
+  if (!owner || owner !== operation.accountScope) {
+    return { message: 'Open Settings and restore the Staging Pro account used for this recording, then reopen the transcript.' } as const;
+  }
+  if (operation.identifySpeakers !== true) {
+    return { message: 'This recording has no completed speaker identification. For a new transcription, use Staging Pro with Identify speakers on.' } as const;
+  }
+  if (speakers?.requested !== true || speakers.status !== 'completed' || !speakers.transcript) {
+    return { message: 'This recording has no completed speaker identification. Matching needs numbered speaker turns.' } as const;
+  }
+  const meeting = deviceSpeakerMeeting(original, speakers.transcript);
+  if (!meeting) return { message: 'The saved speaker result has no usable numbered labels. You can still edit the transcript text.' } as const;
+  return { meeting, scope: owner, operation, numbered: speakers.transcript } as const;
+}

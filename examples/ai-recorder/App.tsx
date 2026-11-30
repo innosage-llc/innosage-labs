@@ -8,6 +8,7 @@ import {
 } from 'expo-audio';
 import { Transcript } from './Transcript';
 import { recordingDurationMillis } from './NativeUpload';
+import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings';
 import { RootShell } from './ui/RootShell';
 import { ActionButton } from './ui/ActionButton';
@@ -294,6 +295,27 @@ function RecorderScreen() {
   }, [handoff.request]);
 
 
+  async function transcribeAgain(source: File) {
+    if (!recordings || !source.exists || !source.size) throw new Error('Audio unavailable');
+    const name = `Import-${Date.now()}-${randomUUID()}.m4a`;
+    const copy = new File(recordings, name);
+    const temporary = new File(recordings, name + '.pending');
+    const label = new File(recordings, name + '.name');
+    try {
+      await source.copy(temporary);
+      if (temporary.size !== source.size) throw new Error('Incomplete audio copy');
+      await label.write(recordingLabel(source) + ' · ' + new Date().toLocaleTimeString());
+      await temporary.move(copy);
+    } catch (error) {
+      if (temporary.exists) temporary.delete();
+      if (!copy.exists && label.exists) label.delete();
+      throw error;
+    }
+    setFiles(listRecordings());
+    setDetailUri(copy.uri);
+    setTranscriptRoute({ file: copy, destination: 'transcript' });
+  }
+
   async function importAudio() {
     if (!recordings) return;
     if (session.getSnapshot().phase !== 'idle') return;
@@ -470,7 +492,7 @@ function RecorderScreen() {
         } : undefined}
       /> : null}
       {showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
-      {transcriptRoute ? <Transcript recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
+      {transcriptRoute ? <Transcript key={transcriptRoute.file.uri} onTranscribeAgain={() => transcribeAgain(transcriptRoute.file)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
         recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
         initialDocument={transcriptRoute.destination}
         backLabel="Back to recording details" onClose={() => setTranscriptRoute(undefined)} /> : null}
@@ -495,13 +517,16 @@ function RecorderScreen() {
         onViewInLibrary={viewSavedRecording}
       /> : destination === 'settings' ? Platform.OS === 'android' ? (
         <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingTop: spacing.md }}>
+          <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)}
+            onOpen={() => { ++playRequest.current; pausePlayback(); }} />
           <SettingsRow title="Transcription service" value={currentServiceText} disclosure
             disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
         </ScrollView>
       ) : Platform.OS === 'ios' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg }}>
           <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <SettingsRow title="Transcription service" value={currentServiceText} disclosure
+            <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)} />
+          <SettingsRow title="Transcription service" value={currentServiceText} disclosure
               disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
           </View>
         </ScrollView>

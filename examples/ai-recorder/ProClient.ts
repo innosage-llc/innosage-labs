@@ -1,3 +1,6 @@
+import { localMatchPlan, type LocalMatchPlan } from './deviceMatchPlan.ts';
+import { completedSpeakerOutcome } from './transcriptCompletion.ts';
+import { formatServiceSpeakers } from './speakerTranscript.ts';
 export type ProProfile = { key: string; accountScope: string };
 export type ProOperation = {
   id: string;
@@ -11,6 +14,7 @@ export type SpeakerResult = {
   requested: boolean;
   status: string;
   transcript?: string;
+  localMatch?: LocalMatchPlan;
 };
 export type TranscriptionResult = {
   state: string;
@@ -61,6 +65,7 @@ export class ProClient {
     private readonly http: Http,
     private readonly store: Store,
     private readonly uploadFile: Upload,
+    private readonly deviceVoice = false,
   ) {
     for (const url of [workerURL, routerURL]) {
       const parsed = new URL(url);
@@ -83,6 +88,13 @@ export class ProClient {
       cache: "no-store",
     });
     if (!response.ok) {
+      if (url.endsWith("/speakers") && (response.status === 409 || response.status === 404)) {
+        const detail = await response.json().catch(() => ({}));
+        if ((response.status === 409 && detail?.error === "speaker_result_unavailable") ||
+            (response.status === 404 && detail?.error === "session_not_found")) {
+          throw new ProServiceError("The service speaker result is unavailable.", "speaker_result_unavailable");
+        }
+      }
       if (response.status === 401 || response.status === 403)
         throw new ProServiceError(
           "Pro authorization is unavailable or expired. Check your API key.",
@@ -314,34 +326,33 @@ export class ProClient {
       throw new Error(
         "The transcript is empty. Retry to recover this operation.",
       );
-    const speakers: SpeakerResult | undefined = status.speakerLabeling;
-    if (speakers?.status === "completed") {
-      const payload = await (
-        await this.request(this.path(session) + "/speakers", {
-          headers,
-          signal,
-        })
-      ).json();
-      speakers.transcript = payload.segments
-        .map((segment: { start_ms: number; text: string }, index: number) => {
-          const raw = payload.annotations[index].speaker;
-          if (!/^SPEAKER_0[1-8]$/.test(raw) && raw !== "SPEAKER_UNKNOWN")
-            throw new Error("Invalid speaker result.");
-          const label =
-            raw === "SPEAKER_UNKNOWN"
-              ? "Unknown speaker"
-              : `Speaker ${Number(raw.slice(-2))}`;
-          const seconds = segment.start_ms / 1000;
-          return `[${Math.floor(seconds / 60)
-            .toString()
-            .padStart(
-              2,
-              "0",
-            )}:${(seconds % 60).toFixed(3).padStart(6, "0")}] ${label}: ${segment.text}`;
-        })
-        .join("\n");
+    const summary = status.speakerLabeling;
+    let speakers: SpeakerResult | undefined = summary;
+    if (operation.identifySpeakers && summary?.requested === true && summary.status === "completed") {
+      let response: Response;
+      try {
+        response = await this.request(this.path(session) + "/speakers", { headers, signal });
+      } catch (error) {
+        if (!(error instanceof ProServiceError) || error.code !== "speaker_result_unavailable") throw error;
+        return { state: "COMPLETED", transcript, speakerLabeling: { requested: true, status: "unavailable" } };
+      }
+      // Transport errors can be retried before local commit or service cleanup.
+      const payload = await response.json().catch((error: unknown) => {
+        if (error instanceof SyntaxError) return undefined;
+        throw error;
+      });
+      const attributed = formatServiceSpeakers(payload);
+      speakers = attributed ? { requested: true, status: "completed", transcript: attributed }
+        : { requested: true, status: "invalid" };
+      if (attributed && this.deviceVoice) {
+        const proof = await this.store.getItemAsync(this.sessionKey(recording, operation) + ".voice-source").catch(() => null);
+        if (proof) {
+          const [scope, sourceSession, hash] = proof.split("/");
+          if (scope === operation.accountScope && sourceSession === session.sessionId) speakers.localMatch = localMatchPlan(payload, hash);
+        }
+      }
     }
-    return { state: "COMPLETED", transcript, speakerLabeling: speakers };
+    return { state: "COMPLETED", transcript, speakerLabeling: completedSpeakerOutcome(operation.identifySpeakers, speakers) };
   }
 
   async upload(
@@ -372,6 +383,11 @@ export class ProClient {
       const sha256 = await hash();
       if (session.uploadExpiresAt * 1000 <= Date.now() + 5000)
         session = await this.reserve(operation, recording, signal);
+      if (this.deviceVoice && operation.identifySpeakers) {
+        // Missing optional matching evidence must never prevent ordinary transcription.
+        await this.store.setItemAsync(this.sessionKey(recording, operation) + ".voice-source",
+          [operation.accountScope, session.sessionId, sha256].join("/")).catch(() => undefined);
+      }
       onTransfer?.();
       await this.uploadFile(
         this.path(session) + "/upload",
@@ -422,6 +438,7 @@ export class ProClient {
           });
       }
     }
+    if (this.deviceVoice) await this.store.deleteItemAsync(key + ".voice-source");
     await this.store.deleteItemAsync(key);
   }
 }

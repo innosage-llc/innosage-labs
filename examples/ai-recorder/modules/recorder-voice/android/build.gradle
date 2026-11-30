@@ -1,0 +1,44 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'co.innosage'
+version = '1.0.0'
+def enabled = System.getenv('EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES') == '1'
+
+android {
+  namespace 'co.innosage.recordervoice'
+  if (enabled) {
+    defaultConfig.consumerProguardFiles 'consumer-rules.pro'
+    sourceSets.main.assets.srcDir 'src/device/assets'
+  }
+  sourceSets.main.java.srcDirs += enabled ? 'src/device/java' : 'src/disabled/java'
+}
+
+if (enabled) {
+  if (System.getenv('RECORDER_STAGING_ANDROID_RELEASE') != '1') {
+    throw new GradleException('Device voice profiles require a Staging candidate.')
+  }
+  def inputPath = System.getenv('RECORDER_LOCAL_VOICE_ASSETS')
+  if (!inputPath) throw new GradleException('Set RECORDER_LOCAL_VOICE_ASSETS to the pinned Android voice inputs.')
+  def verify = { String name, String expected ->
+    def input = new File(inputPath, name)
+    def md = java.security.MessageDigest.getInstance('SHA-256')
+    input.withInputStream { it.transferTo(new java.security.DigestOutputStream(OutputStream.nullOutputStream(), md)) }
+    if (md.digest().encodeHex().toString() != expected) throw new GradleException("Unexpected voice input: " + name)
+    input
+  }
+  def runtime = verify('sherpa.aar', '7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4')
+  def model = verify('campplus.onnx', 'e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25')
+  def generated = layout.buildDirectory.dir('generated/pinnedVoice')
+  def unpack = tasks.register('prepareVoiceRuntime', Sync) {
+    into generated
+    from(zipTree(runtime)) { include 'classes.jar', 'jni/**' }
+    from(model) { into 'assets' }
+  }
+  android.sourceSets.main.jniLibs.srcDir(generated.get().dir('jni').asFile)
+  android.sourceSets.main.assets.srcDir(generated.get().dir('assets').asFile)
+  dependencies { implementation files(generated.map { it.file('classes.jar') }).builtBy(unpack) }
+  tasks.named('preBuild').configure { dependsOn(unpack) }
+}

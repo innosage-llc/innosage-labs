@@ -140,7 +140,16 @@ def speaker_result(router, path, headers, status):
         return None
     result = dict(result)
     if result["status"] == "completed":
-        payload = checked(router.get(path + "/speakers", headers=headers)).json()
+        response = router.get(path + "/speakers", headers=headers)
+        if response.status_code in {404, 409}:
+            try:
+                detail = response.json()
+            except ValueError:
+                detail = None
+            missing = {404: "session_not_found", 409: "speaker_result_unavailable"}
+            if isinstance(detail, dict) and detail.get("error") == missing[response.status_code]:
+                return {"requested": True, "status": "unavailable"}
+        payload = checked(response).json()
         lines = []
         for segment, annotation in zip(payload["segments"], payload["annotations"], strict=True):
             label = annotation["speaker"]
@@ -225,7 +234,7 @@ def job(account, operation, source=None, length=0, digest=None, identify_speaker
                 transcript = checked(router.get(path + "/transcript", headers=headers)).text
                 if not transcript.strip():
                     raise HTTPException(502, "Speech service returned an empty transcript")
-                speakers = speaker_result(router, path, headers, status)
+                speakers = speaker_result(router, path, headers, status) if identify_speakers else None
                 db.execute("INSERT INTO transcripts (account, operation, text, speaker_result) VALUES (?, ?, ?, ?)",
                            (account, operation, transcript, json.dumps(speakers) if speakers else None))
                 db.commit()

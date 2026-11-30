@@ -24,13 +24,15 @@ import { openAIMaxBytes } from './OpenAIClient';
 import { services, serviceForWorker, type ServiceId } from './ServiceConfig';
 import { ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
-import { persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
+import { completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
 import { freeRecordingLimit, readFreeOperation, type FreeOperation, type LegacyFreeOperation } from './GatewayGuest';
-import { InnoSageTranscriptAction } from './ui/InnoSageTranscriptAction';
+import { InnoSageTranscriptAction, RetranscribeAction, SpeakerIdentificationNotice } from './ui/InnoSageTranscriptAction';
 import { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } from './operationRecovery';
 import { readSavedRecordingSummary, readSavedTranscriptEdit, type RecordingDocumentDestination } from './savedRecordingDocuments';
 import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
+import { DeviceVoiceReader } from './DeviceVoiceScreens';
+import { deviceProfilesEnabled } from './DeviceVoice';
 import { transcriptReaderBlocks } from './ui/document-content';
 type Job = { state: string; transcript?: string; speakerLabeling?: SpeakerResult };
 type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
@@ -53,6 +55,7 @@ async function saveText(file: File, text: string) {
 type TranscriptProps = {
   recording: File;
   recordingTitle: string;
+  onTranscribeAgain: () => Promise<void>;
   recordingSummary?: RecordingSummary;
   backLabel?: string;
   onClose: () => void;
@@ -63,7 +66,7 @@ export function Transcript({ initialDocument, ...props }: TranscriptProps) {
   return initialDocument === 'summary' ? <SavedRecordingSummary {...props} /> : <RecordingTranscript {...props} />;
 }
 
-function RecordingTranscript({ recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
+function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
   const { palette, spacing, typography } = useTheme();
   const [connecting, setConnecting] = useState(true);
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
@@ -237,6 +240,9 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
         throw new KnownServiceFailure('Could not restore Free access for this recording’s original operation.');
       });
       result = await requestGuestJob(guest, { ...free, accountScope: guest.accountScope }, upload ? recording : undefined, signal);
+    }
+    if (result.state === 'COMPLETED') {
+      result = { ...result, speakerLabeling: completedSpeakerOutcome((paid ?? free)?.identifySpeakers === true, result.speakerLabeling) };
     }
     const local = await persistResult(result);
     if (paid && result.state === 'COMPLETED') {
@@ -506,9 +512,24 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
     }
   }
 
-  const canGoBack = canLeaveTranscript(busy, summaryLocked, !!unsavedOpenAI);
+  const copying = useRef(false);
+  const [preparingCopy, setPreparingCopy] = useState(false);
+  async function repeatTranscription() {
+    if (copying.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools) return;
+    copying.current = true;
+    setPreparingCopy(true);
+    try {
+      await onTranscribeAgain();
+    } catch {
+      setMessage('Could not prepare the recording. Check available storage and try again.');
+    } finally {
+      copying.current = false;
+      setPreparingCopy(false);
+    }
+  }
+  const canGoBack = !preparingCopy && canLeaveTranscript(busy, summaryLocked, !!unsavedOpenAI);
   function requestClose() {
-    if (!canGoBack) return;
+    if (copying.current || !canGoBack) return;
     const goBack = () => {
       if (android && showSummaryTools) setShowSummaryTools(false);
       else if (android && showOriginal) setShowOriginal(false);
@@ -537,7 +558,7 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
     setRestoreAttempt(attempt => attempt + 1);
   };
   const exportDisabled = busy || dirty || revisionReadFailed || summaryLocked;
-  const canSummarizeRevision = !revisionReadFailed && (draftRevision > 0 || revision.exists);
+  const hasSavedTranscriptEdit = !revisionReadFailed && (draftRevision > 0 || revision.exists);
   const exportActions = android ? <>
     {dirty ? <Text style={{ color: palette.muted }}>Save your revision to export it.</Text> : null}
     <ActionButton title="Share transcript (.md)" disabled={exportDisabled}
@@ -547,8 +568,24 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
   </> : null;
   const input = { color: palette.text, borderColor: palette.border, borderWidth: 1, padding: spacing.sm };
   const originalText = job?.transcript ?? '';
+  const identificationMessage = identificationNotice((paidOperation ?? freeOperation)?.identifySpeakers === true, job?.speakerLabeling);
   const readerText = showOriginal ? originalText
     : seededRevision.current ? draft : readableSpeakerTranscript(originalText, job?.speakerLabeling?.transcript);
+  const plainReader = android && complete ? (<View style={{ gap: spacing.lg, marginVertical: spacing.lg }}>
+                  {!readerText.trim() ? <Text style={[typography.body, { color: palette.muted }]}>This revision is empty.</Text> : null}
+                  {transcriptReaderBlocks(readerText).map((block, index) => (
+                    <View key={index} style={{ gap: spacing.xs }}>
+                      {block.timestamp ? <Text style={[typography.caption, { color: palette.muted }]}>
+                        {block.endTimestamp ? `${block.timestamp} – ${block.endTimestamp}` : block.timestamp}
+                      </Text> : null}
+                      {block.text ? <Text selectable style={[typography.body, { color: palette.text }]}>{block.text}</Text> : null}
+                    </View>
+                  ))}
+                </View>) : null;
+  const numberedReader = deviceProfilesEnabled && !showOriginal
+    ? <DeviceVoiceReader operation={paidOperation} restoring={connecting} recordingName={recording.name} uri={recording.uri}
+        original={originalText} speakers={job?.speakerLabeling} hasSavedEdit={hasSavedTranscriptEdit}>{plainReader}</DeviceVoiceReader>
+    : plainReader;
   const recordedOn = recordingDate(recordingSummary?.createdAt);
   const recordingMeta = recordedOn
     ? [recordingDayLabel(recordedOn, new Date()), recordingTimeLabel(recordedOn, 'minute')]
@@ -579,7 +616,7 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
           </View> : null}
           {isOpenAI && !complete ? <Text style={{ color: palette.muted }}>{operation ? 'This job keeps its original service.' : 'Change the default in Transcription service, then reopen this recording.'}</Text> : null}
           {message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{message}</Text> : null}
-          {complete ? (
+          {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>
               {android ? showSummaryTools ? null : editingReader ? <>
                 <Text style={[typography.caption, { color: palette.muted }]}>
@@ -590,17 +627,9 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
                   style={[input, typography.body, { minHeight: 180, textAlignVertical: 'top' }]} />
                 <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} />
               </> : <>
-                <View style={{ gap: spacing.lg, marginVertical: spacing.lg }}>
-                  {!readerText.trim() ? <Text style={[typography.body, { color: palette.muted }]}>This revision is empty.</Text> : null}
-                  {transcriptReaderBlocks(readerText).map((block, index) => (
-                    <View key={index} style={{ gap: spacing.xs }}>
-                      {block.timestamp ? <Text style={[typography.caption, { color: palette.muted }]}>
-                        {block.endTimestamp ? `${block.timestamp} – ${block.endTimestamp}` : block.timestamp}
-                      </Text> : null}
-                      {block.text ? <Text selectable style={[typography.body, { color: palette.text }]}>{block.text}</Text> : null}
-                    </View>
-                  ))}
-                </View>
+                {!showOriginal ? <RetranscribeAction disabled={busy || summaryLocked || preparingCopy} onPress={repeatTranscription} /> : null}
+                {!showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
+                {numberedReader}
                 {!showOriginal ? <>
                   <ActionButton title="View original" variant="text" fullWidth={false} disabled={busy} onPress={() => setShowOriginal(true)} />
                   <ActionButton title="Edit transcript" variant="text" fullWidth={false}
@@ -636,7 +665,7 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
               {!showOriginal && !hasDraftEditor ? <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} /> : null}
               </>}
               {!android || showSummaryTools ? hasDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
-                output={summaryFile} hasRevision={canSummarizeRevision} readRevision={readCommittedRevision}
+                output={summaryFile} hasRevision={hasSavedTranscriptEdit} readRevision={readCommittedRevision}
                 readRevisionWithId={async () => {
                   if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
                   const saved = await readSavedTranscriptEdit(recording);
@@ -644,7 +673,7 @@ function RecordingTranscript({ recording, recordingTitle, recordingSummary, back
                     ? { text: saved.text ?? '', sourceRevision: saved.revisionNumber }
                     : { text: saved.text ?? '' };
                 }}
-                save={saveText} onLockChange={setSummaryLocked} /> : <TranscriptSummary original={original} hasRevision={canSummarizeRevision}
+                save={saveText} onLockChange={setSummaryLocked} /> : <TranscriptSummary original={original} hasRevision={hasSavedTranscriptEdit}
                 readRevision={readCommittedRevision} output={summaryFile} save={saveText} onLockChange={setSummaryLocked}
                 startOpen={android} /> : null}
             </>

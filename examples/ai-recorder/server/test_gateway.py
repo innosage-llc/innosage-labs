@@ -34,6 +34,8 @@ class GatewayTest(unittest.TestCase):
         self.uploads = 0
         self.reserved_modes = []
         self.speaker_status = None
+        self.speaker_response = None
+        self.speaker_fetches = 0
         self.speaker_unavailable = False
         self.state = "RESERVED"
         self.fail_reserve = False
@@ -62,6 +64,9 @@ class GatewayTest(unittest.TestCase):
                     raise httpx.ReadTimeout("synthetic lost response")
                 return httpx.Response(200, json={"state": self.state})
             if path.endswith("/speakers"):
+                self.speaker_fetches += 1
+                if self.speaker_response is not None:
+                    return self.speaker_response
                 return httpx.Response(200, json={
                     "segments": [{"start_ms": 0, "text": "First voice"}, {"start_ms": 1500, "text": "Second voice"}],
                     "annotations": [{"speaker": "SPEAKER_01"}, {"speaker": "SPEAKER_UNKNOWN"}],
@@ -155,6 +160,44 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("Unknown speaker: Second voice", completed["speakerLabeling"]["transcript"])
         self.fail_reserve = True
         self.assertEqual(self.client.get(path, headers=self.headers).json(), completed)
+
+    def test_fresh_guest_single_two_and_disabled_preserve_the_request_and_cached_original(self):
+        guest = self.client.post("/v1/guests").json()["token"]
+        for enabled, speakers in [(True, ["SPEAKER_01"]), (True, ["SPEAKER_01", "SPEAKER_02"]), (False, [])]:
+            path = "/v1/jobs/" + str(uuid4())
+            headers = {**gateway.bearer(guest), "Content-Type": "audio/mp4", "X-Identify-Speakers": str(enabled).lower()}
+            self.state, self.speaker_status = "RESERVED", None
+            self.client.put(path, headers=headers, content=b"synthetic-audio").raise_for_status()
+            self.assertEqual(self.reserved_modes[-1], enabled)
+            self.state, self.speaker_status = "COMPLETED", "completed"
+            self.speaker_response = httpx.Response(200, json={
+                "segments": [{"start_ms": i * 1000, "text": "Spoken."} for i in range(len(speakers))],
+                "annotations": [{"speaker": speaker} for speaker in speakers],
+            })
+            before = self.speaker_fetches
+            result = self.client.get(path, headers=headers).json()
+            self.assertEqual(self.speaker_fetches - before, int(enabled))
+            self.assertEqual(result["transcript"], "Synthetic original transcript")
+            if enabled:
+                self.assertEqual(result["speakerLabeling"]["transcript"].splitlines(), [
+                    f"[00:0{i}.000] Speaker {i + 1}: Spoken." for i in range(len(speakers))
+                ])
+            else:
+                self.assertIsNone(result["speakerLabeling"])
+            self.assertEqual(self.client.get(path, headers=headers).json(), result)
+
+    def test_missing_speaker_sidecar_keeps_asr_and_transient_failure_retries_the_same_job(self):
+        path = "/v1/jobs/" + str(uuid4())
+        headers = {**self.headers, "X-Identify-Speakers": "true"}
+        self.client.put(path, headers=headers, content=b"synthetic-audio").raise_for_status()
+        self.state, self.speaker_status = "COMPLETED", "completed"
+        self.speaker_response = httpx.Response(409, json={"error": "transcript_not_ready"})
+        self.assertEqual(self.client.get(path, headers=headers).status_code, 409)
+        self.speaker_response = httpx.Response(409, json={"error": "speaker_result_unavailable"})
+        result = self.client.get(path, headers=headers).json()
+        self.assertEqual(result["speakerLabeling"], {"requested": True, "status": "unavailable"})
+        self.assertEqual(result["transcript"], "Synthetic original transcript")
+        self.assertEqual(self.client.get(path, headers=headers).json(), result)
 
     def test_unavailable_speakers_allow_explicit_new_plain_operation(self):
         self.speaker_unavailable = True
