@@ -33,10 +33,10 @@ NOTIFICATION_SCRIPT = """on run argv
     display notification (item 2 of argv) with title (item 1 of argv)
 end run
 """
-USER_MANUAL = """Start here
+USER_MANUAL = """is-clean-my-mac user manual
   usage [FOLDER]       What's taking up space? Rank folders largest first.
   review               What could I clean up? Preview cleanup candidates.
-  check                Why did Disk Watch warn me? Refresh the alert check.
+  check                Why did I get a disk alert? Refresh the alert check.
   measure              How much space did a cleanup free? Pair before and after.
   install              Set up the skill and choose whether to schedule checks.
 
@@ -233,7 +233,7 @@ def report(sample, growth, details, devices, objects, unavailable):
     level = sample["alert"]
     local_time = datetime.fromisoformat(sample["at"]).astimezone()
     lines = [
-        "# Disk Watch", "", local_time.strftime("%Y-%m-%d %H:%M %Z"), "",
+        "# is-clean-my-mac", "", local_time.strftime("%Y-%m-%d %H:%M %Z"), "",
         f"**{level if level else 'Within thresholds'}**",
     ]
     lines.extend(f"- {reason}" for reason in sample["reasons"])
@@ -551,7 +551,7 @@ def write_cleanup_review(mole, timeout):
     today = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
     space = filesystem_space()
     lines = [
-        "# Disk Watch cleanup review", "", today, "",
+        "# is-clean-my-mac cleanup review", "", today, "",
         f"Available filesystem space · {gb(space['available_bytes'])}", "",
         "## Review in this order", "",
     ]
@@ -680,19 +680,25 @@ def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0):
         print(result)
 
 
+def macos_mole_version(output):
+    details = output.splitlines()
+    version = next((line for line in details if line.startswith("Mole version ")), None)
+    if version is None or not any(line.startswith("macOS:") for line in details):
+        raise ValueError("is-clean-my-mac requires the macOS edition of Mole")
+    return version
+
+
 def check(mole, notifications):
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (DATA_DIR / "check.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        version = run([mole, "--version"]).strip().splitlines()
-        if len(version) < 2 or not version[1].startswith("macOS:"):
-            raise ValueError("Disk Watch needs the macOS edition of Mole")
+        version = macos_mole_version(run([mole, "--version"]))
         history_path = DATA_DIR / "history.json"
         history = json.loads(history_path.read_text()) if history_path.exists() else []
         scan_started_at = datetime.now(timezone.utc)
         sample, details, devices, objects, unavailable = collect(mole)
         now = datetime.now(timezone.utc)
-        sample.update(at=now.isoformat(), scan_started_at=scan_started_at.isoformat(), mole=version[0])
+        sample.update(at=now.isoformat(), scan_started_at=scan_started_at.isoformat(), mole=version)
         growth = growth_for(sample, history)
         sample["alert"], sample["reasons"] = alert_for(sample, growth, unavailable)
         review = report(sample, growth, details, devices, objects, unavailable)
@@ -707,9 +713,9 @@ def check(mole, notifications):
             )
             if notifications and not already_notified:
                 try:
-                    body = " · ".join(sample["reasons"]) + ". See Disk Watch's latest alert report."
+                    body = " · ".join(sample["reasons"]) + ". See the latest alert report."
                     run(
-                        ["/usr/bin/osascript", "-", f"InnoSage Disk Watch · {sample['alert']}", body],
+                        ["/usr/bin/osascript", "-", f"is-clean-my-mac · {sample['alert']}", body],
                         input_text=NOTIFICATION_SCRIPT,
                     )
                     sample["notification"] = "requested"
@@ -744,7 +750,7 @@ def main():
                              help="Folder affected by the batch (before only, repeatable)")
     measurement.add_argument("--wait", type=int, default=0,
                              help="Seconds to wait before a follow-up reading (0–60)")
-    installer = commands.add_parser("install", help="Install or update Disk Watch from the Labs example")
+    installer = commands.add_parser("install", help="Install or update is-clean-my-mac from the Labs example")
     installer.add_argument("--schedule", action="store_true", help="Enable daily checks")
     installer.add_argument("--hour", type=int, choices=range(24), help="Schedule at this local hour")
     installer.add_argument("--plan", action="store_true", help="Show the install or update plan")

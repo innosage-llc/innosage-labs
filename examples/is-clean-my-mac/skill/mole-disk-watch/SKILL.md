@@ -1,13 +1,13 @@
 ---
 name: mole-disk-watch
-description: Show the Mole Disk Watch user manual, help install Disk Watch on macOS, rank the largest folders, review alerts and cleanup candidates, and verify separately authorized removals. Use for “what's taking up space?”, “rank disk usage by size”, “how do I use Disk Watch?”, “install Disk Watch”, Docker or build cache review, or simulator and home Git growth.
+description: Show the is-clean-my-mac user manual, install the current wrapper, rank macOS folders by size, preview cleanup, review disk alerts, and verify separately authorized removals. Use for “what's taking up space on my Mac?”, “clean my Mac”, or requests about Mole Disk Watch, Docker cache, simulator data, or home Git growth.
 ---
 
-# Mole Disk Watch
+# is-clean-my-mac
 
 ## User manual
 
-For “user manual,” “how do I use Disk Watch?”, or another discovery request,
+For “user manual,” “how do I use is-clean-my-mac?”, or another discovery request,
 show these options in order. Recommend the first for new users. Wait for
 a choice before scanning. When the user names a task, take that route directly.
 
@@ -15,16 +15,19 @@ a choice before scanning. When the user names a task, take that route directly.
 | --- | --- | --- |
 | **What's taking up space?** | “Rank my disk usage by size” | Largest folders first, with a focused scan on request |
 | **Find space to free** | “What could I clean up?” | Read-only preview ranked by savings and rebuild cost |
-| **Review an alert** | “Why did Disk Watch warn me?” | Trigger, growth, and the paths to investigate |
+| **Review an alert** | “Why did is-clean-my-mac warn me?” | Trigger, growth, and the paths to investigate |
 | **Verify a cleanup** | “How much space did I get back?” | Latest receipt or before/after measurements for one named batch |
-| **Install Disk Watch** | “Set up Disk Watch” | Install or update on this Mac, with optional daily checks |
+| **Install is-clean-my-mac** | “Set up is-clean-my-mac” | Install or update on this Mac, with optional daily checks |
+
+For a general request such as “clean my Mac,” start with a read-only preview.
+Get separate approval for the exact removal scope before taking action.
 
 Treat a numbered reply as a selection from this order. For an installation
-or update request, read and follow the [agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/mole-disk-watch/llms.txt).
+or update request, read and follow the [agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-clean-my-mac/llms.txt).
 A fresh setup runs on demand. Preserve any existing daily checks and enable
 or change the schedule only when requested. If the user asks how installation
 works, explain the available choices and show the copy-paste prompt from the
-[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/mole-disk-watch#install-or-update-with-your-agent).
+[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-clean-my-mac#install-or-update-with-your-agent).
 If the runtime is missing, point the user to this installation option.
 
 ## Rank disk usage

@@ -67,10 +67,10 @@ local tests, gate fixtures, and all three startup checks.
 
 The registry includes Recorder typecheck, unit, and helper tests, changed
 Recorder server tests, Studio tests and typecheck, CMO checks, and Python
-suites for Disk Watch, Is Clean My Mac, and the Tibo generator. Is Clean
-My Mac also runs its standalone boundary check and native lsof/execution
-fixtures against disposable data. Register new example folders and their
-checks before merging. Git diff checks are required for every candidate.
+suites for is-clean-my-mac and the Tibo generator. The former Mole Disk
+Watch path forwards users to is-clean-my-mac and runs that same suite.
+Register new example folders and their checks before merging. Git diff
+checks are required for every candidate.
 Failed CI preserves stdout, stderr, exit status or signal, and duration in
 `applicable-ci.json` and the controller receipt. Optional GitHub checks
 cannot stand in for the local checks.

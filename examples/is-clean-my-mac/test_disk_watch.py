@@ -281,6 +281,7 @@ class DiskWatchTests(unittest.TestCase):
             watch.main()
             run.assert_not_called()
             manual = show.call_args.args[0]
+            self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
             self.assertIn("install", manual)
             self.assertLess(manual.index("usage"), manual.index("install"))
 
@@ -383,6 +384,11 @@ class DiskWatchInstallTests(unittest.TestCase):
         runtime.parent.mkdir()
         old_runtime = b"Synthetic previously published runtime"
         runtime.write_bytes(old_runtime)
+        history = self.data / "history.json"
+        history.write_text('[{"example": true}]\n')
+        prototype = self.skill.parent / "is-clean-my-mac/SKILL.md"
+        prototype.parent.mkdir(parents=True)
+        prototype.write_text("Synthetic locally installed prototype\n")
         self.mole.parent.mkdir()
         self.mole.touch()
         self.plist.parent.mkdir(parents=True)
@@ -395,6 +401,9 @@ class DiskWatchInstallTests(unittest.TestCase):
             output = self.install(expected=self.fingerprint())
         self.assertIn("Keep the existing daily schedule at 07:30", output)
         self.assertEqual(self.plist.read_bytes(), old_plist)
+        self.assertEqual(history.read_text(), '[{"example": true}]\n')
+        self.assertEqual(prototype.read_text(), "Synthetic locally installed prototype\n")
+        self.assertIn("name: mole-disk-watch", (self.skill / "SKILL.md").read_text())
         self.assertNotEqual(runtime.read_bytes(), old_runtime)
         self.system.assert_not_called()
         self.assertFalse(any(call.args[0][0] == "/bin/launchctl" for call in self.run.call_args_list))

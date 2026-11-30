@@ -21,7 +21,7 @@ MOLE_FILES = {
     "references/macos.md": "3778c26064f16bfee80f282cea9dcc727d148c69445a3f03398daa427e5dc776",
     "references/windows.md": "85367f549e2f821e9c285793033d1147cdd8a85a1d410ae4a7cf1e1fb3ff2230",
 }
-# Published Labs versions before the install receipt was introduced.
+# Published Mole Disk Watch payloads that may be present without a receipt.
 LEGACY = {
     "runtime": {
         "401311bc8ab9e5e9754e81ebd029268dc927ca41e58430dcea8bc78e219e2700",
@@ -29,12 +29,14 @@ LEGACY = {
         "abf3d3f0bd46fefd8f0cb02a0d4b2e4a539956effa61292b3fad1732e448cf63",
         "de778b3f37bb5059229b6f5f3f512d3a4782737b9f31bb0b830a79d6368a0661",
         "72c6260a536f1c3132983f306d5fc43b52ba689f13ab23c1c38ec3b511dfd95e",
+        "52b3259226deba10d1063166536e63716a3441af49837c21b8d5f72160ec12c5",
     },
     "skill": {
         "0a0ba9dc9cb39062cedf3af1713f7bb42def291dea15a7cf5c681b0e3cf217bc",
         "5ce27556f46fd945d3b686c85af9597c4c39625ab1160a7e6380ae84e4c932c0",
         "7730f71ecabd019018af10c1b261ece6f76a57837e28f48bfc1d404e7bc1cac1",
         "5d3c77f44e092b868ec1b217c2ade9f384578e44d45fd016d009483f0824dac2",
+        "7e9575181ec9e38ea7aae27e194977dbbbd3e4000726ebbbc2899ec9c662f825",
     },
 }
 
@@ -65,10 +67,7 @@ def validate_mole(mole):
     # Some Mole versions initialize logs even when printing version and help.
     with TemporaryDirectory() as probe_home:
         env = {**os.environ, "HOME": probe_home}
-        details = watch.run([mole, "--version"], env=env).strip().splitlines()
-        version = next((line for line in details if line.startswith("Mole version ")), None)
-        if version is None or not any(line.startswith("macOS:") for line in details):
-            raise ValueError("Disk Watch requires the macOS edition of Mole")
+        version = watch.macos_mole_version(watch.run([mole, "--version"], env=env))
         for command, flag in (("analyze", "--json"), ("status", "--json"),
                               ("clean", "--dry-run"), ("purge", "--dry-run")):
             if flag not in watch.run([mole, command, "--help"], env=env):
@@ -243,7 +242,7 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
             "existing": existing, "schedule": schedule_action,
             "prior_plist": digest(previous) if previous else None}
     token = digest(json.dumps(plan, sort_keys=True).encode())
-    print(f"Disk Watch plan\n  {cli_action}\n  {plan['mole_skill']}\n  {schedule_action}", flush=True)
+    print(f"is-clean-my-mac plan\n  {cli_action}\n  {plan['mole_skill']}\n  {schedule_action}", flush=True)
     for key, path in files.items():
         if existing[key] == hashes[key]:
             action = "Keep"
@@ -290,4 +289,4 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
     encoded = (json.dumps(completed, indent=2) + "\n").encode()
     if receipt_data != encoded:
         watch.atomic_write(receipt, encoded)
-    print(f"Verified {version}, Mole skill files, and Disk Watch.\n{help_text}", end="")
+    print(f"Verified {version}, Mole skill files, and is-clean-my-mac.\n{help_text}", end="")

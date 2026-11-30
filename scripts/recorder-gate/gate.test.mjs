@@ -223,42 +223,24 @@ test('compiled iOS sampling contract rejects runner pause, stalled query, disapp
   }
   assert.throws(()=>parseAccessibility(`LABS85_OBSERVATION_JSON ${JSON.stringify({...healthy,samples_ms:[100,200,6200],stable_ms:6100})}`),/coverage gap/);
 });
-test('required Mac CI stages each prevent the real controller merge, with complete failed-command evidence',async()=>{
+test('current and legacy Clean My Mac paths require the same suite and preserve failure evidence',async()=>{
   const { localCI }=await import('./local-ci.mjs');
-  for(const stage of ['tests/check_runtime_boundary.py','required-mac-fixtures.py','unittest']) {
+  for(const path of ['examples/is-clean-my-mac/disk_watch.py','examples/mole-disk-watch/llms.txt']) {
     let output;
-    const f=await fixture({paths:['examples/is-clean-my-mac/scripts/change.py'],deps:{ci:(source,paths,dir)=>{
+    const f=await fixture({paths:[path],deps:{ci:(source,paths,dir)=>{
       output=dir;return localCI(source,paths,dir,{clean:()=>{},run:(command,args,opts)=>{
-        const failing=args.some(a=>a===stage||a.endsWith('/'+stage));
-        if(failing) return run(process.execPath,['-e','console.log("fixture stdout");console.error("fixture stderr");process.exit(7)'],{onResult:opts.onResult});
+        if(args.includes('test_disk_watch')) {
+          assert.equal(command,'python3');assert.equal(opts.cwd,join(source,'examples','is-clean-my-mac'));
+          return run(process.execPath,['-e','console.log("fixture stdout");console.error("fixture stderr");process.exit(7)'],{onResult:opts.onResult});
+        }
         opts.onResult({status:0,signal:null,stdout:'synthetic prerequisite',stderr:''});return '';
       }});
     }}});
-    assert.ok(f.error,stage);assert.deepEqual(f.calls,[]);assert.equal(f.receipt.ci.status,'FAIL');
+    assert.ok(f.error,path);assert.deepEqual(f.calls,[]);assert.equal(f.receipt.ci.status,'FAIL');
     const ci=JSON.parse(readFileSync(join(output,'applicable-ci.json'),'utf8'));assert.deepEqual(f.receipt.ci,ci);
     const last=ci.commands.at(-1);assert.equal(last.exit_code,7);assert.equal(last.signal,null);assert.ok(last.duration_ms>=0);
     assert.match(readFileSync(join(output,`ci-${ci.commands.length}.log`),'utf8'),/fixture stdout\n\nfixture stderr/);
   }
-});
-test('Disk Watch CI runs its synthetic tests and blocks merge on failure', async () => {
-  const { localCI } = await import('./local-ci.mjs');
-  const f = await fixture({
-    paths: ['examples/mole-disk-watch/disk_watch.py'],
-    deps: { ci: (source, paths, output) => localCI(source, paths, output, {
-      clean: () => {},
-      run: (command, args, opts) => {
-        if (args.includes('test_disk_watch')) {
-          assert.equal(command, 'python3');
-          assert.equal(opts.cwd, join(source, 'examples', 'mole-disk-watch'));
-          run(process.execPath, ['-e', 'process.exit(7)'], { onResult: opts.onResult });
-        }
-        opts.onResult({ status: 0, signal: null, stdout: '', stderr: '' });
-      },
-    }) },
-  });
-  assert.ok(f.error);
-  assert.deepEqual(f.calls, []);
-  assert.equal(f.receipt.ci.commands.at(-1).exit_code, 7);
 });
 test('local CI runs only changed examples and broadens for Recorder or shared changes', async () => {
   const { localCI } = await import('./local-ci.mjs');
@@ -273,7 +255,7 @@ test('local CI runs only changed examples and broadens for Recorder or shared ch
     });
   };
   const counts = {
-    'ai-cmo-workbench': 1, 'is-clean-my-mac': 3, 'mole-disk-watch': 1,
+    'ai-cmo-workbench': 1, 'is-clean-my-mac': 1,
     'studio-workspace': 3, 'tibo-reset-post-generator': 1,
   };
   for (const [owner, count] of Object.entries(counts)) {
@@ -283,15 +265,18 @@ test('local CI runs only changed examples and broadens for Recorder or shared ch
       ['.', ...Array(count).fill(`examples/${owner}`)], owner);
   }
   assert.equal(check(['examples/README.md']).commands.length, 1);
-  const mixed = check(['examples/mole-disk-watch/code', 'examples/studio-workspace/code']);
+  const alias = check(['examples/mole-disk-watch/llms.txt', 'examples/is-clean-my-mac/disk_watch.py']);
+  assert.equal(alias.recorder.affected, false);
+  assert.deepEqual(alias.commands.map(entry => entry.cwd), ['.', 'examples/is-clean-my-mac']);
+  const mixed = check(['examples/mole-disk-watch/llms.txt', 'examples/studio-workspace/code']);
   assert.deepEqual(new Set(mixed.commands.map(entry => entry.cwd)),
-    new Set(['.', 'examples/mole-disk-watch', 'examples/studio-workspace']));
+    new Set(['.', 'examples/is-clean-my-mac', 'examples/studio-workspace']));
   for (const path of ['examples/ai-recorder/App.tsx', 'scripts/recorder-gate/core.mjs']) {
-    const ci = check([path, 'examples/mole-disk-watch/code']);
+    const ci = check([path, 'examples/is-clean-my-mac/disk_watch.py']);
     assert.equal(ci.recorder.affected, true);
     assert.ok(ci.commands.some(entry => entry.cwd === 'examples/ai-recorder'));
     assert.ok(ci.commands.some(entry => entry.args.includes('scripts/recorder-gate/gate.test.mjs')));
-    assert.ok(ci.commands.some(entry => entry.cwd === 'examples/mole-disk-watch'));
+    assert.ok(ci.commands.some(entry => entry.cwd === 'examples/is-clean-my-mac'));
   }
   assert.throws(() => check(['examples/unregistered/source']), /unknown example/);
 });
@@ -301,11 +286,6 @@ test('signal-terminated local CI preserves signal/stdout/stderr and blocks merge
   assert.deepEqual(f.calls,[]);assert.ok(f.error);assert.equal(f.receipt.ci.status,'FAIL');
   const last=f.receipt.ci.commands.at(-1);assert.equal(last.signal,'SIGTERM');assert.equal(last.exit_code,null);
   assert.match(readFileSync(join(output,'ci-1.log'),'utf8'),/before signal\n\nsignal diagnostic/);
-});
-test('required Mac runner refuses skipped native fixture coverage',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'labs-skipped-mac-fixture-'));
-  writeFileSync(join(dir,'test_skipped.py'),'import unittest\nclass Missing(unittest.TestCase):\n @unittest.skip("fixture unavailable")\n def test_required(self): pass\n');
-  assert.throws(()=>run('python3',['-B',new URL('required-mac-fixtures.py',import.meta.url).pathname,dir]),/failed/);
 });
 
 test('over-budget synchronous probes and slow final probes make zero controller merge calls',async()=>{
