@@ -1,7 +1,37 @@
-import { ActivityIndicator, Platform, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Text, View } from 'react-native';
 import { RecorderSwitch } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
+
+export function RetranscribeAction({ onPress, disabled }: { onPress: () => void; disabled: boolean }) {
+  function confirmRetranscription() {
+    Alert.alert(
+      'Transcribe again',
+      'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', onPress },
+      ],
+    );
+  }
+
+  return <ActionButton title="Transcribe again" variant="outlined" disabled={disabled} onPress={confirmRetranscription} />;
+}
+
+export function SpeakerIdentificationNotice({ message }: { message: string }) {
+  const { palette, spacing, typography } = useTheme();
+
+  return (
+    <View style={{ gap: spacing.xs }}>
+      <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>
+        Speaker identification
+      </Text>
+      <Text selectable style={[typography.body, { color: palette.muted }]}>
+        {message}
+      </Text>
+    </View>
+  );
+}
 
 type Props = {
   serviceLabel: string;

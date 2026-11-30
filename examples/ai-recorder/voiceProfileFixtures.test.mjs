@@ -7,7 +7,7 @@ import { test } from "node:test";
 const fixtures = JSON.parse(
   readFileSync(new URL("./docs/voice-profile/v1.fixtures.json", import.meta.url)),
 );
-const doc = readFileSync(new URL("./docs/voice-profile/v1.md", import.meta.url), "utf8");
+const doc = readFileSync(new URL("./docs/voice-profile/legacy-server.md", import.meta.url), "utf8");
 
 test("enrollment examples bind consent to the chosen clip and cover same-key recovery and conflicts", () => {
   assert.ok(doc.includes(fixtures.version));

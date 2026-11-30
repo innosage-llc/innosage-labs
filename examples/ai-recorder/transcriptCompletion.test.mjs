@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { persistTranscriptCompletion, readCommittedTranscript } from './transcriptCompletion.ts';
+import { completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript } from './transcriptCompletion.ts';
 
 const first = { state: 'COMPLETED', transcript: 'original 00:00', speakerLabeling: { requested: true, status: 'completed', transcript: 'Speaker 1: original' } };
 const replay = { state: 'COMPLETED', transcript: 'different', speakerLabeling: { requested: true, status: 'failed' } };
@@ -91,4 +91,33 @@ test('an invalid optional speaker payload does not hide the original', async () 
   }), valid);
   assert.equal((await readCommittedTranscript('malformed-speakers',disk)).transcript,valid.transcript);
   assert.equal(await disk.readSpeakers(),undefined);
+});
+
+
+test('new requested outcomes survive cold reopen, including a single label and explicit service failures', async () => {
+  const line = '[00:00.000] Speaker 1: Good morning.';
+  const completed = { requested: true, status: 'completed', transcript: line };
+  for (const [input, status, message] of [
+    [completed, 'completed', undefined],
+    [undefined, 'unavailable', /result is unavailable/],
+    [{ ...completed, requested: false }, 'unavailable', /result is unavailable/],
+    [{ ...completed, status: 'unusable' }, 'unusable', /could not reliably assign/],
+    [{ ...completed, status: 'interrupted' }, 'interrupted', /was interrupted/],
+    [{ ...completed, status: 'failed' }, 'failed', /identification failed/],
+    [{ ...completed, transcript: '[00:00.000] Unknown speaker: Good morning.' }, 'invalid', /no usable numbered/],
+  ]) {
+    const disk = files();
+    const labels = completedSpeakerOutcome(true, input);
+    await persistTranscriptCompletion('one', disk, { state: 'COMPLETED', transcript: 'Good morning.', speakerLabeling: labels });
+    const saved = await readCommittedTranscript('one', disk);
+    assert.equal(saved.transcript, 'Good morning.');
+    assert.equal(saved.speakerLabeling.status, status);
+    assert.equal(saved.speakerLabeling.transcript, status === 'completed' ? line : undefined);
+    const actual = identificationNotice(false, saved.speakerLabeling);
+    if (message) assert.match(actual, message);
+    else assert.equal(actual, undefined);
+  }
+  assert.equal(completedSpeakerOutcome(false, completed), undefined);
+  assert.equal(identificationNotice(false), undefined);
+  assert.match(identificationNotice(true), /result is unavailable/);
 });

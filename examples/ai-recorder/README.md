@@ -242,9 +242,7 @@ an existing result applies the presentation fix without another transcription.
 Custom saved revisions remain editable as saved. If source words do not align,
 the existing attributed text is retained rather than guessing missing words.
 
-The planned cross-meeting Pro feature is specified in the
-[VoiceProfile v1 contract](docs/voice-profile/v1.md); this is not yet an available
-Recorder feature.
+The engineering Android candidate supports encrypted local profiles and manual speaker assignment. The on-device matching trial and its build conditions are documented in the [VoiceProfile v1 contract](docs/voice-profile/v1.md).
 
 ## InnoSage Pro access
 

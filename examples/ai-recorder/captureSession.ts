@@ -20,6 +20,13 @@ type Dependencies = {
   savedMessage: string;
 };
 
+type EnrollmentCapture = {
+  isCurrent(): boolean;
+  forDuration: number;
+  prepare(recorder: AudioRecorder): Promise<void>;
+  finished(uri: string): void;
+};
+
 /** Owns one capture independently of React surfaces within the current JS runtime. */
 export class CaptureSession {
   readonly recorder: AudioRecorder;
@@ -27,6 +34,7 @@ export class CaptureSession {
   private snapshot: Snapshot = { phase: 'idle', message: '', saveVersion: 0 };
   private listeners = new Set<() => void>();
   private activeCapture = false;
+  private enrollment?: EnrollmentCapture;
   private finishedUrls = new Set<string>();
   // Keep the completion subscription with the owner, including between screen mounts.
   private completionSubscription;
@@ -76,7 +84,7 @@ export class CaptureSession {
     };
   }
 
-  async start() {
+  async start(clip?: EnrollmentCapture) {
     if (this.snapshot.phase !== 'idle') return;
     this.update({ phase: 'starting', message: '', savedUri: undefined });
     try {
@@ -86,17 +94,29 @@ export class CaptureSession {
         this.setPhase('idle');
         return;
       }
+      if (clip && !clip.isCurrent()) { this.setPhase('idle'); return; }
       await this.dependencies.notification();
       // Resolve the current surface after permission awaits. A detached player's
       // native object is released by its hook and must never be called later.
       this.playbackBinding?.pause();
       await this.dependencies.audioMode();
-      await (this.dependencies.prepare?.() ?? this.recorder.prepareToRecordAsync());
+      if (clip && !clip.isCurrent()) { this.setPhase('idle'); return; }
+      if (clip) await clip.prepare(this.recorder);
+      else await (this.dependencies.prepare?.() ?? this.recorder.prepareToRecordAsync());
+      if (clip && !clip.isCurrent()) {
+        // The enrollment form closed while the native encoder was preparing.
+        await this.recorder.stop().catch(() => {});
+        this.setPhase('idle');
+        return;
+      }
       this.activeCapture = true;
-      this.recorder.record();
+      this.enrollment = clip;
+      if (clip) this.recorder.record({ forDuration: clip.forDuration });
+      else this.recorder.record();
       this.setPhase('recording');
     } catch {
       this.activeCapture = false;
+      this.enrollment = undefined;
       this.setMessage('Could not start recording. Return to the app and try again.');
       this.setPhase('idle');
     }
@@ -116,10 +136,17 @@ export class CaptureSession {
   private async complete(status: RecordingStatus) {
     if (!status.isFinished || !this.activeCapture || (status.url && this.finishedUrls.has(status.url))) return;
     this.activeCapture = false;
+    const enrollment = this.enrollment;
+    this.enrollment = undefined;
     if (status.url) this.finishedUrls.add(status.url);
     this.setPhase('saving');
     try {
       if (status.hasError || !status.url) throw new Error('Recording did not finish.');
+      if (enrollment) {
+        // A voice take belongs to the registration form. Only ordinary capture publishes to Library.
+        enrollment.finished(status.url);
+        return;
+      }
       const savedUri = await this.dependencies.save(status.url);
       this.update({ savedUri, saveVersion: this.snapshot.saveVersion + 1, message: this.dependencies.savedMessage });
     } catch {

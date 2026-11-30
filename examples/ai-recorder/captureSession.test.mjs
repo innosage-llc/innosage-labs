@@ -15,6 +15,50 @@ function fixture(overrides={}) {
   session.bindPlayback(() => calls.push('pause'));
   return {session,recorder,dependencies,calls,pause:()=>calls.push('pause'),finish:url=>listener({isFinished:true,hasError:false,url}),emit:status=>listener(status)};
 }
+function enrollment(overrides = {}) {
+  return { isCurrent: () => true, forDuration: 29.5,
+    prepare: recorder => recorder.prepareToRecordAsync(), finished() {}, ...overrides };
+}
+test('an enrollment take returns its exact temporary URI without publishing a Library save', async () => {
+  const f = fixture();
+  const options = [];
+  const takes = [];
+  f.recorder.record = (...args) => options.push(args);
+  await f.session.start(enrollment({ finished: uri => takes.push(uri) }));
+  f.finish('file:///cache/Audio/Enrollment-first.m4a');
+  f.finish('file:///cache/Audio/Enrollment-first.m4a');
+  await flush();
+  assert.deepEqual(takes, ['file:///cache/Audio/Enrollment-first.m4a']);
+  assert.equal(f.session.getSnapshot().saveVersion, 0);
+  assert.equal(f.session.getSnapshot().savedUri, undefined);
+  assert.ok(!f.calls.some(entry => entry.startsWith('save:')));
+  await f.session.start();
+  f.finish('ordinary'); await flush();
+  assert.deepEqual(options, [[{ forDuration: 29.5 }], []]);
+  assert.equal(f.session.getSnapshot().savedUri, 'saved:ordinary');
+  assert.equal(f.session.getSnapshot().saveVersion, 1);
+});
+test('leaving the enrollment form during preparation cannot start or publish a detached recording', async () => {
+  let current = true;
+  const f = fixture();
+  await f.session.start(enrollment({ isCurrent: () => current, prepare: async () => { current = false; } }));
+  f.finish('cancelled'); await flush();
+  assert.equal(f.session.getSnapshot().phase, 'idle');
+  assert.ok(f.calls.includes('stop'));
+  assert.ok(!f.calls.includes('record'));
+  assert.ok(!f.calls.some(entry => entry.startsWith('save:')));
+});
+test('leaving during a microphone prompt cancels the pending enrollment capture', async () => {
+  const permission = deferred();
+  const f = fixture({ microphone: () => permission.promise });
+  let current = true;
+  const starting = f.session.start(enrollment({ isCurrent: () => current }));
+  current = false;
+  permission.resolve({ granted: true, canAskAgain: true });
+  await starting;
+  assert.equal(f.session.getSnapshot().phase, 'idle');
+  assert.deepEqual(f.calls, []);
+});
 test('screen unsubscribe/remount keeps the recorder and completion owner',async()=>{
   const f=fixture();let first=0,second=0;const detach=f.session.subscribe(()=>first++);await f.session.start();const prior=first;detach();f.session.subscribe(()=>second++);
   assert.equal(f.session.recorder,f.recorder);assert.equal(f.session.getSnapshot().phase,'recording');f.finish('one');await flush();

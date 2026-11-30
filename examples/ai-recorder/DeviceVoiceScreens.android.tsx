@@ -1,0 +1,100 @@
+import { playReviewedExcerpt } from './reviewedExcerpt.android';
+import type { SpeakerResult } from './transcriptCompletion';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
+import { SettingsRow } from './ui/SettingsRow';
+import { DeviceProfileManager } from './ui/device-voice/DeviceProfileManager';
+import { DeviceMatchNotice, DeviceSpeakerTurns } from './ui/device-voice/DeviceSpeakerTurns';
+import { deviceProfilesEnabled, localMeetingKey, localProfileOwner, localProfiles, type DeviceProfile } from './DeviceVoice';
+import { deviceReaderAccess } from './deviceSpeakerMeeting';
+import type { RecordingSummary } from './ui/recording-display';
+import type { ProOperation } from './ProClient';
+import { services } from './ServiceConfig';
+
+function useLocalOwner() {
+  // undefined means the app is covered or the foreground account check is pending.
+  const [owner, setOwner] = useState<string | null>();
+  useEffect(() => {
+    let generation = 0;
+    function refresh() {
+      const request = ++generation;
+      setOwner(undefined);
+      if (AppState.currentState !== 'background' && AppState.currentState !== 'inactive') {
+        void localProfileOwner().then(scope => { if (generation === request) setOwner(scope ?? null); })
+          .catch(() => { if (generation === request) setOwner(null); });
+      }
+    }
+    refresh();
+    const sub = AppState.addEventListener('change', refresh);
+    return () => { ++generation; sub.remove(); };
+  }, []);
+  return owner;
+}
+
+export function DeviceVoiceSettings({ recordings, busy, onOpen }: { recordings: readonly RecordingSummary[]; busy: boolean; onOpen?: () => void }) {
+  const owner = useLocalOwner();
+  const [openOwner, setOpenOwner] = useState<string>();
+  const store = useMemo(() => openOwner ? localProfiles(openOwner) : undefined, [openOwner]);
+  useEffect(() => {
+    if (owner !== undefined && openOwner && owner !== openOwner) setOpenOwner(undefined);
+  }, [owner, openOwner]);
+  if (!deviceProfilesEnabled) return null;
+  const clips = recordings.filter(r => r.durationSeconds !== undefined && r.durationSeconds >= 2 && r.durationSeconds <= 30);
+  return <>
+    <SettingsRow title="Voice profiles" value={owner ? 'On this phone' : 'Set up Staging Pro first'} disclosure={!!owner}
+      disabled={busy || !owner} onPress={() => { if (owner) { onOpen?.(); setOpenOwner(owner); } }} />
+    {openOwner && store ? <DeviceProfileManager key={openOwner} visible={owner === openOwner}
+      clips={clips} onList={store.list} onEnroll={store.enroll} onAddSample={store.addSample}
+      onDelete={store.remove} onClose={() => setOpenOwner(undefined)} /> : null}
+  </>;
+}
+
+type ReaderProps = { operation?: ProOperation; restoring: boolean; recordingName: string; uri: string;
+  speakers?: SpeakerResult; original: string; hasSavedEdit: boolean; children: ReactNode };
+
+export function DeviceVoiceReader({ operation, restoring, recordingName, uri, speakers, original, hasSavedEdit, children }: ReaderProps) {
+  const owner = useLocalOwner();
+  const access = useMemo(() => deviceReaderAccess(operation, services.staging.workerURL, owner, restoring, original, speakers),
+    [operation, owner, restoring, original, speakers]);
+  const key = useMemo(() => access.meeting ? localMeetingKey(access.operation, recordingName, original, access.numbered) : undefined,
+    [access, recordingName, original]);
+  const store = useMemo(() => access.scope ? localProfiles(access.scope) : undefined, [access.scope]);
+  const [data, setData] = useState<{ key: string; profiles: DeviceProfile[]; labels: Record<string, string> }>();
+  const [failedKey, setFailedKey] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    setData(undefined); setFailedKey(undefined);
+    if (key && store) void Promise.all([store.list(), store.assignments(key)])
+      .then(([profiles, labels]) => { if (active) setData({ key, profiles, labels }); })
+      .catch(() => { if (active) setFailedKey(key); });
+    return () => { active = false; };
+  }, [key, store]);
+  if (!access.meeting || !key || !store || data?.key !== key) {
+    const message = access.message ?? (key && failedKey === key
+      ? 'Could not open the voice profiles on this phone. Reopen the transcript to try again.' : 'Opening voice profiles…');
+    return <><DeviceMatchNotice message={message} />{children}</>;
+  }
+  const { meeting } = access;
+  const plan = speakers?.localMatch;
+  return <DeviceSpeakerTurns key={key} turns={meeting.turns} profiles={data.profiles} assignments={data.labels}
+    windows={plan?.windows}
+    onPreviewSample={plan ? async (w, signal) => {
+      const audio = await store.excerptAudio(uri, plan, w);
+      await playReviewedExcerpt(audio, signal);
+    } : undefined}
+    onCreateAndAssign={plan ? async (w, name, consent) => {
+      if (!meeting.turns.some(row => row.speakerId === w.speaker)) throw new Error('Speaker unavailable.');
+      const created = await store.createAndAssign(key, uri, plan, w, name, consent);
+      setData(current => current?.key === key ? {
+        ...current, profiles: [...current.profiles, created], labels: { ...current.labels, [w.speaker]: created.id },
+      } : current);
+    } : undefined}
+    onAddReviewedSample={plan ? (w, id, consent) => store.addExcerpt(uri, plan, w, id, consent) : undefined}
+    savedEdit={hasSavedEdit ? children : undefined}
+    onMatch={plan ? ids => store.match(uri, plan, ids) : undefined} onAssign={async (speaker, id) => {
+      if (!meeting.turns.some(row => row.speakerId === speaker)) throw new Error('Speaker unavailable.');
+      await store.assign(key, speaker, id);
+      const labels = await store.assignments(key);
+      setData(current => current?.key === key ? { ...current, labels } : current);
+    }} />;
+}
