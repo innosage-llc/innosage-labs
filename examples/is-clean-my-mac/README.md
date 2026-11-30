@@ -59,12 +59,6 @@ to `usage` to see its measured size and largest children using Mole. Nested
 sizes are included in their parent. When available, a preview for the exact
 cleanup target estimates reclaimable space.
 
-Run `python3 disk_watch.py check` to refresh the monitored alert. The check
-prints a Markdown report and saves it as
-`~/Library/Application Support/InnoSage Disk Watch/latest.md`. It updates
-only its own local files. The scheduled check uses the same measurements.
-A large simulator directory can take several minutes to scan.
-
 ## Schedule it
 
 To enable daily checks yourself, run from the example checkout in your
@@ -102,11 +96,14 @@ To stop scheduled checks, unload this specific job and move its plist out of
 launchctl bootout "gui/$(id -u)/co.innosage.labs.disk-watch"
 ```
 
-## Review an alert
+### If daily checks raise an alert
 
 Open `latest-alert.md` in the same Application Support directory, or ask an
 agent with the installed wrapper skill to review the latest Disk Watch
 alert. Compare its timestamp with `latest.md`.
+
+Run `python3 disk_watch.py check` to refresh the local report in `latest.md`.
+A large simulator directory can take several minutes to scan.
 
 - **Simulators** lists the biggest shut-down devices that match both Mole and
   Xcode inventory data. If the entire set is disposable, a full device reset

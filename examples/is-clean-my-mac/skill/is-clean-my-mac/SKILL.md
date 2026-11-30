@@ -8,13 +8,12 @@ description: Show the is-clean-my-mac user manual, install the skill, explain ma
 ## User manual
 
 For “user manual,” “how do I use is-clean-my-mac?”, or another discovery request,
-show these options in order. Recommend the first for new users. Wait for
-a choice before scanning. When the user names a task, take that route directly.
+show only the two options below, in order. Recommend the first for new users.
+Wait for a choice before scanning. When the user names a task, take that route directly.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
 | **What's taking up space?** | “What's using my disk space?” | Startup disk total, used and available space, with folders ranked by size |
-| **Review an alert** | “Why did is-clean-my-mac warn me?” | Trigger, growth, and the paths to investigate |
 | **Update is-clean-my-mac** | “Update is-clean-my-mac” | Update the installed skill and runtime |
 
 Treat a numbered reply as a selection from this order. For an installation
@@ -41,6 +40,9 @@ an exact folder, such as `usage "$HOME/Library"`. For a partial startup report,
 show the available evidence and offer a focused scan of a relevant folder.
 
 ## Review an alert
+
+Use this route when the user asks about a disk alert or explicitly asks for
+a fresh alert check.
 
 1. Read `~/Library/Application Support/InnoSage Disk Watch/latest-alert.md` for
    the most recent alert and `latest.md` in the same directory for current
