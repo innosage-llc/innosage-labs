@@ -471,7 +471,7 @@ def measure(phase, batch, estimate=None, folder_size=None):
                     dict(pending, after=after, observed_change_bytes=delta)
                 ])[-90:]
                 result = (f"{batch} · before {gb(before['available_bytes'])} · "
-                          f"after {gb(after['available_bytes'])} · observed change {delta / GB:+.3f} GB")
+                          f"after {gb(after['available_bytes'])} · observed change {delta:+,} bytes")
             else:
                 result = f"{batch} · pending measurement cancelled"
             state["pending"] = None
