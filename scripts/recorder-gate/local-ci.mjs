@@ -20,7 +20,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
   check('npm', ['run', 'test:ios-device'], join(source, 'examples/ai-recorder'));
   if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
   for (const owner of new Set(paths.map(p => p.split('/')[0] === 'examples' ? p.split('/')[1] : null))) {
-    requireThat(!owner || ['README.md','ai-recorder','studio-workspace','ai-cmo-workbench','is-clean-my-mac','tibo-reset-post-generator'].includes(owner), 'unknown example: add its applicable local CI before merging');
+    requireThat(!owner || ['README.md','ai-recorder','studio-workspace','ai-cmo-workbench','is-clean-my-mac','mole-disk-watch','tibo-reset-post-generator'].includes(owner), 'unknown example: add its applicable local CI before merging');
     if (owner === 'studio-workspace') npm(owner);
     if (owner === 'ai-cmo-workbench') check('bash', ['scripts/run-checks.sh'], join(source, 'examples', owner));
     if (owner === 'is-clean-my-mac') {
@@ -31,6 +31,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
       check('python3', ['-B', join(source, 'scripts/recorder-gate/required-mac-fixtures.py'), join(cwd, 'tests')], cwd);
     }
     if (owner === 'is-clean-my-mac' || owner === 'tibo-reset-post-generator') check('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'], join(source, 'examples', owner));
+    if (owner === 'mole-disk-watch') check('python3', ['-B', '-m', 'unittest', '-v', 'test_disk_watch'], join(source, 'examples', owner));
   }
   deps.clean(source);receipt.status='PASS';return receipt;
   } catch (error) { receipt.error=error.message;error.ciReceipt=receipt;throw error; } finally { writeJSON(join(output,'applicable-ci.json'),receipt); }

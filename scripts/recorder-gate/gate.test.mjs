@@ -237,6 +237,26 @@ test('required Mac CI stages each prevent the real controller merge, with comple
     assert.match(readFileSync(join(output,`ci-${ci.commands.length}.log`),'utf8'),/fixture stdout\n\nfixture stderr/);
   }
 });
+test('Disk Watch CI runs its synthetic tests and blocks merge on failure', async () => {
+  const { localCI } = await import('./local-ci.mjs');
+  const f = await fixture({
+    paths: ['examples/mole-disk-watch/disk_watch.py'],
+    deps: { ci: (source, paths, output) => localCI(source, paths, output, {
+      clean: () => {},
+      run: (command, args, opts) => {
+        if (args.includes('test_disk_watch')) {
+          assert.equal(command, 'python3');
+          assert.equal(opts.cwd, join(source, 'examples', 'mole-disk-watch'));
+          run(process.execPath, ['-e', 'process.exit(7)'], { onResult: opts.onResult });
+        }
+        opts.onResult({ status: 0, signal: null, stdout: '', stderr: '' });
+      },
+    }) },
+  });
+  assert.ok(f.error);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.receipt.ci.commands.at(-1).exit_code, 7);
+});
 test('signal-terminated local CI preserves signal/stdout/stderr and blocks merge',async()=>{
   const { localCI }=await import('./local-ci.mjs');let output;
   const f=await fixture({deps:{ci:(source,paths,dir)=>{output=dir;return localCI(source,paths,dir,{clean:()=>{},run:(command,args,opts)=>run(process.execPath,['-e','console.log("before signal");console.error("signal diagnostic");process.kill(process.pid,"SIGTERM")'],{onResult:opts.onResult})});}}});
