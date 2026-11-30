@@ -1,7 +1,8 @@
+import { File, Directory, Paths } from 'expo-file-system';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { clientForService } from './ProAccess';
-import { summarizeMatch } from './deviceMatchEvidence';
+import { matchPolicy, summarizeMatch } from './deviceMatchEvidence';
 import { services } from './ServiceConfig';
 import type { ProOperation } from './ProClient';
 import { voiceModule as native, voiceService } from './DeviceVoiceNative';
@@ -33,8 +34,8 @@ export function localProfiles(scope: string) {
     excerptAudio: async (uri: string, plan: LocalMatchPlan, w: VoiceWindow) => {
       const hash = verifiedExcerpt(plan, w);
       const audio = await (await owned(scope)).excerptAudio(uri, hash, w.startMs, w.endMs);
-      await owned(scope);
-      return audio;
+      try { await owned(scope); return audio; }
+      catch (error) { discardExcerpt(audio); throw error; }
     },
     addExcerpt: async (uri: string, plan: LocalMatchPlan, w: VoiceWindow, id: string, consent: boolean) => {
       const hash = verifiedExcerpt(plan, w);
@@ -50,7 +51,8 @@ export function localProfiles(scope: string) {
     assignments: async (meeting: string) => (await owned(scope)).assignments(scope, meeting),
     assign: async (meeting: string, speaker: string, id: string | null) => (await owned(scope)).assign(scope, meeting, speaker, id),
     match: async (uri: string, plan: LocalMatchPlan, ids: readonly string[]) => {
-      const result = await (await owned(scope)).match(scope, uri, plan.audioSha256, JSON.stringify(plan.windows), [...ids]);
+      const result = await (await owned(scope)).match(scope, uri, plan.audioSha256, JSON.stringify(plan.windows), [...ids],
+        matchPolicy.minimumCosine, matchPolicy.minimumLead);
       await owned(scope);
       return summarizeMatch(plan.windows, result, ids);
     },
@@ -59,4 +61,12 @@ export function localProfiles(scope: string) {
 export function localMeetingKey(op: ProOperation, fileName: string, original: string, numbered: string) {
   if (!voiceService || op.workerURL !== services[voiceService].workerURL || !op.identifySpeakers || op.lane !== 'pro') return;
   return bytesToHex(sha256(utf8ToBytes(JSON.stringify([op.workerURL, op.accountScope, op.id, fileName, original, numbered]))));
+}
+
+export function discardExcerpt(uri: string) {
+  const directory = new Directory(Paths.cache, 'RecorderVoicePreviews');
+  if (uri.startsWith(directory.uri.replace(/\/$/, '') + '/') && /^[a-f0-9-]{36}\.wav$/i.test(uri.split('/').at(-1) ?? '')) {
+    const file = new File(uri);
+    if (file.parentDirectory.uri === directory.uri && file.exists) file.delete();
+  }
 }

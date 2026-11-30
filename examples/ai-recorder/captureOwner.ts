@@ -25,7 +25,8 @@ export function getCaptureSession() {
     session = new CaptureSession({
       recorder,
       recover: recovery?.recover,
-      prepare: recovery?.prepare,
+      // Expo iOS remembers the last explicit enrollment filename until given fresh options.
+      prepare: recovery?.prepare ?? (() => recorder.prepareToRecordAsync(RecordingPresets.HIGH_QUALITY)),
       microphone: requestRecordingPermissionsAsync,
       notification: () => Platform.OS === 'android' ? requestNotificationPermissionsAsync() : Promise.resolve(),
       audioMode: () => setAudioModeAsync({ allowsRecording: true, allowsBackgroundRecording: true, playsInSilentMode: true }),

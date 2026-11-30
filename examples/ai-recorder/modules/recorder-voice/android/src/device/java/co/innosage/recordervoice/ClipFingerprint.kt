@@ -66,7 +66,7 @@ internal object ClipFingerprint {
   data class Window(val speaker: String, val startMs: Long, val endMs: Long)
 
   fun match(context: Context, address: String, expectedHash: String, windows: List<Window>,
-            references: Map<String, VoiceReference>): List<String> {
+            references: Map<String, VoiceReference>, minimumCosine: Double, minimumLead: Double): List<String> {
     require(expectedHash.matches(Regex("[a-f0-9]{64}")) && windows.size in 1..16)
     val grouped = windows.groupBy { it.speaker }
     require(grouped.all { (id, list) -> id.matches(Regex("SPEAKER_0[1-8]")) && list.size <= 2 })
@@ -83,7 +83,7 @@ internal object ClipFingerprint {
             media.channel.position(0)
             val samples = try { window(media.fd, extractor, span) }
               catch (_: InsufficientSpeech) { return@map "insufficient" }
-            try { scorer.compare(samples) } finally { samples.fill(0f) }
+            try { scorer.compare(samples, minimumCosine, minimumLead) } finally { samples.fill(0f) }
           }
         }
       } finally { extractor.release() }

@@ -8,6 +8,7 @@ import {
 } from 'expo-audio';
 import { Transcript } from './Transcript';
 import { recordingDurationMillis } from './NativeUpload';
+import { pruneTranscriptShareCache } from './transcriptTransfer';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings';
 import { RootShell } from './ui/RootShell';
@@ -84,6 +85,7 @@ function summarizeRecordings(files: File[]): RecordingSummary[] {
 }
 
 function RecorderScreen() {
+  useEffect(() => { pruneTranscriptShareCache(); }, []);
   const { mode, palette, spacing, typography } = useTheme();
   const [destination, setDestination] = useState<RootDestination>('record');
   const [showPro, setShowPro] = useState(false);
@@ -99,7 +101,7 @@ function RecorderScreen() {
   const capture = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const latestCapture = capture.savedUri;
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (Platform.OS === 'web') return;
     const pending = files.filter(file => !recordingDurations.has(file.uri));
     if (!pending.length) return;
     const latest = pending.find(file => file.uri === latestCapture);
@@ -525,7 +527,7 @@ function RecorderScreen() {
       ) : Platform.OS === 'ios' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg }}>
           <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)} />
+            <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)} onOpen={() => { ++playRequest.current; pausePlayback(); }} />
           <SettingsRow title="Transcription service" value={currentServiceText} disclosure
               disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
           </View>

@@ -1,5 +1,5 @@
 import { Host as InputHost, TextInput, useNativeState } from '@expo/ui';
-import { Host, RadioButton } from '@expo/ui/jetpack-compose';
+import { ChoiceMark } from './ChoiceMark';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
 import type { SpeakerMatch } from '../../deviceMatchEvidence';
@@ -404,10 +404,7 @@ function SpeakerSampleReview({ speaker, assignedProfileName, turns, windows, pro
                 })}>
                 <Text style={[body, { flex: 1 }]}>{profile.name}</Text>
                 <View importantForAccessibility="no-hide-descendants" pointerEvents="none">
-                  <Host matchContents colorScheme={mode}>
-                    <RadioButton selected={checked} enabled={!locked}
-                      colors={{ selectedColor: palette.accent, unselectedColor: palette.muted }} />
-                  </Host>
+                  <ChoiceMark selected={checked} enabled={!locked} />
                 </View>
               </Pressable>;
             })}

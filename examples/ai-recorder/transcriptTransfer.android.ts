@@ -16,3 +16,6 @@ export async function readTranscriptSidecar(file: File) {
 export function transferTranscript(filename: string, markdown: string, save: boolean) {
   return transfer().exportMarkdown(filename, markdown, save);
 }
+
+// This platform creates no private Markdown share attachment.
+export function pruneTranscriptShareCache() {}

@@ -10,3 +10,4 @@ dist-ios/
 dist-android/
 dist-web/
 modules/recorder-voice/android/build/
+modules/recorder-voice/vendor/

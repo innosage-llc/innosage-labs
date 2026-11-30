@@ -70,7 +70,8 @@ class RecorderVoiceModule : Module() {
     AsyncFunction("remove") { scope: String, id: String -> vault(scope).remove(id) }
     AsyncFunction("assignments") { scope: String, meeting: String -> vault(scope).assignments(meeting) }
     AsyncFunction("assign") { scope: String, meeting: String, speaker: String, id: String? -> vault(scope).assign(meeting, speaker, id) }
-    AsyncFunction("match") Coroutine { scope: String, uri: String, hash: String, plan: String, ids: List<String> ->
+    AsyncFunction("match") Coroutine { scope: String, uri: String, hash: String, plan: String, ids: List<String>, minimumCosine: Double, minimumLead: Double ->
+      require(minimumCosine in 0.0..1.0 && minimumLead in 0.0..1.0)
       val owner = vault(scope)
       val rows = org.json.JSONArray(plan)
       require(rows.length() in 1..16)
@@ -82,7 +83,7 @@ class RecorderVoiceModule : Module() {
         extraction.withLock {
           val refs = owner.references(ids)
           try {
-            val result = ClipFingerprint.match(context, uri, hash, windows, refs)
+            val result = ClipFingerprint.match(context, uri, hash, windows, refs, minimumCosine, minimumLead)
             check(owner.profiles().map { it["id"] }.containsAll(ids))
             result
           } finally { refs.values.forEach { it.embedding.fill(0f) } }
