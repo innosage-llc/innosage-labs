@@ -3,8 +3,20 @@ const { staging, production } = require('./recorder-free-targets.json');
 module.exports = ({ config }) => {
   const parityRelease = process.env.RECORDER_PARITY_ANDROID_RELEASE === '1';
   const stagingRelease = process.env.RECORDER_STAGING_ANDROID_RELEASE === '1';
+  const iosVoice = process.env.RECORDER_IOS_VOICE_ENVIRONMENT;
+  if (iosVoice && (!['production', 'staging'].includes(iosVoice) || stagingRelease || parityRelease)) {
+    throw new Error('Select one mobile voice release environment.');
+  }
+  if (iosVoice && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1') {
+    if (process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL !== staging ||
+        (iosVoice === 'production' ? process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production :
+          !!process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL)) throw new Error('Invalid Free gateway inputs for this iOS release.');
+    return { ...config, ios: { ...config.ios, buildNumber: '23', infoPlist: {
+      ...config.ios.infoPlist, ITSAppUsesNonExemptEncryption: false, RecorderVoiceEnvironment: iosVoice,
+    } } };
+  }
   if (process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1' && !stagingRelease && !parityRelease) {
-    throw new Error('Device voice profiles require an qualified Android release target.');
+    throw new Error('Device voice profiles require a qualified mobile release target.');
   }
   if (stagingRelease && (parityRelease || process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL)) {
     throw new Error('The Recorder Staging-only Android release must exclude the Production Free gateway.');
@@ -17,7 +29,7 @@ module.exports = ({ config }) => {
     throw new Error('The Recorder Android parity release requires the approved Production Free gateway build input.');
   }
   if ((stagingRelease || parityRelease) && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1') {
-    return { ...config, android: { ...config.android, versionCode: 26 } };
+    return { ...config, android: { ...config.android, versionCode: 27 } };
   }
   return config;
 };

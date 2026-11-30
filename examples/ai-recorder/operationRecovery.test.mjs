@@ -95,7 +95,7 @@ test('opening Transcript reads local state and does not activate a guest', async
     const restored = {};
     let hasProProfile;
     const dependencies = {
-      active: true, android: true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
+      active: true, useMeetingReader: true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation,
@@ -129,7 +129,7 @@ test('a surviving saved edit opens its export actions without starting or restor
     const owner = { pageId: 'selected-recording' };
     const recording = { name: 'selected-recording.m4a' };
     const dependencies = {
-      active: true, android: true, committedResult: readOriginal,
+      active: true, useMeetingReader: true, committedResult: readOriginal,
       recording,
       readSavedTranscriptEdit: async selected => {
         assert.equal(selected, recording);

@@ -26,7 +26,7 @@ function graph(platform) {
         JSON.parse(readFileSync(base, 'utf8'));
         continue;
       }
-      const target = /\.tsx?$/.test(specifier) && existsSync(base) ? base : [`.${platform}.tsx`, `.${platform}.ts`, '.native.tsx', '.native.ts', '.tsx', '.ts']
+      const target = /\.tsx?$/.test(specifier) && existsSync(base) ? base : [`.${platform}.tsx`, `.${platform}.ts`, ...(platform === 'web' ? [] : ['.native.tsx', '.native.ts']), '.tsx', '.ts']
         .map(ext => base + ext).find(existsSync);
       assert.ok(target, `Unresolved local import ${specifier} in ${file}`);
       visit(target);
@@ -40,10 +40,10 @@ test('iOS entry graph selects native SwiftUI adapters and never imports Compose 
   const files = graph('ios');
   for (const [file, source] of files) {
     assert.doesNotMatch(source, /from ['"]@expo\/ui\/jetpack-compose/);
-    assert.doesNotMatch(source, /requireNativeModule/);
+    assert.doesNotMatch(source, /co\.innosage\.recorderupload\.RecorderUploadModule/);
     assert.ok(!file.endsWith('.android.ts') && !file.endsWith('.android.tsx'));
   }
-  for (const name of ['ProSettings.tsx', 'PlaybackSeek.ios.tsx', 'RecorderSwitch.ios.tsx', 'ServiceChoice.ios.tsx',
+  for (const name of ['DeviceVoiceScreens.native.tsx', 'enrollmentMedia.ts', 'NativeUpload.native.ts', 'ProSettings.tsx', 'PlaybackSeek.ios.tsx', 'RecorderSwitch.ios.tsx', 'ServiceChoice.ios.tsx',
     'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RootShell.ios.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
@@ -60,11 +60,11 @@ test('iOS seek uses a 0-to-duration range rather than SwiftUI default 0-to-1', (
 
 test('Android retains its Compose controls and bounded native uploader', () => {
   const files = graph('android');
-  for (const name of ['ProSettings.tsx', 'PlaybackSeek.tsx', 'RecorderSwitch.tsx', 'NativeUpload.android.ts', 'ui/RecordControl.android.tsx',
+  for (const name of ['ProSettings.tsx', 'PlaybackSeek.tsx', 'RecorderSwitch.tsx', 'NativeUpload.native.ts', 'ui/RecordControl.android.tsx',
     'ui/recording-detail.android.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
-  assert.match(files.get(resolve(root, 'NativeUpload.android.ts')), /supportsProUpload = true/);
+  assert.match(files.get(resolve(root, 'NativeUpload.native.ts')), /supportsProUpload = true/);
   for (const file of files.keys()) assert.ok(!/\.ios\.tsx?$/.test(file), file);
 });
 
@@ -96,7 +96,7 @@ test('only the native entry graphs can load the local audio sharing service', ()
 
 test('unsupported uploader fails explicitly without loading a native module or performing a request', async () => {
   assert.equal(supportsProUpload, false);
-  await assert.rejects(uploadRecording('https://example.invalid', new Blob(['test']), {}), /InnoSage Pro uploads require Android/);
+  await assert.rejects(uploadRecording('https://example.invalid', new Blob(['test']), {}), /InnoSage Pro uploads require the mobile app/);
 });
 
 test('Pro upload cannot reserve an operation on unsupported platforms', () => {

@@ -1,1 +1,17 @@
-{"platforms":["android"],"android":{"modules":["co.innosage.recorderupload.RecorderUploadModule"]}}
+{
+  "platforms": [
+    "android",
+    "apple"
+  ],
+  "android": {
+    "modules": [
+      "co.innosage.recorderupload.RecorderUploadModule"
+    ]
+  },
+  "apple": {
+    "modules": [
+      "RecorderUploadModule"
+    ],
+    "podspecPath": "RecorderUpload.podspec"
+  }
+}

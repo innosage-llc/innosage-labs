@@ -107,6 +107,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const autoOpened = useRef(false);
   const exportPending = useRef(false);
   const android = Platform.OS === 'android';
+  const useMeetingReader = android || deviceProfilesEnabled;
   const recordingUri = recording.uri;
   const original = new File(recording.parentDirectory, recording.name + '.original.txt');
   const summaryFile = new File(recording.parentDirectory, recording.name + '.summary.json');
@@ -159,7 +160,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       if (!active) return;
       if (committed) {
         await showCompletion(committed);
-      } else if (android) {
+      } else if (useMeetingReader) {
         // Older recordings can retain a committed edit after losing their original.
         // Recover it for export without starting a transcription or inventing an original.
         try {
@@ -229,7 +230,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
     let result: Job;
     if (paid) {
-      if (upload && !supportsProUpload) throw new Error('Pro uploads are unavailable on iOS.');
+      if (upload && !supportsProUpload) throw new Error('Pro uploads are unavailable on this device.');
       const operationClient = clientForOperation(paid);
       result = upload
         ? await operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer)
@@ -268,20 +269,20 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const complete = job?.state === 'COMPLETED';
   const operationEnded = terminal.has(job?.state ?? '');
   useEffect(() => {
-    if (!android && complete && !busy && hasDraftEditor && draftDocument && !revisionReadFailed && !autoOpened.current) {
+    if (!useMeetingReader && complete && !busy && hasDraftEditor && draftDocument && !revisionReadFailed && !autoOpened.current) {
       autoOpened.current = true;
       setEditingDraft(true);
     }
-  }, [android, complete, busy, hasDraftEditor, draftDocument, revisionReadFailed]);
+  }, [useMeetingReader, complete, busy, hasDraftEditor, draftDocument, revisionReadFailed]);
   useEffect(() => {
-    if (!android || !complete || summaryLocked) return;
+    if (!useMeetingReader || !complete || summaryLocked) return;
     let current = true;
     void readSavedRecordingSummary(new File(recordingUri)).then(
       saved => { if (current) setSummaryAvailable(!!saved); },
       () => { if (current) setSummaryAvailable(false); },
     );
     return () => { current = false; };
-  }, [android, complete, recordingUri, summaryLocked]);
+  }, [useMeetingReader, complete, recordingUri, summaryLocked]);
   async function readCommittedRevision() {
     if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
     return (await readSavedTranscriptEdit(recording)).text;
@@ -376,7 +377,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       let paid = terminalJob ? undefined : paidOperation;
       let free: FreeOperation | undefined;
       if (startingPro) {
-        if (!supportsProUpload) throw new Error('Pro uploads are unavailable on iOS.');
+        if (!supportsProUpload) throw new Error('Pro uploads are unavailable on this device.');
         if (!proClient) throw new Error('Pro is not configured for this build.');
         const profile = await proClient.profile();
         if (!profile) throw new Error('Configure your InnoSage Pro API key first.');
@@ -457,7 +458,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   async function save() {
     setBusy(true);
     try {
-      if (android && draftRevision > 0) {
+      if (useMeetingReader && draftRevision > 0) {
         // An app update can remove the editor assets while its committed document
         // remains. Continue that revision so a new legacy sidecar cannot be hidden.
         if (!draftDocument) throw new Error();
@@ -531,9 +532,9 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   function requestClose() {
     if (copying.current || !canGoBack) return;
     const goBack = () => {
-      if (android && showSummaryTools) setShowSummaryTools(false);
-      else if (android && showOriginal) setShowOriginal(false);
-      else if (android && editingReader) {
+      if (useMeetingReader && showSummaryTools) setShowSummaryTools(false);
+      else if (useMeetingReader && showOriginal) setShowOriginal(false);
+      else if (useMeetingReader && editingReader) {
         if (dirty) {
           setDraft(beforeEdit.current);
           setDirty(false);
@@ -559,19 +560,19 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   };
   const exportDisabled = busy || dirty || revisionReadFailed || summaryLocked;
   const hasSavedTranscriptEdit = !revisionReadFailed && (draftRevision > 0 || revision.exists);
-  const exportActions = android ? <>
+  const exportActions = useMeetingReader ? <>
     {dirty ? <Text style={{ color: palette.muted }}>Save your revision to export it.</Text> : null}
     <ActionButton title="Share transcript (.md)" disabled={exportDisabled}
       onPress={() => { void exportTranscript(false); }} />
-    <ActionButton title="Save Markdown file" variant="outlined" disabled={exportDisabled}
-      onPress={() => { void exportTranscript(true); }} />
+    {android ? <ActionButton title="Save Markdown file" variant="outlined" disabled={exportDisabled}
+      onPress={() => { void exportTranscript(true); }} /> : null}
   </> : null;
   const input = { color: palette.text, borderColor: palette.border, borderWidth: 1, padding: spacing.sm };
   const originalText = job?.transcript ?? '';
   const identificationMessage = identificationNotice((paidOperation ?? freeOperation)?.identifySpeakers === true, job?.speakerLabeling);
   const readerText = showOriginal ? originalText
     : seededRevision.current ? draft : readableSpeakerTranscript(originalText, job?.speakerLabeling?.transcript);
-  const plainReader = android && complete ? (<View style={{ gap: spacing.lg, marginVertical: spacing.lg }}>
+  const plainReader = useMeetingReader && complete ? (<View style={{ gap: spacing.lg, marginVertical: spacing.lg }}>
                   {!readerText.trim() ? <Text style={[typography.body, { color: palette.muted }]}>This revision is empty.</Text> : null}
                   {transcriptReaderBlocks(readerText).map((block, index) => (
                     <View key={index} style={{ gap: spacing.xs }}>
@@ -592,14 +593,14 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
     : [];
   const readerMeta = [...recordingMeta, complete ? 'Saved on this device' : knownRecordingDuration(recordingSummary?.durationSeconds)]
     .filter(Boolean).join(' · ');
-  const screenTitle = android && showOriginal ? 'Original transcript'
-    : android && editingReader ? 'Edit transcript' : android && showSummaryTools ? 'Summary setup'
+  const screenTitle = useMeetingReader && showOriginal ? 'Original transcript'
+    : useMeetingReader && editingReader ? 'Edit transcript' : useMeetingReader && showSummaryTools ? 'Summary setup'
       : android && !complete && operation ? 'Transcription status' : 'Transcript';
   return (
     <Modal onRequestClose={requestClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
         <AppHeader title={screenTitle} quietTitle={android} onBack={requestClose}
-          backLabel={android && (showOriginal || editingReader || showSummaryTools) ? 'Back to transcript' : backLabel}
+          backLabel={useMeetingReader && (showOriginal || editingReader || showSummaryTools) ? 'Back to transcript' : backLabel}
           backDisabled={!canGoBack} />
         <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: android ? spacing.xxl : spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md }}>
@@ -618,7 +619,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           {message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{message}</Text> : null}
           {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>
-              {android ? showSummaryTools ? null : editingReader ? <>
+              {useMeetingReader ? showSummaryTools ? null : editingReader ? <>
                 <Text style={[typography.caption, { color: palette.muted }]}>
                   {dirty ? 'Unsaved changes' : revision.exists ? 'Saved revision' : 'New revision'}
                 </Text>
@@ -664,7 +665,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
               <ActionButton title={showOriginal ? 'Show revision' : 'Show original'} disabled={busy} onPress={() => setShowOriginal(!showOriginal)} />
               {!showOriginal && !hasDraftEditor ? <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} /> : null}
               </>}
-              {!android || showSummaryTools ? hasDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
+              {!useMeetingReader || showSummaryTools ? hasDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
                 output={summaryFile} hasRevision={hasSavedTranscriptEdit} readRevision={readCommittedRevision}
                 readRevisionWithId={async () => {
                   if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
@@ -675,7 +676,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
                 }}
                 save={saveText} onLockChange={setSummaryLocked} /> : <TranscriptSummary original={original} hasRevision={hasSavedTranscriptEdit}
                 readRevision={readCommittedRevision} output={summaryFile} save={saveText} onLockChange={setSummaryLocked}
-                startOpen={android} /> : null}
+                startOpen={useMeetingReader} /> : null}
             </>
           ) : revisionOnly ? (
             <>
@@ -723,7 +724,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       {editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}
         initial={draft} onClose={() => setEditingDraft(false)} onCommitted={snapshot => {
           setDraftRevision(snapshot.revision);
-          if (android) setDraft(draftText(snapshot));
+          if (useMeetingReader) setDraft(draftText(snapshot));
         }} /> : null}
       {showSavedSummary ? <SavedRecordingSummary recording={recording} recordingTitle={recordingTitle} backLabel="Back to transcript"
         onClose={() => setShowSavedSummary(false)} /> : null}

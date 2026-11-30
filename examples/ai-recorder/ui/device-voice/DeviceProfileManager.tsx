@@ -1,8 +1,8 @@
 import { Host, TextInput, useNativeState } from '@expo/ui';
-import { RadioButton } from '@expo/ui/jetpack-compose';
+import { ChoiceMark } from './ChoiceMark';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { useEnrollmentMedia } from '../../enrollmentMedia.android';
+import { useEnrollmentMedia } from '../../enrollmentMedia';
 import { RecorderSwitch } from '../../RecorderSwitch';
 import { ActionButton } from '../ActionButton';
 import { DetailShell } from '../DetailShell';
@@ -257,10 +257,7 @@ export function DeviceProfileManager({ visible, clips, onList, onEnroll, onAddSa
       })}>
       <Text style={[body, { flex: 1 }]}>{label}</Text>
       <View importantForAccessibility="no-hide-descendants" pointerEvents="none">
-        <Host matchContents colorScheme={mode}>
-          <RadioButton selected={checked} enabled={!controlsDisabled}
-            colors={{ selectedColor: palette.accent, unselectedColor: palette.muted }} />
-        </Host>
+        <ChoiceMark selected={checked} enabled={!controlsDisabled} />
       </View>
     </Pressable>;
   }

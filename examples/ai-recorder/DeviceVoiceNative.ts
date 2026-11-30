@@ -16,10 +16,10 @@ type VoiceModule = {
   remove(scope: string, id: string): Promise<void>;
   assignments(scope: string, meeting: string): Promise<Record<string, string>>;
   assign(scope: string, meeting: string, speaker: string, id: string | null): Promise<void>;
-  match(scope: string, uri: string, hash: string, plan: string, ids: string[]): Promise<string[]>;
+  match(scope: string, uri: string, hash: string, plan: string, ids: string[], minimumCosine: number, minimumLead: number): Promise<string[]>;
 };
 
-export const voiceModule = Platform.OS === 'android' && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1'
+export const voiceModule = (Platform.OS === 'ios' || Platform.OS === 'android') && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1'
   ? requireOptionalNativeModule<VoiceModule>('RecorderVoice') : null;
 const environment = voiceModule?.environment;
 export const voiceService = voiceModule?.available && (environment === 'staging' || environment === 'production')

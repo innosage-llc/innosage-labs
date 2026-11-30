@@ -1,5 +1,8 @@
 import type { VoiceWindow } from './deviceMatchPlan';
 
+// Both native scorers receive these release thresholds from the same call site.
+export const matchPolicy = { minimumCosine: 0.75, minimumLead: 0.05 } as const;
+
 /** An outcome is a selected local profile ID or a native scorer verdict. */
 export type SpeakerMatch = {
   kind: 'suggested' | 'possible' | 'unknown' | 'needs_review';

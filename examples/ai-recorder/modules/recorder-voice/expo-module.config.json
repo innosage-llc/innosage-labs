@@ -1,1 +1,17 @@
-{"platforms":["android"],"android":{"modules":["co.innosage.recordervoice.RecorderVoiceModule"]}}
+{
+  "platforms": [
+    "android",
+    "apple"
+  ],
+  "android": {
+    "modules": [
+      "co.innosage.recordervoice.RecorderVoiceModule"
+    ]
+  },
+  "apple": {
+    "modules": [
+      "RecorderVoiceModule"
+    ],
+    "podspecPath": "RecorderVoice.podspec"
+  }
+}

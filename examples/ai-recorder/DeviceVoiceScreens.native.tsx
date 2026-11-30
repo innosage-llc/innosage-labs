@@ -1,11 +1,11 @@
-import { playReviewedExcerpt } from './reviewedExcerpt.android';
+import { playReviewedExcerpt } from './reviewedExcerpt';
 import type { SpeakerResult } from './transcriptCompletion';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { SettingsRow } from './ui/SettingsRow';
 import { DeviceProfileManager } from './ui/device-voice/DeviceProfileManager';
 import { DeviceMatchNotice, DeviceSpeakerTurns } from './ui/device-voice/DeviceSpeakerTurns';
-import { deviceProfilesEnabled, localMeetingKey, localProfileOwner, localProfiles, type DeviceProfile } from './DeviceVoice';
+import { discardExcerpt, deviceProfilesEnabled, localMeetingKey, localProfileOwner, localProfiles, type DeviceProfile } from './DeviceVoice';
 import { deviceReaderAccess } from './deviceSpeakerMeeting';
 import type { RecordingSummary } from './ui/recording-display';
 import type { ProOperation } from './ProClient';
@@ -81,7 +81,7 @@ export function DeviceVoiceReader({ operation, restoring, recordingName, uri, sp
     windows={plan?.windows}
     onPreviewSample={plan ? async (w, signal) => {
       const audio = await store.excerptAudio(uri, plan, w);
-      await playReviewedExcerpt(audio, signal);
+      try { await playReviewedExcerpt(audio, signal); } finally { discardExcerpt(audio); }
     } : undefined}
     onCreateAndAssign={plan ? async (w, name, consent) => {
       if (!meeting.turns.some(row => row.speakerId === w.speaker)) throw new Error('Speaker unavailable.');

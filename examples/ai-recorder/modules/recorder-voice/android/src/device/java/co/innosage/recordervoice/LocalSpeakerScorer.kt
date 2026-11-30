@@ -12,7 +12,7 @@ internal class LocalSpeakerScorer(private val references: Map<String, VoiceRefer
     catch (error: Throwable) { manager.release(); throw error }
   }
 
-  fun compare(sample: FloatArray): String {
+  fun compare(sample: FloatArray, minimumCosine: Double, minimumLead: Double): String {
     require(sample.size == 192 && sample.all(Float::isFinite))
     // Match explicit enrollment evidence before comparing profile averages. Sharing an
     // exact sample across selected profiles is ambiguous and still needs human review.
@@ -20,7 +20,7 @@ internal class LocalSpeakerScorer(private val references: Map<String, VoiceRefer
     val exact = references.filterValues { key in it.sampleKeys }.keys
     if (exact.size > 1) return "needs_review"
     exact.singleOrNull()?.let { return it }
-    val best = manager.search(sample, 0.75f)
+    val best = manager.search(sample, minimumCosine.toFloat())
     if (best.isEmpty() || !references.containsKey(best)) return "unknown"
     if (references.size > 1) {
       val scores = references.values.map { stored ->
@@ -33,7 +33,7 @@ internal class LocalSpeakerScorer(private val references: Map<String, VoiceRefer
         }
         dot / sqrt(a * b)
       }.sortedDescending()
-      if (scores[0] - scores[1] < 0.05) return "needs_review"
+      if (scores[0] - scores[1] < minimumLead) return "needs_review"
     }
     return best
   }

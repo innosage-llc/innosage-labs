@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { createAudioPlayer, RecordingPresets, type AudioPlayer } from 'expo-audio';
 import { requireNativeModule } from 'expo';
 import { randomUUID } from 'expo-crypto';
@@ -130,7 +130,7 @@ export function useEnrollmentMedia(onRecorded: (clip: Clip) => void) {
     discardTake();
     setMessage(undefined);
     const fileName = `Enrollment-${randomUUID()}`;
-    const file = new File(Paths.cache, 'Audio', fileName + '.m4a');
+    const file = new File(Paths.cache, Platform.OS === 'ios' ? 'ExpoAudio' : 'Audio', fileName + '.m4a');
     const current: Take = { file, finished: false, state: 'capturing' };
     take.current = current;
     void session.start({
