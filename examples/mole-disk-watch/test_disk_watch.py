@@ -1,14 +1,18 @@
 """Synthetic regression tests. No system commands or live data are used."""
 
+from contextlib import ExitStack, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import disk_watch as watch
+import disk_watch_install as setup
 
 
 class DiskWatchTests(unittest.TestCase):
@@ -279,6 +283,140 @@ class DiskWatchTests(unittest.TestCase):
             manual = show.call_args.args[0]
             self.assertIn("install", manual)
             self.assertLess(manual.index("usage"), manual.index("install"))
+
+
+class DiskWatchInstallTests(unittest.TestCase):
+    REVISION = "a" * 40
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.home = Path(stack.enter_context(TemporaryDirectory()))
+        self.data = self.home / "disk-watch-data"
+        self.skill = self.home / ".agents/skills/mole-disk-watch"
+        self.mole = self.home / "bin/mo"
+        self.plist = self.home / "Library/LaunchAgents" / f"{watch.LABEL}.plist"
+        for name, value in (("HOME_DIR", self.home), ("DATA_DIR", self.data), ("SKILL_DIR", self.skill)):
+            stack.enter_context(patch.object(watch, name, value))
+        self.cli_present = True
+        self.brew = self.home / "bin/brew"
+        stack.enter_context(patch.object(setup.shutil, "which", side_effect=self.which))
+        self.run = stack.enter_context(patch.object(watch, "run", side_effect=self.run_command))
+        self.system = stack.enter_context(patch.object(setup.subprocess, "run", side_effect=self.system_command))
+        self.fetch = stack.enter_context(patch.object(setup, "fetch_mole_skill", return_value={
+            "SKILL.md": b"---\nname: mole\n---\n# Synthetic Mole skill\n",
+            "references/macos.md": b"Synthetic macOS reference\n",
+            "references/windows.md": b"Synthetic Windows reference\n",
+        }))
+
+    def which(self, name):
+        if name == "brew":
+            return str(self.brew)
+        if name == "mo" and self.cli_present:
+            return str(self.mole)
+        return None
+
+    def run_command(self, args, *, env=None):
+        if args[0] == str(self.mole):
+            self.assertNotEqual(Path(env["HOME"]), self.home)
+            self.assertTrue(Path(env["HOME"]).is_dir())
+            if args[1:] == ["--version"]:
+                return "Mole synthetic\nmacOS: synthetic\n"
+            if args[-1] == "--help":
+                return "--json --dry-run"
+        if args[-1] == "help" and args[-2] == str(self.data / "disk_watch.py"):
+            return watch.USER_MANUAL
+        if args[0] in ("/bin/launchctl", "/usr/bin/plutil"):
+            return ""
+        self.fail(f"Unexpected installation command {args}")
+
+    def system_command(self, args, **options):
+        if args == [str(self.brew), "install", "mole"]:
+            self.assertEqual(options["env"]["HOMEBREW_NO_INSTALL_CLEANUP"], "1")
+            self.assertEqual(options["env"]["HOMEBREW_NO_AUTO_UPDATE"], "1")
+            self.cli_present = True
+            return subprocess.CompletedProcess(args, 0)
+        if args[:2] == ["/bin/launchctl", "print"]:
+            return subprocess.CompletedProcess(args, 1, stdout="")
+        self.fail(f"Unexpected installation subprocess {args}")
+
+    def install(self, *, plan=False, expected=None, schedule=False, hour=None):
+        output = StringIO()
+        with redirect_stdout(output):
+            setup.install("mo", hour, schedule, plan, self.REVISION, expected)
+        return output.getvalue()
+
+    def fingerprint(self, **options):
+        output = self.install(plan=True, **options)
+        return next(line.removeprefix("PLAN ") for line in output.splitlines() if line.startswith("PLAN "))
+
+    def test_setup_installs_missing_components_on_demand_and_reuses_them(self):
+        self.cli_present = False
+        token = self.fingerprint()
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.system.assert_not_called()
+        self.fetch.assert_not_called()
+        output = self.install(expected=token)
+        self.assertIn("Verified Mole synthetic", output)
+        self.assertIn("What's taking up space?", output)
+        self.assertTrue((self.skill / "SKILL.md").is_file())
+        self.assertFalse(self.plist.exists())
+        receipt = self.data / "install-receipt.json"
+        state = json.loads(receipt.read_text())
+        self.assertEqual(state["revision"], self.REVISION)
+        self.assertFalse(state["daily"])
+        saved_at = receipt.stat().st_mtime_ns
+        self.install(expected=self.fingerprint())
+        self.assertEqual(receipt.stat().st_mtime_ns, saved_at)
+        self.system.assert_called_once()
+        self.fetch.assert_called_once()
+
+    def test_update_recognizes_legacy_payload_and_preserves_schedule(self):
+        runtime = self.data / "disk_watch.py"
+        runtime.parent.mkdir()
+        old_runtime = b"Synthetic previously published runtime"
+        runtime.write_bytes(old_runtime)
+        self.mole.parent.mkdir()
+        self.mole.touch()
+        self.plist.parent.mkdir(parents=True)
+        old_plist = plistlib.dumps({"Label": watch.LABEL, "RunAtLoad": True,
+                                    "ProgramArguments": [str(self.mole), str(runtime), "check", "--mole",
+                                                         str(self.mole), "--notify"],
+                                    "StartCalendarInterval": {"Hour": 7, "Minute": 30}})
+        self.plist.write_bytes(old_plist)
+        with patch.dict(setup.LEGACY, {"runtime": {setup.digest(old_runtime)}}):
+            output = self.install(expected=self.fingerprint())
+        self.assertIn("Keep the existing daily schedule at 07:30", output)
+        self.assertEqual(self.plist.read_bytes(), old_plist)
+        self.assertNotEqual(runtime.read_bytes(), old_runtime)
+        self.system.assert_not_called()
+        self.assertFalse(any(call.args[0][0] == "/bin/launchctl" for call in self.run.call_args_list))
+
+    def test_changed_plan_and_unmanaged_wrapper_stop_before_writes(self):
+        token = self.fingerprint()
+        self.cli_present = False
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.install(expected=token)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.skill.mkdir(parents=True)
+        local = self.skill / "SKILL.md"
+        local.write_text("Owner's custom skill")
+        with self.assertRaisesRegex(ValueError, "Modified or unmanaged"):
+            self.install()
+        self.assertEqual(local.read_text(), "Owner's custom skill")
+        self.fetch.assert_not_called()
+        self.system.assert_not_called()
+
+    def test_only_explicit_scheduling_registers_daily_checks_without_a_scan(self):
+        token = self.fingerprint(schedule=True, hour=14)
+        self.assertFalse(self.plist.exists())
+        self.install(expected=token, schedule=True, hour=14)
+        saved = plistlib.loads(self.plist.read_bytes())
+        self.assertEqual(saved["StartCalendarInterval"], {"Hour": 14, "Minute": 0})
+        self.assertFalse(saved["RunAtLoad"])
+        self.assertTrue(any(call.args[0][:2] == ["/bin/launchctl", "bootstrap"]
+                            for call in self.run.call_args_list))
+
 
 if __name__ == "__main__":
     unittest.main()

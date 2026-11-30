@@ -9,7 +9,6 @@ from html import escape
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import shutil
 import signal
@@ -39,7 +38,7 @@ USER_MANUAL = """Start here
   review               What could I clean up? Preview cleanup candidates.
   check                Why did Disk Watch warn me? Refresh the alert check.
   measure              How much space did a cleanup free? Pair before and after.
-  install              Set up the skill and the daily check on this Mac.
+  install              Set up the skill and choose whether to schedule checks.
 
 Example: usage ~/Library shows the largest folders inside your Library.
 """
@@ -722,46 +721,6 @@ def check(mole, notifications):
         print(review, end="")
 
 
-def install(mole, hour):
-    source = Path(__file__).resolve()
-    skill = source.parent / "skill/mole-disk-watch/SKILL.md"
-    version = run([mole, "--version"]).strip().splitlines()
-    if len(version) < 2 or not version[1].startswith("macOS:"):
-        raise ValueError("Disk Watch needs the macOS edition of Mole")
-    for command in ("analyze", "status"):
-        if "--json" not in run([mole, command, "--help"]):
-            raise ValueError(f"Mole {command} needs JSON support")
-    skill_content = skill.read_bytes()
-    agents = HOME_DIR / "Library/LaunchAgents"
-    plist = agents / f"{LABEL}.plist"
-    domain = f"gui/{os.getuid()}"
-    service = f"{domain}/{LABEL}"
-    run(["/bin/launchctl", "print", domain])
-    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    SKILL_DIR.mkdir(parents=True, exist_ok=True)
-    agents.mkdir(parents=True, exist_ok=True)
-    installed_script = DATA_DIR / source.name
-    atomic_write(installed_script, source.read_bytes())
-    atomic_write(SKILL_DIR / "SKILL.md", skill_content, mode=0o644)
-    config = {
-        "Label": LABEL,
-        "ProgramArguments": [sys.executable, str(installed_script), "check", "--mole", mole, "--notify"],
-        "StartCalendarInterval": {"Hour": hour, "Minute": 0},
-        "RunAtLoad": True,
-        "Umask": 0o077,
-        "EnvironmentVariables": {
-            "PATH": f"{Path(mole).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        },
-    }
-    atomic_write(plist, plistlib.dumps(config))
-    run(["/usr/bin/plutil", "-lint", str(plist)])
-    if subprocess.run(["/bin/launchctl", "print", service], stdout=subprocess.DEVNULL,
-                      stderr=subprocess.DEVNULL).returncode == 0:
-        subprocess.run(["/bin/launchctl", "bootout", service], check=True)
-    subprocess.run(["/bin/launchctl", "bootstrap", domain, str(plist)], check=True)
-    print(f"Installed daily at {hour:02d}:00 local time. Reports will appear in {DATA_DIR}.")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=USER_MANUAL,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -785,8 +744,12 @@ def main():
                              help="Folder affected by the batch (before only, repeatable)")
     measurement.add_argument("--wait", type=int, default=0,
                              help="Seconds to wait before a follow-up reading (0–60)")
-    installer = commands.add_parser("install", help="Install the skill and a per-user LaunchAgent")
-    installer.add_argument("--hour", type=int, choices=range(24), default=9)
+    installer = commands.add_parser("install", help="Install or update Disk Watch from the Labs example")
+    installer.add_argument("--schedule", action="store_true", help="Enable daily checks")
+    installer.add_argument("--hour", type=int, choices=range(24), help="Schedule at this local hour")
+    installer.add_argument("--plan", action="store_true", help="Show the install or update plan")
+    installer.add_argument("--revision", help="Full Git commit of the reviewed checkout")
+    installer.add_argument("--expect-plan", help="Apply only this previously reviewed plan fingerprint")
     for command in (installer, checker, ranker, reviewer):
         command.add_argument("--mole", default="mo", help="Mole executable")
 
@@ -799,14 +762,18 @@ def main():
     try:
         if args.command == "measure":
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
+        elif args.command == "install":
+            if not Path(__file__).with_name("disk_watch_install.py").is_file():
+                parser.error("Run install from the reviewed InnoSage Labs example checkout")
+            from disk_watch_install import install
+
+            install(args.mole, args.hour, args.schedule, args.plan, args.revision, args.expect_plan)
         else:
             mole = shutil.which(args.mole)
             if not mole:
                 parser.error("Mole executable not found")
             mole = os.path.abspath(mole)
-            if args.command == "install":
-                install(mole, args.hour)
-            elif args.command == "review":
+            if args.command == "review":
                 cleanup_review(mole, args.timeout)
             elif args.command == "usage":
                 usage(mole, args.folder, args.limit)

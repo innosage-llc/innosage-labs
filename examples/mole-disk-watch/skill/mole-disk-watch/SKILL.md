@@ -17,15 +17,15 @@ a choice before scanning. When the user names a task, take that route directly.
 | **Find space to free** | “What could I clean up?” | Read-only preview ranked by savings and rebuild cost |
 | **Review an alert** | “Why did Disk Watch warn me?” | Trigger, growth, and the paths to investigate |
 | **Verify a cleanup** | “How much space did I get back?” | Latest receipt or before/after measurements for one named batch |
-| **Install Disk Watch** | “Help me install Disk Watch” | Requirements, local files, and the daily schedule |
+| **Install Disk Watch** | “Set up Disk Watch” | Install or update on this Mac, with optional daily checks |
 
-Treat a numbered reply as a selection from this order. For installation,
-explain that the wrapper requires macOS, Python 3.9 or later, and Mole with
-JSON support. The installer adds a local skill and a per-user scheduled
-check at 09:00 local time by default. Show the command from the
-[Labs installation guide](https://github.com/innosage-llc/innosage-labs/tree/main/examples/mole-disk-watch#schedule-it).
-Run installation only on a direct request. If the script is missing,
-point the user to this installation option.
+Treat a numbered reply as a selection from this order. For an installation
+or update request, read and follow the [agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/mole-disk-watch/llms.txt).
+A fresh setup runs on demand. Preserve any existing daily checks and enable
+or change the schedule only when requested. If the user asks how installation
+works, explain the available choices and show the copy-paste prompt from the
+[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/mole-disk-watch#install-or-update-with-your-agent).
+If the runtime is missing, point the user to this installation option.
 
 ## Rank disk usage
 

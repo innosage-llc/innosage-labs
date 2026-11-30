@@ -1,0 +1,47 @@
+# Mole Disk Watch setup for agents
+
+Install or update Mole Disk Watch on the Mac where the user wants to use it.
+Use this procedure when the user asks the agent to set it up. For a question
+about installation, show the choices and the copy-paste prompt in README.md.
+
+1. Check that commands run on the intended Mac under the user's account.
+   This setup requires macOS, Git, and Python 3.9 or newer. A local GUI session
+   is required only for registering daily checks. Homebrew is needed only to
+   install or upgrade the Mole CLI. Report a missing prerequisite if it blocks
+   setup. Keep package installation scoped to Mole and its formula dependencies.
+
+2. Clone https://github.com/innosage-llc/innosage-labs.git at main into a
+   fresh temporary directory with `git clone --depth 1 --branch main`.
+   In `examples/mole-disk-watch`, read this file, `README.md`, `disk_watch.py`,
+   `disk_watch_install.py`, and `skill/mole-disk-watch/SKILL.md` from that
+   checkout. Set `REV` to its full `git rev-parse HEAD` commit. Use that same
+   reviewed checkout through completion.
+
+3. Run `python3 -B disk_watch.py install --plan --revision "$REV"` and read
+   the plan. Pass `--schedule` only if the user requests daily checks. Pass
+   `--hour H` only if the user asks for that local hour. The default for a newly
+   requested schedule is 09:00. A fresh setup without scheduling is on demand.
+   The plan checks the CLI, official Mole skill, wrapper files, and schedule.
+   It reuses a compatible CLI and skill, installs missing components, and
+   upgrades an incompatible CLI only when Homebrew owns it. A missing Mole
+   skill is fetched from a pinned upstream commit and verified against hashes.
+   Existing schedules are preserved by default. Stop and surface any reported
+   ownership conflict or prerequisite failure for the user to resolve.
+
+4. Show the user the scoped plan. A direct setup or update request authorizes
+   the reported standard installation changes. Apply that plan without asking
+   the user to repeat approval. Keep the same flags, remove `--plan`, and add
+   `--expect-plan TOKEN` using the fingerprint printed after `PLAN`. If the
+   plan changed, inspect the new plan and apply it only if the user's request
+   still covers the changes. Follow any host approval requirements. Setup runs
+   no disk scans, cleanup previews, or removals. Leave reports and measurements
+   local to the Mac.
+
+5. Use the installer's verification output to report which components were
+   installed, updated, or reused, and whether daily checks are configured.
+   If scheduling was explicitly requested, verify the service with
+   `launchctl print "gui/$(id -u)/co.innosage.labs.disk-watch"`. Show the
+   installed user manual printed by the installer. A new chat may be needed
+   for the agent to discover a newly installed skill. Suggest “what's taking
+   up space?” as the first separate prompt. If setup fails, name the failing
+   step and report any changes already applied.
