@@ -16,7 +16,7 @@ a choice before scanning. When the user names a task, take that route directly.
 | **What's taking up space?** | “What's using my disk space?” | Startup disk total, used and available space, with folders ranked by size |
 | **Find space to free** | “What could I clean up?” | Read-only preview ranked by savings and rebuild cost |
 | **Review an alert** | “Why did is-clean-my-mac warn me?” | Trigger, growth, and the paths to investigate |
-| **Install is-clean-my-mac** | “Set up is-clean-my-mac” | Install or update on this Mac, with optional daily checks |
+| **Update is-clean-my-mac** | “Update is-clean-my-mac” | Update the installed skill and runtime |
 
 For a general request such as “clean my Mac,” start with a read-only preview.
 Get separate approval for the exact removal scope before taking action.
@@ -27,7 +27,7 @@ A fresh setup runs on demand. Preserve any existing daily checks and enable
 or change the schedule only when requested. If the user asks how installation
 works, explain the available choices and show the copy-paste prompt from the
 [Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-clean-my-mac#install-or-update-with-your-agent).
-If the runtime is missing, point the user to this installation option.
+If the runtime is missing, show the first-time setup prompt from that example.
 
 ## Rank disk usage
 
