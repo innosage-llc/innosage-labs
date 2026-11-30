@@ -9,6 +9,7 @@ from html import escape
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import signal
@@ -16,7 +17,7 @@ import stat
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
-from time import sleep
+from time import monotonic, sleep
 from uuid import UUID
 
 LABEL = "co.innosage.labs.disk-watch"
@@ -24,7 +25,6 @@ GB = 10**9
 HOME_DIR = Path.home()
 DATA_DIR = HOME_DIR / "Library/Application Support/InnoSage Disk Watch"
 SKILL_DIR = HOME_DIR / ".agents/skills/is-clean-my-mac"
-DOCKER_DATA = HOME_DIR / "Library/Containers/com.docker.docker/Data"
 WATCHED = {
     "Simulator devices": HOME_DIR / "Library/Developer/CoreSimulator/Devices",
     "Home Git database": HOME_DIR / ".git",
@@ -34,10 +34,9 @@ NOTIFICATION_SCRIPT = """on run argv
 end run
 """
 USER_MANUAL = """is-clean-my-mac user manual
-  usage [FOLDER]       What's taking up space? Rank folders largest first.
+  usage [FOLDER]       What's taking up space? Show disk totals and rank folders by size.
   review               What could I clean up? Preview cleanup candidates.
   check                Why did I get a disk alert? Refresh the alert check.
-  measure              How much space did a cleanup free? Pair before and after.
   install              Set up the skill and choose whether to schedule checks.
 
 Example: usage ~/Library shows the largest folders inside your Library.
@@ -366,7 +365,7 @@ def filesystem_space():
     }
 
 
-def rank_folders(entries, measurements=None, source="Mole overview (may be cached)"):
+def rank_folders(entries, source="Mole focused scan"):
     folders = {}
     for entry in entries:
         if entry.get("is_dir") is not True or not isinstance(entry.get("path"), str):
@@ -385,11 +384,6 @@ def rank_folders(entries, measurements=None, source="Mole overview (may be cache
             "name": entry.get("name") or path.name, "bytes": size, "status": status,
             "insight": bool(entry.get("insight")), "source": source,
         }
-    for path, reading in (measurements or {}).items():
-        if path in folders:
-            folders[path].update(reading)
-            if reading["source"].startswith("Fresh focused scan") and folders[path]["name"].startswith("Old Downloads"):
-                folders[path]["name"] = path.name
     ordered = sorted(folders, key=lambda path: (
         folders[path]["bytes"] is None, -(folders[path]["bytes"] or 0), str(path),
     ))
@@ -405,76 +399,129 @@ def local_timestamp(at):
     return at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
-def recent_folder_measurements():
-    try:
-        sample = json.loads((DATA_DIR / "history.json").read_text())[-1]
-        at = datetime.fromisoformat(sample["at"])
-        started = datetime.fromisoformat(sample.get("scan_started_at", sample["at"]))
-        if not timedelta(0) <= datetime.now(timezone.utc) - at <= timedelta(days=1):
-            return {}
-        return {
-            WATCHED[name]: {"bytes": number, "status": row["status"], "at": started,
-                            "source": f"Scheduled reading from {local_timestamp(at)}"}
-            for name, row in sample["sizes"].items()
-            if name in WATCHED and row["status"] in {"complete", "partial", "unmarked", "absent"}
-            and type(number := row["bytes"]) is int and number >= 0
-        }
-    except (OSError, IndexError, KeyError, TypeError, ValueError):
-        return {}
+def diskutil_plist(*args):
+    data = subprocess.check_output(["/usr/sbin/diskutil", *args], stdin=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=4)
+    return plistlib.loads(data)
 
 
-def cleanup_times():
+def startup_storage():
+    startup = Path("/")
+    data_mount = Path("/System/Volumes/Data")
+    volume = os.statvfs(startup)
+    total = volume.f_blocks * volume.f_frsize
+    available = volume.f_bavail * volume.f_frsize
+    storage = {"root": startup, "scope": "startup filesystem", "total": total,
+               "available": available, "volume_used": None}
     try:
-        completed = json.loads((DATA_DIR / "cleanup-batches.json").read_text())["completed"]
-    except (OSError, KeyError, TypeError, ValueError):
-        return {}
-    if not isinstance(completed, list):
-        return {}
-    times = {}
-    for batch in completed:
+        info = diskutil_plist("info", "-plist", "/")
+        reference = info.get("APFSContainerReference", "")
+        if not re.fullmatch(r"disk[0-9]+", reference):
+            return storage
+        # Firmlinks can make stat() report the same device on both sides of this mount.
+        mounted = info
+        if data_mount.is_dir():
+            data = diskutil_plist("info", "-plist", str(data_mount))
+            group = info.get("APFSVolumeGroupID")
+            if (data.get("MountPoint") == str(data_mount) and data.get("APFSContainerReference") == reference
+                    and (not group or data.get("APFSVolumeGroupID") == group)):
+                storage["root"] = data_mount
+                mounted = data
+        containers = diskutil_plist("apfs", "list", "-plist", reference)["Containers"]
+        container = next(item for item in containers if item.get("ContainerReference") == reference)
+        total, available = container["CapacityCeiling"], container["CapacityFree"]
+        if any(type(size) is not int for size in (total, available)) or not 0 <= available <= total:
+            return storage
+        storage.update(scope="startup APFS container", total=total, available=available)
+        device = mounted.get("DeviceIdentifier")
+        if not isinstance(device, str):
+            return storage
+        item = next(item for item in container["Volumes"] if item.get("DeviceIdentifier") == device)
+        allocation = item["CapacityInUse"]
+        if type(allocation) is int and 0 <= allocation <= total - available:
+            storage["volume_used"] = allocation
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        pass
+    return storage
+
+
+def allocated_folder(path, device, deadline):
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        return None, "time limit"
+    try:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_dev != device:
+            return None, "unavailable"
+        result = subprocess.run(["/usr/bin/du", "-s", "-k", "-x", "-P", str(path)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=min(remaining, 18))
+    except subprocess.TimeoutExpired:
+        return None, "time limit"
+    except OSError:
+        return None, "unavailable"
+    size, separator, measured = result.stdout.partition(b"\t")
+    if separator and size.isdigit() and measured == os.fsencode(path) + b"\n":
+        amount = int(size) * 1024
+        if amount or result.returncode == 0:
+            return amount, "partial" if result.returncode else "complete"
+    return None, "unavailable"
+
+
+def startup_folder_scan(root, timeout=35):
+    deadline = monotonic() + timeout
+    device = root.stat().st_dev
+    home = HOME_DIR if HOME_DIR.is_relative_to(root) else root.joinpath(*HOME_DIR.parts[1:])
+    # Split large branches into disjoint subtrees so slow paths leave useful partial totals.
+    split_paths = {home.parent, home, root / "private", root / "private/var"}
+    groups, leaves, readings = {}, [], {}
+
+    def partition(path):
+        children, own, status = [], 0, "complete"
         try:
-            at = datetime.fromisoformat(batch["after"]["at"])
-            if at.tzinfo is None:
-                continue
-            for path in map(Path, batch.get("paths", [])):
-                if path.is_absolute() and ".." not in path.parts and (path not in times or times[path] < at):
-                    times[path] = at
-        except (KeyError, TypeError, ValueError):
-            continue
-    return times
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    if monotonic() >= deadline:
+                        status = "time limit"
+                        break
+                    child = Path(entry.path)
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        status = "partial"
+                        continue
+                    if info.st_dev != device:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        children.append(child)
+                        if path == home or child in split_paths:
+                            partition(child)
+                        else:
+                            leaves.append(child)
+                    else:
+                        own += info.st_blocks * 512
+        except OSError:
+            status = "unavailable"
+        groups[path] = children, own, status
 
-
-def overview_measurements(mole, entries):
-    paths = {Path(row["path"]) for row in entries if row.get("is_dir") is True and isinstance(row.get("path"), str)}
-    cleanups = cleanup_times()
-    recent = recent_folder_measurements()
-    measurements = {}
-    for path in paths:
-        affected = [at for cleaned, at in cleanups.items()
-                    if path.is_relative_to(cleaned) or cleaned.is_relative_to(path)]
-        reading = recent.get(path)
-        if reading and (not affected or reading["at"] >= max(affected)):
-            measurements[path] = reading
-        elif affected:
-            measurements[path] = {"bytes": None, "status": "stale",
-                                  "source": "Overview reading invalidated by cleanup"}
-
-    # Refresh named cleanup targets first, then the two common development hotspots.
-    targets = dict.fromkeys([*sorted(cleanups, key=cleanups.get, reverse=True),
-                            DOCKER_DATA, WATCHED["Simulator devices"]])
-    selected = [path for path in targets if path in paths][:2]
-    if selected:
-        with ThreadPoolExecutor(max_workers=len(selected)) as pool:
-            jobs = {path: pool.submit(scan, mole, path, timeout=5) for path in selected}
-            for path, job in jobs.items():
-                try:
-                    reading, _ = job.result()
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    continue
-                if reading["status"] != "unavailable":
-                    at = datetime.now(timezone.utc)
-                    measurements[path] = {**reading, "source": f"Fresh focused scan at {local_timestamp(at)}"}
-    return measurements
+    partition(root)
+    common = {"Applications", "Library", "Documents", "Downloads", "Pictures", "Movies"}
+    leaves.sort(key=lambda path: (not any(part in common for part in path.relative_to(root).parts),
+                                  len(path.parts), str(path)))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        readings.update(zip(leaves, pool.map(lambda path: allocated_folder(path, device, deadline), leaves)))
+    for path, (children, own, status) in groups.items():
+        results = [readings[child] for child in children]
+        values = [size for size, _ in results if size is not None]
+        if status == "unavailable" and not (own or values):
+            readings[path] = None, status
+        elif status == "complete" and all(child_status == "complete" for _, child_status in results):
+            readings[path] = own + sum(values), "complete"
+        elif not (own or values) and (status == "time limit" or any(s == "time limit" for _, s in results)):
+            readings[path] = None, "time limit"
+        else:
+            readings[path] = (own + sum(values) if own or values else None), "partial"
+    return readings, groups[root][0], groups.get(home, ([], 0, "unavailable"))[0]
 
 
 def label_path(path):
@@ -484,28 +531,77 @@ def label_path(path):
     return escape(" ".join(shown.split())).replace("`", "&#96;")
 
 
-def usage(mole, folder, limit):
-    lines = [
-        "# What's taking up space?", "",
-        datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z"),
-        "",
-    ]
-    if folder is None:
-        result = read_json([mole, "analyze", "--json"])
-        measurements = overview_measurements(mole, result.get("entries", []))
-        source = "Mole overview (may be cached)"
-        lines.extend(["Mole's overview covers selected locations. Each row shows its measurement source.", ""])
-        if result.get("scan_status") in {"partial", "unavailable"}:
-            lines.extend([f"Overview scan · {result['scan_status']}.", ""])
+def startup_folder_rows(lines, title, root, paths, readings, limit):
+    measured = [path for path in paths if readings[path][0] is not None
+                and (readings[path][0] > 0 or readings[path][1] != "complete")]
+    measured.sort(key=lambda path: (-readings[path][0], str(path)))
+    unknown = [path for path in paths if readings[path][0] is None]
+    if not measured and not unknown:
+        return
+    lines.extend([f"## {title}", "", "| Folder | Estimated size |", "| --- | ---: |"])
+    for path in measured[:limit]:
+        size, status = readings[path]
+        label = label_path(Path("/") / path.relative_to(root)).replace("|", "&#124;")
+        amount = gb(size) if status == "complete" else f"{gb(size)} scanned (partial)"
+        lines.append(f"| `{label}` | {amount} |")
+    if remaining := measured[limit:]:
+        size = sum(readings[path][0] for path in remaining)
+        lines.append(f"| {len(remaining)} other measured folders | {gb(size)} scanned |")
+    for path in sorted(unknown)[:limit]:
+        label = label_path(Path("/") / path.relative_to(root)).replace("|", "&#124;")
+        status = readings[path][1]
+        size = "Unavailable (time limit)" if status == "time limit" else "Unavailable"
+        lines.append(f"| `{label}` | {size} |")
+    if len(unknown) > limit:
+        lines.append(f"| {len(unknown) - limit} other folders | Unavailable |")
+    lines.append("")
+
+
+def startup_usage(limit):
+    storage = startup_storage()
+    directory = storage["root"]
+    total, available = storage["total"], storage["available"]
+    used = total - available
+    lines = [f"**Startup disk** · {gb(total)} total · {gb(used)} used · {gb(available)} available.",
+             f"macOS reported these figures for the {storage['scope']}.", ""]
+    allocation = storage["volume_used"]
+    if allocation is not None:
+        name = "Data volume" if directory != Path("/") else "Scanned volume"
+        lines.extend([f"- {name} · {gb(allocation)} used",
+                      f"- Other volumes and container overhead · {gb(used - allocation)}", ""])
     else:
-        path = Path(folder).expanduser().absolute()
-        measurement, result = scan(mole, path)
-        measurements = {}
-        source = f"Fresh focused scan at {local_timestamp(datetime.now(timezone.utc))}"
-        status = measurement["status"]
-        status = "scan completeness unreported" if status == "unmarked" else status
-        lines.extend([f"Focused scan of `{label_path(path)}` · {status}.", ""])
-    roots, nested = rank_folders(result.get("entries", []), measurements, source)
+        lines.extend(["macOS did not provide a separate allocation for the scanned volume.", ""])
+    try:
+        readings, roots, home = startup_folder_scan(directory)
+    except OSError:
+        return lines + ["The startup volume folders could not be read."]
+    startup_folder_rows(lines, "Folders on the startup volume, largest first", directory,
+                        roots, readings, limit)
+    startup_folder_rows(lines, "Inside Home (included in the parent folder)", directory,
+                        home, readings, limit)
+    scanned, status = readings[directory]
+    if scanned is None:
+        lines.append("Folder scan coverage is unavailable.")
+    else:
+        completeness = "partial" if status != "complete" else "complete for accessible folders"
+        lines.append(f"**Folder scan** · {gb(scanned)} counted across the scanned volume ({completeness}).")
+        if allocation is not None and scanned < allocation:
+            lines.append(f"**Difference from volume allocation** · macOS reports {gb(allocation - scanned)} more than the folder estimates.")
+        elif allocation is not None and scanned > allocation:
+            lines.append(f"**Folder estimates exceed volume allocation** · {gb(scanned - allocation)}.")
+    lines.append("Permissions, time limits, snapshots, metadata, and shared blocks can affect this comparison.")
+    return lines
+
+
+def focused_usage(mole, folder, limit):
+    path = Path(folder).expanduser().absolute()
+    measurement, result = scan(mole, path)
+    source = f"Mole focused scan at {local_timestamp(datetime.now(timezone.utc))}"
+    status = measurement["status"]
+    status = "scan completeness unreported" if status == "unmarked" else status
+    total = f" · {gb(measurement['bytes'])} measured" if measurement.get("bytes") is not None else ""
+    lines = [f"Focused scan of `{label_path(path)}` · {status}{total}.", ""]
+    roots, nested = rank_folders(result.get("entries", []), source)
     for title, rows in (("Folders ranked by size", roots), ("Ranked subfolders included in parent sizes", nested)):
         if not rows:
             continue
@@ -516,8 +612,6 @@ def usage(mole, folder, limit):
                 size = f"at least {size} (partial scan)"
             elif row["status"] == "absent":
                 size = "folder absent"
-            elif row["status"] == "stale":
-                size = "refresh required"
             name = escape(" ".join(str(row["name"]).split()))
             details = f" · within `{label_path(parent)}`" if parent else ""
             completeness = " · scan completeness unreported" if row["status"] == "unmarked" else ""
@@ -526,7 +620,12 @@ def usage(mole, folder, limit):
         lines.append("")
     if not roots:
         lines.extend(["Mole returned no folders for this scan.", ""])
-    lines.append("Folder sizes describe occupancy. A cleanup preview estimates reclaimable space.")
+    return lines
+
+
+def usage(mole, folder, limit):
+    lines = ["# What's taking up space?", "", local_timestamp(datetime.now(timezone.utc)), ""]
+    lines.extend(startup_usage(limit) if folder is None else focused_usage(mole, folder, limit))
     text = "\n".join(lines) + "\n"
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     atomic_write(DATA_DIR / "latest-usage.md", text.encode())
@@ -730,18 +829,18 @@ def check(mole, notifications):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=USER_MANUAL,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("help", help="Show the user manual")
-    ranker = commands.add_parser("usage", help="Rank disk folders by size")
+    ranker = commands.add_parser("usage", help="Show startup disk totals and rank folders by size")
     ranker.add_argument("folder", nargs="?", metavar="FOLDER", help="Focus on a specific folder")
     ranker.add_argument("--limit", type=int, default=10, choices=range(1, 31),
-                        metavar="COUNT", help="Rows per section (default 10)")
+                        metavar="COUNT", help="Largest measured folders per section (default 10)")
     reviewer = commands.add_parser("review", help="Make an on-demand, read-only cleanup preview")
     reviewer.add_argument("--timeout", type=int, default=60, choices=range(1, 301),
                           metavar="SECONDS", help="Limit per Mole preview (default 60)")
     checker = commands.add_parser("check", help="Measure and write a local alert report")
     checker.add_argument("--notify", action="store_true")
-    measurement = commands.add_parser("measure", help="Record one named batch's filesystem change")
+    measurement = commands.add_parser("measure", description="Record one named batch's filesystem change")
     measurement.add_argument("phase", choices=("before", "after", "follow-up", "cancel"))
     measurement.add_argument("--batch", required=True)
     measurement.add_argument("--estimated-bytes", type=int)
@@ -768,6 +867,8 @@ def main():
     try:
         if args.command == "measure":
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
+        elif args.command == "usage" and args.folder is None:
+            usage(None, None, args.limit)
         elif args.command == "install":
             if not Path(__file__).with_name("disk_watch_install.py").is_file():
                 parser.error("Run install from the reviewed InnoSage Labs example checkout")

@@ -1,6 +1,6 @@
 ---
 name: is-clean-my-mac
-description: Show the is-clean-my-mac user manual, install the skill, rank macOS folders by size, preview cleanup, review disk alerts, and verify separately authorized removals. Use for “what's taking up space on my Mac?”, “clean my Mac”, or requests about Docker cache, simulator data, or home Git growth.
+description: Show the is-clean-my-mac user manual, install the skill, explain macOS startup disk capacity and folder usage, preview cleanup, and review disk alerts. Use for “what's taking up space on my Mac?”, “clean my Mac”, or requests about Docker cache, simulator data, or home Git growth.
 ---
 
 # is-clean-my-mac
@@ -13,10 +13,9 @@ a choice before scanning. When the user names a task, take that route directly.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
-| **What's taking up space?** | “Rank my disk usage by size” | Largest folders first, with a focused scan on request |
+| **What's taking up space?** | “What's using my disk space?” | Startup disk total, used and available space, with folders ranked by size |
 | **Find space to free** | “What could I clean up?” | Read-only preview ranked by savings and rebuild cost |
 | **Review an alert** | “Why did is-clean-my-mac warn me?” | Trigger, growth, and the paths to investigate |
-| **Verify a cleanup** | “How much space did I get back?” | Latest receipt or before/after measurements for one named batch |
 | **Install is-clean-my-mac** | “Set up is-clean-my-mac” | Install or update on this Mac, with optional daily checks |
 
 For a general request such as “clean my Mac,” start with a read-only preview.
@@ -36,14 +35,14 @@ If the runtime is missing, point the user to this installation option.
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" usage
 ```
 
-Use the results in `latest-usage.md` under Application Support. Lead with
-the largest measured folders and preserve each row's measurement source.
-Identify nested rows as part of their parent sizes. Show cached estimates
-as such and leave invalidated sizes unknown until refreshed. For a fresh,
-narrower scan, pass an exact folder, such as `usage "$HOME/Library"`. Report partial
-results as lower bounds and preserve unavailable values. Use folder names
-and sizes, leaving individual filenames out. Folder occupancy is distinct
-from tool-estimated reclaimable space and measured recovery.
+Use the report from this run in `latest-usage.md` under Application Support. Lead with the startup disk's
+total, used and available space. Then show the largest folders, the separate
+allocation for macOS and other APFS volumes when available, and the difference
+between the folder scan and the system total for that volume. Home rows are
+included in their parent. Preserve partial and unavailable readings and the
+stated coverage. Report folder names and sizes. For a focused breakdown, pass
+an exact folder, such as `usage "$HOME/Library"`. For a partial startup report,
+show the available evidence and offer a focused scan of a relevant folder.
 
 ## Review an alert
 
@@ -81,24 +80,6 @@ Protect active worktrees, Docker volumes, Trash, and offline toolchain
 caches such as npm, npx, Gradle and browser tooling. Check the exact
 candidates and get approval before a removal batch. A Mole dry run can
 write its own preview list and logs locally.
-
-For a separately approved action, record the baseline immediately before
-the action, then read the same filesystem immediately afterward:
-
-```sh
-python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" measure before --batch example-batch
-python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" measure after --batch example-batch
-python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" measure follow-up --batch example-batch --wait 10
-```
-
-Use one batch at a time. Pass each affected folder with `--path FOLDER`
-on the before command so the next usage report invalidates stale estimates.
-Take the immediate after reading even if the storage may take time to
-settle, then append a follow-up before starting another batch. Report
-both observed changes from the same baseline. Folder measurements and
-tool estimates are separate figures, and background disk activity can
-affect observed changes. Use `measure cancel --batch NAME` if the action
-is abandoned. Review logs and receipts locally.
 
 ## What to recommend
 
