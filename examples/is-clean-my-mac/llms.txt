@@ -7,9 +7,7 @@ the choices and the copy-paste prompt in README.md.
 The original is-clean-my-mac prototype is retired. If the user asks to update
 that prototype or limits approval to updating its old managed wrapper, explain
 the retirement and show the new prompt from README.md. Wait for a request to
-set up the current tool. Installation of the current tool leaves any separate
-prototype skill in place. If both are installed, tell the user to select
-`$mole-disk-watch` in a fresh chat to use the current wrapper.
+set up the current tool. Select the installed skill as `$is-clean-my-mac`.
 
 1. Check that commands run on the intended Mac under the user's account.
    This setup requires macOS, Git, and Python 3.9 or newer. A local GUI session
@@ -20,7 +18,7 @@ prototype skill in place. If both are installed, tell the user to select
 2. Clone https://github.com/innosage-llc/innosage-labs.git at main into a
    fresh temporary directory with `git clone --depth 1 --branch main`.
    In `examples/is-clean-my-mac`, read this file, `README.md`, `disk_watch.py`,
-   `disk_watch_install.py`, and `skill/mole-disk-watch/SKILL.md` from that
+   `disk_watch_install.py`, and `skill/is-clean-my-mac/SKILL.md` from that
    checkout. Set `REV` to its full `git rev-parse HEAD` commit. Use that same
    reviewed checkout through completion.
 
@@ -48,7 +46,7 @@ prototype skill in place. If both are installed, tell the user to select
    installed, updated, or reused, and whether daily checks are configured.
    If scheduling was explicitly requested, verify the service with
    `launchctl print "gui/$(id -u)/co.innosage.labs.disk-watch"`. Show the
-   installed user manual printed by the installer. A new chat may be needed
-   for the agent to discover a newly installed skill. Suggest “what's taking
-   up space?” as the first separate prompt. If setup fails, name the failing
+   installed user manual printed by the installer. In a fresh local Codex
+   chat, select `$is-clean-my-mac` and ask “what's taking up space?” as the
+   first separate prompt. If setup fails, name the failing
    step and report any changes already applied.

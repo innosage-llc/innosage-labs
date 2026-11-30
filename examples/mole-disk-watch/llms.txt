@@ -5,6 +5,5 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-cl
 
 For a user request to install or update Mole Disk Watch, fetch and follow
 the canonical setup guide for the same requested operation. The current
-tool updates the same installed `mole-disk-watch` skill and preserves local
-report history and any existing daily schedule. A request for setup guidance
+tool installs the `$is-clean-my-mac` skill. A request for setup guidance
 alone calls for explaining the move and showing the current setup prompt.

@@ -21,24 +21,6 @@ MOLE_FILES = {
     "references/macos.md": "3778c26064f16bfee80f282cea9dcc727d148c69445a3f03398daa427e5dc776",
     "references/windows.md": "85367f549e2f821e9c285793033d1147cdd8a85a1d410ae4a7cf1e1fb3ff2230",
 }
-# Published Mole Disk Watch payloads that may be present without a receipt.
-LEGACY = {
-    "runtime": {
-        "401311bc8ab9e5e9754e81ebd029268dc927ca41e58430dcea8bc78e219e2700",
-        "a0dbd331bb160c87f2e66c0391a8877b1b5bf551e3b367a6942ae27709fb7d49",
-        "abf3d3f0bd46fefd8f0cb02a0d4b2e4a539956effa61292b3fad1732e448cf63",
-        "de778b3f37bb5059229b6f5f3f512d3a4782737b9f31bb0b830a79d6368a0661",
-        "72c6260a536f1c3132983f306d5fc43b52ba689f13ab23c1c38ec3b511dfd95e",
-        "52b3259226deba10d1063166536e63716a3441af49837c21b8d5f72160ec12c5",
-    },
-    "skill": {
-        "0a0ba9dc9cb39062cedf3af1713f7bb42def291dea15a7cf5c681b0e3cf217bc",
-        "5ce27556f46fd945d3b686c85af9597c4c39625ab1160a7e6380ae84e4c932c0",
-        "7730f71ecabd019018af10c1b261ece6f76a57837e28f48bfc1d404e7bc1cac1",
-        "5d3c77f44e092b868ec1b217c2ade9f384578e44d45fd016d009483f0824dac2",
-        "7e9575181ec9e38ea7aae27e194977dbbbd3e4000726ebbbc2899ec9c662f825",
-    },
-}
 
 
 def digest(data):
@@ -212,7 +194,7 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
         raise ValueError("Use the checkout's full Git commit as --revision")
     source = Path(__file__).resolve().parent
     payload = {"runtime": (source / "disk_watch.py").read_bytes(),
-               "skill": (source / "skill/mole-disk-watch/SKILL.md").read_bytes()}
+               "skill": (source / "skill" / watch.SKILL_DIR.name / "SKILL.md").read_bytes()}
     files = {"runtime": watch.DATA_DIR / "disk_watch.py", "skill": watch.SKILL_DIR / "SKILL.md"}
     receipt = watch.DATA_DIR / "install-receipt.json"
     receipt_data = inspect_file(receipt)
@@ -225,7 +207,7 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
     for key, path in files.items():
         data = inspect_file(path)
         existing[key] = None if data is None else digest(data)
-        known = LEGACY[key] | {hashes[key], managed.get("files", {}).get(key)}
+        known = {hashes[key], managed.get("files", {}).get(key)}
         if existing[key] is not None and existing[key] not in known:
             raise ValueError(f"Modified or unmanaged Disk Watch file needs owner review: {path}")
 
@@ -289,4 +271,4 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
     encoded = (json.dumps(completed, indent=2) + "\n").encode()
     if receipt_data != encoded:
         watch.atomic_write(receipt, encoded)
-    print(f"Verified {version}, Mole skill files, and is-clean-my-mac.\n{help_text}", end="")
+    print(f"Verified {version}, Mole skill files, and $is-clean-my-mac.\n{help_text}", end="")

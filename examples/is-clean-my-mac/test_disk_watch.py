@@ -294,7 +294,7 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.addCleanup(stack.close)
         self.home = Path(stack.enter_context(TemporaryDirectory()))
         self.data = self.home / "disk-watch-data"
-        self.skill = self.home / ".agents/skills/mole-disk-watch"
+        self.skill = self.home / ".agents/skills/is-clean-my-mac"
         self.mole = self.home / "bin/mo"
         self.plist = self.home / "Library/LaunchAgents" / f"{watch.LABEL}.plist"
         for name, value in (("HOME_DIR", self.home), ("DATA_DIR", self.data), ("SKILL_DIR", self.skill)):
@@ -360,8 +360,10 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.fetch.assert_not_called()
         output = self.install(expected=token)
         self.assertIn("Verified Mole version synthetic", output)
+        self.assertIn("$is-clean-my-mac", output)
         self.assertIn("What's taking up space?", output)
-        self.assertTrue((self.skill / "SKILL.md").is_file())
+        self.assertIn("name: is-clean-my-mac\n", (self.skill / "SKILL.md").read_text())
+        self.assertEqual({path.name for path in self.skill.parent.iterdir()}, {"is-clean-my-mac", "mole"})
         self.assertFalse(self.plist.exists())
         receipt = self.data / "install-receipt.json"
         state = json.loads(receipt.read_text())
@@ -379,16 +381,19 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.assertIn("Keep Mole version synthetic", output)
         self.system.assert_not_called()
 
-    def test_update_recognizes_legacy_payload_and_preserves_schedule(self):
+    def test_managed_update_preserves_history_and_schedule(self):
         runtime = self.data / "disk_watch.py"
         runtime.parent.mkdir()
         old_runtime = b"Synthetic previously published runtime"
         runtime.write_bytes(old_runtime)
         history = self.data / "history.json"
         history.write_text('[{"example": true}]\n')
-        prototype = self.skill.parent / "is-clean-my-mac/SKILL.md"
-        prototype.parent.mkdir(parents=True)
-        prototype.write_text("Synthetic locally installed prototype\n")
+        old_skill = self.skill / "SKILL.md"
+        old_skill.parent.mkdir(parents=True)
+        old_skill.write_text("---\nname: is-clean-my-mac\n---\n# Earlier managed version\n")
+        (self.data / "install-receipt.json").write_text(json.dumps({"files": {
+            "runtime": setup.digest(old_runtime), "skill": setup.digest(old_skill.read_bytes()),
+        }}))
         self.mole.parent.mkdir()
         self.mole.touch()
         self.plist.parent.mkdir(parents=True)
@@ -397,13 +402,11 @@ class DiskWatchInstallTests(unittest.TestCase):
                                                          str(self.mole), "--notify"],
                                     "StartCalendarInterval": {"Hour": 7, "Minute": 30}})
         self.plist.write_bytes(old_plist)
-        with patch.dict(setup.LEGACY, {"runtime": {setup.digest(old_runtime)}}):
-            output = self.install(expected=self.fingerprint())
+        output = self.install(expected=self.fingerprint())
         self.assertIn("Keep the existing daily schedule at 07:30", output)
         self.assertEqual(self.plist.read_bytes(), old_plist)
         self.assertEqual(history.read_text(), '[{"example": true}]\n')
-        self.assertEqual(prototype.read_text(), "Synthetic locally installed prototype\n")
-        self.assertIn("name: mole-disk-watch", (self.skill / "SKILL.md").read_text())
+        self.assertIn("What's taking up space?", old_skill.read_text())
         self.assertNotEqual(runtime.read_bytes(), old_runtime)
         self.system.assert_not_called()
         self.assertFalse(any(call.args[0][0] == "/bin/launchctl" for call in self.run.call_args_list))

@@ -22,16 +22,11 @@ the manual. A fresh setup is on demand. Updates keep the existing daily
 schedule. Add “enable daily checks” to the prompt to request scheduling.
 Setup does not launch a disk scan or cleanup.
 
-### Upgrading from an earlier example
+After setup, select **`$is-clean-my-mac`** in a fresh local Codex chat.
+The installer places the skill at `~/.agents/skills/is-clean-my-mac/SKILL.md`.
 
-The original `is-clean-my-mac` prototype is retired. Its installer and
-exact-cache deletion workflow are available in [Git history](https://github.com/innosage-llc/innosage-labs/tree/9392290ea356ec2773f5ac2f6d64eddedfe78446/examples/is-clean-my-mac).
-Use the prompt above to choose the current tool. If the prototype skill is
-still installed locally, choose `$mole-disk-watch` to use the current wrapper.
-
-If you already have Mole Disk Watch, the prompt updates that installation in
-place. The installed skill ID `mole-disk-watch`, report history, and existing
-daily schedule carry over. The earlier Mole Disk Watch setup URL also works.
+The retired prototype's installer and exact-cache deletion workflow are
+available in [Git history](https://github.com/innosage-llc/innosage-labs/tree/9392290ea356ec2773f5ac2f6d64eddedfe78446/examples/is-clean-my-mac).
 
 ## Start with what's taking up space
 
