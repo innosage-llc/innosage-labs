@@ -142,7 +142,7 @@ class DiskWatchTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
              patch.object(watch, "filesystem_space", side_effect=[
                  sample, dict(sample, device=99), dict(sample, available_bytes=1200), sample,
-             ]), patch("builtins.print"):
+             ]), patch("builtins.print") as show:
             watch.measure("before", "synthetic", estimate=700, folder_size=1300)
             with self.assertRaisesRegex(ValueError, "pending batch"):
                 watch.measure("before", "another")
@@ -156,6 +156,7 @@ class DiskWatchTests(unittest.TestCase):
             self.assertEqual(record["estimated_reclaimable_bytes"], 700)
             self.assertEqual(record["folder_bytes"], 1300)
             self.assertEqual(record["observed_change_bytes"], 200)
+            self.assertIn("observed change +200 bytes", show.call_args.args[0])
             watch.measure("before", "abandoned")
             watch.measure("cancel", "abandoned")
             self.assertIsNone(json.loads(file.read_text())["pending"])
