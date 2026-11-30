@@ -1,8 +1,9 @@
 # is-clean-my-mac
 
-**See what’s taking up space on your Mac.** Rank folders by size, preview
-cleanup candidates, and get optional daily alerts. Cleanup requires a separate
-request and approval for the specific files or data involved.
+**See what’s taking up space on your Mac.** See startup disk capacity, rank
+folders by size, preview cleanup candidates, and get optional daily alerts.
+Cleanup requires a separate request and approval for the specific files or
+data involved.
 
 Xcode simulator devices can accumulate during routine development. A Git
 database at the root of your home directory can grow quietly, too. This
@@ -45,13 +46,17 @@ python3 disk_watch.py usage "$HOME/Library" --limit 8
 
 Ask an agent with the installed skill for the **user manual** to see the same
 first-use menu. A direct question such as “what's taking up space?” runs the
-size ranking immediately. It writes `latest-usage.md` in Application
-Support. The overview uses Mole's selected locations, some of which may be
-cached. Each row identifies the source and includes a timestamp for
-scheduled or focused readings. The overview tries up to two short focused
-scans, prioritizing named cleanup targets and then Docker or simulator data.
-The optional folder runs a focused scan. Nested folder sizes are included
-in their parent sizes and can differ from what deletion frees.
+usage report immediately and saves `latest-usage.md` in Application Support.
+It starts with macOS's startup disk capacity, used and available space.
+It then ranks folders on the startup Data volume, breaks down Home, and
+reports how the folder estimates compare with the volume allocation. Folder
+scans stay on that volume and run with a time limit. Partial or unavailable
+readings are labeled. Shared APFS blocks, snapshots and protected folders can
+affect the comparison. [Apple's APFS storage guide](https://support.apple.com/guide/mac-help/sysp560a2952/mac)
+
+Pass a folder to see its measured size and largest children using Mole.
+Nested sizes are included in their parent. A cleanup preview estimates
+reclaimable space separately.
 
 Run `python3 disk_watch.py check` to refresh the monitored alert. The check
 prints a Markdown report and saves it as
@@ -129,28 +134,6 @@ each. Use `review --timeout 120` for larger scans. The report labels
 incomplete previews and publishes a total only when it recognizes a
 completed summary. Review the exact candidates locally before deciding
 on a removal batch. The daily job continues to use `check`.
-
-## Measure a cleanup batch
-
-For an explicitly authorized cleanup, use the same batch label immediately
-before and after the action. This example uses a synthetic label:
-
-```sh
-python3 disk_watch.py measure before --batch example-batch --path "$HOME/example-build-cache"
-python3 disk_watch.py measure after --batch example-batch
-python3 disk_watch.py measure follow-up --batch example-batch --wait 10
-```
-
-Use repeatable `--path` options with the affected folder paths from the
-ranking. The next overview replaces those rows if a fresh scan succeeds
-and flags overlapping stale estimates that still need review. The initial
-command also accepts optional `--estimated-bytes` and `--folder-bytes`.
-The private `cleanup-batches.json` receipt records estimates separately
-from both the immediate and later filesystem differences. Follow-up
-checks apply to the latest completed batch before another batch starts.
-Only one baseline can be pending. Use `measure cancel --batch NAME` when
-an action is abandoned. Background disk activity can affect the delta.
-These commands measure and write receipts only.
 
 To stop scheduled checks, unload this specific job and move its plist out of
 `~/Library/LaunchAgents` in Finder. Existing reports stay available.

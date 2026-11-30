@@ -4,10 +4,12 @@ from contextlib import ExitStack, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import plistlib
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -49,73 +51,110 @@ class DiskWatchTests(unittest.TestCase):
         self.assertIsNone(roots[2][1]["bytes"])
         self.assertEqual(nested, [(Path("/example/Home/Library"), {
             "name": "Mostly measured", "bytes": 3 * watch.GB, "status": "partial",
-            "insight": False, "source": "Mole overview (may be cached)",
+            "insight": False, "source": "Mole focused scan",
         }, Path("/example/Home"))])
 
-    def test_usage_reuses_recent_reading_and_keeps_occupancy_distinct(self):
-        device_path = str(watch.WATCHED["Simulator devices"])
-        snapshot = {"entries": [
-            {"path": str(watch.HOME_DIR), "name": "Home", "size": 12 * watch.GB, "is_dir": True},
-            {"path": device_path, "name": "Simulators", "size": 7 * watch.GB, "is_dir": True},
-            {"path": "/example/private.file", "name": "private.file", "size": 20 * watch.GB, "is_dir": False},
-        ]}
-        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
-             patch.object(watch, "read_json", return_value=snapshot) as read, \
-             patch.object(watch, "scan", side_effect=subprocess.TimeoutExpired("synthetic", 5)), \
-             patch("builtins.print"):
-            history = Path(directory) / "history.json"
-            at = datetime.now(timezone.utc)
-            sample = self.sample(at, simulator=2, status="partial")
-            history.write_text(json.dumps([sample]))
-            watch.usage("mo", None, 10)
-            report = (Path(directory) / "latest-usage.md").read_text()
-            read.assert_called_once_with(["mo", "analyze", "--json"])
-            self.assertIn("at least 2.00 GB (partial scan)", report)
-            self.assertIn("Scheduled reading from", report)
-            self.assertIn("Folder sizes describe occupancy", report)
-            self.assertNotIn("private.file", report)
-            sample["at"] = (at - timedelta(days=2)).isoformat()
-            history.write_text(json.dumps([sample]))
-            self.assertEqual(watch.recent_folder_measurements(), {})
+    def test_startup_storage_matches_data_volume_by_device_and_group(self):
+        root = Path("/System/Volumes/Data")
+        initial = {"APFSContainerReference": "disk3", "APFSVolumeGroupID": "Group"}
+        data = dict(initial, MountPoint=str(root), DeviceIdentifier="disk3s5")
+        containers = {"Containers": [{"ContainerReference": "disk7"}, {
+            "ContainerReference": "disk3", "CapacityCeiling": 500 * watch.GB,
+            "CapacityFree": 200 * watch.GB, "Volumes": [
+                {"DeviceIdentifier": "disk3s2", "CapacityInUse": 20 * watch.GB},
+                {"DeviceIdentifier": "disk3s5", "CapacityInUse": 270 * watch.GB},
+            ],
+        }]}
+        stats = SimpleNamespace(f_blocks=400, f_bavail=150, f_frsize=watch.GB)
+        with patch.object(Path, "is_dir", return_value=True), patch.object(watch.os, "statvfs", return_value=stats), patch.object(watch, "diskutil_plist") as diskutil:
+            diskutil.side_effect = [initial, data, containers]
+            storage = watch.startup_storage()
+            self.assertEqual(storage, {"root": root, "scope": "startup APFS container", "total": 500 * watch.GB,
+                                       "available": 200 * watch.GB, "volume_used": 270 * watch.GB})
+            diskutil.side_effect = [initial, dict(data, APFSVolumeGroupID="Other group"), containers]
+            self.assertEqual(watch.startup_storage()["root"], Path("/"))
+            diskutil.side_effect = subprocess.TimeoutExpired("diskutil", 4)
+            self.assertEqual(watch.startup_storage()["total"], 400 * watch.GB)
 
-    def test_overview_refreshes_cleanup_target_and_withholds_stale_parent(self):
-        root = watch.HOME_DIR
-        device = watch.WATCHED["Simulator devices"]
-        entries = [{"path": str(path), "size": 20 * watch.GB, "is_dir": True}
-                   for path in (root, device, watch.DOCKER_DATA)]
-        now = datetime.now(timezone.utc)
-        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
-             patch.object(watch, "scan", return_value=({"bytes": 0, "status": "complete"}, {})) as scan:
-            store = Path(directory)
-            (store / "history.json").write_text(json.dumps([self.sample(now - timedelta(hours=1))]))
-            (store / "cleanup-batches.json").write_text(json.dumps({"completed": [
-                {"after": {"at": now.isoformat()}},  # Legacy receipt without paths.
-                {"after": {"at": now.isoformat()}, "paths": [str(device)]},
-            ]}))
-            measured = watch.overview_measurements("mo", entries)
-            self.assertEqual(scan.call_count, 2)
-            self.assertEqual(scan.call_args_list[0].args, ("mo", device))
-            self.assertEqual(scan.call_args_list[0].kwargs, {"timeout": 5})
-            self.assertEqual(measured[root]["status"], "stale")
-            self.assertIsNone(measured[root]["bytes"])
-            self.assertEqual(measured[device]["bytes"], 0)
-            self.assertIn("Fresh focused scan", measured[device]["source"])
-            scan.side_effect = subprocess.TimeoutExpired("synthetic", 5)
-            measured = watch.overview_measurements("mo", entries)
-            self.assertIsNone(measured[device]["bytes"])
-            self.assertEqual(measured[device]["status"], "stale")
+    def test_usage_leads_with_capacity_and_explains_partial_coverage(self):
+        root = Path("/example/Data")
+        users, apps, private = (root / name for name in ("Users", "Applications", "private"))
+        documents, library = (users / "Example" / name for name in ("Documents", "Library"))
+        storage = {"root": root, "scope": "startup APFS container", "total": 500 * watch.GB,
+                   "available": 200 * watch.GB, "volume_used": 270 * watch.GB}
+        scan = {root: (220 * watch.GB, "partial"), users: (170 * watch.GB, "partial"),
+                apps: (50 * watch.GB, "complete"), private: (None, "time limit"),
+                documents: (90 * watch.GB, "complete"), library: (80 * watch.GB, "partial")}
+        with TemporaryDirectory() as directory, ExitStack() as stack:
+            stack.enter_context(patch.object(watch, "DATA_DIR", Path(directory)))
+            stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
+            stack.enter_context(patch.object(watch, "startup_folder_scan",
+                                             return_value=(scan, [apps, users, private], [documents, library])))
+            which = stack.enter_context(patch.object(watch.shutil, "which"))
+            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage"]))
+            stack.enter_context(redirect_stdout(StringIO()))
+            watch.main()
+            which.assert_not_called()
+            report = (Path(directory) / "latest-usage.md").read_text()
+            self.assertIn("500.0 GB total · 300.0 GB used · 200.0 GB available", report)
+            self.assertIn("Other volumes and container overhead · 30.0 GB", report)
+            self.assertLess(report.index("total"), report.index("/Users"))
+            self.assertLess(report.index("/Users"), report.index("/Applications"))
+            self.assertIn("80.0 GB scanned (partial)", report)
+            self.assertIn("Unavailable (time limit)", report)
+            self.assertIn("220.0 GB counted", report)
+            self.assertIn("macOS reports 50.0 GB more than the folder estimates", report)
+
+    def test_folder_scan_keeps_home_subfolders_out_of_the_root_sum(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / "Users/Example"
+            apps, documents = root / "Applications", home / "Documents"
+            cache, photos = home / "Library/Cache", home / "Pictures"
+            for path in (apps, documents / "Project", cache, photos / "Albums"):
+                path.mkdir(parents=True, exist_ok=True)
+            (root / "linked-apps").symlink_to(apps)
+            fixture = {apps: (40 * watch.GB, "complete"), documents / "Project": (90 * watch.GB, "complete"),
+                       cache: (30 * watch.GB, "partial"), photos / "Albums": (None, "time limit")}
+            with patch.object(watch, "HOME_DIR", home), patch.object(watch, "allocated_folder", side_effect=lambda path, *_: fixture[path]) as reader:
+                readings, top, nested = watch.startup_folder_scan(root)
+            self.assertEqual(set(top), {root / "Users", apps})
+            self.assertEqual(set(nested), {documents, home / "Library", photos})
+            self.assertEqual({call.args[0] for call in reader.call_args_list}, set(fixture))
+            self.assertEqual(readings[home / "Library"], (30 * watch.GB, "partial"))
+            # The filesystem may allocate a few bytes for the symlink at the root.
+            self.assertEqual(readings[root][0] // watch.GB, 160)
+            self.assertEqual(readings[root][1], "partial")
+
+    def test_allocated_folder_preserves_partial_results_and_timeout(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            device = path.stat().st_dev
+            command = ["/usr/bin/du", "-s", "-k", "-x", "-P", str(path)]
+            output = b"4096\t" + os.fsencode(path) + b"\n"
+            with patch.object(watch, "monotonic", return_value=10), patch.object(watch.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess(command, 1, output)
+                self.assertEqual(watch.allocated_folder(path, device, 30), (4 * 1024**2, "partial"))
+                self.assertEqual(run.call_args.args[0], command)
+                self.assertEqual(run.call_args.kwargs["timeout"], 18)
+                run.side_effect = subprocess.TimeoutExpired(command, 18)
+                self.assertEqual(watch.allocated_folder(path, device, 30), (None, "time limit"))
+                self.assertEqual(watch.allocated_folder(path, device, 9), (None, "time limit"))
+                self.assertEqual(watch.allocated_folder(path, device + 1, 30), (None, "unavailable"))
+                self.assertEqual(run.call_count, 2)
 
     def test_usage_focuses_a_folder_and_respects_limit(self):
         entries = [{"path": f"/example/{name}", "is_dir": True, "size": size * watch.GB}
                    for name, size in (("First", 6), ("Second", 5))]
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
-             patch.object(watch, "scan", return_value=({"status": "unmarked"}, {"entries": entries})) as scan, \
+             patch.object(watch, "scan", return_value=({"status": "unmarked", "bytes": 12 * watch.GB}, {"entries": entries})) as scan, \
              patch("builtins.print"):
             watch.usage("mo", "/example", 1)
             scan.assert_called_once_with("mo", Path("/example"))
             report = (Path(directory) / "latest-usage.md").read_text()
             self.assertIn("Focused scan of `/example`", report)
             self.assertIn("scan completeness unreported", report)
+            self.assertIn("12.0 GB measured", report)
             self.assertIn("First", report)
             self.assertNotIn("Second", report)
 
@@ -283,6 +322,7 @@ class DiskWatchTests(unittest.TestCase):
             manual = show.call_args.args[0]
             self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
             self.assertIn("install", manual)
+            self.assertNotIn("measure", manual)
             self.assertLess(manual.index("usage"), manual.index("install"))
 
 
