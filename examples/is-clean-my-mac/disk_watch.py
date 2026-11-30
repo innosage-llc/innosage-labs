@@ -35,8 +35,6 @@ end run
 """
 USER_MANUAL = """is-clean-my-mac user manual
   usage [FOLDER]       What's taking up space? Show disk totals and rank folders by size.
-  review               What could I clean up? Preview cleanup candidates.
-  check                Why did I get a disk alert? Refresh the alert check.
   update               Update the installed skill from the Labs example.
 
 Example: usage ~/Library shows the largest folders inside your Library.
@@ -835,10 +833,10 @@ def main():
     ranker.add_argument("folder", nargs="?", metavar="FOLDER", help="Focus on a specific folder")
     ranker.add_argument("--limit", type=int, default=10, choices=range(1, 31),
                         metavar="COUNT", help="Largest measured folders per section (default 10)")
-    reviewer = commands.add_parser("review", help="Make an on-demand, read-only cleanup preview")
+    reviewer = commands.add_parser("review", description="Make an on-demand, read-only cleanup preview")
     reviewer.add_argument("--timeout", type=int, default=60, choices=range(1, 301),
                           metavar="SECONDS", help="Limit per Mole preview (default 60)")
-    checker = commands.add_parser("check", help="Measure and write a local alert report")
+    checker = commands.add_parser("check", description="Measure and write a local alert report")
     checker.add_argument("--notify", action="store_true")
     measurement = commands.add_parser("measure", description="Record one named batch's filesystem change")
     measurement.add_argument("phase", choices=("before", "after", "follow-up", "cancel"))
