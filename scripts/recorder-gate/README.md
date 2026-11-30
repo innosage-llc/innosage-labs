@@ -57,7 +57,23 @@ The controller creates a clean detached task worktree, runs applicable local CI 
 
 Each fresh output directory retains platform `result.json`, complete artifact-file SHA-256 manifest, input hashes, command/exit/signal/duration logs, target/runtime, observation and PNG digests. The aggregate writes `startup-gate.json`; the local command writes `local-gate.json`; merge invocation writes `merge-gate.json`. No PASS is produced for missing platform results or interrupted commands. Raw logs/device UUIDs stay local and must be redacted before sharing. A synthetic fixture PASS is not a live result.
 
-Recorder source/dependencies/build inputs/gates and unknown paths run all three. Rename/deletion handling includes both path names. Only paths wholly within known other examples can skip Recorder startup, with an explicit reason; they still run their existing applicable local CI. The local CI registry covers Recorder typecheck/unit/helper tests, changed Recorder server tests, Studio tests/typecheck, existing CMO checks, and Python tests for the two Python examples. For is-clean-my-mac it additionally runs the documented standalone runtime-boundary check and native lsof/execution discovery with both opt-ins enabled against disposable fixtures only. Unavailable, empty or skipped native coverage blocks the gate. Failed CI preserves stdout, stderr, exit/signal and duration in applicable-ci.json plus the enclosing controller receipt. Unknown new example owners block until their local CI is added. Git diff checks and gate fixtures always run. No optional GitHub checks stand in for this CI.
+Local CI selects checks by example folder. A change confined to registered
+non-Recorder examples runs only their checks and skips Recorder CI and
+startup. The examples index can accompany any such change. A change across
+several example folders runs each affected example's checks. Renames
+include both paths, and deletions retain the deleted path for selection.
+Recorder files and shared build or gate changes still run Recorder's
+local tests, gate fixtures, and all three startup checks.
+
+The registry includes Recorder typecheck, unit, and helper tests, changed
+Recorder server tests, Studio tests and typecheck, CMO checks, and Python
+suites for Disk Watch, Is Clean My Mac, and the Tibo generator. Is Clean
+My Mac also runs its standalone boundary check and native lsof/execution
+fixtures against disposable data. Register new example folders and their
+checks before merging. Git diff checks are required for every candidate.
+Failed CI preserves stdout, stderr, exit status or signal, and duration in
+`applicable-ci.json` and the controller receipt. Optional GitHub checks
+cannot stand in for the local checks.
 
 ## Red controls and preview
 

@@ -55,11 +55,34 @@ export function changedPaths(raw) {
   }
   return [...new Set(paths)];
 }
-const unrelatedRoots = ['ai-cmo-workbench', 'is-clean-my-mac', 'studio-workspace', 'tibo-reset-post-generator'];
+const registeredExamples = new Set([
+  'ai-cmo-workbench', 'ai-recorder', 'is-clean-my-mac', 'mole-disk-watch',
+  'studio-workspace', 'tibo-reset-post-generator',
+]);
+
+export function exampleScope(paths) {
+  const owners = new Set();
+  const unknown = new Set();
+  let shared = paths.length === 0;
+  for (const path of paths) {
+    if (path === 'examples/README.md') continue;
+    const owner = /^examples\/([^/]+)\//.exec(path)?.[1];
+    if (!owner) shared = true;
+    else if (registeredExamples.has(owner)) owners.add(owner);
+    else unknown.add(owner);
+  }
+  return { owners, unknown, shared };
+}
+
 export function recorderImpact(paths) {
-  if (!paths.length) return { affected: true, reason: 'empty/unknown change set' };
-  const unrelated = paths.every(p => unrelatedRoots.some(root => p.startsWith(`examples/${root}/`)));
-  return { affected: !unrelated, reason: unrelated ? 'all paths belong to other known examples; applicable local CI still required' : 'Recorder, shared build/gate input, or unknown path' };
+  const { owners, unknown, shared } = exampleScope(paths);
+  const affected = shared || unknown.size > 0 || owners.has('ai-recorder');
+  return {
+    affected,
+    reason: affected
+      ? 'Recorder, shared build/gate input, or unknown path'
+      : 'only the examples index or isolated non-Recorder examples changed; applicable local CI still required',
+  };
 }
 
 // Clock and probes are injected only as JavaScript dependencies for offline fixtures.
