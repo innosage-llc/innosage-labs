@@ -1,6 +1,7 @@
 import { structuredSpeakerTranscript } from './speakerTranscript.ts';
 import type { ProOperation } from './ProClient';
 import type { SpeakerResult } from './transcriptCompletion';
+import { services, type InnoSageServiceId } from './ServiceConfig.ts';
 
 export type DeviceTurn = { timestamp?: string; endTimestamp?: string; text: string; speakerId?: string };
 
@@ -16,18 +17,21 @@ export function deviceSpeakerMeeting(original: string, attributed: string) {
 }
 
 /** Reader text can contain speaker names typed by the user. Only the saved job and its service attribution establish identity. */
-export function deviceReaderAccess(operation: ProOperation | undefined, stagingOrigin: string, owner: string | null | undefined,
+export function deviceReaderAccess(operation: ProOperation | undefined, environment: InnoSageServiceId | undefined, owner: string | null | undefined,
   restoring: boolean, original: string, speakers?: SpeakerResult) {
   if (restoring) return { message: 'Checking the saved transcription…' } as const;
-  if (operation?.lane !== 'pro' || operation.workerURL !== stagingOrigin || !/^[a-f0-9]{64}$/.test(operation.accountScope)) {
-    return { message: 'This transcript has no verified Staging Pro origin. For a new transcription, choose InnoSage · Staging in Settings, use Pro, and turn on Identify speakers.' } as const;
+  if (!environment) return { message: 'Local voice profiles are unavailable in this build.' } as const;
+  const service = services[environment];
+  const realm = environment === 'staging' ? 'Staging' : 'Production';
+  if (operation?.lane !== 'pro' || operation.workerURL !== service.workerURL || !/^[a-f0-9]{64}$/.test(operation.accountScope)) {
+    return { message: `This transcript has no verified ${realm} Pro origin. For a new transcription, choose ${service.label} in Settings, use Pro, and turn on Identify speakers.` } as const;
   }
-  if (owner === undefined) return { message: 'Checking the Staging Pro account…' } as const;
+  if (owner === undefined) return { message: `Checking the ${realm} Pro account…` } as const;
   if (!owner || owner !== operation.accountScope) {
-    return { message: 'Open Settings and restore the Staging Pro account used for this recording, then reopen the transcript.' } as const;
+    return { message: `Open Settings and restore the ${realm} Pro account used for this recording, then reopen the transcript.` } as const;
   }
   if (operation.identifySpeakers !== true) {
-    return { message: 'This recording has no completed speaker identification. For a new transcription, use Staging Pro with Identify speakers on.' } as const;
+    return { message: `This recording has no completed speaker identification. For a new transcription, use ${realm} Pro with Identify speakers on.` } as const;
   }
   if (speakers?.requested !== true || speakers.status !== 'completed' || !speakers.transcript) {
     return { message: 'This recording has no completed speaker identification. Matching needs numbered speaker turns.' } as const;

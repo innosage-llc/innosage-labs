@@ -7,9 +7,14 @@ group = 'co.innosage'
 version = '1.0.0'
 def enabled = System.getenv('EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES') == '1'
 
+def stage = System.getenv('RECORDER_STAGING_ANDROID_RELEASE') == '1'
+def parity = System.getenv('RECORDER_PARITY_ANDROID_RELEASE') == '1'
+
 android {
   namespace 'co.innosage.recordervoice'
   if (enabled) {
+    buildFeatures.buildConfig = true
+    defaultConfig.buildConfigField 'String', 'VOICE_ENVIRONMENT', stage ? '"staging"' : '"production"'
     defaultConfig.consumerProguardFiles 'consumer-rules.pro'
     sourceSets.main.assets.srcDir 'src/device/assets'
   }
@@ -17,8 +22,8 @@ android {
 }
 
 if (enabled) {
-  if (System.getenv('RECORDER_STAGING_ANDROID_RELEASE') != '1') {
-    throw new GradleException('Device voice profiles require a Staging candidate.')
+  if (stage == parity) {
+    throw new GradleException('Device voice profiles require exactly one Android release target.')
   }
   def inputPath = System.getenv('RECORDER_LOCAL_VOICE_ASSETS')
   if (!inputPath) throw new GradleException('Set RECORDER_LOCAL_VOICE_ASSETS to the pinned Android voice inputs.')

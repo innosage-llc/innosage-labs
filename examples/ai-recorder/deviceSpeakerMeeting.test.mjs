@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { services } from './ServiceConfig.ts';
 import { localMatchPlan, parseLocalMatchPlan } from './deviceMatchPlan.ts';
 import { readableSpeakerTranscript } from './speakerTranscript.ts';
 import { deviceReaderAccess, deviceSpeakerMeeting } from './deviceSpeakerMeeting.ts';
@@ -63,20 +64,20 @@ test('short pauses inside a numbered word timeline permit a sample, while overla
   assert.equal(plan({ start_ms: 1080, end_ms: 1220, speaker: 'SPEAKER_02' }), undefined);
 });
 
-test('reader independently checks saved origin, owner, service labels and matching evidence', () => {
+for (const environment of ['staging', 'production']) test(environment + ' reader verifies service origin and account scope', () => {
   const scope = '1'.repeat(64);
-  const origin = 'https://staging.example.test';
+  const origin = services[environment].workerURL;
   const operation = { id: 'test-job', lane: 'pro', workerURL: origin, accountScope: scope, identifySpeakers: true };
   const numbered = '[67:58.100] Speaker 1: First.\r\n\r\n[68:01.250] Speaker 2: Second.\r\n';
   // Even a convincing manually entered original or revision cannot establish speaker identity.
   const original = '[67:58.100 - 68:04.000] First. Second.';
   const result = { status: 'completed', requested: true, transcript: numbered };
-  const access = (op, owner, speakers = result) => deviceReaderAccess(op, origin, owner, false, original, speakers);
-  for (const op of [undefined, { ...operation, lane: 'free' }, { ...operation, workerURL: 'https://production.example.test' }]) {
-    assert.match(access(op, scope).message, /no verified Staging Pro origin/);
+  const access = (op, owner, speakers = result) => deviceReaderAccess(op, environment, owner, false, original, speakers);
+  for (const op of [undefined, { ...operation, lane: 'free' }, { ...operation, workerURL: services[environment === 'staging' ? 'production' : 'staging'].workerURL }]) {
+    assert.match(access(op, scope).message, /no verified (Staging|Production) Pro origin/);
     assert.equal(access(op, scope).scope, undefined);
   }
-  for (const owner of [null, '2'.repeat(64)]) assert.match(access(operation, owner).message, /restore the Staging Pro account/);
+  for (const owner of [null, '2'.repeat(64)]) assert.match(access(operation, owner).message, /restore the (Staging|Production) Pro account/);
   assert.match(access(operation, undefined).message, /Checking/);
   assert.match(access({ ...operation, identifySpeakers: false }, scope).message, /no completed speaker identification/);
   assert.match(access(operation, scope, { ...result, requested: false }).message, /no completed speaker identification/);

@@ -178,6 +178,15 @@ allowlisted inputs before prebuild. Use the same Staging input and set
 input. Production Free is Android-only and requires a Guest response that
 identifies the Production environment. Verify both live environments before
 publishing a parity build.
+For Android local voice profiles, set `EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES=1`
+and point `RECORDER_LOCAL_VOICE_ASSETS` at the pinned CAM++ inputs. Choose one
+release marker and keep it set through prebuild and Gradle. The Staging build
+opens the existing Staging vault. The parity build uses Production Pro for voice
+profiles and a separate Android Keystore alias and file per Production account.
+Existing recordings retain their original service. The default local Android
+recipe produces a test-signed verification APK. Use the designated release
+signer before distributing an Android production build.
+
 Without an approved input, a development build marks Free transcription
 unavailable. Older jobs recover with their original credential when it belongs
 to the approved Staging route. Recovery for a different historical origin

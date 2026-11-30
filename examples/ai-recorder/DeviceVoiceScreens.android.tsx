@@ -9,6 +9,7 @@ import { deviceProfilesEnabled, localMeetingKey, localProfileOwner, localProfile
 import { deviceReaderAccess } from './deviceSpeakerMeeting';
 import type { RecordingSummary } from './ui/recording-display';
 import type { ProOperation } from './ProClient';
+import { voiceService } from './DeviceVoiceNative';
 import { services } from './ServiceConfig';
 
 function useLocalOwner() {
@@ -38,10 +39,10 @@ export function DeviceVoiceSettings({ recordings, busy, onOpen }: { recordings: 
   useEffect(() => {
     if (owner !== undefined && openOwner && owner !== openOwner) setOpenOwner(undefined);
   }, [owner, openOwner]);
-  if (!deviceProfilesEnabled) return null;
+  if (!deviceProfilesEnabled || !voiceService) return null;
   const clips = recordings.filter(r => r.durationSeconds !== undefined && r.durationSeconds >= 2 && r.durationSeconds <= 30);
   return <>
-    <SettingsRow title="Voice profiles" value={owner ? 'On this phone' : 'Set up Staging Pro first'} disclosure={!!owner}
+    <SettingsRow title="Voice profiles" value={owner ? 'On this phone' : 'Set up ' + services[voiceService].label + ' Pro first'} disclosure={!!owner}
       disabled={busy || !owner} onPress={() => { if (owner) { onOpen?.(); setOpenOwner(owner); } }} />
     {openOwner && store ? <DeviceProfileManager key={openOwner} visible={owner === openOwner}
       clips={clips} onList={store.list} onEnroll={store.enroll} onAddSample={store.addSample}
@@ -54,7 +55,7 @@ type ReaderProps = { operation?: ProOperation; restoring: boolean; recordingName
 
 export function DeviceVoiceReader({ operation, restoring, recordingName, uri, speakers, original, hasSavedEdit, children }: ReaderProps) {
   const owner = useLocalOwner();
-  const access = useMemo(() => deviceReaderAccess(operation, services.staging.workerURL, owner, restoring, original, speakers),
+  const access = useMemo(() => deviceReaderAccess(operation, voiceService, owner, restoring, original, speakers),
     [operation, owner, restoring, original, speakers]);
   const key = useMemo(() => access.meeting ? localMeetingKey(access.operation, recordingName, original, access.numbered) : undefined,
     [access, recordingName, original]);

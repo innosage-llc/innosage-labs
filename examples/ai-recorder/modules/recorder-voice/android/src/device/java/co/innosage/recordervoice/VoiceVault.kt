@@ -23,9 +23,10 @@ internal class VoiceReference(val embedding: FloatArray, val sampleKeys: Set<Str
 /** Account-local encrypted state. The persistent IDs and names never enter a match request. */
 internal class VoiceVault(context: Context, private val scope: String) {
   init { require(scope.matches(Regex("[a-f0-9]{64}"))) }
-  private val path = File(context.noBackupFilesDir, "voice-stage-v1-" + scope)
+  private val realm = if (BuildConfig.VOICE_ENVIRONMENT == "staging") "stage" else "production"
+  private val path = File(context.noBackupFilesDir, "voice-${realm}-v1-" + scope)
   private val file = AtomicFile(path)
-  private val alias = "recorder.voice.stage.v1." + scope
+  private val alias = "recorder.voice.${realm}.v1." + scope
 
   private fun key(create: Boolean): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
