@@ -8,6 +8,7 @@ import {
 } from 'expo-audio';
 import { Transcript } from './Transcript';
 import { recordingDurationMillis } from './NativeUpload';
+import { pruneTranscriptShareCache } from './transcriptTransfer';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings';
 import { RootShell } from './ui/RootShell';
@@ -84,6 +85,7 @@ function summarizeRecordings(files: File[]): RecordingSummary[] {
 }
 
 function RecorderScreen() {
+  useEffect(() => { pruneTranscriptShareCache(); }, []);
   const { mode, palette, spacing, typography } = useTheme();
   const [destination, setDestination] = useState<RootDestination>('record');
   const [showPro, setShowPro] = useState(false);

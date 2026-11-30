@@ -9,3 +9,6 @@ export type TransferOutcome = 'saved' | 'cancelled' | 'dismissed' | 'occupied' |
 export async function transferTranscript(_filename: string, _markdown: string, _save: boolean): Promise<TransferOutcome> {
   throw new Error('Markdown transfer requires Android.');
 }
+
+// This platform creates no private Markdown share attachment.
+export function pruneTranscriptShareCache() {}

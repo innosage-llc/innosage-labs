@@ -2,9 +2,9 @@ Recorder device voice profiles
 
 Speaker embedding model: 3D-Speaker / iic/speech_campplus_sv_zh-cn_16k-common, Apache License 2.0.
 Model publisher: https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common
-ONNX conversion and native Android runtime: k2-fsa/sherpa-onnx, Apache License 2.0.
+ONNX conversion and native mobile runtime: k2-fsa/sherpa-onnx, Apache License 2.0.
 https://github.com/k2-fsa/sherpa-onnx
 ONNX Runtime: Copyright (c) Microsoft Corporation. MIT License.
 https://github.com/microsoft/onnxruntime
 
-The model and native runtime are bundled only in the Android local-profile candidate.
+The model and native runtime are bundled only in mobile builds with device-local profiles enabled.

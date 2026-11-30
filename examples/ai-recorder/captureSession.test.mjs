@@ -159,8 +159,7 @@ test('persistent preparation failure cannot start or report a saved recording', 
 
 // Exercise the real owner/adapter through the installed SDK option normalizer:
 // prepare accepts nested public options, unlike the recorder's native constructor.
-test('persistent Android preparation retains the SDK AAC preset across normalization', async () => {
-  function load(path, modules = {}) {
+function load(path, modules = {}) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8');
     const code = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS, target:ts.ScriptTarget.ES2022}}).outputText;
     const module = {exports:{}};
@@ -169,6 +168,8 @@ test('persistent Android preparation retains the SDK AAC preset across normaliza
     }, module, module.exports);
     return module.exports;
   }
+test('persistent Android preparation retains the SDK AAC preset across normalization', async () => {
+
   const Platform = {OS:'android'};
   const {RecordingPresets} = load('./node_modules/expo-audio/src/RecordingConstants.ts');
   const {createRecordingOptions} = load('./node_modules/expo-audio/src/utils/options.ts', {expo:{Platform}});
@@ -193,4 +194,29 @@ test('persistent Android preparation retains the SDK AAC preset across normaliza
   assert.equal(prepared.audioEncoder,'aac');assert.equal(prepared.outputFormat,'mpeg4');
   assert.equal(prepared.sampleRate,RecordingPresets.HIGH_QUALITY.sampleRate);
   assert.equal(prepared.directory,'document');assert.match(prepared.fileName,/^Recording-[0-9]+-12345678-/);
+});
+
+test('ordinary iPhone capture clears the preceding enrollment filename', async () => {
+  const preset = { sampleRate: 44100, ios: { extension: '.m4a' } };
+  let retained, completion;
+  class Recorder {
+    addListener(_event, fn) { completion = fn; return { remove() {} }; }
+    async prepareToRecordAsync(options) { retained = options ?? retained; }
+    record() {}
+    async stop() { completion({ isFinished: true, hasError: false, url: retained.fileName ?? 'regular.m4a' }); }
+    getStatus() { return { isRecording: true }; }
+  }
+  const owner = load('./captureOwner.ts', {
+    'react-native': { Platform: { OS: 'ios' } }, './finalizedCapture': { getFinalizedCapture: () => undefined },
+    'expo-audio': { AudioModule: { AudioRecorder: Recorder }, RecordingPresets: { HIGH_QUALITY: preset },
+      requestRecordingPermissionsAsync: async () => ({ granted: true }), setAudioModeAsync: async () => {} },
+    'expo-file-system': {}, './captureSession': { CaptureSession },
+    './ui/recordFeedback': { microphonePermissionMessage: () => '', recordingSavedMessage: 'Saved' },
+  });
+  const session = owner.getCaptureSession();
+  await session.start(enrollment({prepare: recorder => recorder.prepareToRecordAsync({fileName:'Enrollment-1.m4a'})}));
+  await session.stop();
+  await session.start();
+  assert.equal(retained, preset);
+  assert.equal(session.getSnapshot().phase, 'recording');
 });
