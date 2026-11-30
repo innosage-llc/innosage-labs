@@ -29,6 +29,63 @@ class DiskWatchTests(unittest.TestCase):
             with self.subTest(free=free):
                 self.assertEqual(watch.alert_for(self.sample(now, free), {}, [])[0], expected)
 
+    def test_rank_folders_orders_roots_and_marks_nested_partial_rows(self):
+        entries = [
+            {"path": "/example/Home/Library", "name": "Mostly measured", "size": 3 * watch.GB,
+             "is_dir": True, "scan_status": "partial"},
+            {"path": "/example/Apps", "size": 4 * watch.GB, "is_dir": True},
+            {"path": "/example/Home", "size": 8 * watch.GB, "is_dir": True},
+            {"path": "/example/Home", "name": "Subset", "size": watch.GB, "is_dir": True, "insight": True},
+            {"path": "/example/Offline", "size": 9 * watch.GB, "is_dir": True, "scan_status": "unavailable"},
+            {"path": "/example/private.file", "size": 99 * watch.GB, "is_dir": False},
+        ]
+        roots, nested = watch.rank_folders(entries)
+        self.assertEqual([path.name for path, _, _ in roots], ["Home", "Apps", "Offline"])
+        self.assertEqual(roots[0][1]["bytes"], 8 * watch.GB)
+        self.assertIsNone(roots[2][1]["bytes"])
+        self.assertEqual(nested, [(Path("/example/Home/Library"), {
+            "name": "Mostly measured", "bytes": 3 * watch.GB, "status": "partial",
+            "insight": False, "updated": None,
+        }, Path("/example/Home"))])
+
+    def test_usage_reuses_recent_reading_and_keeps_occupancy_distinct(self):
+        device_path = str(watch.WATCHED["Simulator devices"])
+        snapshot = {"entries": [
+            {"path": str(watch.HOME_DIR), "name": "Home", "size": 12 * watch.GB, "is_dir": True},
+            {"path": device_path, "name": "Simulators", "size": 7 * watch.GB, "is_dir": True},
+            {"path": "/example/private.file", "name": "private.file", "size": 20 * watch.GB, "is_dir": False},
+        ]}
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+             patch.object(watch, "read_json", return_value=snapshot) as read, patch("builtins.print"):
+            history = Path(directory) / "history.json"
+            at = datetime.now(timezone.utc)
+            sample = self.sample(at, simulator=2, status="partial")
+            history.write_text(json.dumps([sample]))
+            watch.usage("mo", None, 10)
+            report = (Path(directory) / "latest-usage.md").read_text()
+            read.assert_called_once_with(["mo", "analyze", "--json"])
+            self.assertIn("at least 2.00 GB (partial scan)", report)
+            self.assertIn("scheduled reading from", report)
+            self.assertIn("Folder sizes describe occupancy", report)
+            self.assertNotIn("private.file", report)
+            sample["at"] = (at - timedelta(days=2)).isoformat()
+            history.write_text(json.dumps([sample]))
+            self.assertEqual(watch.recent_folder_measurements(), {})
+
+    def test_usage_focuses_a_folder_and_respects_limit(self):
+        entries = [{"path": f"/example/{name}", "is_dir": True, "size": size * watch.GB}
+                   for name, size in (("First", 6), ("Second", 5))]
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+             patch.object(watch, "scan", return_value=({"status": "unmarked"}, {"entries": entries})) as scan, \
+             patch("builtins.print"):
+            watch.usage("mo", "/example", 1)
+            scan.assert_called_once_with("mo", Path("/example"))
+            report = (Path(directory) / "latest-usage.md").read_text()
+            self.assertIn("Focused scan of `/example`", report)
+            self.assertIn("scan completeness unreported", report)
+            self.assertIn("First", report)
+            self.assertNotIn("Second", report)
+
     def test_weekly_growth_requires_comparable_reading(self):
         now = datetime(2030, 1, 8, tzinfo=timezone.utc)
         current = self.sample(now, free=120, simulator=52)

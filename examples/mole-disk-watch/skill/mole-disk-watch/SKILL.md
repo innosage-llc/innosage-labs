@@ -1,9 +1,41 @@
 ---
 name: mole-disk-watch
-description: Review a macOS Disk Watch alert, preview storage cleanup candidates, and verify space recovered from a separately authorized batch. Use when asked to free disk space, review Docker or build caches, explain growth, or assess a simulator or home Git reset. Review and scheduled checks are read-only for monitored data.
+description: Show the Mole Disk Watch user manual, rank the largest folders on a Mac, review alerts and cleanup candidates, and verify separately authorized removals. Use for “what's taking up space?”, “rank disk usage by size”, “how do I use Disk Watch?”, Docker or build cache review, or simulator and home Git growth.
 ---
 
 # Mole Disk Watch
+
+## User manual
+
+For “user manual,” “how do I use Disk Watch?”, or another discovery request,
+show these options in order. Recommend the first for new users. Wait for
+a choice before scanning. When the user names a task, take that route directly.
+
+| Option | Example prompt | Result |
+| --- | --- | --- |
+| **What's taking up space?** | “Rank my disk usage by size” | Largest folders first, with a focused scan on request |
+| **Find space to free** | “What could I clean up?” | Read-only preview ranked by savings and rebuild cost |
+| **Review an alert** | “Why did Disk Watch warn me?” | Trigger, growth, and the paths to investigate |
+| **Verify a cleanup** | “How much space did I get back?” | Latest receipt or before/after measurements for one named batch |
+
+If the installed script is missing, explain how to install it from the
+[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/mole-disk-watch).
+
+## Rank disk usage
+
+```sh
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" usage
+```
+
+Use the results in `latest-usage.md` under Application Support. Lead with
+the largest measured folders. Identify nested rows as part of their parent
+sizes. The overview may use cached measurements. For a fresh, narrower
+scan, pass an exact folder, such as `usage "$HOME/Library"`. Report partial
+results as lower bounds and preserve unavailable values. Use folder names
+and sizes, leaving individual filenames out. Folder occupancy is distinct
+from tool-estimated reclaimable space and measured recovery.
+
+## Review an alert
 
 1. Read `~/Library/Application Support/InnoSage Disk Watch/latest-alert.md` for
    the most recent alert and `latest.md` in the same directory for current

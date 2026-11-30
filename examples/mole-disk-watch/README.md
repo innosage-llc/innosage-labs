@@ -5,7 +5,7 @@ database at the root of your home directory can grow quietly, too. This
 example uses [Mole](https://github.com/tw93/Mole) to track both on macOS and
 writes a review when either grows or the startup disk runs low.
 
-## Try a check
+## Start with what's taking up space
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support
 for `analyze` and `status`. Xcode enables the simulator inventory and Git
@@ -15,10 +15,20 @@ individually. It uses the logged-in account and needs no administrator access.
 From this directory:
 
 ```sh
-python3 disk_watch.py check
+python3 disk_watch.py help
+python3 disk_watch.py usage
+python3 disk_watch.py usage "$HOME/Library" --limit 8
 ```
 
-The check prints a Markdown report and saves it as
+Ask an agent with the installed skill for the **user manual** to see the same
+first-use menu. A direct question such as “what's taking up space?” runs the
+size ranking immediately. It writes `latest-usage.md` in Application
+Support. The overview uses Mole's selected locations, some of which may be
+cached. The optional folder runs a focused scan. Nested folder sizes are
+included in their parent sizes and can differ from what deletion frees.
+
+Run `python3 disk_watch.py check` to refresh the monitored alert. The check
+prints a Markdown report and saves it as
 `~/Library/Application Support/InnoSage Disk Watch/latest.md`. It updates
 only its own local files. The scheduled check uses the same measurements.
 A large simulator directory can take several minutes to scan.
