@@ -299,6 +299,7 @@ class DiskWatchInstallTests(unittest.TestCase):
         for name, value in (("HOME_DIR", self.home), ("DATA_DIR", self.data), ("SKILL_DIR", self.skill)):
             stack.enter_context(patch.object(watch, name, value))
         self.cli_present = True
+        self.version_text = "Mole version synthetic\nmacOS: synthetic\n"
         self.brew = self.home / "bin/brew"
         stack.enter_context(patch.object(setup.shutil, "which", side_effect=self.which))
         self.run = stack.enter_context(patch.object(watch, "run", side_effect=self.run_command))
@@ -321,7 +322,7 @@ class DiskWatchInstallTests(unittest.TestCase):
             self.assertNotEqual(Path(env["HOME"]), self.home)
             self.assertTrue(Path(env["HOME"]).is_dir())
             if args[1:] == ["--version"]:
-                return "Mole synthetic\nmacOS: synthetic\n"
+                return self.version_text
             if args[-1] == "--help":
                 return "--json --dry-run"
         if args[-1] == "help" and args[-2] == str(self.data / "disk_watch.py"):
@@ -357,7 +358,7 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.system.assert_not_called()
         self.fetch.assert_not_called()
         output = self.install(expected=token)
-        self.assertIn("Verified Mole synthetic", output)
+        self.assertIn("Verified Mole version synthetic", output)
         self.assertIn("What's taking up space?", output)
         self.assertTrue((self.skill / "SKILL.md").is_file())
         self.assertFalse(self.plist.exists())
@@ -370,6 +371,12 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.assertEqual(receipt.stat().st_mtime_ns, saved_at)
         self.system.assert_called_once()
         self.fetch.assert_called_once()
+
+    def test_reuses_nightly_mole_with_extra_version_metadata(self):
+        self.version_text = "Mole version synthetic\nChannel: Nightly\nmacOS: synthetic\n"
+        output = self.install(plan=True)
+        self.assertIn("Keep Mole version synthetic", output)
+        self.system.assert_not_called()
 
     def test_update_recognizes_legacy_payload_and_preserves_schedule(self):
         runtime = self.data / "disk_watch.py"

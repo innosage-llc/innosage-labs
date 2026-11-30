@@ -65,14 +65,15 @@ def validate_mole(mole):
     # Some Mole versions initialize logs even when printing version and help.
     with TemporaryDirectory() as probe_home:
         env = {**os.environ, "HOME": probe_home}
-        version = watch.run([mole, "--version"], env=env).strip().splitlines()
-        if len(version) < 2 or not version[1].startswith("macOS:"):
+        details = watch.run([mole, "--version"], env=env).strip().splitlines()
+        version = next((line for line in details if line.startswith("Mole version ")), None)
+        if version is None or not any(line.startswith("macOS:") for line in details):
             raise ValueError("Disk Watch requires the macOS edition of Mole")
         for command, flag in (("analyze", "--json"), ("status", "--json"),
                               ("clean", "--dry-run"), ("purge", "--dry-run")):
             if flag not in watch.run([mole, command, "--help"], env=env):
                 raise ValueError(f"Installed Mole lacks {command} {flag}")
-    return version[0]
+    return version
 
 
 def mole_plan(requested):
@@ -244,7 +245,10 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
     token = digest(json.dumps(plan, sort_keys=True).encode())
     print(f"Disk Watch plan\n  {cli_action}\n  {plan['mole_skill']}\n  {schedule_action}", flush=True)
     for key, path in files.items():
-        action = "Keep" if existing[key] == hashes[key] else "Install or update"
+        if existing[key] == hashes[key]:
+            action = "Keep"
+        else:
+            action = "Install" if existing[key] is None else "Update"
         print(f"  {action} {path}", flush=True)
     print(f"  Receipt: {receipt}", flush=True)
     if brew_command:
