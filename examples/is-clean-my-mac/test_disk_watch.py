@@ -314,16 +314,23 @@ class DiskWatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "latest completed"):
                 watch.measure("follow-up", "synthetic")
 
-    def test_help_shows_installation_as_a_choice_without_running_tools(self):
+    def test_help_shows_update_as_the_fourth_choice_without_running_tools(self):
         with patch.object(watch.sys, "argv", ["disk_watch.py", "help"]), \
              patch.object(watch, "run") as run, patch("builtins.print") as show:
             watch.main()
             run.assert_not_called()
             manual = show.call_args.args[0]
             self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
-            self.assertIn("install", manual)
-            self.assertNotIn("measure", manual)
-            self.assertLess(manual.index("usage"), manual.index("install"))
+            items = [line.split()[0] for line in manual.splitlines() if line.startswith("  ")]
+            self.assertEqual(items, ["usage", "review", "check", "update"])
+
+    def test_update_and_install_use_the_same_verified_installer(self):
+        for command in ("update", "install"):
+            with self.subTest(command=command), patch.object(watch.sys, "platform", "darwin"), \
+                 patch.object(watch.sys, "argv", ["disk_watch.py", command, "--plan"]), \
+                 patch.object(setup, "install") as install:
+                watch.main()
+                install.assert_called_once_with("mo", None, False, True, None, None)
 
 
 class DiskWatchInstallTests(unittest.TestCase):

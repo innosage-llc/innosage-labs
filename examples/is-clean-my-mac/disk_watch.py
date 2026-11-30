@@ -37,7 +37,7 @@ USER_MANUAL = """is-clean-my-mac user manual
   usage [FOLDER]       What's taking up space? Show disk totals and rank folders by size.
   review               What could I clean up? Preview cleanup candidates.
   check                Why did I get a disk alert? Refresh the alert check.
-  install              Set up the skill and choose whether to schedule checks.
+  update               Update the installed skill from the Labs example.
 
 Example: usage ~/Library shows the largest folders inside your Library.
 """
@@ -849,7 +849,8 @@ def main():
                              help="Folder affected by the batch (before only, repeatable)")
     measurement.add_argument("--wait", type=int, default=0,
                              help="Seconds to wait before a follow-up reading (0–60)")
-    installer = commands.add_parser("install", help="Install or update is-clean-my-mac from the Labs example")
+    installer = commands.add_parser("update", aliases=["install"],
+                                    help="Update is-clean-my-mac from the Labs example")
     installer.add_argument("--schedule", action="store_true", help="Enable daily checks")
     installer.add_argument("--hour", type=int, choices=range(24), help="Schedule at this local hour")
     installer.add_argument("--plan", action="store_true", help="Show the install or update plan")
@@ -869,9 +870,9 @@ def main():
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
         elif args.command == "usage" and args.folder is None:
             usage(None, None, args.limit)
-        elif args.command == "install":
+        elif args.command in ("update", "install"):
             if not Path(__file__).with_name("disk_watch_install.py").is_file():
-                parser.error("Run install from the reviewed InnoSage Labs example checkout")
+                parser.error(f"Run {args.command} from the reviewed InnoSage Labs example checkout")
             from disk_watch_install import install
 
             install(args.mole, args.hour, args.schedule, args.plan, args.revision, args.expect_plan)
