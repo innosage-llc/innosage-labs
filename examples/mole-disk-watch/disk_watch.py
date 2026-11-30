@@ -32,6 +32,14 @@ NOTIFICATION_SCRIPT = """on run argv
     display notification (item 2 of argv) with title (item 1 of argv)
 end run
 """
+USER_MANUAL = """Start here
+  usage [FOLDER]       What's taking up space? Rank folders largest first.
+  review               What could I clean up? Preview cleanup candidates.
+  check                Why did Disk Watch warn me? Refresh the alert check.
+  measure              How much space did a cleanup free? Pair before and after.
+
+Example: usage ~/Library shows the largest folders inside your Library.
+"""
 
 
 def run(argv, timeout=20, env=None, input_text=None):
@@ -356,6 +364,109 @@ def filesystem_space():
     }
 
 
+def rank_folders(entries, recent=None):
+    folders = {}
+    for entry in entries:
+        if entry.get("is_dir") is not True or not isinstance(entry.get("path"), str):
+            continue
+        path = Path(entry["path"])
+        if not path.is_absolute() or path == Path("/") or ".." in path.parts:
+            continue
+        # Prefer a full folder row over an insight when the two share a path.
+        if path in folders and (not folders[path]["insight"] or entry.get("insight")):
+            continue
+        status = entry.get("scan_status") or "unmarked"
+        size = entry.get("size")
+        if type(size) is not int or size < 0 or status == "unavailable":
+            size, status = None, "unavailable"
+        folders[path] = {
+            "name": entry.get("name") or path.name, "bytes": size, "status": status,
+            "insight": bool(entry.get("insight")), "updated": None,
+        }
+    for name, reading in (recent or {}).items():
+        path = WATCHED.get(name)
+        if path in folders:
+            folders[path].update(reading)
+    ordered = sorted(folders, key=lambda path: (
+        folders[path]["bytes"] is None, -(folders[path]["bytes"] or 0), str(path),
+    ))
+    roots, nested = [], []
+    for path in ordered:
+        parent = next((parent for parent in path.parents if parent in folders), None)
+        row = (path, folders[path], parent)
+        (roots if parent is None else nested).append(row)
+    return roots, nested
+
+
+def recent_folder_measurements():
+    try:
+        sample = json.loads((DATA_DIR / "history.json").read_text())[-1]
+        at = datetime.fromisoformat(sample["at"])
+        if not timedelta(0) <= datetime.now(timezone.utc) - at <= timedelta(days=1):
+            return {}
+        return {
+            name: {"bytes": number, "status": row["status"],
+                   "updated": at.astimezone().strftime("%Y-%m-%d %H:%M %Z")}
+            for name, row in sample["sizes"].items()
+            if row["status"] in {"complete", "partial", "unmarked", "absent"}
+            and type(number := row["bytes"]) is int and number >= 0
+        }
+    except (OSError, IndexError, KeyError, TypeError, ValueError):
+        return {}
+
+
+def label_path(path):
+    if path == HOME_DIR:
+        return "~"
+    shown = f"~/{path.relative_to(HOME_DIR)}" if path.is_relative_to(HOME_DIR) else str(path)
+    return escape(" ".join(shown.split())).replace("`", "&#96;")
+
+
+def usage(mole, folder, limit):
+    lines = [
+        "# What's taking up space?", "",
+        datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z"),
+        "",
+    ]
+    if folder is None:
+        result = read_json([mole, "analyze", "--json"])
+        recent = recent_folder_measurements()
+        lines.extend(["Mole's overview covers selected locations. Some sizes may be cached.", ""])
+        if result.get("scan_status") in {"partial", "unavailable"}:
+            lines.extend([f"Overview scan · {result['scan_status']}.", ""])
+    else:
+        path = Path(folder).expanduser().absolute()
+        measurement, result = scan(mole, path)
+        recent = {}
+        status = measurement["status"]
+        status = "scan completeness unreported" if status == "unmarked" else status
+        lines.extend([f"Focused scan of `{label_path(path)}` · {status}.", ""])
+    roots, nested = rank_folders(result.get("entries", []), recent)
+    for title, rows in (("Folders ranked by size", roots), ("Ranked subfolders included in parent sizes", nested)):
+        if not rows:
+            continue
+        lines.extend([f"## {title}", ""])
+        for index, (path, row, parent) in enumerate(rows[:limit], start=1):
+            size = f"{row['bytes'] / GB:.2f} GB" if row["bytes"] is not None else "size unavailable"
+            if row["status"] == "partial":
+                size = f"at least {size} (partial scan)"
+            elif row["status"] == "absent":
+                size = "folder absent"
+            name = escape(" ".join(str(row["name"]).split()))
+            details = f" · within `{label_path(parent)}`" if parent else ""
+            if row["updated"]:
+                details += f" · scheduled reading from {row['updated']}"
+            lines.append(f"{index}. **{name}** · {size} · `{label_path(path)}`{details}")
+        lines.append("")
+    if not roots:
+        lines.extend(["Mole returned no folders for this scan.", ""])
+    lines.append("Folder sizes describe occupancy. A cleanup preview estimates reclaimable space.")
+    text = "\n".join(lines) + "\n"
+    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    atomic_write(DATA_DIR / "latest-usage.md", text.encode())
+    print(text, end="")
+
+
 def estimate_rank(estimate):
     if estimate is None:
         return 1
@@ -560,24 +671,33 @@ def install(mole, hour):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=USER_MANUAL,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    installer = commands.add_parser("install", help="Install the skill and a per-user LaunchAgent")
-    installer.add_argument("--hour", type=int, choices=range(24), default=9)
-    checker = commands.add_parser("check", help="Measure and write a local report")
-    checker.add_argument("--notify", action="store_true")
+    commands.add_parser("help", help="Show the user manual")
+    ranker = commands.add_parser("usage", help="Rank disk folders by size")
+    ranker.add_argument("folder", nargs="?", metavar="FOLDER", help="Focus on a specific folder")
+    ranker.add_argument("--limit", type=int, default=10, choices=range(1, 31),
+                        metavar="COUNT", help="Rows per section (default 10)")
     reviewer = commands.add_parser("review", help="Make an on-demand, read-only cleanup preview")
     reviewer.add_argument("--timeout", type=int, default=60, choices=range(1, 301),
                           metavar="SECONDS", help="Limit per Mole preview (default 60)")
+    checker = commands.add_parser("check", help="Measure and write a local alert report")
+    checker.add_argument("--notify", action="store_true")
     measurement = commands.add_parser("measure", help="Record one named batch's filesystem change")
     measurement.add_argument("phase", choices=("before", "after", "cancel"))
     measurement.add_argument("--batch", required=True)
     measurement.add_argument("--estimated-bytes", type=int)
     measurement.add_argument("--folder-bytes", type=int)
-    for command in (installer, checker, reviewer):
+    installer = commands.add_parser("install", help="Install the skill and a per-user LaunchAgent")
+    installer.add_argument("--hour", type=int, choices=range(24), default=9)
+    for command in (installer, checker, ranker, reviewer):
         command.add_argument("--mole", default="mo", help="Mole executable")
 
     args = parser.parse_args()
+    if args.command == "help":
+        print(USER_MANUAL, end="")
+        return
     if sys.platform != "darwin":
         parser.error("This example runs on macOS")
     try:
@@ -592,6 +712,8 @@ def main():
                 install(mole, args.hour)
             elif args.command == "review":
                 cleanup_review(mole, args.timeout)
+            elif args.command == "usage":
+                usage(mole, args.folder, args.limit)
             else:
                 check(mole, args.notify)
     except BlockingIOError:
