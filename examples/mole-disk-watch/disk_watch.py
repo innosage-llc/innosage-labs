@@ -10,7 +10,9 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -277,6 +279,206 @@ def atomic_write(path, content, mode=0o600):
             temporary.unlink(missing_ok=True)
 
 
+def docker_cache():
+    docker = shutil.which("docker")
+    if not docker:
+        raise ValueError("Docker CLI unavailable")
+    env = {key: value for key, value in os.environ.items() if key not in {"DOCKER_HOST", "DOCKER_CONTEXT"}}
+    endpoint = run([docker, "context", "inspect", "desktop-linux", "--format",
+                    "{{.Endpoints.docker.Host}}"], env=env).strip()
+    if not endpoint.startswith("unix:///"):
+        raise ValueError("No local Docker Desktop socket")
+    rows = run([docker, "--context", "desktop-linux", "system", "df", "--format", "json"], env=env)
+    for line in rows.splitlines():
+        row = json.loads(line)
+        if row.get("Type") == "Build Cache":
+            values = (row["Size"], row["Reclaimable"])
+            if all(re.fullmatch(r"[0-9.]+\s*[KMGT]?B(?:\s*\([0-9.]+%\))?", value, re.I)
+                   for value in values):
+                return values
+    raise ValueError("Docker build cache totals unavailable")
+
+
+def mole_preview(mole, mode, timeout):
+    # The child group can include helpers started by the Mole shell wrapper.
+    with subprocess.Popen(
+        [mole, mode, "--dry-run"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, env={**os.environ, "NO_COLOR": "1"},
+        text=True, encoding="utf-8", errors="replace", start_new_session=True,
+    ) as process:
+        timed_out = False
+        try:
+            output, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                output, _ = process.communicate(timeout=2)
+            except subprocess.TimeoutExpired as error:
+                # An escaped helper can keep the stream open after Mole exits.
+                output = error.output or b""
+                if isinstance(output, bytes):
+                    output = output.decode("utf-8", errors="replace")
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    return output, preview_summary(mode, output, process.returncode, timed_out)
+
+
+def preview_summary(mode, output, returncode, timed_out):
+    if timed_out:
+        return "Incomplete (timed out)", None
+    if returncode or re.search(r"dry run incomplete|scan did not complete|skipped .*scan root", output, re.I):
+        return "Incomplete (see local preview log)", None
+    if not re.search(r"^\s*[^\w\n]*Dry run complete\b", output, re.M | re.I):
+        return "Completion unavailable (see local preview log)", None
+    label = {"clean": "Potential space", "purge": "Estimated space freed"}[mode]
+    match = re.search(
+        rf"^\s*[^\w\n]*{label}:\s*(?:(At least)\s+)?([0-9.]+\s*[KMGT]?i?B)\b",
+        output, re.M | re.I,
+    )
+    if re.search(r"system caches need sudo|system caches require", output, re.I):
+        status = "Complete for scanned scope (system caches omitted)"
+    else:
+        status = "Complete for scanned scope"
+    if not match:
+        return status, None
+    return status, (f"at least {match[2]}" if match[1] else match[2])
+
+
+def filesystem_space():
+    volume = os.statvfs(HOME_DIR)
+    return {
+        "at": datetime.now(timezone.utc).isoformat(),
+        "device": HOME_DIR.stat().st_dev,
+        "available_bytes": volume.f_bavail * volume.f_frsize,
+    }
+
+
+def estimate_rank(estimate):
+    if estimate is None:
+        return 1
+    digits = re.search(r"[0-9]+(?:\.[0-9]+)?", estimate)
+    return 0 if digits and float(digits[0]) > 0 else 2
+
+
+def cleanup_review(mole, timeout):
+    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (DATA_DIR / "cleanup-review.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return write_cleanup_review(mole, timeout)
+
+
+def write_cleanup_review(mole, timeout):
+    today = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    space = filesystem_space()
+    lines = [
+        "# Disk Watch cleanup review", "", today, "",
+        f"Available filesystem space · {gb(space['available_bytes'])}", "",
+        "## Review in this order", "",
+    ]
+    candidates = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        docker = pool.submit(docker_cache)
+        previews = {
+            mode: pool.submit(mole_preview, mole, mode, timeout) for mode in ("purge", "clean")
+        }
+        try:
+            used, reclaimable = docker.result()
+            candidates.append((estimate_rank(reclaimable),
+                               f"**Docker build cache** · {reclaimable} reported reclaimable out of {used} "
+                               "inside Docker. Review older unused entries first. Warm builds may need to "
+                               "rebuild or download layers. Keep volumes and active build cache out of this batch."))
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            candidates.append((estimate_rank(None), "**Docker build cache** · estimate unavailable. "
+                               "Review the local Docker Desktop inventory when the engine is running."))
+        for mode, title, tradeoff in (
+            ("purge", "Project artifacts",
+             "Review completed CI outputs and unneeded build products first. Protect active "
+             "worktrees and checks that rely on local dependencies. Review retained CI evidence separately."),
+            ("clean", "Broad cache cleanup",
+             "Review Trash and protect offline build caches such as npm, npx, Gradle and browser "
+             "tooling. A broad cleanup can cause downloads and slower first runs."),
+        ):
+            try:
+                output, (status, estimate) = previews[mode].result()
+                log_name = f"cleanup-preview-{mode}.log"
+                atomic_write(DATA_DIR / log_name, output.encode())
+                source = f" [Local Mole preview]({log_name})"
+            except OSError:
+                status, estimate, source = "Preview unavailable", None, ""
+            summary = estimate or "no verified total"
+            candidates.append((estimate_rank(estimate), f"**{title}** · {summary} · {status}. {tradeoff}{source}"))
+
+    # Stable sorting keeps rebuild cost in priority order among equally supported estimates.
+    for rank, (_, candidate) in enumerate(sorted(candidates, key=lambda row: row[0]), start=1):
+        lines.append(f"{rank}. {candidate}")
+    try:
+        samples = json.loads((DATA_DIR / "history.json").read_text())
+        if samples:
+            sample = samples[-1]
+            folders = []
+            for name in WATCHED:
+                record = sample["sizes"][name]
+                size, status = record["bytes"], record["status"]
+                shown = gb(size) if size is not None else "unavailable"
+                folders.append(f"- {name} · {shown} · {status}")
+            lines += ["", f"## Folder measurements from {sample['at']}", "", *folders]
+    except (OSError, ValueError, KeyError, TypeError):
+        lines += ["", "Scheduled folder measurements are unavailable."]
+    lines += [
+        "", "## Verify a separately approved batch", "",
+        "Use `measure before --batch NAME` immediately before the approved action and "
+        "`measure after --batch NAME` afterward. The receipt measures the filesystem change "
+        "for that interval. Folder measurements and tool estimates are separate figures.",
+    ]
+    text = "\n".join(lines) + "\n"
+    atomic_write(DATA_DIR / "cleanup-review.md", text.encode())
+    print(text, end="")
+
+
+def measure(phase, batch, estimate=None, folder_size=None):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}", batch):
+        raise ValueError("Batch name must be 1–64 letters, digits or hyphens")
+    if any(value is not None and value < 0 for value in (estimate, folder_size)):
+        raise ValueError("Byte counts must be nonnegative")
+    if phase != "before" and (estimate is not None or folder_size is not None):
+        raise ValueError("Supply optional byte counts with the before measurement")
+    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    filename = DATA_DIR / "cleanup-batches.json"
+    with (DATA_DIR / "cleanup-measure.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = json.loads(filename.read_text()) if filename.exists() else {"pending": None, "completed": []}
+        pending = state["pending"]
+        if phase == "before":
+            if pending:
+                raise ValueError(f"Finish or cancel the pending batch {pending['batch']} first")
+            before = filesystem_space()
+            state["pending"] = {"batch": batch, "before": before,
+                                "estimated_reclaimable_bytes": estimate, "folder_bytes": folder_size}
+            result = f"{batch} · before {gb(before['available_bytes'])}"
+        else:
+            if not pending or pending["batch"] != batch:
+                raise ValueError("There is no pending measurement for this batch")
+            if phase == "after":
+                after = filesystem_space()
+                before = pending["before"]
+                if after["device"] != before["device"]:
+                    raise ValueError("The filesystem changed since the before measurement")
+                delta = after["available_bytes"] - before["available_bytes"]
+                state["completed"] = (state["completed"] + [
+                    dict(pending, after=after, observed_change_bytes=delta)
+                ])[-90:]
+                result = (f"{batch} · before {gb(before['available_bytes'])} · "
+                          f"after {gb(after['available_bytes'])} · observed change {delta / GB:+.3f} GB")
+            else:
+                result = f"{batch} · pending measurement cancelled"
+            state["pending"] = None
+        atomic_write(filename, json.dumps(state, indent=2).encode())
+        print(result)
+
+
 def check(mole, notifications):
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (DATA_DIR / "check.lock").open("a") as lock:
@@ -364,22 +566,39 @@ def main():
     installer.add_argument("--hour", type=int, choices=range(24), default=9)
     checker = commands.add_parser("check", help="Measure and write a local report")
     checker.add_argument("--notify", action="store_true")
-    for command in (installer, checker):
+    reviewer = commands.add_parser("review", help="Make an on-demand, read-only cleanup preview")
+    reviewer.add_argument("--timeout", type=int, default=60, choices=range(1, 301),
+                          metavar="SECONDS", help="Limit per Mole preview (default 60)")
+    measurement = commands.add_parser("measure", help="Record one named batch's filesystem change")
+    measurement.add_argument("phase", choices=("before", "after", "cancel"))
+    measurement.add_argument("--batch", required=True)
+    measurement.add_argument("--estimated-bytes", type=int)
+    measurement.add_argument("--folder-bytes", type=int)
+    for command in (installer, checker, reviewer):
         command.add_argument("--mole", default="mo", help="Mole executable")
 
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("This example runs on macOS")
-    mole = shutil.which(args.mole)
-    if not mole:
-        parser.error("Mole executable not found")
     try:
-        if args.command == "install":
-            install(os.path.abspath(mole), args.hour)
+        if args.command == "measure":
+            measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes)
         else:
-            check(os.path.abspath(mole), args.notify)
+            mole = shutil.which(args.mole)
+            if not mole:
+                parser.error("Mole executable not found")
+            mole = os.path.abspath(mole)
+            if args.command == "install":
+                install(mole, args.hour)
+            elif args.command == "review":
+                cleanup_review(mole, args.timeout)
+            else:
+                check(mole, args.notify)
     except BlockingIOError:
-        print("A Disk Watch check is already running.")
+        if args.command == "check":
+            print("A Disk Watch check is already running.")
+        else:
+            parser.exit(1, "A Disk Watch operation is already running. Retry once it finishes.\n")
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         parser.exit(1, f"Disk Watch failed: {error}\n")
 

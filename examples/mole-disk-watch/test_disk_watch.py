@@ -1,7 +1,9 @@
 """Synthetic regression tests. No system commands or live data are used."""
 
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -69,6 +71,94 @@ class DiskWatchTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0],
                                  ["/usr/bin/git", "--git-dir", str(git_dir), "count-objects", "-v"])
 
+    def test_mole_preview_totals_require_successful_completion(self):
+        clean = "System caches need sudo\nDry run complete - no changes made\nPotential space: At least 12.5GB"
+        self.assertEqual(watch.preview_summary("clean", clean, 0, False),
+                         ("Complete for scanned scope (system caches omitted)", "at least 12.5GB"))
+        purge = "Dry run complete - no changes made\nEstimated space freed: 600MB"
+        self.assertEqual(watch.preview_summary("purge", purge, 0, False),
+                         ("Complete for scanned scope", "600MB"))
+        for text, code, timed_out in ((purge, 1, False), (purge, 0, True), ("600MB dry", 0, False),
+                                      (purge + "\nSkipped 1 project scan root", 0, False)):
+            with self.subTest(code=code, timed_out=timed_out, text=text):
+                self.assertIsNone(watch.preview_summary("purge", text, code, timed_out)[1])
+
+    def test_timeout_stops_mole_helpers_and_preserves_partial_log(self):
+        with patch.object(watch.subprocess, "Popen") as popen, patch.object(watch.os, "killpg") as kill:
+            process = popen.return_value.__enter__.return_value
+            process.pid = 42001
+            process.returncode = -9
+            process.communicate.side_effect = [
+                subprocess.TimeoutExpired("synthetic", 5), ("a partial line", None),
+            ]
+            self.assertEqual(watch.mole_preview("/example/mo", "clean", 5),
+                             ("a partial line", ("Incomplete (timed out)", None)))
+            self.assertEqual(popen.call_args.args[0], ["/example/mo", "clean", "--dry-run"])
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+            kill.assert_called_once_with(42001, watch.signal.SIGKILL)
+
+    def test_docker_uses_only_verified_local_context_and_build_cache(self):
+        rows = '\n'.join([
+            '{"Type":"Local Volumes","Size":"64GB","Reclaimable":"60GB"}',
+            '{"Type":"Build Cache","Size":"15GB","Reclaimable":"7GB (47%)"}',
+        ])
+        with patch.object(watch.shutil, "which", return_value="/example/docker"), \
+             patch.object(watch, "run", side_effect=["unix:///example/docker.sock\n", rows]) as run, \
+             patch.dict(watch.os.environ, {"DOCKER_HOST": "ssh://example.invalid", "DOCKER_CONTEXT": "remote"}):
+            self.assertEqual(watch.docker_cache(), ("15GB", "7GB (47%)"))
+            for call in run.call_args_list:
+                self.assertNotIn("DOCKER_HOST", call.kwargs["env"])
+                self.assertNotIn("DOCKER_CONTEXT", call.kwargs["env"])
+            self.assertEqual(run.call_args.args[0],
+                             ["/example/docker", "--context", "desktop-linux", "system", "df", "--format", "json"])
+        with patch.object(watch.shutil, "which", return_value="/example/docker"), \
+             patch.object(watch, "run", return_value="tcp://example.invalid:2375") as run:
+            with self.assertRaisesRegex(ValueError, "local Docker Desktop socket"):
+                watch.docker_cache()
+            self.assertEqual(run.call_count, 1)
+
+    def test_cleanup_report_keeps_private_preview_details_in_logs(self):
+        def preview(_mole, mode, _timeout):
+            return f"/example/private/synthetic-{mode}", ("Incomplete (timed out)", None)
+
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+             patch.object(watch, "mole_preview", side_effect=preview), \
+             patch.object(watch, "docker_cache", return_value=("15GB", "7GB")), \
+             patch.object(watch, "filesystem_space", return_value={"available_bytes": 100 * watch.GB}), \
+             patch("builtins.print"):
+            watch.cleanup_review("mo", 60)
+            path = Path(directory)
+            report = (path / "cleanup-review.md").read_text()
+            self.assertIn("7GB reported reclaimable", report)
+            self.assertIn("no verified total", report)
+            self.assertNotIn("/example/private", report)
+            self.assertIn("/example/private/synthetic-clean",
+                          (path / "cleanup-preview-clean.log").read_text())
+            self.assertEqual([watch.estimate_rank(value) for value in ("at least 7GB", None, "0B (0%)")],
+                             [0, 1, 2])
+
+    def test_one_pending_batch_keeps_estimates_and_observed_delta_separate(self):
+        sample = {"device": 42, "at": "2030-01-08T00:00:00+00:00", "available_bytes": 1000}
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+             patch.object(watch, "filesystem_space", side_effect=[
+                 sample, dict(sample, device=99), dict(sample, available_bytes=1200), sample,
+             ]), patch("builtins.print"):
+            watch.measure("before", "synthetic", estimate=700, folder_size=1300)
+            with self.assertRaisesRegex(ValueError, "pending batch"):
+                watch.measure("before", "another")
+            with self.assertRaisesRegex(ValueError, "no pending"):
+                watch.measure("after", "another")
+            with self.assertRaisesRegex(ValueError, "filesystem changed"):
+                watch.measure("after", "synthetic")
+            watch.measure("after", "synthetic")
+            file = Path(directory) / "cleanup-batches.json"
+            record = json.loads(file.read_text())["completed"][0]
+            self.assertEqual(record["estimated_reclaimable_bytes"], 700)
+            self.assertEqual(record["folder_bytes"], 1300)
+            self.assertEqual(record["observed_change_bytes"], 200)
+            watch.measure("before", "abandoned")
+            watch.measure("cancel", "abandoned")
+            self.assertIsNone(json.loads(file.read_text())["pending"])
 
 if __name__ == "__main__":
     unittest.main()
