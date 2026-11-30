@@ -17,8 +17,11 @@ export function localCI(source, paths, output, deps = { run, clean }) {
   check('git', ['diff', '--check', 'HEAD^1', 'HEAD']);
   const npm = dir => { const cwd = join(source, 'examples', dir); check('npm', ['ci', '--offline', '--no-audit', '--no-fund'], cwd); check('npm', ['run', 'typecheck'], cwd); check('npm', ['test'], cwd); };
   receipt.recorder = recorderImpact(paths);
-  if (receipt.recorder.affected) {
+  const gateChanged = paths.some(path => path === 'scripts/auto-merge-ci.mjs' || path.startsWith('scripts/recorder-gate/'));
+  if (gateChanged || receipt.recorder.affected) {
     check(process.execPath, ['--test', 'scripts/recorder-gate/gate.test.mjs']);
+  }
+  if (receipt.recorder.affected) {
     npm('ai-recorder');
     check('npm', ['run', 'test:ios-device'], join(source, 'examples/ai-recorder'));
     if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
