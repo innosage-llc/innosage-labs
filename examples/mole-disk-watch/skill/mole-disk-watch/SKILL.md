@@ -1,6 +1,6 @@
 ---
 name: mole-disk-watch
-description: Show the Mole Disk Watch user manual, rank the largest folders on a Mac, review alerts and cleanup candidates, and verify separately authorized removals. Use for “what's taking up space?”, “rank disk usage by size”, “how do I use Disk Watch?”, Docker or build cache review, or simulator and home Git growth.
+description: Show the Mole Disk Watch user manual, help install Disk Watch on macOS, rank the largest folders, review alerts and cleanup candidates, and verify separately authorized removals. Use for “what's taking up space?”, “rank disk usage by size”, “how do I use Disk Watch?”, “install Disk Watch”, Docker or build cache review, or simulator and home Git growth.
 ---
 
 # Mole Disk Watch
@@ -17,9 +17,15 @@ a choice before scanning. When the user names a task, take that route directly.
 | **Find space to free** | “What could I clean up?” | Read-only preview ranked by savings and rebuild cost |
 | **Review an alert** | “Why did Disk Watch warn me?” | Trigger, growth, and the paths to investigate |
 | **Verify a cleanup** | “How much space did I get back?” | Latest receipt or before/after measurements for one named batch |
+| **Install Disk Watch** | “Help me install Disk Watch” | Requirements, local files, and the daily schedule |
 
-If the installed script is missing, explain how to install it from the
-[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/mole-disk-watch).
+Treat a numbered reply as a selection from this order. For installation,
+explain that the wrapper requires macOS, Python 3.9 or later, and Mole with
+JSON support. The installer adds a local skill and a per-user scheduled
+check at 09:00 local time by default. Show the command from the
+[Labs installation guide](https://github.com/innosage-llc/innosage-labs/tree/main/examples/mole-disk-watch#schedule-it).
+Run installation only on a direct request. If the script is missing,
+point the user to this installation option.
 
 ## Rank disk usage
 
@@ -28,9 +34,10 @@ python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" us
 ```
 
 Use the results in `latest-usage.md` under Application Support. Lead with
-the largest measured folders. Identify nested rows as part of their parent
-sizes. The overview may use cached measurements. For a fresh, narrower
-scan, pass an exact folder, such as `usage "$HOME/Library"`. Report partial
+the largest measured folders and preserve each row's measurement source.
+Identify nested rows as part of their parent sizes. Show cached estimates
+as such and leave invalidated sizes unknown until refreshed. For a fresh,
+narrower scan, pass an exact folder, such as `usage "$HOME/Library"`. Report partial
 results as lower bounds and preserve unavailable values. Use folder names
 and sizes, leaving individual filenames out. Folder occupancy is distinct
 from tool-estimated reclaimable space and measured recovery.
@@ -78,12 +85,17 @@ the action, then read the same filesystem immediately afterward:
 ```sh
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" measure before --batch example-batch
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" measure after --batch example-batch
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" measure follow-up --batch example-batch --wait 10
 ```
 
-Use one batch at a time. Keep folder measurements, tool estimates and the
-observed change in available bytes separate. Background disk activity can
-affect the change. Use `measure cancel --batch NAME` if the action is
-abandoned. Review logs and receipts locally.
+Use one batch at a time. Pass each affected folder with `--path FOLDER`
+on the before command so the next usage report invalidates stale estimates.
+Take the immediate after reading even if the storage may take time to
+settle, then append a follow-up before starting another batch. Report
+both observed changes from the same baseline. Folder measurements and
+tool estimates are separate figures, and background disk activity can
+affect observed changes. Use `measure cancel --batch NAME` if the action
+is abandoned. Review logs and receipts locally.
 
 ## What to recommend
 

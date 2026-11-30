@@ -24,8 +24,11 @@ Ask an agent with the installed skill for the **user manual** to see the same
 first-use menu. A direct question such as “what's taking up space?” runs the
 size ranking immediately. It writes `latest-usage.md` in Application
 Support. The overview uses Mole's selected locations, some of which may be
-cached. The optional folder runs a focused scan. Nested folder sizes are
-included in their parent sizes and can differ from what deletion frees.
+cached. Each row identifies the source and includes a timestamp for
+scheduled or focused readings. The overview tries up to two short focused
+scans, prioritizing named cleanup targets and then Docker or simulator data.
+The optional folder runs a focused scan. Nested folder sizes are included
+in their parent sizes and can differ from what deletion frees.
 
 Run `python3 disk_watch.py check` to refresh the monitored alert. The check
 prints a Markdown report and saves it as
@@ -41,6 +44,9 @@ Run from your logged-in macOS account:
 python3 disk_watch.py install
 launchctl print "gui/$(id -u)/co.innosage.labs.disk-watch"
 ```
+
+The `help` manual and the agent skill both include **Install Disk Watch**
+so you can review the prerequisites and daily schedule before choosing it.
 
 The installer copies the script to Application Support and installs a
 per-user LaunchAgent and the `mole-disk-watch` skill in `~/.agents/skills`.
@@ -109,13 +115,18 @@ For an explicitly authorized cleanup, use the same batch label immediately
 before and after the action. This example uses a synthetic label:
 
 ```sh
-python3 disk_watch.py measure before --batch example-batch
+python3 disk_watch.py measure before --batch example-batch --path "$HOME/example-build-cache"
 python3 disk_watch.py measure after --batch example-batch
+python3 disk_watch.py measure follow-up --batch example-batch --wait 10
 ```
 
-The initial command accepts optional `--estimated-bytes` and
-`--folder-bytes` values. The private `cleanup-batches.json` receipt records
-them separately from the observed change in available filesystem bytes.
+Use repeatable `--path` options with the affected folder paths from the
+ranking. The next overview replaces those rows if a fresh scan succeeds
+and flags overlapping stale estimates that still need review. The initial
+command also accepts optional `--estimated-bytes` and `--folder-bytes`.
+The private `cleanup-batches.json` receipt records estimates separately
+from both the immediate and later filesystem differences. Follow-up
+checks apply to the latest completed batch before another batch starts.
 Only one baseline can be pending. Use `measure cancel --batch NAME` when
 an action is abandoned. Background disk activity can affect the delta.
 These commands measure and write receipts only.
