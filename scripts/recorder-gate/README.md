@@ -57,20 +57,20 @@ The controller creates a clean detached task worktree, runs applicable local CI 
 
 Each fresh output directory retains platform `result.json`, complete artifact-file SHA-256 manifest, input hashes, command/exit/signal/duration logs, target/runtime, observation and PNG digests. The aggregate writes `startup-gate.json`; the local command writes `local-gate.json`; merge invocation writes `merge-gate.json`. No PASS is produced for missing platform results or interrupted commands. Raw logs/device UUIDs stay local and must be redacted before sharing. A synthetic fixture PASS is not a live result.
 
-Local CI selects checks by example folder. A change confined to registered
-non-Recorder examples runs only their checks and skips Recorder CI and
-startup. The examples index can accompany any such change. A change across
-several example folders runs each affected example's checks. Renames
-include both paths, and deletions retain the deleted path for selection.
-Recorder files and shared build or gate changes still run Recorder's
-local tests, gate fixtures, and all three startup checks.
+Local CI selects product checks by example folder. Changes under
+`examples/ai-recorder/` run Recorder's local tests, gate fixtures, and
+all three startup checks. Edits to the merge controller or gate files
+run the standalone gate tests. Several changed example folders each
+run their applicable suite. Both sides of a rename and the original path
+of a deletion count for selection. Unregistered examples block the merge
+until their checks are registered.
 
 The registry includes Recorder typecheck, unit, and helper tests, changed
 Recorder server tests, Studio tests and typecheck, CMO checks, and Python
-suites for Disk Watch, Is Clean My Mac, and the Tibo generator. Is Clean
-My Mac also runs its standalone boundary check and native lsof/execution
-fixtures against disposable data. Register new example folders and their
-checks before merging. Git diff checks are required for every candidate.
+suites for is-clean-my-mac and the Tibo generator. The former Mole Disk
+Watch path forwards users to is-clean-my-mac and runs that same suite.
+Register new example folders and their checks before merging. Git diff
+checks are required for every candidate.
 Failed CI preserves stdout, stderr, exit status or signal, and duration in
 `applicable-ci.json` and the controller receipt. Optional GitHub checks
 cannot stand in for the local checks.

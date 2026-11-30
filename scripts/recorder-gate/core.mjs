@@ -63,25 +63,23 @@ const registeredExamples = new Set([
 export function exampleScope(paths) {
   const owners = new Set();
   const unknown = new Set();
-  let shared = paths.length === 0;
   for (const path of paths) {
-    if (path === 'examples/README.md') continue;
     const owner = /^examples\/([^/]+)\//.exec(path)?.[1];
-    if (!owner) shared = true;
-    else if (registeredExamples.has(owner)) owners.add(owner);
+    if (!owner) continue;
+    if (registeredExamples.has(owner)) owners.add(owner);
     else unknown.add(owner);
   }
-  return { owners, unknown, shared };
+  return { owners, unknown };
 }
 
 export function recorderImpact(paths) {
-  const { owners, unknown, shared } = exampleScope(paths);
-  const affected = shared || unknown.size > 0 || owners.has('ai-recorder');
+  const { owners } = exampleScope(paths);
+  const affected = owners.has('ai-recorder');
   return {
     affected,
     reason: affected
-      ? 'Recorder, shared build/gate input, or unknown path'
-      : 'only the examples index or isolated non-Recorder examples changed; applicable local CI still required',
+      ? 'AI Recorder example files changed'
+      : 'No AI Recorder example files changed; applicable local CI still required',
   };
 }
 

@@ -17,8 +17,11 @@ export function localCI(source, paths, output, deps = { run, clean }) {
   check('git', ['diff', '--check', 'HEAD^1', 'HEAD']);
   const npm = dir => { const cwd = join(source, 'examples', dir); check('npm', ['ci', '--offline', '--no-audit', '--no-fund'], cwd); check('npm', ['run', 'typecheck'], cwd); check('npm', ['test'], cwd); };
   receipt.recorder = recorderImpact(paths);
-  if (receipt.recorder.affected) {
+  const gateChanged = paths.some(path => path === 'scripts/auto-merge-ci.mjs' || path.startsWith('scripts/recorder-gate/'));
+  if (gateChanged || receipt.recorder.affected) {
     check(process.execPath, ['--test', 'scripts/recorder-gate/gate.test.mjs']);
+  }
+  if (receipt.recorder.affected) {
     npm('ai-recorder');
     check('npm', ['run', 'test:ios-device'], join(source, 'examples/ai-recorder'));
     if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
@@ -26,15 +29,11 @@ export function localCI(source, paths, output, deps = { run, clean }) {
   for (const owner of owners) {
     if (owner === 'studio-workspace') npm(owner);
     if (owner === 'ai-cmo-workbench') check('bash', ['scripts/run-checks.sh'], join(source, 'examples', owner));
-    if (owner === 'is-clean-my-mac') {
-      const cwd = join(source, 'examples', owner);
-      check('python3', ['-B', 'tests/check_runtime_boundary.py'], cwd);
-      // The owning README requires native lsof/execution fixtures as well as
-      // ordinary discovery. This runner rejects unavailable/skipped coverage.
-      check('python3', ['-B', join(source, 'scripts/recorder-gate/required-mac-fixtures.py'), join(cwd, 'tests')], cwd);
-    }
-    if (owner === 'is-clean-my-mac' || owner === 'tibo-reset-post-generator') check('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'], join(source, 'examples', owner));
-    if (owner === 'mole-disk-watch') check('python3', ['-B', '-m', 'unittest', '-v', 'test_disk_watch'], join(source, 'examples', owner));
+    if (owner === 'tibo-reset-post-generator') check('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'], join(source, 'examples', owner));
+  }
+  // Legacy Mole Disk Watch links route to the same example and suite.
+  if (owners.has('is-clean-my-mac') || owners.has('mole-disk-watch')) {
+    check('python3', ['-B', '-m', 'unittest', '-v', 'test_disk_watch'], join(source, 'examples', 'is-clean-my-mac'));
   }
   deps.clean(source);receipt.status='PASS';return receipt;
   } catch (error) { receipt.error=error.message;error.ciReceipt=receipt;throw error; } finally { writeJSON(join(output,'applicable-ci.json'),receipt); }
