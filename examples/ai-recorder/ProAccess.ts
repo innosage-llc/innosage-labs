@@ -5,6 +5,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { ProClient } from "./ProClient";
 import { uploadRecording } from "./NativeUpload";
 import { services, serviceForWorker, SERVICE_KEY, serviceId, type ServiceId, type InnoSageServiceId } from "./ServiceConfig";
+import { voiceService } from './DeviceVoiceNative';
 
 const clients = new Map<InnoSageServiceId, ProClient>();
 export function clientForService(id: InnoSageServiceId) {
@@ -13,7 +14,7 @@ export function clientForService(id: InnoSageServiceId) {
     const config = services[id];
     client = new ProClient(config.workerURL, config.routerURL,
       (url, init) => fetch(url, init), SecureStore, uploadRecording,
-      id === 'staging' && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1');
+      id === voiceService);
     clients.set(id, client);
   }
   return client;
@@ -22,7 +23,7 @@ export function clientForOperation(operation: { workerURL: string }) {
   return clientForService(serviceForWorker(operation.workerURL));
 }
 export async function selectedService() {
-  return serviceId(await SecureStore.getItemAsync(SERVICE_KEY));
+  return serviceId((await SecureStore.getItemAsync(SERVICE_KEY)) ?? voiceService ?? null);
 }
 export async function selectService(id: ServiceId) {
   await SecureStore.setItemAsync(SERVICE_KEY, id);

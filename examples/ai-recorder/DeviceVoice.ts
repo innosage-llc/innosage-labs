@@ -1,41 +1,22 @@
-import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Platform } from 'react-native';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { clientForService } from './ProAccess';
 import { summarizeMatch } from './deviceMatchEvidence';
 import { services } from './ServiceConfig';
 import type { ProOperation } from './ProClient';
-
-export type DeviceProfile = { id: string; name: string };
+import { voiceModule as native, voiceService } from './DeviceVoiceNative';
 import type { VoiceWindow, LocalMatchPlan } from './deviceMatchPlan';
-type VoiceModule = {
-  available: boolean;
-  profiles(scope: string): Promise<DeviceProfile[]>;
-  enroll(scope: string, uri: string, name: string, consent: boolean): Promise<void>;
-  addSample(scope: string, uri: string, id: string, consent: boolean): Promise<boolean>;
-  excerptAudio(uri: string, hash: string, start: number, end: number): Promise<string>;
-  addExcerpt(scope: string, uri: string, hash: string, start: number, end: number, id: string, consent: boolean): Promise<boolean>;
-  createAndAssignExcerpt(scope: string, meeting: string, uri: string, hash: string, window: string,
-    name: string, consent: boolean): Promise<string>;
-  remove(scope: string, id: string): Promise<void>;
-  assignments(scope: string, meeting: string): Promise<Record<string, string>>;
-  assign(scope: string, meeting: string, speaker: string, id: string | null): Promise<void>;
-  match(scope: string, uri: string, hash: string, plan: string, ids: string[]): Promise<string[]>;
-};
+export type { DeviceProfile } from './DeviceVoiceNative';
+export const deviceProfilesEnabled = voiceService !== undefined;
 
-const native = Platform.OS === 'android' && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1'
-  ? requireOptionalNativeModule<VoiceModule>('RecorderVoice') : null;
-export const deviceProfilesEnabled = native?.available === true;
-
-/** Reads only the locally cached identity of the user's configured ordinary Staging Pro account. */
+/** Reads only the locally cached identity of the user's configured ordinary Pro account for this build. */
 export async function localProfileOwner() {
-  if (!deviceProfilesEnabled) return;
-  const account = (await clientForService('staging').profile())?.accountScope;
+  if (!voiceService) return;
+  const account = (await clientForService(voiceService).profile())?.accountScope;
   return account && /^[a-f0-9]{64}$/.test(account) ? account : undefined;
 }
 async function owned(scope: string) {
-  if (!native || await localProfileOwner() !== scope) throw new Error('Open the original Staging Pro account to use its local profiles.');
+  if (!native || await localProfileOwner() !== scope) throw new Error('Open the original Pro account to use its local profiles.');
   return native;
 }
 function verifiedExcerpt(plan: LocalMatchPlan, selected: VoiceWindow) {
@@ -76,6 +57,6 @@ export function localProfiles(scope: string) {
   };
 }
 export function localMeetingKey(op: ProOperation, fileName: string, original: string, numbered: string) {
-  if (op.workerURL !== services.staging.workerURL || !op.identifySpeakers || op.lane !== 'pro') return;
+  if (!voiceService || op.workerURL !== services[voiceService].workerURL || !op.identifySpeakers || op.lane !== 'pro') return;
   return bytesToHex(sha256(utf8ToBytes(JSON.stringify([op.workerURL, op.accountScope, op.id, fileName, original, numbered]))));
 }

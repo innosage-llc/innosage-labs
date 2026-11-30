@@ -799,7 +799,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     </View> : !onMatch ? <DeviceMatchNotice
       message={windows?.length && onPreviewSample
         ? 'Automatic matching is unavailable for this transcript. Tap a numbered speaker to review an excerpt or assign a voice profile manually.'
-        : 'Verified audio ranges are unavailable for this transcript. Tap a numbered speaker to assign a voice profile manually. For automatic matching, start a new Staging Pro transcription with Identify speakers on.'}
+        : 'Verified audio ranges are unavailable for this transcript. Tap a numbered speaker to assign a voice profile manually. For automatic matching, start a new Pro transcription with Identify speakers on.'}
     /> : null}
     {hasSavedEdit ? <ActionButton title={showNumbered ? 'Show saved edit' : 'Show numbered speakers'} variant="text"
       disabled={busy} onPress={() => {

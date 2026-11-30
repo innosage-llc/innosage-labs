@@ -16,6 +16,7 @@ class RecorderVoiceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderVoice")
     OnCreate { ClipFingerprint.discardAbandonedTakes(context) }
+    Constant("environment") { BuildConfig.VOICE_ENVIRONMENT }
     Constant("available") { true }
     AsyncFunction("takeDurationMillis") { uri: String -> ClipFingerprint.takeDurationMillis(context, uri) }
     AsyncFunction("profiles") { scope: String -> vault(scope).profiles() }
