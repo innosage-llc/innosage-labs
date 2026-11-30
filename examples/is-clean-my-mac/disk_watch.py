@@ -23,7 +23,7 @@ LABEL = "co.innosage.labs.disk-watch"
 GB = 10**9
 HOME_DIR = Path.home()
 DATA_DIR = HOME_DIR / "Library/Application Support/InnoSage Disk Watch"
-SKILL_DIR = HOME_DIR / ".agents/skills/mole-disk-watch"
+SKILL_DIR = HOME_DIR / ".agents/skills/is-clean-my-mac"
 DOCKER_DATA = HOME_DIR / "Library/Containers/com.docker.docker/Data"
 WATCHED = {
     "Simulator devices": HOME_DIR / "Library/Developer/CoreSimulator/Devices",

@@ -1,6 +1,6 @@
 ---
-name: mole-disk-watch
-description: Show the is-clean-my-mac user manual, install the current wrapper, rank macOS folders by size, preview cleanup, review disk alerts, and verify separately authorized removals. Use for “what's taking up space on my Mac?”, “clean my Mac”, or requests about Mole Disk Watch, Docker cache, simulator data, or home Git growth.
+name: is-clean-my-mac
+description: Show the is-clean-my-mac user manual, install the skill, rank macOS folders by size, preview cleanup, review disk alerts, and verify separately authorized removals. Use for “what's taking up space on my Mac?”, “clean my Mac”, or requests about Docker cache, simulator data, or home Git growth.
 ---
 
 # is-clean-my-mac
