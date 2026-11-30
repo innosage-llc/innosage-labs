@@ -53,7 +53,10 @@ test('Android log handshake rejects an over-budget writer even if its late marke
 test('impact accounts for rename/delete/shared/unknown paths; only known other examples skip Recorder', () => {
   assert.deepEqual(changedPaths('R100\0examples/ai-recorder/App.tsx\0examples/studio-workspace/moved.tsx\0D\0package-lock.json\0'), ['examples/ai-recorder/App.tsx', 'examples/studio-workspace/moved.tsx', 'package-lock.json']);
   for (const paths of [[], ['README.md'], ['scripts/auto-merge-ci.mjs'], ['package-lock.json'], ['examples/unknown/file'], ['examples/studio-workspace/a', 'examples/ai-recorder/App.tsx']]) assert.equal(recorderImpact(paths).affected, true);
-  assert.equal(recorderImpact(['examples/studio-workspace/src/model.ts']).affected, false);
+  for (const paths of [['examples/README.md'], ['examples/studio-workspace/src/model.ts'], ['examples/README.md', 'examples/mole-disk-watch/disk_watch.py']]) {
+    assert.equal(recorderImpact(paths).affected, false);
+  }
+  assert.equal(recorderImpact(changedPaths('R100\0examples/ai-recorder/App.tsx\0examples/mole-disk-watch/moved.tsx\0')).affected, true);
   assert.throws(() => changedPaths('R100\0only-one\0'));
   assert.throws(() => changedPaths('UNKNOWN\0path\0'));
 });
@@ -236,6 +239,61 @@ test('required Mac CI stages each prevent the real controller merge, with comple
     const last=ci.commands.at(-1);assert.equal(last.exit_code,7);assert.equal(last.signal,null);assert.ok(last.duration_ms>=0);
     assert.match(readFileSync(join(output,`ci-${ci.commands.length}.log`),'utf8'),/fixture stdout\n\nfixture stderr/);
   }
+});
+test('Disk Watch CI runs its synthetic tests and blocks merge on failure', async () => {
+  const { localCI } = await import('./local-ci.mjs');
+  const f = await fixture({
+    paths: ['examples/mole-disk-watch/disk_watch.py'],
+    deps: { ci: (source, paths, output) => localCI(source, paths, output, {
+      clean: () => {},
+      run: (command, args, opts) => {
+        if (args.includes('test_disk_watch')) {
+          assert.equal(command, 'python3');
+          assert.equal(opts.cwd, join(source, 'examples', 'mole-disk-watch'));
+          run(process.execPath, ['-e', 'process.exit(7)'], { onResult: opts.onResult });
+        }
+        opts.onResult({ status: 0, signal: null, stdout: '', stderr: '' });
+      },
+    }) },
+  });
+  assert.ok(f.error);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.receipt.ci.commands.at(-1).exit_code, 7);
+});
+test('local CI runs only changed examples and broadens for Recorder or shared changes', async () => {
+  const { localCI } = await import('./local-ci.mjs');
+  const source = '/fixture-source';
+  const check = paths => {
+    const output = mkdtempSync(join(tmpdir(), 'labs-example-scope-'));
+    return localCI(source, paths, output, {
+      clean: () => {},
+      run: (_command, _args, { onResult }) => {
+        onResult({ status: 0, signal: null, stdout: '', stderr: '' });
+      },
+    });
+  };
+  const counts = {
+    'ai-cmo-workbench': 1, 'is-clean-my-mac': 3, 'mole-disk-watch': 1,
+    'studio-workspace': 3, 'tibo-reset-post-generator': 1,
+  };
+  for (const [owner, count] of Object.entries(counts)) {
+    const ci = check(['examples/README.md', `examples/${owner}/source`]);
+    assert.equal(ci.recorder.affected, false, owner);
+    assert.deepEqual(ci.commands.map(entry => entry.cwd),
+      ['.', ...Array(count).fill(`examples/${owner}`)], owner);
+  }
+  assert.equal(check(['examples/README.md']).commands.length, 1);
+  const mixed = check(['examples/mole-disk-watch/code', 'examples/studio-workspace/code']);
+  assert.deepEqual(new Set(mixed.commands.map(entry => entry.cwd)),
+    new Set(['.', 'examples/mole-disk-watch', 'examples/studio-workspace']));
+  for (const path of ['examples/ai-recorder/App.tsx', 'scripts/recorder-gate/core.mjs']) {
+    const ci = check([path, 'examples/mole-disk-watch/code']);
+    assert.equal(ci.recorder.affected, true);
+    assert.ok(ci.commands.some(entry => entry.cwd === 'examples/ai-recorder'));
+    assert.ok(ci.commands.some(entry => entry.args.includes('scripts/recorder-gate/gate.test.mjs')));
+    assert.ok(ci.commands.some(entry => entry.cwd === 'examples/mole-disk-watch'));
+  }
+  assert.throws(() => check(['examples/unregistered/source']), /unknown example/);
 });
 test('signal-terminated local CI preserves signal/stdout/stderr and blocks merge',async()=>{
   const { localCI }=await import('./local-ci.mjs');let output;
