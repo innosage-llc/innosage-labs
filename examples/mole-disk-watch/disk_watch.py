@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
+from time import sleep
 from uuid import UUID
 
 LABEL = "co.innosage.labs.disk-watch"
@@ -24,6 +25,7 @@ GB = 10**9
 HOME_DIR = Path.home()
 DATA_DIR = HOME_DIR / "Library/Application Support/InnoSage Disk Watch"
 SKILL_DIR = HOME_DIR / ".agents/skills/mole-disk-watch"
+DOCKER_DATA = HOME_DIR / "Library/Containers/com.docker.docker/Data"
 WATCHED = {
     "Simulator devices": HOME_DIR / "Library/Developer/CoreSimulator/Devices",
     "Home Git database": HOME_DIR / ".git",
@@ -37,6 +39,7 @@ USER_MANUAL = """Start here
   review               What could I clean up? Preview cleanup candidates.
   check                Why did Disk Watch warn me? Refresh the alert check.
   measure              How much space did a cleanup free? Pair before and after.
+  install              Set up the skill and the daily check on this Mac.
 
 Example: usage ~/Library shows the largest folders inside your Library.
 """
@@ -69,14 +72,14 @@ def disk_free(mole):
     return disk["total"] - disk["used"]
 
 
-def scan(mole, path):
+def scan(mole, path, timeout=240):
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return {"bytes": 0, "status": "absent"}, {}
     if not stat.S_ISDIR(mode):
         raise ValueError("Expected a real directory")
-    result = read_json([mole, "analyze", "--json", str(path)], timeout=240)
+    result = read_json([mole, "analyze", "--json", str(path)], timeout=timeout)
     status = result.get("scan_status") or "unmarked"
     if status == "unavailable":
         return {"bytes": None, "status": status}, {}
@@ -364,7 +367,7 @@ def filesystem_space():
     }
 
 
-def rank_folders(entries, recent=None):
+def rank_folders(entries, measurements=None, source="Mole overview (may be cached)"):
     folders = {}
     for entry in entries:
         if entry.get("is_dir") is not True or not isinstance(entry.get("path"), str):
@@ -381,12 +384,13 @@ def rank_folders(entries, recent=None):
             size, status = None, "unavailable"
         folders[path] = {
             "name": entry.get("name") or path.name, "bytes": size, "status": status,
-            "insight": bool(entry.get("insight")), "updated": None,
+            "insight": bool(entry.get("insight")), "source": source,
         }
-    for name, reading in (recent or {}).items():
-        path = WATCHED.get(name)
+    for path, reading in (measurements or {}).items():
         if path in folders:
             folders[path].update(reading)
+            if reading["source"].startswith("Fresh focused scan") and folders[path]["name"].startswith("Old Downloads"):
+                folders[path]["name"] = path.name
     ordered = sorted(folders, key=lambda path: (
         folders[path]["bytes"] is None, -(folders[path]["bytes"] or 0), str(path),
     ))
@@ -398,21 +402,80 @@ def rank_folders(entries, recent=None):
     return roots, nested
 
 
+def local_timestamp(at):
+    return at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
 def recent_folder_measurements():
     try:
         sample = json.loads((DATA_DIR / "history.json").read_text())[-1]
         at = datetime.fromisoformat(sample["at"])
+        started = datetime.fromisoformat(sample.get("scan_started_at", sample["at"]))
         if not timedelta(0) <= datetime.now(timezone.utc) - at <= timedelta(days=1):
             return {}
         return {
-            name: {"bytes": number, "status": row["status"],
-                   "updated": at.astimezone().strftime("%Y-%m-%d %H:%M %Z")}
+            WATCHED[name]: {"bytes": number, "status": row["status"], "at": started,
+                            "source": f"Scheduled reading from {local_timestamp(at)}"}
             for name, row in sample["sizes"].items()
-            if row["status"] in {"complete", "partial", "unmarked", "absent"}
+            if name in WATCHED and row["status"] in {"complete", "partial", "unmarked", "absent"}
             and type(number := row["bytes"]) is int and number >= 0
         }
     except (OSError, IndexError, KeyError, TypeError, ValueError):
         return {}
+
+
+def cleanup_times():
+    try:
+        completed = json.loads((DATA_DIR / "cleanup-batches.json").read_text())["completed"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    if not isinstance(completed, list):
+        return {}
+    times = {}
+    for batch in completed:
+        try:
+            at = datetime.fromisoformat(batch["after"]["at"])
+            if at.tzinfo is None:
+                continue
+            for path in map(Path, batch.get("paths", [])):
+                if path.is_absolute() and ".." not in path.parts and (path not in times or times[path] < at):
+                    times[path] = at
+        except (KeyError, TypeError, ValueError):
+            continue
+    return times
+
+
+def overview_measurements(mole, entries):
+    paths = {Path(row["path"]) for row in entries if row.get("is_dir") is True and isinstance(row.get("path"), str)}
+    cleanups = cleanup_times()
+    recent = recent_folder_measurements()
+    measurements = {}
+    for path in paths:
+        affected = [at for cleaned, at in cleanups.items()
+                    if path.is_relative_to(cleaned) or cleaned.is_relative_to(path)]
+        reading = recent.get(path)
+        if reading and (not affected or reading["at"] >= max(affected)):
+            measurements[path] = reading
+        elif affected:
+            measurements[path] = {"bytes": None, "status": "stale",
+                                  "source": "Overview reading invalidated by cleanup"}
+
+    # Refresh named cleanup targets first, then the two common development hotspots.
+    targets = dict.fromkeys([*sorted(cleanups, key=cleanups.get, reverse=True),
+                            DOCKER_DATA, WATCHED["Simulator devices"]])
+    selected = [path for path in targets if path in paths][:2]
+    if selected:
+        with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+            jobs = {path: pool.submit(scan, mole, path, timeout=5) for path in selected}
+            for path, job in jobs.items():
+                try:
+                    reading, _ = job.result()
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    continue
+                if reading["status"] != "unavailable":
+                    at = datetime.now(timezone.utc)
+                    measurements[path] = {**reading, "source": f"Fresh focused scan at {local_timestamp(at)}"}
+    return measurements
 
 
 def label_path(path):
@@ -430,18 +493,20 @@ def usage(mole, folder, limit):
     ]
     if folder is None:
         result = read_json([mole, "analyze", "--json"])
-        recent = recent_folder_measurements()
-        lines.extend(["Mole's overview covers selected locations. Some sizes may be cached.", ""])
+        measurements = overview_measurements(mole, result.get("entries", []))
+        source = "Mole overview (may be cached)"
+        lines.extend(["Mole's overview covers selected locations. Each row shows its measurement source.", ""])
         if result.get("scan_status") in {"partial", "unavailable"}:
             lines.extend([f"Overview scan · {result['scan_status']}.", ""])
     else:
         path = Path(folder).expanduser().absolute()
         measurement, result = scan(mole, path)
-        recent = {}
+        measurements = {}
+        source = f"Fresh focused scan at {local_timestamp(datetime.now(timezone.utc))}"
         status = measurement["status"]
         status = "scan completeness unreported" if status == "unmarked" else status
         lines.extend([f"Focused scan of `{label_path(path)}` · {status}.", ""])
-    roots, nested = rank_folders(result.get("entries", []), recent)
+    roots, nested = rank_folders(result.get("entries", []), measurements, source)
     for title, rows in (("Folders ranked by size", roots), ("Ranked subfolders included in parent sizes", nested)):
         if not rows:
             continue
@@ -452,11 +517,13 @@ def usage(mole, folder, limit):
                 size = f"at least {size} (partial scan)"
             elif row["status"] == "absent":
                 size = "folder absent"
+            elif row["status"] == "stale":
+                size = "refresh required"
             name = escape(" ".join(str(row["name"]).split()))
             details = f" · within `{label_path(parent)}`" if parent else ""
-            if row["updated"]:
-                details += f" · scheduled reading from {row['updated']}"
-            lines.append(f"{index}. **{name}** · {size} · `{label_path(path)}`{details}")
+            completeness = " · scan completeness unreported" if row["status"] == "unmarked" else ""
+            lines.append(f"{index}. **{name}** · {size} · `{label_path(path)}`{details} · "
+                         f"{row['source']}{completeness}")
         lines.append("")
     if not roots:
         lines.extend(["Mole returned no folders for this scan.", ""])
@@ -541,21 +608,31 @@ def write_cleanup_review(mole, timeout):
     lines += [
         "", "## Verify a separately approved batch", "",
         "Use `measure before --batch NAME` immediately before the approved action and "
-        "`measure after --batch NAME` afterward. The receipt measures the filesystem change "
-        "for that interval. Folder measurements and tool estimates are separate figures.",
+        "`measure after --batch NAME` immediately afterward. Add affected folders with "
+        "`--path FOLDER` on the before command. Use `measure follow-up --batch NAME --wait 10` "
+        "for a later reading in the same receipt. Folder measurements, estimates and observed "
+        "filesystem changes are separate figures.",
     ]
     text = "\n".join(lines) + "\n"
     atomic_write(DATA_DIR / "cleanup-review.md", text.encode())
     print(text, end="")
 
 
-def measure(phase, batch, estimate=None, folder_size=None):
+def measurement_delta(before, after):
+    if after["device"] != before["device"]:
+        raise ValueError("The filesystem changed since the before measurement")
+    return after["available_bytes"] - before["available_bytes"]
+
+
+def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}", batch):
         raise ValueError("Batch name must be 1–64 letters, digits or hyphens")
     if any(value is not None and value < 0 for value in (estimate, folder_size)):
         raise ValueError("Byte counts must be nonnegative")
-    if phase != "before" and (estimate is not None or folder_size is not None):
-        raise ValueError("Supply optional byte counts with the before measurement")
+    if phase != "before" and (estimate is not None or folder_size is not None or paths):
+        raise ValueError("Supply optional byte counts and paths with the before measurement")
+    if not 0 <= wait <= 60 or (wait and phase != "follow-up"):
+        raise ValueError("Use --wait 0–60 seconds with a follow-up measurement")
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     filename = DATA_DIR / "cleanup-batches.json"
     with (DATA_DIR / "cleanup-measure.lock").open("a") as lock:
@@ -566,18 +643,32 @@ def measure(phase, batch, estimate=None, folder_size=None):
             if pending:
                 raise ValueError(f"Finish or cancel the pending batch {pending['batch']} first")
             before = filesystem_space()
+            targets = list(dict.fromkeys(os.path.abspath(Path(path).expanduser()) for path in paths))
             state["pending"] = {"batch": batch, "before": before,
-                                "estimated_reclaimable_bytes": estimate, "folder_bytes": folder_size}
+                                "estimated_reclaimable_bytes": estimate, "folder_bytes": folder_size,
+                                "paths": targets}
             result = f"{batch} · before {gb(before['available_bytes'])}"
+        elif phase == "follow-up":
+            if pending or not state["completed"] or state["completed"][-1]["batch"] != batch:
+                raise ValueError("Follow up on the latest completed batch before starting another batch")
+            receipt = state["completed"][-1]
+            readings = receipt.get("follow_ups", [])
+            if len(readings) >= 8:
+                raise ValueError("This batch already has eight follow-up readings")
+            if wait:
+                sleep(wait)
+            later = filesystem_space()
+            delta = measurement_delta(receipt["before"], later)
+            receipt["follow_ups"] = [*readings, dict(later, observed_change_bytes=delta)]
+            result = (f"{batch} · follow-up {gb(later['available_bytes'])} · "
+                      f"observed change since baseline {delta:+,} bytes")
         else:
             if not pending or pending["batch"] != batch:
                 raise ValueError("There is no pending measurement for this batch")
             if phase == "after":
                 after = filesystem_space()
                 before = pending["before"]
-                if after["device"] != before["device"]:
-                    raise ValueError("The filesystem changed since the before measurement")
-                delta = after["available_bytes"] - before["available_bytes"]
+                delta = measurement_delta(before, after)
                 state["completed"] = (state["completed"] + [
                     dict(pending, after=after, observed_change_bytes=delta)
                 ])[-90:]
@@ -599,9 +690,10 @@ def check(mole, notifications):
             raise ValueError("Disk Watch needs the macOS edition of Mole")
         history_path = DATA_DIR / "history.json"
         history = json.loads(history_path.read_text()) if history_path.exists() else []
+        scan_started_at = datetime.now(timezone.utc)
         sample, details, devices, objects, unavailable = collect(mole)
         now = datetime.now(timezone.utc)
-        sample.update(at=now.isoformat(), mole=version[0])
+        sample.update(at=now.isoformat(), scan_started_at=scan_started_at.isoformat(), mole=version[0])
         growth = growth_for(sample, history)
         sample["alert"], sample["reasons"] = alert_for(sample, growth, unavailable)
         review = report(sample, growth, details, devices, objects, unavailable)
@@ -685,10 +777,14 @@ def main():
     checker = commands.add_parser("check", help="Measure and write a local alert report")
     checker.add_argument("--notify", action="store_true")
     measurement = commands.add_parser("measure", help="Record one named batch's filesystem change")
-    measurement.add_argument("phase", choices=("before", "after", "cancel"))
+    measurement.add_argument("phase", choices=("before", "after", "follow-up", "cancel"))
     measurement.add_argument("--batch", required=True)
     measurement.add_argument("--estimated-bytes", type=int)
     measurement.add_argument("--folder-bytes", type=int)
+    measurement.add_argument("--path", action="append", default=[],
+                             help="Folder affected by the batch (before only, repeatable)")
+    measurement.add_argument("--wait", type=int, default=0,
+                             help="Seconds to wait before a follow-up reading (0–60)")
     installer = commands.add_parser("install", help="Install the skill and a per-user LaunchAgent")
     installer.add_argument("--hour", type=int, choices=range(24), default=9)
     for command in (installer, checker, ranker, reviewer):
@@ -702,7 +798,7 @@ def main():
         parser.error("This example runs on macOS")
     try:
         if args.command == "measure":
-            measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes)
+            measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
         else:
             mole = shutil.which(args.mole)
             if not mole:

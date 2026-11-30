@@ -45,7 +45,7 @@ class DiskWatchTests(unittest.TestCase):
         self.assertIsNone(roots[2][1]["bytes"])
         self.assertEqual(nested, [(Path("/example/Home/Library"), {
             "name": "Mostly measured", "bytes": 3 * watch.GB, "status": "partial",
-            "insight": False, "updated": None,
+            "insight": False, "source": "Mole overview (may be cached)",
         }, Path("/example/Home"))])
 
     def test_usage_reuses_recent_reading_and_keeps_occupancy_distinct(self):
@@ -56,7 +56,9 @@ class DiskWatchTests(unittest.TestCase):
             {"path": "/example/private.file", "name": "private.file", "size": 20 * watch.GB, "is_dir": False},
         ]}
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
-             patch.object(watch, "read_json", return_value=snapshot) as read, patch("builtins.print"):
+             patch.object(watch, "read_json", return_value=snapshot) as read, \
+             patch.object(watch, "scan", side_effect=subprocess.TimeoutExpired("synthetic", 5)), \
+             patch("builtins.print"):
             history = Path(directory) / "history.json"
             at = datetime.now(timezone.utc)
             sample = self.sample(at, simulator=2, status="partial")
@@ -65,12 +67,39 @@ class DiskWatchTests(unittest.TestCase):
             report = (Path(directory) / "latest-usage.md").read_text()
             read.assert_called_once_with(["mo", "analyze", "--json"])
             self.assertIn("at least 2.00 GB (partial scan)", report)
-            self.assertIn("scheduled reading from", report)
+            self.assertIn("Scheduled reading from", report)
             self.assertIn("Folder sizes describe occupancy", report)
             self.assertNotIn("private.file", report)
             sample["at"] = (at - timedelta(days=2)).isoformat()
             history.write_text(json.dumps([sample]))
             self.assertEqual(watch.recent_folder_measurements(), {})
+
+    def test_overview_refreshes_cleanup_target_and_withholds_stale_parent(self):
+        root = watch.HOME_DIR
+        device = watch.WATCHED["Simulator devices"]
+        entries = [{"path": str(path), "size": 20 * watch.GB, "is_dir": True}
+                   for path in (root, device, watch.DOCKER_DATA)]
+        now = datetime.now(timezone.utc)
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+             patch.object(watch, "scan", return_value=({"bytes": 0, "status": "complete"}, {})) as scan:
+            store = Path(directory)
+            (store / "history.json").write_text(json.dumps([self.sample(now - timedelta(hours=1))]))
+            (store / "cleanup-batches.json").write_text(json.dumps({"completed": [
+                {"after": {"at": now.isoformat()}},  # Legacy receipt without paths.
+                {"after": {"at": now.isoformat()}, "paths": [str(device)]},
+            ]}))
+            measured = watch.overview_measurements("mo", entries)
+            self.assertEqual(scan.call_count, 2)
+            self.assertEqual(scan.call_args_list[0].args, ("mo", device))
+            self.assertEqual(scan.call_args_list[0].kwargs, {"timeout": 5})
+            self.assertEqual(measured[root]["status"], "stale")
+            self.assertIsNone(measured[root]["bytes"])
+            self.assertEqual(measured[device]["bytes"], 0)
+            self.assertIn("Fresh focused scan", measured[device]["source"])
+            scan.side_effect = subprocess.TimeoutExpired("synthetic", 5)
+            measured = watch.overview_measurements("mo", entries)
+            self.assertIsNone(measured[device]["bytes"])
+            self.assertEqual(measured[device]["status"], "stale")
 
     def test_usage_focuses_a_folder_and_respects_limit(self):
         entries = [{"path": f"/example/{name}", "is_dir": True, "size": size * watch.GB}
@@ -217,6 +246,39 @@ class DiskWatchTests(unittest.TestCase):
             watch.measure("before", "abandoned")
             watch.measure("cancel", "abandoned")
             self.assertIsNone(json.loads(file.read_text())["pending"])
+
+    def test_follow_up_keeps_immediate_reading_and_checks_batch_and_volume(self):
+        sample = {"device": 42, "at": "2030-01-08T00:00:00+00:00", "available_bytes": 1000}
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+             patch.object(watch, "filesystem_space", side_effect=[
+                 sample, dict(sample, available_bytes=1200), dict(sample, device=99),
+                 dict(sample, available_bytes=1500), sample,
+             ]), patch.object(watch, "sleep") as wait, patch("builtins.print") as show:
+            watch.measure("before", "synthetic", paths=["/example/cache", "/example/cache/"])
+            watch.measure("after", "synthetic")
+            with self.assertRaisesRegex(ValueError, "latest completed"):
+                watch.measure("follow-up", "another")
+            with self.assertRaisesRegex(ValueError, "filesystem changed"):
+                watch.measure("follow-up", "synthetic")
+            watch.measure("follow-up", "synthetic", wait=10)
+            wait.assert_called_once_with(10)
+            self.assertIn("since baseline +500 bytes", show.call_args.args[0])
+            record = json.loads((Path(directory) / "cleanup-batches.json").read_text())["completed"][0]
+            self.assertEqual(record["paths"], ["/example/cache"])
+            self.assertEqual(record["observed_change_bytes"], 200)
+            self.assertEqual(record["follow_ups"][0]["observed_change_bytes"], 500)
+            watch.measure("before", "new-batch")
+            with self.assertRaisesRegex(ValueError, "latest completed"):
+                watch.measure("follow-up", "synthetic")
+
+    def test_help_shows_installation_as_a_choice_without_running_tools(self):
+        with patch.object(watch.sys, "argv", ["disk_watch.py", "help"]), \
+             patch.object(watch, "run") as run, patch("builtins.print") as show:
+            watch.main()
+            run.assert_not_called()
+            manual = show.call_args.args[0]
+            self.assertIn("install", manual)
+            self.assertLess(manual.index("usage"), manual.index("install"))
 
 if __name__ == "__main__":
     unittest.main()
