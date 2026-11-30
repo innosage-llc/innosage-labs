@@ -1,7 +1,7 @@
 # is-clean-my-mac
 
 **See what’s taking up space on your Mac.** See startup disk capacity, rank
-folders by size, preview cleanup candidates, and get optional daily alerts.
+folders by size, investigate specific cleanup targets, and get optional daily alerts.
 Cleanup requires a separate request and approval for the specific files or
 data involved.
 
@@ -54,9 +54,10 @@ scans stay on that volume and run with a time limit. Partial or unavailable
 readings are labeled. Shared APFS blocks, snapshots and protected folders can
 affect the comparison. [Apple's APFS storage guide](https://support.apple.com/guide/mac-help/sysp560a2952/mac)
 
-Pass a folder to see its measured size and largest children using Mole.
-Nested sizes are included in their parent. A cleanup preview estimates
-reclaimable space separately.
+For cleanup questions, choose one folder from the ranking and pass its path
+to `usage` to see its measured size and largest children using Mole. Nested
+sizes are included in their parent. When available, a preview for the exact
+cleanup target estimates reclaimable space.
 
 Run `python3 disk_watch.py check` to refresh the monitored alert. The check
 prints a Markdown report and saves it as
@@ -94,6 +95,13 @@ It keeps up to 45 days and 180 samples of local history. Older Mole versions
 may omit scan completeness. Measurements marked partial or unavailable are
 excluded from growth comparisons, and upgrading Mole starts a new baseline.
 
+To stop scheduled checks, unload this specific job and move its plist out of
+`~/Library/LaunchAgents` in Finder. Existing reports stay available.
+
+```sh
+launchctl bootout "gui/$(id -u)/co.innosage.labs.disk-watch"
+```
+
 ## Review an alert
 
 Open `latest-alert.md` in the same Application Support directory, or ask an
@@ -116,31 +124,6 @@ alert. Compare its timestamp with `latest.md`.
 Use the wrapper to review those options. Run any reset as a separate,
 explicitly authorized cleanup and verify the resulting device count,
 home Git path and free space afterward.
-
-## Preview more cleanup
-
-Run `python3 disk_watch.py review` on demand, using the repository copy or
-the installed script in Application Support. It writes `cleanup-review.md`
-and private Mole preview logs in the same directory. If Docker Desktop is
-running, it reads build-cache totals from its local Unix socket. It
-puts candidates with estimated savings first, then orders comparable
-entries by rebuild cost and impact. It recommends reviewing older unused
-build cache before broad caches. The report calls out Docker volumes, active
-worktrees, Trash, and offline development caches for protection.
-[Docker disk usage documentation](https://docs.docker.com/reference/cli/docker/system/df/)
-
-Mole's `clean` and `purge` commands run in dry-run mode for up to 60 seconds
-each. Use `review --timeout 120` for larger scans. The report labels
-incomplete previews and publishes a total only when it recognizes a
-completed summary. Review the exact candidates locally before deciding
-on a removal batch. The daily job continues to use `check`.
-
-To stop scheduled checks, unload this specific job and move its plist out of
-`~/Library/LaunchAgents` in Finder. Existing reports stay available.
-
-```sh
-launchctl bootout "gui/$(id -u)/co.innosage.labs.disk-watch"
-```
 
 ## Example output
 
