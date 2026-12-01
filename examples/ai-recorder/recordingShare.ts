@@ -9,6 +9,31 @@ export type AudioShareOutcome = 'dismissed' | 'missing' | 'unavailable' | 'no-sp
 
 const retentionMs = 24 * 60 * 60 * 1000;
 const leaseName = '.last-share';
+const ownerName = '.source-id';
+
+function sourceId(recording: File) {
+  return digestStringAsync(CryptoDigestAlgorithm.SHA256, recording.name);
+}
+
+function shareKey(recording: File, filename: string) {
+  return digestStringAsync(CryptoDigestAlgorithm.SHA256,
+    JSON.stringify([recording.name, recording.size, recording.lastModified, filename]));
+}
+
+export async function forgetLocalAudioShares(recording: File, label: string) {
+  const root = new Directory(Paths.cache, 'recording-shares');
+  if (!root.exists) return;
+  const owner = await sourceId(recording);
+  const legacy = recording.exists ? await shareKey(recording, audioShareFilename(label)) : undefined;
+  for (const entry of root.list()) {
+    if (!(entry instanceof Directory) || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
+    const source = new File(entry, ownerName);
+    if (entry.name === legacy || (source.exists && await source.text() === owner)) {
+      entry.delete();
+      recentSharesWithoutMarker.delete(entry.name);
+    }
+  }
+}
 const recentSharesWithoutMarker = new Map<string, number>();
 
 function discard(directory: Directory) {
@@ -58,8 +83,7 @@ export async function shareRecording(recording: File, label: string): Promise<Au
     if (!await isAvailableAsync()) return 'unavailable';
 
     const filename = audioShareFilename(label);
-    const key = await digestStringAsync(CryptoDigestAlgorithm.SHA256,
-      JSON.stringify([recording.name, sourceSize, recording.lastModified, filename]));
+    const key = await shareKey(recording, filename);
     const root = new Directory(Paths.cache, 'recording-shares');
     root.create({ idempotent: true });
     discardExpired(root, key);
@@ -83,6 +107,12 @@ export async function shareRecording(recording: File, label: string): Promise<Au
     }
 
     incomplete = undefined;
+    const owner = new File(directory, ownerName);
+    try {
+      if (!owner.exists) await owner.write(await sourceId(recording));
+    } catch {
+      // The current share key also identifies this copy if metadata could not be written.
+    }
     await retainShare(directory, key);
     try {
       // iOS infers audio from the .m4a URL. A declared type can make Expo
