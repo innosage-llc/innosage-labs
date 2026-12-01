@@ -27,6 +27,12 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
   }
   for (const owner of owners) {
+    if (owner === 'paper-street') {
+      const cwd = join(source, 'examples', owner);
+      check('npm', ['ci', '--offline', '--no-audit', '--no-fund'], cwd);
+      check('npm', ['test'], cwd);
+      check('npm', ['run', 'build'], cwd);
+    }
     if (owner === 'studio-workspace') npm(owner);
     if (owner === 'ai-cmo-workbench') check('bash', ['scripts/run-checks.sh'], join(source, 'examples', owner));
     if (owner === 'tibo-reset-post-generator') check('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'], join(source, 'examples', owner));
