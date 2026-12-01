@@ -275,7 +275,7 @@ test('iPhone recovery publishes only journaled, playable audio and is idempotent
   const { getFinalizedCapture } = load('./finalizedCapture.ios.ts', {
     'expo-crypto': { randomUUID: () => '12345678-1234-1234-1234-123456789abc' },
     'expo-file-system': { File, Directory, Paths: { document } },
-    './NativeUpload': { recordingDurationMillis: async source => entries.get(source.uri) },
+    'expo': { requireNativeModule: () => ({ pendingRecordingDurationMillis: async uri => entries.get(uri) }) },
   });
   const adapter = getFinalizedCapture({ uri: pending.uri });
   entries.set(pending.uri, 1000);

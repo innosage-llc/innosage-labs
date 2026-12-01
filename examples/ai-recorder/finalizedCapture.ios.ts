@@ -1,7 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { AudioRecorder } from 'expo-audio';
-import { recordingDurationMillis } from './NativeUpload';
+import { requireNativeModule } from 'expo';
 import type { CapturePersistence } from './finalizedCapture';
 
 const journalSuffix = '.stop-requested';
@@ -10,6 +10,7 @@ const namePattern = /^Recording-\d{13}-[a-f0-9-]{36}\.m4a$/i;
 export function getFinalizedCapture(
   recorder: AudioRecorder, options: Parameters<AudioRecorder['prepareToRecordAsync']>[0],
 ): CapturePersistence {
+  const native = requireNativeModule<{ pendingRecordingDurationMillis(uri: string): Promise<number | null> }>('RecorderUpload');
   const pending = new Directory(Paths.document, 'ExpoAudio');
   const library = new Directory(Paths.document, 'recordings');
 
@@ -23,7 +24,7 @@ export function getFinalizedCapture(
   }
 
   async function publish(source: File) {
-    if (!source.exists || !source.size || !((await recordingDurationMillis(source) ?? 0) > 0)) {
+    if (!source.exists || !source.size || !((await native.pendingRecordingDurationMillis(source.uri) ?? 0) > 0)) {
       throw new Error('Recording was not finalized.');
     }
     library.create({ idempotent: true });
