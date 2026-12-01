@@ -102,10 +102,11 @@ test('unsupported uploader fails explicitly without loading a native module or p
 test('Pro upload cannot reserve an operation on unsupported platforms', () => {
   const transcript = readFileSync(resolve(root, 'Transcript.tsx'), 'utf8');
   const submit = transcript.slice(transcript.indexOf('async function submit()'));
-  assert.match(submit, /if \(\(!supportsProUpload && \(usePro \|\| service === 'production'\)\)/);
+  assert.match(submit, /if \(!supportsPro && \(usePro \|\| \(service === 'production' && !gatewayAvailable\('production'\)\)\)\) return/);
+  assert.match(submit, /if \(iosAppStore && \(service !== 'production' \|\| usePro \|\| identifySpeakers\)\) return/);
   const request = transcript.slice(transcript.indexOf('async function request('), transcript.indexOf('async function submit()'));
-  assert.match(request, /if \(upload && !supportsProUpload\) throw new Error/);
-  assert.match(transcript, /supportsPro=\{supportsProUpload\}/);
+  assert.match(request, /if \(iosAppStore \|\| \(upload && !supportsPro\)\) throw new Error/);
+  assert.match(transcript, /const supportsPro = supportsProUpload && !iosAppStore/);
 });
 
 test('iOS offers only usable defaults and routes a remembered Production choice to a supported service', () => {

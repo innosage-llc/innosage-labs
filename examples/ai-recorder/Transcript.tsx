@@ -34,6 +34,9 @@ import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTime
 import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
 import { transcriptReaderBlocks } from './ui/document-content';
+import { iosAppStore } from './ReleaseMode';
+
+const supportsPro = supportsProUpload && !iosAppStore;
 type Job = { state: string; transcript?: string; speakerLabeling?: SpeakerResult };
 type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
 const stateLabels: Record<string, string> = {
@@ -63,7 +66,7 @@ type TranscriptProps = {
 };
 
 export function Transcript({ initialDocument, ...props }: TranscriptProps) {
-  return initialDocument === 'summary' ? <SavedRecordingSummary {...props} /> : <RecordingTranscript {...props} />;
+  return initialDocument === 'summary' && !iosAppStore ? <SavedRecordingSummary {...props} /> : <RecordingTranscript {...props} />;
 }
 
 function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
@@ -72,7 +75,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
   const [operation, setOperation] = useState<string>();
   const [paidOperation, setPaidOperation] = useState<ProOperation>();
-  const [service, setService] = useState<ServiceId>('staging');
+  const [service, setService] = useState<ServiceId>(iosAppStore ? 'production' : 'staging');
   const [serviceReady, setServiceReady] = useState(false);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const isOpenAI = service === 'openai';
@@ -96,6 +99,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const [revisionOnly, setRevisionOnly] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const hasDraftEditor = useMemo(draftEditorIsBundled, []);
+  const showDraftEditor = hasDraftEditor && !iosAppStore;
   const [draftDocument, setDraftDocument] = useState<Awaited<ReturnType<typeof createDraftDocument>>>();
   const [editingDraft, setEditingDraft] = useState(false);
   const [editingReader, setEditingReader] = useState(false);
@@ -181,11 +185,19 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
         }
       }
       if (originalFailure) throw originalFailure;
+      if (iosAppStore && committed) {
+        setServiceReady(true);
+        return;
+      }
       const savedOperation = await SecureStore.getItemAsync(operationKey);
       // Persisted jobs take precedence over the new-job preference, including old Free UUIDs.
       const saved = savedOperation?.startsWith('{') ? JSON.parse(savedOperation) : savedOperation;
       const paid: StoredProOperation | undefined = saved?.lane === 'pro' ? saved : undefined;
       const free = saved && saved.lane !== 'openai' && !paid ? readFreeOperation(saved) : undefined;
+      if (iosAppStore && saved && (free?.service !== 'production' || free.identifySpeakers)) {
+        setMessage('This unfinished transcription belongs to an earlier service or build. Your audio is still available in Library.');
+        return;
+      }
       const restoredService = paid ? serviceForWorker(paid.workerURL) : free ? free.service
         : saved?.lane === 'openai' ? 'openai' : await selectedService();
       if (!active) return;
@@ -211,7 +223,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
         const configured = await openAIAccess.profile();
         if (active) { setOpenAIConfigured(configured); setServiceReady(true); }
       } else {
-        const profile = supportsProUpload ? await clientForService(restoredService).profile() : undefined;
+        const profile = supportsPro ? await clientForService(restoredService).profile() : undefined;
         if (active) {
           setProAvailable(!!profile);
           setUsePro(!!paid || (!saved && !!profile));
@@ -230,7 +242,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
     let result: Job;
     if (paid) {
-      if (upload && !supportsProUpload) throw new Error('Pro uploads are unavailable on this device.');
+      if (iosAppStore || (upload && !supportsPro)) throw new Error('Pro uploads are unavailable on this device.');
       const operationClient = clientForOperation(paid);
       result = upload
         ? await operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer)
@@ -269,11 +281,11 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const complete = job?.state === 'COMPLETED';
   const operationEnded = terminal.has(job?.state ?? '');
   useEffect(() => {
-    if (!useMeetingReader && complete && !busy && hasDraftEditor && draftDocument && !revisionReadFailed && !autoOpened.current) {
+    if (!useMeetingReader && complete && !busy && showDraftEditor && draftDocument && !revisionReadFailed && !autoOpened.current) {
       autoOpened.current = true;
       setEditingDraft(true);
     }
-  }, [useMeetingReader, complete, busy, hasDraftEditor, draftDocument, revisionReadFailed]);
+  }, [useMeetingReader, complete, busy, showDraftEditor, draftDocument, revisionReadFailed]);
   useEffect(() => {
     if (!useMeetingReader || !complete || summaryLocked) return;
     let current = true;
@@ -337,7 +349,9 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   }
 
   async function submit() {
-    if ((!supportsProUpload && (usePro || service === 'production')) || connecting || !serviceReady || submission.current || busy) return;
+    if (connecting || !serviceReady || submission.current || busy) return;
+    if (iosAppStore && (service !== 'production' || usePro || identifySpeakers)) return;
+    if (!supportsPro && (usePro || (service === 'production' && !gatewayAvailable('production')))) return;
     const terminalJob = !!job && terminal.has(job.state);
     if (isOpenAI ? !openAIConfigured && !unsavedOpenAI
       : statusUnknown || (!!operation && job?.state !== 'RESERVED' && !terminalJob)) return;
@@ -377,7 +391,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       let paid = terminalJob ? undefined : paidOperation;
       let free: FreeOperation | undefined;
       if (startingPro) {
-        if (!supportsProUpload) throw new Error('Pro uploads are unavailable on this device.');
+        if (!supportsPro) throw new Error('Pro uploads are unavailable on this device.');
         if (!proClient) throw new Error('Pro is not configured for this build.');
         const profile = await proClient.profile();
         if (!profile) throw new Error('Configure your InnoSage Pro API key first.');
@@ -608,7 +622,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
             style={android ? [typography.title, { color: palette.text }] : { color: palette.text }}>{recordingTitle}</Text>
           {android && readerMeta ? <Text style={[typography.dayLabel, { color: palette.muted }]}>{readerMeta}</Text> : null}
           {!canGoBack ? <Text accessibilityLiveRegion="polite" style={{ color: palette.muted }}>Finish the current operation or save its result before leaving.</Text> : null}
-          {!android && (complete || isOpenAI) || isOpenAI && !complete ? <View style={!android ? [styles.serviceCard, { backgroundColor: palette.surface }] : { gap: spacing.xs }}>
+          {!iosAppStore && ((!android && (complete || isOpenAI)) || (isOpenAI && !complete)) ? <View style={!android ? [styles.serviceCard, { backgroundColor: palette.surface }] : { gap: spacing.xs }}>
             <Text style={{ color: palette.text, fontWeight: '600' }}>{services[service].label}</Text>
             {isOpenAI ? <>
               <Text style={{ color: palette.muted }}>Transcription sends this M4A recording directly to OpenAI Platform and uses your project quota.</Text>
@@ -629,43 +643,43 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
                 <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} />
               </> : <>
                 {!showOriginal ? <RetranscribeAction disabled={busy || summaryLocked || preparingCopy} onPress={repeatTranscription} /> : null}
-                {!showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
+                {!iosAppStore && !showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
                 {numberedReader}
                 {!showOriginal ? <>
                   <ActionButton title="View original" variant="text" fullWidth={false} disabled={busy} onPress={() => setShowOriginal(true)} />
                   <ActionButton title="Edit transcript" variant="text" fullWidth={false}
-                    disabled={busy || revisionReadFailed || (hasDraftEditor && !draftDocument)}
+                    disabled={busy || revisionReadFailed || (showDraftEditor && !draftDocument)}
                     onPress={() => {
-                      if (hasDraftEditor) setEditingDraft(true);
+                      if (showDraftEditor) setEditingDraft(true);
                       else { beforeEdit.current = draft; setEditingReader(true); }
                     }} />
-                  {summaryAvailable ? <ActionButton title="Open summary" variant="text" fullWidth={false}
+                  {!iosAppStore && summaryAvailable ? <ActionButton title="Open summary" variant="text" fullWidth={false}
                     disabled={busy || summaryLocked}
                     onPress={() => { if (!exportPending.current) setShowSavedSummary(true); }} /> : null}
-                  <ActionButton title={summaryAvailable ? 'Summary options' : 'Summarize'} variant="text" fullWidth={false}
+                  {!iosAppStore ? <ActionButton title={summaryAvailable ? 'Summary options' : 'Summarize'} variant="text" fullWidth={false}
                     disabled={busy || summaryLocked}
-                    onPress={() => { if (!exportPending.current) setShowSummaryTools(true); }} />
+                    onPress={() => { if (!exportPending.current) setShowSummaryTools(true); }} /> : null}
                 </> : null}
                 {exportActions}
               </> : <>
               <Text accessibilityRole="header" style={{ color: palette.text, fontWeight: '600' }}>{showOriginal ? 'Original transcript' : 'Editable revision'}</Text>
-              <Text style={{ color: palette.muted }}>{isOpenAI ? 'OpenAI' : 'Edge Speech'} · {showOriginal ? 'Saved locally; read-only' : dirty ? 'Unsaved changes' : draftRevision > 0 || revision.exists ? 'Saved locally' : 'Not saved yet'}</Text>
-              {job?.speakerLabeling?.requested ? <Text style={{ color: palette.muted }}>
+              <Text style={{ color: palette.muted }}>{iosAppStore ? '' : `${isOpenAI ? 'OpenAI' : 'Edge Speech'} · `}{showOriginal ? 'Saved locally; read-only' : dirty ? 'Unsaved changes' : draftRevision > 0 || revision.exists ? 'Saved locally' : 'Not saved yet'}</Text>
+              {!iosAppStore && job?.speakerLabeling?.requested ? <Text style={{ color: palette.muted }}>
                 {job.speakerLabeling.status === 'completed'
                   ? 'Speakers identified. Labels distinguish voices, not people’s names.'
                   : 'Speaker identification could not be completed. The transcript is available.'}
               </Text> : null}
-              {showOriginal || !hasDraftEditor ? <TextInput
-                accessibilityLabel="Transcript text" multiline editable={!hasDraftEditor && !revisionReadFailed && canEditTranscript(showOriginal, busy)}
+              {showOriginal || !showDraftEditor ? <TextInput
+                accessibilityLabel="Transcript text" multiline editable={!showDraftEditor && !revisionReadFailed && canEditTranscript(showOriginal, busy)}
                 value={showOriginal ? job?.transcript : draft} onChangeText={value => { setDraft(value); setDirty(true); }}
                 style={[input, { minHeight: 180, textAlignVertical: 'top' }]} /> : null}
-              {!showOriginal && hasDraftEditor ? <ActionButton
+              {!showOriginal && showDraftEditor ? <ActionButton
                 title="Open in Draft" variant="primary" disabled={busy || summaryLocked || !draftDocument || revisionReadFailed}
                 onPress={() => setEditingDraft(true)} /> : null}
               <ActionButton title={showOriginal ? 'Show revision' : 'Show original'} disabled={busy} onPress={() => setShowOriginal(!showOriginal)} />
-              {!showOriginal && !hasDraftEditor ? <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} /> : null}
+              {!showOriginal && !showDraftEditor ? <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} /> : null}
               </>}
-              {!useMeetingReader || showSummaryTools ? hasDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
+              {!iosAppStore && (!useMeetingReader || showSummaryTools) ? showDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
                 output={summaryFile} hasRevision={hasSavedTranscriptEdit} readRevision={readCommittedRevision}
                 readRevisionWithId={async () => {
                   if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
@@ -698,7 +712,8 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
               loading={connecting}
               serviceReady={serviceReady}
               canUseFree={canUseFree}
-              supportsPro={supportsProUpload}
+              supportsPro={supportsPro}
+              publicMode={iosAppStore}
               usePro={usePro}
               canChoosePro={canChangeInnoSagePlan}
               proDenied={proDenied}
@@ -721,12 +736,12 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
         </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
-      {editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}
+      {showDraftEditor && editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}
         initial={draft} onClose={() => setEditingDraft(false)} onCommitted={snapshot => {
           setDraftRevision(snapshot.revision);
           if (useMeetingReader) setDraft(draftText(snapshot));
         }} /> : null}
-      {showSavedSummary ? <SavedRecordingSummary recording={recording} recordingTitle={recordingTitle} backLabel="Back to transcript"
+      {!iosAppStore && showSavedSummary ? <SavedRecordingSummary recording={recording} recordingTitle={recordingTitle} backLabel="Back to transcript"
         onClose={() => setShowSavedSummary(false)} /> : null}
     </Modal>
   );

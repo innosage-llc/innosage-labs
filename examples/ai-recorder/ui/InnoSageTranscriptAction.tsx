@@ -39,6 +39,7 @@ type Props = {
   serviceReady: boolean;
   canUseFree: boolean;
   supportsPro: boolean;
+  publicMode?: boolean;
   usePro: boolean;
   canChoosePro: boolean;
   proDenied: boolean;
@@ -59,7 +60,7 @@ type Props = {
 };
 
 export function InnoSageTranscriptAction({
-  serviceLabel, loading, serviceReady, canUseFree, supportsPro, usePro,
+  serviceLabel, loading, serviceReady, canUseFree, supportsPro, publicMode = false, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy,
   onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
@@ -84,20 +85,20 @@ export function InnoSageTranscriptAction({
   // Transcript exposes RESERVED as "Ready to upload".
   const canResumeUpload = lockedJob && jobState === 'Ready to upload';
   const checkOnly = operationPending || statusUnknown || (lockedJob && !canResumeUpload);
-  const proUnavailable = !supportsPro && (usePro || isProduction);
+  const proUnavailable = !supportsPro && (usePro || (isProduction && !canUseFree));
   const freeUnavailable = !usePro && !canUseFree;
   const canUpload = serviceReady && !checkOnly && !proUnavailable && !freeUnavailable;
   const canChangeOptions = !lockedJob && !checkOnly && !busy;
-  const showProSwitch = supportsPro && !proDenied && (canChoosePro || lockedJob || usePro);
-  const showUseFree = proDenied && canChoosePro && canChangeOptions && serviceReady;
-  const limit = usePro ? 'Pro supports up to 4 hours and 512 MiB.' : 'Free supports up to 15 minutes and 50 MB.';
+  const showProSwitch = !publicMode && supportsPro && !proDenied && (canChoosePro || lockedJob || usePro);
+  const showUseFree = !publicMode && proDenied && canChoosePro && canChangeOptions && serviceReady;
+  const limit = publicMode ? 'Up to 15 minutes and 50 MB.' : usePro ? 'Pro supports up to 4 hours and 512 MiB.' : 'Free supports up to 15 minutes and 50 MB.';
   const savedStatus = statusUnknown ? 'Status unknown'
     : jobState ?? (serviceReady ? 'Checking saved transcription…' : 'Saved transcription');
 
-  let uploadTitle = 'Transcribe';
-  if (canResumeUpload) uploadTitle = 'Resume upload';
-  else if (proDenied) uploadTitle = 'Retry Pro';
-  else if (operationEnded) uploadTitle = 'Start new transcription';
+  let uploadTitle = publicMode ? 'Send audio and transcribe' : 'Transcribe';
+  if (canResumeUpload) uploadTitle = publicMode ? 'Send audio and resume' : 'Resume upload';
+  else if (!publicMode && proDenied) uploadTitle = 'Retry Pro';
+  else if (operationEnded) uploadTitle = publicMode ? 'Send audio and try again' : 'Start new transcription';
 
   return (
     <View style={{ gap: spacing.md }}>
@@ -131,19 +132,23 @@ export function InnoSageTranscriptAction({
               {isProduction ? 'Free transcription is unavailable in Production.' : 'Free transcription is unavailable in this build.'}
             </Text>
           ) : null}
-          {proUnavailable ? <Text style={body}>Pro uploads are unavailable on iOS.</Text> : null}
-          {isProduction && !proUnavailable ? <Text style={muted}>A Production Pro key is required.</Text> : null}
+          {!publicMode && proUnavailable ? <Text style={body}>Pro uploads are unavailable on iOS.</Text> : null}
+          {!publicMode && isProduction && !proUnavailable ? <Text style={muted}>A Production Pro key is required.</Text> : null}
         </View>
       ) : null}
 
       {canUpload ? (
         <View style={{ gap: spacing.xs }}>
-          <Text style={body}>Transcribing uploads this M4A recording to InnoSage.</Text>
+          <Text style={body}>
+            {publicMode
+              ? 'InnoSage processes this audio recording to create a transcript. Your original recording remains on this phone.'
+              : 'Transcribing uploads this M4A recording to InnoSage.'}
+          </Text>
           <Text style={muted}>{limit}</Text>
         </View>
       ) : null}
 
-      {canUpload || (serviceReady && hasOperation) ? (
+      {!publicMode && (canUpload || (serviceReady && hasOperation)) ? (
         <View style={{ gap: spacing.xs }}>
           {showProSwitch ? (
             <View style={row}>

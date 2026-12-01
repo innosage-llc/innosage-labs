@@ -125,3 +125,26 @@ Record only model, iOS version and exact candidate commit. Do not include serial
 ## Observed evidence for this change
 
 See `docs/sessions/20261111-labs51-iphone/task.md` at the Labs repository root. Physical-device acceptance remains open until its exact-revision observations are recorded. Do not close issue #51 from bundle-only evidence.
+
+## Public iPhone candidate configuration
+
+The opt-in App Store configuration uses Production Free transcription. Its
+fresh and upgraded installs choose Production for new requests without a
+personal key. Saved results stay readable. An unfinished job from another
+service or an internal speaker-enabled build stays bound to its original
+service and is not submitted by the public app. Internal TestFlight and Android
+profiles keep their existing configuration.
+
+Set `EXPO_PUBLIC_RECORDER_IOS_APP_STORE=1` and set
+`EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL` to the `production` entry in
+`recorder-free-targets.json`. Leave staging and voice release inputs unset.
+Use the same inputs when generating the native project and embedding the Release
+bundle. The app config rejects mixed release selectors and requires an exact
+approved Production URL. This configuration flag does not select a signing
+identity, version or App Store Connect destination.
+
+Before acceptance, verify the exact signed archive and its permissions on a
+fresh physical iPhone. Open a synthetic recording, check the upload disclosure,
+then exercise the authorized Production path. Verify the original audio, offline
+transcript review and interrupted-operation recovery. A simulator build proves
+neither public store eligibility nor live provider acceptance.
