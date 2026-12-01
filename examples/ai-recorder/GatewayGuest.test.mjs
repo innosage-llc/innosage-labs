@@ -175,3 +175,39 @@ test('the public iPhone build rejects missing routes and mixed internal build in
     });
   }
 });
+
+test('guest erasure never provisions and retains the original credential until confirmed', async () => {
+  const storage = new Map();
+  let provisionCount = 0;
+  let attempts = 0;
+  const guestDependencies = {
+    targets: { production },
+    fingerprint,
+    store: {
+      getItemAsync: async key => storage.get(key) ?? null,
+      setItemAsync: async (key, value) => { storage.set(key, value); },
+      deleteItemAsync: async key => { storage.delete(key); },
+    },
+    provision: async () => { ++provisionCount; return 'g'.repeat(43); },
+    eraseAccess: async guest => {
+      assert.equal(guest.token, 'g'.repeat(43));
+      return ++attempts === 1 ? 'pending' : 'erased';
+    },
+  };
+  const initial = createGatewayGuests(guestDependencies);
+  assert.equal(await initial.erase('production'), 'none');
+  assert.equal(provisionCount, 0);
+  const guest = await initial.connect('production');
+  assert.equal(await initial.erase('production'), 'pending');
+  assert.ok(storage.has('recorder.gateway.production'));
+  const restarted = createGatewayGuests(guestDependencies);
+  assert.equal(await restarted.erasurePending('production'), true);
+  await assert.rejects(restarted.connect('production'), /account deletion/);
+  await assert.rejects(restarted.restore({
+    lane: 'free', id, identifySpeakers: false, service: 'production', accountScope: guest.accountScope,
+  }), /account deletion/);
+  assert.equal(await restarted.erase('production'), 'erased');
+  assert.equal(await restarted.erasurePending('production'), false);
+  assert.equal(storage.has('recorder.gateway.production'), false);
+  assert.equal(provisionCount, 1);
+});

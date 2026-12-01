@@ -22,6 +22,20 @@ const guests = createGatewayGuests({
   targets,
   store: SecureStore,
   fingerprint: token => digestStringAsync(CryptoDigestAlgorithm.SHA256, token),
+  eraseAccess: async guest => {
+    try {
+      const response = await fetch(`${guest.url}/v1/guests/erase`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${guest.token}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      });
+      const result = await response.json();
+      if (response.status === 202 && result?.state === 'pending') return 'pending';
+      if (response.status === 200 && result?.state === 'erased') return 'erased';
+    } catch { /* Preserve the durable pending request and retry from Settings. */ }
+    throw new KnownServiceFailure('Could not confirm account deletion. Check your connection and retry.');
+  },
   provision: async url => {
     try {
       const response = await fetch(`${url}/v1/guests`, {
@@ -36,6 +50,8 @@ const guests = createGatewayGuests({
 
 export const connectGateway = guests.connect;
 export const restoreGateway = guests.restore;
+export const productionGuestErasurePending = () => guests.erasurePending('production');
+export const eraseProductionGuest = () => guests.erase('production');
 
 type GuestJob = { state: string; transcript?: string; speakerLabeling?: SpeakerResult };
 
