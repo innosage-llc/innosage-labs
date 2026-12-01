@@ -11,3 +11,5 @@ Independent review found that a failed browser storage write left the only audio
 An empty browser Library now directs the user to Record. The real browser check starts in this empty state before exercising capture, recovery, restart and playback.
 
 The candidate passed all three platform startup gates on Mac Studio after the other jobs released their disposable simulators. A 90-second Chrome recording preserved both sound sources at seconds 2, 45 and 87 and played after a browser restart. The merge guard then observed that Labs #210 had advanced main. The integration keeps #210's native iOS controls and reapplies the existing browser recording guidance and empty Library state. Requalify the combined revision before Staging.
+
+Labs #211 then advanced the shared base with an unrelated example. The Recorder source is unchanged by that integration. The final review and merge gate bind both the new head and main.

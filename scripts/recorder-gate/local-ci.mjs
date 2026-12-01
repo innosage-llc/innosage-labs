@@ -27,7 +27,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
   }
   for (const owner of owners) {
-    if (owner === 'paper-street') {
+    if (owner === 'paper-street' || owner === 'double-exposure') {
       const cwd = join(source, 'examples', owner);
       check('npm', ['ci', '--offline', '--no-audit', '--no-fund'], cwd);
       check('npm', ['test'], cwd);

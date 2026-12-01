@@ -57,7 +57,7 @@ export function changedPaths(raw) {
 }
 const registeredExamples = new Set([
   'ai-cmo-workbench', 'ai-recorder', 'is-clean-my-mac', 'mole-disk-watch',
-  'paper-street', 'studio-workspace', 'tibo-reset-post-generator',
+  'double-exposure', 'paper-street', 'studio-workspace', 'tibo-reset-post-generator',
 ]);
 
 export function exampleScope(paths) {
