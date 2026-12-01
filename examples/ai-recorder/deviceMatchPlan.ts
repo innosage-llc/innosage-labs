@@ -40,19 +40,32 @@ export function localMatchPlan(payload: {
     if (!row || !annotation || annotation.index !== i || !Number.isSafeInteger(row.start_ms) ||
         !Number.isSafeInteger(row.end_ms) || row.start_ms < 0 || row.end_ms < row.start_ms ||
         row.end_ms > duration!) return;
-    if (row.end_ms === row.start_ms) continue;
     ordered.push({ startMs: row.start_ms, endMs: row.end_ms,
       speaker: annotation.reason === 'unique_full_coverage' && speaker.test(annotation.speaker) ? annotation.speaker : undefined });
   }
   ordered.sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs);
+  // Consecutive overlapping rows for the same confirmed speaker describe one interval.
+  // Keep other speaker and unknown rows for the conflict check below.
+  const intervals: typeof ordered = [];
+  for (const row of ordered) {
+    const last = intervals.at(-1);
+    if (row.speaker && last?.speaker === row.speaker && row.startMs < last.endMs)
+      last.endMs = Math.max(last.endMs, row.endMs);
+    else intervals.push(row);
+  }
   const spans: VoiceWindow[] = [];
   let priorEnd = 0;
   let adjacentSpeaker: string | undefined;
-  for (const [i, row] of ordered.entries()) {
-    const overlaps = row.startMs < priorEnd || (ordered[i + 1]?.startMs ?? Infinity) < row.endMs;
+  for (const [i, row] of intervals.entries()) {
+    const overlaps = row.startMs < priorEnd || (intervals[i + 1]?.startMs ?? Infinity) < row.endMs;
     priorEnd = Math.max(priorEnd, row.endMs);
     if (overlaps || !row.speaker) {
       adjacentSpeaker = undefined;
+      continue;
+    }
+    // A text timestamp can interrupt a span, but cannot supply audio bounds.
+    if (row.startMs === row.endMs) {
+      if (row.speaker !== adjacentSpeaker) adjacentSpeaker = undefined;
       continue;
     }
     const previous = spans.at(-1);

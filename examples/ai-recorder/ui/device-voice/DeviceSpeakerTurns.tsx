@@ -503,6 +503,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
 
   const profilesById = new Map(profiles.map(profile => [profile.id, profile]));
   const speakerIds = new Set(turns.map(turn => turn.speakerId).filter(numberedSpeaker));
+  const transcriptHasWindows = (windows?.length ?? 0) > 0;
   const matchAvailable = !!onMatch && speakerIds.size > 0;
   const hasSavedEdit = savedEdit != null;
   const matchIds = selectedIds.filter(id => profilesById.has(id));
@@ -1337,6 +1338,11 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
                 gap: spacing.xs, backgroundColor: palette.surface, borderRadius: spacing.sm, padding: spacing.md,
               }}>
                 <Text accessibilityRole="header" style={body}>Choose a profile for {label}</Text>
+                {!speakerHasWindows ? <Text style={muted}>
+                  {transcriptHasWindows
+                    ? `Label only is available. ${label} has no verified audio range for learning.`
+                    : `Label only is available. ${label} has no verified audio range for learning. Transcribe again with Identify speakers creates a new copy. Existing assignments stay on the original transcript.`}
+                </Text> : null}
                 {profiles.length === 0 ? <Text style={muted}>{onCreateAndAssign && onPreviewSample &&
                   windows?.some(window => window.speaker === speaker)
                   ? 'No saved voice profiles.' : 'Register a voice profile in Settings to assign a name.'}</Text> : null}
@@ -1356,22 +1362,23 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
                     </Pressable>;
                   }
                   if (choice.learningConsent) {
-                    return <View key={choice.id} style={{ gap: spacing.xs }}>
-                      <Pressable accessibilityRole="button"
+                    return <View key={choice.id} style={{
+                      gap: spacing.xs, backgroundColor: palette.background, borderRadius: spacing.sm,
+                      padding: spacing.sm, borderWidth: 1, borderColor: palette.controlBorder,
+                    }}>
+                      <Text style={body}>{choice.name}</Text>
+                      <Text style={caption}>{selected
+                        ? 'Current profile · Learns up to 2 verified samples on this phone'
+                        : 'Learns up to 2 verified samples on this phone'}</Text>
+                      <ActionButton
+                        title={selected ? 'Learn from this meeting' : 'Assign & learn'}
+                        variant="tonal"
+                        disabled={busy}
                         accessibilityLabel={selected
                           ? `Learn up to 2 samples for ${choice.name} from ${label}`
                           : `Assign ${choice.name} to ${label} and learn up to 2 samples`}
-                        accessibilityState={{ selected, disabled: busy }} disabled={busy}
                         onPress={() => { void assign(speaker, choice.id, true, { turnIndex: index }); }}
-                        style={({ pressed }) => ({
-                          justifyContent: 'center', minHeight: 48, padding: spacing.sm, borderRadius: spacing.xs,
-                          backgroundColor: selected || pressed ? palette.background : palette.surface,
-                        })}>
-                        <Text style={body}>{choice.name}</Text>
-                        <Text style={caption}>{selected
-                          ? 'Current profile · Tap to learn up to 2 samples'
-                          : 'Assign and learn up to 2 samples'}</Text>
-                      </Pressable>
+                      />
                       {!selected ? <ActionButton
                         title="Label only"
                         variant="outlined"
