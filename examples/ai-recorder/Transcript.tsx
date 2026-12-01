@@ -1,14 +1,15 @@
+import { confirmRecorderAction } from './recorderConfirm';
 import { DraftSummary } from './DraftSummary';
 import { SavedRecordingSummary, TranscriptSummary } from './TranscriptSummary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { recordingDurationMillis, supportsProUpload } from './NativeUpload';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { readTranscriptSidecar, transferTranscript } from './transcriptTransfer';
 import { randomUUID } from 'expo-crypto';
 import { draftTranscriptMarkdown, transcriptMarkdown } from './transcriptExport';
-import { File } from 'expo-file-system';
-import * as SecureStore from 'expo-secure-store';
+import { File } from './recorderFiles';
+import * as SecureStore from './credentialStore';
 import { AppHeader } from './ui/AppChrome';
 import { ActionButton } from './ui/ActionButton';
 import { RecorderGlyph } from './ui/RecorderGlyph';
@@ -50,11 +51,7 @@ const terminal = new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']);
 const speakerUnavailable = (error: unknown) => error instanceof GuestSpeakerUnavailable ||
   (error instanceof ProServiceError && error.code === 'speaker_unavailable');
 
-async function saveText(file: File, text: string) {
-  const temporary = new File(file.parentDirectory, file.name + '.pending');
-  await temporary.write(text);
-  await temporary.move(file, { overwrite: true });
-}
+import { saveRecordingText as saveText } from './saveRecordingText';
 
 type TranscriptProps = {
   recording: File;
@@ -142,7 +139,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     writeOriginal: (text: string) => saveText(original, text),
     writeSpeakers: async (speakers: SpeakerResult | undefined) => {
       if (speakers) await saveText(speakerFile, JSON.stringify(speakers));
-      else if (speakerFile.exists) speakerFile.delete();
+      else if (speakerFile.exists) await speakerFile.delete();
     },
   };
   const committedResult = () => readCommittedTranscript(original.uri, completionFiles);
@@ -306,7 +303,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   useEffect(() => {
     if (publicStore || !complete || summaryLocked) return;
     let current = true;
-    void readSavedRecordingSummary(new File(recordingUri)).then(
+    void readSavedRecordingSummary(recording).then(
       saved => { if (current) setSummaryAvailable(!!saved); },
       () => { if (current) setSummaryAvailable(false); },
     );
@@ -575,10 +572,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       } else onClose();
     };
     if (dirty) {
-      Alert.alert('Discard unsaved revision?', 'Your saved transcript will not change.', [
-        { text: 'Keep editing', style: 'cancel' },
-        { text: 'Discard', style: 'destructive', onPress: goBack },
-      ]);
+      confirmRecorderAction('Discard unsaved revision?', 'Your saved transcript will not change.', 'Discard', goBack, 'Keep editing', true);
     } else goBack();
   }
 
@@ -641,9 +635,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const iosEditing = ios && editingReader;
   const openEditor = () => {
     if (showDraftEditor) setEditingDraft(true);
-    else if (needsPlainCopy) Alert.alert('Edit a plain-text copy?', 'A new recording in Library will hold your plain-text edits. The formatted revision stays with this recording.', [
-      { text: 'Cancel', style: 'cancel' }, { text: 'Make copy', onPress: () => prepareCopy(draft) },
-    ]);
+    else if (needsPlainCopy) confirmRecorderAction('Edit a plain-text copy?', 'A new recording in Library will hold your plain-text edits. The formatted revision stays with this recording.', 'Make copy', () => prepareCopy(draft));
     else {
       beforeEdit.current = draft;
       setMessage('');

@@ -1,20 +1,14 @@
-import { fetch } from 'expo/fetch';
-import { Platform } from 'react-native';
+import { fetch } from './recorderHttp';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
-import { createGatewayGuests, provisionedGuestToken, readGuestErasureState, recorderFreeTargets, type FreeOperation, type GatewayGuest } from './GatewayGuest';
+import * as SecureStore from './credentialStore';
+import { createGatewayGuests, provisionedGuestToken, readGuestErasureState, type FreeOperation, type GatewayGuest } from './GatewayGuest';
 import type { File } from 'expo-file-system';
 import { KnownServiceFailure } from './operationRecovery';
 import type { SpeakerResult } from './transcriptCompletion';
 import type { InnoSageServiceId } from './ServiceConfig';
 import allowedTargets from './recorder-free-targets.json';
 
-import { publicStore } from './ReleaseMode';
-
-const targets = recorderFreeTargets(allowedTargets, {
-  staging: process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL,
-  production: process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL,
-}, publicStore ? 'public-store' : Platform.OS === 'android' ? 'android' : 'other');
+import { targets } from './recorderTargets';
 
 export const gatewayAvailable = (service: InnoSageServiceId) => !!targets[service];
 
