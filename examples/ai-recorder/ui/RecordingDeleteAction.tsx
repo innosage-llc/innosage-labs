@@ -45,6 +45,7 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
   return (
     <ActionButton
       title="Delete recording"
+      icon="delete"
       fullWidth={false}
       accessibilityLabel={`Delete recording ${label}`}
       variant="text"

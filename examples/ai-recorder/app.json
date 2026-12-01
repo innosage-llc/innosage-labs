@@ -29,7 +29,8 @@
           "microphonePermission": "Record audio clips you choose to save on this device."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/withRecorderGlyphAssets"
     ],
     "ios": {
       "bundleIdentifier": "co.innosage.labs.airecorder",

@@ -1,5 +1,6 @@
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { CapturePhase } from './navigation';
+import { RecorderGlyph } from './RecorderGlyph';
 import { useTheme } from './theme';
 
 /** Same Record control/label and theme; disabled because native storage is absent.
@@ -27,10 +28,9 @@ export function RecordControl({ phase }: { phase: CapturePhase; onPress: () => v
           },
         ]}
       >
-        <Image
-          accessible={false}
-          source={require('../assets/microphone-web.svg')}
-          style={{ width: 52, height: 52, tintColor: palette.onSurfaceVariant }}
+        <RecorderGlyph
+          name={phase === 'recording' ? 'stop' : 'fiber_manual_record'}
+          color={palette.onSurfaceVariant}
         />
       </View>
       <Text style={[typography.heading, styles.label, { color: palette.onSurfaceVariant }]}>

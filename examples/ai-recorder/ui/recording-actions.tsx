@@ -13,6 +13,7 @@ export function RecordingActions({ label, disabled, shareDisabled, onTranscript,
   const transcript = (
     <ActionButton
       title="Transcript"
+      icon="article"
       fullWidth={false}
       accessibilityLabel={`Transcript for ${label}`}
       variant="text"
@@ -28,6 +29,7 @@ export function RecordingActions({ label, disabled, shareDisabled, onTranscript,
       {transcript}
       <ActionButton
         title="Share audio"
+        icon="share"
         fullWidth={false}
         accessibilityLabel={`Share audio for ${label}`}
         variant="text"

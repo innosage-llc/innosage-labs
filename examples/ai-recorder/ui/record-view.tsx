@@ -3,6 +3,7 @@ import { AccessibilityInfo, Platform, ScrollView, Text, View } from 'react-nativ
 import { Host, ListItem, Text as NativeText } from '@expo/ui';
 import { ActionButton } from './ActionButton';
 import { RecordControl } from './RecordControl';
+import { RecorderGlyph } from './RecorderGlyph';
 import type { CapturePhase } from './navigation';
 import { hasSavedFeedback } from './recordFeedback';
 import { formatRecordingTime, knownRecordingDuration, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
@@ -84,13 +85,20 @@ export function RecordView({
           {message && !saved ? (
             <View style={{
               alignSelf: 'stretch',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: spacing.sm,
               backgroundColor: palette.errorContainer,
               borderRadius: 12,
               borderCurve: 'continuous',
               paddingHorizontal: spacing.lg,
               paddingVertical: spacing.md,
             }}>
-              <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.onErrorContainer, textAlign: 'center' }]}>
+              <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                <RecorderGlyph name="error" color={palette.onErrorContainer} />
+              </View>
+              <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.onErrorContainer, flexShrink: 1 }]}>
                 {message}
               </Text>
             </View>
@@ -101,30 +109,42 @@ export function RecordView({
         </View>
       </View>
       {saved && android ? (
-        <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface }}>
-          <Host matchContents={{ vertical: true }} colorScheme={mode}>
-            <ListItem onPress={onViewInLibrary} testID="last-recording-saved"
-              colors={{ containerColor: palette.inverseSurface, contentColor: palette.inverseOnSurface, supportingContentColor: palette.inversePrimary }}
-              supportingText={[savedTime, savedDuration].filter(Boolean).join(' · ') || undefined}
-              trailing={<NativeText textStyle={{ color: palette.inversePrimary, fontWeight: '600' }}>View in Library</NativeText>}>
-              <NativeText textStyle={{ fontWeight: '600', color: palette.inverseOnSurface }}>Last recording saved</NativeText>
-            </ListItem>
-          </Host>
+        <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>
+          <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+            <RecorderGlyph name="check" color={palette.inverseOnSurface} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Host matchContents={{ vertical: true }} colorScheme={mode}>
+              <ListItem onPress={onViewInLibrary} testID="last-recording-saved"
+                colors={{ containerColor: palette.inverseSurface, contentColor: palette.inverseOnSurface, supportingContentColor: palette.inversePrimary }}
+                supportingText={[savedTime, savedDuration].filter(Boolean).join(' · ') || undefined}
+                trailing={<NativeText textStyle={{ color: palette.inversePrimary, fontWeight: '600' }}>View in Library</NativeText>}>
+                <NativeText textStyle={{ fontWeight: '600', color: palette.inverseOnSurface }}>Last recording saved</NativeText>
+              </ListItem>
+            </Host>
+          </View>
         </View>
       ) : saved ? (
         <View style={{ gap: spacing.sm }}>
           <View style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: spacing.sm,
             backgroundColor: palette.inverseSurface,
             borderRadius: 12,
             borderCurve: 'continuous',
             paddingHorizontal: spacing.lg,
             paddingVertical: spacing.md,
           }}>
-            <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.inverseOnSurface, fontWeight: '600', textAlign: 'center' }]}>
+            <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+              <RecorderGlyph name="check" color={palette.inverseOnSurface} />
+            </View>
+            <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.inverseOnSurface, fontWeight: '600', flexShrink: 1 }]}>
               {message}
             </Text>
           </View>
-          <ActionButton title="View in Library" variant="tonal" onPress={onViewInLibrary} />
+          <ActionButton title="View in Library" icon="folder" variant="tonal" onPress={onViewInLibrary} />
         </View>
       ) : android && recording ? null : (
         <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>

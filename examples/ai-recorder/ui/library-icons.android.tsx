@@ -1,7 +1,7 @@
-import { Host, Icon } from '@expo/ui/jetpack-compose';
-import AudioFileIcon from '@expo/material-symbols/audio_file.xml';
+import { Host } from '@expo/ui/jetpack-compose';
 import { View } from 'react-native';
 import type { LibraryAudioIconProps } from './library-icons';
+import { ComposeRecorderGlyph } from './RecorderGlyph.android';
 import { useTheme } from './theme';
 
 export function LibraryAudioIcon({ highlighted }: LibraryAudioIconProps) {
@@ -16,7 +16,7 @@ export function LibraryAudioIcon({ highlighted }: LibraryAudioIconProps) {
       backgroundColor: highlighted ? palette.border : palette.surface,
     }}>
       <Host matchContents colorScheme={mode}>
-        <Icon source={AudioFileIcon} size={24} tint={palette.accent} />
+        <ComposeRecorderGlyph name="audio_file" color={palette.accent} />
       </Host>
     </View>
   );

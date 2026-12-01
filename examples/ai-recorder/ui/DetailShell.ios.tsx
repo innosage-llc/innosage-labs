@@ -1,8 +1,9 @@
 import { View } from 'react-native';
 import { Host } from '@expo/ui';
-import { Button, NavigationStack, RNHostView, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
-import { accessibilityLabel, disabled, labelStyle, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { Button, HStack, NavigationStack, RNHostView, Text, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
+import { accessibilityLabel, contentShape, controlSize, disabled, frame, navigationTitle, navigationBarTitleDisplayMode, shapes } from '@expo/ui/swift-ui/modifiers';
 import type { DetailShellProps } from './DetailShell';
+import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
 export function DetailShell({ title, onBack, backLabel, backDisabled = false, compactBack = false, children }: DetailShellProps) {
@@ -12,8 +13,13 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
       <Toolbar modifiers={[navigationTitle(title), navigationBarTitleDisplayMode('inline')]}>
         <RNHostView><View style={{ flex: 1, backgroundColor: palette.background }}>{children}</View></RNHostView>
         <Toolbar.Content><ToolbarItem placement="topBarLeading">
-          <Button label={backLabel} systemImage={compactBack ? 'chevron.backward' : undefined} onPress={onBack}
-            modifiers={[...(compactBack ? [labelStyle('iconOnly')] : []), disabled(backDisabled), accessibilityLabel(backLabel)]} />
+          <Button onPress={onBack}
+            modifiers={[controlSize('large'), disabled(backDisabled), accessibilityLabel(backLabel)]}>
+            <HStack spacing={4} modifiers={[frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())]}>
+              <SwiftRecorderGlyph name="arrow_back" color={backDisabled ? palette.onSurfaceVariant : palette.primary} />
+              {compactBack ? null : <Text>{backLabel}</Text>}
+            </HStack>
+          </Button>
         </ToolbarItem></Toolbar.Content>
       </Toolbar>
     </NavigationStack>

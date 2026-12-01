@@ -1,9 +1,8 @@
 import { Host } from '@expo/ui';
-import { Box, Column, Icon, Shape, Text, TextButton } from '@expo/ui/jetpack-compose';
+import { Box, Column, Shape, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { background, clip, Shapes, size } from '@expo/ui/jetpack-compose/modifiers';
-import MicrophoneIcon from '@expo/material-symbols/mic.xml';
-import StopIcon from '@expo/material-symbols/stop.xml';
 import type { CapturePhase } from './navigation';
+import { ComposeRecorderGlyph } from './RecorderGlyph.android';
 import { useTheme } from './theme';
 
 /** One Material button owns both visible hit regions and merged button semantics. */
@@ -19,8 +18,10 @@ export function RecordControl({ phase, onPress }: { phase: CapturePhase; onPress
       colors={{ contentColor: palette.onSurface, disabledContentColor: palette.onSurfaceVariant }}>
       <Column horizontalAlignment="center" verticalArrangement={{ spacedBy: spacing.md }}>
         <Box contentAlignment="center" modifiers={[size(108, 108), clip(Shapes.Circle), background(disabled ? palette.surfaceContainerHigh : palette.primary)]}>
-          <Icon source={recording || phase === 'saving' ? StopIcon : MicrophoneIcon} size={40}
-            tint={disabled ? palette.onSurfaceVariant : palette.onPrimary} />
+          <ComposeRecorderGlyph
+            name={recording ? 'stop' : 'fiber_manual_record'}
+            color={disabled ? palette.onSurfaceVariant : palette.onPrimary}
+          />
         </Box>
         <Text style={{ ...typography.heading, textAlign: 'center' }}>{label}</Text>
       </Column>

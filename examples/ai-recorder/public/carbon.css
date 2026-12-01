@@ -87,6 +87,10 @@ body {
 }
 
 .carbon-nav-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid transparent;
@@ -98,14 +102,29 @@ body {
   cursor: pointer;
 }
 
+.carbon-nav-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.carbon-nav-label {
+  min-width: 0;
+}
+
 .carbon-nav--rail .carbon-nav-item {
+  justify-content: flex-start;
   text-align: start;
 }
 
 .carbon-nav--bar .carbon-nav-item {
   flex: 1 1 0;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
-  padding-inline: 4px;
+  padding: 6px 4px;
+  font-size: 13px;
 }
 
 .carbon-nav-item:enabled:hover {
@@ -327,5 +346,29 @@ body.carbon-landing {
     background-color: Highlight;
     color: HighlightText;
     border-color: Highlight;
+  }
+}
+
+
+.recorder-glyph {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  background-color: currentColor;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+  pointer-events: none;
+}
+
+.recorder-glyph[data-recorder-glyph="arrow_back"]:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+@media (forced-colors: active) {
+  .recorder-glyph {
+    forced-color-adjust: none;
+    color: inherit !important;
   }
 }

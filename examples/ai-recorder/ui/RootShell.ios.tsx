@@ -1,8 +1,9 @@
 import { View, StatusBar } from 'react-native';
 import { Host } from '@expo/ui';
 import { Button, NavigationStack, RNHostView, TabView, Toolbar, ToolbarItem, VStack } from '@expo/ui/swift-ui';
-import { background, disabled, labelStyle, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, contentShape, controlSize, background, disabled, frame, navigationTitle, navigationBarTitleDisplayMode, shapes } from '@expo/ui/swift-ui/modifiers';
 import { destinations, type RootDestination } from './navigation';
+import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import type { RootShellProps } from './RootShell';
 import { useTheme } from './theme';
 const icons = { record: 'mic.fill', library: 'folder', settings: 'gearshape' } as const;
@@ -29,9 +30,19 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
               {action ? <Toolbar modifiers={modifiers}>
                 <VStack>{content}</VStack>
                 <Toolbar.Content><ToolbarItem placement="topBarTrailing">
-                  <Button label={action.importing ? 'Importing audio' : 'Import audio'}
-                    systemImage="square.and.arrow.down" onPress={action.onPress}
-                    modifiers={[disabled(action.disabled), labelStyle('iconOnly')]} />
+                  <Button onPress={action.onPress}
+                    modifiers={[
+                      controlSize('large'),
+                      disabled(action.disabled),
+                      accessibilityLabel(action.importing ? 'Importing audio' : 'Import audio'),
+                    ]}>
+                    <VStack modifiers={[frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())]}>
+                      <SwiftRecorderGlyph
+                        name="download"
+                        color={action.disabled ? palette.onSurfaceVariant : palette.primary}
+                      />
+                    </VStack>
+                  </Button>
                 </ToolbarItem></Toolbar.Content>
               </Toolbar> : <VStack modifiers={modifiers}>{content}</VStack>}
             </NavigationStack>
