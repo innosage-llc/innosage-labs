@@ -24,3 +24,7 @@ export const voiceModule = (Platform.OS === 'ios' || Platform.OS === 'android') 
 const environment = voiceModule?.environment;
 export const voiceService = voiceModule?.available && (environment === 'staging' || environment === 'production')
   ? environment : undefined;
+
+export function supportsVoiceRealm(id: string) {
+  return id === 'staging' ? voiceService !== undefined : id === 'production' && voiceService === 'production';
+}

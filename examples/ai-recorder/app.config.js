@@ -11,7 +11,7 @@ module.exports = ({ config }) => {
     if (process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL !== staging ||
         (iosVoice === 'production' ? process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production :
           !!process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL)) throw new Error('Invalid Free gateway inputs for this iOS release.');
-    return { ...config, ios: { ...config.ios, buildNumber: '23', infoPlist: {
+    return { ...config, ios: { ...config.ios, buildNumber: '24', infoPlist: {
       ...config.ios.infoPlist, ITSAppUsesNonExemptEncryption: false, RecorderVoiceEnvironment: iosVoice,
     } } };
   }
@@ -29,7 +29,7 @@ module.exports = ({ config }) => {
     throw new Error('The Recorder Android parity release requires the approved Production Free gateway build input.');
   }
   if ((stagingRelease || parityRelease) && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1') {
-    return { ...config, android: { ...config.android, versionCode: 27 } };
+    return { ...config, android: { ...config.android, versionCode: 28 } };
   }
   return config;
 };

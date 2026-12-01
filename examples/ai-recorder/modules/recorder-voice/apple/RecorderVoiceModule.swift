@@ -5,7 +5,11 @@ public final class RecorderVoiceModule: Module {
   #if RECORDER_CAMPLUS
   private let queue = DispatchQueue(label: "co.innosage.recorder.voice", qos: .userInitiated)
   private var environment: String { Bundle.main.object(forInfoDictionaryKey: "RecorderVoiceEnvironment") as? String ?? "" }
-  private func vault(_ scope: String) throws -> VoiceVault { try VoiceVault(scope,environment) }
+  private func vault(_ identity: String) throws -> VoiceVault {
+    let parts = identity.components(separatedBy: ":")
+    try checkVoice(parts.count == 2 && (parts[0] == "staging" || parts[0] == environment))
+    return try VoiceVault(parts[1], parts[0])
+  }
   private func sample(_ uri: String, _ consent: Bool) throws -> [Float] {
     try checkVoice(consent)
     return try VoiceExtractor().extract(AVAudioFile(forReading: VoiceAudio.source(uri,allowTake: true)))

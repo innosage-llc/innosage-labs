@@ -72,16 +72,23 @@ for (const environment of ['staging', 'production']) test(environment + ' reader
   // Even a convincing manually entered original or revision cannot establish speaker identity.
   const original = '[67:58.100 - 68:04.000] First. Second.';
   const result = { status: 'completed', requested: true, transcript: numbered };
-  const access = (op, owner, speakers = result) => deviceReaderAccess(op, environment, owner, false, original, speakers);
-  for (const op of [undefined, { ...operation, lane: 'free' }, { ...operation, workerURL: services[environment === 'staging' ? 'production' : 'staging'].workerURL }]) {
+  const access = (op, owner, speakers = result) => deviceReaderAccess(op, environment, owner, false, original, speakers, 'production');
+  for (const op of [undefined, { ...operation, lane: 'free' }]) {
     assert.match(access(op, scope).message, /no verified (Staging|Production) Pro origin/);
     assert.equal(access(op, scope).scope, undefined);
   }
+  const other = services[environment === 'staging' ? 'production' : 'staging'];
+  assert.equal(access({ ...operation, workerURL: other.workerURL }, scope).message,
+    `This meeting belongs to ${other.label}. Select that service and its original Pro account in Settings, then reopen this transcript.`);
+  assert.match(deviceReaderAccess(operation, undefined, null, false, original, result, 'production').message, /Select that service/);
+  if (environment === 'production') assert.match(deviceReaderAccess(operation, 'staging', scope, false, original, result, 'staging').message, /does not support/);
   for (const owner of [null, '2'.repeat(64)]) assert.match(access(operation, owner).message, /restore the (Staging|Production) Pro account/);
   assert.match(access(operation, undefined).message, /Checking/);
   assert.match(access({ ...operation, identifySpeakers: false }, scope).message, /no completed speaker identification/);
   assert.match(access(operation, scope, { ...result, requested: false }).message, /no completed speaker identification/);
   assert.match(access(operation, scope, { ...result, transcript: 'Speaker 1: edited' }).message, /no usable numbered labels/);
+  const fromUnsupportedSelection = deviceReaderAccess(operation, undefined, null, false, original, result, 'staging');
+  assert.match(fromUnsupportedSelection.message, environment === 'staging' ? /Select that service/ : /does not support/);
   const eligible = access(operation, scope);
   assert.equal(eligible.scope, scope);
   assert.deepEqual(eligible.meeting.turns.map(t => [t.timestamp, t.speakerId]), [

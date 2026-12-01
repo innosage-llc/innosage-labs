@@ -5,7 +5,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { ProClient } from "./ProClient";
 import { uploadRecording } from "./NativeUpload";
 import { services, serviceForWorker, SERVICE_KEY, serviceId, type ServiceId, type InnoSageServiceId } from "./ServiceConfig";
-import { voiceService } from './DeviceVoiceNative';
+import { voiceService, supportsVoiceRealm } from './DeviceVoiceNative';
 
 const clients = new Map<InnoSageServiceId, ProClient>();
 export function clientForService(id: InnoSageServiceId) {
@@ -14,7 +14,7 @@ export function clientForService(id: InnoSageServiceId) {
     const config = services[id];
     client = new ProClient(config.workerURL, config.routerURL,
       (url, init) => fetch(url, init), SecureStore, uploadRecording,
-      id === voiceService);
+      supportsVoiceRealm(id));
     clients.set(id, client);
   }
   return client;
