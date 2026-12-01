@@ -3,11 +3,14 @@ import { RecorderSwitch } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
 
-export function RetranscribeAction({ onPress, disabled }: { onPress: () => void; disabled: boolean }) {
+export function RetranscribeAction({ onPress, disabled, earlierService = false }: { onPress: () => void; disabled: boolean; earlierService?: boolean }) {
+  const title = earlierService ? 'Transcribe a new copy' : 'Transcribe again';
   function confirmRetranscription() {
     Alert.alert(
-      'Transcribe again',
-      'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
+      title,
+      earlierService
+        ? 'This keeps the earlier job and adds a copy to Library. You can review the upload before sending any audio.'
+        : 'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Continue', onPress },
@@ -15,7 +18,7 @@ export function RetranscribeAction({ onPress, disabled }: { onPress: () => void;
     );
   }
 
-  return <ActionButton title="Transcribe again" variant="outlined" disabled={disabled} onPress={confirmRetranscription} />;
+  return <ActionButton title={title} variant="outlined" disabled={disabled} onPress={confirmRetranscription} />;
 }
 
 export function SpeakerIdentificationNotice({ message }: { message: string }) {
@@ -66,7 +69,7 @@ export function InnoSageTranscriptAction({
   onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
-  const android = Platform.OS === 'android';
+  const statusFirst = Platform.OS === 'android' || publicMode;
   const body = { ...typography.body, color: palette.text };
   const muted = { ...typography.body, color: palette.muted };
   const row = { flexDirection: 'row', alignItems: 'center', gap: spacing.sm } as const;
@@ -104,13 +107,13 @@ export function InnoSageTranscriptAction({
     <View style={{ gap: spacing.md }}>
       {serviceReady || hasOperation ? (
         <View style={{ gap: spacing.xs }}>
-          {android && hasOperation ? <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+          {statusFirst && hasOperation ? <Text accessibilityRole="header" accessibilityLiveRegion="polite"
             style={[typography.heading, { color: palette.text }]}>{savedStatus}</Text> : null}
-          <Text accessibilityRole={android && hasOperation ? undefined : 'header'}
-            style={android ? muted : [typography.heading, { color: palette.text }]}>{serviceLabel}</Text>
+          <Text accessibilityRole={statusFirst && hasOperation ? undefined : 'header'}
+            style={statusFirst ? muted : [typography.heading, { color: palette.text }]}>{serviceLabel}</Text>
           {hasOperation ? (
             <>
-              {!android ? <Text accessibilityLiveRegion="polite" style={body}>{savedStatus}</Text> : null}
+              {!statusFirst ? <Text accessibilityLiveRegion="polite" style={body}>{savedStatus}</Text> : null}
               <Text style={muted}>This job keeps its original service.</Text>
             </>
           ) : null}

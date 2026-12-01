@@ -12,3 +12,5 @@ export async function transferTranscript(_filename: string, _markdown: string, _
 
 // This platform creates no private Markdown share attachment.
 export function pruneTranscriptShareCache() {}
+
+export async function forgetLocalTranscriptShares(_recordingName: string) {}

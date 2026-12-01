@@ -168,6 +168,13 @@ class RecorderDraftEditorModule : Module() {
         }
       }
     }
+    AsyncFunction("deleteDocument") { pageId: String ->
+      synchronized(diskLock) {
+        val file = document(pageId)
+        file.delete()
+        check(listOf(file.baseFile, File(file.baseFile.path + ".bak"), File(file.baseFile.path + ".new")).all { it.isMissing() })
+      }
+    }
     AsyncFunction("writeDocument") { pageId: String, contents: String ->
       require(contents.length <= MAX_MESSAGE)
       synchronized(diskLock) {

@@ -146,8 +146,7 @@ export function LibraryView({
                 textBreakStrategy="simple"
                 style={[
                   typography.heading,
-                  { color: primaryInk },
-                  Platform.OS === 'android' && { fontWeight: '500' },
+                  { color: primaryInk, fontWeight: '500' },
                 ]}
               >
                 {title}

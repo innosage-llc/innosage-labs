@@ -1,4 +1,5 @@
 import { Alert, Platform } from 'react-native';
+import { voiceService } from '../DeviceVoiceNative';
 import { ActionButton } from './ActionButton';
 
 export type RecordingDeleteActionProps = {
@@ -11,7 +12,8 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
   const title = 'Delete recording?';
   const message =
     `Delete "${label}"?\n\n` +
-    'This deletes the recording and saved Recorder data from this iPhone. Shared and service copies are separate.';
+    'This deletes the recording and saved Recorder data from this device. Shared and service copies are separate.' +
+    (voiceService ? ' Voice samples already saved to a voice profile remain there.' : '');
 
   const handlePress = () => {
     if (disabled) return;
@@ -45,6 +47,7 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
   return (
     <ActionButton
       title="Delete recording"
+      destructive
       icon="delete"
       fullWidth={false}
       accessibilityLabel={`Delete recording ${label}`}

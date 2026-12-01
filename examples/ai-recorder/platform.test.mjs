@@ -44,7 +44,7 @@ test('iOS entry graph selects native SwiftUI adapters and never imports Compose 
     assert.ok(!file.endsWith('.android.ts') && !file.endsWith('.android.tsx'));
   }
   for (const name of ['DeviceVoiceScreens.native.tsx', 'enrollmentMedia.ts', 'NativeUpload.native.ts', 'ProSettings.tsx', 'PlaybackSeek.ios.tsx', 'RecorderSwitch.ios.tsx', 'ServiceChoice.ios.tsx',
-    'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RootShell.ios.tsx']) {
+    'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RecordingDetailControls.ios.tsx', 'ui/GuestErasureSettings.ios.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.ios.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
 });
@@ -55,13 +55,13 @@ test('iOS seek uses a 0-to-duration range rather than SwiftUI default 0-to-1', (
   assert.match(seek, /<Slider \{\.\.\.props\} min=\{0\}/);
   assert.match(seek, /enabled, label, onValueChangeFinished, \.\.\.props/);
   assert.match(files.get(resolve(root, 'App.tsx')), /<RecordingDetail\b[\s\S]*?seek=\{detailOwnsPlayer[^\n]*\{\s*max: playback\.duration/);
-  assert.match(files.get(resolve(root, 'ui/recording-detail.tsx')), /<PlaybackSeek\s+\{\.\.\.activeSeek\}/);
+  assert.match(files.get(resolve(root, 'ui/recording-detail.native.tsx')), /<PlaybackSeek\s+\{\.\.\.seek\}/);
 });
 
 test('Android retains its Compose controls and bounded native uploader', () => {
   const files = graph('android');
   for (const name of ['ProSettings.tsx', 'PlaybackSeek.tsx', 'RecorderSwitch.tsx', 'NativeUpload.native.ts', 'ui/RecordControl.android.tsx',
-    'ui/recording-detail.android.tsx', 'ui/RootShell.tsx']) {
+    'ui/recording-detail.native.tsx', 'ui/RecordingDetailControls.tsx', 'ui/GuestErasureSettings.android.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
   assert.match(files.get(resolve(root, 'NativeUpload.native.ts')), /supportsProUpload = true/);
@@ -103,10 +103,10 @@ test('Pro upload cannot reserve an operation on unsupported platforms', () => {
   const transcript = readFileSync(resolve(root, 'Transcript.tsx'), 'utf8');
   const submit = transcript.slice(transcript.indexOf('async function submit()'));
   assert.match(submit, /if \(!supportsPro && \(usePro \|\| \(service === 'production' && !gatewayAvailable\('production'\)\)\)\) return/);
-  assert.match(submit, /if \(iosAppStore && \(service !== 'production' \|\| usePro \|\| identifySpeakers\)\) return/);
+  assert.match(submit, /if \(publicStore && \(service !== 'production' \|\| usePro \|\| identifySpeakers\)\) return/);
   const request = transcript.slice(transcript.indexOf('async function request('), transcript.indexOf('async function submit()'));
-  assert.match(request, /if \(iosAppStore \|\| \(upload && !supportsPro\)\) throw new Error/);
-  assert.match(transcript, /const supportsPro = supportsProUpload && !iosAppStore/);
+  assert.match(request, /if \(publicStore \|\| \(upload && !supportsPro\)\) throw new Error/);
+  assert.match(transcript, /const supportsPro = supportsProUpload && !publicStore/);
 });
 
 test('iOS offers only usable defaults and routes a remembered Production choice to a supported service', () => {

@@ -15,6 +15,18 @@
         "simulator": false,
         "buildConfiguration": "Release"
       }
+    },
+    "playstore": {
+      "distribution": "store",
+      "developmentClient": false,
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_RECORDER_ANDROID_STORE": "1",
+        "EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL": "https://speech-router.innosage.co:8443/recorder"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {

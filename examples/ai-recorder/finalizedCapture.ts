@@ -9,3 +9,5 @@ export type CapturePersistence = {
 export function getFinalizedCapture(
   _recorder: AudioRecorder, _options: Parameters<AudioRecorder['prepareToRecordAsync']>[0],
 ): CapturePersistence | undefined { return undefined; }
+
+export function forgetLocalCapture(_name: string) {}
