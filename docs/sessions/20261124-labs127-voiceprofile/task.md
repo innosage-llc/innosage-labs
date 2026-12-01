@@ -7,3 +7,5 @@
 - Preserve accepted Qwen source row order and timestamp points; never synthesize durations or named matches for point ranges.
 
 Android offline correction verification passed for learning, undo, reassignment and cold reopen. The shared assignment and undo handlers now reject queued taps after backgrounding or unmounting.
+
+iPhone recording deletion now discloses retention of previously saved voice profile samples.
