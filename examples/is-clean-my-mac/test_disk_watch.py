@@ -69,7 +69,7 @@ class DiskWatchTests(unittest.TestCase):
             with patch.multiple(watch, HOME_DIR=home, WATCHED={"Simulator devices": devices,
                                 "Home Git database": git}), patch.object(watch, "probe_command", probe), \
                     patch.object(watch, "docker_cache", return_value=("20 GB", "12 GB (60%)")):
-                report = watch.urgent_report("mo", 30 * watch.GB, deadline)
+                report, sizes = watch.urgent_report("mo", 30 * watch.GB, deadline)
             self.assertEqual(len(command_deadlines), 4)
             self.assertEqual(len(set(command_deadlines)), 1)
             self.assertLess(command_deadlines[0], deadline)
@@ -77,13 +77,14 @@ class DiskWatchTests(unittest.TestCase):
             self.assertIn("CI workspace | — | Timed out", report)
             self.assertIn("Home Git directory | 0.0 GB | Partial lower bound", report)
             self.assertIn(uuid, report)
+            self.assertEqual(sizes["Simulator devices"]["status"], "partial")
             self.assertNotIn("full device reset", report)
             self.assertLess(report.index("| Docker build cache"), report.index("| Xcode simulator"))
 
     def test_urgent_check_routes_at_threshold_without_using_regular_scan(self):
         with TemporaryDirectory() as temporary, patch.object(watch, "DATA_DIR", Path(temporary)), \
                 patch.object(watch, "startup_available", return_value=40 * watch.GB - 1), \
-                patch.object(watch, "urgent_report", return_value="urgent report\n") as triage, \
+                patch.object(watch, "urgent_report", return_value=("urgent report\n", {})) as triage, \
                 patch.object(watch, "collect") as collect, redirect_stdout(StringIO()) as stdout:
             watch.check(None, False)
             self.assertEqual((Path(temporary) / "latest-alert.md").read_text(), "urgent report\n")
@@ -93,6 +94,18 @@ class DiskWatchTests(unittest.TestCase):
             with patch.object(watch, "startup_available", return_value=40 * watch.GB), \
                     self.assertRaisesRegex(ValueError, "Mole executable"):
                 watch.check(None, False)
+
+    def test_two_same_day_urgent_checks_record_samples_and_notify_once(self):
+        with TemporaryDirectory() as temporary, patch.object(watch, "DATA_DIR", Path(temporary)), \
+                patch.object(watch, "startup_available", return_value=39 * watch.GB), \
+                patch.object(watch, "urgent_report", return_value=("urgent\n", {})), \
+                patch.object(watch, "probe_command") as notify, redirect_stdout(StringIO()):
+            watch.check(None, True)
+            watch.check(None, True)
+            notify.assert_called_once()
+            samples = json.loads((Path(temporary) / "history.json").read_text())
+            self.assertEqual([sample["alert"] for sample in samples], ["Urgent", "Urgent"])
+            self.assertEqual([sample.get("notification") for sample in samples], ["requested", None])
 
     def test_probe_enforces_deadline_on_real_subprocess(self):
         started = monotonic()

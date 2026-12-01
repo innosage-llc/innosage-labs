@@ -925,7 +925,37 @@ def urgent_report(mole, free, deadline):
         lines.append(f"Xcode simulator inventory · {devices['status'].lower()}.")
     lines += ["", "Folder sizes are measurements. Docker reports a reclaimable estimate.",
               "Review simulator UUIDs, completed CI outputs and Git ownership before approving exact removals."]
-    return "\n".join(lines) + "\n"
+    watched = dict(zip(WATCHED, (results[labels[0]], results[labels[2]])))
+    return "\n".join(lines) + "\n", watched
+
+
+def publish_check(review, sample, history, history_path, notifications, deadline=None):
+    now = datetime.fromisoformat(sample["at"])
+    atomic_write(DATA_DIR / "latest.md", review.encode())
+    if sample["alert"]:
+        atomic_write(DATA_DIR / "latest-alert.md", review.encode())
+        today = now.astimezone().date()
+        already_notified = any(
+            old.get("notification") == "requested" and old["alert"] == sample["alert"]
+            and datetime.fromisoformat(old["at"]).astimezone().date() == today
+            for old in history
+        )
+        if notifications and not already_notified:
+            body = " · ".join(sample["reasons"]) + ". See the latest alert report."
+            title = f"is-clean-my-mac · {sample['alert']}"
+            try:
+                if deadline is not None:
+                    probe_command(["/usr/bin/osascript", "-e", NOTIFICATION_SCRIPT, title, body],
+                                  deadline - 0.25)
+                else:
+                    run(["/usr/bin/osascript", "-", title, body], input_text=NOTIFICATION_SCRIPT)
+                sample["notification"] = "requested"
+            except (OSError, subprocess.SubprocessError):
+                sample["notification"] = "failed"
+    history.append(sample)
+    recent = [old for old in history if now - datetime.fromisoformat(old["at"]) <= timedelta(days=45)]
+    atomic_write(history_path, json.dumps(recent[-180:], indent=2).encode())
+    print(review, end="")
 
 
 def check(mole, notifications):
@@ -933,53 +963,27 @@ def check(mole, notifications):
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (DATA_DIR / "check.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        history_path = DATA_DIR / "history.json"
+        history = json.loads(history_path.read_text()) if history_path.exists() else []
+        scan_started_at = datetime.now(timezone.utc)
         free = startup_available()
         if free < URGENT_FREE:
-            review = urgent_report(mole, free, deadline)
-            atomic_write(DATA_DIR / "latest.md", review.encode())
-            atomic_write(DATA_DIR / "latest-alert.md", review.encode())
-            print(review, end="", flush=True)
-            if notifications:
-                try:
-                    probe_command(["/usr/bin/osascript", "-e", 'display notification "Open the latest disk triage." with title "is-clean-my-mac · Urgent"'], deadline)
-                except (OSError, subprocess.SubprocessError):
-                    pass
+            review, sizes = urgent_report(mole, free, deadline)
+            sample = {"free": free, "sizes": sizes, "alert": "Urgent", "reasons": [f"{gb(free)} free"],
+                      "at": datetime.now(timezone.utc).isoformat(),
+                      "scan_started_at": scan_started_at.isoformat(), "mole": "urgent-triage"}
+            publish_check(review, sample, history, history_path, notifications, deadline)
             return
         if not mole:
             raise ValueError("Mole executable not found")
         version = macos_mole_version(run([mole, "--version"]))
-        history_path = DATA_DIR / "history.json"
-        history = json.loads(history_path.read_text()) if history_path.exists() else []
-        scan_started_at = datetime.now(timezone.utc)
         sample, details, devices, objects, unavailable = collect(mole)
         now = datetime.now(timezone.utc)
         sample.update(at=now.isoformat(), scan_started_at=scan_started_at.isoformat(), mole=version)
         growth = growth_for(sample, history)
         sample["alert"], sample["reasons"] = alert_for(sample, growth, unavailable)
         review = report(sample, growth, details, devices, objects, unavailable)
-        atomic_write(DATA_DIR / "latest.md", review.encode())
-        if sample["alert"]:
-            atomic_write(DATA_DIR / "latest-alert.md", review.encode())
-            today = now.astimezone().date()
-            already_notified = any(
-                old.get("notification") == "requested" and old["alert"] == sample["alert"]
-                and datetime.fromisoformat(old["at"]).astimezone().date() == today
-                for old in history
-            )
-            if notifications and not already_notified:
-                try:
-                    body = " · ".join(sample["reasons"]) + ". See the latest alert report."
-                    run(
-                        ["/usr/bin/osascript", "-", f"is-clean-my-mac · {sample['alert']}", body],
-                        input_text=NOTIFICATION_SCRIPT,
-                    )
-                    sample["notification"] = "requested"
-                except (OSError, subprocess.SubprocessError):
-                    sample["notification"] = "failed"
-        history.append(sample)
-        recent = [old for old in history if now - datetime.fromisoformat(old["at"]) <= timedelta(days=45)]
-        atomic_write(history_path, json.dumps(recent[-180:], indent=2).encode())
-        print(review, end="")
+        publish_check(review, sample, history, history_path, notifications)
 
 
 def main():
@@ -1033,7 +1037,8 @@ def main():
             usage(None, None, args.limit, args.timeout)
         elif args.command == "triage":
             deadline = monotonic() + args.timeout
-            print(urgent_report(shutil.which(args.mole), startup_available(), deadline), end="")
+            preview, _ = urgent_report(shutil.which(args.mole), startup_available(), deadline)
+            print(preview, end="")
         elif args.command == "check":
             check(shutil.which(args.mole), args.notify)
         elif args.command in ("update", "install"):
