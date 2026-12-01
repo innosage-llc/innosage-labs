@@ -105,7 +105,6 @@ try {
     }
   });
   const uploads = [];
-  page.on('request', req => { if (!['HEAD','GET','OPTIONS'].includes(req.method())) uploads.push(req.method()); });
   await page.goto(target);
   const start = page.getByRole('button', { name: 'Start recording', exact: true });
   await start.waitFor();
@@ -113,8 +112,12 @@ try {
   await page.getByText('No recordings yet',{exact:true}).waitFor();
   await page.getByRole('button', {name:'Record',exact:true}).click();
   await start.waitFor();
-  assert.equal(await page.evaluate(() => window.captureAudit.calls.length), 0);
   await page.bringToFront();
+  // The public host sends its own page-load checks. Observe every write from
+  // before the first capture gesture through recording, saving and download recovery.
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.evaluate(() => window.captureAudit.calls.length), 0);
+  page.on('request', req => { if (!['HEAD','GET','OPTIONS'].includes(req.method())) uploads.push(req.method()); });
   await start.click();
   const stop = page.getByRole('button', { name: 'Stop and save recording', exact: true });
   await stop.waitFor({ timeout: 20000 });
