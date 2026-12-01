@@ -59,7 +59,12 @@ export async function startMeetingCapture(signal: AbortSignal, onFinish: (result
       video: { displaySurface: 'browser' }, audio: { echoCancellation: false, suppressLocalAudioPlayback: false },
       systemAudio: 'include', windowAudio: 'window', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
     } as const;
-    const display = await navigator.mediaDevices.getDisplayMedia(options).catch(() => { throw new Error(shareError); });
+    const display = await navigator.mediaDevices.getDisplayMedia(options).catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === 'InvalidStateError') {
+        throw new Error('Return to the Recorder tab and click Record to choose your meeting audio.');
+      }
+      throw new Error(shareError);
+    });
     own(display);
     const surface = display.getVideoTracks()[0]?.getSettings().displaySurface;
     const sharedAudio = display.getAudioTracks()[0];

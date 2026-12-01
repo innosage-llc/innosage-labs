@@ -95,7 +95,10 @@ try {
       const original = devices[name].bind(devices);
       devices[name] = async options => {
         window.captureAudit.calls.push({ name, camera: name === 'getUserMedia' && options.video !== false && !!options.video });
-        const stream = await original(options);
+        const stream = await original(options).catch(e => {
+          window.captureAudit.error = {name:e.name,message:e.message};
+          throw e;
+        });
         window.captureAudit.tracks.push(...stream.getTracks());
         return stream;
       };
@@ -107,6 +110,7 @@ try {
   const start = page.getByRole('button', { name: 'Start recording', exact: true });
   await start.waitFor();
   assert.equal(await page.evaluate(() => window.captureAudit.calls.length), 0);
+  await page.bringToFront();
   await start.click();
   const stop = page.getByRole('button', { name: 'Stop and save recording', exact: true });
   await stop.waitFor({ timeout: 20000 });
@@ -127,6 +131,39 @@ try {
   await page.getByRole('button', { name: 'View in Library' }).click();
   await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.captureAudit.tracks.every(t => t.readyState === 'ended')), true);
+  // Force one quota failure after a real first save. Keep the only pending Blob
+  // until the user explicitly confirms a downloaded copy; never replace it.
+  await page.getByRole('button',{name:'Record',exact:true}).click();
+  await page.evaluate(() => {
+    const native = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function(...args) {
+      if (this.name === 'files') throw new DOMException('Test quota','QuotaExceededError');
+      return native.apply(this,args);
+    };
+  });
+  await page.bringToFront();
+  await start.click();
+  await stop.waitFor({timeout:10000}).catch(async e => {
+    const state = await page.evaluate(() => ({visible:document.body.innerText,calls:window.captureAudit.calls,error:window.captureAudit.error}));
+    throw new Error('Second capture did not start: ' + JSON.stringify(state));
+  });
+  await page.waitForTimeout(1350);
+  await stop.click();
+  const recover = page.getByRole('button', {name:'Download unsaved audio',exact:true});
+  await recover.waitFor();
+  assert.equal(await start.isVisible(), false);
+  const confirmCopy = page.getByRole('button',{name:'I saved my copy',exact:true});
+  assert.equal(await confirmCopy.isVisible(), false);
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  assert.equal(await guarded(),true);
+  const fallbackDownload = page.waitForEvent('download');
+  await recover.click();
+  assert.equal(await (await fallbackDownload).failure(), null);
+  assert.equal(await guarded(),true);
+  await confirmCopy.click();
+  await start.waitFor();
+  assert.equal(await guarded(),false);
+  receipt.quotaRecovery = 'only pending audio retained and leave warning active until explicit download acknowledgement';
   assert.deepEqual(uploads, []);
   await context.close();
   context = await openBrowser();

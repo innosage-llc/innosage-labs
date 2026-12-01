@@ -190,6 +190,7 @@ function RecorderWebScreen() {
     available,
     captureLabel,
     unsaved,
+    acknowledgeDownloadedCopy,
     start,
     stop,
   } = useMeetingAudio();
@@ -199,6 +200,7 @@ function RecorderWebScreen() {
 
   const [selectedUri, setSelectedUri] = useState<string>();
   const [unsavedUrl, setUnsavedUrl] = useState<string>();
+  const [downloadedUnsavedCopy, setDownloadedUnsavedCopy] = useState(false);
 
   const selectedRecording = destination === 'library' && selectedUri
     ? recordings.find(item => item.uri === selectedUri)
@@ -226,10 +228,12 @@ function RecorderWebScreen() {
   }, [showPro]);
 
   useEffect(() => {
+    setDownloadedUnsavedCopy(false);
     if (!unsaved) {
       setUnsavedUrl(undefined);
       return;
     }
+    dispatchHandoff({ type: 'reset' });
     const url = URL.createObjectURL(unsaved.blob);
     setUnsavedUrl(url);
     return () => {
@@ -302,7 +306,7 @@ function RecorderWebScreen() {
       stop();
       return;
     }
-    if (!available || phase !== 'idle') return;
+    if (!available || phase !== 'idle' || unsaved) return;
     // Invoke synchronously inside the tap callback before any await so browser capture keeps user activation.
     start();
     closePlayback();
@@ -310,9 +314,22 @@ function RecorderWebScreen() {
     setNotice('');
   }
 
-  const captureMessage = (unsaved && !savedUri) || (savedUri && !handoff.savedUri) ? '' : message;
+  function handleDownloadUnsaved() {
+    if (!unsaved || !unsavedUrl) return;
+    downloadBlobUrl(unsavedUrl, unsaved.filename);
+    setDownloadedUnsavedCopy(true);
+  }
+
+  function handleAcknowledgeUnsavedCopy() {
+    setDownloadedUnsavedCopy(false);
+    acknowledgeDownloadedCopy();
+  }
+
+  const unsavedMessage =
+    (!savedUri && message) || 'Not saved on this device. Download this audio now to keep a copy.';
+  const captureMessage = unsaved || (savedUri && !handoff.savedUri) ? '' : message;
   const activeMessage = captureMessage || notice;
-  const showSavedFeedback = hasSavedFeedback(phase, handoff.savedUri, activeMessage);
+  const showSavedFeedback = !unsaved && hasSavedFeedback(phase, handoff.savedUri, activeMessage);
   const showShellNotice = Boolean(
     activeMessage &&
       destination !== 'record' &&
@@ -363,7 +380,7 @@ function RecorderWebScreen() {
           />
         </View>
       ) : null}
-      {unsaved && unsavedUrl ? (
+      {unsaved && destination !== 'record' ? (
         <View
           style={[
             styles.unsavedBanner,
@@ -381,15 +398,24 @@ function RecorderWebScreen() {
             accessibilityLiveRegion="polite"
             style={[typography.body, { color: palette.onErrorContainer, fontWeight: '600' }]}
           >
-            {(!savedUri && message) || 'Not saved on this device. Download this audio now to keep a copy.'}
+            {unsavedMessage}
           </Text>
-          <View style={{ alignItems: 'flex-start' }}>
+          <View style={[styles.unsavedActions, { gap: spacing.sm }]}>
             <ActionButton
-              title="Download audio"
+              title="Download unsaved audio"
               variant="primary"
               fullWidth={false}
-              onPress={() => downloadBlobUrl(unsavedUrl, unsaved.filename)}
+              disabled={!unsavedUrl}
+              onPress={handleDownloadUnsaved}
             />
+            {downloadedUnsavedCopy ? (
+              <ActionButton
+                title="I saved my copy"
+                variant="tonal"
+                fullWidth={false}
+                onPress={handleAcknowledgeUnsavedCopy}
+              />
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -418,16 +444,67 @@ function RecorderWebScreen() {
         </View>
       ) : null}
       {destination === 'record' ? (
-        <RecordView
-          phase={phase}
-          message={activeMessage}
-          durationMillis={durationMillis}
-          savedUri={handoff.savedUri}
-          savedRecording={recordings.find(item => item.uri === handoff.savedUri)}
-          helperText={helperText}
-          onPressRecord={handlePressRecord}
-          onViewInLibrary={viewSavedRecording}
-        />
+        unsaved ? (
+          <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
+            <View
+              style={[
+                styles.errorBox,
+                {
+                  backgroundColor: palette.errorContainer,
+                  padding: spacing.lg,
+                  gap: spacing.md,
+                },
+              ]}
+            >
+              <Text
+                accessibilityRole="header"
+                style={[typography.title, { color: palette.onErrorContainer }]}
+              >
+                Recording not saved
+              </Text>
+              <Text
+                accessibilityLiveRegion="polite"
+                selectable
+                style={[typography.body, { color: palette.onErrorContainer }]}
+              >
+                {unsavedMessage}
+              </Text>
+              <Text style={[typography.caption, { color: palette.onErrorContainer }]}>
+                {downloadedUnsavedCopy
+                  ? 'Confirm your download finished, download again if needed, or select I saved my copy to clear this notice and record again.'
+                  : 'New recording is paused until you download this audio and confirm you saved your copy.'}
+              </Text>
+              <View style={[styles.unsavedActions, { gap: spacing.sm }]}>
+                <ActionButton
+                  title="Download unsaved audio"
+                  variant="primary"
+                  fullWidth={false}
+                  disabled={!unsavedUrl}
+                  onPress={handleDownloadUnsaved}
+                />
+                {downloadedUnsavedCopy ? (
+                  <ActionButton
+                    title="I saved my copy"
+                    variant="tonal"
+                    fullWidth={false}
+                    onPress={handleAcknowledgeUnsavedCopy}
+                  />
+                ) : null}
+              </View>
+            </View>
+          </ScrollView>
+        ) : (
+          <RecordView
+            phase={phase}
+            message={activeMessage}
+            durationMillis={durationMillis}
+            savedUri={handoff.savedUri}
+            savedRecording={recordings.find(item => item.uri === handoff.savedUri)}
+            helperText={helperText}
+            onPressRecord={handlePressRecord}
+            onViewInLibrary={viewSavedRecording}
+          />
+        )
       ) : destination === 'settings' ? (
         <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
           <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>
@@ -495,6 +572,11 @@ const styles = StyleSheet.create({
   },
   unsavedBanner: {
     alignSelf: 'stretch',
+  },
+  unsavedActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
   },
   notice: { padding: 16, gap: 8 },
   errorBox: { borderRadius: 12, borderCurve: 'continuous' },

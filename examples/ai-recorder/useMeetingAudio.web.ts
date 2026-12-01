@@ -13,6 +13,7 @@ export function useMeetingAudio() {
   const [savedUri, setSavedUri] = useState<string>();
   const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
   const [unsaved, setUnsaved] = useState<{ blob: Blob; filename: string }>();
+  const pendingCopy = useRef(false);
   const mounted = useRef(false);
   const active = useRef<AbortController | undefined>(undefined);
   const running = useRef<Awaited<ReturnType<typeof startMeetingCapture>> | undefined>(undefined);
@@ -29,7 +30,7 @@ export function useMeetingAudio() {
       if (mounted.current) setMessage('Local Library storage is unavailable. You can download your recording after stopping.');
     });
     const leave = (event: BeforeUnloadEvent) => {
-      if (active.current) { event.preventDefault(); event.returnValue = true; }
+      if (active.current || pendingCopy.current) { event.preventDefault(); event.returnValue = true; }
     };
     const abort = () => active.current?.abort();
     window.addEventListener('beforeunload', leave);
@@ -50,7 +51,7 @@ export function useMeetingAudio() {
   }, [phase]);
 
   function start() {
-    if (active.current) return;
+    if (active.current || pendingCopy.current) return;
     const controller = new AbortController();
     active.current = controller;
     setMessage(''); setSavedUri(undefined); setDuration(0); setCaptureLabel('');
@@ -72,6 +73,7 @@ export function useMeetingAudio() {
       } catch {
         if (updateCurrent()) {
           if (blob.size) {
+            pendingCopy.current = true;
             setUnsaved({ blob, filename });
             setMessage('Local storage could not save this recording. Download the audio before leaving.');
           } else setMessage('No audio was recorded. Check the shared audio source and microphone, then try again.');
@@ -94,11 +96,16 @@ export function useMeetingAudio() {
       if (active.current === controller) active.current = undefined;
     });
   }
+  function acknowledgeDownloadedCopy() {
+    pendingCopy.current = false;
+    setUnsaved(undefined);
+    setMessage('');
+  }
   function stop() {
     if (!running.current) return;
     setPhase('saving');
     running.current.stop();
   }
   return { phase, message, durationMillis, savedUri, recordings, available: meetingCaptureSupported(),
-    captureLabel, unsaved, start, stop };
+    captureLabel, unsaved, acknowledgeDownloadedCopy, start, stop };
 }
