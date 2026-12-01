@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { meetingCaptureSupported, startMeetingCapture } from './meetingCapture.web.ts';
+
+function track(kind) {
+  return Object.assign(new EventTarget(), { kind, readyState:'live', label: kind,
+    stop() { this.readyState = 'ended'; }, getSettings() { return {displaySurface:'browser'}; } });
+}
+class Stream {
+  constructor(tracks) { this.tracks = tracks; }
+  getAudioTracks() { return this.tracks.filter(t => t.kind === 'audio'); }
+  getVideoTracks() { return this.tracks.filter(t => t.kind === 'video'); }
+  getTracks() { return this.tracks; }
+}
+function browser(t, mediaDevices) {
+  const fakeEncoder = class {
+    static isTypeSupported() { return true; }
+    constructor(stream, options) {
+      assert.deepEqual(stream.getTracks().map(t => t.kind), ['audio']);
+      this.mimeType = options.mimeType;
+    }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      queueMicrotask(() => {
+        this.ondataavailable({data:new Blob(['synthetic'])});
+        this.onstop();
+      });
+    }
+  };
+  const globals = {
+    navigator: { mediaDevices }, window:{isSecureContext:true}, MediaRecorder:fakeEncoder, MediaStream:Stream,
+    AudioContext:class {
+      state = 'running'; async resume() {} async close() { this.state = 'closed'; }
+      createMediaStreamDestination() { return {stream:new Stream([track('audio')])}; }
+      createGain() { return {gain:{},connect(){}}; }
+      createMediaStreamSource() { return {connect(){}}; }
+    },
+  };
+  for (const [name,value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{ value, configurable:true });
+    t.after(() => previous ? Object.defineProperty(globalThis,name,previous) : delete globalThis[name]);
+  }
+}
+test('microphone-only browsers explain that meeting audio is unavailable before capture', t => {
+  browser(t,{getUserMedia(){}});
+  assert.equal(meetingCaptureSupported(),false);
+});
+test('cancelling sharing never opens the microphone', async t => {
+  let mic = 0;
+  browser(t,{async getDisplayMedia(){throw new Error('cancel');},getUserMedia(){mic++;}});
+  await assert.rejects(startMeetingCapture(new AbortController().signal,assert.fail), /sharing did not start/);
+  assert.equal(mic,0);
+});
+test('a selected surface without sound releases the display and leaves the microphone closed', async t => {
+  const video = track('video'); let mic = 0;
+  browser(t,{async getDisplayMedia(){return new Stream([video]);},getUserMedia(){mic++;}});
+  await assert.rejects(startMeetingCapture(new AbortController().signal,assert.fail), /no meeting audio/);
+  assert.equal(video.readyState,'ended'); assert.equal(mic,0);
+});
+test('denied microphone releases shared audio and display', async t => {
+  const video=track('video'), output=track('audio');
+  browser(t,{async getDisplayMedia(){return new Stream([video, output]);},async getUserMedia(){throw new Error('denied');}});
+  await assert.rejects(startMeetingCapture(new AbortController().signal,assert.fail),/Microphone access/);
+  assert.deepEqual([video.readyState, output.readyState],['ended','ended']);
+});
+test('leaving while the microphone prompt is open releases even a late grant', async t => {
+  const video=track('video'), output=track('audio'), mic=track('audio'), controller=new AbortController();
+  let grant;
+  browser(t,{async getDisplayMedia(){return new Stream([video,output]);},getUserMedia(){return new Promise(r=>{grant=r;});}});
+  const attempt=startMeetingCapture(controller.signal,assert.fail);
+  await new Promise(r=>setImmediate(r)); controller.abort();
+  assert.equal(output.readyState,'ended'); grant(new Stream([mic]));
+  await assert.rejects(attempt,/Sharing ended/); assert.equal(mic.readyState,'ended');
+});
+test('ending shared audio saves the captured portion once and releases both sources', async t => {
+  const video=track('video'), output=track('audio'), mic=track('audio'), results=[];
+  browser(t,{async getDisplayMedia(){return new Stream([video,output]);},async getUserMedia(constraints){
+    assert.equal(constraints.video,false);
+    return new Stream([mic]); }});
+  const session=await startMeetingCapture(new AbortController().signal, result=>results.push(result));
+  assert.equal(video.readyState,'ended'); output.dispatchEvent(new Event('ended')); session.stop();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(results.length,1);assert.ok(results[0].blob.size>0);
+  assert.match(results[0].interruption,/sharing ended/);assert.equal(mic.readyState,'ended');
+});

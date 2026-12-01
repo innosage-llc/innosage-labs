@@ -71,6 +71,7 @@ export async function webObservation({ source, directory, output, fault, onFault
       },
       onReady: async () => { if (fault === 'terminate') termination = setTimeout(() => void page.close().then(onFault).catch(() => {}), 1000); },
       responsive: async () => {
+        requireThat(await control.isEnabled(), 'desktop Chromium Record control is disabled');
         await page.getByRole('button', { name: 'Library', exact: true }).click();
         await page.getByRole('heading', { name: 'Library', exact: true }).waitFor({ state: 'visible' });
         await page.getByRole('button', { name: 'Record', exact: true }).click();
