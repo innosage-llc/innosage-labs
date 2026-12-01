@@ -1,7 +1,7 @@
 import { View } from 'react-native';
 import { Host } from '@expo/ui';
 import { Button, HStack, NavigationStack, RNHostView, Text, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
-import { accessibilityLabel, disabled, frame, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, contentShape, controlSize, disabled, frame, navigationTitle, navigationBarTitleDisplayMode, shapes } from '@expo/ui/swift-ui/modifiers';
 import type { DetailShellProps } from './DetailShell';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
@@ -14,8 +14,8 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
         <RNHostView><View style={{ flex: 1, backgroundColor: palette.background }}>{children}</View></RNHostView>
         <Toolbar.Content><ToolbarItem placement="topBarLeading">
           <Button onPress={onBack}
-            modifiers={[frame({ minWidth: 44, minHeight: 44 }), disabled(backDisabled), accessibilityLabel(backLabel)]}>
-            <HStack spacing={4}>
+            modifiers={[controlSize('large'), disabled(backDisabled), accessibilityLabel(backLabel)]}>
+            <HStack spacing={4} modifiers={[frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())]}>
               <SwiftRecorderGlyph name="arrow_back" color={backDisabled ? palette.onSurfaceVariant : palette.primary} />
               {compactBack ? null : <Text>{backLabel}</Text>}
             </HStack>

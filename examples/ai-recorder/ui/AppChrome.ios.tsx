@@ -1,6 +1,6 @@
 import { Host } from '@expo/ui';
 import { Button, HStack, NavigationStack, Text, Toolbar, ToolbarItem, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, disabled, foregroundStyle, navigationTitle, navigationBarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, contentShape, controlSize, disabled, foregroundStyle, frame, navigationTitle, navigationBarTitleDisplayMode, shapes } from '@expo/ui/swift-ui/modifiers';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
@@ -15,8 +15,8 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
       <Toolbar modifiers={[navigationTitle(title), navigationBarTitleDisplayMode('inline')]}>
         <VStack>{null}</VStack>
         <Toolbar.Content>{onBack ? <ToolbarItem placement="topBarLeading">
-          <Button onPress={onBack} modifiers={[disabled(backDisabled), accessibilityLabel(backLabel)]}>
-            <HStack spacing={spacing.xs}>
+          <Button onPress={onBack} modifiers={[controlSize('large'), disabled(backDisabled), accessibilityLabel(backLabel)]}>
+            <HStack spacing={spacing.xs} modifiers={[frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())]}>
               <SwiftRecorderGlyph name="arrow_back" color={backColor} />
               <Text modifiers={[foregroundStyle(backColor)]}>Back</Text>
             </HStack>
