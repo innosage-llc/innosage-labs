@@ -50,6 +50,10 @@ export function localProfiles(scope: string) {
       return { id, name: label };
     },
     remove: async (id: string) => (await owned(scope)).remove(scope, id),
+    learn: async (meeting: string, speaker: string, id: string, uri: string, plan: LocalMatchPlan) => {
+      const windows = plan.windows.filter(w => w.speaker === speaker);
+      return (await owned(scope)).learnAssignment(scope, meeting, speaker, id, uri, plan.audioSha256, JSON.stringify(windows), true);
+    },
     assignments: async (meeting: string) => (await owned(scope)).assignments(scope, meeting),
     assign: async (meeting: string, speaker: string, id: string | null) => (await owned(scope)).assign(scope, meeting, speaker, id),
     match: async (uri: string, plan: LocalMatchPlan, ids: readonly string[]) => {

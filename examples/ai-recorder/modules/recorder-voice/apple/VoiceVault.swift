@@ -7,6 +7,8 @@ struct VoiceProfile: Codable {
   let name: String
   let model: String
   var mean: [Float]
+  var learningConsent: Bool?
+  var corrections: [String:[[Float]]]?
   var samples: Set<Data>
 
   static func unit(_ vec: [Float]) throws -> [Float] {
@@ -47,8 +49,22 @@ struct VoiceState: Codable {
   mutating func assign(_ meeting: String, _ speaker: String, _ id: String?) throws {
     try checkVoice(conforms(meeting,digestPattern) && conforms(speaker,#"^SPEAKER_0[1-8]$"#))
     if let id { try checkVoice(profiles[id] != nil) }
+    if let prior = labels[meeting]?[speaker] {
+      profiles[prior]?.corrections?.removeValue(forKey: meeting + ":" + speaker)
+    }
     labels[meeting,default: [:]][speaker] = id
     if labels[meeting]?.isEmpty == true { labels.removeValue(forKey: meeting) }
+  }
+  mutating func learn(_ meeting: String, _ speaker: String, _ id: String, _ samples: [[Float]]) throws -> Int {
+    let existing = try references([id])[0].1.samples
+    try assign(meeting,speaker,id)
+    guard var profile = profiles[id] else { throw VoiceError.invalid }
+    profile.learningConsent = true
+    var corrections = profile.corrections ?? [:]
+    if !samples.isEmpty { corrections[meeting + ":" + speaker] = samples }
+    profile.corrections = corrections
+    profiles[id] = profile
+    return Set(samples.map(VoiceProfile.key)).subtracting(existing).count
   }
   mutating func remove(_ id: String) {
     profiles.removeValue(forKey: id)
@@ -60,7 +76,12 @@ struct VoiceState: Codable {
   func references(_ ids: [String]) throws -> [(String,VoiceProfile)] {
     try checkVoice((1...64).contains(ids.count) && Set(ids).count == ids.count)
     return try ids.map { id in
-      guard let profile = profiles[id], profile.model == VoiceAudio.modelHash else { throw VoiceError.invalid }
+      guard var profile = profiles[id], profile.model == VoiceAudio.modelHash else { throw VoiceError.invalid }
+      if let corrections = profile.corrections {
+        for source in corrections.keys.sorted() {
+          for vector in corrections[source] ?? [] { _ = try profile.add(vector) }
+        }
+      }
       return (id,profile)
     }
   }

@@ -29,7 +29,7 @@ public final class RecorderVoiceModule: Module {
       return Double(file.length) * 1000 / file.processingFormat.sampleRate
     }.runOnQueue(queue)
     AsyncFunction("profiles") { (scope: String) in
-      try self.vault(scope).read().profiles.map { ["id":$0.key,"name":$0.value.name] }
+      try self.vault(scope).read().profiles.map { ["id":$0.key,"name":$0.value.name,"learningConsent":$0.value.learningConsent == true] as [String:Any] }
     }.runOnQueue(queue)
     AsyncFunction("enroll") { (scope: String, uri: String, name: String, consent: Bool) in
       let sample = try self.sample(uri,consent)
@@ -69,6 +69,20 @@ public final class RecorderVoiceModule: Module {
     }.runOnQueue(queue)
     AsyncFunction("assign") { (scope: String, meeting: String, speaker: String, id: String?) in
       try self.vault(scope).update { try $0.assign(meeting,speaker,id) }
+    }.runOnQueue(queue)
+    AsyncFunction("learnAssignment") { (scope: String, meeting: String, speaker: String, id: String, uri: String, hash: String, plan: String, consent: Bool) -> Int in
+      try checkVoice(consent)
+      let rows = try JSONDecoder().decode([VoiceWindow].self,from: Data(plan.utf8))
+      try checkVoice((1...2).contains(rows.count))
+      let file = try VoiceAudio.verified(uri,hash), extractor = try VoiceExtractor()
+      var samples: [[Float]] = []
+      for row in rows {
+        try row.validate()
+        try checkVoice(row.speaker == speaker)
+        do { samples.append(try extractor.extract(file,row)) }
+        catch VoiceError.insufficient { continue }
+      }
+      return try self.vault(scope).update { try $0.learn(meeting,speaker,id,samples) }
     }.runOnQueue(queue)
     AsyncFunction("remove") { (scope: String, id: String) in try self.vault(scope).update { $0.remove(id) } }.runOnQueue(queue)
     AsyncFunction("match") { (scope: String, uri: String, hash: String, plan: String, ids: [String], minimumCosine: Double, minimumLead: Double) -> [String] in

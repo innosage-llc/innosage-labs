@@ -67,6 +67,25 @@ class RecorderVoiceModule : Module() {
         }
       }
     }
+    AsyncFunction("learnAssignment") Coroutine { scope: String, meeting: String, speaker: String, id: String, uri: String, hash: String, plan: String, consent: Boolean ->
+      require(consent)
+      val rows = org.json.JSONArray(plan)
+      require(rows.length() in 1..2)
+      withContext(Dispatchers.Default) {
+        extraction.withLock {
+          val samples = mutableListOf<FloatArray>()
+          try {
+            for (i in 0 until rows.length()) {
+              val w = rows.getJSONObject(i)
+              require(w.getString("speaker") == speaker)
+              try { samples.add(ClipFingerprint.excerptEmbedding(context, uri, hash, w.getLong("startMs"), w.getLong("endMs"))) }
+              catch (_: ClipFingerprint.InsufficientSpeech) { continue }
+            }
+            vault(scope).learn(meeting, speaker, id, samples)
+          } finally { samples.forEach { it.fill(0f) } }
+        }
+      }
+    }
     AsyncFunction("remove") { scope: String, id: String -> vault(scope).remove(id) }
     AsyncFunction("assignments") { scope: String, meeting: String -> vault(scope).assignments(meeting) }
     AsyncFunction("assign") { scope: String, meeting: String, speaker: String, id: String? -> vault(scope).assign(meeting, speaker, id) }

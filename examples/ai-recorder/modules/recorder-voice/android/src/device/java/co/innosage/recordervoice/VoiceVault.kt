@@ -71,9 +71,9 @@ internal class VoiceVault(context: Context, identity: String) {
     }
   }
 
-  fun profiles(): List<Map<String, String>> = synchronized(lock) {
+  fun profiles(): List<Map<String, Any>> = synchronized(lock) {
     val profiles = read().getJSONObject("profiles")
-    profiles.keys().asSequence().map { id -> mapOf("id" to id, "name" to profiles.getJSONObject(id).getString("name")) }.toList()
+    profiles.keys().asSequence().map { id -> mapOf("id" to id, "name" to profiles.getJSONObject(id).getString("name"), "learningConsent" to profiles.getJSONObject(id).optBoolean("learningConsent")) }.toList()
   }
 
   fun register(name: String, values: FloatArray) = synchronized(lock) {
@@ -172,6 +172,8 @@ internal class VoiceVault(context: Context, identity: String) {
     require(meeting.matches(Regex("[a-f0-9]{64}")) && speaker.matches(Regex("SPEAKER_0[1-8]")))
     val meetings = data.getJSONObject("meetings")
     val labels = meetings.optJSONObject(meeting) ?: JSONObject()
+    val prior = data.getJSONObject("profiles").optJSONObject(labels.optString(speaker))
+    prior?.optJSONObject("corrections")?.remove("$meeting:$speaker")
     if (id == null) labels.remove(speaker) else {
       require(data.getJSONObject("profiles").has(id))
       labels.put(speaker, id)
@@ -186,11 +188,43 @@ internal class VoiceVault(context: Context, identity: String) {
     ids.associateWith { id ->
       val profile = profiles.getJSONObject(id)
       check(profile.getString("model") == MODEL)
-      val encoded = profile.getString("embedding")
-      // Before the first addition the stored embedding is the original sample itself.
-      val keys = profile.optJSONObject("sampleKeys")?.keys()?.asSequence()?.toSet() ?: setOf(sampleKey(encoded))
-      VoiceReference(decode(encoded), keys)
+      reference(profile)
     }
+  }
+
+  // Manual enrollment is the durable baseline. Correction vectors remain independently
+  // removable and never require reversing a rounded profile average.
+  private fun reference(profile: JSONObject): VoiceReference {
+    val baseline = profile.getString("embedding")
+    val keys = profile.optJSONObject("sampleKeys")?.keys()?.asSequence()?.toMutableSet()
+      ?: mutableSetOf(sampleKey(baseline))
+    val vectors = profile.optJSONObject("corrections") ?: return VoiceReference(decode(baseline), keys)
+    val baseCount = keys.size
+    val mean = if (profile.has("sampleKeys")) decode(baseline) else unit(decode(baseline))
+    val sum = DoubleArray(mean.size) { mean[it].toDouble() * baseCount }
+    for (source in vectors.keys()) {
+      val samples = vectors.getJSONArray(source)
+      for (i in 0 until samples.length()) {
+        val encoded = samples.getString(i)
+        if (!keys.add(sampleKey(encoded))) continue
+        val normalized = unit(decode(encoded))
+        for (j in sum.indices) sum[j] += normalized[j].toDouble()
+      }
+    }
+    return VoiceReference(FloatArray(sum.size) { (sum[it] / keys.size).toFloat() }, keys)
+  }
+
+  fun learn(meeting: String, speaker: String, id: String, samples: List<FloatArray>): Int = synchronized(lock) {
+    val data = read()
+    val profile = data.getJSONObject("profiles").getJSONObject(id)
+    val before = reference(profile).sampleKeys
+    setAssignment(data, meeting, speaker, id)
+    val corrections = profile.optJSONObject("corrections") ?: JSONObject()
+    val values = samples.map { encode(it) }.distinct()
+    if (values.isNotEmpty()) corrections.put("$meeting:$speaker", org.json.JSONArray(values))
+    profile.put("corrections", corrections).put("learningConsent", true)
+    write(data)
+    values.count { sampleKey(it) !in before }
   }
 
   companion object {
