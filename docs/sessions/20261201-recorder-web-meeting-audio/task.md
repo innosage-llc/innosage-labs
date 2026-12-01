@@ -9,3 +9,5 @@ Local Chrome 158.0.8127.37 passed through Record → Stop → Library → restar
 Independent review found that a failed browser storage write left the only audio copy vulnerable to replacement or tab exit. Recovery now retains the encoded audio, guards leaving and new capture, offers a download, and releases the buffer when the person confirms saving it. Chrome verified forced-quota recovery through a second real capture and the same normal two-source playback check.
 
 An empty browser Library now directs the user to Record. The real browser check starts in this empty state before exercising capture, recovery, restart and playback.
+
+The candidate passed all three platform startup gates on Mac Studio after the other jobs released their disposable simulators. A 90-second Chrome recording preserved both sound sources at seconds 2, 45 and 87 and played after a browser restart. The merge guard then observed that Labs #210 had advanced main. The integration keeps #210's native iOS controls and reapplies the existing browser recording guidance and empty Library state. Requalify the combined revision before Staging.

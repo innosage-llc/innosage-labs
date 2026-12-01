@@ -1,37 +1,52 @@
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Linking, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { Host, ListItem, Text as NativeText } from '@expo/ui';
 import { ActionButton } from './ActionButton';
 import { RecordControl } from './RecordControl';
 import { RECORD_CONTROL_SIZE } from './RecordingTransport';
 import { RecorderGlyph } from './RecorderGlyph';
 import type { CapturePhase } from './navigation';
-import { hasSavedFeedback } from './recordFeedback';
+import { hasSavedFeedback, microphonePermissionMessage } from './recordFeedback';
 import { formatRecordingTime, knownRecordingDuration, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 
 export type RecordViewProps = {
   phase: CapturePhase;
   message: string;
+  helperText?: string;
   durationMillis: number;
   savedUri?: string;
   savedRecording?: RecordingSummary;
-  helperText?: string;
   onPressRecord: () => void;
   onViewInLibrary: () => void;
 };
 
 export function RecordView({
-  phase, message, durationMillis, savedUri, savedRecording, helperText, onPressRecord, onViewInLibrary,
+  phase, message, helperText, durationMillis, savedUri, savedRecording, onPressRecord, onViewInLibrary,
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [settingsOpenFailed, setSettingsOpenFailed] = useState(false);
   const recording = phase === 'recording';
   const saved = hasSavedFeedback(phase, savedUri, message);
   const android = Platform.OS === 'android';
+  const ios = Platform.OS === 'ios';
+  const iosBlockedMic = ios && !saved && message === microphonePermissionMessage(false, 'ios');
+  const largeText = fontScale >= 1.3;
   useEffect(() => {
     if (android && saved) AccessibilityInfo.announceForAccessibility('Last recording saved');
   }, [android, saved, savedUri]);
+  useEffect(() => {
+    if (!iosBlockedMic) setSettingsOpenFailed(false);
+  }, [iosBlockedMic]);
+
+  function openAppSettings() {
+    setSettingsOpenFailed(false);
+    void Linking.openSettings().catch(() => {
+      setSettingsOpenFailed(true);
+    });
+  }
   const savedDate = recordingDate(savedRecording?.createdAt);
   const savedTime = savedDate ? recordingTimeLabel(savedDate, 'minute') : undefined;
   const savedDuration = knownRecordingDuration(savedRecording?.durationSeconds);
@@ -156,18 +171,31 @@ export function RecordView({
           </View>
           <ActionButton title="View in Library" icon="folder" variant="tonal" onPress={onViewInLibrary} />
         </View>
+      ) : iosBlockedMic ? (
+        <View style={{ alignItems: 'center', gap: spacing.sm }}>
+          <View style={{ alignSelf: largeText ? 'stretch' : 'center' }}>
+            <ActionButton title="Open Settings" variant="primary" fullWidth={largeText} onPress={openAppSettings} />
+          </View>
+          {settingsOpenFailed ? (
+            <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
+              Could not open Settings automatically. Follow the steps above in iPhone Settings.
+            </Text>
+          ) : null}
+        </View>
       ) : android && recording ? null : (
         <Text
           accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
           style={[
             typography.body,
             { color: palette.onSurfaceVariant, textAlign: 'center' },
-            Platform.OS === 'web' && { maxWidth: 520, alignSelf: 'center' },
+            Platform.OS === 'web' ? { maxWidth: 520, alignSelf: 'center' } : undefined,
           ]}
         >
           {helperText ?? (Platform.OS === 'web'
             ? 'Record meeting audio in supported desktop browsers. Recordings are stored on this device.'
-            : 'Recordings are stored on this device.')}
+            : ios && recording
+              ? 'Tap the square to stop and save.'
+              : 'Recordings are stored on this device.')}
         </Text>
       )}
     </ScrollView>
