@@ -15,6 +15,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStreamReader
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 internal const val MARKDOWN = "text/markdown"
@@ -61,6 +65,32 @@ private fun snapshotRoots(context: Context) = listOf(
   File(context.cacheDir, "transcript-shares"), File(context.noBackupFilesDir, "transcript-saves")
 )
 
+// Older Android exports predate ownership markers. Their Markdown header includes
+// the recording or import instant. Only use it when it identifies one Library item.
+private fun legacyExportDate(context: Context, recordingName: String): String? {
+  val prefix = Regex("^(Recording|Import)-([0-9]+)-").find(recordingName) ?: return null
+  val millis = prefix.groupValues[2].toLongOrNull() ?: return null
+  val library = File(context.filesDir, "recordings")
+  val names = library.list() ?: return null
+  if (names.any { it != recordingName && it.endsWith(".m4a") && it.startsWith(prefix.value) }) return null
+  val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+    timeZone = TimeZone.getTimeZone("UTC")
+  }
+  val label = if (prefix.groupValues[1] == "Import") "Imported" else "Recorded"
+  return "$label: " + formatter.format(Date(millis))
+}
+
+private fun matchesLegacyExport(directory: File, dateLine: String?): Boolean {
+  if (dateLine == null) return false
+  val snapshot = directory.listFiles()?.singleOrNull { it.isFile && it.name.endsWith(".md") } ?: return false
+  // The generated label is capped at 52 Unicode scalars. Bound inspection to the header prefix regardless of transcript size.
+  val header = CharArray(256)
+  val count = snapshot.bufferedReader().use { it.read(header) }
+  if (count <= 0) return false
+  val lines = String(header, 0, count).split('\n', limit = 4)
+  return lines.size == 4 && lines[0].startsWith("# ") && lines[1].isEmpty() && lines[2] == dateLine
+}
+
 private fun stageSnapshot(root: File, filename: String, markdown: String, recordingName: String): File {
   pruneSnapshots(root)
   val directory = File(root, UUID.randomUUID().toString())
@@ -98,11 +128,15 @@ class TranscriptExportModule : Module() {
     }
     AsyncFunction("forgetSnapshots") Coroutine { recordingName: String ->
       withContext(Dispatchers.IO) {
-        for (root in snapshotRoots(requireNotNull(appContext.reactContext))) {
+        val context = requireNotNull(appContext.reactContext)
+        val legacyDate = legacyExportDate(context, recordingName)
+        for (root in snapshotRoots(context)) {
           if (root.isMissing()) continue
           for (entry in checkNotNull(root.listFiles())) {
             val marker = File(entry, ".recording-name")
-            if (!marker.isMissing() && marker.readText() == recordingName) check(entry.deleteRecursively())
+            val owned = if (marker.isMissing()) matchesLegacyExport(entry, legacyDate)
+              else marker.readText() == recordingName
+            if (owned) check(entry.deleteRecursively())
           }
         }
       }

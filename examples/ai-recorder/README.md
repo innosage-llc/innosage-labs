@@ -11,7 +11,9 @@ For local Android playback diagnostics, see the
 
 The `testflight` iOS and `playstore` Android build profiles use Production Free transcription. Recording, importing, listening and reading saved transcripts work locally. On a fresh installation no API key is needed. Open a recording and choose **Send audio and transcribe** to send it to InnoSage. A saved transcript opens in reading mode, with separate actions to view the original or edit a revision.
 
-**Delete recording** in Library removes the selected recording and its saved local results. **Delete transcription account** in Settings requests removal of guest data on InnoSage servers. The app can check a pending request again after restart. Existing Android development and service-selection builds keep their configured services.
+**Delete recording** in Library removes the selected recording and its saved local results. **Delete transcription account** in Settings requests removal of guest data on InnoSage servers. The app can check a pending request again after restart. Copies saved to another app stay there. On Android, older private Markdown share copies with an ambiguous owner are swept on launch or export after 24 hours.
+
+Existing Android development and service-selection builds keep their configured services.
 
 ## Share a saved recording
 

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { formatRecordingTime, knownRecordingDuration } from './recording-display.ts';
 import { destinations, canSwitchDestination, canLeaveTranscript, canEditTranscript } from './navigation.ts';
 
 test('roots represent existing product destinations, not actions', () => {
@@ -25,7 +26,6 @@ test('revision cannot change while asynchronous save owns its snapshot', () => {
   assert.equal(canEditTranscript(true, true), false);
 });
 
-import { formatRecordingTime, knownRecordingDuration } from './recording-display.ts';
 
 test('the same encoded duration rounds consistently for display while elapsed time counts completed seconds', () => {
   for (const seconds of [17.98, 18, 18.02]) assert.equal(knownRecordingDuration(seconds), knownRecordingDuration(18));
