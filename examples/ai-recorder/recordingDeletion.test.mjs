@@ -37,6 +37,7 @@ function fixture() {
     './transcriptCompletion': { inCompletionLane: async (_key, action) => action() },
     './savedRecordingDocuments': { savedSummaryFiles: output => library.list().filter(f => f.name.startsWith(output.name + '.')) },
     './ProClient': { forgetLocalProSession: async () => assert.fail('no Pro session present') },
+    './transcriptTransfer.ios': { forgetLocalTranscriptShares: async () => {} },
     './recordingShare': { forgetLocalAudioShares: async (file, label) => clearedShares.push([file.name, label]) },
   };
   const source = readFileSync(new URL('./recordingDeletion.ios.ts', import.meta.url), 'utf8');
@@ -61,7 +62,7 @@ test('removes only the selected recording and the associated local data', async 
   const other = new f.File(f.library, 'selected-extra.m4a');
   await selected.write('audio');
   await other.write('other audio');
-  const sidecars = ['.name', '.original.txt', '.speakers.json', '.summary.json.1.json'].map(suffix => new f.File(f.library, selected.name + suffix));
+  const sidecars = ['.name', '.original.txt', '.speakers.json', '.summary.json.1.json', '.summary.json.2.json.pending'].map(suffix => new f.File(f.library, selected.name + suffix));
   for (const file of sidecars) await file.write('owned data');
   await f.deleteLocalRecording(selected, f.library, 'Selected recording');
   assert.equal(selected.exists, false);

@@ -521,7 +521,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           return saved && { text: saved.transcript, attribution: saved.speakerLabeling?.transcript };
         },
       });
-      const result = await transferTranscript(filename, markdown, saveFile);
+      const result = await transferTranscript(filename, markdown, saveFile, recording.name);
       if (result === 'incomplete') setMessage('The destination may contain an incomplete file. Save again with a new filename, then check the last line.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
       if (result === 'saved') setMessage('Markdown file saved.');

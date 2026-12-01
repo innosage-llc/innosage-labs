@@ -4,6 +4,7 @@ import { inCompletionLane } from './transcriptCompletion';
 import { savedSummaryFiles } from './savedRecordingDocuments';
 import { forgetLocalProSession } from './ProClient';
 import { forgetLocalAudioShares } from './recordingShare';
+import { forgetLocalTranscriptShares } from './transcriptTransfer.ios';
 
 const markerSuffix = '.delete-pending';
 const sidecars = ['.name', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json'];
@@ -47,13 +48,18 @@ export async function deleteLocalRecording(recording: File, recordings: Director
       await marker.write(label ?? recording.name);
     }
     await forgetLocalAudioShares(recording, (await marker.text()) || recording.name);
+    await forgetLocalTranscriptShares(recording.name);
     await removeOperation(recording);
+    const summary = new File(recordings, recording.name + '.summary.json');
+    const pendingSummaries = recordings.list().filter(file => file instanceof File &&
+      file.name.startsWith(summary.name + '.') && file.name.endsWith('.json.pending'));
     for (const file of [
       ...sidecars.flatMap(suffix => [
         new File(recordings, recording.name + suffix),
         new File(recordings, recording.name + suffix + '.pending'),
       ]),
-      ...savedSummaryFiles(new File(recordings, recording.name + '.summary.json')),
+      ...savedSummaryFiles(summary),
+      ...pendingSummaries,
     ]) {
       if (file.exists) file.delete();
     }

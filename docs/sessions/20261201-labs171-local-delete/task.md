@@ -11,3 +11,10 @@ copy. External copies and server-retained data have separate lifecycles.
 
 Check cancellation, exact ownership and post-relaunch behavior with synthetic
 fixtures. On-device and real recipient checks are separate from filesystem mocks.
+
+Independent review identified two cached-data gaps. Selected recording
+deletion now removes interrupted versioned summary writes and attributed
+Markdown share attachments. Old untracked ephemeral shares still age out
+through the existing expiry policy. Native Release simulator verified the
+confirmation identifies the chosen recording and Cancel preserves both
+synthetic recordings. On-device confirmed deletion remains a release check.

@@ -6,7 +6,7 @@ export async function readTranscriptSidecar(file: File) {
 
 export type TransferOutcome = 'saved' | 'cancelled' | 'dismissed' | 'occupied' | 'incomplete';
 
-export async function transferTranscript(_filename: string, _markdown: string, _save: boolean): Promise<TransferOutcome> {
+export async function transferTranscript(_filename: string, _markdown: string, _save: boolean, _recordingName?: string): Promise<TransferOutcome> {
   throw new Error('Markdown transfer requires Android.');
 }
 
