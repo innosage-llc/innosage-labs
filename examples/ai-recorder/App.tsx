@@ -167,7 +167,7 @@ function RecorderScreen() {
   const [transcriptRoute, setTranscriptRoute] = useState<{ file: File; destination: RecordingDocumentDestination; editCopy?: boolean }>();
   const [detailUri, setDetailUri] = useState<string>();
   const [visibleLibraryUris, setVisibleLibraryUris] = useState<string[]>([]);
-  const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, destination === 'library' && !detailUri && !transcriptRoute);
+  const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, files, destination === 'library' && !detailUri && !transcriptRoute);
   const librarySummaries = useMemo(() => savedTranscripts.size === 0 ? summaries : summaries.map(
     item => savedTranscripts.has(item.uri) ? { ...item, hasSavedTranscript: true } : item
   ), [summaries, savedTranscripts]);

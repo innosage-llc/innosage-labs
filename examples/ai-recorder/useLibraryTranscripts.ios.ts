@@ -1,25 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { File } from 'expo-file-system';
 import { readRecordingDocumentActions } from './savedRecordingDocuments';
+import { updateTranscriptBadges } from './ui/recording-display';
 
-export function useLibraryTranscripts(visibleUris: readonly string[], active: boolean): ReadonlySet<string> {
+export function useLibraryTranscripts(
+  visibleUris: readonly string[], recordings: readonly { uri: string }[], active: boolean,
+): ReadonlySet<string> {
   const [saved, setSaved] = useState<ReadonlySet<string>>(() => new Set());
+  const recordingUris = useMemo(() => new Set(recordings.map(item => item.uri)), [recordings]);
   useEffect(() => {
     if (!active) return;
     let current = true;
     async function refresh() {
-      const results = await Promise.all(visibleUris.map(async uri => {
+      const results = await Promise.all(visibleUris.map(async (uri): Promise<[string, boolean]> => {
         try {
           // Unfinished jobs and temporary writes do not qualify as saved documents.
-          if (!new File(uri + '.original.txt').exists && !new File(uri + '.revision.txt').exists) return;
+          if (!new File(uri + '.original.txt').exists && !new File(uri + '.revision.txt').exists) return [uri, false];
           const actions = await readRecordingDocumentActions(new File(uri), false);
-          if (actions.transcript === 'Open transcript') return uri;
-        } catch { /* An unavailable document can still be opened for recovery from its recording. */ }
+          return [uri, actions.transcript === 'Open transcript'];
+        } catch {
+          return [uri, false];
+        }
       }));
-      if (current) setSaved(new Set(results.filter((uri): uri is string => uri !== undefined)));
+      if (current) setSaved(previous => updateTranscriptBadges(previous, recordingUris, new Map(results)));
     }
     void refresh();
     return () => { current = false; };
-  }, [visibleUris, active]);
+  }, [visibleUris, recordingUris, active]);
   return saved;
 }
