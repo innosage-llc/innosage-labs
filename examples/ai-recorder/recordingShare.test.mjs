@@ -52,6 +52,7 @@ class File extends Entry {
     files.set(destination.uri, files.get(this.uri));
     files.delete(this.uri);
   }
+  async text() { return files.get(this.uri); }
   async write(value) {
     if (failMarker) throw new Error('no space for cache metadata');
     files.set(this.uri, value);
@@ -91,7 +92,7 @@ const hooks = registerHooks({
     };
   },
 });
-const { shareRecording } = await import('./recordingShare.ts');
+const { shareRecording, forgetLocalAudioShares } = await import('./recordingShare.ts');
 hooks.deregister();
 
 beforeEach(() => {
@@ -198,4 +199,19 @@ test('recovers the staged copy after the same immutable recording moves to a new
   assert.equal(await shareRecording(after, 'Unique.m4a'), 'dismissed');
   assert.equal(shown[0].uri, shown[1].uri);
   assert.equal(copies, 1);
+});
+
+test('deletion forgets copies of the selected recording across renamed exports', async () => {
+  freeSpace = 64;
+  const first = new File('file:///documents/Meeting-one.m4a');
+  const second = new File('file:///documents/Meeting-two.m4a');
+  files.set(first.uri, 'audio-one');
+  files.set(second.uri, 'audio-two');
+  for (const [recording, label] of [[first,'First name'],[first,'Renamed'],[second,'Another recording']]) {
+    assert.equal(await shareRecording(recording, label), 'dismissed');
+  }
+  await forgetLocalAudioShares(first, 'Renamed');
+  assert.equal(files.has(shown[0].uri), false);
+  assert.equal(files.has(shown[1].uri), false);
+  assert.equal(files.get(shown[2].uri), 'audio-two');
 });

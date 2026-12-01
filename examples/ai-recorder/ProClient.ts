@@ -55,6 +55,16 @@ export class ProServiceError extends Error {
 }
 export const PRO_SOURCE_LIMIT = 512 * 1024 * 1024;
 
+function proSessionKey(recording: string, operationId: string) {
+  return "pro.session." + recording + "." + operationId;
+}
+
+export async function forgetLocalProSession(store: Pick<Store, "deleteItemAsync">, recording: string, operationId: string) {
+  const key = proSessionKey(recording, operationId);
+  await store.deleteItemAsync(key + ".voice-source");
+  await store.deleteItemAsync(key);
+}
+
 export class ProClient {
   private readonly profileKey: string;
   private readonly recoveries = new Map<string, Promise<Session>>();
@@ -157,7 +167,7 @@ export class ProClient {
   }
 
   private sessionKey(recording: string, operation: ProOperation) {
-    return "pro.session." + recording + "." + operation.id;
+    return proSessionKey(recording, operation.id);
   }
 
   private async reserve(

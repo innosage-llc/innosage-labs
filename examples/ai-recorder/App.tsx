@@ -31,6 +31,7 @@ import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { getCaptureSession } from './captureOwner';
 import { iosAppStore } from './ReleaseMode';
+import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletions } from './recordingDeletion';
 
 // Web launch/navigation is supported; native filesystem capture/import is not.
 // Never construct the native Directory at Web module initialization.
@@ -134,7 +135,16 @@ function RecorderScreen() {
   }, [files, recordingDurations, latestCapture]);
   useEffect(() => {
     let current = true;
-    void session.ready.then(() => { if (current) setFiles(listRecordings()); });
+    void session.ready.then(async () => {
+      if (!current) return;
+      if (Platform.OS === 'ios' && recordings && session.getSnapshot().phase === 'idle') {
+        session.setPhase('saving');
+        try { await recoverRecordingDeletions(recordings); }
+        catch { session.setMessage('Could not finish a recording deletion. Reopen the app or try again from Library.'); }
+        finally { session.setPhase('idle'); }
+      }
+      if (current) setFiles(listRecordings());
+    });
     return () => { current = false; };
   }, [session]);
   const { phase, message } = capture;
@@ -259,6 +269,10 @@ function RecorderScreen() {
 
   function openTranscript(file: File, destination: RecordingDocumentDestination = 'transcript') {
     if (session.getSnapshot().phase !== 'idle') return;
+    if (Platform.OS === 'ios' && recordingDeletionPending(file)) {
+      setMessage('Finish deleting this recording before opening its transcript.');
+      return;
+    }
     ++playRequest.current;
     pausePlayback();
     setMessage('');
@@ -380,6 +394,24 @@ function RecorderScreen() {
     }
   }
 
+  async function removeRecording(file: File, label: string) {
+    if (!recordings || sharing.current || transcriptRoute || session.getSnapshot().phase !== 'idle') return;
+    ++playRequest.current;
+    pausePlayback();
+    setCapturePhase('saving');
+    setMessage('');
+    try {
+      await deleteLocalRecording(file, recordings, label);
+      closeRecording();
+      setMessage('Recording deleted from this iPhone.');
+    } catch {
+      setMessage('Could not finish deleting this recording. Try again.');
+    } finally {
+      setFiles(listRecordings());
+      setCapturePhase('idle');
+    }
+  }
+
   async function start() {
     if (session.getSnapshot().phase !== 'idle') return;
     dispatchHandoff({ type: 'reset' });
@@ -482,6 +514,7 @@ function RecorderScreen() {
         onBack={closeRecording}
         onTogglePlayback={() => { void togglePlayback(detailFile); }}
         onShare={() => { void shareAudio(detailFile, recordingLabel(detailFile)); }}
+        onDelete={iosAppStore ? () => { void removeRecording(detailFile, recordingLabel(detailFile)); } : undefined}
         onTranscript={() => openTranscript(detailFile)}
         onSummary={() => openTranscript(detailFile, 'summary')}
         seek={detailOwnsPlayer && playback.isLoaded && playback.duration > 0 ? {
