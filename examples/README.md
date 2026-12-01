@@ -14,6 +14,8 @@ This is an **index**, not a mirror. The original project README, code, versions,
 | **InnoSage DevTools** | Run browser-based QR, document, audio, image and video tools | [Live collection](https://innosage.co/tools) · [Repository](https://github.com/innosage-llc/innosage-tools) | Browser-first/local processing where supported; review upstream privacy notes and tool-specific constraints |
 | **Issue → PR workflow** | Copy a bounded task prompt for a coding agent | [Workflow](../workflows/issue-to-pr/README.md) · [Prompt](../workflows/issue-to-pr/PROMPT.md) | A documentation template, **not** an installed agent or automation service |
 
+[Download both finished vertical posts and their covers, or reproduce the edits](../workflows/fold-and-light-reels/README.md).
+
 ## What we will add
 
 A new example is useful when someone outside InnoSage can reproduce the outcome without knowing our private infrastructure. Each addition should include:

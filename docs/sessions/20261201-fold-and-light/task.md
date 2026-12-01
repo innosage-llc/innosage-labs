@@ -6,3 +6,5 @@
 - [Double Exposure](../../../examples/double-exposure/README.md) (#206) casts a seated cat and the character 山 from one printable solid. The mesh, original drawings, measured projections, intermediate angle, desktop/phone bench and eight-second scored film are in the example. A one-to-one A4 alignment diagram supports the physical shoot.
 - Freshly read STL geometry measured one component, closed oriented edges and 300 closed horizontal sections. Both endpoint silhouettes matched the independently rasterized outlines at 6 pixels/mm. The nearby-lamp demonstration uses a finite point source.
 - Physical assembly, printing, filming and creator acceptance are separate observations. The master stays open for the creator's review.
+
+The [finished Chinese vertical posts](../../../workflows/fold-and-light-reels/README.md) add 1080 × 1920 edits, two 3:4 covers, an independent ferry photo and a local edit recipe to the public handoff. Both files and their audio streams decode.
