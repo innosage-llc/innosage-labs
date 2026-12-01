@@ -73,10 +73,12 @@ test('overlapping same-speaker fragments supply a second meeting with a verified
   };
   assert.deepEqual(localMatchPlan(source, hash)?.windows, [{ speaker: 'SPEAKER_01', startMs: 100, endMs: 2600 }]);
   for (const speaker of ['SPEAKER_02', 'SPEAKER_UNKNOWN']) {
-    const conflict = structuredClone(source);
-    conflict.segments.push({ start_ms: 1800, end_ms: 2000 });
-    conflict.annotations.push({ index: 2, speaker, reason: speaker === 'SPEAKER_UNKNOWN' ? 'ambiguous_or_uncovered' : 'unique_full_coverage' });
-    assert.equal(localMatchPlan(conflict, hash), undefined);
+    for (const endMs of [1800, 2000]) {
+      const conflict = structuredClone(source);
+      conflict.segments.push({ start_ms: 1800, end_ms: endMs });
+      conflict.annotations.push({ index: 2, speaker, reason: speaker === 'SPEAKER_UNKNOWN' ? 'ambiguous_or_uncovered' : 'unique_full_coverage' });
+      assert.equal(localMatchPlan(conflict, hash), undefined);
+    }
   }
 });
 

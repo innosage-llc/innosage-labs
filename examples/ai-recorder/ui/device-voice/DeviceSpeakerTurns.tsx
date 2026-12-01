@@ -1341,7 +1341,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
                 {!speakerHasWindows ? <Text style={muted}>
                   {transcriptHasWindows
                     ? `Label only is available. ${label} has no verified audio range for learning.`
-                    : `Label only is available. ${label} has no verified audio range for learning. Transcribe again with Identify speakers to try to get verified excerpts, preserving existing assignments.`}
+                    : `Label only is available. ${label} has no verified audio range for learning. Transcribe again with Identify speakers creates a new copy. Existing assignments stay on the original transcript.`}
                 </Text> : null}
                 {profiles.length === 0 ? <Text style={muted}>{onCreateAndAssign && onPreviewSample &&
                   windows?.some(window => window.speaker === speaker)

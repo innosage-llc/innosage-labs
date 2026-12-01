@@ -40,7 +40,6 @@ export function localMatchPlan(payload: {
     if (!row || !annotation || annotation.index !== i || !Number.isSafeInteger(row.start_ms) ||
         !Number.isSafeInteger(row.end_ms) || row.start_ms < 0 || row.end_ms < row.start_ms ||
         row.end_ms > duration!) return;
-    if (row.end_ms === row.start_ms) continue;
     ordered.push({ startMs: row.start_ms, endMs: row.end_ms,
       speaker: annotation.reason === 'unique_full_coverage' && speaker.test(annotation.speaker) ? annotation.speaker : undefined });
   }
@@ -62,6 +61,11 @@ export function localMatchPlan(payload: {
     priorEnd = Math.max(priorEnd, row.endMs);
     if (overlaps || !row.speaker) {
       adjacentSpeaker = undefined;
+      continue;
+    }
+    // A text timestamp can interrupt a span, but cannot supply audio bounds.
+    if (row.startMs === row.endMs) {
+      if (row.speaker !== adjacentSpeaker) adjacentSpeaker = undefined;
       continue;
     }
     const previous = spans.at(-1);
