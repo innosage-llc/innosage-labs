@@ -12,7 +12,13 @@
       "package": "co.innosage.labs.airecorder",
       "userInterfaceStyle": "automatic",
       "allowBackup": false,
-      "versionCode": 10
+      "versionCode": 10,
+      "icon": "./assets/ios-icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#F3F3F3",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
     },
     "plugins": [
       [
