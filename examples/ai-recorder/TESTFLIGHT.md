@@ -17,7 +17,24 @@ The owner's revised goal is to install and test on their own iPhone through Test
 2. Authenticate the intended App Store Connect account, verify the paid team and app record matching the bundle ID, and confirm distribution/upload permission. Choose an existing app when appropriate. A new paid membership, new legal agreement, signing/upload credential creation or expanded service access requires the applicable owner action/authorization.
 3. Identify the already authorized distribution certificate/profile and upload credential route. EAS may offer to generate/manage credentials or an App Store Connect API key; do not approve that silently. Do not paste Apple passwords, app-specific passwords, private keys or tokens into chat or commit them. Use the supported secure authentication flow/approved storage.
 4. Determine whether the owner's Apple account is already an internal tester of this app. If not, external TestFlight testing can require Beta App Review. Do not grant the owner an unnecessary App Store Connect administration role just to avoid review. Do not create public testing links or invite other people.
-5. Resolve any Apple agreement, export-compliance, beta review or metadata question using verified facts and required owner approval. This repository does not predeclare an export-compliance answer or accept legal terms.
+5. Resolve any Apple agreement, export-compliance, beta review or metadata question using verified facts and required owner approval. The reviewed iOS store profile declares exempt encryption. Reassess it when the shipping app or a linked SDK changes its encryption use.
+
+## Store archive and symbol verification
+
+The `testflight` EAS profile sets the iPhone App Store mode and the approved Production Free endpoint. For a local build, export the same inputs in the environment used for **both** Expo prebuild and Xcode Archive, then regenerate the iOS project. This applies the release configuration and bundles the intended JavaScript.
+
+```sh
+export EXPO_PUBLIC_RECORDER_IOS_APP_STORE=1
+export EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL="$(node -p "require('./recorder-free-targets.json').production")"
+npm run ios:prebuild
+(cd ios && pod install)
+```
+
+Recorder and Expo use Apple networking, Keychain, CommonCrypto and CryptoKit. The JavaScript SHA-256 implementation is used for hashing. The store profile writes the boolean `ITSAppUsesNonExemptEncryption=false` into the app plist. Review both the shipped JavaScript and linked native SDKs when encryption use changes. [Apple export compliance guidance](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
+
+For a Release device archive, the generated app target includes the React, ReactNativeDependencies and Hermes dSYMs from their upstream Maven Central release. The first archive needs network access. Subsequent archives can reuse the checksummed files in the user's Caches directory. When upgrading React Native or Hermes, update the release coordinates and SHA-256 digests in `scripts/ios-archive-symbols.sh` and verify device UUIDs. Keep symbol upload enabled in Xcode.
+
+Before distributing an Xcode archive, run `python3 scripts/verify-ios-archive.py "/path/to/Recorder.xcarchive"`. It checks the signed app's actual plist, code signature and matching dSYM for the app and each embedded framework. Keep the archive for crash symbolication. For an already-uploaded build with a missing declaration, record the confirmed answer on that specific build in App Store Connect.
 
 ## Commands after account/project/signing prerequisites are authorized
 

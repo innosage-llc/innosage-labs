@@ -158,11 +158,16 @@ test('the public iPhone build rejects missing routes and mixed internal build in
   const previous = names.map(name => process.env[name]);
   try {
     for (const name of names) delete process.env[name];
-    const config = { platforms: ['android', 'ios', 'web'], ios: { buildNumber: '10' } };
+    const config = { platforms: ['android', 'ios', 'web'], plugins: ['expo-audio'],
+      ios: { buildNumber: '10', infoPlist: { NSMicrophoneUsageDescription: 'Record audio' } } };
     process.env[names[0]] = '1';
     assert.throws(() => configureApp({ config }), /requires Production Free only/);
     process.env[names[1]] = approved.production;
-    assert.deepEqual(configureApp({ config }), { ...config, platforms: ['ios'] });
+    assert.deepEqual(configureApp({ config }), {
+      ...config, platforms: ['ios'],
+      ios: { ...config.ios, infoPlist: { ...config.ios.infoPlist, ITSAppUsesNonExemptEncryption: false } },
+      plugins: ['expo-audio', './plugins/withRecorderArchiveSymbols'],
+    });
     for (const name of names.slice(2)) {
       process.env[name] = name === names[2] ? approved.staging : '1';
       assert.throws(() => configureApp({ config }), /requires Production Free only/);

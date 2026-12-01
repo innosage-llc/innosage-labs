@@ -130,6 +130,10 @@ test('iOS config declares its identity and microphone purpose without broad file
 
 test('TestFlight profile is a store Release build without automatic submission or credentials', () => {
   const eas = JSON.parse(readFileSync(resolve(root, 'eas.json'), 'utf8'));
+  const { production } = JSON.parse(readFileSync(resolve(root, 'recorder-free-targets.json'), 'utf8'));
+  assert.deepEqual(eas.build.testflight.env, {
+    EXPO_PUBLIC_RECORDER_IOS_APP_STORE: '1', EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL: production,
+  });
   assert.equal(eas.build.testflight.distribution, 'store');
   assert.equal(eas.build.testflight.developmentClient, false);
   assert.equal(eas.build.testflight.ios.simulator, false);
