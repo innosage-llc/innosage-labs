@@ -109,6 +109,10 @@ try {
   await page.goto(target);
   const start = page.getByRole('button', { name: 'Start recording', exact: true });
   await start.waitFor();
+  await page.getByRole('button', {name:'Library',exact:true}).click();
+  await page.getByText('No recordings yet',{exact:true}).waitFor();
+  await page.getByRole('button', {name:'Record',exact:true}).click();
+  await start.waitFor();
   assert.equal(await page.evaluate(() => window.captureAudit.calls.length), 0);
   await page.bringToFront();
   await start.click();
