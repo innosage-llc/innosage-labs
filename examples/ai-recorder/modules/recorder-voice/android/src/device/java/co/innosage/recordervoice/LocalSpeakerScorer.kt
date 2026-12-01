@@ -21,20 +21,21 @@ internal class LocalSpeakerScorer(private val references: Map<String, VoiceRefer
     if (exact.size > 1) return "needs_review"
     exact.singleOrNull()?.let { return it }
     val best = manager.search(sample, minimumCosine.toFloat())
-    if (best.isEmpty() || !references.containsKey(best)) return "unknown"
-    if (references.size > 1) {
-      val scores = references.values.map { stored ->
-        val reference = stored.embedding
-        var dot = 0.0; var a = 0.0; var b = 0.0
-        for (i in sample.indices) {
-          dot += sample[i].toDouble() * reference[i]
-          a += sample[i].toDouble() * sample[i]
-          b += reference[i].toDouble() * reference[i]
-        }
-        dot / sqrt(a * b)
-      }.sortedDescending()
-      if (scores[0] - scores[1] < minimumLead) return "needs_review"
+    val ranking = references.mapValues { (_, stored) ->
+      val reference = stored.embedding
+      var dot = 0.0; var a = 0.0; var b = 0.0
+      for (i in sample.indices) {
+        dot += sample[i].toDouble() * reference[i]
+        a += sample[i].toDouble() * sample[i]
+        b += reference[i].toDouble() * reference[i]
+      }
+      (dot / sqrt(a * b)).coerceIn(-1.0, 1.0)
     }
+    if (best.isEmpty() || !references.containsKey(best)) {
+      return org.json.JSONObject().put("outcome", "unknown").put("scores", org.json.JSONObject(ranking)).toString()
+    }
+    val scores = ranking.values.sortedDescending()
+    if (scores.size > 1 && scores[0] - scores[1] < minimumLead) return "needs_review"
     return best
   }
 

@@ -124,3 +124,15 @@ test('matches retain verified excerpt bounds and separate weak evidence from con
   assert.throws(() => summarizeMatch(spans, ['A'], ['A']));
   assert.throws(() => summarizeMatch(spans, ['A', 'B'], ['A']));
 });
+
+test('below-threshold scores rank only selected profiles without suggesting a name', async () => {
+  const { summarizeMatch, formatSimilarity } = await import('./deviceMatchEvidence.ts');
+  assert.equal(formatSimilarity(0.7499), '<0.750');
+  assert.equal(formatSimilarity(0.748), '≈0.748');
+  const windows = [{ speaker: 'SPEAKER_01', startMs: 0, endMs: 5000 }];
+  const verdict = scores => JSON.stringify({ outcome: 'unknown', scores });
+  const result = summarizeMatch(windows, [verdict({ A: 0.3, B: 0.71 })], ['A','B']).SPEAKER_01;
+  assert.equal(result.kind, 'unknown');
+  assert.deepEqual(result.excerpts[0].scores, [['B', 0.71], ['A', 0.3]]);
+  assert.throws(() => summarizeMatch(windows, [verdict({ C: 0.6 })], ['A']));
+});
