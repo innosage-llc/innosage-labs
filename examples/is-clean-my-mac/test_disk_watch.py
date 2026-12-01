@@ -88,22 +88,23 @@ class DiskWatchTests(unittest.TestCase):
         with TemporaryDirectory() as directory, ExitStack() as stack:
             stack.enter_context(patch.object(watch, "DATA_DIR", Path(directory)))
             stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
-            stack.enter_context(patch.object(watch, "startup_folder_scan",
-                                             return_value=(scan, [apps, users, private], [documents, library])))
+            folder_scan = stack.enter_context(patch.object(
+                watch, "startup_folder_scan", return_value=(scan, [apps, private, documents, library])))
             which = stack.enter_context(patch.object(watch.shutil, "which"))
-            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage"]))
+            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage", "--timeout", "105"]))
             stack.enter_context(redirect_stdout(StringIO()))
             watch.main()
             which.assert_not_called()
+            folder_scan.assert_called_once_with(root, 105)
             report = (Path(directory) / "latest-usage.md").read_text()
-            self.assertIn("500.0 GB total · 300.0 GB used · 200.0 GB available", report)
-            self.assertIn("Other volumes and container overhead · 30.0 GB", report)
+            self.assertIn("500.0 GB total · 300.0 GB used · **200.0 GB available**", report)
+            self.assertEqual(report.count("| Location | Size | Details |"), 1)
+            self.assertIn("| Other APFS storage | 30.0 GB |", report)
             self.assertLess(report.index("total"), report.index("/Users"))
             self.assertLess(report.index("/Users"), report.index("/Applications"))
-            self.assertIn("80.0 GB scanned (partial)", report)
-            self.assertIn("Unavailable (time limit)", report)
-            self.assertIn("220.0 GB counted", report)
-            self.assertIn("macOS reports 50.0 GB more than the folder estimates", report)
+            self.assertIn("80.0 GB | Folder scan · partial", report)
+            self.assertIn("Unavailable folders include", report)
+            self.assertIn("| **Unattributed volume space** | 50.0 GB | 81%", report)
 
     def test_folder_scan_keeps_home_subfolders_out_of_the_root_sum(self):
         with TemporaryDirectory() as directory:
@@ -117,9 +118,8 @@ class DiskWatchTests(unittest.TestCase):
             fixture = {apps: (40 * watch.GB, "complete"), documents / "Project": (90 * watch.GB, "complete"),
                        cache: (30 * watch.GB, "partial"), photos / "Albums": (None, "time limit")}
             with patch.object(watch, "HOME_DIR", home), patch.object(watch, "allocated_folder", side_effect=lambda path, *_: fixture[path]) as reader:
-                readings, top, nested = watch.startup_folder_scan(root)
-            self.assertEqual(set(top), {root / "Users", apps})
-            self.assertEqual(set(nested), {documents, home / "Library", photos})
+                readings, visible = watch.startup_folder_scan(root)
+            self.assertEqual(set(visible), {apps, documents, cache, photos})
             self.assertEqual({call.args[0] for call in reader.call_args_list}, set(fixture))
             self.assertEqual(readings[home / "Library"], (30 * watch.GB, "partial"))
             # The filesystem may allocate a few bytes for the symlink at the root.
@@ -149,14 +149,21 @@ class DiskWatchTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
              patch.object(watch, "scan", return_value=({"status": "unmarked", "bytes": 12 * watch.GB}, {"entries": entries})) as scan, \
              patch("builtins.print"):
-            watch.usage("mo", "/example", 1)
-            scan.assert_called_once_with("mo", Path("/example"))
+            watch.usage("mo", "/example", 1, 90)
+            scan.assert_called_once_with("mo", Path("/example"), timeout=90)
             report = (Path(directory) / "latest-usage.md").read_text()
-            self.assertIn("Focused scan of `/example`", report)
+            self.assertIn("Mole focused scan", report)
+            self.assertEqual(report.count("| Location | Size | Details |"), 1)
             self.assertIn("scan completeness unreported", report)
             self.assertIn("12.0 GB measured", report)
             self.assertIn("First", report)
             self.assertNotIn("Second", report)
+
+    def test_mole_focused_timeout_returns_an_explanation_in_the_table(self):
+        with patch.object(watch, "scan", side_effect=subprocess.TimeoutExpired("mo", 60)):
+            report = "\n".join(watch.focused_usage("mo", "/example", 10, 60))
+        self.assertIn("Mole reached the 60-second limit", report)
+        self.assertIn("| `/example` | — | No completed reading |", report)
 
     def test_weekly_growth_requires_comparable_reading(self):
         now = datetime(2030, 1, 8, tzinfo=timezone.utc)
