@@ -4,6 +4,8 @@ A native iPhone and Android recorder built with Expo. Recordings are AAC in an M
 are stored in the app's documents directory and available for offline playback
 after reopening the app.
 
+For recording a remote meeting in a desktop browser using a headset, see the [web recording guide](docs/web-hosting.md).
+
 For local Android playback diagnostics, see the
 [Library speaker probe](docs/android-speaker-probe.md).
 
@@ -93,7 +95,7 @@ commitment.
 | Runtime observed | Android API 36 emulator evidence covers background/screen-asleep capture, saved local playback after relaunch, and Library/navigation states. PR #61's bounded six-run main-versus-candidate control check was 5 PASS / 1 PARTIAL; its original Start error was NOT_REPRODUCED / NOT_FIXED. A later, separate PR #62 run observed a new native Start failure with unknown cause and stage. |
 | In development | [PR #62](https://github.com/innosage-llc/innosage-labs/pull/62) is a draft UI refinement: one native action for the circle and label, shared disabled behavior, removal of the competing idle “Ready to record” line, and clearer saved copy. It is not in `main` and is not a released feature. |
 | Not established | PR #61's original Start error remains NOT_REPRODUCED / NOT_FIXED; this describes only that bounded check. PR #62 later observed a separate Start failure (“Could not start recording…”) with no successful output and unknown cause/stage. A separately authorized one-Start production Saved proof passed at 320 dp / 200% text for top/bottom reachability, native bounds, and Library handoff; lower Start activation was NOT_TESTED ([immutable report at `14fa865`](https://github.com/innosage-llc/innosage-labs/blob/14fa865f95d2d7ed61bc603d2e63c9c9069e7df2/examples/ai-recorder/docs/single-action/production-small-30m/README.md)). The fresh Start failure and config-transition interrupted capture remain unresolved. Physical-phone spoken-marker continuity, audible TalkBack, controlled native save failures, and live provider acceptance remain separate checks. |
-| Platform boundary | Android is the verified platform. [iOS PR #52](https://github.com/innosage-llc/innosage-labs/pull/52) is a draft development candidate; the original candidate was signed, installed and launched on a USB test iPhone; the reconciled source and the complete physical-device journey remain distinct checks. TestFlight delivery is not established. Web is unsupported. |
+| Platform boundary | Android is the verified platform. [iOS PR #52](https://github.com/innosage-llc/innosage-labs/pull/52) is a draft development candidate; the original candidate was signed, installed and launched on a USB test iPhone; the reconciled source and the complete physical-device journey remain distinct checks. TestFlight delivery was not established by that milestone. Current browser capture is documented in the web recording guide above. |
 
 The merged [PR #61](https://github.com/innosage-llc/innosage-labs/pull/61)
 centers the Android recording control. Its merge records source integration, not

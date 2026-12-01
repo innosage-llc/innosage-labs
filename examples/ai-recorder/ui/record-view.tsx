@@ -13,6 +13,7 @@ import { useTheme } from './theme';
 export type RecordViewProps = {
   phase: CapturePhase;
   message: string;
+  helperText?: string;
   durationMillis: number;
   savedUri?: string;
   savedRecording?: RecordingSummary;
@@ -21,7 +22,7 @@ export type RecordViewProps = {
 };
 
 export function RecordView({
-  phase, message, durationMillis, savedUri, savedRecording, onPressRecord, onViewInLibrary,
+  phase, message, helperText, durationMillis, savedUri, savedRecording, onPressRecord, onViewInLibrary,
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -182,12 +183,19 @@ export function RecordView({
           ) : null}
         </View>
       ) : android && recording ? null : (
-        <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-          {Platform.OS === 'web'
-            ? 'Recording and file import are available in the Android and iOS apps. This browser supports Record, Library and Settings navigation.'
+        <Text
+          accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+          style={[
+            typography.body,
+            { color: palette.onSurfaceVariant, textAlign: 'center' },
+            Platform.OS === 'web' ? { maxWidth: 520, alignSelf: 'center' } : undefined,
+          ]}
+        >
+          {helperText ?? (Platform.OS === 'web'
+            ? 'Record meeting audio in supported desktop browsers. Recordings are stored on this device.'
             : ios && recording
               ? 'Tap the square to stop and save.'
-              : 'Recordings are stored on this device.'}
+              : 'Recordings are stored on this device.')}
         </Text>
       )}
     </ScrollView>
