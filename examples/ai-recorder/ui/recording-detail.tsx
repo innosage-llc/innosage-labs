@@ -5,6 +5,7 @@ import type { PlaybackSeekProps } from '../PlaybackSeek.types';
 import { ActionButton } from './ActionButton';
 import { DetailShell } from './DetailShell';
 import { RecordingActions } from './recording-actions';
+import { RecordingDeleteAction } from './RecordingDeleteAction';
 import { formatRecordingTime, knownRecordingDuration, recordingDuration, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 
@@ -19,12 +20,13 @@ export type RecordingDetailProps = {
   onBack: () => void;
   onTogglePlayback: () => void;
   onShare: () => void;
+  onDelete?: () => void;
   onTranscript: () => void;
   onSummary: () => void;
 };
 
 export function RecordingDetail({
-  recording, playing, seek, message, disabled, shareDisabled, onBack, onTogglePlayback, onShare, onTranscript,
+  recording, playing, seek, message, disabled, shareDisabled, onBack, onTogglePlayback, onShare, onDelete, onTranscript,
 }: RecordingDetailProps) {
   const { palette, spacing, typography } = useTheme();
   const activeSeek = seek && Number.isFinite(seek.max) && seek.max > 0 ? seek : undefined;
@@ -74,6 +76,15 @@ export function RecordingDetail({
             onShare={onShare}
             onTranscript={onTranscript}
           />
+          {onDelete ? (
+            <View style={{ paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: palette.border }}>
+              <RecordingDeleteAction
+                label={recording.label}
+                disabled={disabled || shareDisabled}
+                onDelete={onDelete}
+              />
+            </View>
+          ) : null}
         </ScrollView>
         <View style={{ padding: spacing.lg, borderTopWidth: 1, borderTopColor: palette.border }}>
           <ActionButton

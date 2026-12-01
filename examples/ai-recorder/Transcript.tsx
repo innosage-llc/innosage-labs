@@ -35,6 +35,7 @@ import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
 import { transcriptReaderBlocks } from './ui/document-content';
 import { iosAppStore } from './ReleaseMode';
+import { recordingDeletionPending } from './recordingDeletion';
 
 const supportsPro = supportsProUpload && !iosAppStore;
 type Job = { state: string; transcript?: string; speakerLabeling?: SpeakerResult };
@@ -119,6 +120,11 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const speakerFile = new File(recording.parentDirectory, recording.name + '.speakers.json');
   const operationKey = 'transcription.' + recording.name;
   const completionFiles = {
+    assertRecordingAvailable: () => {
+      if (Platform.OS === 'ios' && (!recording.exists || recordingDeletionPending(recording))) {
+        throw new KnownServiceFailure('The recording is being deleted or is no longer available.');
+      }
+    },
     readOriginal: async () => original.exists ? original.text() : undefined,
     readSpeakers: async () => {
       if (!speakerFile.exists) return;
@@ -515,7 +521,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           return saved && { text: saved.transcript, attribution: saved.speakerLabeling?.transcript };
         },
       });
-      const result = await transferTranscript(filename, markdown, saveFile);
+      const result = await transferTranscript(filename, markdown, saveFile, recording.name);
       if (result === 'incomplete') setMessage('The destination may contain an incomplete file. Save again with a new filename, then check the last line.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
       if (result === 'saved') setMessage('Markdown file saved.');

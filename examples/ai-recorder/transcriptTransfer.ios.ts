@@ -7,6 +7,7 @@ export const markdownTransfer = 'share-sheet' as const;
 
 const shareRetentionMs = 24 * 60 * 60 * 1000;
 const dismissalMarker = '.last-share';
+const ownerMarker = '.recording-name';
 const activeShares = new Set<string>();
 const unsavedDismissals = new Map<string, number>();
 
@@ -37,7 +38,20 @@ export async function readTranscriptSidecar(file: File) {
   return file.exists ? file.text() : undefined;
 }
 
-export async function transferTranscript(filename: string, markdown: string, _save: boolean): Promise<TransferOutcome> {
+export async function forgetLocalTranscriptShares(recordingName: string) {
+  const root = shareCache();
+  if (!root.exists) return;
+  for (const entry of root.list()) {
+    if (!(entry instanceof Directory)) continue;
+    const marker = new File(entry, ownerMarker);
+    if (!marker.exists || await marker.text() !== recordingName) continue;
+    if (activeShares.has(entry.uri)) throw new Error('A transcript share is still in progress.');
+    entry.delete();
+    unsavedDismissals.delete(entry.uri);
+  }
+}
+
+export async function transferTranscript(filename: string, markdown: string, _save: boolean, recordingName?: string): Promise<TransferOutcome> {
   if (!filename.endsWith('.md') || /[/\\]/.test(filename) || !markdown.trim()) {
     throw new Error('Invalid saved transcript attachment.');
   }
@@ -50,6 +64,7 @@ export async function transferTranscript(filename: string, markdown: string, _sa
   activeShares.add(directory.uri);
   const attachment = new File(directory, filename);
   try {
+    if (recordingName) await new File(directory, ownerMarker).write(recordingName);
     attachment.create();
     await attachment.write(markdown);
     await shareAsync(attachment.uri);
