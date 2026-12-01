@@ -220,3 +220,80 @@ test('ordinary iPhone capture clears the preceding enrollment filename', async (
   assert.equal(retained, preset);
   assert.equal(session.getSnapshot().phase, 'recording');
 });
+
+test('ordinary Stop prepares the recovery boundary before stopping the native recorder', async () => {
+  const f = fixture();
+  f.dependencies.beforeStop = () => { f.calls.push('journal'); };
+  await f.session.start();
+  await f.session.stop();
+  assert.deepEqual(f.calls.slice(-2), ['journal', 'stop']);
+});
+
+test('journal failure cannot leave the microphone recording after Stop', async () => {
+  const f = fixture();
+  f.dependencies.beforeStop = () => { throw Error('storage unavailable'); };
+  await f.session.start();
+  await f.session.stop();
+  assert.ok(f.calls.includes('stop'));
+  assert.equal(f.session.getSnapshot().phase, 'saving');
+});
+
+test('iPhone recovery publishes only journaled, playable audio and is idempotent', async () => {
+  const entries = new Map();
+  const directories = new Set();
+  class Entry {
+    constructor(parent, name) { this.uri = name === undefined ? parent : parent.uri + '/' + name; }
+    get name() { return this.uri.split('/').at(-1); }
+  }
+  class File extends Entry {
+    get exists() { return entries.has(this.uri); }
+    get size() { return this.exists ? 100 : 0; }
+    create() { entries.set(this.uri, 0); }
+    delete() { entries.delete(this.uri); }
+    async move(destination) {
+      assert.equal(destination.exists, false);
+      entries.set(destination.uri, entries.get(this.uri));
+      this.delete();
+    }
+  }
+  class Directory extends Entry {
+    get exists() { return directories.has(this.uri); }
+    create() { directories.add(this.uri); }
+    list() {
+      return [...entries.keys()]
+        .filter(uri => uri.startsWith(this.uri + '/') && !uri.slice(this.uri.length + 1).includes('/'))
+        .map(uri => new File(uri));
+    }
+  }
+  const document = new Directory('file:///documents');
+  const folder = new Directory(document, 'ExpoAudio');
+  folder.create();
+  const name = 'Recording-1796091960000-12345678-1234-1234-1234-123456789abc.m4a';
+  const pending = new File(folder, name);
+  const marker = new File(folder, name + '.stop-requested');
+  const target = new File(new Directory(document, 'recordings'), name);
+  const { getFinalizedCapture } = load('./finalizedCapture.ios.ts', {
+    'expo-crypto': { randomUUID: () => '12345678-1234-1234-1234-123456789abc' },
+    'expo-file-system': { File, Directory, Paths: { document } },
+    './NativeUpload': { recordingDurationMillis: async source => entries.get(source.uri) },
+  });
+  const adapter = getFinalizedCapture({ uri: pending.uri });
+  entries.set(pending.uri, 1000);
+  await adapter.recover();
+  assert.equal(target.exists, false);
+  adapter.beforeStop();
+  assert.equal(marker.exists, true);
+  entries.set(pending.uri, 0);
+  await assert.rejects(adapter.recover(), /Could not recover/);
+  assert.equal(pending.exists, true);
+  assert.equal(marker.exists, true);
+  entries.set(pending.uri, 1000);
+  await adapter.recover();
+  assert.equal(pending.exists, false);
+  assert.equal(marker.exists, false);
+  assert.equal(target.exists, true);
+  marker.create();
+  await adapter.recover();
+  assert.equal(marker.exists, false);
+  assert.equal(entries.get(target.uri), 1000);
+});
