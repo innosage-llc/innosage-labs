@@ -1,6 +1,6 @@
 import { DraftSummary } from './DraftSummary';
 import { SavedRecordingSummary, TranscriptSummary } from './TranscriptSummary';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { recordingDurationMillis, supportsProUpload } from './NativeUpload';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -89,7 +89,12 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const submission = useRef<AbortController | null>(null);
   const [identifySpeakers, setIdentifySpeakers] = useState(false);
   const [job, setJob] = useState<Job>();
-  const [message, setMessage] = useState('');
+  const [{ text: message, tone }, setFeedback] = useState<{ text: string; tone: 'info' | 'error' | 'success' }>({
+    text: '', tone: 'info',
+  });
+  const setMessage = useCallback((text: string, tone: 'info' | 'error' | 'success' = 'error') => {
+    setFeedback({ text, tone });
+  }, []);
   const [busy, setBusy] = useState(false);
   const [statusUnknown, setStatusUnknown] = useState(false);
   const [summaryLocked, setSummaryLocked] = useState(false);
@@ -201,7 +206,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       const paid: StoredProOperation | undefined = saved?.lane === 'pro' ? saved : undefined;
       const free = saved && saved.lane !== 'openai' && !paid ? readFreeOperation(saved) : undefined;
       if (iosAppStore && saved && (free?.service !== 'production' || free.identifySpeakers)) {
-        setMessage('This unfinished transcription belongs to an earlier service or build. Your audio is still available in Library.');
+        setMessage('This unfinished transcription belongs to an earlier service or build. Your audio is still available in Library.', 'info');
         return;
       }
       const restoredService = paid ? serviceForWorker(paid.workerURL) : free ? free.service
@@ -222,7 +227,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       }
       if (committed) {
         setServiceReady(true);
-        if (active && paid) await clientForOperation(paid).cleanup(paid, recording.name).catch(() => { if (active) setMessage('Saved locally. Service cleanup will retry when reopened.'); });
+        if (active && paid) await clientForOperation(paid).cleanup(paid, recording.name).catch(() => { if (active) setMessage('Saved locally. Service cleanup will retry when reopened.', 'info'); });
         return;
       }
       if (restoredService === 'openai') {
@@ -265,7 +270,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
     }
     const local = await persistResult(result);
     if (paid && result.state === 'COMPLETED') {
-      await clientForOperation(paid).cleanup(paid, recording.name).catch(() => setMessage('Saved locally. Service cleanup will retry when reopened.'));
+      await clientForOperation(paid).cleanup(paid, recording.name).catch(() => setMessage('Saved locally. Service cleanup will retry when reopened.', 'info'));
     }
     return local;
   }
@@ -339,10 +344,15 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
         signal => request(freeOperation, false, signal, paidOperation), controller.signal,
       );
       setStatusUnknown(false);
-      setMessage(pending.has(result.state)
-        ? 'The same operation is still in progress. This check did not upload your audio again.'
-        : result.state === 'COMPLETED' ? 'Transcript recovered from the same operation.'
-          : result.state === 'RESERVED' ? 'This operation is ready to retry.' : 'This operation has ended.');
+      if (pending.has(result.state)) {
+        setMessage('The same operation is still in progress. This check did not upload your audio again.', 'info');
+      } else if (result.state === 'COMPLETED') {
+        setMessage('Transcript recovered from the same operation.', 'success');
+      } else if (result.state === 'RESERVED') {
+        setMessage('This operation is ready to retry.', 'info');
+      } else {
+        setMessage('This operation has ended.');
+      }
     } catch (error) {
       const denied = speakerUnavailable(error);
       if (denied) setJob({ state: 'FAILED' });
@@ -491,7 +501,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       }
       setDirty(false);
       setEditingReader(false);
-      setMessage('Revision saved on this device.');
+      setMessage('Revision saved on this device.', 'success');
     } catch {
       setMessage('Could not save the revision.');
     } finally {
@@ -524,7 +534,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       const result = await transferTranscript(filename, markdown, saveFile, recording.name);
       if (result === 'incomplete') setMessage('The destination may contain an incomplete file. Save again with a new filename, then check the last line.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
-      if (result === 'saved') setMessage('Markdown file saved.');
+      if (result === 'saved') setMessage('Markdown file saved.', 'success');
     } catch {
       setMessage('Could not export the saved transcript. Check the saved revision and destination, then retry.');
     } finally {
@@ -624,9 +634,10 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const screenTitle = useMeetingReader && showOriginal ? 'Original transcript'
     : useMeetingReader && editingReader ? 'Edit transcript' : useMeetingReader && showSummaryTools ? 'Summary setup'
       : android && !complete && operation ? 'Transcription status' : 'Transcript';
-  const confirmedMessage = message === 'Revision saved on this device.'
-    || message === 'Markdown file saved.'
-    || message === 'Transcript recovered from the same operation.';
+  const messageBackground = tone === 'success' ? palette.inverseSurface
+    : tone === 'error' ? palette.errorContainer : palette.surfaceContainer;
+  const messageInk = tone === 'success' ? palette.inverseOnSurface
+    : tone === 'error' ? palette.onErrorContainer : palette.onSurface;
   return (
     <Modal onRequestClose={requestClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
@@ -648,13 +659,13 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           </View> : null}
           {isOpenAI && !complete ? <Text style={{ color: palette.onSurfaceVariant }}>{operation ? 'This job keeps its original service.' : 'Change the default in Transcription service, then reopen this recording.'}</Text> : null}
           {message ? <View style={{
-            backgroundColor: confirmedMessage ? palette.inverseSurface : palette.errorContainer,
+            backgroundColor: messageBackground,
             borderRadius: 12,
             borderCurve: 'continuous',
             paddingHorizontal: spacing.md,
             paddingVertical: spacing.sm,
           }}>
-            <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: confirmedMessage ? palette.inverseOnSurface : palette.onErrorContainer }]}>{message}</Text>
+            <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk }]}>{message}</Text>
           </View> : null}
           {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>

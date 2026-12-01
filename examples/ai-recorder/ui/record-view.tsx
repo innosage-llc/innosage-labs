@@ -35,7 +35,6 @@ export function RecordView({
   const savedTime = savedDate ? recordingTimeLabel(savedDate, 'minute') : undefined;
   const savedDuration = knownRecordingDuration(savedRecording?.durationSeconds);
   const elapsed = formatRecordingTime(durationMillis / 1000);
-  const heading = [typography.heading, { color: palette.onSurface, textAlign: 'center' as const }];
   const hasStatus = recording || Boolean(message && !saved);
   // Reserve room for the status above the Android button without shifting the capture target.
   const anchor = (viewportHeight - controlHeight) * (android ? 0.45 : 0.5);
@@ -59,8 +58,7 @@ export function RecordView({
       >
         {hasStatus ? <View style={{ alignItems: 'center', alignSelf: 'stretch', gap: spacing.md }}
           onLayout={android ? ({ nativeEvent }) => setStatusHeight(nativeEvent.layout.height) : undefined}>
-          {recording ? (
-          <>
+          {recording ? <>
             <View style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -82,13 +80,8 @@ export function RecordView({
             >
               {elapsed}
             </Text>
-            {message ? (
-              <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-                {message}
-              </Text>
-            ) : null}
-          </>
-          ) : (
+          </> : null}
+          {message && !saved ? (
             <View style={{
               alignSelf: 'stretch',
               backgroundColor: palette.errorContainer,
@@ -101,7 +94,7 @@ export function RecordView({
                 {message}
               </Text>
             </View>
-          )}
+          ) : null}
         </View> : null}
         <View onLayout={android ? ({ nativeEvent }) => setControlHeight(nativeEvent.layout.height) : undefined}>
           <RecordControl phase={phase} onPress={onPressRecord} />

@@ -14,7 +14,7 @@ export function PlaybackSeek({ label, useRecordingPalette, ...props }: PlaybackS
       </Slider.Thumb>
       <Slider.Track>
         <Box contentAlignment="centerStart"
-          modifiers={[fillMaxWidth(), height(4), clip(Shapes.Circle), background(palette.surfaceContainerHighest)]}>
+          modifiers={[fillMaxWidth(), height(4), clip(Shapes.Circle), background(palette.outline)]}>
           {progress > 0 ? <Box modifiers={[fillMaxWidth(progress), height(4), background(active)]} /> : null}
         </Box>
       </Slider.Track>

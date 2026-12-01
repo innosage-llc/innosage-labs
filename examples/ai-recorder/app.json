@@ -33,6 +33,7 @@
     ],
     "ios": {
       "bundleIdentifier": "co.innosage.labs.airecorder",
+      "userInterfaceStyle": "automatic",
       "buildNumber": "10",
       "supportsTablet": false,
       "infoPlist": {
