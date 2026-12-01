@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Host } from '@expo/ui';
-import { Alert, Button, HStack, Text } from '@expo/ui/swift-ui';
+import { Alert, Button, HStack, Spacer, Text } from '@expo/ui/swift-ui';
 import {
   accessibilityHint,
   accessibilityLabel,
@@ -9,6 +9,7 @@ import {
   disabled as disabledModifier,
   foregroundStyle,
   frame,
+  padding,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { publicStore } from '../ReleaseMode';
@@ -38,7 +39,7 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
   const deleteInk = disabled ? palette.onSurfaceVariant : palette.danger;
 
   return (
-    <Host matchContents colorScheme={mode} style={{ alignSelf: 'flex-start', minHeight: 48 }}>
+    <Host matchContents={{ vertical: true }} colorScheme={mode} style={{ width: '100%', minHeight: 48 }}>
       <Alert
         title="Delete recording?"
         isPresented={isPresented}
@@ -53,15 +54,18 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
               }
             }}
             modifiers={[
-              buttonStyle('borderless'),
+              buttonStyle('plain'),
               disabledModifier(disabled),
               accessibilityLabel(`Delete recording ${label}`),
               accessibilityHint('Opens a confirmation dialog before deleting this recording'),
             ]}
           >
-            <HStack spacing={spacing.sm} modifiers={[frame({ minHeight: 48 }), contentShape(shapes.rectangle())]}>
+            <HStack spacing={spacing.md} modifiers={[
+              padding({ horizontal: spacing.lg }), frame({ maxWidth: Infinity, minHeight: 52 }), contentShape(shapes.rectangle()),
+            ]}>
               <SwiftRecorderGlyph name="delete" color={deleteInk} />
               <Text modifiers={[foregroundStyle(deleteInk)]}>Delete recording</Text>
+              <Spacer />
             </HStack>
           </Button>
         </Alert.Trigger>

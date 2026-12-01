@@ -21,6 +21,8 @@ export type AppHeaderProps = {
   backLabel?: string;
   backDisabled?: boolean;
   quietTitle?: boolean;
+  leadingText?: string;
+  confirmAction?: { label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean };
   libraryImport?: { importing: boolean; disabled: boolean; onPress: () => void };
 };
 
