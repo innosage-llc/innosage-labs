@@ -1,1 +1,1 @@
-export { RecordControl } from './RecordControl.android';
+export { RecordingTransport as RecordControl } from './RecordingTransport';

@@ -3,6 +3,7 @@ import { AccessibilityInfo, Platform, ScrollView, Text, View } from 'react-nativ
 import { Host, ListItem, Text as NativeText } from '@expo/ui';
 import { ActionButton } from './ActionButton';
 import { RecordControl } from './RecordControl';
+import { RECORD_CONTROL_SIZE } from './RecordingTransport';
 import { RecorderGlyph } from './RecorderGlyph';
 import type { CapturePhase } from './navigation';
 import { hasSavedFeedback } from './recordFeedback';
@@ -24,8 +25,6 @@ export function RecordView({
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const [viewportHeight, setViewportHeight] = useState(0);
-  const [controlHeight, setControlHeight] = useState(0);
-  const [statusHeight, setStatusHeight] = useState(0);
   const recording = phase === 'recording';
   const saved = hasSavedFeedback(phase, savedUri, message);
   const android = Platform.OS === 'android';
@@ -36,10 +35,12 @@ export function RecordView({
   const savedTime = savedDate ? recordingTimeLabel(savedDate, 'minute') : undefined;
   const savedDuration = knownRecordingDuration(savedRecording?.durationSeconds);
   const elapsed = formatRecordingTime(durationMillis / 1000);
-  const hasStatus = recording || Boolean(message && !saved);
-  // Reserve room for the status above the Android button without shifting the capture target.
-  const anchor = (viewportHeight - controlHeight) * (android ? 0.45 : 0.5);
-  const top = Math.max(spacing.lg, anchor - (android && hasStatus ? statusHeight + spacing.md : 0));
+  const hasMessage = Boolean(message && !saved);
+  const reserveTimer = recording || (Platform.OS !== 'web' && !hasMessage);
+  // Keep the timer in the native layout before recording so larger text and short screens
+  // reserve exactly the space they will need when the button switches to Stop.
+  const anchorTop = Math.max(spacing.lg, Math.round((viewportHeight - RECORD_CONTROL_SIZE) * 0.45));
+  const statusSlotMinHeight = Math.max(0, anchorTop - spacing.lg);
 
   return (
     <ScrollView
@@ -48,18 +49,28 @@ export function RecordView({
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
         paddingHorizontal: spacing.lg,
-        paddingTop: top,
+        paddingTop: spacing.lg,
         paddingBottom: spacing.xxl,
         gap: spacing.lg,
       }}
     >
-      <View
-        onLayout={android ? undefined : ({ nativeEvent }) => setControlHeight(nativeEvent.layout.height)}
-        style={{ alignItems: 'center', gap: spacing.md }}
-      >
-        {hasStatus ? <View style={{ alignItems: 'center', alignSelf: 'stretch', gap: spacing.md }}
-          onLayout={android ? ({ nativeEvent }) => setStatusHeight(nativeEvent.layout.height) : undefined}>
-          {recording ? <>
+      <View style={{ alignItems: 'center', alignSelf: 'stretch' }}>
+        <View
+          style={{
+            minHeight: statusSlotMinHeight,
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            alignSelf: 'stretch',
+            gap: spacing.md,
+            paddingBottom: reserveTimer || hasMessage ? spacing.md : 0,
+          }}
+        >
+          {reserveTimer ? <View
+            accessibilityElementsHidden={!recording}
+            importantForAccessibility={recording ? 'auto' : 'no-hide-descendants'}
+            pointerEvents={recording ? 'auto' : 'none'}
+            style={{ alignItems: 'center', gap: spacing.md, opacity: recording ? 1 : 0 }}
+          >
             <View style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -81,7 +92,7 @@ export function RecordView({
             >
               {elapsed}
             </Text>
-          </> : null}
+          </View> : null}
           {message && !saved ? (
             <View style={{
               alignSelf: 'stretch',
@@ -103,10 +114,8 @@ export function RecordView({
               </Text>
             </View>
           ) : null}
-        </View> : null}
-        <View onLayout={android ? ({ nativeEvent }) => setControlHeight(nativeEvent.layout.height) : undefined}>
-          <RecordControl phase={phase} onPress={onPressRecord} />
         </View>
+        <RecordControl phase={phase} onPress={onPressRecord} />
       </View>
       {saved && android ? (
         <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>

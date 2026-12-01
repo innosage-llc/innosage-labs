@@ -322,7 +322,6 @@ body.carbon-landing {
     border: 1px solid ButtonText !important;
   }
 
-  [data-testid="carbon-record-control"],
   [aria-disabled="true"],
   button:disabled {
     color: GrayText !important;
@@ -330,9 +329,20 @@ body.carbon-landing {
     opacity: 1 !important;
   }
 
-  [data-testid="carbon-record-control"] * {
+  [data-testid="carbon-record-control"] {
+    forced-color-adjust: none;
+    background-color: Canvas !important;
     color: GrayText !important;
-    border-color: GrayText !important;
+    border: 2px solid GrayText !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+  }
+
+  [data-testid="carbon-record-control-glyph"] {
+    forced-color-adjust: none;
+    background-color: GrayText !important;
+    border: none !important;
+    opacity: 1 !important;
   }
 
   .carbon-cta {
