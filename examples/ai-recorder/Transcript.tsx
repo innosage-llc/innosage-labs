@@ -35,6 +35,7 @@ import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
 import { transcriptReaderBlocks } from './ui/document-content';
 import { iosAppStore } from './ReleaseMode';
+import { recordingDeletionPending } from './recordingDeletion';
 
 const supportsPro = supportsProUpload && !iosAppStore;
 type Job = { state: string; transcript?: string; speakerLabeling?: SpeakerResult };
@@ -119,6 +120,11 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const speakerFile = new File(recording.parentDirectory, recording.name + '.speakers.json');
   const operationKey = 'transcription.' + recording.name;
   const completionFiles = {
+    assertRecordingAvailable: () => {
+      if (Platform.OS === 'ios' && (!recording.exists || recordingDeletionPending(recording))) {
+        throw new KnownServiceFailure('The recording is being deleted or is no longer available.');
+      }
+    },
     readOriginal: async () => original.exists ? original.text() : undefined,
     readSpeakers: async () => {
       if (!speakerFile.exists) return;

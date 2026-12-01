@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+function fixture() {
+  const files = new Map();
+  const removedKeys = [];
+  const clearedShares = [];
+  let failMetadata = false;
+  class Entry {
+    constructor(parent, name) { this.uri = name === undefined ? parent : parent.uri + '/' + name; }
+    get name() { return this.uri.split('/').at(-1); }
+  }
+  class Directory extends Entry {
+    get exists() { return true; }
+    list() { return [...files.keys()].filter(key => key.startsWith(this.uri + '/')).map(key => new File(key)); }
+  }
+  class File extends Entry {
+    get exists() { return files.has(this.uri); }
+    get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
+    async write(text) { files.set(this.uri, text); }
+    async text() { return files.get(this.uri); }
+    delete() { files.delete(this.uri); }
+  }
+  const document = new Directory('file:///documents');
+  const library = new Directory(document, 'recordings');
+  const dependencies = {
+    'expo-file-system': { File, Directory, Paths: { document } },
+    'expo-secure-store': {
+      async getItemAsync() { return null; },
+      async deleteItemAsync(key) {
+        if (failMetadata) throw new Error('Keychain unavailable');
+        removedKeys.push(key);
+      },
+    },
+    './transcriptCompletion': { inCompletionLane: async (_key, action) => action() },
+    './savedRecordingDocuments': { savedSummaryFiles: output => library.list().filter(f => f.name.startsWith(output.name + '.')) },
+    './ProClient': { forgetLocalProSession: async () => assert.fail('no Pro session present') },
+    './recordingShare': { forgetLocalAudioShares: async (file, label) => clearedShares.push([file.name, label]) },
+  };
+  const source = readFileSync(new URL('./recordingDeletion.ios.ts', import.meta.url), 'utf8');
+  const executable = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const module = { exports: {} };
+  new Function('require', 'module', 'exports', executable)(id => {
+    assert.ok(id in dependencies, 'unexpected dependency ' + id);
+    return dependencies[id];
+  }, module, module.exports);
+  return {
+    File, document, library, removedKeys, clearedShares,
+    failMetadata: value => { failMetadata = value; },
+    ...module.exports,
+  };
+}
+
+test('removes only the selected recording and the associated local data', async () => {
+  const f = fixture();
+  const selected = new f.File(f.library, 'selected.m4a');
+  const other = new f.File(f.library, 'selected-extra.m4a');
+  await selected.write('audio');
+  await other.write('other audio');
+  const sidecars = ['.name', '.original.txt', '.speakers.json', '.summary.json.1.json'].map(suffix => new f.File(f.library, selected.name + suffix));
+  for (const file of sidecars) await file.write('owned data');
+  await f.deleteLocalRecording(selected, f.library, 'Selected recording');
+  assert.equal(selected.exists, false);
+  assert.equal(f.recordingDeletionPending(selected), false);
+  assert.ok(sidecars.every(file => !file.exists));
+  assert.equal(other.exists, true);
+  assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
+  assert.deepEqual(f.clearedShares, [['selected.m4a', 'Selected recording']]);
+});
+
+test('an interrupted deletion leaves the audio and resumes from the marker', async () => {
+  const f = fixture();
+  const selected = new f.File(f.library, 'selected.m4a');
+  await selected.write('audio');
+  f.failMetadata(true);
+  await assert.rejects(f.deleteLocalRecording(selected, f.library, 'Selected recording'));
+  assert.equal(selected.exists, true);
+  assert.equal(f.recordingDeletionPending(selected), true);
+  f.failMetadata(false);
+  await f.recoverRecordingDeletions(f.library);
+  await f.recoverRecordingDeletions(f.library);
+  assert.equal(selected.exists, false);
+  assert.equal(f.recordingDeletionPending(selected), false);
+  assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
+});
+
+test('refuses to delete a file outside the app Library', async () => {
+  const f = fixture();
+  const other = new f.File(f.document, 'unrelated.m4a');
+  await other.write('unrelated audio');
+  await assert.rejects(f.deleteLocalRecording(other, f.library), /does not belong to the Library/);
+  assert.equal(other.exists, true);
+  assert.deepEqual(f.removedKeys, []);
+});
