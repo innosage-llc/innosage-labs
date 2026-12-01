@@ -74,15 +74,22 @@ public final class RecorderVoiceModule: Module {
       try checkVoice(consent)
       let rows = try JSONDecoder().decode([VoiceWindow].self,from: Data(plan.utf8))
       try checkVoice((1...2).contains(rows.count))
-      let file = try VoiceAudio.verified(uri,hash), extractor = try VoiceExtractor()
+      try checkVoice(rows.allSatisfy { $0.speaker == speaker })
+      let vault = try self.vault(scope)
+      let token = try vault.update { try $0.beginLearning(meeting,speaker,id) }
       var samples: [[Float]] = []
-      for row in rows {
-        try row.validate()
-        try checkVoice(row.speaker == speaker)
-        do { samples.append(try extractor.extract(file,row)) }
-        catch VoiceError.insufficient { continue }
-      }
-      return try self.vault(scope).update { try $0.learn(meeting,speaker,id,samples) }
+      do {
+        let file = try VoiceAudio.verified(uri,hash), extractor = try VoiceExtractor()
+        var priorEnd = 0
+        for row in rows {
+          try row.validate()
+          try checkVoice(row.startMs >= priorEnd)
+          priorEnd = row.endMs
+          do { samples.append(try extractor.extract(file,row)) }
+          catch VoiceError.insufficient { continue }
+        }
+      } catch { samples.removeAll() }
+      return try vault.update { try $0.finishLearning(meeting,speaker,id,token,samples) }
     }.runOnQueue(queue)
     AsyncFunction("remove") { (scope: String, id: String) in try self.vault(scope).update { $0.remove(id) } }.runOnQueue(queue)
     AsyncFunction("match") { (scope: String, uri: String, hash: String, plan: String, ids: [String], minimumCosine: Double, minimumLead: Double) -> [String] in

@@ -7,6 +7,7 @@ struct VoiceProfile: Codable {
   let name: String
   let model: String
   var mean: [Float]
+  var learningRequests: [String:String]?
   var learningConsent: Bool?
   var corrections: [String:[[Float]]]?
   var samples: Set<Data>
@@ -50,21 +51,36 @@ struct VoiceState: Codable {
     try checkVoice(conforms(meeting,digestPattern) && conforms(speaker,#"^SPEAKER_0[1-8]$"#))
     if let id { try checkVoice(profiles[id] != nil) }
     if let prior = labels[meeting]?[speaker] {
-      profiles[prior]?.corrections?.removeValue(forKey: meeting + ":" + speaker)
+      profiles[prior]?.learningRequests?.removeValue(forKey: meeting + ":" + speaker)
+      if prior != id { profiles[prior]?.corrections?.removeValue(forKey: meeting + ":" + speaker) }
     }
     labels[meeting,default: [:]][speaker] = id
     if labels[meeting]?.isEmpty == true { labels.removeValue(forKey: meeting) }
   }
-  mutating func learn(_ meeting: String, _ speaker: String, _ id: String, _ samples: [[Float]]) throws -> Int {
-    let existing = try references([id])[0].1.samples
+  mutating func beginLearning(_ meeting: String, _ speaker: String, _ id: String) throws -> String {
     try assign(meeting,speaker,id)
-    guard var profile = profiles[id] else { throw VoiceError.invalid }
-    profile.learningConsent = true
+    let token = UUID().uuidString, source = meeting + ":" + speaker
+    profiles[id]?.learningConsent = true
+    var requests = profiles[id]?.learningRequests ?? [:]
+    requests[source] = token
+    profiles[id]?.learningRequests = requests
+    return token
+  }
+  mutating func finishLearning(_ meeting: String, _ speaker: String, _ id: String, _ token: String, _ samples: [[Float]]) throws -> Int {
+    let source = meeting + ":" + speaker
+    guard var profile = profiles[id], profile.learningRequests?[source] == token else { return 0 }
+    var known = try references([id])[0].1.samples
     var corrections = profile.corrections ?? [:]
-    if !samples.isEmpty { corrections[meeting + ":" + speaker] = samples }
+    var added = 0
+    for sample in samples {
+      guard (try? VoiceProfile.unit(sample)) != nil, known.insert(VoiceProfile.key(sample)).inserted else { continue }
+      corrections[source, default: []].append(sample)
+      added += 1
+    }
     profile.corrections = corrections
+    profile.learningRequests?.removeValue(forKey: source)
     profiles[id] = profile
-    return Set(samples.map(VoiceProfile.key)).subtracting(existing).count
+    return added
   }
   mutating func remove(_ id: String) {
     profiles.removeValue(forKey: id)

@@ -173,7 +173,8 @@ internal class VoiceVault(context: Context, identity: String) {
     val meetings = data.getJSONObject("meetings")
     val labels = meetings.optJSONObject(meeting) ?: JSONObject()
     val prior = data.getJSONObject("profiles").optJSONObject(labels.optString(speaker))
-    prior?.optJSONObject("corrections")?.remove("$meeting:$speaker")
+    prior?.optJSONObject("learningRequests")?.remove("$meeting:$speaker")
+    if (labels.optString(speaker) != id) prior?.optJSONObject("corrections")?.remove("$meeting:$speaker")
     if (id == null) labels.remove(speaker) else {
       require(data.getJSONObject("profiles").has(id))
       labels.put(speaker, id)
@@ -214,17 +215,36 @@ internal class VoiceVault(context: Context, identity: String) {
     return VoiceReference(FloatArray(sum.size) { (sum[it] / keys.size).toFloat() }, keys)
   }
 
-  fun learn(meeting: String, speaker: String, id: String, samples: List<FloatArray>): Int = synchronized(lock) {
+  fun beginLearning(meeting: String, speaker: String, id: String): String = synchronized(lock) {
     val data = read()
-    val profile = data.getJSONObject("profiles").getJSONObject(id)
-    val before = reference(profile).sampleKeys
     setAssignment(data, meeting, speaker, id)
-    val corrections = profile.optJSONObject("corrections") ?: JSONObject()
-    val values = samples.map { encode(it) }.distinct()
-    if (values.isNotEmpty()) corrections.put("$meeting:$speaker", org.json.JSONArray(values))
-    profile.put("corrections", corrections).put("learningConsent", true)
+    val profile = data.getJSONObject("profiles").getJSONObject(id)
+    val requests = profile.optJSONObject("learningRequests") ?: JSONObject()
+    val token = UUID.randomUUID().toString()
+    requests.put("$meeting:$speaker", token)
+    profile.put("learningRequests", requests).put("learningConsent", true)
     write(data)
-    values.count { sampleKey(it) !in before }
+    token
+  }
+
+  fun finishLearning(meeting: String, speaker: String, id: String, token: String, samples: List<FloatArray>): Int = synchronized(lock) {
+    val data = read()
+    val profile = data.getJSONObject("profiles").optJSONObject(id) ?: return@synchronized 0
+    val source = "$meeting:$speaker"
+    val requests = profile.optJSONObject("learningRequests") ?: return@synchronized 0
+    if (requests.optString(source) != token) return@synchronized 0
+    val known = reference(profile).sampleKeys.toMutableSet()
+    val corrections = profile.optJSONObject("corrections") ?: JSONObject()
+    val values = corrections.optJSONArray(source) ?: org.json.JSONArray()
+    var added = 0
+    for (sample in samples) {
+      val encoded = encode(sample)
+      if (known.add(sampleKey(encoded))) { values.put(encoded); added++ }
+    }
+    if (added > 0) profile.put("corrections", corrections.put(source, values))
+    requests.remove(source)
+    write(data)
+    added
   }
 
   companion object {
