@@ -9,3 +9,7 @@
 Android offline correction verification passed for learning, undo, reassignment and cold reopen. The shared assignment and undo handlers now reject queued taps after backgrounding or unmounting.
 
 iPhone recording deletion now discloses retention of previously saved voice profile samples.
+
+## Repeat learning on later transcripts
+
+Feedback on Android 30: after assigning and learning once, a later transcript presented only labeling. A profile's consent is reusable across meetings. The numbered transcript now shows an explicit Assign & learn action for a consented profile whenever the selected speaker has verified audio. The assignment panel explains when only labeling is available. New Pro results retain eligible intervals when overlapping service rows agree on one speaker, while conflicting and unknown overlaps remain ineligible. Existing audio identity and account verification remain in place. Android acceptance uses a same-signer upgrade and two distinct saved recordings for the same voice.

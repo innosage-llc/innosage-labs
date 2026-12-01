@@ -45,11 +45,20 @@ export function localMatchPlan(payload: {
       speaker: annotation.reason === 'unique_full_coverage' && speaker.test(annotation.speaker) ? annotation.speaker : undefined });
   }
   ordered.sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs);
+  // Consecutive overlapping rows for the same confirmed speaker describe one interval.
+  // Keep other speaker and unknown rows for the conflict check below.
+  const intervals: typeof ordered = [];
+  for (const row of ordered) {
+    const last = intervals.at(-1);
+    if (row.speaker && last?.speaker === row.speaker && row.startMs < last.endMs)
+      last.endMs = Math.max(last.endMs, row.endMs);
+    else intervals.push(row);
+  }
   const spans: VoiceWindow[] = [];
   let priorEnd = 0;
   let adjacentSpeaker: string | undefined;
-  for (const [i, row] of ordered.entries()) {
-    const overlaps = row.startMs < priorEnd || (ordered[i + 1]?.startMs ?? Infinity) < row.endMs;
+  for (const [i, row] of intervals.entries()) {
+    const overlaps = row.startMs < priorEnd || (intervals[i + 1]?.startMs ?? Infinity) < row.endMs;
     priorEnd = Math.max(priorEnd, row.endMs);
     if (overlaps || !row.speaker) {
       adjacentSpeaker = undefined;

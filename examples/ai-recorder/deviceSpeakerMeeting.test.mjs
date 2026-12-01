@@ -37,7 +37,7 @@ test('matching picks measured intervals per speaker and preserves numbered trans
   assert.equal(localMatchPlan({ ...source, segments: source.segments.map(({ start_ms }) => ({ start_ms })) }, hash), undefined);
   const overlap = structuredClone(source);
   overlap.segments[1].start_ms--;
-  assert.deepEqual(localMatchPlan(overlap, hash).windows, plan.windows.slice(1));
+  assert.deepEqual(localMatchPlan(overlap, hash), plan);
   const unordered = structuredClone(source);
   [unordered.segments[1], unordered.segments[2]] = [unordered.segments[2], unordered.segments[1]];
   [unordered.annotations[1].speaker, unordered.annotations[2].speaker] =
@@ -62,6 +62,22 @@ test('short pauses inside a numbered word timeline permit a sample, while overla
   assert.equal(plan({ start_ms: 1110, end_ms: 1170, speaker: 'SPEAKER_UNKNOWN' }), undefined);
   assert.equal(plan({ start_ms: 1110, end_ms: 1170, speaker: 'SPEAKER_02' }), undefined);
   assert.equal(plan({ start_ms: 1080, end_ms: 1220, speaker: 'SPEAKER_02' }), undefined);
+});
+
+test('overlapping same-speaker fragments supply a second meeting with a verified sample', () => {
+  const hash = 'b'.repeat(64);
+  const source = {
+    schema_version: 'draft-speaker-attribution/v1', status: 'completed', duration_ms: 4000,
+    segments: [{ start_ms: 100, end_ms: 1500 }, { start_ms: 1400, end_ms: 2600 }],
+    annotations: [0, 1].map(index => ({ index, speaker: 'SPEAKER_01', reason: 'unique_full_coverage' })),
+  };
+  assert.deepEqual(localMatchPlan(source, hash)?.windows, [{ speaker: 'SPEAKER_01', startMs: 100, endMs: 2600 }]);
+  for (const speaker of ['SPEAKER_02', 'SPEAKER_UNKNOWN']) {
+    const conflict = structuredClone(source);
+    conflict.segments.push({ start_ms: 1800, end_ms: 2000 });
+    conflict.annotations.push({ index: 2, speaker, reason: speaker === 'SPEAKER_UNKNOWN' ? 'ambiguous_or_uncovered' : 'unique_full_coverage' });
+    assert.equal(localMatchPlan(conflict, hash), undefined);
+  }
 });
 
 for (const environment of ['staging', 'production']) test(environment + ' reader verifies service origin and account scope', () => {
