@@ -6,7 +6,8 @@ import { monitor } from './host.mjs';
 
 // XCTest provides genuine accessibility and responsiveness; simctl supplies
 // independent PID and crash/fatal monitoring from before the normal cold launch.
-export async function iosObservation({ command, output, uuid, app, workspace, derived, fault, onFault = () => {} }) {
+export async function iosObservation({ command, output, uuid, app, workspace, derived, fault,
+  onFault = () => {}, onCleanupUnverified = () => {} }) {
   const sim = (...args) => command('xcrun', ['simctl', ...args], { timeout: 10000 });
   sim('install', uuid, app);
   const log = monitor('xcrun', ['simctl', 'spawn', uuid, 'log', 'stream', '--style', 'compact', '--level', 'debug', '--predicate', 'process == "AIRecorder"'], join(output, 'runtime.log'));
@@ -32,7 +33,10 @@ def update(v):
 update(d);p.write_bytes(plistlib.dumps(d))
 print(p)`, derived, String(uptime)]);
     const testRun = command('python3', ['-c', 'import pathlib,sys;print(next(pathlib.Path(sys.argv[1]).glob("Build/Products/*.xctestrun")))', derived]).trim();
-    child = spawn('xcodebuild', ['test-without-building', '-xctestrun', testRun, '-destination', `id=${uuid}`, '-only-testing:StartupGateUITests/StartupGateTests/testRecordHome', '-resultBundlePath', join(output, 'startup.xcresult')], { cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NSUnbufferedIO: 'YES' } });
+    child = spawn('xcodebuild', ['test-without-building', '-xctestrun', testRun, '-destination', `id=${uuid}`,
+      '-parallel-testing-enabled', 'NO', '-only-testing:StartupGateUITests/StartupGateTests/testRecordHome',
+      '-resultBundlePath', join(output, 'startup.xcresult')],
+    { cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NSUnbufferedIO: 'YES' } });
     let termination; let done = false;
     for (const stream of [child.stdout, child.stderr]) stream.on('data', data => {
       text += data.toString();
@@ -57,7 +61,20 @@ print(p)`, derived, String(uptime)]);
     sim('io', uuid, 'screenshot', join(output, 'screen.png'));
     const final = { identity: firstPid, ready: true, alive: true, foreground: true, fatal: false };
     return { artifact: artifact(app), target: { kind: 'fresh task Simulator', uuid }, runtime: 'Simulator (exact OS/build recorded by platform driver)', monitor_started_before_launch: true, observation: { readiness_ms: metrics.ready_ms, stable_ms: metrics.stable_ms, max_gap_ms: metrics.max_gap_ms, accessibility_samples_ms: metrics.samples_ms, observed_max_gap_ms: metrics.observed_max_gap_ms, identity: firstPid, responsive: true, samples: pidSamples, final, accessibility: 'XCTest; retained startup.xcresult' } };
-  } finally { clearInterval(timer); clearTimeout(deadline); child?.kill('SIGTERM'); await log.stop(); writeFileSync(join(output, 'xctest.log'), text); requireThat(!child || child.exitCode !== null || child.signalCode !== null, 'XCTest cleanup unverified'); }
+  } finally {
+    clearInterval(timer);
+    clearTimeout(deadline);
+    child?.kill('SIGTERM');
+    try {
+      await log.stop();
+      writeFileSync(join(output, 'xctest.log'), text);
+    } finally {
+      if (child?.pid && child.exitCode === null && child.signalCode === null) {
+        onCleanupUnverified();
+        throw new Error('XCTest cleanup unverified');
+      }
+    }
+  }
 }
 
 // Independently check the XCTest accessibility timeline rather than trusting a

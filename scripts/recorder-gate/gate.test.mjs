@@ -10,6 +10,7 @@ import { aggregate } from './aggregate.mjs';
 import { run, integrationRevision, sourceIdentity } from './host.mjs';
 import { criticalHTTP } from './web.mjs';
 import { platformGate } from './platform.mjs';
+import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
 
 const c = { repo: REPO, pr: 101, head: 'a'.repeat(40), base: 'b'.repeat(40), tested: 'c'.repeat(40), tree: 'd'.repeat(40) };
 const review = { candidate: c, decision: 'PASS', role: 'independent-reviewer', model: 'gpt-6.1-sol', effort: 'high', catalog_sha256: 'e'.repeat(64), report_sha256: 'f'.repeat(64) };
@@ -22,6 +23,59 @@ test('Recording rows retain distinct precise titles in the Android Play and Shar
     `<node content-desc="${label}, 7 sec" bounds="[32,${100 * i}][740,${100 * i + 80}]"/>`);
   nodes.push('<node content-desc="Morning notes.m4a, 9:14 AM, 47 sec" bounds="[32,310][740,390]"/>');
   assert.deepEqual(captureRows(nodes.join('')).map(({ title }) => title), labels);
+});
+
+test('urgent Simulator preflight runs the bounded skill preview only below 40 GB', () => {
+  const output = '/tmp/synthetic-evidence';
+  const runtime = '/tmp/synthetic-skill/disk_watch.py';
+  const report = [];
+  const calls = [];
+  const command = (...args) => { calls.push(args); return '# Synthetic urgent report'; };
+  assertSimulatorDiskSpace(command, output, { free: () => 40_000_000_000n, runtime });
+  assert.equal(calls.length, 0);
+  assert.throws(() => assertSimulatorDiskSpace(command, output, { free: () => 39_999_999_999n,
+    runtime, report: text => report.push(text) }), /creation paused.*Review urgent-disk-triage/);
+  assert.deepEqual(calls, [['python3', ['-B', runtime, 'triage', '--timeout', '60'], {
+    timeout: 60000, killSignal: 'SIGKILL', outputFile: join(output, 'urgent-disk-triage.md'),
+  }]]);
+  assert.deepEqual(report, ['# Synthetic urgent report']);
+  assert.throws(() => assertSimulatorDiskSpace(() => { throw Error('missing'); }, output,
+    { free: () => 30_000_000_000n, runtime }), /Update \$is-clean-my-mac/);
+});
+
+test('Simulator teardown deletes only the exact owned UUID and checks the live inventory', () => {
+  const owned = 'AAAAAAAA-AAAA-4AAA-9AAA-AAAAAAAAAAAA';
+  const other = 'BBBBBBBB-BBBB-4BBB-9BBB-BBBBBBBBBBBB';
+  for (const [keep, stuck, expected] of [[false, false, 'deleted'], [true, false, 'kept'],
+    [false, true, null]]) {
+    const inventory = new Map([[owned, 'Booted'], [other, 'Booted']]);
+    const mutations = [];
+    const command = (bin, args) => {
+      assert.equal(bin, 'xcrun');
+      assert.equal(args[0], 'simctl');
+      const [action, target] = args.slice(1);
+      if (action === 'list') return JSON.stringify({ devices: {
+        synthetic: [...inventory].map(([udid, state]) => ({ udid, state })),
+      } });
+      mutations.push([action, target]);
+      if (action === 'shutdown') inventory.set(target, 'Shutdown');
+      if (action === 'delete' && !stuck) inventory.delete(target);
+    };
+    const retire = () => retireSimulator(command, owned.toLowerCase(), { keep });
+    if (stuck) assert.throws(retire, /deletion could not be verified/);
+    else assert.equal(retire(), expected);
+    assert.deepEqual(mutations, keep ? [['shutdown', owned]] : [['shutdown', owned], ['delete', owned]]);
+    assert.equal(inventory.get(other), 'Booted');
+    assert.equal(inventory.has(owned), keep || stuck);
+    if (!inventory.has(owned)) assert.equal(retire(), 'already-absent');
+  }
+  const untouched = () => assert.fail('unsafe case invoked simctl');
+  assert.throws(() => retireSimulator(untouched, owned, { testsStopped: false }), /exit was unverified/);
+  assert.throws(() => retireSimulator(untouched, 'all'), /UUID missing/);
+  assert.throws(() => simulatorUUID('-'.repeat(36)), /UUID missing/);
+  assert.equal(keepSimulatorOption('true'), true);
+  assert.equal(keepSimulatorOption(undefined), false);
+  assert.throws(() => keepSimulatorOption('yes'), /keep-ios-simulator/);
 });
 
 test('Android staging verification recognizes legacy and current successful-save UI', () => {

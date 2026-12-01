@@ -24,7 +24,22 @@ Run the canonical CI/startup-only command (it has no merge capability):
 node scripts/recorder-gate/run.mjs --candidate /tmp/labs-candidate.json --output /tmp/labs-gate-new-run --android emulator-5554 --ios-runtime com.apple.CoreSimulator.SimRuntime.iOS-27-2
 ```
 
-Supply the actual installed iOS runtime identifier, not the example above. Android must be an explicitly selected emulator whose AVD name begins `labs85-`, created/owned for this task. Physical Android targets are rejected. iOS creates a fresh task-named Simulator UUID, never uses a phone or another owner's Simulator, and shuts its own Simulator down afterward. The generated Simulator is retained for diagnosis; no device erase/deletion is performed. Missing/denied tools, targets, monitoring or evidence fail closed.
+Supply the installed iOS runtime identifier. Android requires an explicitly
+selected emulator created for the task with an AVD name beginning `labs85-`.
+The iOS launcher creates a fresh task-named Simulator and records its UUID
+in `simulator.json` before booting. On success and handled failure it saves
+test evidence, then shuts down and deletes that exact device once test
+process exit is verified. Pass `--keep-ios-simulator true` to the local run or
+single-platform diagnostic to retain it for debugging. Check
+`result.json` for the cleanup outcome. A hard interruption can leave the
+recorded device for a subsequent manual review.
+
+Below 40 GB available on the startup disk, the iOS launcher pauses before
+creating a device. An up-to-date is-clean-my-mac installation supplies a
+read-only report within one minute. Review `urgent-disk-triage.md` in the run
+output and approve specific removals separately. Update is-clean-my-mac if
+the report is unavailable. Missing tools, targets, monitoring, or evidence
+fail closed.
 
 For the known Homebrew toolchain, set existing tool locations in the invoking environment, without changing system settings:
 
