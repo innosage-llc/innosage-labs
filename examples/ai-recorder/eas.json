@@ -7,6 +7,10 @@
       "distribution": "store",
       "developmentClient": false,
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_RECORDER_IOS_APP_STORE": "1",
+        "EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL": "https://speech-router.innosage.co:8443/recorder"
+      },
       "ios": {
         "simulator": false,
         "buildConfiguration": "Release"

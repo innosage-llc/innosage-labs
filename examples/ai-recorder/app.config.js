@@ -11,7 +11,12 @@ module.exports = ({ config }) => {
         process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production) {
       throw new Error('An iPhone App Store build requires Production Free only.');
     }
-    return { ...config, platforms: ['ios'] };
+    return {
+      ...config,
+      platforms: ['ios'],
+      ios: { ...config.ios, infoPlist: { ...config.ios.infoPlist, ITSAppUsesNonExemptEncryption: false } },
+      plugins: [...(config.plugins ?? []), './plugins/withRecorderArchiveSymbols'],
+    };
   }
   if (iosVoice && (!['production', 'staging'].includes(iosVoice) || stagingRelease || parityRelease)) {
     throw new Error('Select one mobile voice release environment.');
