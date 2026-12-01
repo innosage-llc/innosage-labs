@@ -2,7 +2,7 @@ import { Host as InputHost, TextInput, useNativeState } from '@expo/ui';
 import { ChoiceMark } from './ChoiceMark';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
-import type { SpeakerMatch } from '../../deviceMatchEvidence';
+import { matchPolicy, type SpeakerMatch } from '../../deviceMatchEvidence';
 import type { VoiceWindow } from '../../deviceMatchPlan';
 import { RecorderSwitch } from '../../RecorderSwitch';
 import { ActionButton } from '../ActionButton';
@@ -695,7 +695,11 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     const excerpts = result.excerpts.flatMap(excerpt => {
       if (!excerpt?.window || excerpt.window.speaker !== speakerId) return [];
       const outcome = excerptOutcome(excerpt.outcome, matchIds, profilesById);
-      return outcome ? [{ window: excerpt.window, outcome }] : [];
+      const scores = excerpt.scores?.flatMap(([id, score]) => {
+        const profile = profilesById.get(id);
+        return profile && matchIds.includes(id) ? [profile.name + ' ' + score.toFixed(3)] : [];
+      });
+      return outcome ? [{ window: excerpt.window, outcome, scores }] : [];
     });
     return [{ speakerId, kind: result.kind, resultLabel, guidance, profile, excerpts }];
   });
@@ -764,7 +768,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
                   gap: spacing.sm, backgroundColor: palette.surface, borderRadius: spacing.sm, padding: spacing.md,
                 }}>
                   {!onPreviewSample ? <Text style={muted}>Excerpt playback is unavailable for {label}.</Text> : null}
-                  {excerpts.map(({ window, outcome }, excerptIndex) => {
+                  {excerpts.map(({ window, outcome, scores }, excerptIndex) => {
                     const start = excerptTime(window.startMs);
                     const end = excerptTime(window.endMs);
                     const playing = matchPreview?.speakerId === speakerId && matchPreview.window === window;
@@ -776,6 +780,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
                       <View style={{ flexShrink: 1, gap: spacing.xs }}>
                         <Text style={[body, { fontVariant: ['tabular-nums'] }]}>{start} – {end}</Text>
                         <Text style={outcome.matched ? body : muted}>{outcome.label}</Text>
+                        {!!scores?.length && <Text style={muted}>{scores.join(' · ')} (threshold {matchPolicy.minimumCosine})</Text>}
                       </View>
                       {onPreviewSample ? <ActionButton title={action} variant="outlined" fullWidth={false}
                         disabled={previewLocked && !playing}

@@ -29,7 +29,7 @@ module.exports = ({ config }) => {
     throw new Error('The Recorder Android parity release requires the approved Production Free gateway build input.');
   }
   if ((stagingRelease || parityRelease) && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1') {
-    return { ...config, android: { ...config.android, versionCode: 28 } };
+    return { ...config, android: { ...config.android, versionCode: 29 } };
   }
   return config;
 };

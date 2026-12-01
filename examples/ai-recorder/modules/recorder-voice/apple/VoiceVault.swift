@@ -75,7 +75,11 @@ struct VoiceState: Codable {
       let score = zip(query,normalized).reduce(0.0) { $0 + Double($1.0) * Double($1.1) }
       return (id,score)
     }.sorted { $0.1 > $1.1 }
-    guard let best = ranking.first, best.1 >= minimumCosine else { return "unknown" }
+    guard let best = ranking.first, best.1 >= minimumCosine else {
+      let scores = Dictionary(uniqueKeysWithValues: ranking.map { ($0.0, min(1, max(-1, $0.1))) })
+      let data = try JSONSerialization.data(withJSONObject: ["outcome": "unknown", "scores": scores])
+      return String(decoding: data, as: UTF8.self)
+    }
     return ranking.count > 1 && best.1 - ranking[1].1 < minimumLead ? "needs_review" : best.0
   }
 }
