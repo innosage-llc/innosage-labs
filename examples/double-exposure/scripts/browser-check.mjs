@@ -200,6 +200,24 @@ try {
   );
   assert.match(await local.locator('#status-text').innerText(), /就绪/);
   await local.close();
+
+  const fallback = await browser.newPage();
+  await fallback.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type === 'webgl2' ? null : getContext.call(this, type, ...args);
+    };
+  });
+  await fallback.goto(host);
+  await fallback.waitForFunction(() =>
+    document.querySelector('#status-text').textContent.includes('初始化失败'),
+  );
+  assert.equal(await fallback.locator('#play-btn').isDisabled(), true);
+  const message = await fallback.locator('#status-text').innerText();
+  assert.match(message, /WebGL 2。仍可直接下载示例 STL/);
+  assert.doesNotMatch(message, /。。/);
+  assert.equal(await fallback.locator('a[href*="sample/"]').count(), 2);
+  await fallback.close();
   assert.deepEqual([...new Set(network)], [host]);
   assert.deepEqual(errors, []);
   console.log(

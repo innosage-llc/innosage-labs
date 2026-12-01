@@ -8,3 +8,5 @@
 - Physical assembly, printing, filming and creator acceptance are separate observations. The master stays open for the creator's review.
 
 The [finished Chinese vertical posts](../../../workflows/fold-and-light-reels/README.md) add 1080 × 1920 edits, two 3:4 covers, an independent ferry photo and a local edit recipe to the public handoff. Both files and their audio streams decode.
+
+The final offline handoff also exercises a WebGL-disabled browser. Its link to the STL and its sample film remain reachable, with a single explanation of the fallback.

@@ -9,7 +9,7 @@ export async function createShadowStudio(canvas) {
   try {
     bench = new Bench(canvas);
   } catch {
-    throw new Error('当前浏览器无法打开 WebGL 2。仍可下载样片与模型。');
+    throw new Error('当前浏览器无法打开 WebGL 2');
   }
   let angle = 0,
     light = 'parallel',
