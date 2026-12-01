@@ -1,12 +1,17 @@
 # AI Recorder
 
-An Android Expo example for recording a conversation while the screen is locked
-or another app is in front. Recordings are AAC in an M4A container. Finished files
+A native iPhone and Android recorder built with Expo. Recordings are AAC in an M4A container. Finished files
 are stored in the app's documents directory and available for offline playback
 after reopening the app.
 
 For local Android playback diagnostics, see the
 [Library speaker probe](docs/android-speaker-probe.md).
+
+## Public mobile builds
+
+The `testflight` iOS and `playstore` Android build profiles use Production Free transcription. Recording, importing, listening and reading saved transcripts work locally. On a fresh installation no API key is needed. Open a recording and choose **Send audio and transcribe** to send it to InnoSage. A saved transcript opens in reading mode, with separate actions to view the original or edit a revision.
+
+**Delete recording** in Library removes the selected recording and its saved local results. **Delete transcription account** in Settings requests removal of guest data on InnoSage servers. The app can check a pending request again after restart. Existing Android development and service-selection builds keep their configured services.
 
 ## Share a saved recording
 

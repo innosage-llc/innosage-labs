@@ -54,13 +54,13 @@ export function readGuestErasureState(status: number, payload: unknown): Erasure
 export function recorderFreeTargets(
   allowed: Readonly<Record<InnoSageServiceId, string>>,
   inputs: FreeTargets,
-  mode: 'ios-store' | 'android' | 'other',
+  mode: 'public-store' | 'android' | 'other',
 ): FreeTargets {
   const staging = inputs.staging?.replace(/\/$/, '');
   const production = inputs.production?.replace(/\/$/, '');
   return {
-    staging: mode !== 'ios-store' && staging === allowed.staging ? allowed.staging : undefined,
-    production: (mode === 'ios-store' || mode === 'android') && production === allowed.production
+    staging: mode !== 'public-store' && staging === allowed.staging ? allowed.staging : undefined,
+    production: (mode === 'public-store' || mode === 'android') && production === allowed.production
       ? allowed.production : undefined,
   };
 }

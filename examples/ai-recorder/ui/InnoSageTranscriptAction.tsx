@@ -66,7 +66,7 @@ export function InnoSageTranscriptAction({
   onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
-  const android = Platform.OS === 'android';
+  const statusFirst = Platform.OS === 'android' || publicMode;
   const body = { ...typography.body, color: palette.text };
   const muted = { ...typography.body, color: palette.muted };
   const row = { flexDirection: 'row', alignItems: 'center', gap: spacing.sm } as const;
@@ -104,13 +104,13 @@ export function InnoSageTranscriptAction({
     <View style={{ gap: spacing.md }}>
       {serviceReady || hasOperation ? (
         <View style={{ gap: spacing.xs }}>
-          {android && hasOperation ? <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+          {statusFirst && hasOperation ? <Text accessibilityRole="header" accessibilityLiveRegion="polite"
             style={[typography.heading, { color: palette.text }]}>{savedStatus}</Text> : null}
-          <Text accessibilityRole={android && hasOperation ? undefined : 'header'}
-            style={android ? muted : [typography.heading, { color: palette.text }]}>{serviceLabel}</Text>
+          <Text accessibilityRole={statusFirst && hasOperation ? undefined : 'header'}
+            style={statusFirst ? muted : [typography.heading, { color: palette.text }]}>{serviceLabel}</Text>
           {hasOperation ? (
             <>
-              {!android ? <Text accessibilityLiveRegion="polite" style={body}>{savedStatus}</Text> : null}
+              {!statusFirst ? <Text accessibilityLiveRegion="polite" style={body}>{savedStatus}</Text> : null}
               <Text style={muted}>This job keeps its original service.</Text>
             </>
           ) : null}

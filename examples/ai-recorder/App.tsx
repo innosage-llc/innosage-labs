@@ -31,7 +31,8 @@ import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
 import { getCaptureSession } from './captureOwner';
-import { iosAppStore } from './ReleaseMode';
+import { gatewayAvailable } from './GatewayConnection';
+import { publicStore } from './ReleaseMode';
 import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletions } from './recordingDeletion';
 
 // Web launch/navigation is supported; native filesystem capture/import is not.
@@ -138,7 +139,7 @@ function RecorderScreen() {
     let current = true;
     void session.ready.then(async () => {
       if (!current) return;
-      if (Platform.OS === 'ios' && recordings && session.getSnapshot().phase === 'idle') {
+      if (recordings && session.getSnapshot().phase === 'idle') {
         session.setPhase('saving');
         try { await recoverRecordingDeletions(recordings); }
         catch { session.setMessage('Could not finish a recording deletion. Reopen the app or try again from Library.'); }
@@ -249,7 +250,7 @@ function RecorderScreen() {
     dispatchHandoff({ type: 'leave' });
     setMessage('');
     setDetailUri(uri);
-    if (Platform.OS === 'android' && playingFile !== uri) {
+    if (Platform.OS !== 'web' && playingFile !== uri) {
       ++playRequest.current;
       try {
         preparePlayback(file);
@@ -270,7 +271,7 @@ function RecorderScreen() {
 
   function openTranscript(file: File, destination: RecordingDocumentDestination = 'transcript') {
     if (session.getSnapshot().phase !== 'idle') return;
-    if (Platform.OS === 'ios' && recordingDeletionPending(file)) {
+    if (recordingDeletionPending(file)) {
       setMessage('Finish deleting this recording before opening its transcript.');
       return;
     }
@@ -404,7 +405,7 @@ function RecorderScreen() {
     try {
       await deleteLocalRecording(file, recordings, label);
       closeRecording();
-      setMessage('Recording deleted from this iPhone.');
+      setMessage('Recording deleted from this device.');
     } catch {
       setMessage('Could not finish deleting this recording. Try again.');
     } finally {
@@ -501,7 +502,7 @@ function RecorderScreen() {
   const showSavedFeedback = hasSavedFeedback(phase, handoff.savedUri, message);
   const positiveNotice = showSavedFeedback
     || message === 'Audio imported to this device.'
-    || message === 'Recording deleted from this iPhone.';
+    || message === 'Recording deleted from this device.';
   const detailOwnsPlayer = detailUri !== undefined && playingFile === detailUri;
 
   return (
@@ -518,7 +519,7 @@ function RecorderScreen() {
         onBack={closeRecording}
         onTogglePlayback={() => { void togglePlayback(detailFile); }}
         onShare={() => { void shareAudio(detailFile, recordingLabel(detailFile)); }}
-        onDelete={iosAppStore ? () => { void removeRecording(detailFile, recordingLabel(detailFile)); } : undefined}
+        onDelete={Platform.OS !== 'web' ? () => { void removeRecording(detailFile, recordingLabel(detailFile)); } : undefined}
         onTranscript={() => openTranscript(detailFile)}
         onSummary={() => openTranscript(detailFile, 'summary')}
         seek={detailOwnsPlayer && playback.isLoaded && playback.duration > 0 ? {
@@ -531,7 +532,7 @@ function RecorderScreen() {
           onValueChangeFinished: finishSeek,
         } : undefined}
       /> : null}
-      {!iosAppStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
+      {!publicStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
       {transcriptRoute ? <Transcript key={transcriptRoute.file.uri} onTranscribeAgain={() => transcribeAgain(transcriptRoute.file)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
         recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
         initialDocument={transcriptRoute.destination}
@@ -555,17 +556,10 @@ function RecorderScreen() {
         savedRecording={summaries.find(item => item.uri === handoff.savedUri)}
         onPressRecord={phase === 'recording' ? stop : start}
         onViewInLibrary={viewSavedRecording}
-      /> : destination === 'settings' ? Platform.OS === 'android' ? (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingTop: spacing.md }}>
-          <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)}
-            onOpen={() => { ++playRequest.current; pausePlayback(); }} />
-          <SettingsRow title="Transcription service" value={currentServiceText} disclosure
-            disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
-        </ScrollView>
-      ) : Platform.OS === 'ios' ? (
+      /> : destination === 'settings' ? Platform.OS !== 'web' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>
           <View style={[styles.iosGroup, { backgroundColor: palette.surfaceContainerLow, borderColor: palette.outlineVariant }]}>
-            {iosAppStore ? (
+            {publicStore ? (
               <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs }}>
                 <Text accessibilityRole="header" style={[typography.body, { color: palette.text, fontWeight: '600' }]}>Transcription service</Text>
                 <Text style={[typography.body, { color: palette.muted }]}>{currentServiceText}</Text>
@@ -578,14 +572,12 @@ function RecorderScreen() {
               </>
             )}
           </View>
-          {iosAppStore ? (
-            <>
+          {publicStore ? (
               <Text style={[typography.dayLabel, { color: palette.muted, paddingHorizontal: spacing.lg }]}>
                 InnoSage processes audio only when you choose to transcribe a recording. The original recording remains on this phone.
               </Text>
-              <GuestErasureSettings disabled={phase !== 'idle'} />
-            </>
           ) : null}
+          {publicStore || gatewayAvailable('production') ? <GuestErasureSettings disabled={phase !== 'idle'} /> : null}
         </ScrollView>
       ) : <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Services and access</Text>

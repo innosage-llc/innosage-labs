@@ -181,6 +181,7 @@ test('persistent Android preparation retains the SDK AAC preset across normaliza
   }
   const native = {recoverFinalizedRecordings:async()=>[],commitFinalizedRecording:async uri=>uri};
   const adapter = load('./finalizedCapture.android.ts', {
+    'expo-file-system': {}, // Used only when deleting a finalized capture.
     expo:{requireNativeModule:()=>native},'expo-crypto':{randomUUID:()=> '12345678-1234-1234-1234-123456789abc'},
   });
   const owner = load('./captureOwner.ts', {

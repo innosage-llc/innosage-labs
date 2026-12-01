@@ -91,7 +91,7 @@ function formatDurationUnit(value: number, unit: 'minute' | 'second') {
 export function knownRecordingDuration(seconds?: number) {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return undefined;
 
-  const totalSeconds = Math.max(1, Math.floor(seconds));
+  const totalSeconds = Math.max(1, Math.round(seconds));
   const minutes = Math.floor(totalSeconds / 60);
   const remainder = formatDurationUnit(totalSeconds % 60, 'second');
   return minutes > 0 ? `${formatDurationUnit(minutes, 'minute')} ${remainder}` : remainder;

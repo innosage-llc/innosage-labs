@@ -7,3 +7,6 @@ export const draftEditorIsBundled = () => false;
 export async function createDraftDocument(_recording:File, _kind:DraftKind):Promise<ReturnType<typeof draftStore>> {
   throw new Error('The bundled Draft editor is available only on Android.');
 }
+
+// Only Android stores editor documents outside the recording directory.
+export async function forgetDraftDocuments(_recording: File) {}

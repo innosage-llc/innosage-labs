@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -138,11 +139,11 @@ test('Production provisioning requires an explicit matching environment', () => 
   assert.equal(provisionedGuestToken({ token, environment: 'production' }, 'production'), token);
 });
 
-test('the iPhone store route permits only the exact Production Free endpoint', () => {
-  assert.deepEqual(recorderFreeTargets(approved, approved, 'ios-store'), {
+test('both store builds permit only the exact Production Free endpoint', () => {
+  assert.deepEqual(recorderFreeTargets(approved, approved, 'public-store'), {
     staging: undefined, production: approved.production,
   });
-  assert.deepEqual(recorderFreeTargets(approved, { ...approved, production: staging }, 'ios-store'), {
+  assert.deepEqual(recorderFreeTargets(approved, { ...approved, production: staging }, 'public-store'), {
     staging: undefined, production: undefined,
   });
   assert.deepEqual(recorderFreeTargets(approved, approved, 'other'), {
@@ -178,6 +179,33 @@ test('the public iPhone build rejects missing routes and mixed internal build in
       if (previous[index] === undefined) delete process.env[name];
       else process.env[name] = previous[index];
     });
+  }
+});
+
+test('Android store profile is production-only and independent of the internal APK', () => {
+  const profile = JSON.parse(readFileSync(new URL('./eas.json', import.meta.url), 'utf8')).build.playstore;
+  const config = { platforms: ['android', 'ios', 'web'], android: { versionCode: 35 } };
+  const inputs = ['EXPO_PUBLIC_RECORDER_ANDROID_STORE', 'EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL',
+    'EXPO_PUBLIC_RECORDER_GATEWAY_URL', 'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
+    'RECORDER_IOS_VOICE_ENVIRONMENT', 'RECORDER_STAGING_ANDROID_RELEASE', 'RECORDER_PARITY_ANDROID_RELEASE'];
+  const saved = Object.fromEntries(inputs.map(name => [name, process.env[name]]));
+  try {
+    for (const name of inputs) delete process.env[name];
+    assert.deepEqual(configureApp({ config }), config);
+    Object.assign(process.env, profile.env);
+    assert.deepEqual(configureApp({ config }), { ...config, platforms: ['android'] });
+    for (const name of inputs.slice(2)) {
+      process.env[name] = '1';
+      assert.throws(() => configureApp({ config }), /requires Production Free only/);
+      delete process.env[name];
+    }
+    delete process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL;
+    assert.throws(() => configureApp({ config }), /requires Production Free only/);
+  } finally {
+    for (const name of inputs) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
   }
 });
 

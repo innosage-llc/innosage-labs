@@ -52,12 +52,21 @@ private object CreateTranscript : AppContextActivityResultContract<String, Int> 
   override fun parseResult(input: String, resultCode: Int, intent: Intent?) = resultCode
 }
 
-private fun stageSnapshot(root: File, filename: String, markdown: String): File {
+private fun pruneSnapshots(root: File) {
   val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
   root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+}
+
+private fun snapshotRoots(context: Context) = listOf(
+  File(context.cacheDir, "transcript-shares"), File(context.noBackupFilesDir, "transcript-saves")
+)
+
+private fun stageSnapshot(root: File, filename: String, markdown: String, recordingName: String): File {
+  pruneSnapshots(root)
   val directory = File(root, UUID.randomUUID().toString())
   check(directory.mkdirs())
   try {
+    File(directory, ".recording-name").writeText(recordingName)
     return File(directory, filename).also { snapshot ->
       snapshot.outputStream().use { output ->
         output.write(markdown.toByteArray(Charsets.UTF_8))
@@ -84,12 +93,27 @@ class TranscriptExportModule : Module() {
       val file = File(File(appContext.persistentFilesDirectory, "recordings"), name)
       if (file.isMissing()) null else file.inputStream().use { InputStreamReader(it, Charsets.UTF_8.newDecoder()).readText() }
     }
-    AsyncFunction("exportMarkdown") Coroutine { filename: String, markdown: String, save: Boolean ->
+    AsyncFunction("pruneSnapshots") Coroutine { ->
+      withContext(Dispatchers.IO) { snapshotRoots(requireNotNull(appContext.reactContext)).forEach(::pruneSnapshots) }
+    }
+    AsyncFunction("forgetSnapshots") Coroutine { recordingName: String ->
+      withContext(Dispatchers.IO) {
+        for (root in snapshotRoots(requireNotNull(appContext.reactContext))) {
+          if (root.isMissing()) continue
+          for (entry in checkNotNull(root.listFiles())) {
+            val marker = File(entry, ".recording-name")
+            if (!marker.isMissing() && marker.readText() == recordingName) check(entry.deleteRecursively())
+          }
+        }
+      }
+    }
+    AsyncFunction("exportMarkdown") Coroutine { filename: String, markdown: String, save: Boolean, recordingName: String ->
+      require(recordingName.endsWith(".m4a") && File(recordingName).name == recordingName)
       require(filename.endsWith(".md") && File(filename).name == filename)
       val context = requireNotNull(appContext.reactContext)
       val snapshot = withContext(Dispatchers.IO) {
         val root = if (save) File(context.noBackupFilesDir, "transcript-saves") else File(context.cacheDir, "transcript-shares")
-        stageSnapshot(root, filename, markdown)
+        stageSnapshot(root, filename, markdown, recordingName)
       }
       if (save) {
         when (create.launch(snapshot.path)) {

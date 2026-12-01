@@ -1,3 +1,4 @@
+import { Directory, File, Paths } from 'expo-file-system';
 import { requireNativeModule } from 'expo';
 import { randomUUID } from 'expo-crypto';
 import type { AudioRecorder } from 'expo-audio';
@@ -16,4 +17,11 @@ export function getFinalizedCapture(
     }),
     save: uri => native.commitFinalizedRecording(uri),
   };
+}
+
+export function forgetLocalCapture(name: string) {
+  // The native recovery scanner only promotes finalized captures from this directory.
+  if (!/^Recording-\d+-[a-f0-9-]{36}\.m4a$/.test(name)) return;
+  const source = new File(new Directory(Paths.document, 'Audio'), name);
+  if (source.exists) source.delete();
 }

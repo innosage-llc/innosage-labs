@@ -26,6 +26,7 @@ function fixture() {
   }
   const document = new Directory('file:///documents');
   const library = new Directory(document, 'recordings');
+  const clearedDrafts = [];
   const dependencies = {
     'expo-file-system': { File, Directory, Paths: { document } },
     'expo-secure-store': {
@@ -37,12 +38,13 @@ function fixture() {
     },
     './transcriptCompletion': { inCompletionLane: async (_key, action) => action() },
     './savedRecordingDocuments': { savedSummaryFiles: output => library.list().filter(f => f.name.startsWith(output.name + '.')) },
+    './draftDocumentStore': { forgetDraftDocuments: async file => clearedDrafts.push(file.name) },
     './ProClient': { forgetLocalProSession: async () => assert.fail('no Pro session present') },
-    './finalizedCapture.ios': { forgetLocalCapture: name => clearedCaptureNames.push(name) },
-    './transcriptTransfer.ios': { forgetLocalTranscriptShares: async () => {} },
+    './finalizedCapture': { forgetLocalCapture: name => clearedCaptureNames.push(name) },
+    './transcriptTransfer': { forgetLocalTranscriptShares: async () => {} },
     './recordingShare': { forgetLocalAudioShares: async (file, label) => clearedShares.push([file.name, label]) },
   };
-  const source = readFileSync(new URL('./recordingDeletion.ios.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('./recordingDeletion.native.ts', import.meta.url), 'utf8');
   const executable = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -52,7 +54,7 @@ function fixture() {
     return dependencies[id];
   }, module, module.exports);
   return {
-    File, document, library, removedKeys, clearedShares, clearedCaptureNames,
+    File, document, library, removedKeys, clearedShares, clearedCaptureNames, clearedDrafts,
     failMetadata: value => { failMetadata = value; },
     ...module.exports,
   };
@@ -74,6 +76,7 @@ test('removes only the selected recording and the associated local data', async 
   assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
   assert.deepEqual(f.clearedShares, [['selected.m4a', 'Selected recording']]);
   assert.deepEqual(f.clearedCaptureNames, ['selected.m4a']);
+  assert.deepEqual(f.clearedDrafts, ['selected.m4a']);
 });
 
 test('an interrupted deletion leaves the audio and resumes from the marker', async () => {

@@ -86,10 +86,10 @@ async function transcriptAction(recording: File): Promise<RecordingDocumentActio
   return operation ? 'Transcript' : 'Transcribe';
 }
 
-export async function readRecordingDocumentActions(recording: File): Promise<RecordingDocumentActions> {
+export async function readRecordingDocumentActions(recording: File, includeSummary: boolean): Promise<RecordingDocumentActions> {
   const [transcript, summary] = await Promise.all([
     transcriptAction(recording),
-    readSavedRecordingSummary(recording).catch(() => undefined),
+    includeSummary ? readSavedRecordingSummary(recording).catch(() => undefined) : undefined,
   ]);
   return { transcript, summary: !!summary };
 }
