@@ -3,6 +3,12 @@ import type { VoiceWindow } from './deviceMatchPlan';
 // Both native scorers receive these release thresholds from the same call site.
 export const matchPolicy = { minimumCosine: 0.75, minimumLead: 0.05 } as const;
 
+export function formatSimilarity(score: number) {
+  const rounded = score.toFixed(3);
+  return score < matchPolicy.minimumCosine && Number(rounded) === matchPolicy.minimumCosine
+    ? '<' + rounded : '≈' + rounded;
+}
+
 /** An outcome is a selected local profile ID or a native scorer verdict. */
 type Excerpt = { window: VoiceWindow; outcome: string; scores?: [string, number][] };
 export type SpeakerMatch = {

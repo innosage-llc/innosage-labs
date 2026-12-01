@@ -2,7 +2,7 @@ import { Host as InputHost, TextInput, useNativeState } from '@expo/ui';
 import { ChoiceMark } from './ChoiceMark';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
-import { matchPolicy, type SpeakerMatch } from '../../deviceMatchEvidence';
+import { formatSimilarity, matchPolicy, type SpeakerMatch } from '../../deviceMatchEvidence';
 import type { VoiceWindow } from '../../deviceMatchPlan';
 import { RecorderSwitch } from '../../RecorderSwitch';
 import { ActionButton } from '../ActionButton';
@@ -697,7 +697,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
       const outcome = excerptOutcome(excerpt.outcome, matchIds, profilesById);
       const scores = excerpt.scores?.flatMap(([id, score]) => {
         const profile = profilesById.get(id);
-        return profile && matchIds.includes(id) ? [profile.name + ' ' + score.toFixed(3)] : [];
+        return profile && matchIds.includes(id) ? [profile.name + ' ' + formatSimilarity(score)] : [];
       });
       return outcome ? [{ window: excerpt.window, outcome, scores }] : [];
     });
