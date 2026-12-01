@@ -7,6 +7,9 @@ struct VoiceProfile: Codable {
   let name: String
   let model: String
   var mean: [Float]
+  var learningRequests: [String:String]?
+  var learningConsent: Bool?
+  var corrections: [String:[[Float]]]?
   var samples: Set<Data>
 
   static func unit(_ vec: [Float]) throws -> [Float] {
@@ -47,8 +50,47 @@ struct VoiceState: Codable {
   mutating func assign(_ meeting: String, _ speaker: String, _ id: String?) throws {
     try checkVoice(conforms(meeting,digestPattern) && conforms(speaker,#"^SPEAKER_0[1-8]$"#))
     if let id { try checkVoice(profiles[id] != nil) }
+    if let prior = labels[meeting]?[speaker] {
+      profiles[prior]?.learningRequests?.removeValue(forKey: meeting + ":" + speaker)
+      if prior != id { profiles[prior]?.corrections?.removeValue(forKey: meeting + ":" + speaker) }
+    }
     labels[meeting,default: [:]][speaker] = id
     if labels[meeting]?.isEmpty == true { labels.removeValue(forKey: meeting) }
+  }
+  mutating func beginLearning(_ meeting: String, _ speaker: String, _ id: String) throws -> String {
+    try assign(meeting,speaker,id)
+    let token = UUID().uuidString, source = meeting + ":" + speaker
+    profiles[id]?.learningConsent = true
+    var requests = profiles[id]?.learningRequests ?? [:]
+    requests[source] = token
+    profiles[id]?.learningRequests = requests
+    return token
+  }
+  mutating func finishLearning(_ meeting: String, _ speaker: String, _ id: String, _ token: String, _ samples: [[Float]]) throws -> Int {
+    let source = meeting + ":" + speaker
+    guard var profile = profiles[id], profile.learningRequests?[source] == token else { return 0 }
+    var known = try references([id])[0].1.samples
+    var corrections = profile.corrections ?? [:]
+    var added = 0
+    for sample in samples {
+      guard (try? VoiceProfile.unit(sample)) != nil, known.insert(VoiceProfile.key(sample)).inserted else { continue }
+      corrections[source, default: []].append(sample)
+      added += 1
+    }
+    profile.corrections = corrections
+    profile.learningRequests?[source] = token + ":" + String(added)
+    profiles[id] = profile
+    return added
+  }
+  mutating func undoSamples(_ meeting: String, _ speaker: String, _ id: String, _ token: String) throws -> Int {
+    let source = meeting + ":" + speaker
+    guard var profile = profiles[id], let receipt = profile.learningRequests?[source]?.split(separator:":"),
+          receipt.count == 2, receipt[0] == token, let count = Int(receipt[1]),
+          count >= 0, count <= (profile.corrections?[source]?.count ?? 0) else { throw VoiceError.invalid }
+    if count > 0 { profile.corrections?[source]?.removeLast(count) }
+    profile.learningRequests?.removeValue(forKey: source)
+    profiles[id] = profile
+    return count
   }
   mutating func remove(_ id: String) {
     profiles.removeValue(forKey: id)
@@ -60,7 +102,12 @@ struct VoiceState: Codable {
   func references(_ ids: [String]) throws -> [(String,VoiceProfile)] {
     try checkVoice((1...64).contains(ids.count) && Set(ids).count == ids.count)
     return try ids.map { id in
-      guard let profile = profiles[id], profile.model == VoiceAudio.modelHash else { throw VoiceError.invalid }
+      guard var profile = profiles[id], profile.model == VoiceAudio.modelHash else { throw VoiceError.invalid }
+      if let corrections = profile.corrections {
+        for source in corrections.keys.sorted() {
+          for vector in corrections[source] ?? [] { _ = try profile.add(vector) }
+        }
+      }
       return (id,profile)
     }
   }

@@ -143,7 +143,7 @@ internal object ClipFingerprint {
   }
 
   private class IncompleteRange : IllegalArgumentException("The complete excerpt is unavailable.")
-  private class InsufficientSpeech : IllegalArgumentException("Choose a clear 2–30 second single-speaker clip.")
+  internal class InsufficientSpeech : IllegalArgumentException("Choose a clear 2–30 second single-speaker clip.")
 
   private fun window(fd: FileDescriptor, extractor: SpeakerEmbeddingExtractor, bounds: Window?): FloatArray {
     val stream = extractor.createStream()
