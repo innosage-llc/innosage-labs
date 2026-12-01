@@ -1,5 +1,8 @@
 # Two physical reveals for short films
 
-Master #204 groups two independently reproducible examples. Paper Street (#205) comes first. Its original breakfast-stall plates, millimetre mechanism, A4 cut file and five-second vertical opener all ship in the example. The browser check opens the built work in desktop and phone viewports, imports an independent local image and exports both formats. The included shot plan is for a creator with a phone and one paper card. Physical assembly remains a separate observation.
+[Master #204](https://github.com/innosage-llc/innosage-labs/issues/204) groups two independently reproducible examples.
 
-Double Exposure (#206) follows this increment with one fabricated shape, two measured shadows and a second shoot plan. Creator acceptance is recorded on the open master.
+- [Paper Street](../../../examples/paper-street/README.md) (#205, PR #209) combines original breakfast-stall plates, a folding millimetre mechanism, a two-page A4 cut file and a five-second vertical opener. The browser check opens the production bundle at desktop and phone widths, imports an independent local image and exports both formats. Its shot plan uses a phone and one card.
+- [Double Exposure](../../../examples/double-exposure/README.md) (#206) casts a seated cat and the character 山 from one printable solid. The mesh, original drawings, measured projections, intermediate angle, desktop/phone bench and eight-second scored film are in the example. A one-to-one A4 alignment diagram supports the physical shoot.
+- Freshly read STL geometry measured one component, closed oriented edges and 300 closed horizontal sections. Both endpoint silhouettes matched the independently rasterized outlines at 6 pixels/mm. The nearby-lamp demonstration uses a finite point source.
+- Physical assembly, printing, filming and creator acceptance are separate observations. The master stays open for the creator's review.

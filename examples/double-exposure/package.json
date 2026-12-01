@@ -1,0 +1,26 @@
+{
+  "name": "@innosage-labs/double-exposure",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "model": "node scripts/make-solid.mjs",
+    "test": "node --test scripts/model.test.mjs",
+    "render": "node scripts/render.mjs",
+    "check:browser": "npm run build && node scripts/browser-check.mjs",
+    "guide": "node scripts/guide.mjs",
+    "measure": "node scripts/measure.mjs"
+  },
+  "dependencies": {
+    "mediabunny": "1.66.5",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "manifold-3d": "3.5.5",
+    "playwright": "1.65.1",
+    "vite": "8.4.0",
+    "vite-plugin-singlefile": "2.3.4"
+  }
+}
