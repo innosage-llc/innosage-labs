@@ -16,12 +16,13 @@ export type RecordViewProps = {
   durationMillis: number;
   savedUri?: string;
   savedRecording?: RecordingSummary;
+  helperText?: string;
   onPressRecord: () => void;
   onViewInLibrary: () => void;
 };
 
 export function RecordView({
-  phase, message, durationMillis, savedUri, savedRecording, onPressRecord, onViewInLibrary,
+  phase, message, durationMillis, savedUri, savedRecording, helperText, onPressRecord, onViewInLibrary,
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -156,10 +157,17 @@ export function RecordView({
           <ActionButton title="View in Library" icon="folder" variant="tonal" onPress={onViewInLibrary} />
         </View>
       ) : android && recording ? null : (
-        <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-          {Platform.OS === 'web'
-            ? 'Recording and file import are available in the Android and iOS apps. This browser supports Record, Library and Settings navigation.'
-            : 'Recordings are stored on this device.'}
+        <Text
+          accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+          style={[
+            typography.body,
+            { color: palette.onSurfaceVariant, textAlign: 'center' },
+            Platform.OS === 'web' && { maxWidth: 520, alignSelf: 'center' },
+          ]}
+        >
+          {helperText ?? (Platform.OS === 'web'
+            ? 'Record meeting audio in supported desktop browsers. Recordings are stored on this device.'
+            : 'Recordings are stored on this device.')}
         </Text>
       )}
     </ScrollView>

@@ -68,19 +68,19 @@ test('Android retains its Compose controls and bounded native uploader', () => {
   for (const file of files.keys()) assert.ok(!/\.ios\.tsx?$/.test(file), file);
 });
 
-test('Web uses the shared app/navigation with isolated browser adapters and no native UI imports', () => {
+test('Web shares Record and Library while its capture and storage adapters stay browser-only', () => {
   const files = graph('web');
   for (const [file, source] of files) {
     assert.doesNotMatch(source, /from ['"]@expo\/ui\/(?:jetpack-compose|swift-ui)/);
     assert.doesNotMatch(source, /requireNativeModule/);
     assert.ok(!/\.(?:android|ios)\.tsx?$/.test(file), file);
   }
-  for (const name of ['App.tsx', 'captureOwner.web.ts', 'ui/RootShell.web.tsx', 'ui/AppChrome.web.tsx', 'ui/RecordControl.web.tsx',
-    'ui/recording-detail.tsx', 'ProSettings.web.tsx', 'Transcript.web.tsx']) assert.ok(files.has(resolve(root, name)), name);
-  const app = files.get(resolve(root, 'App.tsx'));
-  assert.match(app, /Platform\.OS === 'web' \? undefined : new Directory/);
-  assert.match(files.get(resolve(root, 'captureOwner.web.ts')), /new AudioRecorderWeb/);
-  assert.doesNotMatch(files.get(resolve(root, 'captureOwner.web.ts')), /getUserMedia|requestRecordingPermissionsAsync/);
+  for (const name of ['App.web.tsx', 'ui/RootShell.web.tsx', 'ui/AppChrome.web.tsx', 'ui/RecordControl.web.tsx',
+    'ui/record-view.tsx', 'ui/library-view.tsx', 'ProSettings.web.tsx', 'meetingCapture.web.ts', 'meetingLibrary.web.ts']) {
+    assert.ok(files.has(resolve(root, name)), name);
+  }
+  assert.ok(!files.has(resolve(root, 'captureOwner.ts')));
+  for (const platform of ['android', 'ios']) assert.ok(!graph(platform).has(resolve(root, 'meetingCapture.web.ts')));
 });
 
 test('only the native entry graphs can load the local audio sharing service', () => {
@@ -89,7 +89,7 @@ test('only the native entry graphs can load the local audio sharing service', ()
     assert.match(native, /from ['"]expo-sharing/);
   }
   const web = graph('web');
-  assert.ok(web.has(resolve(root, 'recordingShare.web.ts')));
+  assert.ok(web.has(resolve(root, 'meetingLibrary.web.ts')));
   assert.ok(!web.has(resolve(root, 'recordingShare.ts')));
   for (const source of web.values()) assert.doesNotMatch(source, /from ['"]expo-sharing/);
 });
