@@ -16,6 +16,9 @@ export function localCI(source, paths, output, deps = { run, clean }) {
   requireThat(!unknown.size, `unknown example: add its applicable local CI before merging (${[...unknown].join(', ')})`);
   check('git', ['diff', '--check', 'HEAD^1', 'HEAD']);
   const npm = dir => { const cwd = join(source, 'examples', dir); check('npm', ['ci', '--offline', '--no-audit', '--no-fund'], cwd); check('npm', ['run', 'typecheck'], cwd); check('npm', ['test'], cwd); };
+  if (paths.some(path => path.startsWith('workflows/fold-and-light-reels/'))) {
+    check('python3', ['-B', 'workflows/fold-and-light-reels/check.py']);
+  }
   receipt.recorder = recorderImpact(paths);
   const gateChanged = paths.some(path => path === 'scripts/auto-merge-ci.mjs' || path.startsWith('scripts/recorder-gate/'));
   if (gateChanged || receipt.recorder.affected) {
