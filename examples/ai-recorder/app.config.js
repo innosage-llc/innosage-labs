@@ -4,13 +4,16 @@ module.exports = ({ config }) => {
   const parityRelease = process.env.RECORDER_PARITY_ANDROID_RELEASE === '1';
   const stagingRelease = process.env.RECORDER_STAGING_ANDROID_RELEASE === '1';
   const iosVoice = process.env.RECORDER_IOS_VOICE_ENVIRONMENT;
-  if (process.env.EXPO_PUBLIC_RECORDER_IOS_APP_STORE === '1') {
-    if (iosVoice || parityRelease || stagingRelease ||
+  const iosStore = process.env.EXPO_PUBLIC_RECORDER_IOS_APP_STORE === '1';
+  const androidStore = process.env.EXPO_PUBLIC_RECORDER_ANDROID_STORE === '1';
+  if (iosStore || androidStore) {
+    if ((iosStore && androidStore) || iosVoice || parityRelease || stagingRelease ||
         process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1' ||
         process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL ||
         process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production) {
-      throw new Error('An iPhone App Store build requires Production Free only.');
+      throw new Error('A public store build requires Production Free only and a single platform.');
     }
+    if (androidStore) return { ...config, platforms: ['android'] };
     return {
       ...config,
       platforms: ['ios'],

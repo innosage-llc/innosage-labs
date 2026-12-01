@@ -95,13 +95,13 @@ test('opening Transcript reads local state and does not activate a guest', async
     const restored = {};
     let hasProProfile;
     const dependencies = {
-      active: true, useMeetingReader: true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
+      active: true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation,
       selectedService: async () => 'production',
       serviceForWorker: url => { assert.equal(url, denied.workerURL); return 'staging'; },
-      clientForService: () => ({ profile: async () => undefined }), iosAppStore: false, supportsPro: true,
+      clientForService: () => ({ profile: async () => undefined }), publicStore: false, supportsPro: true,
       setService: service => services.push(service),
       setIdentifySpeakers() {}, setOperation() {}, setPaidOperation() {}, setFreeOperation() {},
       setUsePro() {}, setProAvailable: value => { hasProProfile = value; }, setServiceReady() {},
@@ -121,7 +121,7 @@ test('opening Transcript reads local state and does not activate a guest', async
   }
 });
 
-test('a surviving saved edit opens its export actions without starting or restoring a provider job', async () => {
+test('a surviving saved edit opens locally without starting or restoring a provider job', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
   for (const readOriginal of [async () => undefined, async () => { throw new Error('unreadable original'); }]) {
@@ -129,7 +129,7 @@ test('a surviving saved edit opens its export actions without starting or restor
     const owner = { pageId: 'selected-recording' };
     const recording = { name: 'selected-recording.m4a' };
     const dependencies = {
-      active: true, useMeetingReader: true, committedResult: readOriginal,
+      active: true, committedResult: readOriginal,
       recording,
       readSavedTranscriptEdit: async selected => {
         assert.equal(selected, recording);
@@ -137,11 +137,12 @@ test('a surviving saved edit opens its export actions without starting or restor
       },
       setDraftDocument: value => { restored.document = value; },
       setRevisionOnly: value => { restored.revisionOnly = value; },
+      setDraft: value => { restored.text = value; },
       SecureStore: { getItemAsync: () => assert.fail('must not start remote job recovery') },
     };
     const restore = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
     await restore();
-    assert.deepEqual(restored, { document: owner, revisionOnly: true });
+    assert.deepEqual(restored, { document: owner, text: 'Corrected final line.', revisionOnly: true });
   }
   assert.match(component, /: revisionOnly \? \(\s*<>[\s\S]*?\{exportActions\}/);
 });
@@ -149,13 +150,13 @@ test('a surviving saved edit opens its export actions without starting or restor
 test('Free submission checks known limits and binds access before upload', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function save() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, iosAppStore = false }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
     const dependencies = {
-      service, connecting: false, iosAppStore, supportsPro: !iosAppStore, usePro: false, serviceReady: true,
+      service, connecting: false, publicStore, supportsPro: !publicStore, usePro: false, serviceReady: true,
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers: false,
@@ -189,10 +190,10 @@ test('Free submission checks known limits and binds access before upload', async
     const retry = await run({ service, state: 'RESERVED', resumed: true });
     assert.deepEqual(retry.events, ['restore', ['save', retry.prior], ['upload', retry.prior]]);
   }
-  const publicUpload = await run({ service: 'production', iosAppStore: true });
+  const publicUpload = await run({ service: 'production', publicStore: true });
   const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...publicUpload.guest };
   assert.deepEqual(publicUpload.events, ['guest', ['save', freshOperation], ['upload', freshOperation]]);
-  assert.deepEqual((await run({ service: 'staging', iosAppStore: true })).events, []);
+  assert.deepEqual((await run({ service: 'staging', publicStore: true })).events, []);
 });
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
@@ -215,7 +216,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     let message;
     const prior = previous ? { lane: 'pro', id: 'original-operation' } : undefined;
     const dependencies = {
-      connecting: false, iosAppStore: false, supportsPro: true, usePro: true, serviceReady: true,
+      connecting: false, publicStore: false, supportsPro: true, usePro: true, serviceReady: true,
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
       committedResult: async () => undefined, recording: { size: 1234 },
@@ -270,27 +271,96 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
   }
 });
 
-test('the public iPhone app reads saved results locally and never resumes old Staging jobs', async () => {
+test('public mobile opens saved results offline and offers a fresh local copy for incompatible jobs', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
-  for (const committed of [undefined, { state: 'COMPLETED', transcript: 'Synthetic transcript.' }]) {
+  const id = '113e4567-e89b-42d3-a456-426614174000';
+  for (const [committed, receipt] of [
+    [{ state: 'COMPLETED', transcript: 'Synthetic transcript.' }, undefined],
+    [undefined, id],
+    [undefined, JSON.stringify({ lane: 'openai', id })],
+    [undefined, JSON.stringify({ lane: 'pro', id })],
+    [undefined, JSON.stringify({ lane: 'free', id, service: 'production', accountScope: 'a'.repeat(64), identifySpeakers: true })],
+  ]) {
     const events = [];
     const dependencies = {
-      active: true, iosAppStore: true, useMeetingReader: false,
+      active: true, publicStore: true, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
       committedResult: async () => committed,
       showCompletion: async result => { assert.equal(result, committed); events.push('result'); },
       setServiceReady: () => events.push('ready'),
+      setEarlierServiceJob: value => { assert.equal(value, true); events.push('offer-copy'); },
       setMessage: message => { assert.match(message, /earlier service or build/); events.push('blocked'); },
       operationKey: 'local-recording',
       SecureStore: { getItemAsync: () => {
         assert.equal(committed, undefined);
         events.push('read-job');
-        return '113e4567-e89b-42d3-a456-426614174000';
+        return receipt;
       } },
       readFreeOperation,
     };
     const restore = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
     await restore();
-    assert.deepEqual(events, committed ? ['result', 'ready'] : ['read-job', 'blocked']);
+    assert.deepEqual(events, committed ? ['result', 'ready'] : ['read-job', 'offer-copy', 'blocked']);
+  }
+  assert.match(component, /: earlierServiceJob \? \(\s*<RetranscribeAction earlierService[^>]*onPress=\{\(\) => prepareCopy\(\)\}/);
+});
+
+test('the plain transcript editor never overwrites a formatted Android revision or writes an unchanged edit', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const body = component.slice(component.indexOf('async function save() {'), component.indexOf('async function exportTranscript'));
+  for (const [dirty, draft, revisionNumber, snapshot, shouldWrite] of [
+    [false, 'before', 0, undefined, false],
+    [true, 'before', 0, undefined, false],
+    [true, 'after', 5, { revision: 5 }, false],
+    [true, 'after', 0, { revision: 1 }, false],
+    [true, 'after', 0, undefined, true],
+  ]) {
+    const writes = [];
+    const deps = { busy: false, dirty, draft, draftRevision: revisionNumber, beforeEdit: { current: 'before' },
+      draftDocument: { recover: async () => snapshot, commit: () => assert.fail('plain editor replaced a formatted document') },
+      revision: 'selected.revision.txt', saveText: async (...args) => writes.push(args),
+      setBusy() {}, setMessage() {}, setEditingReader() {}, setDirty() {},
+    };
+    await new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(deps))();
+    assert.deepEqual(writes, shouldWrite ? [['selected.revision.txt', 'after']] : []);
+  }
+});
+
+test('upgrade copies preserve the source and open either a local plain revision or a fresh upload-consent screen', async () => {
+  const component = await readFile(new URL('./App.tsx', import.meta.url), 'utf8');
+  const body = component.slice(component.indexOf('async function copyForTranscript('), component.indexOf('async function importAudio()'));
+  for (const [plainRevision, failCopy] of [[undefined, false], ['', false], ['edited text', false], ['edited text', true]]) {
+    const initial = { 'one.m4a': 'audio', 'one.m4a.original.txt': 'original',
+      'one.m4a.speakers.json': 'speakers', 'one.m4a.rich-draft': 'formatted content', 'one.m4a.job': 'old job' };
+    const files = new Map(Object.entries(initial));
+    let route;
+    class File {
+      constructor(parentDirectory, name) { this.parentDirectory = parentDirectory; this.name = name; this.uri = name; }
+      get size() { return files.get(this.name)?.length ?? 0; }
+      get exists() { return files.has(this.name); }
+      async write(text) { files.set(this.name, text); if (failCopy && this.name.endsWith('.revision.txt')) throw new Error('disk full'); }
+      async copy(dst) { if (!this.exists) throw new Error('missing'); await dst.write(files.get(this.name)); }
+      async move(dst) { await this.copy(dst); this.delete(); }
+      delete() { files.delete(this.name); }
+    }
+    const deps = { File, recordings: {}, randomUUID: () => 'unique', recordingLabel: () => 'First',
+      setFiles() {}, listRecordings() {}, setDetailUri() {}, setTranscriptRoute: value => { route = value; } };
+    const copy = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(deps));
+    const result = copy(new File(deps.recordings, 'one.m4a'), plainRevision);
+    if (failCopy) {
+      await assert.rejects(result, /disk full/);
+      assert.equal(route, undefined);
+      assert.deepEqual(Object.fromEntries(files), initial);
+      continue;
+    }
+    await result;
+    for (const [key, value] of Object.entries(initial)) assert.equal(files.get(key), value);
+    assert.equal(route.editCopy, plainRevision !== undefined);
+    const name = route.file.name;
+    assert.equal(files.get(name), 'audio');
+    assert.equal(files.get(name + '.revision.txt'), plainRevision);
+    assert.equal(files.get(name + '.original.txt'), plainRevision === undefined ? undefined : 'original');
+    assert.equal(files.get(name + '.speakers.json'), plainRevision === undefined ? undefined : 'speakers');
+    assert.equal(files.has(name + '.job'), false);
   }
 });

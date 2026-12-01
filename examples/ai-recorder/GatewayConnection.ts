@@ -9,12 +9,12 @@ import type { SpeakerResult } from './transcriptCompletion';
 import type { InnoSageServiceId } from './ServiceConfig';
 import allowedTargets from './recorder-free-targets.json';
 
-import { iosAppStore } from './ReleaseMode';
+import { publicStore } from './ReleaseMode';
 
 const targets = recorderFreeTargets(allowedTargets, {
   staging: process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL,
   production: process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL,
-}, iosAppStore ? 'ios-store' : Platform.OS === 'android' ? 'android' : 'other');
+}, publicStore ? 'public-store' : Platform.OS === 'android' ? 'android' : 'other');
 
 export const gatewayAvailable = (service: InnoSageServiceId) => !!targets[service];
 

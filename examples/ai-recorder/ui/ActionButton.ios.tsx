@@ -17,7 +17,7 @@ type Props = { title: string; onPress: () => void; disabled?: boolean; accessibi
 
 export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true, icon }: Props) {
   const { mode, palette, spacing } = useTheme();
-  if (icon) {
+  if (icon || fullWidth) {
     const swiftStyle = variant === 'primary' ? 'borderedProminent' : variant === 'text' ? 'borderless' : 'bordered';
     const contentColor = disabled
       ? palette.onSurfaceVariant
@@ -29,7 +29,7 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
         matchContents={{ vertical: true, horizontal: !fullWidth }}
         colorScheme={mode}
         seedColor={palette.primary}
-        style={{ alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}
+        style={{ width: fullWidth ? '100%' : undefined, alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}
       >
         <SwiftButton
           onPress={onPress}
@@ -39,8 +39,8 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
             ...(accessibilityLabel ? [a11yLabel(accessibilityLabel)] : []),
           ]}
         >
-          <HStack spacing={spacing.sm} modifiers={[padding({ horizontal: spacing.sm }), frame({ minHeight: 44 })]}>
-            <SwiftRecorderGlyph name={icon} color={contentColor} />
+          <HStack spacing={spacing.sm} modifiers={[padding({ horizontal: spacing.sm }), frame({ maxWidth: fullWidth ? Infinity : undefined, minHeight: 44 })]}>
+            {icon ? <SwiftRecorderGlyph name={icon} color={contentColor} /> : null}
             <SwiftText modifiers={[foregroundStyle(contentColor)]}>{title}</SwiftText>
           </HStack>
         </SwiftButton>
@@ -48,7 +48,7 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
     );
   }
   return <Host matchContents colorScheme={mode} seedColor={palette.primary}
-    style={{ alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
+    style={{ width: fullWidth ? '100%' : undefined, alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
     <Button label={title} onPress={onPress} disabled={disabled}
       variant={variant === 'primary' ? 'filled' : variant === 'text' ? 'text' : 'outlined'}
       style={{ height: 48 }} modifiers={accessibilityLabel ? [a11yLabel(accessibilityLabel)] : []} />

@@ -11,12 +11,13 @@ type Props = {
   disabled?: boolean;
   accessibilityLabel?: string;
   variant?: 'primary' | 'tonal' | 'outlined' | 'text';
+  destructive?: boolean;
   fullWidth?: boolean;
   icon?: RecorderGlyphName;
 };
 
 /** Android-native Material 3 action with a consistent 48dp minimum target. */
-export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true, icon }: Props) {
+export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', destructive = false, fullWidth = true, icon }: Props) {
   const { palette, mode, spacing } = useTheme();
   const Component = variant === 'primary' ? MaterialButton
     : variant === 'outlined' ? OutlinedButton
@@ -27,9 +28,7 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
       ? palette.onPrimary
       : variant === 'tonal'
         ? palette.onSecondaryContainer
-        : variant === 'outlined'
-          ? palette.onSurface
-          : palette.primary;
+        : destructive ? palette.danger : variant === 'outlined' ? palette.onSurface : palette.primary;
   const colors = variant === 'primary' ? {
     containerColor: palette.primary as ColorValue,
     contentColor: palette.onPrimary as ColorValue,
@@ -41,10 +40,10 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
     disabledContainerColor: palette.surfaceContainerHigh as ColorValue,
     disabledContentColor: palette.onSurfaceVariant as ColorValue,
   } : variant === 'outlined' ? {
-    contentColor: palette.onSurface as ColorValue,
+    contentColor: (destructive ? palette.danger : palette.onSurface) as ColorValue,
     disabledContentColor: palette.onSurfaceVariant as ColorValue,
   } : {
-    contentColor: palette.primary as ColorValue,
+    contentColor: (destructive ? palette.danger : palette.primary) as ColorValue,
     disabledContentColor: palette.onSurfaceVariant as ColorValue,
   };
 

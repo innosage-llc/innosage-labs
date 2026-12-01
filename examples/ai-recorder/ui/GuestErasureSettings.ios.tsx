@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, Text as RNText, View } from 'react-native';
 import { Host } from '@expo/ui';
 import { Alert, Button, HStack, Image, Link, ProgressView, Spacer, Text } from '@expo/ui/swift-ui';
@@ -16,65 +16,15 @@ import {
   padding,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
-import { iosAppStore } from '../ReleaseMode';
-import { useGuestErasure } from '../useGuestErasure';
+import { CONFIRMATION_MESSAGE, PRIVACY_POLICY_URL, useGuestErasure } from '../useGuestErasure';
 import type { GuestErasureSettingsProps } from './GuestErasureSettings';
 import { useTheme } from './theme';
 
-const PRIVACY_POLICY_URL = 'https://innosage.co/privacy';
-
-const CONFIRMATION_MESSAGE =
-  'Removes your guest transcription account, uploaded audio, and server transcripts from InnoSage servers once deletion completes. Local recordings and saved transcripts stay on this phone, and copies already shared elsewhere are unaffected.';
-
 export function GuestErasureSettings({ disabled = false }: GuestErasureSettingsProps) {
   const { mode, palette, spacing, typography } = useTheme();
-  const { phase, requestErasure } = useGuestErasure(iosAppStore);
+  const { phase, requestErasure, busy, canCheckWithoutConfirm, isDestructiveAction, actionLabel, statusText } = useGuestErasure();
   const [confirming, setConfirming] = useState(false);
-  const [provenPending, setProvenPending] = useState(false);
-
-  useEffect(() => {
-    if (phase === 'pending') {
-      setProvenPending(true);
-    } else if (phase === 'erased' || phase === 'absent' || phase === 'idle') {
-      setProvenPending(false);
-    }
-  }, [phase]);
-
-  const busy = phase === 'checking' || phase === 'working';
   const inactive = disabled || busy;
-  const canCheckWithoutConfirm = phase === 'pending' || (phase === 'error' && provenPending);
-  const isDestructiveAction = !canCheckWithoutConfirm && !busy;
-
-  const actionLabel =
-    phase === 'checking'
-      ? 'Checking deletion status…'
-      : phase === 'working'
-        ? (provenPending ? 'Checking deletion status…' : 'Requesting deletion…')
-        : phase === 'pending'
-          ? 'Check deletion status'
-          : phase === 'error'
-            ? (provenPending ? 'Retry status check' : 'Retry account deletion')
-            : 'Delete transcription account';
-
-  const statusText =
-    phase === 'checking'
-      ? 'Checking deletion status…'
-      : phase === 'working'
-        ? (provenPending
-          ? 'Checking whether server account deletion has completed…'
-          : 'Submitting server account deletion request…')
-        : phase === 'pending'
-          ? 'Server account deletion is pending. Your guest account, uploaded audio, and server transcripts will be removed once completed. Check status to see if it has finished.'
-          : phase === 'erased'
-            ? 'Your server transcription account, uploaded audio, and server transcripts have been deleted.'
-            : phase === 'absent'
-              ? 'No server transcription account is registered on this phone.'
-              : phase === 'error'
-                ? (provenPending
-                  ? 'Could not check deletion status. Check your connection and retry.'
-                  : 'Could not confirm account deletion. Check your connection and try again.')
-                : 'Removes your guest account, uploaded audio, and transcripts from InnoSage servers once deletion completes.';
-
   const statusColor =
     phase === 'erased'
       ? palette.success

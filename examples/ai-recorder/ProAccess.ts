@@ -6,7 +6,7 @@ import { ProClient } from "./ProClient";
 import { uploadRecording } from "./NativeUpload";
 import { services, serviceForWorker, SERVICE_KEY, serviceId, type ServiceId, type InnoSageServiceId } from "./ServiceConfig";
 import { voiceService, supportsVoiceRealm } from './DeviceVoiceNative';
-import { iosAppStore } from './ReleaseMode';
+import { publicStore } from './ReleaseMode';
 
 const clients = new Map<InnoSageServiceId, ProClient>();
 export function clientForService(id: InnoSageServiceId) {
@@ -24,11 +24,11 @@ export function clientForOperation(operation: { workerURL: string }) {
   return clientForService(serviceForWorker(operation.workerURL));
 }
 export async function selectedService() {
-  if (iosAppStore) return 'production' as const;
+  if (publicStore) return 'production' as const;
   return serviceId((await SecureStore.getItemAsync(SERVICE_KEY)) ?? voiceService ?? null);
 }
 export async function selectService(id: ServiceId) {
-  if (iosAppStore) throw new Error('The App Store version uses Production transcription.');
+  if (publicStore) throw new Error('The App Store version uses Production transcription.');
   await SecureStore.setItemAsync(SERVICE_KEY, id);
 }
 

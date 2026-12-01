@@ -5,11 +5,13 @@ import {
   accessibilityHint,
   accessibilityLabel,
   buttonStyle,
+  contentShape,
   disabled as disabledModifier,
   foregroundStyle,
   frame,
+  shapes,
 } from '@expo/ui/swift-ui/modifiers';
-import { iosAppStore } from '../ReleaseMode';
+import { publicStore } from '../ReleaseMode';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
@@ -32,7 +34,7 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
   const confirmationMessage =
     `Delete "${label}"?\n\n` +
     'This deletes the recording and saved Recorder data from this iPhone. Shared and service copies are separate.' +
-    (iosAppStore ? '' : ' Voice samples already saved to a voice profile remain there.');
+    (publicStore ? '' : ' Voice samples already saved to a voice profile remain there.');
   const deleteInk = disabled ? palette.onSurfaceVariant : palette.danger;
 
   return (
@@ -52,13 +54,12 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
             }}
             modifiers={[
               buttonStyle('borderless'),
-              frame({ minHeight: 44 }),
               disabledModifier(disabled),
               accessibilityLabel(`Delete recording ${label}`),
               accessibilityHint('Opens a confirmation dialog before deleting this recording'),
             ]}
           >
-            <HStack spacing={spacing.sm}>
+            <HStack spacing={spacing.sm} modifiers={[frame({ minHeight: 48 }), contentShape(shapes.rectangle())]}>
               <SwiftRecorderGlyph name="delete" color={deleteInk} />
               <Text modifiers={[foregroundStyle(deleteInk)]}>Delete recording</Text>
             </HStack>
