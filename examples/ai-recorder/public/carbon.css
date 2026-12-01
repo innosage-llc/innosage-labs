@@ -1,0 +1,331 @@
+/* Carbon quiet gray design system tokens and web styles.
+ * Shared by the Expo web workspace (public/index.html) and companion landing (public/about/index.html).
+ * Values mirror examples/ai-recorder/ui/theme.tsx.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  --carbon-bg: #F9F9F9;
+  --carbon-surface-low: #F3F3F3;
+  --carbon-surface: #EEEEEE;
+  --carbon-surface-high: #E8E8E8;
+  --carbon-surface-highest: #E2E2E2;
+
+  --carbon-ink: #1B1B1B;
+  --carbon-ink-muted: #474747;
+
+  --carbon-border: #C6C6C6;
+
+  --carbon-primary: #000000;
+  --carbon-on-primary: #E2E2E2;
+  --carbon-secondary-container: #D4D4D4;
+  --carbon-on-secondary-container: #1B1B1B;
+
+  --carbon-focus: #000000;
+  --carbon-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --carbon-bg: #131313;
+    --carbon-surface-low: #1B1B1B;
+    --carbon-surface: #1F1F1F;
+    --carbon-surface-high: #2A2A2A;
+    --carbon-surface-highest: #353535;
+
+    --carbon-ink: #E2E2E2;
+    --carbon-ink-muted: #C6C6C6;
+
+    --carbon-border: #474747;
+
+    --carbon-primary: #FFFFFF;
+    --carbon-on-primary: #1B1B1B;
+    --carbon-secondary-container: #474747;
+    --carbon-on-secondary-container: #E2E2E2;
+
+    --carbon-focus: #FFFFFF;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--carbon-bg);
+  color: var(--carbon-ink);
+  font-family: var(--carbon-font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Keyboard focus visibility across workspace and companion landing */
+:is(a, button, [role="button"], [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--carbon-focus);
+  outline-offset: 2px;
+}
+
+.carbon-nav {
+  display: flex;
+  gap: 4px;
+  background: var(--carbon-surface-low);
+}
+
+.carbon-nav--rail {
+  flex-direction: column;
+}
+
+.carbon-nav--bar {
+  border-top: 1px solid var(--carbon-border);
+  padding: 4px 8px;
+}
+
+.carbon-nav-item {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--carbon-ink-muted);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.carbon-nav--rail .carbon-nav-item {
+  text-align: start;
+}
+
+.carbon-nav--bar .carbon-nav-item {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 4px;
+}
+
+.carbon-nav-item:enabled:hover {
+  background-color: var(--carbon-surface-high);
+}
+
+.carbon-nav-item[aria-current="page"] {
+  background-color: var(--carbon-secondary-container);
+  color: var(--carbon-on-secondary-container);
+  font-weight: 600;
+}
+
+.carbon-nav-item[aria-current="page"]:enabled:hover {
+  background-color: var(--carbon-surface-highest);
+}
+
+.carbon-about-link {
+  color: var(--carbon-ink-muted);
+  font-size: 13px;
+  text-underline-offset: 3px;
+}
+
+[aria-disabled="true"],
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Companion landing page (public/about/index.html) */
+body.carbon-landing {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.5;
+  overflow-x: clip;
+}
+
+.carbon-landing-header {
+  width: 100%;
+  background-color: var(--carbon-surface-low);
+  border-bottom: 1px solid var(--carbon-border);
+}
+
+.carbon-landing-header-inner,
+.carbon-landing-main {
+  width: 100%;
+  max-width: 840px;
+  margin-inline: auto;
+  padding-inline: 20px;
+}
+
+.carbon-landing-header-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 14px;
+}
+
+.carbon-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--carbon-ink);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.carbon-brand-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.carbon-landing-main {
+  flex: 1;
+  padding-block: 48px 56px;
+}
+
+.carbon-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.carbon-hero h1 {
+  margin: 0;
+  font-size: clamp(28px, 6vw, 44px);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+  color: var(--carbon-ink);
+  max-width: 18ch;
+}
+
+.carbon-lead {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--carbon-ink-muted);
+  max-width: 56ch;
+}
+
+.carbon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.carbon-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 10px;
+  background-color: var(--carbon-primary);
+  color: var(--carbon-on-primary);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+
+.carbon-cta:hover {
+  background-color: color-mix(in srgb, var(--carbon-primary), var(--carbon-on-primary) 8%);
+}
+
+.carbon-cta:active {
+  background-color: color-mix(in srgb, var(--carbon-primary), var(--carbon-on-primary) 10%);
+}
+
+.carbon-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--carbon-ink-muted);
+  max-width: 58ch;
+}
+
+@media (max-width: 480px) {
+  .carbon-landing-header-inner,
+  .carbon-landing-main {
+    padding-inline: 16px;
+  }
+
+  .carbon-landing-main {
+    padding-block: 28px 36px;
+  }
+
+  .carbon-hero {
+    gap: 16px;
+  }
+
+  .carbon-cta {
+    width: 100%;
+  }
+}
+
+/* High contrast / forced-colors support */
+@media (forced-colors: active) {
+  :is(a, button, [role="button"], [tabindex="0"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  [data-testid="carbon-sidebar"],
+  [data-testid="carbon-identity-bar"],
+  [data-testid="carbon-app-header"],
+  .carbon-nav--bar,
+  .carbon-landing-header {
+    border-color: CanvasText !important;
+  }
+
+  .carbon-nav-item {
+    border-color: ButtonBorder;
+  }
+
+  .carbon-nav-item[aria-current="page"],
+  .carbon-nav-item[aria-current="page"]:enabled:hover {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  [data-testid^="carbon-action-button-"] {
+    border: 1px solid ButtonText !important;
+  }
+
+  [data-testid="carbon-record-control"],
+  [aria-disabled="true"],
+  button:disabled {
+    color: GrayText !important;
+    border: 1px solid GrayText !important;
+    opacity: 1 !important;
+  }
+
+  [data-testid="carbon-record-control"] * {
+    color: GrayText !important;
+    border-color: GrayText !important;
+  }
+
+  .carbon-cta {
+    background-color: ButtonFace;
+    color: ButtonText;
+    border: 2px solid ButtonText;
+  }
+
+  .carbon-cta:hover,
+  .carbon-cta:focus-visible {
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+}

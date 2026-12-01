@@ -609,7 +609,7 @@ function RecorderScreen() {
 
 export default function App() {
   const scheme = useColorScheme();
-  const mode = Platform.OS !== 'web' && scheme === 'dark' ? 'dark' : 'light';
+  const mode = scheme === 'dark' ? 'dark' : 'light';
   return <SafeAreaProvider><ThemeProvider mode={mode}><RecorderScreen /></ThemeProvider></SafeAreaProvider>;
 }
 
