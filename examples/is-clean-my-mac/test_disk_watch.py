@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -34,6 +36,83 @@ class DiskWatchTests(unittest.TestCase):
         for free, expected in ((100, None), (99, "Warning"), (40, "Warning"), (39, "Urgent")):
             with self.subTest(free=free):
                 self.assertEqual(watch.alert_for(self.sample(now, free), {}, [])[0], expected)
+
+    def test_urgent_triage_prioritizes_simulator_and_ranks_fresh_sizes(self):
+        with TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            devices = home / "Devices"
+            workspace = home / "gitlab-ci-shared"
+            git = home / ".git"
+            for folder in (devices, workspace, git):
+                folder.mkdir()
+            command_deadlines = []
+            uuid = "12345678-1234-5678-9234-123456789ABC"
+
+            def probe(argv, deadline, timeout, env):
+                command_deadlines.append(deadline)
+                if argv[0] == "/usr/bin/xcrun":
+                    self.assertEqual(argv[2:], ["list", "devices", "--json"])
+                    return json.dumps({"devices": {"iOS": [{"udid": uuid, "name": "Test",
+                                                            "state": "Shutdown"}]}})
+                if argv[0] == "mo":
+                    self.assertEqual(argv[1:], ["analyze", "--json", str(devices)])
+                    return json.dumps({"total_size": 5 * watch.GB, "scan_status": "partial",
+                                       "entries": [{"name": uuid, "is_dir": True,
+                                                    "size": 4 * watch.GB}]})
+                if argv[-1] == str(workspace):
+                    raise subprocess.TimeoutExpired(argv, 5)
+                if argv[-1] == str(git):
+                    raise subprocess.CalledProcessError(1, argv, f"1000\t{git}\n")
+                self.fail(f"Unexpected command: {argv}")
+
+            deadline = monotonic() + 10
+            with patch.multiple(watch, HOME_DIR=home, WATCHED={"Simulator devices": devices,
+                                "Home Git database": git}), patch.object(watch, "probe_command", probe), \
+                    patch.object(watch, "docker_cache", return_value=("20 GB", "12 GB (60%)")):
+                report, sizes = watch.urgent_report("mo", 30 * watch.GB, deadline)
+            self.assertEqual(len(command_deadlines), 4)
+            self.assertEqual(len(set(command_deadlines)), 1)
+            self.assertLess(command_deadlines[0], deadline)
+            self.assertIn("Urgent disk triage", report)
+            self.assertIn("CI workspace | — | Timed out", report)
+            self.assertIn("Home Git directory | 0.0 GB | Partial lower bound", report)
+            self.assertIn(uuid, report)
+            self.assertEqual(sizes["Simulator devices"]["status"], "partial")
+            self.assertNotIn("full device reset", report)
+            self.assertLess(report.index("| Docker build cache"), report.index("| Xcode simulator"))
+
+    def test_urgent_check_routes_at_threshold_without_using_regular_scan(self):
+        with TemporaryDirectory() as temporary, patch.object(watch, "DATA_DIR", Path(temporary)), \
+                patch.object(watch, "startup_available", return_value=40 * watch.GB - 1), \
+                patch.object(watch, "urgent_report", return_value=("urgent report\n", {})) as triage, \
+                patch.object(watch, "collect") as collect, redirect_stdout(StringIO()) as stdout:
+            watch.check(None, False)
+            self.assertEqual((Path(temporary) / "latest-alert.md").read_text(), "urgent report\n")
+            self.assertEqual((Path(temporary) / "latest.md").read_text(), stdout.getvalue())
+            triage.assert_called_once()
+            collect.assert_not_called()
+            with patch.object(watch, "startup_available", return_value=40 * watch.GB), \
+                    self.assertRaisesRegex(ValueError, "Mole executable"):
+                watch.check(None, False)
+
+    def test_two_same_day_urgent_checks_record_samples_and_notify_once(self):
+        with TemporaryDirectory() as temporary, patch.object(watch, "DATA_DIR", Path(temporary)), \
+                patch.object(watch, "startup_available", return_value=39 * watch.GB), \
+                patch.object(watch, "urgent_report", return_value=("urgent\n", {})), \
+                patch.object(watch, "probe_command") as notify, redirect_stdout(StringIO()):
+            watch.check(None, True)
+            watch.check(None, True)
+            notify.assert_called_once()
+            samples = json.loads((Path(temporary) / "history.json").read_text())
+            self.assertEqual([sample["alert"] for sample in samples], ["Urgent", "Urgent"])
+            self.assertEqual([sample.get("notification") for sample in samples], ["requested", None])
+
+    def test_probe_enforces_deadline_on_real_subprocess(self):
+        started = monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            watch.probe_command([sys.executable, "-c", "import time; time.sleep(30)"],
+                                deadline=started + 0.25)
+        self.assertLess(monotonic() - started, 2)
 
     def test_rank_folders_orders_roots_and_marks_nested_partial_rows(self):
         entries = [
