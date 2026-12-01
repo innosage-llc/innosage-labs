@@ -5,6 +5,7 @@ import { savedSummaryFiles } from './savedRecordingDocuments';
 import { forgetLocalProSession } from './ProClient';
 import { forgetLocalAudioShares } from './recordingShare';
 import { forgetLocalTranscriptShares } from './transcriptTransfer.ios';
+import { forgetLocalCapture } from './finalizedCapture.ios';
 
 const markerSuffix = '.delete-pending';
 const sidecars = ['.name', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json'];
@@ -65,6 +66,7 @@ export async function deleteLocalRecording(recording: File, recordings: Director
     }
     // Keep the original available until the associated local data is removed.
     // The marker makes an interrupted operation retryable.
+    forgetLocalCapture(recording.name);
     if (recording.exists) recording.delete();
     if (marker.exists) marker.delete();
   });

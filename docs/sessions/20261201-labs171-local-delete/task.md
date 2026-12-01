@@ -18,3 +18,6 @@ Markdown share attachments. Old untracked ephemeral shares still age out
 through the existing expiry policy. Native Release simulator verified the
 confirmation identifies the chosen recording and Cancel preserves both
 synthetic recordings. On-device confirmed deletion remains a release check.
+Deletion also removes an associated Stop marker from the recording's pending
+capture directory. This prevents a spent marker left by a prior publication
+from being treated as a missing recovery after the audio is deleted.

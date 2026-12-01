@@ -272,7 +272,7 @@ test('iPhone recovery publishes only journaled, playable audio and is idempotent
   const pending = new File(folder, name);
   const marker = new File(folder, name + '.stop-requested');
   const target = new File(new Directory(document, 'recordings'), name);
-  const { getFinalizedCapture } = load('./finalizedCapture.ios.ts', {
+  const { forgetLocalCapture, getFinalizedCapture } = load('./finalizedCapture.ios.ts', {
     'expo-crypto': { randomUUID: () => '12345678-1234-1234-1234-123456789abc' },
     'expo-file-system': { File, Directory, Paths: { document } },
     'expo': { requireNativeModule: () => ({ pendingRecordingDurationMillis: async uri => entries.get(uri) }) },
@@ -296,4 +296,12 @@ test('iPhone recovery publishes only journaled, playable audio and is idempotent
   await adapter.recover();
   assert.equal(marker.exists, false);
   assert.equal(entries.get(target.uri), 1000);
+  marker.create();
+  const unrelated = new File(folder, name.replace('1796091960000', '1796091961000'));
+  unrelated.create();
+  forgetLocalCapture(name);
+  target.delete();
+  await adapter.recover();
+  assert.equal(marker.exists, false);
+  assert.equal(unrelated.exists, true);
 });

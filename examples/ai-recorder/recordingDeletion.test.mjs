@@ -7,6 +7,7 @@ function fixture() {
   const files = new Map();
   const removedKeys = [];
   const clearedShares = [];
+  const clearedCaptureNames = [];
   let failMetadata = false;
   class Entry {
     constructor(parent, name) { this.uri = name === undefined ? parent : parent.uri + '/' + name; }
@@ -37,6 +38,7 @@ function fixture() {
     './transcriptCompletion': { inCompletionLane: async (_key, action) => action() },
     './savedRecordingDocuments': { savedSummaryFiles: output => library.list().filter(f => f.name.startsWith(output.name + '.')) },
     './ProClient': { forgetLocalProSession: async () => assert.fail('no Pro session present') },
+    './finalizedCapture.ios': { forgetLocalCapture: name => clearedCaptureNames.push(name) },
     './transcriptTransfer.ios': { forgetLocalTranscriptShares: async () => {} },
     './recordingShare': { forgetLocalAudioShares: async (file, label) => clearedShares.push([file.name, label]) },
   };
@@ -50,7 +52,7 @@ function fixture() {
     return dependencies[id];
   }, module, module.exports);
   return {
-    File, document, library, removedKeys, clearedShares,
+    File, document, library, removedKeys, clearedShares, clearedCaptureNames,
     failMetadata: value => { failMetadata = value; },
     ...module.exports,
   };
@@ -71,6 +73,7 @@ test('removes only the selected recording and the associated local data', async 
   assert.equal(other.exists, true);
   assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
   assert.deepEqual(f.clearedShares, [['selected.m4a', 'Selected recording']]);
+  assert.deepEqual(f.clearedCaptureNames, ['selected.m4a']);
 });
 
 test('an interrupted deletion leaves the audio and resumes from the marker', async () => {
