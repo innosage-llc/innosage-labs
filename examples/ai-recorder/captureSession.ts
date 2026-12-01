@@ -15,6 +15,7 @@ type Dependencies = {
   audioMode: () => Promise<unknown>;
   prepare?: () => Promise<void>;
   recover?: () => Promise<unknown>;
+  beforeStop?: () => void;
   save: (url: string) => Promise<string>;
   permissionMessage: (canAskAgain: boolean) => string;
   savedMessage: string;
@@ -125,6 +126,9 @@ export class CaptureSession {
   async stop() {
     if (this.snapshot.phase !== 'recording') return;
     this.setPhase('saving');
+    if (!this.enrollment) {
+      try { this.dependencies.beforeStop?.(); } catch { /* A journal failure must not keep the microphone active. */ }
+    }
     try {
       await this.recorder.stop();
     } catch {

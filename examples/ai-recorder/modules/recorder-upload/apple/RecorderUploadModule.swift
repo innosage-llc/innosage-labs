@@ -44,10 +44,10 @@ private final class DirectUpload: NSObject, URLSessionTaskDelegate, @unchecked S
 
 public final class RecorderUploadModule: Module {
   private let uploads = DirectUpload()
-  private func recording(_ uri: String) throws -> URL {
+  private func recording(_ uri: String, in directory: String = "recordings") throws -> URL {
     guard let url = URL(string: uri), url.isFileURL, (url.host ?? "").isEmpty, url.query == nil, url.fragment == nil else { throw UploadError() }
     let file = url.resolvingSymlinksInPath().standardizedFileURL
-    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("recordings")
+    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(directory)
     guard file.deletingLastPathComponent().path == folder.resolvingSymlinksInPath().standardizedFileURL.path,
           file.pathExtension == "m4a" else { throw UploadError() }
     return file
@@ -56,6 +56,13 @@ public final class RecorderUploadModule: Module {
     Name("RecorderUpload")
     AsyncFunction("recordingDurationMillis") { (uri: String) async throws -> Double? in
       let seconds = try await AVURLAsset(url: self.recording(uri)).load(.duration).seconds
+      return seconds.isFinite && seconds > 0 ? seconds * 1000 : nil
+    }
+    AsyncFunction("pendingRecordingDurationMillis") { (uri: String) async throws -> Double? in
+      let file = try self.recording(uri, in: "ExpoAudio")
+      let namePattern = #"^Recording-[0-9]{13}-[a-fA-F0-9-]{36}\.m4a$"#
+      guard file.lastPathComponent.range(of: namePattern, options: .regularExpression) != nil else { throw UploadError() }
+      let seconds = try await AVURLAsset(url: file).load(.duration).seconds
       return seconds.isFinite && seconds > 0 ? seconds * 1000 : nil
     }
     AsyncFunction("upload") { (id: String, address: String, uri: String, token: String, hash: String, size: Double, promise: Promise) in
