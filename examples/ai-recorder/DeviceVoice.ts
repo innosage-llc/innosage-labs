@@ -1,11 +1,11 @@
 import { File, Directory, Paths } from 'expo-file-system';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { clientForService } from './ProAccess';
+import { clientForService, selectedService } from './ProAccess';
 import { matchPolicy, summarizeMatch } from './deviceMatchEvidence';
 import { services } from './ServiceConfig';
 import type { ProOperation } from './ProClient';
-import { voiceModule as native, voiceService } from './DeviceVoiceNative';
+import { voiceModule as native, voiceService, supportsVoiceRealm } from './DeviceVoiceNative';
 import type { VoiceWindow, LocalMatchPlan } from './deviceMatchPlan';
 export type { DeviceProfile } from './DeviceVoiceNative';
 export const deviceProfilesEnabled = voiceService !== undefined;
@@ -13,11 +13,13 @@ export const deviceProfilesEnabled = voiceService !== undefined;
 /** Reads only the locally cached identity of the user's configured ordinary Pro account for this build. */
 export async function localProfileOwner() {
   if (!voiceService) return;
-  const account = (await clientForService(voiceService).profile())?.accountScope;
-  return account && /^[a-f0-9]{64}$/.test(account) ? account : undefined;
+  const realm = await selectedService();
+  if (realm === 'openai' || !supportsVoiceRealm(realm)) return;
+  const account = (await clientForService(realm).profile())?.accountScope;
+  return account && /^[a-f0-9]{64}$/.test(account) ? { realm, account, scope: realm + ":" + account } : { realm };
 }
 async function owned(scope: string) {
-  if (!native || await localProfileOwner() !== scope) throw new Error('Open the original Pro account to use its local profiles.');
+  if (!native || (await localProfileOwner())?.scope !== scope) throw new Error('Open the original Pro account to use its local profiles.');
   return native;
 }
 function verifiedExcerpt(plan: LocalMatchPlan, selected: VoiceWindow) {
@@ -59,7 +61,7 @@ export function localProfiles(scope: string) {
   };
 }
 export function localMeetingKey(op: ProOperation, fileName: string, original: string, numbered: string) {
-  if (!voiceService || op.workerURL !== services[voiceService].workerURL || !op.identifySpeakers || op.lane !== 'pro') return;
+  if (!voiceService || ![services.staging.workerURL, services.production.workerURL].some(url => url === op.workerURL) || !op.identifySpeakers || op.lane !== 'pro') return;
   return bytesToHex(sha256(utf8ToBytes(JSON.stringify([op.workerURL, op.accountScope, op.id, fileName, original, numbered]))));
 }
 

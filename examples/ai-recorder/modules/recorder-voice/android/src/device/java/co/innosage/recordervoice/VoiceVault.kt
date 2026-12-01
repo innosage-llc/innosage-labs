@@ -21,9 +21,14 @@ import javax.crypto.spec.GCMParameterSpec
 internal class VoiceReference(val embedding: FloatArray, val sampleKeys: Set<String>)
 
 /** Account-local encrypted state. The persistent IDs and names never enter a match request. */
-internal class VoiceVault(context: Context, private val scope: String) {
+internal class VoiceVault(context: Context, identity: String) {
+  private val scope = identity.substringAfter(':')
+  private val realm = when (identity.substringBefore(':')) {
+    "staging" -> "stage"
+    "production" -> { require(BuildConfig.VOICE_ENVIRONMENT == "production"); "production" }
+    else -> error("Unknown voice profile environment")
+  }
   init { require(scope.matches(Regex("[a-f0-9]{64}"))) }
-  private val realm = if (BuildConfig.VOICE_ENVIRONMENT == "staging") "stage" else "production"
   private val path = File(context.noBackupFilesDir, "voice-${realm}-v1-" + scope)
   private val file = AtomicFile(path)
   private val alias = "recorder.voice.${realm}.v1." + scope

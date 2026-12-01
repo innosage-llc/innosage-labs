@@ -18,9 +18,18 @@ export function deviceSpeakerMeeting(original: string, attributed: string) {
 
 /** Reader text can contain speaker names typed by the user. Only the saved job and its service attribution establish identity. */
 export function deviceReaderAccess(operation: ProOperation | undefined, environment: InnoSageServiceId | undefined, owner: string | null | undefined,
-  restoring: boolean, original: string, speakers?: SpeakerResult) {
+  restoring: boolean, original: string, speakers?: SpeakerResult, buildRealm: InnoSageServiceId | undefined = environment) {
   if (restoring) return { message: 'Checking the saved transcription…' } as const;
-  if (!environment) return { message: 'Local voice profiles are unavailable in this build.' } as const;
+  const originalRealm = (['staging', 'production'] as const).find(id => services[id].workerURL === operation?.workerURL);
+  if (originalRealm && operation?.lane === 'pro' && /^[a-f0-9]{64}$/.test(operation.accountScope)) {
+    if (!buildRealm || (originalRealm === 'production' && buildRealm !== environment)) {
+      return { message: `This build does not support voice profiles for ${services[originalRealm].label} meetings.` } as const;
+    }
+    if (originalRealm !== environment) {
+      return { message: `This meeting belongs to ${services[originalRealm].label}. Select that service and its original Pro account in Settings, then reopen this transcript.` } as const;
+    }
+  }
+  if (!environment) return { message: 'Choose a supported InnoSage Pro service in Settings to use local voice profiles.' } as const;
   const service = services[environment];
   const realm = environment === 'staging' ? 'Staging' : 'Production';
   if (operation?.lane !== 'pro' || operation.workerURL !== service.workerURL || !/^[a-f0-9]{64}$/.test(operation.accountScope)) {

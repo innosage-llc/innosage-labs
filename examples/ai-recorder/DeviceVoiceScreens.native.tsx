@@ -14,7 +14,7 @@ import { services } from './ServiceConfig';
 
 function useLocalOwner() {
   // undefined means the app is covered or the foreground account check is pending.
-  const [owner, setOwner] = useState<string | null>();
+  const [owner, setOwner] = useState<Awaited<ReturnType<typeof localProfileOwner>> | null>();
   useEffect(() => {
     let generation = 0;
     function refresh() {
@@ -33,16 +33,17 @@ function useLocalOwner() {
 }
 
 export function DeviceVoiceSettings({ recordings, busy, onOpen }: { recordings: readonly RecordingSummary[]; busy: boolean; onOpen?: () => void }) {
-  const owner = useLocalOwner();
+  const identity = useLocalOwner();
+  const owner = identity?.scope;
   const [openOwner, setOpenOwner] = useState<string>();
   const store = useMemo(() => openOwner ? localProfiles(openOwner) : undefined, [openOwner]);
   useEffect(() => {
-    if (owner !== undefined && openOwner && owner !== openOwner) setOpenOwner(undefined);
-  }, [owner, openOwner]);
+    if (identity !== undefined && openOwner && owner !== openOwner) setOpenOwner(undefined);
+  }, [identity, owner, openOwner]);
   if (!deviceProfilesEnabled || !voiceService) return null;
   const clips = recordings.filter(r => r.durationSeconds !== undefined && r.durationSeconds >= 2 && r.durationSeconds <= 30);
   return <>
-    <SettingsRow title="Voice profiles" value={owner ? 'On this phone' : 'Set up ' + services[voiceService].label + ' Pro first'} disclosure={!!owner}
+    <SettingsRow title="Voice profiles" value={owner ? 'On this phone' : identity ? 'Set up ' + services[identity.realm].label + ' Pro first' : 'Choose an InnoSage Pro service'} disclosure={!!owner}
       disabled={busy || !owner} onPress={() => { if (owner) { onOpen?.(); setOpenOwner(owner); } }} />
     {openOwner && store ? <DeviceProfileManager key={openOwner} visible={owner === openOwner}
       clips={clips} onList={store.list} onEnroll={store.enroll} onAddSample={store.addSample}
@@ -54,12 +55,13 @@ type ReaderProps = { operation?: ProOperation; restoring: boolean; recordingName
   speakers?: SpeakerResult; original: string; hasSavedEdit: boolean; children: ReactNode };
 
 export function DeviceVoiceReader({ operation, restoring, recordingName, uri, speakers, original, hasSavedEdit, children }: ReaderProps) {
-  const owner = useLocalOwner();
-  const access = useMemo(() => deviceReaderAccess(operation, voiceService, owner, restoring, original, speakers),
-    [operation, owner, restoring, original, speakers]);
+  const identity = useLocalOwner();
+  const owner = identity?.scope;
+  const access = useMemo(() => deviceReaderAccess(operation, identity?.realm, identity?.account ?? null, restoring || identity === undefined, original, speakers, voiceService),
+    [operation, identity, restoring, original, speakers]);
   const key = useMemo(() => access.meeting ? localMeetingKey(access.operation, recordingName, original, access.numbered) : undefined,
     [access, recordingName, original]);
-  const store = useMemo(() => access.scope ? localProfiles(access.scope) : undefined, [access.scope]);
+  const store = useMemo(() => access.scope && owner ? localProfiles(owner) : undefined, [access.scope, owner]);
   const [data, setData] = useState<{ key: string; profiles: DeviceProfile[]; labels: Record<string, string> }>();
   const [failedKey, setFailedKey] = useState<string>();
   useEffect(() => {
