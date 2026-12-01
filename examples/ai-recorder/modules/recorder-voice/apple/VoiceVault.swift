@@ -78,9 +78,19 @@ struct VoiceState: Codable {
       added += 1
     }
     profile.corrections = corrections
-    profile.learningRequests?.removeValue(forKey: source)
+    profile.learningRequests?[source] = token + ":" + String(added)
     profiles[id] = profile
     return added
+  }
+  mutating func undoSamples(_ meeting: String, _ speaker: String, _ id: String, _ token: String) throws -> Int {
+    let source = meeting + ":" + speaker
+    guard var profile = profiles[id], let receipt = profile.learningRequests?[source]?.split(separator:":"),
+          receipt.count == 2, receipt[0] == token, let count = Int(receipt[1]),
+          count >= 0, count <= (profile.corrections?[source]?.count ?? 0) else { throw VoiceError.invalid }
+    if count > 0 { profile.corrections?[source]?.removeLast(count) }
+    profile.learningRequests?.removeValue(forKey: source)
+    profiles[id] = profile
+    return count
   }
   mutating func remove(_ id: String) {
     profiles.removeValue(forKey: id)

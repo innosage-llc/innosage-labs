@@ -9,14 +9,15 @@ import { ActionButton } from '../ActionButton';
 import { formatRecordingTime } from '../recording-display';
 import { useTheme } from '../theme';
 
-type Profile = { id: string; name: string };
+type Profile = { id: string; name: string; learningConsent?: boolean };
 type Turn = { timestamp?: string; endTimestamp?: string; text: string; speakerId?: string };
 
 type Props = {
   turns: readonly Turn[];
   profiles: readonly Profile[];
   assignments: Readonly<Record<string, string>>;
-  onAssign: (speakerId: string, profileId: string | null) => Promise<void>;
+  onAssign: (speakerId: string, profileId: string | null, learn?: boolean) => Promise<number | 'learning_failed' | void>;
+  onUndoSamples?: (speakerId: string, profileId: string) => Promise<number>;
   onMatch?: (profileIds: readonly string[]) => Promise<Readonly<Record<string, SpeakerMatch>>>;
   /** Verified representative audio ranges for this meeting. */
   windows?: readonly VoiceWindow[];
@@ -435,8 +436,42 @@ function SpeakerSampleReview({ speaker, assignedProfileName, turns, windows, pro
   </>;
 }
 
-export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onMatch, windows, onPreviewSample,
-  onAddReviewedSample, onCreateAndAssign, savedEdit }: Props) {
+type ConsentDraft = { speakerId: string; profile: Profile; consented: boolean; turnIndex?: number };
+type AssignmentStatus =
+  | {
+      kind: 'assigned';
+      origin: 'turn' | 'match';
+      turnIndex?: number;
+      speakerId: string;
+      profile: Profile;
+      learned: boolean;
+      learnedCount?: number;
+      learningFailed?: boolean;
+      replacedPrevious?: boolean;
+      wasAlreadyAssigned: boolean;
+      synced: boolean;
+    }
+  | {
+      kind: 'removed' | 'undone';
+      origin: 'turn' | 'match';
+      turnIndex?: number;
+      speakerId: string;
+      profile?: Profile;
+      withdrawnCount?: number;
+      preservedAssignment?: boolean;
+    };
+
+function formatSampleCount(count: number) {
+  return `${count} ${count === 1 ? 'sample' : 'samples'}`;
+}
+
+function hasWindowsForSpeaker(speakerId: string, windows: readonly VoiceWindow[] | undefined, excerptCount = 0) {
+  if (windows !== undefined) return windows.some(window => window.speaker === speakerId);
+  return excerptCount > 0;
+}
+
+export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onUndoSamples, onMatch, windows,
+  onPreviewSample, onAddReviewedSample, onCreateAndAssign, savedEdit }: Props) {
   const { palette, spacing, typography } = useTheme();
   const [openTurn, setOpenTurn] = useState<{ index: number; speakerId: string }>();
   const currentOpenTurn = useRef<typeof openTurn>(undefined);
@@ -447,10 +482,16 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
   const [expandedExcerpts, setExpandedExcerpts] = useState<Readonly<Record<string, boolean>>>({});
   const [matchPreview, setMatchPreview] = useState<{ speakerId: string; window: VoiceWindow; controller: AbortController } | null>(null);
   const [matchPreviewError, setMatchPreviewError] = useState<{ speakerId: string; text: string } | null>(null);
+  const [manualConfirm, setManualConfirm] = useState<ConsentDraft | null>(null);
+  const [matchConfirm, setMatchConfirm] = useState<ConsentDraft | null>(null);
+  const manualConfirmRef = useRef<ConsentDraft | null>(null);
+  const matchConfirmRef = useRef<ConsentDraft | null>(null);
+  const [assignmentStatus, setAssignmentStatus] = useState<AssignmentStatus | null>(null);
+  const [undoError, setUndoError] = useState('');
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const [assignmentError, setAssignmentError] = useState('');
   const [matchError, setMatchError] = useState('');
-  const [pending, setPending] = useState<'assign' | 'match' | 'add' | 'create' | null>(null);
+  const [pending, setPending] = useState<'assign' | 'undo' | 'match' | 'add' | 'create' | null>(null);
   const working = useRef(false);
   const mounted = useRef(false);
   const active = useRef(false);
@@ -458,6 +499,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
   const currentMatchPreview = useRef(matchPreview);
   const stopTurnPreview = useRef<(() => void) | null>(null);
   const previewHandler = useRef(onPreviewSample);
+  const assignmentsRef = useRef(assignments);
 
   const profilesById = new Map(profiles.map(profile => [profile.id, profile]));
   const speakerIds = new Set(turns.map(turn => turn.speakerId).filter(numberedSpeaker));
@@ -467,6 +509,17 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
   const matchSubset = JSON.stringify(matchIds);
   const busy = pending !== null;
   const previewLocked = !foreground || busy;
+  const consentLocked = !foreground || busy;
+
+  const updateManualConfirm = useCallback((next: ConsentDraft | null) => {
+    manualConfirmRef.current = next;
+    setManualConfirm(next);
+  }, []);
+
+  const updateMatchConfirm = useCallback((next: ConsentDraft | null) => {
+    matchConfirmRef.current = next;
+    setMatchConfirm(next);
+  }, []);
 
   const stopMatchPreview = useCallback(() => {
     const previous = currentMatchPreview.current;
@@ -481,7 +534,11 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     function updateAppState(state: string | null | undefined) {
       active.current = state === 'active';
       setForeground(active.current);
-      if (!active.current) stopMatchPreview();
+      if (!active.current) {
+        stopMatchPreview();
+        updateManualConfirm(null);
+        updateMatchConfirm(null);
+      }
     }
     updateAppState(AppState.currentState);
     const subscription = AppState.addEventListener('change', updateAppState);
@@ -491,7 +548,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
       stopMatchPreview();
       subscription.remove();
     };
-  }, [stopMatchPreview]);
+  }, [stopMatchPreview, updateManualConfirm, updateMatchConfirm]);
 
   useLayoutEffect(() => {
     // Host updates can change matching availability or the selected subset.
@@ -500,8 +557,9 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     setMatchResults(null);
     setMatchError('');
     setMatchPreviewError(null);
+    updateMatchConfirm(null);
     setExpandedExcerpts({});
-  }, [matchAvailable, matchSubset, stopMatchPreview]);
+  }, [matchAvailable, matchSubset, stopMatchPreview, updateMatchConfirm]);
 
   useLayoutEffect(() => {
     previewHandler.current = onPreviewSample;
@@ -510,8 +568,44 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
   }, [turns, windows, onPreviewSample, stopMatchPreview]);
 
   useLayoutEffect(() => {
+    updateManualConfirm(null);
+    updateMatchConfirm(null);
+    setAssignmentStatus(null);
+    setUndoError('');
+    setAssignmentError('');
+  }, [turns, windows, updateManualConfirm, updateMatchConfirm]);
+
+  useLayoutEffect(() => {
+    if (manualConfirmRef.current && !includesProfile(profiles, manualConfirmRef.current.profile)) {
+      updateManualConfirm(null);
+    }
+    if (matchConfirmRef.current && !includesProfile(profiles, matchConfirmRef.current.profile)) {
+      updateMatchConfirm(null);
+    }
+    setAssignmentStatus(previous => {
+      if (!previous) return null;
+      if (previous.profile && !includesProfile(profiles, previous.profile)) return null;
+      if (!previous.profile && profiles.length === 0) return null;
+      return previous;
+    });
+  }, [profiles, updateManualConfirm, updateMatchConfirm]);
+
+  useLayoutEffect(() => {
+    assignmentsRef.current = assignments;
+    setAssignmentStatus(previous => {
+      if (!previous || previous.kind !== 'assigned') return previous;
+      const matchesCurrent = assignments[previous.speakerId] === previous.profile.id;
+      if (matchesCurrent) return previous.synced ? previous : { ...previous, synced: true };
+      return previous.synced ? null : previous;
+    });
+  }, [assignments]);
+
+  useLayoutEffect(() => {
     stopMatchPreview();
     setMatchPreviewError(null);
+    if (matchConfirmRef.current && !matchResults?.has(matchConfirmRef.current.speakerId)) {
+      updateMatchConfirm(null);
+    }
     setExpandedExcerpts(previous => {
       if (!matchResults) return Object.keys(previous).length ? {} : previous;
       const next: Record<string, boolean> = {};
@@ -520,16 +614,41 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
       }
       return Object.keys(next).length === Object.keys(previous).length ? previous : next;
     });
-  }, [matchResults, stopMatchPreview]);
+  }, [matchResults, stopMatchPreview, updateMatchConfirm]);
 
   useLayoutEffect(() => {
-    if (!matchOpen) stopMatchPreview();
-  }, [matchOpen, stopMatchPreview]);
+    if (!matchOpen) {
+      stopMatchPreview();
+      updateMatchConfirm(null);
+    }
+  }, [matchOpen, stopMatchPreview, updateMatchConfirm]);
 
   function changeOpenTurn(next: typeof openTurn) {
     stopMatchPreview();
+    updateManualConfirm(null);
     currentOpenTurn.current = next;
     setOpenTurn(next);
+  }
+
+  function isCurrentConfirm(
+    expected: ConsentDraft,
+    ref: RefObject<ConsentDraft | null>,
+    requireConsented = false,
+  ) {
+    if (!active.current || working.current) return false;
+    const current = ref.current;
+    if (!current || current.speakerId !== expected.speakerId ||
+        current.profile.id !== expected.profile.id ||
+        current.profile.name !== expected.profile.name ||
+        current.turnIndex !== expected.turnIndex) {
+      return false;
+    }
+    if (expected.turnIndex !== undefined &&
+        (currentOpenTurn.current?.index !== expected.turnIndex ||
+         currentOpenTurn.current?.speakerId !== expected.speakerId)) {
+      return false;
+    }
+    return !requireConsented || current.consented;
   }
 
   function toggleExcerpts(speakerId: string) {
@@ -587,6 +706,8 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
         matchRevision.current += 1;
         setMatchResults(null);
         setMatchError('');
+        setAssignmentStatus(null);
+        setUndoError('');
         if (currentOpenTurn.current === openTurn) changeOpenTurn(undefined);
       }
     } finally {
@@ -616,28 +737,153 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     }
   }
 
-  async function assign(speakerId: string, profileId: string | null, fromSuggestion = false) {
-    if (working.current || !speakerIds.has(speakerId) || (profileId !== null && !profilesById.has(profileId))) return;
+  async function assign(
+    speakerId: string,
+    profileId: string | null,
+    learn = false,
+    options?: { fromSuggestion?: boolean; turnIndex?: number },
+  ) {
+    const fromSuggestion = options?.fromSuggestion ?? false;
+    const turnIndex = options?.turnIndex;
+    const targetProfile = profileId === null ? undefined : profilesById.get(profileId);
+    if (working.current || !speakerIds.has(speakerId) || (profileId !== null && !targetProfile)) return;
     stopMatchPreview();
+    stopTurnPreview.current?.();
     working.current = true;
     setPending('assign');
     const setError = fromSuggestion ? setMatchError : setAssignmentError;
     setError('');
+    setUndoError('');
+    const previousProfileId = assignmentsRef.current[speakerId];
+    const previousProfile = previousProfileId !== undefined ? profilesById.get(previousProfileId) : undefined;
+    const wasAlreadyAssigned = profileId !== null && previousProfileId === profileId;
+    const replacedPrevious = previousProfileId !== undefined && previousProfileId !== profileId;
     try {
-      await onAssign(speakerId, profileId);
+      const result = profileId === null
+        ? await onAssign(speakerId, null)
+        : await onAssign(speakerId, profileId, learn);
       if (!mounted.current) return;
+      const learningFailed = profileId !== null && result === 'learning_failed';
+      const count = typeof result === 'number' && Number.isFinite(result)
+        ? Math.max(0, Math.floor(result))
+        : undefined;
       if (!fromSuggestion) changeOpenTurn(undefined);
-      setMatchResults(previous => {
-        const existing = previous?.get(speakerId);
-        if (!existing || (existing.kind !== 'suggested' && existing.kind !== 'possible')) return previous;
-        const remaining = new Map(previous);
-        remaining.delete(speakerId);
-        return remaining.size ? remaining : null;
-      });
+      updateManualConfirm(null);
+      updateMatchConfirm(null);
+      const shouldInvalidateMatch =
+        profileId === null ||
+        learningFailed ||
+        (learn && (count === undefined || count > 0)) ||
+        replacedPrevious;
+      if (shouldInvalidateMatch) {
+        matchRevision.current += 1;
+        setMatchResults(null);
+        setMatchError('');
+      } else {
+        setMatchResults(previous => {
+          const existing = previous?.get(speakerId);
+          if (!existing || (existing.kind !== 'suggested' && existing.kind !== 'possible')) return previous;
+          const remaining = new Map(previous);
+          remaining.delete(speakerId);
+          return remaining.size ? remaining : null;
+        });
+      }
+      if (profileId === null) {
+        setAssignmentStatus({
+          kind: 'removed',
+          origin: fromSuggestion ? 'match' : 'turn',
+          turnIndex,
+          speakerId,
+          profile: previousProfile,
+          withdrawnCount: count,
+        });
+      } else {
+        setAssignmentStatus({
+          kind: 'assigned',
+          origin: fromSuggestion ? 'match' : 'turn',
+          turnIndex,
+          speakerId,
+          profile: targetProfile!,
+          learned: learn && !learningFailed,
+          learnedCount: learn && !learningFailed ? count : 0,
+          learningFailed,
+          replacedPrevious,
+          wasAlreadyAssigned,
+          synced: assignmentsRef.current[speakerId] === profileId,
+        });
+      }
     } catch {
       if (mounted.current) {
         setError(profileId === null
           ? 'Could not remove the assignment. Try again.' : 'Could not assign this profile. Try again.');
+      }
+    } finally {
+      working.current = false;
+      if (mounted.current) setPending(null);
+    }
+  }
+
+  function canUndoStatus(status: AssignmentStatus | null): status is Extract<AssignmentStatus, { kind: 'assigned' }> {
+    if (!status || status.kind !== 'assigned') return false;
+    if (!status.wasAlreadyAssigned) return true;
+    return !!onUndoSamples && !status.learningFailed && status.learned &&
+      status.learnedCount !== undefined && status.learnedCount > 0;
+  }
+
+  async function undoAssignment() {
+    const status = assignmentStatus;
+    if (!canUndoStatus(status) || working.current || !mounted.current || !speakerIds.has(status.speakerId)) {
+      return;
+    }
+    stopMatchPreview();
+    stopTurnPreview.current?.();
+    working.current = true;
+    setPending('undo');
+    setUndoError('');
+    try {
+      if (status.wasAlreadyAssigned) {
+        const withdrawn = await onUndoSamples!(status.speakerId, status.profile.id);
+        if (!mounted.current) return;
+        matchRevision.current += 1;
+        setMatchResults(null);
+        setMatchError('');
+        const withdrawnCount = typeof withdrawn === 'number' && Number.isFinite(withdrawn)
+          ? Math.max(0, Math.floor(withdrawn))
+          : status.learnedCount;
+        setAssignmentStatus({
+          kind: 'undone',
+          origin: status.origin,
+          turnIndex: status.turnIndex,
+          speakerId: status.speakerId,
+          profile: status.profile,
+          withdrawnCount,
+          preservedAssignment: true,
+        });
+      } else {
+        const result = await onAssign(status.speakerId, null);
+        if (!mounted.current) return;
+        matchRevision.current += 1;
+        setMatchResults(null);
+        setMatchError('');
+        const withdrawnCount = typeof result === 'number' && Number.isFinite(result)
+          ? Math.max(0, Math.floor(result))
+          : status.learned && !status.learningFailed
+            ? status.learnedCount
+            : 0;
+        setAssignmentStatus({
+          kind: 'undone',
+          origin: status.origin,
+          turnIndex: status.turnIndex,
+          speakerId: status.speakerId,
+          profile: status.profile,
+          withdrawnCount,
+        });
+      }
+    } catch {
+      if (mounted.current) {
+        setUndoError(status.wasAlreadyAssigned
+          ? 'Could not undo the learned samples. Try again.'
+          : 'Could not undo the assignment. Try again.');
       }
     } finally {
       working.current = false;
@@ -659,6 +905,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     setPending('match');
     setMatchResults(null);
     setMatchError('');
+    updateMatchConfirm(null);
     const revision = matchRevision.current;
     try {
       const requested = new Set(matchIds);
@@ -682,6 +929,168 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
   const caption = [typography.caption, { color: palette.muted }];
   const heading = [typography.heading, { color: palette.text }];
   const error = [typography.body, { color: palette.danger }];
+  const showingTurns = !hasSavedEdit || showNumbered;
+  const statusLocation = !assignmentStatus
+    ? null
+    : assignmentStatus.origin === 'match' && matchOpen
+      ? 'match'
+      : assignmentStatus.origin === 'turn' && showingTurns &&
+          assignmentStatus.turnIndex !== undefined &&
+          turns[assignmentStatus.turnIndex]?.speakerId === assignmentStatus.speakerId
+        ? 'turn'
+        : 'top';
+
+  function renderConsentCard({
+    draft,
+    draftRef,
+    updateDraft,
+    alreadyAssigned,
+    surfaceBackground,
+    fromSuggestion,
+  }: {
+    draft: ConsentDraft;
+    draftRef: RefObject<ConsentDraft | null>;
+    updateDraft: (next: ConsentDraft | null) => void;
+    alreadyAssigned: boolean;
+    surfaceBackground: string;
+    fromSuggestion?: boolean;
+  }) {
+    const { speakerId, profile, consented, turnIndex } = draft;
+    const label = speakerLabel(speakerId);
+    const consentLabel = `I confirm ${profile.name} consents to saving meeting learning on this phone for future confirmed assignments.`;
+    const assignOptions = fromSuggestion ? { fromSuggestion: true } : { turnIndex };
+    return <View style={{
+      gap: spacing.sm, backgroundColor: surfaceBackground, borderRadius: spacing.sm,
+      padding: spacing.md, borderWidth: 1, borderColor: palette.controlBorder,
+    }}>
+      <Text style={muted}>{alreadyAssigned
+        ? `Optional: learn up to 2 verified clean samples for ${profile.name} from this meeting on this phone. This choice is saved for future confirmed assignments on this phone, and label-only remains available. Earlier enrollment consent does not cover meeting learning.`
+        : `Optional: learn up to 2 verified clean samples for ${profile.name} from this meeting on this phone, or label this speaker without learning. This choice is saved for future confirmed assignments on this phone, and label-only remains available. Earlier enrollment consent does not cover meeting learning.`}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm }}>
+        <Text style={[body, { flex: 1 }]}>{consentLabel}</Text>
+        <RecorderSwitch key={`${speakerId}:${profile.id}:${turnIndex ?? 'match'}`} value={consented}
+          enabled={!consentLocked} label={consentLabel} onCheckedChange={next => {
+            if (!isCurrentConfirm(draft, draftRef)) return;
+            updateDraft({ ...draftRef.current!, consented: next });
+          }} />
+      </View>
+      <ActionButton
+        title={alreadyAssigned ? 'Learn samples' : 'Assign & learn'}
+        variant="primary"
+        disabled={consentLocked || !consented}
+        accessibilityLabel={alreadyAssigned
+          ? `Learn up to 2 samples for ${profile.name} from ${label}`
+          : `Assign ${profile.name} to ${label} and learn up to 2 samples`}
+        onPress={() => {
+          if (!isCurrentConfirm(draft, draftRef, true)) return;
+          void assign(speakerId, profile.id, true, assignOptions);
+        }}
+      />
+      {!alreadyAssigned ? <ActionButton
+        title="Label only"
+        variant="outlined"
+        disabled={consentLocked}
+        accessibilityLabel={`Label ${label} as ${profile.name} without learning`}
+        onPress={() => {
+          if (!isCurrentConfirm(draft, draftRef)) return;
+          void assign(speakerId, profile.id, false, assignOptions);
+        }}
+      /> : null}
+      <ActionButton title="Cancel" variant="text" disabled={busy} onPress={() => {
+        if (!isCurrentConfirm(draft, draftRef)) return;
+        updateDraft(null);
+      }} />
+    </View>;
+  }
+
+  const statusBanner = (() => {
+    if (!assignmentStatus) return null;
+    const label = speakerLabel(assignmentStatus.speakerId);
+    const showUndo = canUndoStatus(assignmentStatus);
+    let summary: string;
+    let undoDescription: string | undefined;
+    let undoA11yLabel: string | undefined;
+    if (assignmentStatus.kind === 'assigned') {
+      const name = assignmentStatus.profile.name;
+      if (assignmentStatus.learningFailed) {
+        summary = assignmentStatus.wasAlreadyAssigned
+          ? 'Name saved; samples could not be updated.'
+          : `${name} assigned to ${label}. Name saved; samples could not be updated.`;
+      } else if (assignmentStatus.learned) {
+        if (assignmentStatus.learnedCount !== undefined && assignmentStatus.learnedCount > 0) {
+          summary = assignmentStatus.wasAlreadyAssigned
+            ? `Learned ${formatSampleCount(assignmentStatus.learnedCount)} for ${name} from ${label} on this phone.`
+            : `${name} assigned to ${label}. Learned ${formatSampleCount(assignmentStatus.learnedCount)} on this phone.`;
+        } else if (assignmentStatus.learnedCount === 0) {
+          summary = assignmentStatus.wasAlreadyAssigned
+            ? `No new samples added for ${name} from ${label} (0 samples added).`
+            : `${name} assigned to ${label}. 0 new samples added.`;
+        } else {
+          summary = assignmentStatus.wasAlreadyAssigned
+            ? `Saved learning opt-in for ${name} from ${label} on this phone.`
+            : `${name} assigned to ${label} with voice learning on this phone.`;
+        }
+      } else {
+        summary = `${name} assigned to ${label} (label only).`;
+      }
+      if (assignmentStatus.replacedPrevious) {
+        summary += ' Any samples from the previous assignment were withdrawn.';
+      }
+      if (showUndo) {
+        if (assignmentStatus.wasAlreadyAssigned) {
+          const addedText = formatSampleCount(assignmentStatus.learnedCount!);
+          undoDescription = `Undo removes the ${addedText} added from ${label}. ${name} stays assigned and earlier samples stay saved.`;
+          undoA11yLabel = `Undo ${addedText} learned for ${name} from ${label}`;
+        } else {
+          const hasLearnedSamples = assignmentStatus.learned &&
+            (assignmentStatus.learnedCount === undefined || assignmentStatus.learnedCount > 0);
+          undoDescription = hasLearnedSamples
+            ? `Undo removes ${name} from ${label} and removes ${assignmentStatus.learnedCount !== undefined ? `the ${formatSampleCount(assignmentStatus.learnedCount)}` : 'any samples'} added by this correction.`
+            : `Undo removes ${name} from ${label}.`;
+          undoA11yLabel = hasLearnedSamples
+            ? `Undo assignment of ${name} to ${label} and remove ${assignmentStatus.learnedCount !== undefined ? formatSampleCount(assignmentStatus.learnedCount) : 'learned samples'}`
+            : `Undo assignment of ${name} to ${label}`;
+        }
+      }
+    } else if (assignmentStatus.kind === 'removed') {
+      summary = assignmentStatus.profile
+        ? `Removed ${assignmentStatus.profile.name} from ${label}. Any samples from this assignment were withdrawn.`
+        : `Removed assignment for ${label}.`;
+    } else {
+      const name = assignmentStatus.profile?.name ?? 'assignment';
+      if (assignmentStatus.preservedAssignment) {
+        summary = assignmentStatus.withdrawnCount !== undefined && assignmentStatus.withdrawnCount > 0
+          ? `Removed ${formatSampleCount(assignmentStatus.withdrawnCount)} added for ${name} from ${label}. ${name} stays assigned and earlier samples stay saved.`
+          : `No new samples were withdrawn for ${name} from ${label}. ${name} stays assigned.`;
+      } else {
+        summary = assignmentStatus.withdrawnCount !== undefined && assignmentStatus.withdrawnCount > 0
+          ? `Undid ${name} for ${label}. Assignment removed and ${formatSampleCount(assignmentStatus.withdrawnCount)} withdrawn.`
+          : `Undid ${name} for ${label}. Assignment removed.`;
+      }
+    }
+    return <View style={{
+      gap: spacing.xs, backgroundColor: palette.surface, borderRadius: spacing.sm, padding: spacing.md,
+    }}>
+      <Text selectable accessibilityLiveRegion="polite" style={[body, { fontVariant: ['tabular-nums'] }]}>
+        {summary}
+      </Text>
+      {undoDescription ? <Text style={muted}>{undoDescription}</Text> : null}
+      {showUndo ? <ActionButton
+        title="Undo"
+        variant="outlined"
+        disabled={busy}
+        accessibilityLabel={undoA11yLabel}
+        onPress={() => { void undoAssignment(); }}
+      /> : null}
+      {pending === 'undo' ? <Text accessibilityLiveRegion="polite" style={muted}>
+        {assignmentStatus.kind === 'assigned' && assignmentStatus.wasAlreadyAssigned
+          ? 'Undoing learned samples…'
+          : 'Undoing assignment…'}
+      </Text> : null}
+      {undoError ? <Text selectable accessibilityLiveRegion="polite" style={error}>{undoError}</Text> : null}
+    </View>;
+  })();
+
   const displayedResults = Array.from(speakerIds).flatMap(speakerId => {
     const result = matchResults?.get(speakerId);
     if (result === undefined) return [];
@@ -708,7 +1117,10 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
     {matchAvailable ? <View style={{ gap: spacing.sm }}>
       <ActionButton title="Match speakers" variant="outlined" onPress={() => {
         stopTurnPreview.current?.();
-        if (matchOpen) stopMatchPreview();
+        if (matchOpen) {
+          stopMatchPreview();
+          updateMatchConfirm(null);
+        }
         setMatchOpen(open => !open);
       }} />
       {matchOpen ? <View style={{ gap: spacing.md }}>
@@ -724,8 +1136,10 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
           <ActionButton title="Match selected speakers" variant="tonal"
             disabled={busy || !matchIds.length} onPress={() => { void match(); }} />
           {pending === 'match' ? <Text accessibilityLiveRegion="polite" style={muted}>Matching…</Text> : null}
+          {pending === 'assign' ? <Text accessibilityLiveRegion="polite" style={muted}>Saving assignment…</Text> : null}
         </> : <Text style={muted}>Register a voice profile in Settings to match speakers.</Text>}
         {matchError ? <Text selectable accessibilityLiveRegion="polite" style={error}>{matchError}</Text> : null}
+        {statusLocation === 'match' ? statusBanner : null}
         {matchResults ? <View style={{ gap: spacing.md }}>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={heading}>Match results</Text>
           {displayedResults.length === 0 ? <Text style={muted}>No suggestions for the selected profiles.</Text> : null}
@@ -739,6 +1153,9 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
               : [resultLabel, guidance].filter(Boolean).join('. ');
             const excerptsOpen = !!expandedExcerpts[speakerId];
             const previewError = matchPreviewError?.speakerId === speakerId ? matchPreviewError.text : undefined;
+            const speakerHasWindows = hasWindowsForSpeaker(speakerId, windows, excerpts.length);
+            const confirming = profile !== undefined && matchConfirm?.speakerId === speakerId &&
+              matchConfirm.profile.id === profile.id && matchConfirm.turnIndex === undefined ? matchConfirm : null;
             return <View key={speakerId} style={{ gap: spacing.xs }}>
               <View accessible accessibilityLabel={[label, spokenResult, assignmentLabel].filter(Boolean).join('. ')}
                 style={{ gap: spacing.xs }}>
@@ -791,9 +1208,66 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
                   {previewError ? <Text selectable accessibilityLiveRegion="polite" style={error}>{previewError}</Text> : null}
                 </View> : null}
               </View> : null}
-              {profile && !alreadyAssigned ? <ActionButton title="Use this profile" variant="tonal"
-                accessibilityLabel={`Assign ${profile.name} to ${label}`} disabled={busy}
-                onPress={() => { void assign(speakerId, profile.id, true); }} /> : null}
+              {profile && !alreadyAssigned ? (!speakerHasWindows ? (
+                <ActionButton title="Use this profile" variant="tonal"
+                  accessibilityLabel={`Assign ${profile.name} to ${label}`} disabled={busy}
+                  onPress={() => { void assign(speakerId, profile.id, false, { fromSuggestion: true }); }} />
+              ) : profile.learningConsent ? (
+                <View style={{ gap: spacing.xs }}>
+                  <ActionButton title="Use profile & learn" variant="tonal"
+                    accessibilityLabel={`Assign ${profile.name} to ${label} and learn up to 2 samples`}
+                    disabled={busy}
+                    onPress={() => { void assign(speakerId, profile.id, true, { fromSuggestion: true }); }} />
+                  <ActionButton title="Label only" variant="outlined"
+                    accessibilityLabel={`Label ${label} as ${profile.name} without learning`}
+                    disabled={busy}
+                    onPress={() => { void assign(speakerId, profile.id, false, { fromSuggestion: true }); }} />
+                  <Text style={caption}>Learns up to 2 verified samples on this phone.</Text>
+                </View>
+              ) : confirming ? renderConsentCard({
+                draft: confirming,
+                draftRef: matchConfirmRef,
+                updateDraft: updateMatchConfirm,
+                alreadyAssigned: false,
+                surfaceBackground: palette.surface,
+                fromSuggestion: true,
+              }) : (
+                <View style={{ gap: spacing.xs }}>
+                  <ActionButton title="Use this profile" variant="tonal"
+                    accessibilityLabel={`Assign ${profile.name} to ${label}`} disabled={busy}
+                    onPress={() => {
+                      if (working.current || !active.current) return;
+                      setMatchError('');
+                      updateMatchConfirm({ speakerId, profile, consented: false });
+                    }} />
+                  <ActionButton title="Label only" variant="outlined"
+                    accessibilityLabel={`Label ${label} as ${profile.name} without learning`}
+                    disabled={busy}
+                    onPress={() => { void assign(speakerId, profile.id, false, { fromSuggestion: true }); }} />
+                </View>
+              )) : null}
+              {profile && alreadyAssigned && speakerHasWindows ? (profile.learningConsent ? (
+                <ActionButton title="Learn from this meeting" variant="outlined"
+                  accessibilityLabel={`Learn up to 2 samples for ${profile.name} from ${label}`}
+                  disabled={busy}
+                  onPress={() => { void assign(speakerId, profile.id, true, { fromSuggestion: true }); }} />
+              ) : confirming ? renderConsentCard({
+                draft: confirming,
+                draftRef: matchConfirmRef,
+                updateDraft: updateMatchConfirm,
+                alreadyAssigned: true,
+                surfaceBackground: palette.surface,
+                fromSuggestion: true,
+              }) : (
+                <ActionButton title="Learn from this meeting" variant="outlined"
+                  accessibilityLabel={`Opt in to learn samples for ${profile.name} from ${label}`}
+                  disabled={busy}
+                  onPress={() => {
+                    if (working.current || !active.current) return;
+                    setMatchError('');
+                    updateMatchConfirm({ speakerId, profile, consented: false });
+                  }} />
+              )) : null}
             </View>;
           })}
         </View> : null}
@@ -803,6 +1277,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
         ? 'Automatic matching is unavailable for this transcript. Tap a numbered speaker to review an excerpt or assign a voice profile manually.'
         : 'Verified audio ranges are unavailable for this transcript. Tap a numbered speaker to assign a voice profile manually. For automatic matching, start a new Pro transcription with Identify speakers on.'}
     /> : null}
+    {statusLocation === 'top' ? statusBanner : null}
     {hasSavedEdit ? <ActionButton title={showNumbered ? 'Show saved edit' : 'Show numbered speakers'} variant="text"
       disabled={busy} onPress={() => {
         if (working.current) return;
@@ -821,6 +1296,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
         const profile = assignedId === undefined ? undefined : profilesById.get(assignedId);
         const expanded = !!speaker && openTurn?.index === index && openTurn.speakerId === speaker;
         const reviewFirst = expanded && !!onCreateAndAssign;
+        const speakerHasWindows = speaker ? hasWindowsForSpeaker(speaker, windows) : false;
         const transcript = text ? <Text selectable style={body}>{text}</Text> : null;
         return <View key={index} style={{ gap: spacing.xs }}>
           {time ? <Text style={[caption, { fontVariant: ['tabular-nums'] }]}>{time}</Text> : null}
@@ -845,6 +1321,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
             </Text>
             {profile ? <Text style={caption}>{label}</Text> : null}
           </Pressable> : !/^\s*Unknown speaker\s*:/i.test(text) ? <Text style={caption}>{label}</Text> : null}
+          {statusLocation === 'turn' && assignmentStatus?.turnIndex === index ? statusBanner : null}
           {!reviewFirst ? transcript : null}
           {expanded ? <View style={{ gap: spacing.sm }}>
             <SpeakerSampleReview speaker={speaker} assignedProfileName={profile?.name}
@@ -861,20 +1338,77 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onM
                   ? 'No saved voice profiles.' : 'Register a voice profile in Settings to assign a name.'}</Text> : null}
                 {profiles.map(choice => {
                   const selected = choice.id === assignedId;
-                  return <Pressable key={choice.id} accessibilityRole="button"
-                    accessibilityLabel={selected ? `${choice.name}, current profile` : `Assign ${choice.name}`}
-                    accessibilityState={{ selected, disabled: busy || selected }} disabled={busy || selected}
-                    onPress={() => { void assign(speaker, choice.id); }}
-                    style={({ pressed }) => ({
-                      justifyContent: 'center', minHeight: 48, padding: spacing.sm, borderRadius: spacing.xs,
-                      backgroundColor: selected || pressed ? palette.background : palette.surface,
-                    })}>
-                    <Text style={body}>{choice.name}</Text>
-                    {selected ? <Text style={caption}>Current profile</Text> : null}
-                  </Pressable>;
+                  if (!speakerHasWindows) {
+                    return <Pressable key={choice.id} accessibilityRole="button"
+                      accessibilityLabel={selected ? `${choice.name}, current profile` : `Assign ${choice.name}`}
+                      accessibilityState={{ selected, disabled: busy || selected }} disabled={busy || selected}
+                      onPress={() => { void assign(speaker, choice.id, false, { turnIndex: index }); }}
+                      style={({ pressed }) => ({
+                        justifyContent: 'center', minHeight: 48, padding: spacing.sm, borderRadius: spacing.xs,
+                        backgroundColor: selected || pressed ? palette.background : palette.surface,
+                      })}>
+                      <Text style={body}>{choice.name}</Text>
+                      {selected ? <Text style={caption}>Current profile</Text> : null}
+                    </Pressable>;
+                  }
+                  if (choice.learningConsent) {
+                    return <View key={choice.id} style={{ gap: spacing.xs }}>
+                      <Pressable accessibilityRole="button"
+                        accessibilityLabel={selected
+                          ? `Learn up to 2 samples for ${choice.name} from ${label}`
+                          : `Assign ${choice.name} to ${label} and learn up to 2 samples`}
+                        accessibilityState={{ selected, disabled: busy }} disabled={busy}
+                        onPress={() => { void assign(speaker, choice.id, true, { turnIndex: index }); }}
+                        style={({ pressed }) => ({
+                          justifyContent: 'center', minHeight: 48, padding: spacing.sm, borderRadius: spacing.xs,
+                          backgroundColor: selected || pressed ? palette.background : palette.surface,
+                        })}>
+                        <Text style={body}>{choice.name}</Text>
+                        <Text style={caption}>{selected
+                          ? 'Current profile · Tap to learn up to 2 samples'
+                          : 'Assign and learn up to 2 samples'}</Text>
+                      </Pressable>
+                      {!selected ? <ActionButton
+                        title="Label only"
+                        variant="outlined"
+                        disabled={busy}
+                        accessibilityLabel={`Label ${label} as ${choice.name} without learning`}
+                        onPress={() => { void assign(speaker, choice.id, false, { turnIndex: index }); }}
+                      /> : null}
+                    </View>;
+                  }
+                  const confirming = manualConfirm?.speakerId === speaker &&
+                    manualConfirm.profile.id === choice.id && manualConfirm.turnIndex === index ? manualConfirm : null;
+                  return <View key={choice.id} style={{ gap: spacing.xs }}>
+                    <Pressable accessibilityRole="button"
+                      accessibilityLabel={selected
+                        ? `${choice.name}, current profile. Opt in to voice learning`
+                        : `Choose ${choice.name} for ${label}`}
+                      accessibilityState={{ selected, expanded: !!confirming, disabled: busy }}
+                      disabled={busy}
+                      onPress={() => {
+                        if (working.current || !active.current) return;
+                        setAssignmentError('');
+                        updateManualConfirm(confirming ? null : { speakerId: speaker, profile: choice, consented: false, turnIndex: index });
+                      }}
+                      style={({ pressed }) => ({
+                        justifyContent: 'center', minHeight: 48, padding: spacing.sm, borderRadius: spacing.xs,
+                        backgroundColor: selected || confirming || pressed ? palette.background : palette.surface,
+                      })}>
+                      <Text style={body}>{choice.name}</Text>
+                      {selected ? <Text style={caption}>Current profile · Tap to opt in to learning</Text> : null}
+                    </Pressable>
+                    {confirming ? renderConsentCard({
+                      draft: confirming,
+                      draftRef: manualConfirmRef,
+                      updateDraft: updateManualConfirm,
+                      alreadyAssigned: selected,
+                      surfaceBackground: palette.background,
+                    }) : null}
+                  </View>;
                 })}
                 {assignedId !== undefined ? <ActionButton title="Remove assignment" variant="text" disabled={busy}
-                  onPress={() => { void assign(speaker, null); }} /> : null}
+                  onPress={() => { void assign(speaker, null, false, { turnIndex: index }); }} /> : null}
                 {pending === 'assign' ? <Text accessibilityLiveRegion="polite" style={muted}>Saving assignment…</Text> : null}
                 {assignmentError ? <Text selectable accessibilityLiveRegion="polite" style={error}>{assignmentError}</Text> : null}
               </View>

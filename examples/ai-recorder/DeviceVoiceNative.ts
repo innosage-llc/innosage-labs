@@ -15,7 +15,9 @@ type VoiceModule = {
     name: string, consent: boolean): Promise<string>;
   remove(scope: string, id: string): Promise<void>;
   assignments(scope: string, meeting: string): Promise<Record<string, string>>;
-  learnAssignment(scope: string, meeting: string, speaker: string, id: string, uri: string, hash: string, plan: string, consent: boolean): Promise<number>;
+  undoSamples(scope: string, meeting: string, speaker: string, id: string, token: string): Promise<number>;
+  beginLearning(scope: string, meeting: string, speaker: string, id: string, consent: boolean): Promise<string>;
+  learnAssignment(scope: string, meeting: string, speaker: string, id: string, uri: string, hash: string, plan: string, token: string): Promise<number>;
   assign(scope: string, meeting: string, speaker: string, id: string | null): Promise<void>;
   match(scope: string, uri: string, hash: string, plan: string, ids: string[], minimumCosine: number, minimumLead: number): Promise<string[]>;
 };

@@ -238,13 +238,32 @@ internal class VoiceVault(context: Context, identity: String) {
     val values = corrections.optJSONArray(source) ?: org.json.JSONArray()
     var added = 0
     for (sample in samples) {
+      if (sample.size != 192 || sample.any { !it.isFinite() } || sample.all { it == 0f }) continue
       val encoded = encode(sample)
       if (known.add(sampleKey(encoded))) { values.put(encoded); added++ }
     }
     if (added > 0) profile.put("corrections", corrections.put(source, values))
-    requests.remove(source)
+    requests.put(source, "$token:$added")
     write(data)
     added
+  }
+
+  fun undoSamples(meeting: String, speaker: String, id: String, token: String): Int = synchronized(lock) {
+    val data = read()
+    val profile = data.getJSONObject("profiles").getJSONObject(id)
+    val source = "$meeting:$speaker"
+    val requests = profile.optJSONObject("learningRequests") ?: error("No learning action to undo")
+    val receipt = requests.optString(source).split(':')
+    require(receipt.size == 2 && receipt[0] == token)
+    val count = receipt[1].toInt()
+    if (count > 0) {
+      val values = profile.getJSONObject("corrections").getJSONArray(source)
+      require(values.length() >= count)
+      repeat(count) { values.remove(values.length()-1) }
+    }
+    requests.remove(source)
+    write(data)
+    count
   }
 
   companion object {

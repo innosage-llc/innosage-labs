@@ -1,6 +1,6 @@
 import { playReviewedExcerpt } from './reviewedExcerpt';
 import type { SpeakerResult } from './transcriptCompletion';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { SettingsRow } from './ui/SettingsRow';
 import { DeviceProfileManager } from './ui/device-voice/DeviceProfileManager';
@@ -57,6 +57,7 @@ type ReaderProps = { operation?: ProOperation; restoring: boolean; recordingName
 export function DeviceVoiceReader({ operation, restoring, recordingName, uri, speakers, original, hasSavedEdit, children }: ReaderProps) {
   const identity = useLocalOwner();
   const owner = identity?.scope;
+  const lastLearning = useRef<{ key: string; speaker: string; id: string; token: string } | null>(null);
   const access = useMemo(() => deviceReaderAccess(operation, identity?.realm, identity?.account ?? null, restoring || identity === undefined, original, speakers, voiceService),
     [operation, identity, restoring, original, speakers]);
   const key = useMemo(() => access.meeting ? localMeetingKey(access.operation, recordingName, original, access.numbered) : undefined,
@@ -94,8 +95,24 @@ export function DeviceVoiceReader({ operation, restoring, recordingName, uri, sp
     } : undefined}
     onAddReviewedSample={plan ? (w, id, consent) => store.addExcerpt(uri, plan, w, id, consent) : undefined}
     savedEdit={hasSavedEdit ? children : undefined}
-    onMatch={plan ? ids => store.match(uri, plan, ids) : undefined} onAssign={async (speaker, id) => {
+    onUndoSamples={async (speaker, id) => {
+      const action = lastLearning.current;
+      if (!action || action.key !== key || action.speaker !== speaker || action.id !== id) throw new Error('Learning action expired.');
+      const count = await store.undoSamples(key, speaker, id, action.token);
+      lastLearning.current = null;
+      return count;
+    }}
+    onMatch={plan ? ids => store.match(uri, plan, ids) : undefined} onAssign={async (speaker, id, learn = false) => {
       if (!meeting.turns.some(row => row.speakerId === speaker)) throw new Error('Speaker unavailable.');
+      if (learn && id && plan?.windows.some(w => w.speaker === speaker)) {
+        const token = await store.beginLearning(key, speaker, id);
+        setData(current => current?.key === key ? { ...current, labels: { ...current.labels, [speaker]: id },
+          profiles: current.profiles.map(p => p.id === id ? { ...p, learningConsent: true } : p),
+        } : current);
+        lastLearning.current = { key, speaker, id, token };
+        try { return await store.learn(key, speaker, id, uri, plan, token); }
+        catch { return 'learning_failed' as const; }
+      }
       await store.assign(key, speaker, id);
       const labels = await store.assignments(key);
       setData(current => current?.key === key ? { ...current, labels } : current);

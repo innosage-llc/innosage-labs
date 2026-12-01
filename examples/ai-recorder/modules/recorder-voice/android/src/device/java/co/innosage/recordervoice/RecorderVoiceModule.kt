@@ -67,8 +67,11 @@ class RecorderVoiceModule : Module() {
         }
       }
     }
-    AsyncFunction("learnAssignment") Coroutine { scope: String, meeting: String, speaker: String, id: String, uri: String, hash: String, plan: String, consent: Boolean ->
+    AsyncFunction("beginLearning") { scope: String, meeting: String, speaker: String, id: String, consent: Boolean ->
       require(consent)
+      vault(scope).beginLearning(meeting, speaker, id)
+    }
+    AsyncFunction("learnAssignment") Coroutine { scope: String, meeting: String, speaker: String, id: String, uri: String, hash: String, plan: String, token: String ->
       val rows = org.json.JSONArray(plan)
       require(rows.length() in 1..2)
       val ranges = (0 until rows.length()).map { i ->
@@ -77,7 +80,6 @@ class RecorderVoiceModule : Module() {
         ClipFingerprint.Window(speaker, w.getLong("startMs"), w.getLong("endMs"))
       }
       val owner = vault(scope)
-      val token = owner.beginLearning(meeting, speaker, id)
       withContext(Dispatchers.Default) {
         extraction.withLock {
           val samples = mutableListOf<FloatArray>()
@@ -94,6 +96,9 @@ class RecorderVoiceModule : Module() {
           finally { samples.forEach { it.fill(0f) } }
         }
       }
+    }
+    AsyncFunction("undoSamples") { scope: String, meeting: String, speaker: String, id: String, token: String ->
+      vault(scope).undoSamples(meeting, speaker, id, token)
     }
     AsyncFunction("remove") { scope: String, id: String -> vault(scope).remove(id) }
     AsyncFunction("assignments") { scope: String, meeting: String -> vault(scope).assignments(meeting) }

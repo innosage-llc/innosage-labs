@@ -70,13 +70,15 @@ public final class RecorderVoiceModule: Module {
     AsyncFunction("assign") { (scope: String, meeting: String, speaker: String, id: String?) in
       try self.vault(scope).update { try $0.assign(meeting,speaker,id) }
     }.runOnQueue(queue)
-    AsyncFunction("learnAssignment") { (scope: String, meeting: String, speaker: String, id: String, uri: String, hash: String, plan: String, consent: Bool) -> Int in
+    AsyncFunction("beginLearning") { (scope: String, meeting: String, speaker: String, id: String, consent: Bool) -> String in
       try checkVoice(consent)
+      return try self.vault(scope).update { try $0.beginLearning(meeting,speaker,id) }
+    }.runOnQueue(queue)
+    AsyncFunction("learnAssignment") { (scope: String, meeting: String, speaker: String, id: String, uri: String, hash: String, plan: String, token: String) -> Int in
       let rows = try JSONDecoder().decode([VoiceWindow].self,from: Data(plan.utf8))
       try checkVoice((1...2).contains(rows.count))
       try checkVoice(rows.allSatisfy { $0.speaker == speaker })
       let vault = try self.vault(scope)
-      let token = try vault.update { try $0.beginLearning(meeting,speaker,id) }
       var samples: [[Float]] = []
       do {
         let file = try VoiceAudio.verified(uri,hash), extractor = try VoiceExtractor()
@@ -90,6 +92,9 @@ public final class RecorderVoiceModule: Module {
         }
       } catch { samples.removeAll() }
       return try vault.update { try $0.finishLearning(meeting,speaker,id,token,samples) }
+    }.runOnQueue(queue)
+    AsyncFunction("undoSamples") { (scope: String, meeting: String, speaker: String, id: String, token: String) -> Int in
+      try self.vault(scope).update { try $0.undoSamples(meeting,speaker,id,token) }
     }.runOnQueue(queue)
     AsyncFunction("remove") { (scope: String, id: String) in try self.vault(scope).update { $0.remove(id) } }.runOnQueue(queue)
     AsyncFunction("match") { (scope: String, uri: String, hash: String, plan: String, ids: [String], minimumCosine: Double, minimumLead: Double) -> [String] in
