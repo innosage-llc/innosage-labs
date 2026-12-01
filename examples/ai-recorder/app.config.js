@@ -4,6 +4,15 @@ module.exports = ({ config }) => {
   const parityRelease = process.env.RECORDER_PARITY_ANDROID_RELEASE === '1';
   const stagingRelease = process.env.RECORDER_STAGING_ANDROID_RELEASE === '1';
   const iosVoice = process.env.RECORDER_IOS_VOICE_ENVIRONMENT;
+  if (process.env.EXPO_PUBLIC_RECORDER_IOS_APP_STORE === '1') {
+    if (iosVoice || parityRelease || stagingRelease ||
+        process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1' ||
+        process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL ||
+        process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production) {
+      throw new Error('An iPhone App Store build requires Production Free only.');
+    }
+    return { ...config, platforms: ['ios'] };
+  }
   if (iosVoice && (!['production', 'staging'].includes(iosVoice) || stagingRelease || parityRelease)) {
     throw new Error('Select one mobile voice release environment.');
   }
@@ -29,7 +38,7 @@ module.exports = ({ config }) => {
     throw new Error('The Recorder Android parity release requires the approved Production Free gateway build input.');
   }
   if ((stagingRelease || parityRelease) && process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1') {
-    return { ...config, android: { ...config.android, versionCode: 28 } };
+    return { ...config, android: { ...config.android, versionCode: 29 } };
   }
   return config;
 };

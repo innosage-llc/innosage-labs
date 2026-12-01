@@ -2,20 +2,19 @@ import { fetch } from 'expo/fetch';
 import { Platform } from 'react-native';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { createGatewayGuests, provisionedGuestToken, type FreeOperation, type GatewayGuest } from './GatewayGuest';
+import { createGatewayGuests, provisionedGuestToken, recorderFreeTargets, type FreeOperation, type GatewayGuest } from './GatewayGuest';
 import type { File } from 'expo-file-system';
 import { KnownServiceFailure } from './operationRecovery';
 import type { SpeakerResult } from './transcriptCompletion';
 import type { InnoSageServiceId } from './ServiceConfig';
 import allowedTargets from './recorder-free-targets.json';
 
-const stagingInput = process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL?.replace(/\/$/, '');
-const productionInput = process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL?.replace(/\/$/, '');
-const targets: Partial<Record<InnoSageServiceId, string>> = {
-  staging: stagingInput === allowedTargets.staging ? allowedTargets.staging : undefined,
-  production: Platform.OS === 'android' && productionInput === allowedTargets.production
-    ? allowedTargets.production : undefined,
-};
+import { iosAppStore } from './ReleaseMode';
+
+const targets = recorderFreeTargets(allowedTargets, {
+  staging: process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL,
+  production: process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL,
+}, iosAppStore ? 'ios-store' : Platform.OS === 'android' ? 'android' : 'other');
 
 export const gatewayAvailable = (service: InnoSageServiceId) => !!targets[service];
 

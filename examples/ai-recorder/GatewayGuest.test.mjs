@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { createGatewayGuests, provisionedGuestToken, freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
+import { createGatewayGuests, provisionedGuestToken, recorderFreeTargets, freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
 
 const require = createRequire(import.meta.url);
 const configureApp = require('./app.config.js');
@@ -136,4 +136,42 @@ test('Production provisioning requires an explicit matching environment', () => 
   assert.equal(provisionedGuestToken({ token, environment: 'staging' }, 'production'), undefined);
   assert.equal(provisionedGuestToken({ token, environment: 'production' }, 'staging'), undefined);
   assert.equal(provisionedGuestToken({ token, environment: 'production' }, 'production'), token);
+});
+
+test('the iPhone store route permits only the exact Production Free endpoint', () => {
+  assert.deepEqual(recorderFreeTargets(approved, approved, 'ios-store'), {
+    staging: undefined, production: approved.production,
+  });
+  assert.deepEqual(recorderFreeTargets(approved, { ...approved, production: staging }, 'ios-store'), {
+    staging: undefined, production: undefined,
+  });
+  assert.deepEqual(recorderFreeTargets(approved, approved, 'other'), {
+    staging: approved.staging, production: undefined,
+  });
+  assert.deepEqual(recorderFreeTargets(approved, approved, 'android'), approved);
+});
+
+test('the public iPhone build rejects missing routes and mixed internal build inputs', () => {
+  const names = ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL',
+    'EXPO_PUBLIC_RECORDER_GATEWAY_URL', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
+    'RECORDER_IOS_VOICE_ENVIRONMENT', 'RECORDER_PARITY_ANDROID_RELEASE', 'RECORDER_STAGING_ANDROID_RELEASE'];
+  const previous = names.map(name => process.env[name]);
+  try {
+    for (const name of names) delete process.env[name];
+    const config = { platforms: ['android', 'ios', 'web'], ios: { buildNumber: '10' } };
+    process.env[names[0]] = '1';
+    assert.throws(() => configureApp({ config }), /requires Production Free only/);
+    process.env[names[1]] = approved.production;
+    assert.deepEqual(configureApp({ config }), { ...config, platforms: ['ios'] });
+    for (const name of names.slice(2)) {
+      process.env[name] = name === names[2] ? approved.staging : '1';
+      assert.throws(() => configureApp({ config }), /requires Production Free only/);
+      delete process.env[name];
+    }
+  } finally {
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+  }
 });
