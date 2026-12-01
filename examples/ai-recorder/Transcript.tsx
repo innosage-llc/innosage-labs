@@ -7,7 +7,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { readTranscriptSidecar, transferTranscript } from './transcriptTransfer';
 import { randomUUID } from 'expo-crypto';
 import { draftTranscriptMarkdown, transcriptMarkdown } from './transcriptExport';
-import { prepareRecorderOpen } from './recorderDraftProtocol';
 import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { AppHeader } from './ui/AppChrome';
@@ -60,7 +59,8 @@ async function saveText(file: File, text: string) {
 type TranscriptProps = {
   recording: File;
   recordingTitle: string;
-  onTranscribeAgain: () => Promise<void>;
+  onCopyRecording: (plainRevision?: string) => Promise<void>;
+  editCopy?: boolean;
   recordingSummary?: RecordingSummary;
   backLabel?: string;
   onClose: () => void;
@@ -71,7 +71,7 @@ export function Transcript({ initialDocument, ...props }: TranscriptProps) {
   return initialDocument === 'summary' && !publicStore ? <SavedRecordingSummary {...props} /> : <RecordingTranscript {...props} />;
 }
 
-function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
+function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
   const { palette, spacing, typography } = useTheme();
   const [connecting, setConnecting] = useState(true);
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
@@ -80,6 +80,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const [service, setService] = useState<ServiceId>(publicStore ? 'production' : 'staging');
   const [serviceReady, setServiceReady] = useState(false);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [earlierServiceJob, setEarlierServiceJob] = useState(false);
   const isOpenAI = service === 'openai';
   const proClient = isOpenAI ? undefined : clientForService(service);
   const [unsavedOpenAI, setUnsavedOpenAI] = useState<string>();
@@ -106,7 +107,6 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const [revisionOnly, setRevisionOnly] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const hasDraftEditor = useMemo(draftEditorIsBundled, []);
-  const showDraftEditor = hasDraftEditor && !publicStore;
   const [draftDocument, setDraftDocument] = useState<Awaited<ReturnType<typeof createDraftDocument>>>();
   const [editingDraft, setEditingDraft] = useState(false);
   const [editingReader, setEditingReader] = useState(false);
@@ -115,6 +115,8 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const [summaryAvailable, setSummaryAvailable] = useState(false);
   const beforeEdit = useRef('');
   const [draftRevision, setDraftRevision] = useState(0);
+  const showDraftEditor = hasDraftEditor && (!publicStore || draftRevision > 0);
+  const needsPlainCopy = draftRevision > 0 && !hasDraftEditor;
   const exportPending = useRef(false);
   const android = Platform.OS === 'android';
   const recordingUri = recording.uri;
@@ -152,7 +154,12 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           setDraftDocument(document);
           setDraftRevision(revisionNumber);
           setRevisionReadFailed(false);
-          setDraft(savedRevision ?? readableSpeakerTranscript(committed.transcript, committed.speakerLabeling?.transcript));
+          const text = savedRevision ?? readableSpeakerTranscript(committed.transcript, committed.speakerLabeling?.transcript);
+          setDraft(text);
+          if (editCopy && revisionNumber === 0) {
+            beforeEdit.current = text;
+            setEditingReader(true);
+          }
         }
       } catch {
         if (!seededRevision.current) {
@@ -206,7 +213,9 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
       const paid: StoredProOperation | undefined = saved?.lane === 'pro' ? saved : undefined;
       const free = saved && saved.lane !== 'openai' && !paid ? readFreeOperation(saved) : undefined;
       if (publicStore && saved && (free?.service !== 'production' || free.identifySpeakers)) {
-        setMessage('This unfinished transcription belongs to an earlier service or build. Your audio is still available in Library.', 'info');
+        if (!active) return;
+        setEarlierServiceJob(true);
+        setMessage('This unfinished transcription belongs to an earlier service or build. You can transcribe a copy with Production Free.', 'info');
         return;
       }
       const restoredService = paid ? serviceForWorker(paid.workerURL) : free ? free.service
@@ -480,19 +489,15 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   }
 
   async function save() {
+    if (busy || !dirty || draft === beforeEdit.current || draftRevision > 0) return;
     setBusy(true);
     try {
-      if (draftRevision > 0) {
-        // An app update can remove the editor assets while its committed document
-        // remains. Continue that revision so a new legacy sidecar cannot be hidden.
-        if (!draftDocument) throw new Error();
-        const updated = prepareRecorderOpen(draftDocument.pageId, recordingTitle, draft);
-        if (!updated) throw new Error();
-        const committed = await draftDocument.commit(draftRevision, updated.blocks);
-        setDraftRevision(committed.revision);
-      } else {
-        await saveText(revision, draft);
+      // A formatted document can also have been saved since this editor opened.
+      if (await draftDocument?.recover()) {
+        setMessage('The saved revision changed. Reopen the recording to edit it.');
+        return;
       }
+      await saveText(revision, draft);
       setDirty(false);
       setEditingReader(false);
       setMessage('Revision saved on this device.', 'success');
@@ -539,12 +544,12 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
 
   const copying = useRef(false);
   const [preparingCopy, setPreparingCopy] = useState(false);
-  async function repeatTranscription() {
+  async function prepareCopy(plainRevision?: string) {
     if (copying.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools) return;
     copying.current = true;
     setPreparingCopy(true);
     try {
-      await onTranscribeAgain();
+      await onCopyRecording(plainRevision);
     } catch {
       setMessage('Could not prepare the recording. Check available storage and try again.');
     } finally {
@@ -676,19 +681,22 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
                   {dirty ? 'Unsaved changes' : hasSavedTranscriptEdit ? 'Saved revision' : 'New revision'}
                 </Text>
                 <TextInput accessibilityLabel="Transcript text" multiline editable={!revisionReadFailed && canEditTranscript(showOriginal, busy)}
-                  value={draft} onChangeText={value => { setDraft(value); setDirty(true); }}
+                  value={draft} onChangeText={value => { setDraft(value); setDirty(value !== beforeEdit.current); }}
                   style={[input, typography.body, { minHeight: 180, textAlignVertical: 'top' }]} />
-                <ActionButton title="Save revision" icon="check" variant="primary" disabled={busy || revisionReadFailed} onPress={save} />
+                <ActionButton title="Save revision" icon="check" variant="primary" disabled={busy || revisionReadFailed || !dirty} onPress={save} />
               </> : <>
-                {!publicStore && !showOriginal ? <RetranscribeAction disabled={busy || summaryLocked || preparingCopy} onPress={repeatTranscription} /> : null}
+                {!publicStore && !showOriginal ? <RetranscribeAction disabled={busy || summaryLocked || preparingCopy} onPress={() => prepareCopy()} /> : null}
                 {!publicStore && !showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
                 {numberedReader}
                 {!showOriginal ? <>
                   <ActionButton title="View original" variant="text" fullWidth={false} disabled={busy} onPress={() => setShowOriginal(true)} />
-                  <ActionButton title="Edit transcript" variant="text" fullWidth={false}
+                  <ActionButton title={needsPlainCopy ? 'Edit a plain-text copy' : 'Edit transcript'} variant="text" fullWidth={false}
                     disabled={busy || revisionReadFailed || (showDraftEditor && !draftDocument)}
                     onPress={() => {
                       if (showDraftEditor) setEditingDraft(true);
+                      else if (needsPlainCopy) Alert.alert('Edit a plain-text copy?', 'A new recording in Library will hold your plain-text edits. The formatted revision stays with this recording.', [
+                        { text: 'Cancel', style: 'cancel' }, { text: 'Make copy', onPress: () => prepareCopy(draft) },
+                      ]);
                       else { beforeEdit.current = draft; setEditingReader(true); }
                     }} />
                   {!publicStore && summaryAvailable ? <ActionButton title="Open summary" icon="article" variant="text" fullWidth={false}
@@ -721,6 +729,8 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
               </> : null}
               {exportActions}
             </>
+          ) : earlierServiceJob ? (
+            <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} />
           ) : isOpenAI ? (
             <>
               <Text style={{ color: palette.muted }}>M4A under 25 MB. OpenAI transcription uses your project quota. If the connection drops during submission, this app cannot check OpenAI job status; retrying may submit the recording again.</Text>

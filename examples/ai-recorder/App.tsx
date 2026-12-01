@@ -163,7 +163,7 @@ function RecorderScreen() {
   const playback = useAudioPlayerStatus(player);
   // Clear before the old player's deferred release; old cleanup cannot clear a newer binding.
   useLayoutEffect(() => session.bindPlayback(() => player.pause()), [session, player]);
-  const [transcriptRoute, setTranscriptRoute] = useState<{ file: File; destination: RecordingDocumentDestination }>();
+  const [transcriptRoute, setTranscriptRoute] = useState<{ file: File; destination: RecordingDocumentDestination; editCopy?: boolean }>();
   const [detailUri, setDetailUri] = useState<string>();
   const detailRecording = summaries.find(recording => recording.uri === detailUri);
   const detailFile = files.find(file => file.uri === detailUri);
@@ -314,25 +314,38 @@ function RecorderScreen() {
   }, [handoff.request]);
 
 
-  async function transcribeAgain(source: File) {
+  async function copyForTranscript(source: File, plainRevision?: string) {
     if (!recordings || !source.exists || !source.size) throw new Error('Audio unavailable');
     const name = `Import-${Date.now()}-${randomUUID()}.m4a`;
     const copy = new File(recordings, name);
     const temporary = new File(recordings, name + '.pending');
     const label = new File(recordings, name + '.name');
+    const sidecars = [label];
     try {
       await source.copy(temporary);
       if (temporary.size !== source.size) throw new Error('Incomplete audio copy');
-      await label.write(recordingLabel(source) + ' · ' + new Date().toLocaleTimeString());
+      await label.write(recordingLabel(source) + ' · ' + (plainRevision === undefined ? new Date().toLocaleTimeString() : 'Plain-text copy'));
+      if (plainRevision !== undefined) {
+        for (const suffix of ['.original.txt', '.speakers.json']) {
+          const existing = new File(source.parentDirectory, source.name + suffix);
+          if (suffix === '.speakers.json' && !existing.exists) continue;
+          const copied = new File(recordings, name + suffix);
+          sidecars.push(copied);
+          await existing.copy(copied);
+        }
+        const edited = new File(recordings, name + '.revision.txt');
+        sidecars.push(edited);
+        await edited.write(plainRevision);
+      }
       await temporary.move(copy);
     } catch (error) {
       if (temporary.exists) temporary.delete();
-      if (!copy.exists && label.exists) label.delete();
+      if (!copy.exists) for (const file of sidecars) if (file.exists) file.delete();
       throw error;
     }
     setFiles(listRecordings());
     setDetailUri(copy.uri);
-    setTranscriptRoute({ file: copy, destination: 'transcript' });
+    setTranscriptRoute({ file: copy, destination: 'transcript', editCopy: plainRevision !== undefined });
   }
 
   async function importAudio() {
@@ -533,9 +546,10 @@ function RecorderScreen() {
         } : undefined}
       /> : null}
       {!publicStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
-      {transcriptRoute ? <Transcript key={transcriptRoute.file.uri} onTranscribeAgain={() => transcribeAgain(transcriptRoute.file)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
+      {transcriptRoute ? <Transcript key={transcriptRoute.file.uri} onCopyRecording={text => copyForTranscript(transcriptRoute.file, text)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
         recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
         initialDocument={transcriptRoute.destination}
+        editCopy={transcriptRoute.editCopy}
         backLabel="Back to recording details" onClose={() => setTranscriptRoute(undefined)} /> : null}
       {phase === 'recording' && destination !== 'record' ? <View style={[styles.recordingBanner, { backgroundColor: palette.liveContainer, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.outlineVariant }]}>
         <View style={{ flex: 1 }}>

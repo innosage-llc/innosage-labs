@@ -3,11 +3,14 @@ import { RecorderSwitch } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
 
-export function RetranscribeAction({ onPress, disabled }: { onPress: () => void; disabled: boolean }) {
+export function RetranscribeAction({ onPress, disabled, earlierService = false }: { onPress: () => void; disabled: boolean; earlierService?: boolean }) {
+  const title = earlierService ? 'Transcribe a new copy' : 'Transcribe again';
   function confirmRetranscription() {
     Alert.alert(
-      'Transcribe again',
-      'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
+      title,
+      earlierService
+        ? 'This keeps the earlier job and adds a copy to Library. You can review the upload before sending any audio.'
+        : 'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Continue', onPress },
@@ -15,7 +18,7 @@ export function RetranscribeAction({ onPress, disabled }: { onPress: () => void;
     );
   }
 
-  return <ActionButton title="Transcribe again" variant="outlined" disabled={disabled} onPress={confirmRetranscription} />;
+  return <ActionButton title={title} variant="outlined" disabled={disabled} onPress={confirmRetranscription} />;
 }
 
 export function SpeakerIdentificationNotice({ message }: { message: string }) {
