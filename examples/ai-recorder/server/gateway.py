@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 MAX_BYTES = 50_000_000
@@ -163,13 +164,21 @@ def erase_guest(request: Request):
         if previous and previous[0] is not None:
             db.commit()
             return {"state": "erased"}
+        stored_tables = [
+            table for table in ("transcripts", "operations")
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
+        ]
         if previous is None and db.execute("SELECT 1 FROM guests WHERE digest=?", (digest,)).fetchone() is None:
-            raise HTTPException(401, "Unauthorized")
+            if recorder_environment() != "production":
+                raise HTTPException(401, "Unauthorized")
+            if not any(db.execute(f"SELECT 1 FROM {table} WHERE account=? LIMIT 1", (account,)).fetchone()
+                       for table in stored_tables):
+                db.commit()
+                return JSONResponse({"state": "no-active-guest"}, status_code=410)
         db.execute("INSERT OR IGNORE INTO guest_erasures(digest, requested_at) VALUES (?, ?)", (digest, now))
         db.execute("DELETE FROM guests WHERE digest=?", (digest,))
-        for table in ("transcripts", "operations"):
-            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone():
-                db.execute(f"DELETE FROM {table} WHERE account=?", (account,))
+        for table in stored_tables:
+            db.execute(f"DELETE FROM {table} WHERE account=?", (account,))
         db.commit()
         with uploads_lock:
             if active_uploads[account]:

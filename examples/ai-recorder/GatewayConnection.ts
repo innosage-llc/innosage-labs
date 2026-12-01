@@ -2,7 +2,7 @@ import { fetch } from 'expo/fetch';
 import { Platform } from 'react-native';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { createGatewayGuests, provisionedGuestToken, recorderFreeTargets, type FreeOperation, type GatewayGuest } from './GatewayGuest';
+import { createGatewayGuests, provisionedGuestToken, readGuestErasureState, recorderFreeTargets, type FreeOperation, type GatewayGuest } from './GatewayGuest';
 import type { File } from 'expo-file-system';
 import { KnownServiceFailure } from './operationRecovery';
 import type { SpeakerResult } from './transcriptCompletion';
@@ -30,9 +30,8 @@ const guests = createGatewayGuests({
         redirect: 'error',
         signal: AbortSignal.timeout(30_000),
       });
-      const result = await response.json();
-      if (response.status === 202 && result?.state === 'pending') return 'pending';
-      if (response.status === 200 && result?.state === 'erased') return 'erased';
+      const state = readGuestErasureState(response.status, await response.json());
+      if (state) return state;
     } catch { /* Preserve the durable pending request and retry from Settings. */ }
     throw new KnownServiceFailure('Could not confirm account deletion. Check your connection and retry.');
   },

@@ -42,6 +42,14 @@ export function readFreeOperation(saved: unknown): FreeOperation | LegacyFreeOpe
 }
 
 type FreeTargets = Readonly<Partial<Record<InnoSageServiceId, string>>>;
+type ErasureState = 'pending' | 'erased' | 'no-active-guest';
+
+export function readGuestErasureState(status: number, payload: unknown): ErasureState | undefined {
+  if (!payload || typeof payload !== 'object' || !('state' in payload)) return;
+  if (status === 202 && payload.state === 'pending') return 'pending';
+  if (status === 200 && payload.state === 'erased') return 'erased';
+  if (status === 410 && payload.state === 'no-active-guest') return 'no-active-guest';
+}
 
 export function recorderFreeTargets(
   allowed: Readonly<Record<InnoSageServiceId, string>>,
@@ -66,7 +74,7 @@ type Dependencies = {
   };
   fingerprint(token: string): Promise<string>;
   provision(url: string): Promise<unknown>;
-  eraseAccess?(guest: GatewayGuest): Promise<'pending' | 'erased'>;
+  eraseAccess?(guest: GatewayGuest): Promise<ErasureState>;
 };
 
 export function provisionedGuestToken(payload: unknown, expected: InnoSageServiceId) {
@@ -103,8 +111,8 @@ export function createGatewayGuests({ targets, store, fingerprint, provision, er
     const remove = store.deleteItemAsync?.bind(store);
     if (service !== 'production' || !eraseAccess || !remove) throw new Error('Account deletion is unavailable.');
     await pending.get(service);
-    const marker = await store.getItemAsync(erasureKey(service));
-    if (marker !== 'erased') {
+    let marker = await store.getItemAsync(erasureKey(service));
+    if (marker !== 'erased' && marker !== 'no-active-guest') {
       const guest = await scopedGuest(service, targetFor(service));
       if (!guest) {
         if (marker) throw new Error('Could not restore this account deletion.');
@@ -112,12 +120,14 @@ export function createGatewayGuests({ targets, store, fingerprint, provision, er
       }
       if (marker && marker !== guest.accountScope) throw new Error('Could not restore this account deletion.');
       if (!marker) await store.setItemAsync(erasureKey(service), guest.accountScope);
-      if (await eraseAccess(guest) === 'pending') return 'pending';
-      await store.setItemAsync(erasureKey(service), 'erased');
+      const state = await eraseAccess(guest);
+      if (state === 'pending') return 'pending';
+      marker = state;
+      await store.setItemAsync(erasureKey(service), state);
     }
     await remove(key(service));
     await remove(erasureKey(service));
-    return 'erased';
+    return marker === 'erased' ? 'erased' : 'none';
   }
 
   function targetFor(service: InnoSageServiceId) {

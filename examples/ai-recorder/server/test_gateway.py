@@ -135,6 +135,25 @@ class GatewayTest(unittest.TestCase):
                              [("recorder_free_v1_" + gateway.guest_digest(other),)])
         self.assertEqual(self.client.post("/v1/guests/erase", headers=self.headers).status_code, 401)
 
+    def test_production_erasure_receipt_expiry_recovers_without_claiming_erasure(self):
+        with patch.dict(os.environ, self.production_config()), TestClient(gateway.app) as production:
+            token = production.post("/v1/guests").json()["token"]
+            other = production.post("/v1/guests").json()["token"]
+            headers = gateway.bearer(token)
+            operation = "/v1/jobs/" + str(uuid4())
+            with patch.object(gateway, "send_guest_erasure", return_value=True) as erase:
+                with patch.object(gateway.time, "time", return_value=1000):
+                    production.post("/v1/guests/erase", headers=headers)
+                with patch.object(gateway.time, "time", return_value=1000 + gateway.ERASURE_RECEIPT_SECONDS):
+                    result = production.post("/v1/guests/erase", headers=headers)
+                    self.assertEqual((result.status_code, result.json()), (410, {"state": "no-active-guest"}))
+                    unknown = production.post("/v1/guests/erase", headers=gateway.bearer("a" * 43))
+                    self.assertEqual((unknown.status_code, unknown.json()), (410, {"state": "no-active-guest"}))
+                erase.assert_called_once_with(token)
+            self.assertEqual(production.post("/v1/guests/erase", headers=gateway.bearer("bad")).status_code, 401)
+            self.assertEqual(production.get(operation, headers=headers).status_code, 401)
+            self.assertEqual(production.get(operation, headers=gateway.bearer(other)).status_code, 200)
+
     def test_guest_erasure_waits_for_stream_to_close_before_completion(self):
         from types import SimpleNamespace
         guest = self.client.post("/v1/guests").json()["token"]
