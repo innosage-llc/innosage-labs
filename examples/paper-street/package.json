@@ -1,0 +1,23 @@
+{
+  "name": "@innosage-labs/paper-street",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "test": "node --test scripts/model.test.mjs",
+    "render": "node scripts/render.mjs",
+    "check:browser": "npm run build && node scripts/browser-check.mjs"
+  },
+  "dependencies": {
+    "jspdf": "4.2.1",
+    "mediabunny": "1.66.5",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1",
+    "vite": "8.4.0",
+    "vite-plugin-singlefile": "2.3.4"
+  }
+}
