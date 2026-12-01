@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { createGatewayGuests, provisionedGuestToken, recorderFreeTargets, freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
+import { createGatewayGuests, provisionedGuestToken, recorderFreeTargets, freeRecordingLimit, readFreeOperation, readGuestErasureState } from './GatewayGuest.ts';
 
 const require = createRequire(import.meta.url);
 const configureApp = require('./app.config.js');
@@ -174,4 +174,87 @@ test('the public iPhone build rejects missing routes and mixed internal build in
       else process.env[name] = previous[index];
     });
   }
+});
+
+test('guest erasure never provisions and retains the original credential until confirmed', async () => {
+  const storage = new Map();
+  let provisionCount = 0;
+  let attempts = 0;
+  const guestDependencies = {
+    targets: { production },
+    fingerprint,
+    store: {
+      getItemAsync: async key => storage.get(key) ?? null,
+      setItemAsync: async (key, value) => { storage.set(key, value); },
+      deleteItemAsync: async key => { storage.delete(key); },
+    },
+    provision: async () => { ++provisionCount; return 'g'.repeat(43); },
+    eraseAccess: async guest => {
+      assert.equal(guest.token, 'g'.repeat(43));
+      return ++attempts === 1 ? 'pending' : 'erased';
+    },
+  };
+  const initial = createGatewayGuests(guestDependencies);
+  assert.equal(await initial.erase('production'), 'none');
+  assert.equal(provisionCount, 0);
+  const guest = await initial.connect('production');
+  assert.equal(await initial.erase('production'), 'pending');
+  assert.ok(storage.has('recorder.gateway.production'));
+  const restarted = createGatewayGuests(guestDependencies);
+  assert.equal(await restarted.erasurePending('production'), true);
+  await assert.rejects(restarted.connect('production'), /account deletion/);
+  await assert.rejects(restarted.restore({
+    lane: 'free', id, identifySpeakers: false, service: 'production', accountScope: guest.accountScope,
+  }), /account deletion/);
+  assert.equal(await restarted.erase('production'), 'erased');
+  assert.equal(await restarted.erasurePending('production'), false);
+  assert.equal(storage.has('recorder.gateway.production'), false);
+  assert.equal(provisionCount, 1);
+});
+
+test('a lost erasure response can expire and recover across another restart during local cleanup', async () => {
+  const storage = new Map();
+  const key = 'recorder.gateway.production';
+  let provisions = 0;
+  let erasures = 0;
+  let failMarkerCleanup = true;
+  const dependencies = {
+    targets: { production },
+    fingerprint,
+    store: {
+      getItemAsync: async key => storage.get(key) ?? null,
+      setItemAsync: async (key, value) => { storage.set(key, value); },
+      deleteItemAsync: async item => {
+        if (item === key + '.erasure' && failMarkerCleanup) throw new Error('SecureStore unavailable');
+        storage.delete(item);
+      },
+    },
+    provision: async () => String(++provisions).repeat(43),
+    eraseAccess: async () => {
+      if (++erasures === 1) throw new Error('Response lost');
+      return 'no-active-guest';
+    },
+  };
+  const initial = createGatewayGuests(dependencies);
+  const guest = await initial.connect('production');
+  await assert.rejects(initial.erase('production'), /Response lost/);
+  const restarted = createGatewayGuests(dependencies);
+  assert.equal(await restarted.erasurePending('production'), true);
+  assert.equal(storage.get(key + '.erasure'), guest.accountScope);
+  await assert.rejects(restarted.erase('production'), /SecureStore unavailable/);
+  assert.equal(storage.has(key), false);
+  failMarkerCleanup = false;
+  const resumed = createGatewayGuests(dependencies);
+  assert.equal(await resumed.erase('production'), 'none');
+  assert.equal(await resumed.erasurePending('production'), false);
+  assert.equal(erasures, 2);
+  assert.equal(provisions, 1);
+  assert.notEqual((await resumed.connect('production')).accountScope, guest.accountScope);
+});
+
+test('only the exact erasure API status and body can retire a missing guest', () => {
+  assert.equal(readGuestErasureState(410, { state: 'no-active-guest' }), 'no-active-guest');
+  assert.equal(readGuestErasureState(401, { state: 'no-active-guest' }), undefined);
+  assert.equal(readGuestErasureState(410, { state: 'erased' }), undefined);
+  assert.equal(readGuestErasureState(410, { detail: 'Gone' }), undefined);
 });

@@ -2,7 +2,7 @@ import { fetch } from 'expo/fetch';
 import { Platform } from 'react-native';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { createGatewayGuests, provisionedGuestToken, recorderFreeTargets, type FreeOperation, type GatewayGuest } from './GatewayGuest';
+import { createGatewayGuests, provisionedGuestToken, readGuestErasureState, recorderFreeTargets, type FreeOperation, type GatewayGuest } from './GatewayGuest';
 import type { File } from 'expo-file-system';
 import { KnownServiceFailure } from './operationRecovery';
 import type { SpeakerResult } from './transcriptCompletion';
@@ -22,6 +22,19 @@ const guests = createGatewayGuests({
   targets,
   store: SecureStore,
   fingerprint: token => digestStringAsync(CryptoDigestAlgorithm.SHA256, token),
+  eraseAccess: async guest => {
+    try {
+      const response = await fetch(`${guest.url}/v1/guests/erase`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${guest.token}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      });
+      const state = readGuestErasureState(response.status, await response.json());
+      if (state) return state;
+    } catch { /* Preserve the durable pending request and retry from Settings. */ }
+    throw new KnownServiceFailure('Could not confirm account deletion. Check your connection and retry.');
+  },
   provision: async url => {
     try {
       const response = await fetch(`${url}/v1/guests`, {
@@ -36,6 +49,8 @@ const guests = createGatewayGuests({
 
 export const connectGateway = guests.connect;
 export const restoreGateway = guests.restore;
+export const productionGuestErasurePending = () => guests.erasurePending('production');
+export const eraseProductionGuest = () => guests.erase('production');
 
 type GuestJob = { state: string; transcript?: string; speakerLabeling?: SpeakerResult };
 

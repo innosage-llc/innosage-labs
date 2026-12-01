@@ -8,6 +8,7 @@ import {
   disabled as disabledModifier,
   frame,
 } from '@expo/ui/swift-ui/modifiers';
+import { iosAppStore } from '../ReleaseMode';
 import { useTheme } from './theme';
 
 export type RecordingDeleteActionProps = {
@@ -28,8 +29,8 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
 
   const confirmationMessage =
     `Delete "${label}"?\n\n` +
-    'This deletes the recording and saved Recorder data from this iPhone. Shared and service copies are separate. ' +
-    'Voice samples already saved to a voice profile remain there.';
+    'This deletes the recording and saved Recorder data from this iPhone. Shared and service copies are separate.' +
+    (iosAppStore ? '' : ' Voice samples already saved to a voice profile remain there.');
 
   return (
     <Host matchContents colorScheme={mode} style={{ alignSelf: 'flex-start', minHeight: 48 }}>

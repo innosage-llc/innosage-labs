@@ -94,6 +94,85 @@ class GatewayTest(unittest.TestCase):
             "RECORDER_PILOT_TOKEN": "",
         }
 
+    def test_upload_revalidates_guest_after_body_read_before_work(self):
+        token = self.client.post("/v1/guests").json()["token"]
+        operation = "/v1/jobs/" + str(uuid4())
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "audio/mp4"}
+        def audio_body():
+            yield b"synthetic-"
+            with gateway.state_db() as db:
+                db.execute("DELETE FROM guests WHERE digest=?", (gateway.guest_digest(token),))
+                db.commit()
+            yield b"audio"
+
+        response = self.client.put(operation, headers=headers, content=audio_body())
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.reserved_modes, [])
+        self.assertEqual(self.uploads, 0)
+        self.assertEqual(self.client.get(operation, headers=headers).status_code, 401)
+
+    def test_guest_erasure_is_scoped_and_retries_the_same_durable_intent(self):
+        guest = self.client.post("/v1/guests").json()["token"]
+        other = self.client.post("/v1/guests").json()["token"]
+        owner_headers = {"Authorization": "Bearer " + guest, "Content-Type": "audio/mp4"}
+        other_headers = {"Authorization": "Bearer " + other, "Content-Type": "audio/mp4"}
+        owner_job = "/v1/jobs/" + str(uuid4())
+        other_job = "/v1/jobs/" + str(uuid4())
+        self.state = "COMPLETED"
+        for url, headers in ((owner_job, owner_headers), (other_job, other_headers)):
+            self.assertEqual(self.client.put(url, headers=headers, content=b"synthetic-audio").status_code, 200)
+        with patch.object(gateway, "send_guest_erasure", side_effect=[False, True]) as send:
+            self.assertEqual(self.client.post("/v1/guests/erase", headers=owner_headers).status_code, 202)
+            self.assertEqual(self.client.get(owner_job, headers=owner_headers).status_code, 401)
+            self.assertEqual(self.client.get(other_job, headers=other_headers).json()["transcript"],
+                             "Synthetic original transcript")
+            response = self.client.post("/v1/guests/erase", headers=owner_headers)
+            self.assertEqual((response.status_code, response.json()), (200, {"state": "erased"}))
+            self.assertEqual(self.client.post("/v1/guests/erase", headers=owner_headers).status_code, 200)
+            self.assertEqual([call.args for call in send.call_args_list], [(guest,), (guest,)])
+        with gateway.state_db() as db:
+            self.assertEqual(db.execute("SELECT account FROM transcripts").fetchall(),
+                             [("recorder_free_v1_" + gateway.guest_digest(other),)])
+        self.assertEqual(self.client.post("/v1/guests/erase", headers=self.headers).status_code, 401)
+
+    def test_production_erasure_receipt_expiry_recovers_without_claiming_erasure(self):
+        with patch.dict(os.environ, self.production_config()), TestClient(gateway.app) as production:
+            token = production.post("/v1/guests").json()["token"]
+            other = production.post("/v1/guests").json()["token"]
+            headers = gateway.bearer(token)
+            operation = "/v1/jobs/" + str(uuid4())
+            with patch.object(gateway, "send_guest_erasure", return_value=True) as erase:
+                with patch.object(gateway.time, "time", return_value=1000):
+                    production.post("/v1/guests/erase", headers=headers)
+                with patch.object(gateway.time, "time", return_value=1000 + gateway.ERASURE_RECEIPT_SECONDS):
+                    result = production.post("/v1/guests/erase", headers=headers)
+                    self.assertEqual((result.status_code, result.json()), (410, {"state": "no-active-guest"}))
+                    unknown = production.post("/v1/guests/erase", headers=gateway.bearer("a" * 43))
+                    self.assertEqual((unknown.status_code, unknown.json()), (410, {"state": "no-active-guest"}))
+                erase.assert_called_once_with(token)
+            self.assertEqual(production.post("/v1/guests/erase", headers=gateway.bearer("bad")).status_code, 401)
+            self.assertEqual(production.get(operation, headers=headers).status_code, 401)
+            self.assertEqual(production.get(operation, headers=gateway.bearer(other)).status_code, 200)
+
+    def test_guest_erasure_waits_for_stream_to_close_before_completion(self):
+        from types import SimpleNamespace
+        guest = self.client.post("/v1/guests").json()["token"]
+        headers = {"authorization": "Bearer " + guest, "Content-Type": "audio/mp4"}
+        operation = "/v1/jobs/" + str(uuid4())
+        def audio_body():
+            yield b"synthetic-"
+            pending = gateway.erase_guest(SimpleNamespace(headers=headers))
+            self.assertEqual(pending.status_code, 202)
+            yield b"audio"
+
+        with patch.object(gateway, "send_guest_erasure", return_value=True):
+            response = self.client.put(operation, headers=headers, content=audio_body())
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(self.client.post("/v1/guests/erase", headers=headers).json(),
+                             {"state": "erased"})
+        self.assertEqual(self.reserved_modes, [])
+        self.assertEqual(self.uploads, 0)
+
     def test_production_uses_separate_state_and_rejects_staging_credentials(self):
         identity = self.client.head("/internal/recorder/environment")
         self.assertEqual(identity.status_code, 204)

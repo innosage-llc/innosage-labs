@@ -29,6 +29,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { getDocumentAsync } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
+import { GuestErasureSettings } from './ui/GuestErasureSettings';
 import { getCaptureSession } from './captureOwner';
 import { iosAppStore } from './ReleaseMode';
 import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletions } from './recordingDeletion';
@@ -575,9 +576,12 @@ function RecorderScreen() {
             )}
           </View>
           {iosAppStore ? (
-            <Text style={[typography.dayLabel, { color: palette.muted, paddingHorizontal: spacing.lg }]}>
-              InnoSage processes audio only when you choose to transcribe a recording. The original recording remains on this phone.
-            </Text>
+            <>
+              <Text style={[typography.dayLabel, { color: palette.muted, paddingHorizontal: spacing.lg }]}>
+                InnoSage processes audio only when you choose to transcribe a recording. The original recording remains on this phone.
+              </Text>
+              <GuestErasureSettings disabled={phase !== 'idle'} />
+            </>
           ) : null}
         </ScrollView>
       ) : <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>

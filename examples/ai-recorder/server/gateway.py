@@ -1,9 +1,11 @@
 """Private, single-worker Android milestone gateway."""
+from collections import Counter
 from contextlib import asynccontextmanager, closing, contextmanager
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -15,11 +17,16 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 MAX_BYTES = 50_000_000
 PRODUCTION_ROUTER = "https://speech-router.innosage.co:8443"
 operations = Lock()
+uploads_lock = Lock()
+active_uploads = Counter()
+fenced_uploads = set()
+ERASURE_RECEIPT_SECONDS = 24 * 3600
 
 
 def recorder_environment():
@@ -51,6 +58,9 @@ def state_db():
             db.execute("INSERT INTO recorder_environment VALUES (1, ?)", (environment,))
         if db.execute("SELECT name FROM recorder_environment WHERE id=1").fetchone() != (environment,):
             raise RuntimeError("Recorder Gateway state belongs to a different environment")
+        db.execute("""CREATE TABLE IF NOT EXISTS guest_erasures (
+            digest TEXT PRIMARY KEY, requested_at INTEGER NOT NULL, completed_at INTEGER
+        )""")
         db.commit()
         yield db
 
@@ -80,15 +90,16 @@ def gateway_environment():
     })
 
 
-def identity(request):
+def identity(request, db):
     supplied = request.headers.get("authorization", "")
     if not supplied.startswith("Bearer ") or len(supplied) > 256:
         raise HTTPException(401, "Unauthorized")
     token = supplied[7:]
     digest = guest_digest(token)
-    with state_db() as db:
-        db.execute("CREATE TABLE IF NOT EXISTS guests (digest TEXT PRIMARY KEY)")
-        registered = db.execute("SELECT 1 FROM guests WHERE digest=?", (digest,)).fetchone()
+    db.execute("CREATE TABLE IF NOT EXISTS guests (digest TEXT PRIMARY KEY)")
+    if db.execute("SELECT 1 FROM guest_erasures WHERE digest=?", (digest,)).fetchone():
+        raise HTTPException(401, "Unauthorized")
+    registered = db.execute("SELECT 1 FROM guests WHERE digest=?", (digest,)).fetchone()
     if registered is None:
         pilot = os.environ.get("RECORDER_PILOT_TOKEN", "") if recorder_environment() == "staging" else ""
         if len(pilot) < 32 or not hmac.compare_digest(token, pilot):
@@ -107,6 +118,89 @@ def create_guest():
         db.execute("INSERT INTO guests VALUES (?)", (guest_digest(token),))
         db.commit()
     return {"token": token, "environment": recorder_environment()}
+
+
+def begin_upload(request):
+    with operations, state_db() as db:
+        account = identity(request, db)
+        with uploads_lock:
+            active_uploads[account] += 1
+        return account
+
+
+def finish_upload(account):
+    with uploads_lock:
+        active_uploads[account] -= 1
+        if not active_uploads[account]:
+            del active_uploads[account]
+            fenced_uploads.discard(account)
+
+
+def send_guest_erasure(token):
+    try:
+        with router_client() as router:
+            response = router.post("/internal/v1/recorder/guest-erasure",
+                                   headers=bearer(os.environ["RECORDER_ROUTER_TOKEN"]),
+                                   json={"guestToken": token})
+        return response.status_code == 200 and response.json() == {"state": "erased"}
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+@app.post("/v1/guests/erase")
+def erase_guest(request: Request):
+    supplied = request.headers.get("authorization", "")
+    if not supplied.startswith("Bearer ") or re.fullmatch(r"[A-Za-z0-9_-]{43}", supplied[7:]) is None:
+        raise HTTPException(401, "Unauthorized")
+    token = supplied[7:]
+    digest = guest_digest(token)
+    account = "recorder_free_v1_" + digest
+    now = int(time.time())
+    with operations, state_db() as db:
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("DELETE FROM guest_erasures WHERE completed_at <= ?", (now - ERASURE_RECEIPT_SECONDS,))
+        db.execute("CREATE TABLE IF NOT EXISTS guests (digest TEXT PRIMARY KEY)")
+        previous = db.execute("SELECT completed_at FROM guest_erasures WHERE digest=?", (digest,)).fetchone()
+        if previous and previous[0] is not None:
+            db.commit()
+            return {"state": "erased"}
+        stored_tables = [
+            table for table in ("transcripts", "operations")
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
+        ]
+        if previous is None and db.execute("SELECT 1 FROM guests WHERE digest=?", (digest,)).fetchone() is None:
+            if recorder_environment() != "production":
+                raise HTTPException(401, "Unauthorized")
+            if not any(db.execute(f"SELECT 1 FROM {table} WHERE account=? LIMIT 1", (account,)).fetchone()
+                       for table in stored_tables):
+                db.commit()
+                return JSONResponse({"state": "no-active-guest"}, status_code=410)
+        db.execute("INSERT OR IGNORE INTO guest_erasures(digest, requested_at) VALUES (?, ?)", (digest, now))
+        db.execute("DELETE FROM guests WHERE digest=?", (digest,))
+        for table in stored_tables:
+            db.execute(f"DELETE FROM {table} WHERE account=?", (account,))
+        db.commit()
+        with uploads_lock:
+            if active_uploads[account]:
+                fenced_uploads.add(account)
+
+    if not send_guest_erasure(token):
+        return pending_erasure()
+    with operations, state_db() as db:
+        with uploads_lock:
+            if active_uploads[account]:
+                return pending_erasure()
+        checkpoint_busy, _, _ = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if checkpoint_busy:
+            return pending_erasure()
+        db.execute("UPDATE guest_erasures SET completed_at=COALESCE(completed_at, ?) WHERE digest=?",
+                   (int(time.time()), digest))
+        db.commit()
+    return {"state": "erased"}
+
+
+def pending_erasure():
+    return Response('{"state":"pending"}', status_code=202, media_type="application/json")
 
 
 def router_client():
@@ -160,8 +254,9 @@ def speaker_result(router, path, headers, status):
     return result
 
 
-def job(account, operation, source=None, length=0, digest=None, identify_speakers=None):
+def job(request, operation, source=None, length=0, digest=None, identify_speakers=None):
     with operations, state_db() as db:
+        account = identity(request, db)
         db.execute("""CREATE TABLE IF NOT EXISTS transcripts (
             account TEXT, operation TEXT, text TEXT, PRIMARY KEY(account, operation)
         )""")
@@ -252,28 +347,34 @@ def job(account, operation, source=None, length=0, digest=None, identify_speaker
 
 @app.get("/v1/jobs/{operation}")
 def status(operation: UUID, request: Request):
-    return job(identity(request), str(operation))
+    return job(request, str(operation))
 
 
 @app.put("/v1/jobs/{operation}")
 async def submit(operation: UUID, request: Request):
-    account = identity(request)
-    speaker_values = request.headers.getlist("x-identify-speakers")
-    if len(speaker_values) > 1 or (speaker_values and speaker_values[0] not in {"true", "false"}):
-        raise HTTPException(400, "Invalid speaker setting")
-    identify_speakers = speaker_values == ["true"]
-    if request.headers.get("content-type") != "audio/mp4":
-        raise HTTPException(415, "Expected M4A audio")
-    with TemporaryFile() as source:
-        digest = hashlib.sha256()
-        length = 0
-        async for chunk in request.stream():
-            length += len(chunk)
-            if length > MAX_BYTES:
-                raise HTTPException(413, "M4A exceeds the Free size limit")
-            digest.update(chunk)
-            source.write(chunk)
-        if not length:
-            raise HTTPException(400, "Empty recording")
-        source.seek(0)
-        return await run_in_threadpool(job, account, str(operation), source, length, digest.hexdigest(), identify_speakers)
+    account = await run_in_threadpool(begin_upload, request)
+    try:
+        speaker_values = request.headers.getlist("x-identify-speakers")
+        if len(speaker_values) > 1 or (speaker_values and speaker_values[0] not in {"true", "false"}):
+            raise HTTPException(400, "Invalid speaker setting")
+        identify_speakers = speaker_values == ["true"]
+        if request.headers.get("content-type") != "audio/mp4":
+            raise HTTPException(415, "Expected M4A audio")
+        with TemporaryFile() as source:
+            digest = hashlib.sha256()
+            length = 0
+            async for chunk in request.stream():
+                with uploads_lock:
+                    if account in fenced_uploads:
+                        raise HTTPException(401, "Unauthorized")
+                length += len(chunk)
+                if length > MAX_BYTES:
+                    raise HTTPException(413, "M4A exceeds the Free size limit")
+                digest.update(chunk)
+                source.write(chunk)
+            if not length:
+                raise HTTPException(400, "Empty recording")
+            source.seek(0)
+            return await run_in_threadpool(job, request, str(operation), source, length, digest.hexdigest(), identify_speakers)
+    finally:
+        finish_upload(account)

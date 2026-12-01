@@ -42,6 +42,14 @@ export function readFreeOperation(saved: unknown): FreeOperation | LegacyFreeOpe
 }
 
 type FreeTargets = Readonly<Partial<Record<InnoSageServiceId, string>>>;
+type ErasureState = 'pending' | 'erased' | 'no-active-guest';
+
+export function readGuestErasureState(status: number, payload: unknown): ErasureState | undefined {
+  if (!payload || typeof payload !== 'object' || !('state' in payload)) return;
+  if (status === 202 && payload.state === 'pending') return 'pending';
+  if (status === 200 && payload.state === 'erased') return 'erased';
+  if (status === 410 && payload.state === 'no-active-guest') return 'no-active-guest';
+}
 
 export function recorderFreeTargets(
   allowed: Readonly<Record<InnoSageServiceId, string>>,
@@ -62,9 +70,11 @@ type Dependencies = {
   store: {
     getItemAsync(key: string): Promise<string | null>;
     setItemAsync(key: string, value: string): Promise<void>;
+    deleteItemAsync?(key: string): Promise<void>;
   };
   fingerprint(token: string): Promise<string>;
   provision(url: string): Promise<unknown>;
+  eraseAccess?(guest: GatewayGuest): Promise<ErasureState>;
 };
 
 export function provisionedGuestToken(payload: unknown, expected: InnoSageServiceId) {
@@ -75,9 +85,50 @@ export function provisionedGuestToken(payload: unknown, expected: InnoSageServic
   return token;
 }
 
-export function createGatewayGuests({ targets, store, fingerprint, provision }: Dependencies) {
+export function createGatewayGuests({ targets, store, fingerprint, provision, eraseAccess }: Dependencies) {
   const pending = new Map<InnoSageServiceId, Promise<GatewayGuest>>();
+  const erasures = new Map<InnoSageServiceId, Promise<'none' | 'pending' | 'erased'>>();
   const key = (service: InnoSageServiceId) => `${legacyKey}.${service}`;
+  const erasureKey = (service: InnoSageServiceId) => key(service) + '.erasure';
+
+  async function erasurePending(service: InnoSageServiceId) {
+    return erasures.has(service) || (await store.getItemAsync(erasureKey(service))) !== null;
+  }
+
+  async function requireActive(service: InnoSageServiceId) {
+    if (await erasurePending(service)) throw new Error('Finish the transcription account deletion before starting new work.');
+  }
+
+  function erase(service: InnoSageServiceId) {
+    const existing = erasures.get(service);
+    if (existing) return existing;
+    const work = eraseExisting(service).finally(() => { erasures.delete(service); });
+    erasures.set(service, work);
+    return work;
+  }
+
+  async function eraseExisting(service: InnoSageServiceId): Promise<'none' | 'pending' | 'erased'> {
+    const remove = store.deleteItemAsync?.bind(store);
+    if (service !== 'production' || !eraseAccess || !remove) throw new Error('Account deletion is unavailable.');
+    await pending.get(service);
+    let marker = await store.getItemAsync(erasureKey(service));
+    if (marker !== 'erased' && marker !== 'no-active-guest') {
+      const guest = await scopedGuest(service, targetFor(service));
+      if (!guest) {
+        if (marker) throw new Error('Could not restore this account deletion.');
+        return 'none';
+      }
+      if (marker && marker !== guest.accountScope) throw new Error('Could not restore this account deletion.');
+      if (!marker) await store.setItemAsync(erasureKey(service), guest.accountScope);
+      const state = await eraseAccess(guest);
+      if (state === 'pending') return 'pending';
+      marker = state;
+      await store.setItemAsync(erasureKey(service), state);
+    }
+    await remove(key(service));
+    await remove(erasureKey(service));
+    return marker === 'erased' ? 'erased' : 'none';
+  }
 
   function targetFor(service: InnoSageServiceId) {
     const url = targets[service];
@@ -104,6 +155,7 @@ export function createGatewayGuests({ targets, store, fingerprint, provision }: 
   }
 
   async function connectNew(service: InnoSageServiceId): Promise<GatewayGuest> {
+    await requireActive(service);
     const url = targetFor(service);
     const saved = await scopedGuest(service, url);
     if (saved) return saved;
@@ -118,6 +170,7 @@ export function createGatewayGuests({ targets, store, fingerprint, provision }: 
   }
 
   function connect(service: InnoSageServiceId) {
+    if (erasures.has(service)) return Promise.reject(new Error('Account deletion is in progress.'));
     let access = pending.get(service);
     if (!access) {
       access = connectNew(service).finally(() => { pending.delete(service); });
@@ -128,6 +181,7 @@ export function createGatewayGuests({ targets, store, fingerprint, provision }: 
 
   async function restore(operation: FreeOperation | LegacyFreeOperation): Promise<GatewayGuest> {
     const { service, accountScope } = operation;
+    await requireActive(service);
     const url = targetFor(service);
     const saved = accountScope ? await scopedGuest(service, url) : undefined;
     if (saved && saved.accountScope === accountScope) return saved;
@@ -137,7 +191,7 @@ export function createGatewayGuests({ targets, store, fingerprint, provision }: 
     throw new Error('Free access for this recording’s original operation is unavailable.');
   }
 
-  return { connect, restore };
+  return { connect, restore, erasurePending, erase };
 }
 
 export function freeRecordingLimit(bytes: number, durationMillis?: number) {
