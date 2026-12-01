@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>纸上街巷 / Paper Street — InnoSage Labs</title>
+    <link rel="stylesheet" href="./src/studio.css" />
+    <script type="module" src="./src/studio.js"></script>
+  </head>
+  <body>
+    <div class="atelier">
+      <header class="masthead">
+        <div class="masthead-title">
+          <h1 class="project-title">纸上街巷</h1>
+          <span class="project-subtitle" lang="en">Paper Street</span>
+        </div>
+        <span class="masthead-lab" lang="en">InnoSage Labs</span>
+      </header>
+
+      <main class="workbench">
+        <section class="stage-column" aria-label="折纸模型舞台">
+          <div class="stage-frame">
+            <canvas
+              id="scene"
+              class="stage-canvas"
+              aria-label="纸上街巷立体折纸模型"
+            ></canvas>
+          </div>
+          <p class="stage-hint">拖拽旋转视角，滚轮或双指缩放</p>
+        </section>
+
+        <aside class="control-rail" aria-label="创作与导出控制">
+          <section class="control-group control-group--primary" aria-label="题名与动态控制">
+            <div class="field field--title">
+              <label class="field-label" for="title-input">明信片题名</label>
+              <input
+                id="title-input"
+                class="title-input"
+                type="text"
+                value="巷口早餐"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="输入街巷题名"
+              />
+            </div>
+
+            <div class="primary-controls">
+              <button id="play-btn" class="btn btn--primary" type="button" disabled>
+                <svg
+                  class="btn-icon"
+                  viewBox="0 0 16 16"
+                  width="14"
+                  height="14"
+                  aria-hidden="true"
+                >
+                  <path d="M4.2 2.8L13 8l-8.8 5.2V2.8z" fill="currentColor" />
+                </svg>
+                <span class="btn-label">播放开场</span>
+              </button>
+
+              <div class="field field--fold">
+                <div class="field-head">
+                  <label class="field-label" for="fold-range">折纸开合</label>
+                  <output id="fold-value" class="field-value" for="fold-range">90°</output>
+                </div>
+                <input
+                  id="fold-range"
+                  class="range-input"
+                  type="range"
+                  min="10"
+                  max="90"
+                  step="1"
+                  value="90"
+                  aria-valuetext="90 度"
+                  disabled
+                />
+              </div>
+            </div>
+
+            <div
+              id="status-bar"
+              class="status-bar"
+              role="status"
+              aria-live="polite"
+              data-tone="busy"
+            >
+              <p id="status-text" class="status-text">正在准备纸上街巷…</p>
+              <progress
+                id="export-progress"
+                class="export-progress"
+                value="0"
+                max="1"
+                aria-label="短片导出进度"
+                hidden
+              ></progress>
+            </div>
+          </section>
+
+          <section class="control-group" aria-label="本地照片底图">
+            <div class="group-head">
+              <h2 class="group-label">照片底图</h2>
+            </div>
+
+            <div class="photo-actions">
+              <input
+                id="photo-input"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                hidden
+              />
+              <button id="photo-btn" class="btn btn--quiet" type="button" disabled>
+                <svg
+                  class="btn-icon"
+                  viewBox="0 0 16 16"
+                  width="15"
+                  height="15"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="1.75"
+                    y="2.75"
+                    width="12.5"
+                    height="10.5"
+                    rx="1.25"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.25"
+                  />
+                  <circle cx="5.4" cy="6.1" r="1.1" fill="currentColor" />
+                  <path
+                    d="M2.5 11.4l3.2-3.1 2.4 2.2 2.2-2.1 3.2 3"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.25"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>替换本地照片</span>
+              </button>
+              <button id="restore-btn" class="btn btn--ghost" type="button" hidden disabled>
+                恢复示例
+              </button>
+            </div>
+
+            <div id="contour-panel" class="contour-panel" hidden>
+              <div class="field field--contour">
+                <div class="field-head">
+                  <label class="field-label" for="near-range">前景切线</label>
+                  <output id="near-value" class="field-value" for="near-range">0.68</output>
+                </div>
+                <input
+                  id="near-range"
+                  class="range-input"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value="0.68"
+                  aria-valuetext="0.68"
+                  disabled
+                />
+              </div>
+
+              <div class="field field--contour">
+                <div class="field-head">
+                  <label class="field-label" for="mid-range">中景切线</label>
+                  <output id="mid-value" class="field-value" for="mid-range">0.38</output>
+                </div>
+                <input
+                  id="mid-range"
+                  class="range-input"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value="0.38"
+                  aria-valuetext="0.38"
+                  disabled
+                />
+              </div>
+            </div>
+          </section>
+
+          <section class="control-group" aria-label="导出成品">
+            <div class="group-head">
+              <h2 class="group-label">导出成品</h2>
+            </div>
+
+            <div class="export-actions">
+              <button id="save-film-btn" class="btn btn--secondary" type="button" disabled>
+                <svg
+                  class="btn-icon"
+                  viewBox="0 0 16 16"
+                  width="15"
+                  height="15"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="1.75"
+                    y="3"
+                    width="12.5"
+                    height="10"
+                    rx="1.25"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.25"
+                  />
+                  <path d="M6.6 5.8L10.6 8l-4 2.2V5.8z" fill="currentColor" />
+                </svg>
+                <span class="btn-label">导出 720×1280 短片 (MP4)</span>
+              </button>
+
+              <button id="save-pattern-btn" class="btn btn--secondary" type="button" disabled>
+                <svg
+                  class="btn-icon"
+                  viewBox="0 0 16 16"
+                  width="15"
+                  height="15"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3.25 1.75h6.5l3 3v9.5h-9.5v-12.5z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.25"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M9.5 1.75v3.25h3.25M5.5 8.25h5M5.5 10.75h3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                <span class="btn-label">导出 A4 折纸图纸 (PDF)</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="control-group control-group--samples" aria-label="原始示例文件">
+            <h2 class="group-label">原始示例</h2>
+            <nav class="sample-links" aria-label="原始示例下载">
+              <a class="sample-link" href="./sample/paper-street.mp4">示例短片 (MP4)</a>
+              <a class="sample-link" href="./sample/paper-street.pdf">示例图纸 (PDF)</a>
+            </nav>
+          </section>
+        </aside>
+      </main>
+    </div>
+  </body>
+</html>
