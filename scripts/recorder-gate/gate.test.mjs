@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, symlinkSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { REPO, observe, changedPaths, recorderImpact, validatePlatform, artifact, writeJSON } from './core.mjs';
@@ -8,6 +8,7 @@ import { main, mergeArguments, reviewGate } from '../auto-merge-ci.mjs';
 import { captureRows, xmlControl, confirmAndroidMonitor, hasSavedRecordingFeedback } from './android.mjs';
 import { aggregate } from './aggregate.mjs';
 import { run, integrationRevision, sourceIdentity } from './host.mjs';
+import { releaseConfig } from './web-release-config.mjs';
 import { criticalHTTP } from './web.mjs';
 import { platformGate } from './platform.mjs';
 import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
@@ -375,4 +376,30 @@ test('iOS readiness origin is a shared kernel uptime and refuses invalid data', 
     await new Promise(resolve => setTimeout(resolve, 30));
     assert.ok(clock() - first >= 0.03, 'a different Python process must share the boot clock');
   }
+});
+
+
+test('a selected Staging archive promotes to its own Production Worker by commit and digest', t => {
+  const archive = mkdtempSync(join(tmpdir(), 'recorder-web-release-'));
+  t.after(() => rmSync(archive, { recursive: true, force: true }));
+  const site = join(archive, 'site');
+  mkdirSync(site);
+  const index = join(site, 'index.html');
+  writeFileSync(index, 'previously approved build');
+  const release = { commit: c.head, ...artifact(site) };
+  writeJSON(join(archive, 'manifest.json'), release);
+  const config = target => releaseConfig(target, archive, release.commit, release.sha256);
+  const staging = config('staging'), production = config('production');
+  assert.equal(staging.name, 'recorder-web-staging');
+  assert.equal(production.name, 'recorder-web-production');
+  assert.equal(staging.routes[0].pattern, 'recorder-staging.innosage.co');
+  assert.equal(production.routes[0].pattern, 'recorder.innosage.co');
+  assert.deepEqual(staging.assets, production.assets);
+  assert.equal(production.workers_dev, false);
+  assert.equal(production.preview_urls, false);
+  assert.throws(() => config('prod-preview'));
+  assert.throws(() => releaseConfig('production', archive, c.base, release.sha256), /commit differs/);
+  assert.throws(() => releaseConfig('production', archive, c.head, '1'.repeat(64)), /digest differs/);
+  writeFileSync(index, 'a newer Staging build');
+  assert.throws(() => config('production'), /site bytes changed/);
 });
