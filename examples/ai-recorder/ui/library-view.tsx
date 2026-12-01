@@ -85,10 +85,12 @@ export function LibraryView({
       ListEmptyComponent={
         <View style={{ paddingTop: spacing.xxl, gap: spacing.sm }}>
           <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>
-            Your recordings live here
+            {Platform.OS === 'web' ? 'Library preview' : 'Your recordings live here'}
           </Text>
           <Text style={[typography.body, { color: palette.muted }]}>
-            Make a recording or import an M4A file. Playback and transcript choices stay on this device.
+            {Platform.OS === 'web'
+              ? 'Open Recorder on Android or iOS to access recordings stored on that phone.'
+              : 'Make a recording or import an M4A file. Playback and transcript choices stay on this device.'}
           </Text>
         </View>
       }

@@ -11,7 +11,7 @@ const titles = {
   settings: 'Settings',
 } as const;
 
-export function RootShell({ selected, onSelect, enabled, libraryImport, children }: RootShellProps) {
+export function RootShell({ selected, onSelect, enabled, children }: RootShellProps) {
   const { palette, spacing, typography } = useTheme();
   const { width } = useWindowDimensions();
   const isDesktop = width >= DESKTOP_BREAKPOINT;
@@ -60,10 +60,7 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
           </View>
         </View>
         <View style={styles.mainColumn}>
-          <AppHeader
-            title={titles[selected]}
-            libraryImport={selected === 'library' ? libraryImport : undefined}
-          />
+          <AppHeader title={titles[selected]} />
           <View style={styles.contentFrame}>{children}</View>
         </View>
       </View>
@@ -96,10 +93,7 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
         </Text>
         <a className="carbon-about-link" href="./about/index.html">About Recorder</a>
       </View>
-      <AppHeader
-        title={titles[selected]}
-        libraryImport={selected === 'library' ? libraryImport : undefined}
-      />
+      <AppHeader title={titles[selected]} />
       <View style={styles.mobileContent}>{children}</View>
       <RootNavigation
         selected={selected}
