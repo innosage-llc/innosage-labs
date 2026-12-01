@@ -1,4 +1,6 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
+import { RecorderGlyph } from './RecorderGlyph';
+import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 
 type Props = {
@@ -8,6 +10,7 @@ type Props = {
   accessibilityLabel?: string;
   variant?: 'primary' | 'tonal' | 'outlined' | 'text';
   fullWidth?: boolean;
+  icon?: RecorderGlyphName;
 };
 
 export function ActionButton({
@@ -17,6 +20,7 @@ export function ActionButton({
   accessibilityLabel,
   variant = 'tonal',
   fullWidth = true,
+  icon,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
 
@@ -58,6 +62,7 @@ export function ActionButton({
           alignSelf: fullWidth ? 'stretch' : 'flex-start',
           paddingHorizontal: spacing.lg,
           paddingVertical: spacing.sm,
+          gap: spacing.sm,
           backgroundColor: pressed && !disabled ? pressedBackgroundColor : backgroundColor,
           borderColor,
           borderWidth: variant === 'outlined' ? 1 : 0,
@@ -65,6 +70,7 @@ export function ActionButton({
         },
       ]}
     >
+      {icon ? <RecorderGlyph name={icon} color={textColor} /> : null}
       <Text
         numberOfLines={2}
         style={[
@@ -81,6 +87,7 @@ export function ActionButton({
 
 const styles = StyleSheet.create({
   base: {
+    flexDirection: 'row',
     minHeight: 44,
     borderRadius: 10,
     alignItems: 'center',
@@ -90,5 +97,6 @@ const styles = StyleSheet.create({
   label: {
     fontWeight: '600',
     textAlign: 'center',
+    flexShrink: 1,
   },
 });

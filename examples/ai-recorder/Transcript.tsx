@@ -12,6 +12,7 @@ import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { AppHeader } from './ui/AppChrome';
 import { ActionButton } from './ui/ActionButton';
+import { RecorderGlyph } from './ui/RecorderGlyph';
 import { canEditTranscript, canLeaveTranscript } from './ui/navigation';
 import { useTheme } from './ui/theme';
 import { draftEditorIsBundled, createDraftDocument } from './draftDocumentStore';
@@ -592,9 +593,9 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const hasSavedTranscriptEdit = !revisionReadFailed && (draftRevision > 0 || revision.exists);
   const exportActions = useMeetingReader ? <>
     {dirty ? <Text style={{ color: palette.muted }}>Save your revision to export it.</Text> : null}
-    <ActionButton title="Share transcript (.md)" disabled={exportDisabled}
+    <ActionButton title="Share transcript (.md)" icon="share" disabled={exportDisabled}
       onPress={() => { void exportTranscript(false); }} />
-    {android ? <ActionButton title="Save Markdown file" variant="outlined" disabled={exportDisabled}
+    {android ? <ActionButton title="Save Markdown file" icon="download" variant="outlined" disabled={exportDisabled}
       onPress={() => { void exportTranscript(true); }} /> : null}
   </> : null;
   const input = { color: palette.onSurface, backgroundColor: palette.surfaceContainerLow, borderColor: palette.outline, borderWidth: 1, borderRadius: 10, padding: spacing.md };
@@ -659,13 +660,21 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           </View> : null}
           {isOpenAI && !complete ? <Text style={{ color: palette.onSurfaceVariant }}>{operation ? 'This job keeps its original service.' : 'Change the default in Transcription service, then reopen this recording.'}</Text> : null}
           {message ? <View style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: spacing.sm,
             backgroundColor: messageBackground,
             borderRadius: 12,
             borderCurve: 'continuous',
             paddingHorizontal: spacing.md,
             paddingVertical: spacing.sm,
           }}>
-            <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk }]}>{message}</Text>
+            {tone === 'success' || tone === 'error' ? (
+              <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                <RecorderGlyph name={tone === 'success' ? 'check' : 'error'} color={messageInk} />
+              </View>
+            ) : null}
+            <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk, flexShrink: 1 }]}>{message}</Text>
           </View> : null}
           {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>
@@ -676,7 +685,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
                 <TextInput accessibilityLabel="Transcript text" multiline editable={!busy && !revisionReadFailed}
                   value={draft} onChangeText={value => { setDraft(value); setDirty(true); }}
                   style={[input, typography.body, { minHeight: 180, textAlignVertical: 'top' }]} />
-                <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} />
+                <ActionButton title="Save revision" icon="check" variant="primary" disabled={busy || revisionReadFailed} onPress={save} />
               </> : <>
                 {!showOriginal ? <RetranscribeAction disabled={busy || summaryLocked || preparingCopy} onPress={repeatTranscription} /> : null}
                 {!iosAppStore && !showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
@@ -689,7 +698,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
                       if (showDraftEditor) setEditingDraft(true);
                       else { beforeEdit.current = draft; setEditingReader(true); }
                     }} />
-                  {!iosAppStore && summaryAvailable ? <ActionButton title="Open summary" variant="text" fullWidth={false}
+                  {!iosAppStore && summaryAvailable ? <ActionButton title="Open summary" icon="article" variant="text" fullWidth={false}
                     disabled={busy || summaryLocked}
                     onPress={() => { if (!exportPending.current) setShowSavedSummary(true); }} /> : null}
                   {!iosAppStore ? <ActionButton title={summaryAvailable ? 'Summary options' : 'Summarize'} variant="text" fullWidth={false}
@@ -713,7 +722,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
                 title="Open in Draft" variant="primary" disabled={busy || summaryLocked || !draftDocument || revisionReadFailed}
                 onPress={() => setEditingDraft(true)} /> : null}
               <ActionButton title={showOriginal ? 'Show revision' : 'Show original'} disabled={busy} onPress={() => setShowOriginal(!showOriginal)} />
-              {!showOriginal && !showDraftEditor ? <ActionButton title="Save revision" variant="primary" disabled={busy || revisionReadFailed} onPress={save} /> : null}
+              {!showOriginal && !showDraftEditor ? <ActionButton title="Save revision" icon="check" variant="primary" disabled={busy || revisionReadFailed} onPress={save} /> : null}
               </>}
               {!iosAppStore && (!useMeetingReader || showSummaryTools) ? showDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
                 output={summaryFile} hasRevision={hasSavedTranscriptEdit} readRevision={readCommittedRevision}

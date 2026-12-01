@@ -4,6 +4,7 @@ import { PlaybackSeek } from '../PlaybackSeek';
 import type { PlaybackSeekProps } from '../PlaybackSeek.types';
 import { ActionButton } from './ActionButton';
 import { DetailShell } from './DetailShell';
+import { RecorderGlyph } from './RecorderGlyph';
 import { RecordingActions } from './recording-actions';
 import { RecordingDeleteAction } from './RecordingDeleteAction';
 import { formatRecordingTime, knownRecordingDuration, recordingDuration, type RecordingSummary } from './recording-display';
@@ -66,12 +67,18 @@ export function RecordingDetail({
           )}
           {message ? (
             <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: spacing.sm,
               backgroundColor: palette.errorContainer,
               borderRadius: 12,
               borderCurve: 'continuous',
               padding: spacing.md,
             }}>
-              <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.onErrorContainer }]}>
+              <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                <RecorderGlyph name="error" color={palette.onErrorContainer} />
+              </View>
+              <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.onErrorContainer, flexShrink: 1 }]}>
                 {message}
               </Text>
             </View>
@@ -101,6 +108,7 @@ export function RecordingDetail({
         }}>
           <ActionButton
             title={action}
+            icon={playing ? 'pause' : 'play_arrow'}
             accessibilityLabel={`${action} ${recording.label}`}
             variant="primary"
             disabled={disabled}

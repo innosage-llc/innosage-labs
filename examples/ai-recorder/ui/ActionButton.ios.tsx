@@ -1,12 +1,52 @@
 import { Button, Host } from '@expo/ui';
-import { accessibilityLabel as a11yLabel } from '@expo/ui/swift-ui/modifiers';
+import { Button as SwiftButton, HStack, Text as SwiftText } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel as a11yLabel,
+  buttonStyle,
+  disabled as disabledModifier,
+  foregroundStyle,
+  frame,
+  padding,
+} from '@expo/ui/swift-ui/modifiers';
+import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
+import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 
 type Props = { title: string; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
-  variant?: 'primary' | 'tonal' | 'outlined' | 'text'; fullWidth?: boolean };
+  variant?: 'primary' | 'tonal' | 'outlined' | 'text'; fullWidth?: boolean; icon?: RecorderGlyphName };
 
-export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true }: Props) {
-  const { mode, palette } = useTheme();
+export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true, icon }: Props) {
+  const { mode, palette, spacing } = useTheme();
+  if (icon) {
+    const swiftStyle = variant === 'primary' ? 'borderedProminent' : variant === 'text' ? 'borderless' : 'bordered';
+    const contentColor = disabled
+      ? palette.onSurfaceVariant
+      : variant === 'primary'
+        ? palette.onPrimary
+        : palette.primary;
+    return (
+      <Host
+        matchContents={{ vertical: true, horizontal: !fullWidth }}
+        colorScheme={mode}
+        seedColor={palette.primary}
+        style={{ alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}
+      >
+        <SwiftButton
+          onPress={onPress}
+          modifiers={[
+            buttonStyle(swiftStyle),
+            disabledModifier(disabled),
+            ...(accessibilityLabel ? [a11yLabel(accessibilityLabel)] : []),
+          ]}
+        >
+          <HStack spacing={spacing.sm} modifiers={[padding({ horizontal: spacing.sm }), frame({ minHeight: 44 })]}>
+            <SwiftRecorderGlyph name={icon} color={contentColor} />
+            <SwiftText modifiers={[foregroundStyle(contentColor)]}>{title}</SwiftText>
+          </HStack>
+        </SwiftButton>
+      </Host>
+    );
+  }
   return <Host matchContents colorScheme={mode} seedColor={palette.primary}
     style={{ alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
     <Button label={title} onPress={onPress} disabled={disabled}

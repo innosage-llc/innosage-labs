@@ -2,6 +2,7 @@ import { useImperativeHandle, useMemo, useRef, type Ref } from 'react';
 import { FlatList, Platform, Pressable, Text, View } from 'react-native';
 import { LibraryAudioIcon } from './library-icons';
 import type { CapturePhase } from './navigation';
+import { RecorderGlyph } from './RecorderGlyph';
 import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingRowText, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 
@@ -188,9 +189,14 @@ export function LibraryView({
                 </View>
               ) : null}
               {status ? (
-                <Text accessibilityLiveRegion="polite" style={[typography.caption, { color: palette.onSecondaryContainer, fontWeight: '600' }]}>
-                  {status}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                  <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                    <RecorderGlyph name="check" color={palette.onSecondaryContainer} />
+                  </View>
+                  <Text accessibilityLiveRegion="polite" style={[typography.caption, { color: palette.onSecondaryContainer, fontWeight: '600', flexShrink: 1 }]}>
+                    {status}
+                  </Text>
+                </View>
               ) : null}
             </View>
           </Pressable>

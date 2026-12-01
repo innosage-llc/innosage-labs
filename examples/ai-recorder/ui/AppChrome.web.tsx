@@ -2,7 +2,15 @@ import { StyleSheet, Text, View } from 'react-native';
 import { destinations, type RootDestination } from './navigation';
 import { ActionButton } from './ActionButton';
 import type { AppHeaderProps } from './AppChrome';
+import { RecorderGlyph } from './RecorderGlyph';
+import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
+
+const navIcons: Record<RootDestination, RecorderGlyphName> = {
+  record: 'mic',
+  library: 'folder',
+  settings: 'settings',
+};
 
 export function AppHeader({
   title,
@@ -33,6 +41,7 @@ export function AppHeader({
           <View style={{ marginBottom: spacing.xs }}>
             <ActionButton
               title={backLabel}
+              icon="arrow_back"
               onPress={onBack}
               disabled={backDisabled}
               fullWidth={false}
@@ -54,6 +63,7 @@ export function AppHeader({
           {libraryImport ? (
             <ActionButton
               title={libraryImport.importing ? 'Importing…' : 'Import audio'}
+              icon="download"
               onPress={libraryImport.onPress}
               disabled={libraryImport.disabled}
               fullWidth={false}
@@ -77,16 +87,26 @@ export function RootNavigation({
   enabled: boolean;
   orientation?: 'bar' | 'rail';
 }) {
+  const { palette } = useTheme();
   return (
     <nav className={`carbon-nav carbon-nav--${orientation}`} aria-label="Primary navigation">
-      {destinations.map(item => (
-        <button key={item.id} type="button" className="carbon-nav-item"
-          aria-current={selected === item.id ? 'page' : undefined}
-          disabled={!enabled}
-          onClick={() => onSelect(item.id)}>
-          {item.label}
-        </button>
-      ))}
+      {destinations.map(item => {
+        const active = selected === item.id;
+        return (
+          <button key={item.id} type="button" className="carbon-nav-item"
+            aria-current={active ? 'page' : undefined}
+            disabled={!enabled}
+            onClick={() => onSelect(item.id)}>
+            <span className="carbon-nav-glyph" aria-hidden="true">
+              <RecorderGlyph
+                name={navIcons[item.id]}
+                color={active ? palette.onSecondaryContainer : palette.onSurfaceVariant}
+              />
+            </span>
+            <span className="carbon-nav-label">{item.label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

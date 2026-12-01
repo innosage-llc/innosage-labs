@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Host } from '@expo/ui';
-import { Alert, Button, Text } from '@expo/ui/swift-ui';
+import { Alert, Button, HStack, Text } from '@expo/ui/swift-ui';
 import {
   accessibilityHint,
   accessibilityLabel,
   buttonStyle,
   disabled as disabledModifier,
+  foregroundStyle,
   frame,
 } from '@expo/ui/swift-ui/modifiers';
 import { iosAppStore } from '../ReleaseMode';
+import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
 export type RecordingDeleteActionProps = {
@@ -18,7 +20,7 @@ export type RecordingDeleteActionProps = {
 };
 
 export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDeleteActionProps) {
-  const { mode } = useTheme();
+  const { mode, palette, spacing } = useTheme();
   const [isPresented, setIsPresented] = useState(false);
 
   useEffect(() => {
@@ -31,6 +33,7 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
     `Delete "${label}"?\n\n` +
     'This deletes the recording and saved Recorder data from this iPhone. Shared and service copies are separate.' +
     (iosAppStore ? '' : ' Voice samples already saved to a voice profile remain there.');
+  const deleteInk = disabled ? palette.onSurfaceVariant : palette.danger;
 
   return (
     <Host matchContents colorScheme={mode} style={{ alignSelf: 'flex-start', minHeight: 48 }}>
@@ -42,7 +45,6 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
         <Alert.Trigger>
           <Button
             role="destructive"
-            label="Delete recording"
             onPress={() => {
               if (!disabled) {
                 setIsPresented(true);
@@ -55,7 +57,12 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
               accessibilityLabel(`Delete recording ${label}`),
               accessibilityHint('Opens a confirmation dialog before deleting this recording'),
             ]}
-          />
+          >
+            <HStack spacing={spacing.sm}>
+              <SwiftRecorderGlyph name="delete" color={deleteInk} />
+              <Text modifiers={[foregroundStyle(deleteInk)]}>Delete recording</Text>
+            </HStack>
+          </Button>
         </Alert.Trigger>
         <Alert.Message>
           <Text>{confirmationMessage}</Text>

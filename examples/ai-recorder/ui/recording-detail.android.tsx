@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text as NativeText, View } from 'react-native';
-import { FilledIconButton, Host, Icon, Row, Text, TextButton } from '@expo/ui/jetpack-compose';
+import { FilledIconButton, Host, Row, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { defaultMinSize, fillMaxWidth, semantics, size } from '@expo/ui/jetpack-compose/modifiers';
-import PlayIcon from '@expo/material-symbols/play_arrow.xml';
-import PauseIcon from '@expo/material-symbols/pause.xml';
-import ShareIcon from '@expo/material-symbols/share.xml';
-import DocumentIcon from '@expo/material-symbols/description.xml';
-import SummaryIcon from '@expo/material-symbols/article.xml';
 import { PlaybackSeek } from '../PlaybackSeek';
 import { readRecordingDocumentActions, type RecordingDocumentActions } from '../savedRecordingDocuments';
 import { DetailShell } from './DetailShell';
+import { ComposeRecorderGlyph, RecorderGlyph } from './RecorderGlyph.android';
+import type { RecorderGlyphName } from './RecorderGlyph.types';
 import type { RecordingDetailProps } from './recording-detail';
 import { formatRecordingTime, knownRecordingDuration, recordingDate, recordingDayLabel, recordingTimeLabel } from './recording-display';
 import { useTheme } from './theme';
@@ -17,7 +14,7 @@ import { useTheme } from './theme';
 function DetailAction({ label, recording, icon, disabled, onPress }: {
   label: string;
   recording: string;
-  icon: typeof ShareIcon;
+  icon: RecorderGlyphName;
   disabled: boolean;
   onPress: () => void;
 }) {
@@ -28,7 +25,7 @@ function DetailAction({ label, recording, icon, disabled, onPress }: {
       contentPadding={{ start: 0, end: 0, top: spacing.sm, bottom: spacing.sm }}
       modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), semantics({ contentDescription: `${label} for ${recording}` })]}>
       <Row modifiers={[fillMaxWidth()]} verticalAlignment="center" horizontalArrangement={{ spacedBy: spacing.lg }}>
-        <Icon source={icon} size={24} tint={disabled ? palette.onSurfaceVariant : palette.onSurface} />
+        <ComposeRecorderGlyph name={icon} color={disabled ? palette.onSurfaceVariant : palette.onSurface} />
         <Text style={typography.body}>{label}</Text>
       </Row>
     </TextButton>
@@ -101,27 +98,36 @@ export function RecordingDetail({
                   disabledContainerColor: palette.surfaceContainerHigh,
                   disabledContentColor: palette.onSurfaceVariant,
                 }}
-                modifiers={[size(60, 60)]}>
-                <Icon source={playing ? PauseIcon : PlayIcon} size={28} contentDescription={`${action} ${title}`} />
+                modifiers={[size(60, 60), semantics({ contentDescription: `${action} ${title}` })]}>
+                <ComposeRecorderGlyph
+                  name={playing ? 'pause' : 'play_arrow'}
+                  color={disabled ? palette.onSurfaceVariant : palette.onPrimary}
+                />
               </FilledIconButton>
             </Host>
           </View>
         </View>
         {message ? <View style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: spacing.sm,
           backgroundColor: palette.errorContainer,
           borderRadius: 12,
           borderCurve: 'continuous',
           padding: spacing.md,
           marginBottom: spacing.md,
         }}>
+          <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+            <RecorderGlyph name="error" color={palette.onErrorContainer} />
+          </View>
           <NativeText accessibilityLiveRegion="polite" selectable
-            style={[typography.body, { color: palette.onErrorContainer }]}>{message}</NativeText>
+            style={[typography.body, { color: palette.onErrorContainer, flexShrink: 1 }]}>{message}</NativeText>
         </View> : null}
         <View style={divider} />
-        <DetailAction label="Share audio" recording={title} icon={ShareIcon} disabled={disabled || shareDisabled} onPress={onShare} />
-        {documents ? <DetailAction label={documents.transcript} recording={title} icon={DocumentIcon}
+        <DetailAction label="Share audio" recording={title} icon="share" disabled={disabled || shareDisabled} onPress={onShare} />
+        {documents ? <DetailAction label={documents.transcript} recording={title} icon="article"
           disabled={disabled} onPress={onTranscript} /> : null}
-        {documents?.summary ? <DetailAction label="Open summary" recording={title} icon={SummaryIcon}
+        {documents?.summary ? <DetailAction label="Open summary" recording={title} icon="article"
           disabled={disabled} onPress={onSummary} /> : null}
       </ScrollView>
     </DetailShell>

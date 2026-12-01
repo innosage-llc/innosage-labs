@@ -6,7 +6,7 @@ module.exports = function withRecorderGlyphAssets(config) {
   return withDangerousMod(config, ['ios', async config => {
     const sourceRoot = IOSConfig.Paths.getSourceRoot(config.modRequest.projectRoot);
     const catalog = path.join(sourceRoot, 'Images.xcassets');
-    const glyphs = path.join(config.modRequest.projectRoot, 'assets', 'recorder-glyphs');
+    const glyphs = path.join(config.modRequest.projectRoot, 'public', 'icons', 'glyphs');
     const filenames = (await fs.readdir(glyphs)).filter(name => name.endsWith('.svg')).sort();
     for (const filename of filenames) {
       const name = path.basename(filename, '.svg');

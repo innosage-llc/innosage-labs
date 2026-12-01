@@ -2,17 +2,18 @@
 // The separate iOS candidate must supply its native adapter before enabling iOS.
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, Icon, IconButton, NavigationBar, NavigationBarItem, Text, TopAppBar } from '@expo/ui/jetpack-compose';
+import { Host, IconButton, NavigationBar, NavigationBarItem, Text, TopAppBar } from '@expo/ui/jetpack-compose';
 import { defaultMinSize, fillMaxWidth, height, semantics } from '@expo/ui/jetpack-compose/modifiers';
-import BackIcon from '@expo/material-symbols/arrow_back.xml';
-import DownloadIcon from '@expo/material-symbols/download.xml';
-import RecordIcon from '@expo/material-symbols/mic.xml';
-import LibraryIcon from '@expo/material-symbols/folder.xml';
-import SettingsIcon from '@expo/material-symbols/settings.xml';
+import { ComposeRecorderGlyph } from './RecorderGlyph.android';
+import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 import { destinations, type RootDestination } from './navigation';
 
-const icons = { record: RecordIcon, library: LibraryIcon, settings: SettingsIcon };
+const icons: Record<RootDestination, RecorderGlyphName> = {
+  record: 'mic',
+  library: 'folder',
+  settings: 'settings',
+};
 
 export type AppHeaderProps = {
   title: string;
@@ -34,8 +35,12 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
         navigationIconContentColor: palette.onSurface,
       }}>
         {onBack ? <TopAppBar.NavigationIcon>
-          <IconButton onClick={onBack} enabled={!backDisabled}>
-            <Icon source={BackIcon} contentDescription={backLabel} size={24} />
+          <IconButton
+            onClick={onBack}
+            enabled={!backDisabled}
+            modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: backLabel })]}
+          >
+            <ComposeRecorderGlyph name="arrow_back" color={backDisabled ? palette.onSurfaceVariant : palette.onSurface} />
           </IconButton>
         </TopAppBar.NavigationIcon> : null}
         <TopAppBar.Title>
@@ -46,13 +51,14 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
           <IconButton
             enabled={!libraryImport.disabled}
             onClick={libraryImport.onPress}
-            modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 })]}
+            modifiers={[
+              defaultMinSize({ minWidth: 48, minHeight: 48 }),
+              semantics({ contentDescription: libraryImport.importing ? 'Importing audio' : 'Import audio' }),
+            ]}
           >
-            <Icon
-              source={DownloadIcon}
-              contentDescription={libraryImport.importing ? 'Importing audio' : 'Import audio'}
-              size={24}
-              tint={libraryImport.disabled ? palette.muted : palette.text}
+            <ComposeRecorderGlyph
+              name="download"
+              color={libraryImport.disabled ? palette.muted : palette.text}
             />
           </IconButton>
         </TopAppBar.Actions> : null}
@@ -84,7 +90,12 @@ export function RootNavigation({ selected, onSelect, enabled }: {
             selectedIconColor: palette.onSecondaryContainer,
             selectedIndicatorColor: palette.secondaryContainer, unselectedIconColor: palette.onSurfaceVariant,
           }}>
-          <NavigationBarItem.Icon><Icon source={icons[destination.id]} size={24} /></NavigationBarItem.Icon>
+          <NavigationBarItem.Icon>
+            <ComposeRecorderGlyph
+              name={icons[destination.id]}
+              color={selected === destination.id ? palette.onSecondaryContainer : palette.onSurfaceVariant}
+            />
+          </NavigationBarItem.Icon>
         </NavigationBarItem>)}
       </NavigationBar>
     </Host>
