@@ -99,6 +99,22 @@ launchctl bootout "gui/$(id -u)/co.innosage.labs.disk-watch"
 
 ### If daily checks raise an alert
 
+Below 40 GB free, the daily check runs a read-only urgent triage with a
+shared one-minute budget. It prioritizes Xcode simulator data and live
+inventory, then checks `~/gitlab-ci-shared`, `~/.git`, and reclaimable Docker
+build cache. The report ranks measured candidates and labels partial,
+unavailable, and timed-out probes. It goes to the same local report files.
+
+To preview the same triage at any free-space level, ask the installed skill
+“Preview urgent disk triage,” or run:
+
+```sh
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" triage --timeout 60
+```
+
+Review the report before approving any particular removal. The Docker
+reclaimable estimate and folder sizes measure different things.
+
 Open `latest-alert.md` in the same Application Support directory, or ask an
 agent with the installed wrapper skill to review the latest Disk Watch
 alert. Compare its timestamp with `latest.md`.

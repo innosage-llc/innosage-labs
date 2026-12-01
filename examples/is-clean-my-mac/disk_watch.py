@@ -16,12 +16,14 @@ import signal
 import stat
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
 from time import monotonic, sleep
 from uuid import UUID
 
 LABEL = "co.innosage.labs.disk-watch"
 GB = 10**9
+URGENT_FREE = 40 * GB
+TRIAGE_SECONDS = 60
 HOME_DIR = Path.home()
 DATA_DIR = HOME_DIR / "Library/Application Support/InnoSage Disk Watch"
 SKILL_DIR = HOME_DIR / ".agents/skills/is-clean-my-mac"
@@ -68,14 +70,14 @@ def disk_free(mole):
     return disk["total"] - disk["used"]
 
 
-def scan(mole, path, timeout=240):
+def scan(mole, path, timeout=240, reader=None):
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return {"bytes": 0, "status": "absent"}, {}
     if not stat.S_ISDIR(mode):
         raise ValueError("Expected a real directory")
-    result = read_json([mole, "analyze", "--json", str(path)], timeout=timeout)
+    result = (reader or read_json)([mole, "analyze", "--json", str(path)], timeout=timeout)
     status = result.get("scan_status") or "unmarked"
     if status == "unavailable":
         return {"bytes": None, "status": status}, {}
@@ -85,8 +87,8 @@ def scan(mole, path, timeout=240):
     return {"bytes": size, "status": status}, result
 
 
-def inventory():
-    rows = read_json(["/usr/bin/xcrun", "simctl", "list", "devices", "--json"])["devices"]
+def inventory(reader=None):
+    rows = (reader or read_json)(["/usr/bin/xcrun", "simctl", "list", "devices", "--json"])["devices"]
     return [dict(device, runtime=runtime) for runtime, devices in rows.items()
             for device in devices]
 
@@ -174,7 +176,7 @@ def alert_for(sample, growth, unavailable):
     level, reasons = None, []
     free = sample["free"]
     if free is not None and free < 100 * GB:
-        level = "Urgent" if free < 40 * GB else "Warning"
+        level = "Urgent" if free < URGENT_FREE else "Warning"
         reasons.append(f"{gb(free)} free")
     for name, increase in growth.items():
         if increase >= 10 * GB:
@@ -186,7 +188,7 @@ def alert_for(sample, growth, unavailable):
     return level, reasons
 
 
-def simulator_review(details, devices):
+def simulator_review(details, devices, recommend_reset=True):
     if devices is None:
         return ["Simulator inventory was unavailable. Verify the Xcode developer directory and retry."]
     if not devices:
@@ -209,12 +211,11 @@ def simulator_review(details, devices):
         if device.get("state") == "Shutdown" and device_id in sizes:
             candidates.append((sizes[device_id][0], device_id, device))
 
-    lines = [
-        f"Xcode lists {len(devices)} devices, including {booted} booted and {unavailable} unavailable.",
-        "If the owner confirms every device is disposable, consider a full device reset after "
-        "active tests finish. This removes saved app and test state. For a mixed fleet, review "
-        "specific shut-down devices with their owner.",
-    ]
+    lines = [f"Xcode lists {len(devices)} devices, including {booted} booted and {unavailable} unavailable."]
+    if recommend_reset:
+        lines.append("If the owner confirms every device is disposable, consider a full device reset after "
+                     "active tests finish. This removes saved app and test state. For a mixed fleet, review "
+                     "specific shut-down devices with their owner.")
     if not candidates:
         return lines + ["Mole returned no sized matches for shut-down devices in this snapshot."]
     lines.extend(["", "Largest shut-down devices with sizes from Mole", ""])
@@ -286,16 +287,17 @@ def atomic_write(path, content, mode=0o600):
             temporary.unlink(missing_ok=True)
 
 
-def docker_cache():
+def docker_cache(runner=None):
+    runner = runner or run
     docker = shutil.which("docker")
     if not docker:
         raise ValueError("Docker CLI unavailable")
     env = {key: value for key, value in os.environ.items() if key not in {"DOCKER_HOST", "DOCKER_CONTEXT"}}
-    endpoint = run([docker, "context", "inspect", "desktop-linux", "--format",
-                    "{{.Endpoints.docker.Host}}"], env=env).strip()
+    endpoint = runner([docker, "context", "inspect", "desktop-linux", "--format",
+                       "{{.Endpoints.docker.Host}}"], env=env).strip()
     if not endpoint.startswith("unix:///"):
         raise ValueError("No local Docker Desktop socket")
-    rows = run([docker, "--context", "desktop-linux", "system", "df", "--format", "json"], env=env)
+    rows = runner([docker, "--context", "desktop-linux", "system", "df", "--format", "json"], env=env)
     for line in rows.splitlines():
         row = json.loads(line)
         if row.get("Type") == "Build Cache":
@@ -813,10 +815,138 @@ def macos_mole_version(output):
     return version
 
 
+def startup_available():
+    data_volume = Path("/System/Volumes/Data")
+    volume = os.statvfs(data_volume if data_volume.is_mount() else "/")
+    return volume.f_bavail * volume.f_frsize
+
+
+def probe_command(argv, deadline, timeout=TRIAGE_SECONDS, env=None):
+    if deadline <= monotonic():
+        raise subprocess.TimeoutExpired(argv, 0)
+    # File capture avoids waiting for a descendant to close an inherited pipe.
+    with TemporaryFile() as output:
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
+                              stderr=subprocess.DEVNULL, env=env, start_new_session=True) as process:
+            try:
+                status = process.wait(timeout=max(0, min(timeout, deadline - monotonic())))
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
+        output.seek(0)
+        text = output.read().decode("utf-8", errors="replace")
+        if status:
+            raise subprocess.CalledProcessError(status, argv, output=text)
+        return text
+
+
+def triage_folder(path, runner):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return {"bytes": 0, "status": "absent"}
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError("Expected a real directory")
+    status = "complete"
+    try:
+        measurement = runner(["/usr/bin/du", "-skx", "-P", str(path)])
+    except subprocess.CalledProcessError as error:
+        measurement, status = error.output or "", "partial"
+    size, tab, name = measurement.partition("\t")
+    if tab and size.isdecimal() and name == str(path) + "\n":
+        return {"bytes": int(size) * 1024, "status": status}
+    raise ValueError("Unexpected folder measurement")
+
+
+def urgent_report(mole, free, deadline):
+    # Reserve time at the end for process cleanup, report formatting and notification.
+    budget = max(0, deadline - monotonic())
+    probe_deadline = deadline - min(2, budget / 5)
+
+    def runner(argv, timeout=TRIAGE_SECONDS, env=None):
+        return probe_command(argv, probe_deadline, timeout, env)
+
+    def reader(argv, timeout=TRIAGE_SECONDS):
+        return json.loads(runner(argv, timeout))
+
+    def simulator():
+        path = WATCHED["Simulator devices"]
+        return scan(mole, path, reader=reader) if mole else (triage_folder(path, runner), {})
+
+    def cache():
+        used, reclaimable = docker_cache(runner)
+        amount, unit = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGT]?B)(?:\s*\([0-9.]+%\))?",
+                                    reclaimable, re.I).groups()
+        size = int(float(amount) * 1000 ** ("B", "KB", "MB", "GB", "TB").index(unit.upper()))
+        return {"bytes": size, "status": f"Reclaimable in Docker · {used} total build cache"}
+
+    labels = ("Xcode simulator devices", "CI workspace", "Home Git directory", "Docker build cache")
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        jobs = {
+            "inventory": pool.submit(inventory, reader),
+            labels[0]: pool.submit(simulator),
+            labels[1]: pool.submit(triage_folder, HOME_DIR / "gitlab-ci-shared", runner),
+            labels[2]: pool.submit(triage_folder, WATCHED["Home Git database"], runner),
+            labels[3]: pool.submit(cache),
+        }
+        results = {}
+        for name, job in jobs.items():
+            try:
+                results[name] = job.result()
+            except subprocess.TimeoutExpired:
+                results[name] = {"bytes": None, "status": "Timed out"}
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+                results[name] = {"bytes": None, "status": "Unavailable"}
+
+    devices = results.pop("inventory")
+    measured_simulator = results[labels[0]]
+    details = {}
+    if isinstance(measured_simulator, tuple):
+        results[labels[0]], details = measured_simulator
+    rows = []
+    for label, measurement in sorted(results.items(), key=lambda item: -(item[1]["bytes"] or 0)):
+        size = measurement["bytes"]
+        status = {"complete": "Measured", "partial": "Partial lower bound",
+                  "unmarked": "Mole scan completeness unreported",
+                  "absent": "Folder absent", "unavailable": "Unavailable"}.get(
+                      measurement["status"], measurement["status"])
+        rows.append((label, gb(size) if size is not None else "—", status))
+    heading = "Urgent" if free < URGENT_FREE else "Preview"
+    lines = [f"# is-clean-my-mac · {heading} disk triage", "",
+             local_timestamp(datetime.now(timezone.utc)), "",
+             f"**{gb(free)} free** · urgent threshold below {gb(URGENT_FREE)}", "",
+             *usage_table(rows), ""]
+    if isinstance(devices, list):
+        lines.extend(simulator_review(details, devices, recommend_reset=False))
+    else:
+        lines.append(f"Xcode simulator inventory · {devices['status'].lower()}.")
+    lines += ["", "Folder sizes are measurements. Docker reports a reclaimable estimate.",
+              "Review simulator UUIDs, completed CI outputs and Git ownership before approving exact removals."]
+    return "\n".join(lines) + "\n"
+
+
 def check(mole, notifications):
+    deadline = monotonic() + TRIAGE_SECONDS
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (DATA_DIR / "check.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        free = startup_available()
+        if free < URGENT_FREE:
+            review = urgent_report(mole, free, deadline)
+            atomic_write(DATA_DIR / "latest.md", review.encode())
+            atomic_write(DATA_DIR / "latest-alert.md", review.encode())
+            print(review, end="", flush=True)
+            if notifications:
+                try:
+                    probe_command(["/usr/bin/osascript", "-e", 'display notification "Open the latest disk triage." with title "is-clean-my-mac · Urgent"'], deadline)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            return
+        if not mole:
+            raise ValueError("Mole executable not found")
         version = macos_mole_version(run([mole, "--version"]))
         history_path = DATA_DIR / "history.json"
         history = json.loads(history_path.read_text()) if history_path.exists() else []
@@ -868,6 +998,9 @@ def main():
                           metavar="SECONDS", help="Limit per Mole preview (default 60)")
     checker = commands.add_parser("check", description="Measure and write a local alert report")
     checker.add_argument("--notify", action="store_true")
+    triage = commands.add_parser("triage", help="Preview historical disk buildup in at most one minute")
+    triage.add_argument("--timeout", type=int, default=TRIAGE_SECONDS, choices=range(1, TRIAGE_SECONDS + 1),
+                        metavar="SECONDS", help="Shared wall-clock budget (default 60)")
     measurement = commands.add_parser("measure", description="Record one named batch's filesystem change")
     measurement.add_argument("phase", choices=("before", "after", "follow-up", "cancel"))
     measurement.add_argument("--batch", required=True)
@@ -884,7 +1017,7 @@ def main():
     installer.add_argument("--plan", action="store_true", help="Show the install or update plan")
     installer.add_argument("--revision", help="Full Git commit of the reviewed checkout")
     installer.add_argument("--expect-plan", help="Apply only this previously reviewed plan fingerprint")
-    for command in (installer, checker, ranker, reviewer):
+    for command in (installer, checker, ranker, reviewer, triage):
         command.add_argument("--mole", default="mo", help="Mole executable")
 
     args = parser.parse_args()
@@ -898,6 +1031,11 @@ def main():
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
         elif args.command == "usage" and args.folder is None:
             usage(None, None, args.limit, args.timeout)
+        elif args.command == "triage":
+            deadline = monotonic() + args.timeout
+            print(urgent_report(shutil.which(args.mole), startup_available(), deadline), end="")
+        elif args.command == "check":
+            check(shutil.which(args.mole), args.notify)
         elif args.command in ("update", "install"):
             if not Path(__file__).with_name("disk_watch_install.py").is_file():
                 parser.error(f"Run {args.command} from the reviewed InnoSage Labs example checkout")
@@ -913,8 +1051,6 @@ def main():
                 cleanup_review(mole, args.timeout)
             elif args.command == "usage":
                 usage(mole, args.folder, args.limit, args.timeout)
-            else:
-                check(mole, args.notify)
     except BlockingIOError:
         if args.command == "check":
             print("A Disk Watch check is already running.")
