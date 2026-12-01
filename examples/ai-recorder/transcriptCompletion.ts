@@ -42,13 +42,14 @@ type ReadFiles = {
   readSpeakers(): Promise<SpeakerResult | undefined>;
 };
 type CompletionFiles = ReadFiles & {
+  assertRecordingAvailable?(): void;
   writeOriginal(transcript: string): Promise<void>;
   writeSpeakers(speakerLabeling: SpeakerResult | undefined): Promise<void>;
 };
 
 const activeCompletions = new Map<string, Promise<unknown>>();
 
-function inCompletionLane<T>(key: string, action: () => Promise<T>) {
+export function inCompletionLane<T>(key: string, action: () => Promise<T>) {
   const previous = activeCompletions.get(key) ?? Promise.resolve();
   const work = previous.then(action);
   const settled = work.catch(() => undefined);
@@ -85,6 +86,7 @@ export function persistTranscriptCompletion(
   result: { state: 'COMPLETED'; transcript: unknown; speakerLabeling?: unknown },
 ): Promise<CompletedTranscript> {
   return inCompletionLane(key, async () => {
+    files.assertRecordingAvailable?.();
     const saved = await readCommitted(files);
     if (saved) return saved;
     const transcript = result.transcript;

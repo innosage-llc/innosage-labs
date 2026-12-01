@@ -7,6 +7,16 @@ import type { CapturePersistence } from './finalizedCapture';
 const journalSuffix = '.stop-requested';
 const namePattern = /^Recording-\d{13}-[a-f0-9-]{36}\.m4a$/i;
 
+/** Forget the capture source and its Stop marker when the matching Library item is deleted. */
+export function forgetLocalCapture(recordingName: string) {
+  if (!namePattern.test(recordingName)) return;
+  const pending = new Directory(Paths.document, 'ExpoAudio');
+  const source = new File(pending, recordingName);
+  const journal = new File(pending, recordingName + journalSuffix);
+  if (source.exists) source.delete();
+  if (journal.exists) journal.delete();
+}
+
 export function getFinalizedCapture(
   recorder: AudioRecorder, options: Parameters<AudioRecorder['prepareToRecordAsync']>[0],
 ): CapturePersistence {

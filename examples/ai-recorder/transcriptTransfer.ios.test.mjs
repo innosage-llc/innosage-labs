@@ -26,6 +26,8 @@ class Directory extends Entry {
 
 class File extends Entry {
   create() { files.set(this.uri, { content: '', time: Date.now() }); }
+  get exists() { return files.has(this.uri); }
+  async text() { return files.get(this.uri)?.content; }
   get lastModified() { return files.get(this.uri)?.time; }
   async write(content) {
     await Promise.resolve();
@@ -45,7 +47,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
   const code = `export const { ${packages[specifier]} } = globalThis.iosMarkdownTestModules;`;
   return { url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true };
 } });
-const { pruneTranscriptShareCache, transferTranscript } = await import('./transcriptTransfer.ios.ts');
+const { forgetLocalTranscriptShares, pruneTranscriptShareCache, transferTranscript } = await import('./transcriptTransfer.ios.ts');
 hooks.deregister();
 
 beforeEach(() => {
@@ -99,4 +101,16 @@ test('failed transfer cleans its temporary attachment; retries create distinct U
   assert.equal(await transferTranscript('Transcript.md', 'latest revision', false), 'dismissed');
   assert.notEqual(shown[1], shown[0]);
   assert.equal(files.get(shown[1]).content, 'latest revision');
+});
+
+test('deletion forgets only app-owned transcript attachments from the selected recording', async () => {
+  const urls = [];
+  chooser = async uri => { urls.push(uri); };
+  await transferTranscript('Transcript.md', 'First revision', false, 'first.m4a');
+  await transferTranscript('Transcript.md', 'Second revision', false, 'first.m4a');
+  await transferTranscript('Transcript.md', 'Other recording', false, 'second.m4a');
+  await forgetLocalTranscriptShares('first.m4a');
+  assert.equal(files.has(urls[0]), false);
+  assert.equal(files.has(urls[1]), false);
+  assert.equal(files.get(urls[2]).content, 'Other recording');
 });

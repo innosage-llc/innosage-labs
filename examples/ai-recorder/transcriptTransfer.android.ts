@@ -13,7 +13,7 @@ export async function readTranscriptSidecar(file: File) {
   return (await transfer().readSidecar(file.name)) ?? undefined;
 }
 
-export function transferTranscript(filename: string, markdown: string, save: boolean) {
+export function transferTranscript(filename: string, markdown: string, save: boolean, _recordingName?: string) {
   return transfer().exportMarkdown(filename, markdown, save);
 }
 

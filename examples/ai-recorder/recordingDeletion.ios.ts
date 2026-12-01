@@ -1,0 +1,86 @@
+import { Directory, File, Paths } from 'expo-file-system';
+import * as SecureStore from 'expo-secure-store';
+import { inCompletionLane } from './transcriptCompletion';
+import { savedSummaryFiles } from './savedRecordingDocuments';
+import { forgetLocalProSession } from './ProClient';
+import { forgetLocalAudioShares } from './recordingShare';
+import { forgetLocalTranscriptShares } from './transcriptTransfer.ios';
+import { forgetLocalCapture } from './finalizedCapture.ios';
+
+const markerSuffix = '.delete-pending';
+const sidecars = ['.name', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json'];
+
+function verifiedName(name: string) {
+  return /^[^/\\]+\.m4a$/i.test(name);
+}
+
+function markerFor(recording: File) {
+  return new File(recording.parentDirectory, recording.name + markerSuffix);
+}
+
+export function recordingDeletionPending(recording: File) {
+  return markerFor(recording).exists;
+}
+
+async function removeOperation(recording: File) {
+  const key = 'transcription.' + recording.name;
+  const saved = await SecureStore.getItemAsync(key);
+  if (saved?.startsWith('{')) {
+    let operation: { lane?: string; id?: string } | undefined;
+    try { operation = JSON.parse(saved); } catch { /* Remove the unreadable recovery receipt below. */ }
+    if (operation?.lane === 'pro' && typeof operation.id === 'string' && /^[a-zA-Z0-9-]+$/.test(operation.id)) {
+      await forgetLocalProSession(SecureStore, recording.name, operation.id);
+    }
+  }
+  await SecureStore.deleteItemAsync(key);
+}
+
+export async function deleteLocalRecording(recording: File, recordings: Directory, label?: string) {
+  const canonical = new Directory(Paths.document, 'recordings');
+  if (recordings.uri !== canonical.uri || !verifiedName(recording.name) ||
+      new File(recordings, recording.name).uri !== recording.uri) {
+    throw new Error('Recording does not belong to the Library.');
+  }
+  const marker = markerFor(recording);
+  const original = new File(recordings, recording.name + '.original.txt');
+  await inCompletionLane(original.uri, async () => {
+    if (!marker.exists) {
+      if (!recording.exists) return;
+      await marker.write(label ?? recording.name);
+    }
+    await forgetLocalAudioShares(recording, (await marker.text()) || recording.name);
+    await forgetLocalTranscriptShares(recording.name);
+    await removeOperation(recording);
+    const summary = new File(recordings, recording.name + '.summary.json');
+    const pendingSummaries = recordings.list().filter(file => file instanceof File &&
+      file.name.startsWith(summary.name + '.') && file.name.endsWith('.json.pending'));
+    for (const file of [
+      ...sidecars.flatMap(suffix => [
+        new File(recordings, recording.name + suffix),
+        new File(recordings, recording.name + suffix + '.pending'),
+      ]),
+      ...savedSummaryFiles(summary),
+      ...pendingSummaries,
+    ]) {
+      if (file.exists) file.delete();
+    }
+    // Keep the original available until the associated local data is removed.
+    // The marker makes an interrupted operation retryable.
+    forgetLocalCapture(recording.name);
+    if (recording.exists) recording.delete();
+    if (marker.exists) marker.delete();
+  });
+}
+
+export async function recoverRecordingDeletions(recordings: Directory) {
+  if (!recordings.exists) return;
+  let failed = false;
+  for (const marker of recordings.list()) {
+    if (!(marker instanceof File) || !marker.name.endsWith(markerSuffix)) continue;
+    const filename = marker.name.slice(0, -markerSuffix.length);
+    if (!verifiedName(filename)) continue;
+    try { await deleteLocalRecording(new File(recordings, filename), recordings); }
+    catch { failed = true; }
+  }
+  if (failed) throw new Error('Could not finish a recording deletion.');
+}
