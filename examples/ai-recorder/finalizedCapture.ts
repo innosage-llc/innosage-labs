@@ -1,6 +1,7 @@
 import type { AudioRecorder } from 'expo-audio';
 export type CapturePersistence = {
   recover(): Promise<unknown>;
+  beforeStop?(): void;
   prepare(): Promise<void>;
   save(uri: string): Promise<string>;
 };
