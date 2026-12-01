@@ -78,7 +78,10 @@ for (const environment of ['staging', 'production']) test(environment + ' reader
     assert.equal(access(op, scope).scope, undefined);
   }
   const other = services[environment === 'staging' ? 'production' : 'staging'];
-  assert.ok(access({ ...operation, workerURL: other.workerURL }, scope).message.includes(other.label));
+  assert.equal(access({ ...operation, workerURL: other.workerURL }, scope).message,
+    `This meeting belongs to ${other.label}. Select that service and its original Pro account in Settings, then reopen this transcript.`);
+  assert.match(deviceReaderAccess(operation, undefined, null, false, original, result, 'production').message, /Select that service/);
+  if (environment === 'production') assert.match(deviceReaderAccess(operation, 'staging', scope, false, original, result, 'staging').message, /does not support/);
   for (const owner of [null, '2'.repeat(64)]) assert.match(access(operation, owner).message, /restore the (Staging|Production) Pro account/);
   assert.match(access(operation, undefined).message, /Checking/);
   assert.match(access({ ...operation, identifySpeakers: false }, scope).message, /no completed speaker identification/);

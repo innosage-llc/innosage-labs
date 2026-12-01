@@ -22,7 +22,7 @@ export function deviceReaderAccess(operation: ProOperation | undefined, environm
   if (restoring) return { message: 'Checking the saved transcription…' } as const;
   const originalRealm = (['staging', 'production'] as const).find(id => services[id].workerURL === operation?.workerURL);
   if (originalRealm && operation?.lane === 'pro' && /^[a-f0-9]{64}$/.test(operation.accountScope)) {
-    if (!buildRealm || (originalRealm === 'production' && buildRealm !== environment)) {
+    if (!buildRealm || (originalRealm === 'production' && buildRealm !== 'production')) {
       return { message: `This build does not support voice profiles for ${services[originalRealm].label} meetings.` } as const;
     }
     if (originalRealm !== environment) {
