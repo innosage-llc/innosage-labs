@@ -41,22 +41,23 @@ From this directory:
 ```sh
 python3 disk_watch.py help
 python3 disk_watch.py usage
-python3 disk_watch.py usage "$HOME/Library" --limit 8
+python3 disk_watch.py usage "$HOME/Library" --limit 8 --timeout 120
 ```
 
 Ask an agent with the installed skill for the **user manual** to see the same
 first-use menu. A direct question such as “what's taking up space?” runs the
 usage report immediately and saves `latest-usage.md` in Application Support.
 It starts with macOS's startup disk capacity, used and available space.
-It then ranks folders on the startup Data volume, breaks down Home, and
-reports how the folder estimates compare with the volume allocation. Folder
-scans stay on that volume and run with a time limit. Partial or unavailable
-readings are labeled. Shared APFS blocks, snapshots and protected folders can
-affect the comparison. [Apple's APFS storage guide](https://support.apple.com/guide/mac-help/sysp560a2952/mac)
+One table ranks the largest measured locations, explains common folders,
+and includes other APFS storage and space the scan could not attribute.
+The overview stays on the startup Data volume and defaults to a 35-second
+scan budget. Use `usage --timeout 120` for a deeper pass. Partial readings
+and coverage estimates are labeled. [Apple's APFS storage guide](https://support.apple.com/guide/mac-help/sysp560a2952/mac)
 
 For cleanup questions, choose one folder from the ranking and pass its path
 to `usage` to see its measured size and largest children using Mole. Nested
-sizes are included in their parent. When available, a preview for the exact
+sizes are included in their parent. Use the Mole skill for focused analysis
+and preview guidance. When available, a preview for the exact
 cleanup target estimates reclaimable space.
 
 ## Schedule it

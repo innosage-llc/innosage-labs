@@ -30,14 +30,20 @@ If the runtime is missing, show the first-time setup prompt from that example.
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" usage
 ```
 
-Use the report from this run in `latest-usage.md` under Application Support. Lead with the startup disk's
-total, used and available space. Then show the largest folders, the separate
-allocation for macOS and other APFS volumes when available, and the difference
-between the folder scan and the system total for that volume. Home rows are
-included in their parent. Preserve partial and unavailable readings and the
-stated coverage. Report folder names and sizes. For a focused breakdown, pass
-an exact folder, such as `usage "$HOME/Library"`. For a partial startup report,
-show the available evidence and offer a focused scan of a relevant folder.
+Lead with the startup disk's total, used and available space. Use the single
+**Location | Size | Details** table in `latest-usage.md` from this run. Show
+the largest measured locations first, then the other APFS allocation and
+the unattributed space. Preserve partial readings and the stated coverage.
+Use folder names, sizes, and verified explanations. Count parent and child
+readings once in startup totals.
+
+Read the installed `mole` skill and its macOS reference for focused scans and
+cleanup previews. For a requested drill-down, or when a material gap has a
+relevant folder to inspect and the user authorizes a deeper pass, run
+`usage FOLDER --timeout 120`. This uses Mole's `analyze --json PATH` on the
+exact folder. Label Mole detail as a breakdown within its parent and keep it
+separate from the macOS allocation total. Use `usage --timeout 120` to give a
+slow startup overview more time when requested.
 
 ## Review an alert
 
