@@ -1,61 +1,9 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { CapturePhase } from './navigation';
-import { RecorderGlyph } from './RecorderGlyph';
-import { useTheme } from './theme';
+import { RecordingTransport } from './RecordingTransport';
 
-/** Same Record control/label and theme; disabled because native storage is absent.
+/** Same 96-unit circular transport geometry in neutral disabled tones; native capture is absent on web.
  * This is the normal product home, not a separate smoke-test screen.
  */
 export function RecordControl({ phase }: { phase: CapturePhase; onPress: () => void }) {
-  const { palette, spacing, typography } = useTheme();
-  const label = phase === 'recording' ? 'Stop & save' : 'Start recording';
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: true }}
-      disabled
-      testID="carbon-record-control"
-      style={[styles.button, { padding: spacing.md, gap: spacing.md }]}
-    >
-      <View
-        style={[
-          styles.circle,
-          {
-            backgroundColor: palette.surfaceContainer,
-            borderColor: palette.outlineVariant,
-          },
-        ]}
-      >
-        <RecorderGlyph
-          name={phase === 'recording' ? 'stop' : 'fiber_manual_record'}
-          color={palette.onSurfaceVariant}
-        />
-      </View>
-      <Text style={[typography.heading, styles.label, { color: palette.onSurfaceVariant }]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
+  return <RecordingTransport phase={phase} unavailable />;
 }
-
-const styles = StyleSheet.create({
-  button: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    maxWidth: '100%',
-  },
-  circle: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: {
-    textAlign: 'center',
-  },
-});
