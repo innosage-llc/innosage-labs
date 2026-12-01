@@ -41,8 +41,24 @@ export function readFreeOperation(saved: unknown): FreeOperation | LegacyFreeOpe
   throw new Error('Could not recover this transcription’s original service and identity.');
 }
 
+type FreeTargets = Readonly<Partial<Record<InnoSageServiceId, string>>>;
+
+export function recorderFreeTargets(
+  allowed: Readonly<Record<InnoSageServiceId, string>>,
+  inputs: FreeTargets,
+  mode: 'ios-store' | 'android' | 'other',
+): FreeTargets {
+  const staging = inputs.staging?.replace(/\/$/, '');
+  const production = inputs.production?.replace(/\/$/, '');
+  return {
+    staging: mode !== 'ios-store' && staging === allowed.staging ? allowed.staging : undefined,
+    production: (mode === 'ios-store' || mode === 'android') && production === allowed.production
+      ? allowed.production : undefined,
+  };
+}
+
 type Dependencies = {
-  targets: Readonly<Partial<Record<InnoSageServiceId, string>>>;
+  targets: FreeTargets;
   store: {
     getItemAsync(key: string): Promise<string | null>;
     setItemAsync(key: string, value: string): Promise<void>;

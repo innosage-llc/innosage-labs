@@ -101,7 +101,7 @@ test('opening Transcript reads local state and does not activate a guest', async
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation,
       selectedService: async () => 'production',
       serviceForWorker: url => { assert.equal(url, denied.workerURL); return 'staging'; },
-      clientForService: () => ({ profile: async () => undefined }), supportsProUpload: true,
+      clientForService: () => ({ profile: async () => undefined }), iosAppStore: false, supportsPro: true,
       setService: service => services.push(service),
       setIdentifySpeakers() {}, setOperation() {}, setPaidOperation() {}, setFreeOperation() {},
       setUsePro() {}, setProAvailable: value => { hasProProfile = value; }, setServiceReady() {},
@@ -149,13 +149,13 @@ test('a surviving saved edit opens its export actions without starting or restor
 test('Free submission checks known limits and binds access before upload', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function save() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, iosAppStore = false }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
     const dependencies = {
-      service, connecting: false, supportsProUpload: true, usePro: false, serviceReady: true,
+      service, connecting: false, iosAppStore, supportsPro: !iosAppStore, usePro: false, serviceReady: true,
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers: false,
@@ -189,6 +189,10 @@ test('Free submission checks known limits and binds access before upload', async
     const retry = await run({ service, state: 'RESERVED', resumed: true });
     assert.deepEqual(retry.events, ['restore', ['save', retry.prior], ['upload', retry.prior]]);
   }
+  const publicUpload = await run({ service: 'production', iosAppStore: true });
+  const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...publicUpload.guest };
+  assert.deepEqual(publicUpload.events, ['guest', ['save', freshOperation], ['upload', freshOperation]]);
+  assert.deepEqual((await run({ service: 'staging', iosAppStore: true })).events, []);
 });
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
@@ -211,7 +215,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     let message;
     const prior = previous ? { lane: 'pro', id: 'original-operation' } : undefined;
     const dependencies = {
-      connecting: false, supportsProUpload: true, usePro: true, serviceReady: true,
+      connecting: false, iosAppStore: false, supportsPro: true, usePro: true, serviceReady: true,
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
       committedResult: async () => undefined, recording: { size: 1234 },
@@ -263,5 +267,30 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       if (previous) assert.equal(saved[0].id, prior.id);
       assert.match(message, /check the same operation before retrying/);
     }
+  }
+});
+
+test('the public iPhone app reads saved results locally and never resumes old Staging jobs', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const body = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
+  for (const committed of [undefined, { state: 'COMPLETED', transcript: 'Synthetic transcript.' }]) {
+    const events = [];
+    const dependencies = {
+      active: true, iosAppStore: true, useMeetingReader: false,
+      committedResult: async () => committed,
+      showCompletion: async result => { assert.equal(result, committed); events.push('result'); },
+      setServiceReady: () => events.push('ready'),
+      setMessage: message => { assert.match(message, /earlier service or build/); events.push('blocked'); },
+      operationKey: 'local-recording',
+      SecureStore: { getItemAsync: () => {
+        assert.equal(committed, undefined);
+        events.push('read-job');
+        return '113e4567-e89b-42d3-a456-426614174000';
+      } },
+      readFreeOperation,
+    };
+    const restore = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
+    await restore();
+    assert.deepEqual(events, committed ? ['result', 'ready'] : ['read-job', 'blocked']);
   }
 });

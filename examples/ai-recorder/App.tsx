@@ -30,6 +30,7 @@ import { getDocumentAsync } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { getCaptureSession } from './captureOwner';
+import { iosAppStore } from './ReleaseMode';
 
 // Web launch/navigation is supported; native filesystem capture/import is not.
 // Never construct the native Directory at Web module initialization.
@@ -493,7 +494,7 @@ function RecorderScreen() {
           onValueChangeFinished: finishSeek,
         } : undefined}
       /> : null}
-      {showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
+      {!iosAppStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
       {transcriptRoute ? <Transcript key={transcriptRoute.file.uri} onTranscribeAgain={() => transcribeAgain(transcriptRoute.file)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
         recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
         initialDocument={transcriptRoute.destination}
@@ -525,12 +526,26 @@ function RecorderScreen() {
             disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
         </ScrollView>
       ) : Platform.OS === 'ios' ? (
-        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg }}>
+        <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>
           <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)} onOpen={() => { ++playRequest.current; pausePlayback(); }} />
-          <SettingsRow title="Transcription service" value={currentServiceText} disclosure
-              disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
+            {iosAppStore ? (
+              <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs }}>
+                <Text accessibilityRole="header" style={[typography.body, { color: palette.text, fontWeight: '600' }]}>Transcription service</Text>
+                <Text style={[typography.body, { color: palette.muted }]}>{currentServiceText}</Text>
+              </View>
+            ) : (
+              <>
+                <DeviceVoiceSettings recordings={summaries} busy={phase !== 'idle' || showPro} key={String(showPro)} onOpen={() => { ++playRequest.current; pausePlayback(); }} />
+                <SettingsRow title="Transcription service" value={currentServiceText} disclosure
+                  disabled={phase !== 'idle'} onPress={() => setShowPro(true)} />
+              </>
+            )}
           </View>
+          {iosAppStore ? (
+            <Text style={[typography.dayLabel, { color: palette.muted, paddingHorizontal: spacing.lg }]}>
+              InnoSage processes audio only when you choose to transcribe a recording. The original recording remains on this phone.
+            </Text>
+          ) : null}
         </ScrollView>
       ) : <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>Services and access</Text>
