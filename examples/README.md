@@ -5,6 +5,7 @@ This is an **index**, not a mirror. The original project README, code, versions,
 | Project | What you can try | Canonical source | Notes |
 | --- | --- | --- | --- |
 | **Paper Street · 纸上街巷** | Fold a breakfast stall out of a photo, print the card or export a five-second vertical film | [Open the example](paper-street/README.md) | Original three-layer artwork, local photos, A4 PDF and MP4 |
+| **Double Exposure · 山眠** | Rotate a bronze sculpture until the seated cat becomes the Chinese character 山 | [Open the optical bench](double-exposure/README.md) | Verified solid, STL, A4 lighting guide and original eight-second film |
 | **AI Recorder** | Android screen-lock and background recording, with offline M4A playback | [Runnable Expo sample](ai-recorder/README.md) | Android first; recordings stay on the device |
 | **is-clean-my-mac** | Rank the largest folders, preview cleanup, and watch for simulator and home Git growth | [Runnable example and agent skill](is-clean-my-mac/README.md) | Local reports and optional daily alerts |
 | **AI CMO Workbench (private-LAN lab)** | Expo Web/Android + Python single-process WAL + local Qwen + OpenAI CMO | [Isolated runnable example](ai-cmo-workbench/README.md) | Mac Studio/LAN only; APK first, iOS TODO; never commit real recordings/secrets |
