@@ -11,13 +11,13 @@ export function ServiceChoice({ service, busy, onChange, canSelect }: ServiceCho
   const options = serviceOrder.filter(id => canSelect(id) || service === id);
 
   return (
-    <View style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+    <View style={[styles.group, { backgroundColor: palette.surfaceContainerLow, borderColor: palette.outlineVariant }]}>
       {options.map((id, index) => {
         const selectable = canSelect(id);
         const selected = service === id;
         return (
           <View key={id}>
-            {index > 0 ? <View style={[styles.divider, { backgroundColor: palette.border, marginLeft: 16 }]} /> : null}
+            {index > 0 ? <View style={[styles.divider, { backgroundColor: palette.outlineVariant, marginLeft: 16 }]} /> : null}
             <SettingsRow title={services[id].label} selected={selected} disabled={busy || !selectable}
               onPress={() => onChange(id)} />
           </View>

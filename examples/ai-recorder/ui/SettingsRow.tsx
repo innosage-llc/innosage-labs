@@ -11,8 +11,8 @@ export function SettingsRow({ title, value, disclosure, disabled, onPress }: Set
   const { mode, palette } = useTheme();
   return <Host matchContents={{ vertical: true }} colorScheme={mode}>
     <ListItem onPress={disabled ? undefined : onPress} supportingText={value}
-      colors={{ containerColor: palette.background, contentColor: palette.text, supportingContentColor: palette.muted }}
-      trailing={disclosure ? <Icon name={Chevron} size={24} color={palette.muted} /> : undefined}>
+      colors={{ containerColor: palette.background, contentColor: palette.onSurface, supportingContentColor: palette.onSurfaceVariant }}
+      trailing={disclosure ? <Icon name={Chevron} size={24} color={palette.onSurfaceVariant} /> : undefined}>
       <Text textStyle={{ fontWeight: '600' }}>{title}</Text>
     </ListItem>
   </Host>;

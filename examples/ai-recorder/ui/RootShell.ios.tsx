@@ -12,7 +12,7 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
   const { palette, mode } = useTheme();
   return <View style={{ flex: 1, backgroundColor: palette.background }}>
     <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} />
-    <Host style={{ flex: 1 }} colorScheme={mode}>
+    <Host style={{ flex: 1 }} colorScheme={mode} seedColor={palette.primary}>
       <TabView selection={selected} onSelectionChange={value => {
         if (enabled && destinations.some(item => item.id === value)) onSelect(value as RootDestination);
       }} modifiers={[disabled(!enabled)]}>

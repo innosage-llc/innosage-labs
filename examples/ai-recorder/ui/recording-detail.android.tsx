@@ -24,11 +24,11 @@ function DetailAction({ label, recording, icon, disabled, onPress }: {
   const { palette, mode, spacing, typography } = useTheme();
   return <Host colorScheme={mode} matchContents={{ vertical: true }} style={{ width: '100%' }}>
     <TextButton onClick={onPress} enabled={!disabled}
-      colors={{ contentColor: palette.text, disabledContentColor: palette.muted }}
+      colors={{ contentColor: palette.onSurface, disabledContentColor: palette.onSurfaceVariant }}
       contentPadding={{ start: 0, end: 0, top: spacing.sm, bottom: spacing.sm }}
       modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), semantics({ contentDescription: `${label} for ${recording}` })]}>
       <Row modifiers={[fillMaxWidth()]} verticalAlignment="center" horizontalArrangement={{ spacedBy: spacing.lg }}>
-        <Icon source={icon} size={24} tint={disabled ? palette.muted : palette.text} />
+        <Icon source={icon} size={24} tint={disabled ? palette.onSurfaceVariant : palette.onSurface} />
         <Text style={typography.body}>{label}</Text>
       </Row>
     </TextButton>
@@ -57,20 +57,20 @@ export function RecordingDetail({
   const duration = seek?.max ?? metadataDuration;
   const knownDuration = knownRecordingDuration(duration);
   const action = playing ? 'Pause' : 'Play';
-  const divider = { height: StyleSheet.hairlineWidth, backgroundColor: palette.border };
+  const divider = { height: StyleSheet.hairlineWidth, backgroundColor: palette.outlineVariant };
 
   return <Modal onRequestClose={onBack}>
     <DetailShell title="Recording" quietTitle backLabel="Back to Library" onBack={onBack}>
       <ScrollView contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingHorizontal: spacing.xxl, paddingTop: spacing.xxl, paddingBottom: spacing.xxxl }}>
-        {dateLabel ? <NativeText style={[typography.dayLabel, { color: palette.muted, marginBottom: spacing.lg }]}>
+        {dateLabel ? <NativeText style={[typography.dayLabel, { color: palette.onSurfaceVariant, marginBottom: spacing.lg }]}>
           {title === time ? dateLabel : `${dateLabel} · ${time}`}
         </NativeText> : null}
         <NativeText accessibilityRole="header" selectable textBreakStrategy="simple"
-          style={[typography.title, { color: palette.text, fontWeight: '600' }]}>
+          style={[typography.title, { color: palette.onSurface, fontWeight: '600' }]}>
           {title}
         </NativeText>
-        <NativeText style={[typography.dayLabel, { color: palette.muted, marginTop: spacing.lg }]}>
+        <NativeText style={[typography.dayLabel, { color: palette.onSurfaceVariant, marginTop: spacing.lg }]}>
           M4A audio · On this device
         </NativeText>
 
@@ -79,31 +79,44 @@ export function RecordingDetail({
           {knownDuration && duration !== undefined ? <>
             {seek ? <PlaybackSeek {...seek} enabled={!disabled} useRecordingPalette label={`Playback position for ${title}`} />
               : <View style={{ alignSelf: 'stretch', height: 48, justifyContent: 'center' }} importantForAccessibility="no-hide-descendants">
-                <View style={{ height: 4, borderRadius: spacing.xs, backgroundColor: palette.controlBorder }} />
+                <View style={{ height: 4, borderRadius: spacing.xs, backgroundColor: palette.surfaceContainerHighest }} />
               </View>}
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm }}>
               <NativeText accessibilityLabel={`Elapsed ${formatRecordingTime(seek?.value ?? 0)}`}
-                style={[typography.caption, { color: palette.muted, fontVariant: ['tabular-nums'] }]}>
+                style={[typography.caption, { color: palette.onSurfaceVariant, fontVariant: ['tabular-nums'] }]}>
                 {formatRecordingTime(seek?.value ?? 0)}
               </NativeText>
               <NativeText accessibilityLabel={`Duration ${knownDuration}`}
-                style={[typography.caption, { color: palette.muted, fontVariant: ['tabular-nums'] }]}>
+                style={[typography.caption, { color: palette.onSurfaceVariant, fontVariant: ['tabular-nums'] }]}>
                 {formatRecordingTime(duration)}
               </NativeText>
             </View>
-          </> : <NativeText style={[typography.caption, { color: palette.muted }]}>Duration unknown</NativeText>}
+          </> : <NativeText style={[typography.caption, { color: palette.onSurfaceVariant }]}>Duration unknown</NativeText>}
           <View style={{ marginTop: spacing.md }}>
             <Host matchContents colorScheme={mode}>
               <FilledIconButton enabled={!disabled} onClick={onTogglePlayback}
-                colors={{ containerColor: palette.accent, contentColor: palette.onAccent }}
+                colors={{
+                  containerColor: palette.primary,
+                  contentColor: palette.onPrimary,
+                  disabledContainerColor: palette.surfaceContainerHigh,
+                  disabledContentColor: palette.onSurfaceVariant,
+                }}
                 modifiers={[size(60, 60)]}>
                 <Icon source={playing ? PauseIcon : PlayIcon} size={28} contentDescription={`${action} ${title}`} />
               </FilledIconButton>
             </Host>
           </View>
         </View>
-        {message ? <NativeText accessibilityLiveRegion="polite" selectable
-          style={[typography.body, { color: palette.text, marginBottom: spacing.md }]}>{message}</NativeText> : null}
+        {message ? <View style={{
+          backgroundColor: palette.errorContainer,
+          borderRadius: 12,
+          borderCurve: 'continuous',
+          padding: spacing.md,
+          marginBottom: spacing.md,
+        }}>
+          <NativeText accessibilityLiveRegion="polite" selectable
+            style={[typography.body, { color: palette.onErrorContainer }]}>{message}</NativeText>
+        </View> : null}
         <View style={divider} />
         <DetailAction label="Share audio" recording={title} icon={ShareIcon} disabled={disabled || shareDisabled} onPress={onShare} />
         {documents ? <DetailAction label={documents.transcript} recording={title} icon={DocumentIcon}

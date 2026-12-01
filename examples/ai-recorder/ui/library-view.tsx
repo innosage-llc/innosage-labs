@@ -98,7 +98,7 @@ export function LibraryView({
             <Text
               accessibilityRole="header"
               style={[typography.dayLabel, {
-                color: palette.muted, paddingTop: spacing.lg, paddingBottom: spacing.sm,
+                color: palette.onSurfaceVariant, fontWeight: '600', paddingTop: spacing.lg, paddingBottom: spacing.sm,
               }]}
             >
               {recordingDayLabel(item.date, today)}
@@ -112,6 +112,8 @@ export function LibraryView({
         const metadata = [time, duration].filter(Boolean);
         const highlighted = uri === highlightedUri;
         const status = highlighted ? 'Just saved' : undefined;
+        const primaryInk = highlighted ? palette.onSecondaryContainer : palette.onSurface;
+        const secondaryInk = highlighted ? palette.onSecondaryContainer : palette.onSurfaceVariant;
 
         return (
           <Pressable
@@ -121,8 +123,8 @@ export function LibraryView({
             accessibilityState={{ disabled }}
             disabled={disabled}
             onPress={() => onOpenRecording(uri)}
-            android_ripple={{ color: palette.border }}
-            style={{
+            android_ripple={{ color: palette.surfaceContainerHighest }}
+            style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'flex-start',
               gap: spacing.md,
@@ -130,9 +132,10 @@ export function LibraryView({
               paddingHorizontal: spacing.md,
               paddingVertical: spacing.sm,
               borderRadius: spacing.md,
-              backgroundColor: highlighted ? palette.surface : undefined,
+              borderCurve: 'continuous',
+              backgroundColor: highlighted ? palette.secondaryContainer : pressed ? palette.surfaceContainerHigh : undefined,
               overflow: 'hidden',
-            }}
+            })}
           >
             <LibraryAudioIcon highlighted={highlighted} />
             <View style={{ flex: 1, minWidth: 0, gap: spacing.xs }}>
@@ -140,7 +143,7 @@ export function LibraryView({
                 textBreakStrategy="simple"
                 style={[
                   typography.heading,
-                  { color: palette.text },
+                  { color: primaryInk },
                   Platform.OS === 'android' && { fontWeight: '500' },
                 ]}
               >
@@ -153,7 +156,7 @@ export function LibraryView({
                       style={[
                         typography.caption,
                         {
-                          color: palette.muted,
+                          color: secondaryInk,
                           fontVariant: ['tabular-nums'],
                           flexShrink: 1,
                           maxWidth: '100%',
@@ -168,7 +171,7 @@ export function LibraryView({
                       style={[
                         typography.caption,
                         {
-                          color: palette.muted,
+                          color: secondaryInk,
                           fontVariant: ['tabular-nums'],
                           marginLeft: 'auto',
                           flexShrink: 0,
@@ -183,7 +186,7 @@ export function LibraryView({
                 </View>
               ) : null}
               {status ? (
-                <Text accessibilityLiveRegion="polite" style={[typography.caption, { color: palette.accent }]}>
+                <Text accessibilityLiveRegion="polite" style={[typography.caption, { color: palette.onSecondaryContainer, fontWeight: '600' }]}>
                   {status}
                 </Text>
               ) : null}

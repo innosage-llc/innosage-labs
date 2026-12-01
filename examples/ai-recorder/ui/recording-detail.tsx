@@ -1,4 +1,4 @@
-import { Modal, ScrollView, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { PlaybackSeek } from '../PlaybackSeek';
 import type { PlaybackSeekProps } from '../PlaybackSeek.types';
@@ -45,7 +45,7 @@ export function RecordingDetail({
             accessibilityRole="header"
             selectable
             textBreakStrategy="simple"
-            style={[typography.title, { color: palette.text }]}
+            style={[typography.title, { color: palette.onSurface }]}
           >
             {recording.label}
           </Text>
@@ -53,21 +53,28 @@ export function RecordingDetail({
             <View style={{ gap: spacing.xs }}>
               <PlaybackSeek {...activeSeek} enabled={!disabled} label={`Playback position for ${recording.label}`} />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm }}>
-                <Text style={[typography.body, { color: palette.text, fontVariant: ['tabular-nums'] }]}>
+                <Text style={[typography.body, { color: palette.onSurface, fontVariant: ['tabular-nums'] }]}>
                   {formatRecordingTime(activeSeek.value)}
                 </Text>
-                <Text style={[typography.body, { color: palette.muted, fontVariant: ['tabular-nums'] }]}>
+                <Text style={[typography.body, { color: palette.onSurfaceVariant, fontVariant: ['tabular-nums'] }]}>
                   {duration}
                 </Text>
               </View>
             </View>
           ) : (
-            <Text style={[typography.body, { color: palette.muted }]}>{duration}</Text>
+            <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>{duration}</Text>
           )}
           {message ? (
-            <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.text }]}>
-              {message}
-            </Text>
+            <View style={{
+              backgroundColor: palette.errorContainer,
+              borderRadius: 12,
+              borderCurve: 'continuous',
+              padding: spacing.md,
+            }}>
+              <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.onErrorContainer }]}>
+                {message}
+              </Text>
+            </View>
           ) : null}
           <RecordingActions
             label={recording.label}
@@ -77,7 +84,7 @@ export function RecordingDetail({
             onTranscript={onTranscript}
           />
           {onDelete ? (
-            <View style={{ paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: palette.border }}>
+            <View style={{ paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.outlineVariant }}>
               <RecordingDeleteAction
                 label={recording.label}
                 disabled={disabled || shareDisabled}
@@ -86,7 +93,12 @@ export function RecordingDetail({
             </View>
           ) : null}
         </ScrollView>
-        <View style={{ padding: spacing.lg, borderTopWidth: 1, borderTopColor: palette.border }}>
+        <View style={{
+          padding: spacing.lg,
+          backgroundColor: palette.surfaceContainerLow,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: palette.outlineVariant,
+        }}>
           <ActionButton
             title={action}
             accessibilityLabel={`${action} ${recording.label}`}

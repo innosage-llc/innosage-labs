@@ -499,6 +499,9 @@ function RecorderScreen() {
   }, [destination, phase]);
 
   const showSavedFeedback = hasSavedFeedback(phase, handoff.savedUri, message);
+  const positiveNotice = showSavedFeedback
+    || message === 'Audio imported to this device.'
+    || message === 'Recording deleted from this iPhone.';
   const detailOwnsPlayer = detailUri !== undefined && playingFile === detailUri;
 
   return (
@@ -533,15 +536,15 @@ function RecorderScreen() {
         recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
         initialDocument={transcriptRoute.destination}
         backLabel="Back to recording details" onClose={() => setTranscriptRoute(undefined)} /> : null}
-      {phase === 'recording' && destination !== 'record' ? <View style={[styles.recordingBanner, { backgroundColor: palette.surface }]}>
+      {phase === 'recording' && destination !== 'record' ? <View style={[styles.recordingBanner, { backgroundColor: palette.liveContainer, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.outlineVariant }]}>
         <View style={{ flex: 1 }}>
-          <Text accessibilityLiveRegion="polite" style={{ color: palette.text, fontWeight: '700' }}>Recording · {formatRecordingTime(durationMillis / 1000)}</Text>
+          <Text accessibilityLiveRegion="polite" style={{ color: palette.onLiveContainer, fontWeight: '700', fontVariant: ['tabular-nums'] }}>Recording · {formatRecordingTime(durationMillis / 1000)}</Text>
         </View>
         <ActionButton title="Return" fullWidth={false} variant="text" onPress={() => navigate('record')} />
       </View> : null}
-      {message && destination !== 'record' && !detailRecording ? <View style={styles.notice}>
-        <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{message}</Text>
-        {showSavedFeedback ? <ActionButton title="View in Library" variant="text"
+      {message && destination !== 'record' && !detailRecording ? <View style={[styles.notice, { backgroundColor: positiveNotice ? palette.inverseSurface : palette.errorContainer }]}>
+        <Text accessibilityLiveRegion="polite" selectable style={{ color: positiveNotice ? palette.inverseOnSurface : palette.onErrorContainer }}>{message}</Text>
+        {showSavedFeedback ? <ActionButton title="View in Library" variant="tonal"
           fullWidth={false} onPress={viewSavedRecording} /> : null}
       </View> : null}
       {destination === 'record' ? <RecordView
@@ -561,7 +564,7 @@ function RecorderScreen() {
         </ScrollView>
       ) : Platform.OS === 'ios' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>
-          <View style={[styles.iosGroup, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <View style={[styles.iosGroup, { backgroundColor: palette.surfaceContainerLow, borderColor: palette.outlineVariant }]}>
             {iosAppStore ? (
               <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs }}>
                 <Text accessibilityRole="header" style={[typography.body, { color: palette.text, fontWeight: '600' }]}>Transcription service</Text>
@@ -606,7 +609,7 @@ function RecorderScreen() {
 
 export default function App() {
   const scheme = useColorScheme();
-  const mode = Platform.OS === 'android' && scheme === 'dark' ? 'dark' : 'light';
+  const mode = Platform.OS !== 'web' && scheme === 'dark' ? 'dark' : 'light';
   return <SafeAreaProvider><ThemeProvider mode={mode}><RecorderScreen /></ThemeProvider></SafeAreaProvider>;
 }
 

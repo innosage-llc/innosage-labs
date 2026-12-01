@@ -30,8 +30,8 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
     <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} />
     <Host matchContents={{ vertical: true }} colorScheme={mode} style={{ width: '100%' }}>
       <TopAppBar windowInsets={{}} modifiers={[fillMaxWidth()]} colors={{
-        containerColor: palette.background, titleContentColor: quietTitle ? palette.muted : palette.text,
-        navigationIconContentColor: palette.text,
+        containerColor: palette.background, titleContentColor: quietTitle ? palette.onSurfaceVariant : palette.onSurface,
+        navigationIconContentColor: palette.onSurface,
       }}>
         {onBack ? <TopAppBar.NavigationIcon>
           <IconButton onClick={onBack} enabled={!backDisabled}>
@@ -69,11 +69,11 @@ export function RootNavigation({ selected, onSelect, enabled }: {
   // NavigationBar consumes the bottom system inset within this height.
   const navigationBarHeight = 56 + bottomInset;
   return <>
-    <View pointerEvents="none" style={{ height: StyleSheet.hairlineWidth, backgroundColor: palette.border }} />
+    <View pointerEvents="none" style={{ height: StyleSheet.hairlineWidth, backgroundColor: palette.outlineVariant }} />
     <Host matchContents={{ vertical: true }} colorScheme={mode} style={{ width: '100%' }}>
       <NavigationBar
-        containerColor={palette.background}
-        contentColor={palette.text}
+        containerColor={palette.surfaceContainerLow}
+        contentColor={palette.onSurface}
         tonalElevation={0}
         modifiers={[fillMaxWidth(), height(navigationBarHeight)]}
       >
@@ -81,8 +81,8 @@ export function RootNavigation({ selected, onSelect, enabled }: {
           selected={selected === destination.id} enabled={enabled}
           modifiers={[semantics({ contentDescription: destination.label })]}
           onClick={() => onSelect(destination.id)} colors={{
-            selectedIconColor: palette.accent,
-            selectedIndicatorColor: mode === 'light' ? '#E8DEF8' : '#4A4458', unselectedIconColor: palette.muted,
+            selectedIconColor: palette.onSecondaryContainer,
+            selectedIndicatorColor: palette.secondaryContainer, unselectedIconColor: palette.onSurfaceVariant,
           }}>
           <NavigationBarItem.Icon><Icon source={icons[destination.id]} size={24} /></NavigationBarItem.Icon>
         </NavigationBarItem>)}
