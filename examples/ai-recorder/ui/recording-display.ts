@@ -4,6 +4,7 @@ export type RecordingSummary = {
   /** Local recording or import timestamp, in epoch milliseconds. */
   createdAt?: number;
   durationSeconds?: number;
+  hasSavedTranscript?: boolean;
 };
 
 export function recordingDate(timestamp?: number) {

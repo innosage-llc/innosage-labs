@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text as NativeText, View } from 'react-native';
+import { Modal, Platform, ScrollView, StyleSheet, Text as NativeText, View } from 'react-native';
 import { PlaybackSeek } from '../PlaybackSeek';
 import { readRecordingDocumentActions, type RecordingDocumentActions } from '../savedRecordingDocuments';
 import { DetailShell } from './DetailShell';
@@ -32,12 +32,33 @@ export function RecordingDetail({
   const metadataDuration = recording.durationSeconds;
   const duration = seek?.max ?? metadataDuration;
   const knownDuration = knownRecordingDuration(duration);
+  const ios = Platform.OS === 'ios';
   const divider = { height: StyleSheet.hairlineWidth, backgroundColor: palette.outlineVariant };
+  const iosGroup = {
+    backgroundColor: palette.surfaceContainerLow,
+    borderColor: palette.outlineVariant,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+    borderCurve: 'continuous' as const,
+    overflow: 'hidden' as const,
+  };
+
+  const shareAction = <DetailAction label="Share audio" recording={title} icon="share"
+    disabled={disabled || shareDisabled} onPress={onShare} />;
+  const documentActions = documents ? <>
+    <DetailAction label={documents.transcript} recording={title} icon="article" disabled={disabled} onPress={onTranscript} />
+    {documents.summary ? <>
+      {ios ? <View style={divider} /> : null}
+      <DetailAction label="Open summary" recording={title} icon="article" disabled={disabled} onPress={onSummary} />
+    </> : null}
+  </> : null;
+  const deleteAction = onDelete ? <RecordingDeleteAction label={title}
+    disabled={disabled || shareDisabled} onDelete={onDelete} /> : null;
 
   return <Modal onRequestClose={onBack}>
     <DetailShell title="Recording" quietTitle compactBack backLabel="Back to Library" onBack={onBack}>
       <ScrollView contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingHorizontal: spacing.xxl, paddingTop: spacing.xxl, paddingBottom: spacing.xxxl }}>
+        contentContainerStyle={{ paddingHorizontal: ios ? spacing.lg : spacing.xxl, paddingTop: ios ? spacing.lg : spacing.xxl, paddingBottom: spacing.xxxl }}>
         {dateLabel ? <NativeText style={[typography.dayLabel, { color: palette.onSurfaceVariant, marginBottom: spacing.lg }]}>
           {title === time ? dateLabel : `${dateLabel} · ${time}`}
         </NativeText> : null}
@@ -87,14 +108,18 @@ export function RecordingDetail({
           <NativeText accessibilityLiveRegion="polite" selectable
             style={[typography.body, { color: palette.onErrorContainer, flexShrink: 1 }]}>{message}</NativeText>
         </View> : null}
-        <View style={divider} />
-        <DetailAction label="Share audio" recording={title} icon="share" disabled={disabled || shareDisabled} onPress={onShare} />
-        {documents ? <DetailAction label={documents.transcript} recording={title} icon="article"
-          disabled={disabled} onPress={onTranscript} /> : null}
-        {documents?.summary ? <DetailAction label="Open summary" recording={title} icon="article"
-          disabled={disabled} onPress={onSummary} /> : null}
-        {onDelete ? <View style={{ marginTop: spacing.lg, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.outlineVariant }}>
-          <RecordingDeleteAction label={title} disabled={disabled || shareDisabled} onDelete={onDelete} />
+        {ios ? <View style={{ gap: spacing.md }}>
+          {documentActions ? <View style={iosGroup}>{documentActions}</View> : null}
+          <View style={iosGroup}>{shareAction}</View>
+        </View> : <>
+          <View style={divider} />
+          {shareAction}
+          {documentActions}
+        </>}
+        {deleteAction ? <View style={ios
+          ? [iosGroup, { marginTop: spacing.xl }]
+          : { marginTop: spacing.lg, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.outlineVariant }}>
+          {deleteAction}
         </View> : null}
       </ScrollView>
     </DetailShell>

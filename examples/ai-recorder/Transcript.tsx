@@ -1,7 +1,7 @@
 import { DraftSummary } from './DraftSummary';
 import { SavedRecordingSummary, TranscriptSummary } from './TranscriptSummary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { recordingDurationMillis, supportsProUpload } from './NativeUpload';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { readTranscriptSidecar, transferTranscript } from './transcriptTransfer';
@@ -119,6 +119,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const needsPlainCopy = draftRevision > 0 && !hasDraftEditor;
   const exportPending = useRef(false);
   const android = Platform.OS === 'android';
+  const ios = Platform.OS === 'ios';
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= 1.3;
   const recordingUri = recording.uri;
   const original = new File(recording.parentDirectory, recording.name + '.original.txt');
   const summaryFile = new File(recording.parentDirectory, recording.name + '.summary.json');
@@ -628,23 +631,47 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const recordingMeta = recordedOn
     ? [recordingDayLabel(recordedOn, new Date()), recordingTimeLabel(recordedOn, 'minute')]
     : [];
-  const readerMeta = [...recordingMeta, complete ? 'Saved on this device' : knownRecordingDuration(recordingSummary?.durationSeconds)]
-    .filter(Boolean).join(' · ');
+  const readerMeta = [
+    ...recordingMeta,
+    editingReader ? undefined : complete ? 'Saved on this device' : knownRecordingDuration(recordingSummary?.durationSeconds),
+  ].filter(Boolean).join(' · ');
   const screenTitle = showOriginal ? 'Original transcript'
     : editingReader ? 'Edit transcript' : showSummaryTools ? 'Summary setup'
       : !complete && operation ? 'Transcription status' : 'Transcript';
+  const iosEditing = ios && editingReader;
+  const openEditor = () => {
+    if (showDraftEditor) setEditingDraft(true);
+    else if (needsPlainCopy) Alert.alert('Edit a plain-text copy?', 'A new recording in Library will hold your plain-text edits. The formatted revision stays with this recording.', [
+      { text: 'Cancel', style: 'cancel' }, { text: 'Make copy', onPress: () => prepareCopy(draft) },
+    ]);
+    else {
+      beforeEdit.current = draft;
+      setMessage('');
+      setEditingReader(true);
+    }
+  };
   const messageBackground = tone === 'success' ? palette.inverseSurface
     : tone === 'error' ? palette.errorContainer : palette.surfaceContainer;
   const messageInk = tone === 'success' ? palette.inverseOnSurface
     : tone === 'error' ? palette.onErrorContainer : palette.onSurface;
+  const headerProps = iosEditing ? {
+    leadingText: 'Cancel',
+    confirmAction: {
+      label: 'Save',
+      accessibilityLabel: 'Save revision',
+      onPress: () => { void save(); },
+      disabled: busy || revisionReadFailed || !dirty,
+    },
+  } : {};
   return (
     <Modal onRequestClose={requestClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
         <AppHeader title={screenTitle} quietTitle onBack={requestClose}
-          backLabel={(showOriginal || editingReader || showSummaryTools) ? 'Back to transcript' : backLabel}
-          backDisabled={!canGoBack} />
-        <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.xxl, gap: spacing.md }}>
+          backLabel={iosEditing ? 'Cancel editing' : (showOriginal || editingReader || showSummaryTools) ? 'Back to transcript' : backLabel}
+          backDisabled={!canGoBack}
+          {...headerProps} />
+        <KeyboardAvoidingView behavior={ios ? 'padding' : 'height'} style={{ flex: 1 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: ios ? spacing.lg : spacing.xxl, gap: spacing.md }}>
           <Text accessibilityRole="header"
             style={[typography.title, { color: palette.onSurface }]}>{recordingTitle}</Text>
           {readerMeta ? <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>{readerMeta}</Text> : null}
@@ -677,28 +704,42 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>
               {showSummaryTools ? null : editingReader ? <>
-                <Text style={[typography.caption, { color: palette.muted }]}>
+                <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { color: dirty ? palette.onSurface : palette.muted, fontWeight: dirty ? '600' : '400' }]}>
                   {dirty ? 'Unsaved changes' : hasSavedTranscriptEdit ? 'Saved revision' : 'New revision'}
                 </Text>
                 <TextInput accessibilityLabel="Transcript text" multiline editable={!revisionReadFailed && canEditTranscript(showOriginal, busy)}
                   value={draft} onChangeText={value => { setDraft(value); setDirty(value !== beforeEdit.current); }}
-                  style={[input, typography.body, { minHeight: 180, textAlignVertical: 'top' }]} />
-                <ActionButton title="Save revision" icon="check" variant="primary" disabled={busy || revisionReadFailed || !dirty} onPress={save} />
+                  style={[input, typography.body, { minHeight: ios ? 200 : 180, textAlignVertical: 'top' }]} />
+                {!ios ? <ActionButton title="Save revision" icon="check" variant="primary" disabled={busy || revisionReadFailed || !dirty} onPress={save} /> : null}
               </> : <>
                 {!publicStore && !showOriginal ? <RetranscribeAction disabled={busy || summaryLocked || preparingCopy} onPress={() => prepareCopy()} /> : null}
                 {!publicStore && !showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
+                {ios && !showOriginal ? (
+                  <View style={{ flexDirection: largeText ? 'column' : 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                    <ActionButton
+                      title={needsPlainCopy ? 'Edit a plain-text copy' : 'Edit transcript'}
+                      variant="primary"
+                      fullWidth={largeText}
+                      disabled={busy || revisionReadFailed || (showDraftEditor && !draftDocument)}
+                      onPress={openEditor}
+                    />
+                    <ActionButton
+                      title="View original"
+                      variant="tonal"
+                      fullWidth={largeText}
+                      disabled={busy}
+                      onPress={() => setShowOriginal(true)}
+                    />
+                  </View>
+                ) : null}
                 {numberedReader}
                 {!showOriginal ? <>
-                  <ActionButton title="View original" variant="text" fullWidth={false} disabled={busy} onPress={() => setShowOriginal(true)} />
-                  <ActionButton title={needsPlainCopy ? 'Edit a plain-text copy' : 'Edit transcript'} variant="text" fullWidth={false}
-                    disabled={busy || revisionReadFailed || (showDraftEditor && !draftDocument)}
-                    onPress={() => {
-                      if (showDraftEditor) setEditingDraft(true);
-                      else if (needsPlainCopy) Alert.alert('Edit a plain-text copy?', 'A new recording in Library will hold your plain-text edits. The formatted revision stays with this recording.', [
-                        { text: 'Cancel', style: 'cancel' }, { text: 'Make copy', onPress: () => prepareCopy(draft) },
-                      ]);
-                      else { beforeEdit.current = draft; setEditingReader(true); }
-                    }} />
+                  {!ios ? <>
+                    <ActionButton title="View original" variant="text" fullWidth={false} disabled={busy} onPress={() => setShowOriginal(true)} />
+                    <ActionButton title={needsPlainCopy ? 'Edit a plain-text copy' : 'Edit transcript'} variant="text" fullWidth={false}
+                      disabled={busy || revisionReadFailed || (showDraftEditor && !draftDocument)}
+                      onPress={openEditor} />
+                  </> : null}
                   {!publicStore && summaryAvailable ? <ActionButton title="Open summary" icon="article" variant="text" fullWidth={false}
                     disabled={busy || summaryLocked}
                     onPress={() => { if (!exportPending.current) setShowSavedSummary(true); }} /> : null}

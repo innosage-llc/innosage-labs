@@ -46,6 +46,10 @@ final class StartupGateTests: XCTestCase {
         let responseStarted = ProcessInfo.processInfo.systemUptime
         app.buttons["Library"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Your recordings live here"].waitForExistence(timeout: 2))
+        let importActions = app.buttons.matching(NSPredicate(format: "label == %@", "Import audio"))
+        XCTAssertEqual(importActions.count, 1)
+        XCTAssertTrue(importActions.firstMatch.isHittable)
+        XCTAssertGreaterThanOrEqual(importActions.firstMatch.frame.height, 44)
         app.buttons["Record"].firstMatch.tap()
         XCTAssertTrue(ready.waitForExistence(timeout: 2) && ready.isHittable)
         XCTAssertEqual(app.state, .runningForeground)

@@ -14,6 +14,7 @@ import { ProSettings } from './ProSettings';
 import { RootShell } from './ui/RootShell';
 import { ActionButton } from './ui/ActionButton';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
+import { useLibraryTranscripts } from './useLibraryTranscripts';
 import { RecordView } from './ui/record-view';
 import { RecordingDetail } from './ui/recording-detail';
 import type { RecordingDocumentDestination } from './savedRecordingDocuments';
@@ -165,6 +166,11 @@ function RecorderScreen() {
   useLayoutEffect(() => session.bindPlayback(() => player.pause()), [session, player]);
   const [transcriptRoute, setTranscriptRoute] = useState<{ file: File; destination: RecordingDocumentDestination; editCopy?: boolean }>();
   const [detailUri, setDetailUri] = useState<string>();
+  const [visibleLibraryUris, setVisibleLibraryUris] = useState<string[]>([]);
+  const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, destination === 'library' && !detailUri && !transcriptRoute);
+  const librarySummaries = useMemo(() => savedTranscripts.size === 0 ? summaries : summaries.map(
+    item => savedTranscripts.has(item.uri) ? { ...item, hasSavedTranscript: true } : item
+  ), [summaries, savedTranscripts]);
   const detailRecording = summaries.find(recording => recording.uri === detailUri);
   const detailFile = files.find(file => file.uri === detailUri);
   const [playingFile, setPlayingFile] = useState<string>();
@@ -517,10 +523,12 @@ function RecorderScreen() {
     || message === 'Audio imported to this device.'
     || message === 'Recording deleted from this device.';
   const detailOwnsPlayer = detailUri !== undefined && playingFile === detailUri;
+  const libraryImport = { importing: phase === 'importing', disabled: phase !== 'idle' || !recordings, onPress: importAudio };
+  const emptyLibraryImport = Platform.OS === 'ios' && summaries.length === 0;
 
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canSwitchDestination(phase)}
-      libraryImport={{ importing: phase === 'importing', disabled: phase !== 'idle' || !recordings, onPress: importAudio }}>
+      libraryImport={emptyLibraryImport ? undefined : libraryImport}>
       {detailRecording && detailFile && !transcriptRoute ? <RecordingDetail
         key={detailUri}
         recording={detailRecording}
@@ -604,7 +612,9 @@ function RecorderScreen() {
         </View>
       </ScrollView> : <LibraryView
         ref={library}
-        recordings={summaries}
+        recordings={librarySummaries}
+        importAction={emptyLibraryImport ? libraryImport : undefined}
+        onVisibleRecordingsChange={Platform.OS === 'ios' ? setVisibleLibraryUris : undefined}
         phase={phase}
         highlightedUri={handoff.request?.located ? handoff.request.uri : undefined}
         onOpenRecording={openRecording}
