@@ -61,11 +61,14 @@ try {
   await page.getByRole('button',{name:/Transcription service.*OpenAI/i}).click();
   await page.getByRole('radio',{name:/Staging/}).click();
   await page.getByRole('button',{name:/Back to settings/i}).click();
-  await page.screenshot({path:resolve(output,'settings.png')});
+  await serviceRow.waitFor();
+  await page.screenshot({path:resolve(output,'settings.png'),animations:'disabled'});
   await page.setViewportSize({width:390,height:844});
   await serviceRow.waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Settings overflows at phone width');
-  await page.screenshot({path:resolve(output,'settings-narrow.png')});
+  await page.getByTestId('carbon-shell-mobile').waitFor();
+  await page.getByRole('button',{name:'Library',exact:true}).waitFor();
+  await page.screenshot({path:resolve(output,'settings-narrow.png'),animations:'disabled'});
   await page.setViewportSize({width:1240,height:900});
   await page.getByRole('button',{name:'Library',exact:true}).click();
   const chooser = page.waitForEvent('filechooser');
@@ -84,6 +87,7 @@ try {
   const requestCount = writes.length;
   await page.getByRole('button',{name:'Edit transcript',exact:true}).click();
   await page.getByRole('textbox',{name:'Transcript text'}).fill('Reviewed transcript from Library.');
+  assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');
   await page.getByRole('button',{name:'Save revision',exact:true}).click();
   await page.getByText('Revision saved on this device.',{exact:true}).waitFor();
   await page.getByRole('textbox',{name:'Transcript text'}).waitFor({state:'hidden'});

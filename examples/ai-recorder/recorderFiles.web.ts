@@ -42,7 +42,11 @@ export class File extends Blob {
     if (this.name === this.parentDirectory.name) throw new Error('Select a recording document to save.');
     await transaction('files', 'readwrite', store => {
       const exists = store.getKey(this.parentDirectory.name);
-      exists.onsuccess = () => { if (exists.result) store.put(entry, this.name); else store.transaction.abort(); };
+      exists.onsuccess = () => {
+        if (!exists.result) { store.transaction.abort(); return; }
+        try { store.put(entry, this.name); }
+        catch { store.transaction.abort(); }
+      };
       return exists;
     });
     this.parentDirectory.entries.set(this.name, entry);

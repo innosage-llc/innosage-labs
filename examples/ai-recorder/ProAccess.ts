@@ -23,9 +23,12 @@ export function clientForService(id: InnoSageServiceId) {
 export function clientForOperation(operation: { workerURL: string }) {
   return clientForService(serviceForWorker(operation.workerURL));
 }
+export function initialService(): ServiceId {
+  return publicStore ? 'production' : defaultRealm() ?? 'staging';
+}
 export async function selectedService() {
   if (publicStore) return 'production' as const;
-  const id = serviceId((await SecureStore.getItemAsync(SERVICE_KEY)) ?? defaultRealm() ?? null);
+  const id = serviceId((await SecureStore.getItemAsync(SERVICE_KEY)) ?? initialService());
   assertServiceAllowed(id);
   return id;
 }
