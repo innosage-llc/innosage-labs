@@ -7,11 +7,14 @@ import { run, runAsync, clean, cli, loadCandidate, outDir, appPath } from './hos
 import { androidObservation } from './android.mjs';
 import { iosObservation } from './ios.mjs';
 import { webObservation } from './web.mjs';
+import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
 
 export async function platformGate({ platform, source, candidate, output, targets = {}, fault }) {
   const receipt = { platform, candidate, status: 'FAIL', stage: 'preflight', commands: [], fault: { requested: fault ?? null, applied: false } };
   const onFault = () => { receipt.fault.applied = true; };
-  const app = join(source, appPath); let uuid;
+  const app = join(source, appPath);
+  let uuid;
+  let testsStopped = true;
   function command(cmd, args, options = {}) {
     const entry = { command: cmd, args: args.map(a => String(a).replaceAll(source, '<candidate>').replaceAll(output, '<evidence>')), stage: receipt.stage };
     receipt.commands.push(entry); const began = performance.now();
@@ -19,7 +22,12 @@ export async function platformGate({ platform, source, candidate, output, target
     let result;
     let stderr = '';
     try { result = run(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
-    catch (error) { entry.exit_code = error.status ?? null; writeFileSync(join(output, `command-${receipt.commands.length}.log`), `${error.stdout ?? ''}\n${error.stderr ?? ''}`); throw error; }
+    catch (error) {
+      if (cmd === 'xcodebuild' && (error.signal || error.code === 'ETIMEDOUT')) testsStopped = false;
+      entry.exit_code = error.status ?? null;
+      writeFileSync(join(output, `command-${receipt.commands.length}.log`), `${error.stdout ?? ''}\n${error.stderr ?? ''}`);
+      throw error;
+    }
     finally { entry.duration_ms = performance.now() - began; }
     if (outputFile) writeFileSync(outputFile, result);
     else writeFileSync(join(output, `command-${receipt.commands.length}.log`), `${result}\n${stderr}`);
@@ -60,9 +68,11 @@ export async function platformGate({ platform, source, candidate, output, target
       const ruby = process.env.LABS85_RUBY ?? 'ruby';
       command(ruby, ['-e', 'require "xcodeproj"; puts Xcodeproj::VERSION']);
       command('xcodebuild', ['-version']);
+      assertSimulatorDiskSpace(command, output);
       const name = `labs85-${Date.now()}`;
-      uuid = command('xcrun', ['simctl', 'create', name, 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', targets.iosRuntime], { timeout: 10000 }).trim();
-      requireThat(/^[A-Fa-f0-9-]{36}$/.test(uuid), 'fresh Simulator UUID missing');
+      uuid = simulatorUUID(command('xcrun', ['simctl', 'create', name, 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', targets.iosRuntime], { timeout: 10000 }));
+      receipt.simulator = { uuid, runtime: targets.iosRuntime, cleanup: 'pending' };
+      writeJSON(join(output, 'simulator.json'), receipt.simulator);
       command('xcrun', ['simctl', 'boot', uuid], { timeout: 30000 }); command('xcrun', ['simctl', 'bootstatus', uuid, '-b'], { timeout: 180000 });
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
@@ -73,7 +83,10 @@ export async function platformGate({ platform, source, candidate, output, target
       const built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
-      receipt.stage = 'launch-observe'; Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app, derived, fault, onFault })); receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
+      receipt.stage = 'launch-observe';
+      Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app,
+        derived, fault, onFault, onCleanupUnverified: () => { testsStopped = false; } }));
+      receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
       receipt.stage = 'settings-preference';
       const settingsLog = command('xcodebuild', ['test-without-building', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder',
         '-configuration', 'Release', '-derivedDataPath', derived, '-destination', `id=${uuid}`, '-parallel-testing-enabled', 'NO',
@@ -95,12 +108,24 @@ export async function platformGate({ platform, source, candidate, output, target
     clean(source); receipt.stage = 'complete'; receipt.status = 'PASS'; return receipt;
   } catch (error) { receipt.error = error.message; throw error; }
   finally {
-    if (uuid) { try { command('xcrun', ['simctl', 'shutdown', uuid], { timeout: 30000 }); } catch (e) { receipt.cleanup_error = e.message; receipt.status = 'FAIL'; } }
+    if (uuid) {
+      try {
+        receipt.simulator.cleanup = retireSimulator(command, uuid, { keep: targets.keepIosSimulator, testsStopped });
+      } catch (error) {
+        receipt.simulator.cleanup = testsStopped ? 'failed' : 'deferred';
+        receipt.cleanup_error = error.message;
+        receipt.status = 'FAIL';
+      }
+    }
     writeJSON(join(output, 'result.json'), receipt);
-    requireThat(receipt.status === 'PASS', `${platform} ${receipt.stage}: ${receipt.error ?? receipt.cleanup_error ?? 'failed'}`);
+    const failures = [receipt.error, receipt.cleanup_error].filter(Boolean);
+    requireThat(receipt.status === 'PASS', `${platform} ${receipt.stage}: ${failures.join('. ') || 'failed'}`);
   }
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const o = cli(process.argv.slice(2), ['platform', 'source', 'candidate', 'output', 'android', 'ios-runtime', 'fault']);
-  platformGate({ platform: o.platform, source: resolve(o.source), candidate: loadCandidate(o.candidate), output: outDir(o.output), targets: { android: o.android, iosRuntime: o['ios-runtime'] }, fault: o.fault }).catch(e => { console.error(e.message); process.exitCode = 1; });
+  const o = cli(process.argv.slice(2), ['platform', 'source', 'candidate', 'output', 'android', 'ios-runtime',
+    'keep-ios-simulator', 'fault']);
+  platformGate({ platform: o.platform, source: resolve(o.source), candidate: loadCandidate(o.candidate), output: outDir(o.output),
+    targets: { android: o.android, iosRuntime: o['ios-runtime'], keepIosSimulator: keepSimulatorOption(o['keep-ios-simulator']) },
+    fault: o.fault }).catch(e => { console.error(e.message); process.exitCode = 1; });
 }
