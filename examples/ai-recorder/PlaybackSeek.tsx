@@ -5,7 +5,7 @@ import { useTheme } from './ui/theme';
 export function PlaybackSeek({ label, useRecordingPalette, ...props }: PlaybackSeekProps) {
   const { mode, palette } = useTheme();
   const progress = props.max > 0 ? Math.max(0, Math.min(1, props.value / props.max)) : 0;
-  const active = props.enabled ? palette.accent : palette.muted;
+  const active = props.enabled ? palette.primary : palette.onSurfaceVariant;
   return <Host matchContents={{ vertical: true }} colorScheme={mode} style={{ width: '100%' }}><Slider {...props}
     modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 48 }), semantics({ contentDescription: label })]}>
     {useRecordingPalette ? <>
@@ -14,7 +14,7 @@ export function PlaybackSeek({ label, useRecordingPalette, ...props }: PlaybackS
       </Slider.Thumb>
       <Slider.Track>
         <Box contentAlignment="centerStart"
-          modifiers={[fillMaxWidth(), height(4), clip(Shapes.Circle), background(palette.controlBorder)]}>
+          modifiers={[fillMaxWidth(), height(4), clip(Shapes.Circle), background(palette.surfaceContainerHighest)]}>
           {progress > 0 ? <Box modifiers={[fillMaxWidth(progress), height(4), background(active)]} /> : null}
         </Box>
       </Slider.Track>

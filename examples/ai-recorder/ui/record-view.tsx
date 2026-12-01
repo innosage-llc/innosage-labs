@@ -35,11 +35,11 @@ export function RecordView({
   const savedTime = savedDate ? recordingTimeLabel(savedDate, 'minute') : undefined;
   const savedDuration = knownRecordingDuration(savedRecording?.durationSeconds);
   const elapsed = formatRecordingTime(durationMillis / 1000);
-  const heading = [typography.heading, { color: palette.text, textAlign: 'center' as const }];
+  const heading = [typography.heading, { color: palette.onSurface, textAlign: 'center' as const }];
   const hasStatus = recording || Boolean(message && !saved);
   // Reserve room for the status above the Android button without shifting the capture target.
   const anchor = (viewportHeight - controlHeight) * (android ? 0.45 : 0.5);
-  const top = Math.max(spacing.xxl, anchor - (android && hasStatus ? statusHeight + spacing.md : 0));
+  const top = Math.max(spacing.lg, anchor - (android && hasStatus ? statusHeight + spacing.md : 0));
 
   return (
     <ScrollView
@@ -47,7 +47,7 @@ export function RecordView({
       onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
-        paddingHorizontal: spacing.xxl,
+        paddingHorizontal: spacing.lg,
         paddingTop: top,
         paddingBottom: spacing.xxl,
         gap: spacing.lg,
@@ -57,50 +57,84 @@ export function RecordView({
         onLayout={android ? undefined : ({ nativeEvent }) => setControlHeight(nativeEvent.layout.height)}
         style={{ alignItems: 'center', gap: spacing.md }}
       >
-        {hasStatus ? <View style={{ alignItems: 'center', gap: spacing.md }}
+        {hasStatus ? <View style={{ alignItems: 'center', alignSelf: 'stretch', gap: spacing.md }}
           onLayout={android ? ({ nativeEvent }) => setStatusHeight(nativeEvent.layout.height) : undefined}>
-          <Text accessibilityLiveRegion="polite" style={android ? [typography.dayLabel, { color: palette.muted }] : heading}>
-            {recording ? 'Recording' : message}
-          </Text>
           {recording ? (
           <>
+            <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: spacing.sm,
+              backgroundColor: palette.liveContainer,
+              paddingHorizontal: spacing.md,
+              paddingVertical: spacing.xs,
+              borderRadius: 999,
+            }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: palette.onLiveContainer }} />
+              <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { color: palette.onLiveContainer, fontWeight: '600' }]}>
+                Recording
+              </Text>
+            </View>
             <Text
               selectable
               accessibilityLabel={`Recording duration ${elapsed}`}
-              style={{ color: palette.text, fontSize: 48, lineHeight: 56, fontVariant: ['tabular-nums'], fontWeight: '500' }}
+              style={{ color: palette.onSurface, fontSize: 44, lineHeight: 52, fontVariant: ['tabular-nums'], fontWeight: '500' }}
             >
               {elapsed}
             </Text>
             {message ? (
-              <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.text, textAlign: 'center' }]}>
+              <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
                 {message}
               </Text>
             ) : null}
           </>
-          ) : null}
+          ) : (
+            <View style={{
+              alignSelf: 'stretch',
+              backgroundColor: palette.errorContainer,
+              borderRadius: 12,
+              borderCurve: 'continuous',
+              paddingHorizontal: spacing.lg,
+              paddingVertical: spacing.md,
+            }}>
+              <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: palette.onErrorContainer, textAlign: 'center' }]}>
+                {message}
+              </Text>
+            </View>
+          )}
         </View> : null}
         <View onLayout={android ? ({ nativeEvent }) => setControlHeight(nativeEvent.layout.height) : undefined}>
           <RecordControl phase={phase} onPress={onPressRecord} />
         </View>
       </View>
       {saved && android ? (
-        <View style={{ marginTop: spacing.xxxl, borderTopWidth: 1, borderTopColor: palette.border }}>
+        <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface }}>
           <Host matchContents={{ vertical: true }} colorScheme={mode}>
             <ListItem onPress={onViewInLibrary} testID="last-recording-saved"
-              colors={{ containerColor: palette.background, contentColor: palette.text, supportingContentColor: palette.muted }}
+              colors={{ containerColor: palette.inverseSurface, contentColor: palette.inverseOnSurface, supportingContentColor: palette.inversePrimary }}
               supportingText={[savedTime, savedDuration].filter(Boolean).join(' · ') || undefined}
-              trailing={<NativeText textStyle={{ color: palette.accent }}>View in Library</NativeText>}>
-              <NativeText textStyle={{ fontWeight: '600' }}>Last recording saved</NativeText>
+              trailing={<NativeText textStyle={{ color: palette.inversePrimary, fontWeight: '600' }}>View in Library</NativeText>}>
+              <NativeText textStyle={{ fontWeight: '600', color: palette.inverseOnSurface }}>Last recording saved</NativeText>
             </ListItem>
           </Host>
         </View>
       ) : saved ? (
         <View style={{ gap: spacing.sm }}>
-          <Text accessibilityLiveRegion="polite" style={heading}>{message}</Text>
+          <View style={{
+            backgroundColor: palette.inverseSurface,
+            borderRadius: 12,
+            borderCurve: 'continuous',
+            paddingHorizontal: spacing.lg,
+            paddingVertical: spacing.md,
+          }}>
+            <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.inverseOnSurface, fontWeight: '600', textAlign: 'center' }]}>
+              {message}
+            </Text>
+          </View>
           <ActionButton title="View in Library" variant="tonal" onPress={onViewInLibrary} />
         </View>
       ) : android && recording ? null : (
-        <Text style={[typography.body, { color: palette.muted, textAlign: 'center' }]}>
+        <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
           {Platform.OS === 'web'
             ? 'Recording and file import are available in the Android and iOS apps. This browser supports Record, Library and Settings navigation.'
             : 'Recordings are stored on this device.'}

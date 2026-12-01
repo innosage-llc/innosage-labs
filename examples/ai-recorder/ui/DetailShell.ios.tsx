@@ -7,7 +7,7 @@ import { useTheme } from './theme';
 
 export function DetailShell({ title, onBack, backLabel, backDisabled = false, compactBack = false, children }: DetailShellProps) {
   const { palette, mode } = useTheme();
-  return <Host style={{ flex: 1 }} colorScheme={mode}>
+  return <Host style={{ flex: 1 }} colorScheme={mode} seedColor={palette.primary}>
     <NavigationStack>
       <Toolbar modifiers={[navigationTitle(title), navigationBarTitleDisplayMode('inline')]}>
         <RNHostView><View style={{ flex: 1, backgroundColor: palette.background }}>{children}</View></RNHostView>

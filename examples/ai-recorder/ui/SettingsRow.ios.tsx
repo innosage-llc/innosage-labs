@@ -14,11 +14,11 @@ export function SettingsRow({ title, value, selected, disclosure, disabled: inac
       ...(selected === undefined ? [] : [accessibilityValue(selected ? 'Selected' : 'Not selected')])]}>
       <HStack spacing={12} modifiers={[padding({ horizontal: 16, vertical: 10 }), frame({ minHeight: 48 }), contentShape(shapes.rectangle())]}>
         <VStack alignment="leading" spacing={2}>
-          <Text modifiers={[font({ weight: value ? 'semibold' : 'regular' })]}>{title}</Text>
-          {value ? <Text modifiers={[foregroundStyle(palette.muted)]}>{value}</Text> : null}
+          <Text modifiers={[font({ weight: value ? 'semibold' : 'regular' }), foregroundStyle(palette.onSurface)]}>{title}</Text>
+          {value ? <Text modifiers={[foregroundStyle(palette.onSurfaceVariant)]}>{value}</Text> : null}
         </VStack>
         <Spacer />
-        {symbol ? <Image systemName={symbol} modifiers={[foregroundStyle(disclosure ? palette.muted : palette.accent)]} /> : null}
+        {symbol ? <Image systemName={symbol} modifiers={[foregroundStyle(disclosure ? palette.onSurfaceVariant : palette.primary)]} /> : null}
       </HStack>
     </Button>
   </Host>;

@@ -14,34 +14,115 @@ export interface ThemePalette {
   danger: string;
   onDanger: string;
   success: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  surfaceContainerLow: string;
+  surfaceContainer: string;
+  surfaceContainerHigh: string;
+  surfaceContainerHighest: string;
+  outline: string;
+  outlineVariant: string;
+  primary: string;
+  onPrimary: string;
+  primaryContainer: string;
+  onPrimaryContainer: string;
+  secondary: string;
+  onSecondary: string;
+  secondaryContainer: string;
+  onSecondaryContainer: string;
+  tertiaryContainer: string;
+  onTertiaryContainer: string;
+  error: string;
+  onError: string;
+  errorContainer: string;
+  onErrorContainer: string;
+  inverseSurface: string;
+  inverseOnSurface: string;
+  inversePrimary: string;
+  liveContainer: string;
+  onLiveContainer: string;
 }
 
 export const lightPalette: ThemePalette = {
-  background: '#FFFBFE',
-  surface: '#F3EDF7',
-  text: '#1D1B20',
-  muted: '#49454F',
-  border: '#E7E0EC',
-  controlBorder: '#79747E',
-  accent: '#6750A4',
-  onAccent: '#ffffff',
-  danger: '#b91c1c',
-  onDanger: '#ffffff',
+  background: '#F9F9F9',
+  surface: '#EEEEEE',
+  text: '#1B1B1B',
+  muted: '#474747',
+  border: '#C6C6C6',
+  controlBorder: '#777777',
+  accent: '#000000',
+  onAccent: '#E2E2E2',
+  danger: '#BA1A1A',
+  onDanger: '#FFFFFF',
   success: '#15803d',
+  onSurface: '#1B1B1B',
+  onSurfaceVariant: '#474747',
+  surfaceContainerLow: '#F3F3F3',
+  surfaceContainer: '#EEEEEE',
+  surfaceContainerHigh: '#E8E8E8',
+  surfaceContainerHighest: '#E2E2E2',
+  outline: '#777777',
+  outlineVariant: '#C6C6C6',
+  primary: '#000000',
+  onPrimary: '#E2E2E2',
+  primaryContainer: '#3B3B3B',
+  onPrimaryContainer: '#FFFFFF',
+  secondary: '#5E5E5E',
+  onSecondary: '#FFFFFF',
+  secondaryContainer: '#D4D4D4',
+  onSecondaryContainer: '#1B1B1B',
+  tertiaryContainer: '#747474',
+  onTertiaryContainer: '#FFFFFF',
+  error: '#BA1A1A',
+  onError: '#FFFFFF',
+  errorContainer: '#FFDAD6',
+  onErrorContainer: '#410002',
+  inverseSurface: '#303030',
+  inverseOnSurface: '#F1F1F1',
+  inversePrimary: '#C6C6C6',
+  liveContainer: '#FDEEF0',
+  onLiveContainer: '#B53944',
 };
 
 export const darkPalette: ThemePalette = {
-  background: '#141218',
-  surface: '#211F26',
-  text: '#E6E0E9',
-  muted: '#CAC4D0',
-  border: '#49454F',
-  controlBorder: '#938F99',
-  accent: '#D0BCFF',
-  onAccent: '#381E72',
-  danger: '#F2B8B5',
-  onDanger: '#601410',
+  background: '#131313',
+  surface: '#1F1F1F',
+  text: '#E2E2E2',
+  muted: '#C6C6C6',
+  border: '#474747',
+  controlBorder: '#919191',
+  accent: '#FFFFFF',
+  onAccent: '#1B1B1B',
+  danger: '#FFB4AB',
+  onDanger: '#690005',
   success: '#B7DDB4',
+  onSurface: '#E2E2E2',
+  onSurfaceVariant: '#C6C6C6',
+  surfaceContainerLow: '#1B1B1B',
+  surfaceContainer: '#1F1F1F',
+  surfaceContainerHigh: '#2A2A2A',
+  surfaceContainerHighest: '#353535',
+  outline: '#919191',
+  outlineVariant: '#474747',
+  primary: '#FFFFFF',
+  onPrimary: '#1B1B1B',
+  primaryContainer: '#D4D4D4',
+  onPrimaryContainer: '#000000',
+  secondary: '#C6C6C6',
+  onSecondary: '#1B1B1B',
+  secondaryContainer: '#474747',
+  onSecondaryContainer: '#E2E2E2',
+  tertiaryContainer: '#919191',
+  onTertiaryContainer: '#000000',
+  error: '#FFB4AB',
+  onError: '#690005',
+  errorContainer: '#93000A',
+  onErrorContainer: '#FFDAD6',
+  inverseSurface: '#E2E2E2',
+  inverseOnSurface: '#303030',
+  inversePrimary: '#5E5E5E',
+  liveContainer: '#451622',
+  onLiveContainer: '#FFB1BA',
 };
 
 export const palettes: Record<ThemeMode, ThemePalette> = {

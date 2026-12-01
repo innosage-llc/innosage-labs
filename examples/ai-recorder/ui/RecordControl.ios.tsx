@@ -14,9 +14,9 @@ export function RecordControl({ phase, onPress }: { phase: CapturePhase; onPress
     <Button onPress={onPress} modifiers={[buttonStyle('plain'), disabledModifier(disabled), accessibilityLabel(label)]}>
       <VStack spacing={spacing.md} modifiers={[padding({ horizontal: spacing.md, vertical: spacing.sm })]}>
         <Image systemName={recording || phase === 'saving' ? 'stop.fill' : 'mic.fill'}
-          modifiers={[font({ size: 56 }), foregroundStyle(disabled ? palette.muted : palette.onAccent),
-            frame({ width: 144, height: 144 }), background(disabled ? palette.surface : palette.accent, shapes.circle())]} />
-        <Text modifiers={[font({ textStyle: 'headline' }), foregroundStyle(disabled ? palette.muted : palette.text)]}>{label}</Text>
+          modifiers={[font({ size: 56 }), foregroundStyle(disabled ? palette.onSurfaceVariant : palette.onPrimary),
+            frame({ width: 144, height: 144 }), background(disabled ? palette.surfaceContainerHigh : palette.primary, shapes.circle())]} />
+        <Text modifiers={[font({ textStyle: 'headline' }), foregroundStyle(disabled ? palette.onSurfaceVariant : palette.onSurface)]}>{label}</Text>
       </VStack>
     </Button>
   </Host>;

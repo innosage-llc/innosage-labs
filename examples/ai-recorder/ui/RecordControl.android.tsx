@@ -16,11 +16,11 @@ export function RecordControl({ phase, onPress }: { phase: CapturePhase; onPress
     <TextButton enabled={!disabled} onClick={onPress}
       shape={Shape.RoundedCorner({ cornerRadii: { topStart: 16, topEnd: 16, bottomStart: 16, bottomEnd: 16 } })}
       contentPadding={{ start: spacing.md, end: spacing.md, top: spacing.sm, bottom: spacing.sm }}
-      colors={{ contentColor: palette.text, disabledContentColor: palette.muted }}>
+      colors={{ contentColor: palette.onSurface, disabledContentColor: palette.onSurfaceVariant }}>
       <Column horizontalAlignment="center" verticalArrangement={{ spacedBy: spacing.md }}>
-        <Box contentAlignment="center" modifiers={[size(108, 108), clip(Shapes.Circle), background(disabled ? palette.surface : palette.accent)]}>
+        <Box contentAlignment="center" modifiers={[size(108, 108), clip(Shapes.Circle), background(disabled ? palette.surfaceContainerHigh : palette.primary)]}>
           <Icon source={recording || phase === 'saving' ? StopIcon : MicrophoneIcon} size={40}
-            tint={disabled ? palette.muted : palette.onAccent} />
+            tint={disabled ? palette.onSurfaceVariant : palette.onPrimary} />
         </Box>
         <Text style={{ ...typography.heading, textAlign: 'center' }}>{label}</Text>
       </Column>

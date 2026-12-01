@@ -587,19 +587,27 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
     {android ? <ActionButton title="Save Markdown file" variant="outlined" disabled={exportDisabled}
       onPress={() => { void exportTranscript(true); }} /> : null}
   </> : null;
-  const input = { color: palette.text, borderColor: palette.border, borderWidth: 1, padding: spacing.sm };
+  const input = { color: palette.onSurface, backgroundColor: palette.surfaceContainerLow, borderColor: palette.outline, borderWidth: 1, borderRadius: 10, padding: spacing.md };
   const originalText = job?.transcript ?? '';
   const identificationMessage = identificationNotice((paidOperation ?? freeOperation)?.identifySpeakers === true, job?.speakerLabeling);
   const readerText = showOriginal ? originalText
     : seededRevision.current ? draft : readableSpeakerTranscript(originalText, job?.speakerLabeling?.transcript);
   const plainReader = useMeetingReader && complete ? (<View style={{ gap: spacing.lg, marginVertical: spacing.lg }}>
-                  {!readerText.trim() ? <Text style={[typography.body, { color: palette.muted }]}>This revision is empty.</Text> : null}
+                  {!readerText.trim() ? <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>This revision is empty.</Text> : null}
                   {transcriptReaderBlocks(readerText).map((block, index) => (
                     <View key={index} style={{ gap: spacing.xs }}>
-                      {block.timestamp ? <Text style={[typography.caption, { color: palette.muted }]}>
-                        {block.endTimestamp ? `${block.timestamp} – ${block.endTimestamp}` : block.timestamp}
-                      </Text> : null}
-                      {block.text ? <Text selectable style={[typography.body, { color: palette.text }]}>{block.text}</Text> : null}
+                      {block.timestamp ? <View style={{
+                        alignSelf: 'flex-start',
+                        backgroundColor: palette.tertiaryContainer,
+                        paddingHorizontal: spacing.sm,
+                        paddingVertical: 2,
+                        borderRadius: 6,
+                      }}>
+                        <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>
+                          {block.endTimestamp ? `${block.timestamp} – ${block.endTimestamp}` : block.timestamp}
+                        </Text>
+                      </View> : null}
+                      {block.text ? <Text selectable style={[typography.body, { color: palette.onSurface }]}>{block.text}</Text> : null}
                     </View>
                   ))}
                 </View>) : null;
@@ -616,6 +624,9 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
   const screenTitle = useMeetingReader && showOriginal ? 'Original transcript'
     : useMeetingReader && editingReader ? 'Edit transcript' : useMeetingReader && showSummaryTools ? 'Summary setup'
       : android && !complete && operation ? 'Transcription status' : 'Transcript';
+  const confirmedMessage = message === 'Revision saved on this device.'
+    || message === 'Markdown file saved.'
+    || message === 'Transcript recovered from the same operation.';
   return (
     <Modal onRequestClose={requestClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
@@ -625,18 +636,26 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
         <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: android ? spacing.xxl : spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md }}>
           <Text accessibilityRole={android ? 'header' : undefined}
-            style={android ? [typography.title, { color: palette.text }] : { color: palette.text }}>{recordingTitle}</Text>
-          {android && readerMeta ? <Text style={[typography.dayLabel, { color: palette.muted }]}>{readerMeta}</Text> : null}
-          {!canGoBack ? <Text accessibilityLiveRegion="polite" style={{ color: palette.muted }}>Finish the current operation or save its result before leaving.</Text> : null}
-          {!iosAppStore && ((!android && (complete || isOpenAI)) || (isOpenAI && !complete)) ? <View style={!android ? [styles.serviceCard, { backgroundColor: palette.surface }] : { gap: spacing.xs }}>
-            <Text style={{ color: palette.text, fontWeight: '600' }}>{services[service].label}</Text>
+            style={android ? [typography.title, { color: palette.onSurface }] : { color: palette.onSurface }}>{recordingTitle}</Text>
+          {android && readerMeta ? <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>{readerMeta}</Text> : null}
+          {!canGoBack ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onSurfaceVariant }}>Finish the current operation or save its result before leaving.</Text> : null}
+          {!iosAppStore && ((!android && (complete || isOpenAI)) || (isOpenAI && !complete)) ? <View style={!android ? [styles.serviceCard, { backgroundColor: palette.surfaceContainer }] : { gap: spacing.xs }}>
+            <Text style={{ color: palette.onSurface, fontWeight: '600' }}>{services[service].label}</Text>
             {isOpenAI ? <>
-              <Text style={{ color: palette.muted }}>Transcription sends this M4A recording directly to OpenAI Platform and uses your project quota.</Text>
-              <Text style={{ color: palette.muted }}>Limit: M4A under 25 MB.</Text>
+              <Text style={{ color: palette.onSurfaceVariant }}>Transcription sends this M4A recording directly to OpenAI Platform and uses your project quota.</Text>
+              <Text style={{ color: palette.onSurfaceVariant }}>Limit: M4A under 25 MB.</Text>
             </> : null}
           </View> : null}
-          {isOpenAI && !complete ? <Text style={{ color: palette.muted }}>{operation ? 'This job keeps its original service.' : 'Change the default in Transcription service, then reopen this recording.'}</Text> : null}
-          {message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{message}</Text> : null}
+          {isOpenAI && !complete ? <Text style={{ color: palette.onSurfaceVariant }}>{operation ? 'This job keeps its original service.' : 'Change the default in Transcription service, then reopen this recording.'}</Text> : null}
+          {message ? <View style={{
+            backgroundColor: confirmedMessage ? palette.inverseSurface : palette.errorContainer,
+            borderRadius: 12,
+            borderCurve: 'continuous',
+            paddingHorizontal: spacing.md,
+            paddingVertical: spacing.sm,
+          }}>
+            <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: confirmedMessage ? palette.inverseOnSurface : palette.onErrorContainer }]}>{message}</Text>
+          </View> : null}
           {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>
               {useMeetingReader ? showSummaryTools ? null : editingReader ? <>
@@ -706,7 +725,7 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
           ) : isOpenAI ? (
             <>
               <Text style={{ color: palette.muted }}>M4A under 25 MB. OpenAI transcription uses your project quota. If the connection drops during submission, this app cannot check OpenAI job status; retrying may submit the recording again.</Text>
-              {busy || connecting ? <ActivityIndicator accessibilityLabel="Connecting to OpenAI" /> : (openAIConfigured || unsavedOpenAI) ? (
+              {busy || connecting ? <ActivityIndicator color={palette.primary} accessibilityLabel="Connecting to OpenAI" /> : (openAIConfigured || unsavedOpenAI) ? (
                 <ActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'} variant="primary" onPress={submit} />
               ) : (
                 <Text style={{ color: palette.text }}>Verify and save your OpenAI API key in Transcription service.</Text>
@@ -754,5 +773,5 @@ function RecordingTranscript({ onTranscribeAgain, recording, recordingTitle, rec
 }
 
 const styles = {
-  serviceCard: { padding: 16, gap: 8, borderRadius: 20 } as const,
+  serviceCard: { padding: 16, gap: 8, borderRadius: 12, borderCurve: 'continuous' as const } as const,
 };

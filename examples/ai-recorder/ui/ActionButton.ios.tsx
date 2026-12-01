@@ -7,7 +7,7 @@ type Props = { title: string; onPress: () => void; disabled?: boolean; accessibi
 
 export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true }: Props) {
   const { mode, palette } = useTheme();
-  return <Host matchContents colorScheme={mode} seedColor={palette.accent}
+  return <Host matchContents colorScheme={mode} seedColor={palette.primary}
     style={{ alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
     <Button label={title} onPress={onPress} disabled={disabled}
       variant={variant === 'primary' ? 'filled' : variant === 'text' ? 'text' : 'outlined'}

@@ -19,16 +19,22 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
     : variant === 'outlined' ? OutlinedButton
       : variant === 'text' ? TextButton : FilledTonalButton;
   const colors = variant === 'primary' ? {
-    containerColor: palette.accent as ColorValue,
-    contentColor: palette.onAccent as ColorValue,
-    disabledContainerColor: palette.surface as ColorValue,
-    disabledContentColor: palette.muted as ColorValue,
+    containerColor: palette.primary as ColorValue,
+    contentColor: palette.onPrimary as ColorValue,
+    disabledContainerColor: palette.surfaceContainerHigh as ColorValue,
+    disabledContentColor: palette.onSurfaceVariant as ColorValue,
   } : variant === 'tonal' ? {
-    containerColor: palette.surface as ColorValue,
-    contentColor: palette.text as ColorValue,
-    disabledContainerColor: palette.surface as ColorValue,
-    disabledContentColor: palette.muted as ColorValue,
-  } : undefined;
+    containerColor: palette.secondaryContainer as ColorValue,
+    contentColor: palette.onSecondaryContainer as ColorValue,
+    disabledContainerColor: palette.surfaceContainerHigh as ColorValue,
+    disabledContentColor: palette.onSurfaceVariant as ColorValue,
+  } : variant === 'outlined' ? {
+    contentColor: palette.onSurface as ColorValue,
+    disabledContentColor: palette.onSurfaceVariant as ColorValue,
+  } : {
+    contentColor: palette.primary as ColorValue,
+    disabledContentColor: palette.onSurfaceVariant as ColorValue,
+  };
 
   return <Host matchContents={{ vertical: true, horizontal: !fullWidth }} colorScheme={mode}
     style={{ width: fullWidth ? '100%' : undefined, alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
