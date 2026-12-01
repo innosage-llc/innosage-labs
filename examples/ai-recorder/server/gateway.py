@@ -80,15 +80,14 @@ def gateway_environment():
     })
 
 
-def identity(request):
+def identity(request, db):
     supplied = request.headers.get("authorization", "")
     if not supplied.startswith("Bearer ") or len(supplied) > 256:
         raise HTTPException(401, "Unauthorized")
     token = supplied[7:]
     digest = guest_digest(token)
-    with state_db() as db:
-        db.execute("CREATE TABLE IF NOT EXISTS guests (digest TEXT PRIMARY KEY)")
-        registered = db.execute("SELECT 1 FROM guests WHERE digest=?", (digest,)).fetchone()
+    db.execute("CREATE TABLE IF NOT EXISTS guests (digest TEXT PRIMARY KEY)")
+    registered = db.execute("SELECT 1 FROM guests WHERE digest=?", (digest,)).fetchone()
     if registered is None:
         pilot = os.environ.get("RECORDER_PILOT_TOKEN", "") if recorder_environment() == "staging" else ""
         if len(pilot) < 32 or not hmac.compare_digest(token, pilot):
@@ -160,8 +159,9 @@ def speaker_result(router, path, headers, status):
     return result
 
 
-def job(account, operation, source=None, length=0, digest=None, identify_speakers=None):
+def job(request, operation, source=None, length=0, digest=None, identify_speakers=None):
     with operations, state_db() as db:
+        account = identity(request, db)
         db.execute("""CREATE TABLE IF NOT EXISTS transcripts (
             account TEXT, operation TEXT, text TEXT, PRIMARY KEY(account, operation)
         )""")
@@ -252,12 +252,13 @@ def job(account, operation, source=None, length=0, digest=None, identify_speaker
 
 @app.get("/v1/jobs/{operation}")
 def status(operation: UUID, request: Request):
-    return job(identity(request), str(operation))
+    return job(request, str(operation))
 
 
 @app.put("/v1/jobs/{operation}")
 async def submit(operation: UUID, request: Request):
-    account = identity(request)
+    with state_db() as db:
+        identity(request, db)
     speaker_values = request.headers.getlist("x-identify-speakers")
     if len(speaker_values) > 1 or (speaker_values and speaker_values[0] not in {"true", "false"}):
         raise HTTPException(400, "Invalid speaker setting")
@@ -276,4 +277,4 @@ async def submit(operation: UUID, request: Request):
         if not length:
             raise HTTPException(400, "Empty recording")
         source.seek(0)
-        return await run_in_threadpool(job, account, str(operation), source, length, digest.hexdigest(), identify_speakers)
+        return await run_in_threadpool(job, request, str(operation), source, length, digest.hexdigest(), identify_speakers)

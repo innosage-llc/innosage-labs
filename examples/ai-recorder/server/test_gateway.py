@@ -94,6 +94,23 @@ class GatewayTest(unittest.TestCase):
             "RECORDER_PILOT_TOKEN": "",
         }
 
+    def test_upload_revalidates_guest_after_body_read_before_work(self):
+        token = self.client.post("/v1/guests").json()["token"]
+        operation = "/v1/jobs/" + str(uuid4())
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "audio/mp4"}
+        def audio_body():
+            yield b"synthetic-"
+            with gateway.state_db() as db:
+                db.execute("DELETE FROM guests WHERE digest=?", (gateway.guest_digest(token),))
+                db.commit()
+            yield b"audio"
+
+        response = self.client.put(operation, headers=headers, content=audio_body())
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.reserved_modes, [])
+        self.assertEqual(self.uploads, 0)
+        self.assertEqual(self.client.get(operation, headers=headers).status_code, 401)
+
     def test_production_uses_separate_state_and_rejects_staging_credentials(self):
         identity = self.client.head("/internal/recorder/environment")
         self.assertEqual(identity.status_code, 204)
