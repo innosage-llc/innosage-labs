@@ -746,7 +746,10 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
     const fromSuggestion = options?.fromSuggestion ?? false;
     const turnIndex = options?.turnIndex;
     const targetProfile = profileId === null ? undefined : profilesById.get(profileId);
-    if (working.current || !speakerIds.has(speakerId) || (profileId !== null && !targetProfile)) return;
+    if (!mounted.current || !active.current || working.current || !speakerIds.has(speakerId) ||
+        (profileId !== null && !targetProfile)) {
+      return;
+    }
     stopMatchPreview();
     stopTurnPreview.current?.();
     working.current = true;
@@ -832,7 +835,8 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
 
   async function undoAssignment() {
     const status = assignmentStatus;
-    if (!canUndoStatus(status) || working.current || !mounted.current || !speakerIds.has(status.speakerId)) {
+    if (!mounted.current || !active.current || !canUndoStatus(status) || working.current ||
+        !speakerIds.has(status.speakerId)) {
       return;
     }
     stopMatchPreview();
