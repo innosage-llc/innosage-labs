@@ -82,18 +82,17 @@ function isPointerInside(event: PointerEvent) {
   return clientX >= left && clientX < right && clientY >= top && clientY < bottom;
 }
 
-function canActivateNativePress({ nativeEvent }: GestureResponderEvent) {
-  const { changedTouches, touches, identifier, locationX, locationY } = nativeEvent;
-  const release = changedTouches?.find(touch => touch.identifier === identifier)
-    ?? (locationX != null || locationY != null ? nativeEvent : changedTouches?.[0]);
+type NativePressAnchor = {
+  identifier: number;
+  originX: number;
+  originY: number;
+};
 
-  // Native accessibility clicks can activate Pressable without a touch payload.
-  if (!release) return identifier == null && !touches?.length;
-
-  // A responder release can arrive outside the target without a final move event.
-  const { locationX: x, locationY: y } = release;
-  return typeof x === 'number' && typeof y === 'number'
-    && x >= 0 && x < RECORD_CONTROL_SIZE && y >= 0 && y < geometry.hitTarget.height;
+function findChangedNativeTouch(nativeEvent: GestureResponderEvent['nativeEvent'], identifier: number) {
+  if (nativeEvent.changedTouches?.length) {
+    return nativeEvent.changedTouches.find(touch => touch.identifier === identifier);
+  }
+  return nativeEvent.identifier === identifier ? nativeEvent : undefined;
 }
 
 export function RecordingTransport({
@@ -117,11 +116,13 @@ export function RecordingTransport({
   const wasAnimating = useRef(animate);
   const activePointer = useRef<number | null>(null);
   const pointerReleasedInside = useRef(false);
+  const nativePressAnchor = useRef<NativePressAnchor | null>(null);
 
   useLayoutEffect(() => {
     if (disabled) {
       activePointer.current = null;
       pointerReleasedInside.current = false;
+      nativePressAnchor.current = null;
       setPressed(false);
     }
   }, [disabled]);
@@ -173,6 +174,28 @@ export function RecordingTransport({
     if (event.nativeEvent.pointerId === activePointer.current) clearPress();
   }
 
+  function canActivateNativePress({ nativeEvent }: GestureResponderEvent) {
+    const anchor = nativePressAnchor.current;
+    const release = anchor && findChangedNativeTouch(nativeEvent, anchor.identifier);
+    if (anchor && release) {
+      nativePressAnchor.current = null;
+      // Android can report coordinates local to another view at release. Page coordinates stay in the root.
+      const { pageX, pageY } = release;
+      const x = pageX - anchor.originX;
+      const y = pageY - anchor.originY;
+      return Number.isFinite(pageX) && Number.isFinite(pageY)
+        && x >= 0 && x < RECORD_CONTROL_SIZE && y >= 0 && y < geometry.hitTarget.height;
+    }
+
+    // Native accessibility clicks can activate Pressable without a touch payload.
+    const { identifier, changedTouches, touches, pageX, pageY } = nativeEvent;
+    if (identifier != null || changedTouches?.length || touches?.length || pageX != null || pageY != null) {
+      return false;
+    }
+    nativePressAnchor.current = null;
+    return true;
+  }
+
   function handlePress(event: GestureResponderEvent) {
     // RN Web dispatches pointer clicks through Pressable even with pointer capture.
     // A keyboard or assistive click has no pointer click count.
@@ -207,14 +230,34 @@ export function RecordingTransport({
     onBlur: clearPress,
   } : undefined;
 
+  function handleNativeTouchStart({ nativeEvent }: GestureResponderEvent) {
+    if (disabled || nativeEvent.touches?.length !== 1) return;
+
+    const { identifier, pageX, pageY, locationX, locationY } = nativeEvent.touches[0];
+    nativePressAnchor.current = identifier != null
+      && Number.isFinite(pageX) && Number.isFinite(pageY)
+      && Number.isFinite(locationX) && Number.isFinite(locationY)
+      ? { identifier, originX: pageX - locationX, originY: pageY - locationY }
+      : null;
+  }
+
   function handleNativeTouchEnd(event: GestureResponderEvent) {
+    // Keep the anchor available for Pressability's onPress.
     if (event.nativeEvent.touches.length === 0) setPressed(false);
   }
 
+  function handleNativeTouchCancel({ nativeEvent }: GestureResponderEvent) {
+    const anchor = nativePressAnchor.current;
+    if (anchor && !findChangedNativeTouch(nativeEvent, anchor.identifier)) return;
+    nativePressAnchor.current = null;
+    clearPress();
+  }
+
   const nativeTouchHandlers = !IS_WEB ? {
+    onTouchStart: handleNativeTouchStart,
     // Pressability may delay onPressOut on short taps. Restore the face on touch release.
     onTouchEnd: handleNativeTouchEnd,
-    onTouchCancel: clearPress,
+    onTouchCancel: handleNativeTouchCancel,
   } : undefined;
 
   return (
