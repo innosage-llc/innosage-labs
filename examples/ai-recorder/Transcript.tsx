@@ -1,3 +1,6 @@
+import { runRecordingSubmit } from './recordingSubmit';
+import { assertServiceAllowed } from './serviceEnvironment';
+import { useTranscriptUnloadGuard } from './recorderConfirm';
 import { confirmRecorderAction } from './recorderConfirm';
 import { DraftSummary } from './DraftSummary';
 import { SavedRecordingSummary, TranscriptSummary } from './TranscriptSummary';
@@ -19,7 +22,7 @@ import { draftEditorIsBundled, createDraftDocument } from './draftDocumentStore'
 import { draftText } from './draftDocumentModel';
 import { RecorderDraftHost } from './RecorderDraftHost';
 
-import { clientForService, clientForOperation, selectedService, hashRecording } from './ProAccess';
+import { initialService, clientForService, clientForOperation, selectedService, hashRecording } from './ProAccess';
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
 import { services, serviceForWorker, type ServiceId } from './ServiceConfig';
@@ -74,7 +77,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
   const [operation, setOperation] = useState<string>();
   const [paidOperation, setPaidOperation] = useState<ProOperation>();
-  const [service, setService] = useState<ServiceId>(publicStore ? 'production' : 'staging');
+  const [service, setService] = useState<ServiceId>(initialService);
   const [serviceReady, setServiceReady] = useState(false);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [earlierServiceJob, setEarlierServiceJob] = useState(false);
@@ -99,6 +102,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [summaryLocked, setSummaryLocked] = useState(false);
   const [draft, setDraft] = useState('');
   const [dirty, setDirty] = useState(false);
+  useTranscriptUnloadGuard(dirty || busy || summaryLocked || !!unsavedOpenAI);
   const seededRevision = useRef(false);
   const [revisionReadFailed, setRevisionReadFailed] = useState(false);
   const [revisionOnly, setRevisionOnly] = useState(false);
@@ -225,6 +229,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         setIdentifySpeakers(free?.identifySpeakers ?? saved.identifySpeakers);
         setOperation(free?.id ?? saved.id);
       }
+      assertServiceAllowed(restoredService);
       setService(restoredService);
       setPaidOperation(paid);
       setFreeOperation(free);
@@ -368,6 +373,16 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   async function submit() {
+    try {
+      if (!await runRecordingSubmit(operationKey, operation, submitCurrent)) {
+        setMessage('This recording already has a transcription in another tab. Checking its saved status.', 'info');
+        setRestoreAttempt(value => value + 1);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not open the saved transcription.');
+    }
+  }
+  async function submitCurrent() {
     if (connecting || !serviceReady || submission.current || busy) return;
     if (publicStore && (service !== 'production' || usePro || identifySpeakers)) return;
     if (!supportsPro && (usePro || (service === 'production' && !gatewayAvailable('production')))) return;

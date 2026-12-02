@@ -44,6 +44,13 @@ export async function importMeeting(file: globalThis.File) {
   if (!/\.m4a$/i.test(file.name) || !file.size) throw new Error('Choose a non-empty M4A audio file.');
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') throw new Error('Choose a playable M4A audio file.');
+  const { Input, BlobSource, MP4 } = await import('mediabunny');
+  const input = new Input({ formats: [MP4], source: new BlobSource(file) });
+  try {
+    if ((await input.getVideoTracks()).length || !(await input.getPrimaryAudioTrack())) {
+      throw new Error('Choose an audio-only M4A file. This file contains video or has no audio track.');
+    }
+  } finally { input.dispose(); }
   const url = URL.createObjectURL(file);
   const player = new Audio();
   try {
