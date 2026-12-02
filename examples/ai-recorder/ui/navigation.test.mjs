@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatRecordingTime, knownRecordingDuration, updateTranscriptBadges } from './recording-display.ts';
+import { formatRecordingTime, knownRecordingDuration, recordingDuration, updateTranscriptBadges } from './recording-display.ts';
 import { destinations, canSwitchDestination, canLeaveTranscript, canEditTranscript } from './navigation.ts';
 
 test('scrolling retains known offscreen transcript badges and refreshes only checked or removed files', () => {
@@ -38,8 +38,21 @@ test('revision cannot change while asynchronous save owns its snapshot', () => {
 });
 
 
-test('the same encoded duration rounds consistently for display while elapsed time counts completed seconds', () => {
-  for (const seconds of [17.98, 18, 18.02]) assert.equal(knownRecordingDuration(seconds), knownRecordingDuration(18));
-  assert.equal(formatRecordingTime(17.98), '0:17');
-  assert.equal(knownRecordingDuration(0), undefined);
+test('saved recording durations show hours, minutes and seconds without regrouping units', () => {
+  for (const [seconds, label] of [
+    [0.2, '1s'], [17.98, '18s'], [18.02, '18s'], [49, '49s'], [59.5, '1 min'],
+    [3169, '52 min 49s'], [3599.5, '1h'], [3603, '1h 3s'], [5400, '1h 30 min'],
+    [5403, '1h 30 min 3s'], [187249, '52h 49s'],
+  ]) assert.equal(knownRecordingDuration(seconds), label, `duration in seconds: ${seconds}`);
+  for (const missing of [undefined, 0, -1, NaN, Infinity]) {
+    assert.equal(knownRecordingDuration(missing), undefined);
+    assert.equal(recordingDuration(missing), 'Duration unknown');
+  }
+});
+
+test('elapsed clocks count completed seconds and gain an hour field at one hour', () => {
+  for (const [seconds, clock] of [
+    [0, '0:00'], [17.98, '0:17'], [3599.9, '59:59'],
+    [3600, '1:00:00'], [5403.9, '1:30:03'], [86400, '24:00:00'],
+  ]) assert.equal(formatRecordingTime(seconds), clock);
 });

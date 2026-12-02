@@ -89,26 +89,28 @@ export function recordingRowText(label: string, date: Date | undefined): { title
 }
 
 export function formatRecordingTime(time: number) {
-  const seconds = Math.floor(time);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
-function formatDurationUnit(value: number, unit: 'minute' | 'second') {
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'unit', unit, unitDisplay: 'short' }).format(value);
-  } catch {
-    const suffix = unit === 'minute' ? 'min' : 'sec';
-    return `${value.toLocaleString()} ${suffix}`;
+  const totalSeconds = Number.isFinite(time) ? Math.max(0, Math.floor(time)) : 0;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 export function knownRecordingDuration(seconds?: number) {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return undefined;
 
   const totalSeconds = Math.max(1, Math.round(seconds));
-  const minutes = Math.floor(totalSeconds / 60);
-  const remainder = formatDurationUnit(totalSeconds % 60, 'second');
-  return minutes > 0 ? `${formatDurationUnit(minutes, 'minute')} ${remainder}` : remainder;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const remainingSeconds = totalSeconds % 60;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes} min`);
+  if (remainingSeconds > 0) parts.push(`${remainingSeconds}s`);
+  return parts.join(' ');
 }
 
 export function recordingDuration(seconds?: number) {
