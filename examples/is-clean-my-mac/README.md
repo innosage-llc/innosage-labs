@@ -73,8 +73,8 @@ python3 disk_watch.py candidates
 ```
 
 The report shows **Last activity | Candidate | Size | Evidence | How to free
-it**. A shared 60-second pass checks large, known rebuildable caches with
-Mole, old installer files in Downloads, large apps with a recorded last-use
+it**. A shared 60-second pass checks large rebuildable caches with old
+directory writes using Mole, old installer files in Downloads, large apps with a recorded last-use
 date, and reclaimable Docker Desktop build cache when available. It skips
 paths with observed open files and uses recent startup Usage capacity as
 context when available. Dates from Spotlight appear first, followed by

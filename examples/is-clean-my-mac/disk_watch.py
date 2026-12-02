@@ -729,7 +729,7 @@ def candidate_date(path, runner, written=None):
 def candidate_probe(operation, *args, **kwargs):
     try:
         return operation(*args, **kwargs)
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         return None
 
 
@@ -741,14 +741,12 @@ def candidate_open_paths(runner):
             for item in output.split("\0") if (field := item.lstrip("\n")).startswith("n/")}
 
 
-def candidate_cache(mole, path, deadline, action):
-    if path.resolve() != path:
-        return ()
+def candidate_cache(mole, path, deadline, action, now):
     try:
         info = path.lstat()
     except FileNotFoundError:
         return ()
-    if not stat.S_ISDIR(info.st_mode):
+    if not stat.S_ISDIR(info.st_mode) or path.resolve() != path or info.st_mtime > now - 30 * 86400:
         return ()
     size, _ = bounded_mole_scan(mole, path, deadline, 20)
     amount = size["bytes"] or 0
@@ -792,29 +790,34 @@ def candidate_installers(deadline, runner, now):
     return rows
 
 
-def candidate_apps(mole, deadline, runner, now):
-    app_list = json.loads(runner([mole, "uninstall", "--list"], 15))
-    sizes = []
-    for app in app_list:
-        path = Path(app["path"])
-        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?B)", app["size"], re.I)
-        if (match is None or path.suffix != ".app" or path.parent not in
-                (Path("/Applications"), HOME_DIR / "Applications")):
+def candidate_apps(deadline, runner, now, directories):
+    dated = []
+    metadata_deadline = min(deadline, monotonic() + 12)
+    for directory in directories:
+        if not directory.is_dir() or directory.resolve() != directory:
             continue
-        amount, unit = match.groups()
-        size = float(amount) * 1000 ** ("B", "KB", "MB", "GB", "TB").index(unit.upper())
-        if size >= GB // 2:
-            sizes.append((size, path))
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if monotonic() >= metadata_deadline:
+                    break
+                path = Path(entry.path)
+                if path.suffix != ".app" or not entry.is_dir(follow_symlinks=False):
+                    continue
+                date, _ = candidate_date(path, runner)
+                if date is not None and date <= now - 90 * 86400:
+                    dated.append((date, path))
     rows = []
-    for size, path in sorted(sizes, reverse=True)[:20]:
+    for date, path in sorted(dated)[:8]:
         if monotonic() >= deadline:
             break
-        if not path.is_dir() or path.resolve() != path:
+        size = candidate_probe(triage_folder, path, lambda argv: runner(argv, 3))
+        if not size or size["bytes"] < GB // 2:
             continue
-        date, source = candidate_date(path, runner)
-        if date is not None and date <= now - 90 * 86400:
-            rows.append((path, date, source, gb(size), "Bundle estimate from Mole",
-                         "Preview uninstall for this app and review its data separately."))
+        partial = size["status"] == "partial"
+        shown = ("At least " if partial else "") + gb(size["bytes"])
+        evidence = "Partial bundle measurement" if partial else "Measured app bundle"
+        rows.append((path, date, "Recorded use", shown, evidence,
+                     "Preview uninstall for this app and review its data separately."))
     return rows
 
 
@@ -830,6 +833,17 @@ def candidate_usage_context(now):
         recorded = local_timestamp(datetime.fromtimestamp(info.st_mtime, timezone.utc))
         return f"Recent Usage recorded {summary[1]} total at {recorded}."
     return None
+
+
+def candidate_table_path(path):
+    shown = f"~/{path.relative_to(HOME_DIR)}" if path.is_relative_to(HOME_DIR) else str(path)
+    shown = "".join(
+        "\\\\" if char == "\\" else char.encode("unicode_escape").decode("ascii")
+        if not char.isprintable() else char
+        for char in shown
+    ).replace("|", r"\x7c").replace("`", r"\x60")
+    shown = re.sub(r" {2,}| $", lambda match: r"\x20" * len(match[0]), shown)
+    return f"`{shown}`"
 
 
 def cleanup_candidates(mole, timeout):
@@ -848,12 +862,13 @@ def cleanup_candidates(mole, timeout):
             "Open files": pool.submit(candidate_probe, candidate_open_paths, runner),
             "Installers": pool.submit(candidate_probe, candidate_installers, deadline, runner, now),
             "Docker": pool.submit(candidate_probe, docker_cache, docker_runner),
+            "Apps": pool.submit(candidate_probe, candidate_apps, deadline, runner, now,
+                                (Path("/Applications"), HOME_DIR / "Applications")),
         }
         if mole:
-            jobs["Apps"] = pool.submit(candidate_probe, candidate_apps, mole, deadline, runner, now)
             for location, action in CANDIDATE_CACHES:
                 path = HOME_DIR / location
-                jobs[location] = pool.submit(candidate_probe, candidate_cache, mole, path, deadline, action)
+                jobs[location] = pool.submit(candidate_probe, candidate_cache, mole, path, deadline, action, now)
         for key, job in jobs.items():
             results[key] = job.result()
 
@@ -874,7 +889,7 @@ def cleanup_candidates(mole, timeout):
         if open_paths and any(path == item or path in item.parents for item in open_paths):
             continue
         activity = f"{datetime.fromtimestamp(date).date()} · {source.lower()}" if date is not None else "Unknown"
-        lines.append(f"| {activity} | {table_path(path)} | {size} | {evidence} | {action} |")
+        lines.append(f"| {activity} | {candidate_table_path(path)} | {size} | {evidence} | {action} |")
         count += 1
         if count == 10:
             break
@@ -895,7 +910,7 @@ def cleanup_candidates(mole, timeout):
     if incomplete:
         lines.append("Unavailable checks · " + ", ".join(incomplete) + ".")
     if not mole:
-        lines.append("Mole was unavailable for app inventory and cache scans.")
+        lines.append("Mole was unavailable for cache scans.")
     if docker is None and shutil.which("docker"):
         lines.append("Docker Desktop did not return a build-cache estimate.")
     if monotonic() >= deadline:

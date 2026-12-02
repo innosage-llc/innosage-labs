@@ -63,8 +63,8 @@ python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" ca
 ```
 
 Use the shared 60-second budget. Use recent Usage context if available and
-avoid repeating a full disk scan. The command uses focused Mole measurements
-and app inventory, plus local activity evidence. Use its
+avoid repeating a full disk scan. The command uses focused Mole measurements,
+native app bundle sizes, and local activity evidence. Use its
 **Last activity | Candidate | Size | Evidence | How to free it** table.
 Sort observed last-use dates oldest first, then indicate write dates and
 unknown dates separately. Preserve any unavailable checks and partial

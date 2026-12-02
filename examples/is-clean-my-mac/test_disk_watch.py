@@ -204,7 +204,7 @@ class DiskWatchTests(unittest.TestCase):
             installers = stack.enter_context(patch.object(watch, "candidate_installers", return_value=[
                 (launcher, 200000, "Recorded use", "2.0 GB", "Installer file", "Move to Trash")]))
             apps = stack.enter_context(patch.object(watch, "candidate_apps", return_value=[
-                (app, 100000, "Recorded use", "3.0 GB", "Bundle estimate from Mole", "Preview uninstall")]))
+                (app, 100000, "Recorded use", "3.0 GB", "Measured app bundle", "Preview uninstall")]))
             cache = stack.enter_context(patch.object(watch, "candidate_cache", side_effect=lambda _, path, *args: (
                 (path, 90000, "Directory write", "At least 2.0 GB", "Mole partial reading", "Review cache")
                 if path in {partial, busy} else ())))
@@ -215,13 +215,13 @@ class DiskWatchTests(unittest.TestCase):
         self.assertIn("31.0 GB available", report)
         self.assertIn("Recent Usage recorded 500 GB", report)
         self.assertIn(watch.CANDIDATE_TABLE, report)
-        self.assertLess(report.index("Example.app"), report.index("Launcher &#124; Update.pkg"))
+        self.assertLess(report.index("Example.app"), report.index(r"Launcher \x7c Update.pkg"))
         self.assertLess(report.index("Launcher"), report.index(".npm/_cacache"))
         self.assertNotIn(".gradle/caches", report)
         self.assertIn("At least 2.0 GB | Mole partial reading", report)
         self.assertIn("3GB (75%) | Docker estimates reclaimable", report)
         deadline = installers.call_args.args[0]
-        self.assertEqual(apps.call_args.args[1], deadline)
+        self.assertEqual(apps.call_args.args[0], deadline)
         self.assertTrue(all(call.args[2] == deadline for call in cache.call_args_list))
 
     def test_candidate_metadata_distinguishes_spotlight_use_and_missing_dates(self):
@@ -232,6 +232,47 @@ class DiskWatchTests(unittest.TestCase):
         self.assertEqual(watch.candidate_date(path, lambda *_: "(null)"), (None, "Unknown"))
         files = watch.candidate_open_paths(lambda *_: "p1\0\nn/System/Volumes/Data/Users/Example/a\0\nn/tmp/b\0")
         self.assertEqual(files, {Path("/Users/Example/a"), Path("/tmp/b")})
+
+    def test_candidate_apps_sizes_only_bundles_with_old_recorded_use(self):
+        with TemporaryDirectory() as directory:
+            apps = Path(directory).resolve() / "Applications"
+            for name in ("Old.app", "Recent.app", "Unknown.app"):
+                (apps / name).mkdir(parents=True)
+            (apps / "Link.app").symlink_to(apps / "Old.app")
+            now = 200 * 86400
+            dates = {"Old.app": (0, "Recorded use"), "Recent.app": (now - 1, "Recorded use")}
+
+            def stat_bundle(path, runner):
+                self.assertEqual(path.name, "Old.app")
+                return {"bytes": watch.GB, "status": "complete"}
+
+            with patch.object(watch, "candidate_date", side_effect=lambda path, *_: dates.get(path.name, (None, "Unknown"))), \
+                    patch.object(watch, "triage_folder", side_effect=stat_bundle):
+                rows = watch.candidate_apps(monotonic() + 2, None, now, [apps])
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][:5], (apps / "Old.app", 0, "Recorded use", "1.0 GB", "Measured app bundle"))
+
+    def test_candidate_cache_excludes_recent_and_linked_directories(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory).resolve() / "example-cache"
+            path.mkdir()
+            linked = path.parent / "linked"
+            linked.symlink_to(path)
+            now = path.stat().st_mtime
+            with patch.object(watch, "bounded_mole_scan", return_value=(
+                    {"bytes": watch.GB, "status": "complete"}, {})) as scan:
+                self.assertEqual(watch.candidate_cache("mo", path, 100, "Review", now), ())
+                self.assertEqual(watch.candidate_cache("mo", linked, 100, "Review", now + 31 * 86400), ())
+                scan.assert_not_called()
+                row = watch.candidate_cache("mo", path, 100, "Review", now + 31 * 86400)
+                self.assertEqual(row[2:5], ("Directory write", "1.0 GB", "Mole measured"))
+                scan.assert_called_once_with("mo", path, 100, 20)
+
+    def test_candidate_paths_preserve_spaces_and_escape_exact_names(self):
+        self.assertEqual(watch.candidate_table_path(Path("/example/Tool 2.dmg")), "`/example/Tool 2.dmg`")
+        self.assertEqual(watch.candidate_table_path(Path("/example/Tool  2.dmg")), r"`/example/Tool\x20\x202.dmg`")
+        self.assertEqual(watch.candidate_table_path(Path("/example/Tool\n2.dmg")), r"`/example/Tool\n2.dmg`")
+        self.assertEqual(watch.candidate_table_path(Path(r"/example/Tool\n2.dmg")), r"`/example/Tool\\n2.dmg`")
 
     def test_candidate_context_reuses_only_recent_startup_usage(self):
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)):
