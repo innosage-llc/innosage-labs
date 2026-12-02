@@ -100,6 +100,7 @@ test('opening Transcript reads local state and does not activate a guest', async
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation,
       selectedService: async () => 'production',
+      assertServiceAllowed: service => assert.ok(['staging', 'production'].includes(service)),
       serviceForWorker: url => { assert.equal(url, denied.workerURL); return 'staging'; },
       clientForService: () => ({ profile: async () => undefined }), publicStore: false, supportsPro: true,
       setService: service => services.push(service),
@@ -149,7 +150,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 
 test('Free submission checks known limits and binds access before upload', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function save() {'));
+  const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function save() {'));
   const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false }) => {
     const events = [];
     const operationId = 'original-operation';
@@ -198,7 +199,7 @@ test('Free submission checks known limits and binds access before upload', async
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function save() {')));
+  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function save() {')));
   const denied = new ProServiceError('Pro authorization is unavailable.', 'authorization');
   const cases = [
     { stage: 'identity' },
