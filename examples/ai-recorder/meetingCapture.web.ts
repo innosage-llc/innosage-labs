@@ -56,8 +56,9 @@ export async function startMeetingCapture(signal: AbortSignal, onFinish: (result
   try {
     // Invoke from the Record click, before any await, to retain the browser's user activation.
     const options = {
-      video: { displaySurface: 'browser' }, audio: { echoCancellation: false, suppressLocalAudioPlayback: false },
-      systemAudio: 'include', windowAudio: 'window', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
+      video: { displaySurface: 'monitor' }, audio: { echoCancellation: false, suppressLocalAudioPlayback: false },
+      systemAudio: 'include', audioSelection: 'preferred', windowAudio: 'window',
+      selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
     } as const;
     const display = await navigator.mediaDevices.getDisplayMedia(options).catch((error: unknown) => {
       if (error instanceof DOMException && error.name === 'InvalidStateError') {

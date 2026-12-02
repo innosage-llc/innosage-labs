@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { meetingCaptureSupported, startMeetingCapture } from './meetingCapture.web.ts';
 
-function track(kind) {
+function track(kind, displaySurface = 'browser') {
   return Object.assign(new EventTarget(), { kind, readyState:'live', label: kind,
-    stop() { this.readyState = 'ended'; }, getSettings() { return {displaySurface:'browser'}; } });
+    stop() { this.readyState = 'ended'; }, getSettings() { return {displaySurface}; } });
 }
 class Stream {
   constructor(tracks) { this.tracks = tracks; }
@@ -46,6 +46,31 @@ function browser(t, mediaDevices) {
 test('microphone-only browsers explain that meeting audio is unavailable before capture', t => {
   browser(t,{getUserMedia(){}});
   assert.equal(meetingCaptureSupported(),false);
+});
+test('the picker prefers entire screen and system audio, and recording releases the picture', async t => {
+  const video = track('video', 'monitor');
+  const output = track('audio');
+  const mic = track('audio');
+  let requestedOptions;
+  browser(t, {
+    async getDisplayMedia(options) {
+      requestedOptions = options;
+      return new Stream([video, output]);
+    },
+    async getUserMedia() {
+      assert.equal(video.readyState, 'ended');
+      return new Stream([mic]);
+    },
+  });
+  let finish;
+  const finished = new Promise(resolve => { finish = resolve; });
+  const capture = await startMeetingCapture(new AbortController().signal, finish);
+  capture.stop();
+  assert.ok((await finished).blob.size > 0);
+  assert.equal(requestedOptions.video.displaySurface, 'monitor');
+  assert.equal(requestedOptions.systemAudio, 'include');
+  assert.equal(requestedOptions.audioSelection, 'preferred');
+  assert.match(capture.label, /^Screen audio \+ /);
 });
 test('cancelling sharing never opens the microphone', async t => {
   let mic = 0;
