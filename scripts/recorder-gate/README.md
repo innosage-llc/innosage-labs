@@ -108,6 +108,6 @@ For the first human preview, after a successful Web receipt:
 node scripts/recorder-gate/preview.mjs --receipt /tmp/labs-gate-new-run/web/result.json
 ```
 
-This serves the identical digest-pinned export on loopback and prints tested revision/digest/URL. Stop with Ctrl-C. It creates no public exposure. Any remotely accessible preview requires separate applicable authorization. Browser scope is Record/Library/Settings navigation and explicit capability messages; recording, file import, transcription and key storage remain native-only. The genuine shared app and state are used, with platform adapters and existing theme/labels; there is no readiness-only substitute app.
+This serves the identical digest-pinned export on loopback and prints tested revision/digest/URL. Stop with Ctrl-C. It creates no public exposure. Any remotely accessible preview requires separate applicable authorization. Startup covers Record, Library and Settings. For browser meeting capture and the separate Library-to-transcript check, use the Recorder Web release guide. The genuine shared app and state are used, with platform adapters and existing theme/labels; there is no readiness-only substitute app.
 
 Run offline regression/spy fixtures with `node --test scripts/recorder-gate/gate.test.mjs`. They call the actual CLI controller with in-memory synthetic dependencies; production CLI has no fixture/skip hook. No test makes a real merge request.

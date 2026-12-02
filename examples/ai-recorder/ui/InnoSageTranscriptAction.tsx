@@ -1,4 +1,5 @@
-import { ActivityIndicator, Alert, Platform, Text, View } from 'react-native';
+import { confirmRecorderAction } from '../recorderConfirm';
+import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { RecorderSwitch } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
@@ -6,15 +7,12 @@ import { useTheme } from './theme';
 export function RetranscribeAction({ onPress, disabled, earlierService = false }: { onPress: () => void; disabled: boolean; earlierService?: boolean }) {
   const title = earlierService ? 'Transcribe a new copy' : 'Transcribe again';
   function confirmRetranscription() {
-    Alert.alert(
+    confirmRecorderAction(
       title,
       earlierService
         ? 'This keeps the earlier job and adds a copy to Library. You can review the upload before sending any audio.'
         : 'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Continue', onPress },
-      ],
+      'Continue', onPress,
     );
   }
 

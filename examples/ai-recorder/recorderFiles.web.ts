@@ -1,0 +1,59 @@
+import { transaction } from './browserDatabase.web';
+import { fileNameFromURI, recordingName, recordingPrefix } from './meetingLibrary.web';
+import { browserUploadAudio } from './browserUploadAudio.web';
+
+type Entry = { name: string; content: Blob | string };
+
+class RecordingDirectory {
+  constructor(readonly name: string, readonly entries: Map<string, Entry>) {}
+  list() { return Array.from(this.entries.keys(), name => new File(this, name)); }
+}
+
+export async function openRecordingFile(uri: string) {
+  const name = fileNameFromURI(uri);
+  const rows: Entry[] = await transaction('files', 'readonly', store =>
+    store.getAll(IDBKeyRange.bound(name, name + '.\uffff')));
+  const entries = new Map(rows.filter(row => row.name === name || row.name.startsWith(name + '.')).map(row => [row.name, row]));
+  const audio = entries.get(name)?.content;
+  if (!(audio instanceof Blob)) throw new Error('The recording is no longer in Library.');
+  const directory = new RecordingDirectory(name, entries);
+  return new File(directory, name, await browserUploadAudio(audio));
+}
+
+export class File extends Blob {
+  readonly uri: string;
+  constructor(readonly parentDirectory: RecordingDirectory, readonly name: string, bytes?: Blob) {
+    const parent = parentDirectory.name;
+    if (recordingName(name) !== parent || name.includes('/') || (name !== parent && !name.startsWith(parent + '.'))) {
+      throw new Error('Unknown local recording.');
+    }
+    const entry = bytes ?? parentDirectory.entries.get(name)?.content;
+    super(entry === undefined ? [] : [entry], { type: entry instanceof Blob ? entry.type : 'text/plain' });
+    this.uri = recordingPrefix + name;
+  }
+  get exists() { return this.parentDirectory.entries.has(this.name); }
+  async text() {
+    const row: Entry | undefined = await transaction('files', 'readonly', store => store.get(this.name));
+    if (!row) throw new Error('The saved file is no longer available.');
+    return typeof row.content === 'string' ? row.content : row.content.text();
+  }
+  async write(text: string) {
+    const entry = { name: this.name, content: text };
+    if (this.name === this.parentDirectory.name) throw new Error('Select a recording document to save.');
+    await transaction('files', 'readwrite', store => {
+      const exists = store.getKey(this.parentDirectory.name);
+      exists.onsuccess = () => {
+        if (!exists.result) { store.transaction.abort(); return; }
+        try { store.put(entry, this.name); }
+        catch { store.transaction.abort(); }
+      };
+      return exists;
+    });
+    this.parentDirectory.entries.set(this.name, entry);
+  }
+  async delete() {
+    if (this.name === this.parentDirectory.name) throw new Error('Delete recordings from Library.');
+    await transaction('files', 'readwrite', store => store.delete(this.name));
+    this.parentDirectory.entries.delete(this.name);
+  }
+}

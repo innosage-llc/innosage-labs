@@ -107,5 +107,5 @@ export function useMeetingAudio() {
     running.current.stop();
   }
   return { phase, message, durationMillis, savedUri, recordings, available: meetingCaptureSupported(),
-    captureLabel, unsaved, acknowledgeDownloadedCopy, start, stop };
+    captureLabel, unsaved, acknowledgeDownloadedCopy, refresh, start, stop };
 }

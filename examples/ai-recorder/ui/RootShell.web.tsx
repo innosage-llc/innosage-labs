@@ -11,10 +11,11 @@ const titles = {
   settings: 'Settings',
 } as const;
 
-export function RootShell({ selected, onSelect, enabled, children }: RootShellProps) {
+export function RootShell({ selected, onSelect, enabled, libraryImport, children }: RootShellProps) {
   const { palette, spacing, typography } = useTheme();
   const { width } = useWindowDimensions();
   const isDesktop = width >= DESKTOP_BREAKPOINT;
+  const activeLibraryImport = selected === 'library' ? libraryImport : undefined;
 
   if (isDesktop) {
     return (
@@ -35,14 +36,9 @@ export function RootShell({ selected, onSelect, enabled, children }: RootShellPr
           ]}
         >
           <View style={{ gap: spacing.lg }}>
-            <View style={{ gap: spacing.xs }}>
-              <Text style={[typography.heading, { color: palette.onSurface }]}>
-                InnoSage Recorder
-              </Text>
-              <Text style={[typography.caption, { color: palette.onSurfaceVariant }]}>
-                Web preview
-              </Text>
-            </View>
+            <Text style={[typography.heading, { color: palette.onSurface }]}>
+              InnoSage Recorder
+            </Text>
             <RootNavigation
               selected={selected}
               onSelect={onSelect}
@@ -60,7 +56,7 @@ export function RootShell({ selected, onSelect, enabled, children }: RootShellPr
           </View>
         </View>
         <View style={styles.mainColumn}>
-          <AppHeader title={titles[selected]} />
+          <AppHeader title={titles[selected]} libraryImport={activeLibraryImport} />
           <View style={styles.contentFrame}>{children}</View>
         </View>
       </View>
@@ -93,7 +89,7 @@ export function RootShell({ selected, onSelect, enabled, children }: RootShellPr
         </Text>
         <a className="carbon-about-link" href="./about/index.html">About Recorder</a>
       </View>
-      <AppHeader title={titles[selected]} />
+      <AppHeader title={titles[selected]} libraryImport={activeLibraryImport} />
       <View style={styles.mobileContent}>{children}</View>
       <RootNavigation
         selected={selected}
