@@ -169,12 +169,15 @@ class DiskWatchTests(unittest.TestCase):
             stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
             folder_scan = stack.enter_context(patch.object(
                 watch, "startup_folder_scan", return_value=(scan, [apps, private, documents, library])))
-            which = stack.enter_context(patch.object(watch.shutil, "which"))
-            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage", "--timeout", "105"]))
+            which = stack.enter_context(patch.object(watch.shutil, "which", return_value=None))
+            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage", "--timeout", "180"]))
             stack.enter_context(redirect_stdout(StringIO()))
             watch.main()
-            which.assert_not_called()
-            folder_scan.assert_called_once_with(root, 105)
+            which.assert_called_once_with("mo")
+            folder_scan.assert_called_once()
+            self.assertEqual(folder_scan.call_args.args[0], root)
+            self.assertGreater(folder_scan.call_args.args[1], 178)
+            self.assertLess(folder_scan.call_args.args[1], 180)
             report = (Path(directory) / "latest-usage.md").read_text()
             self.assertIn("500.0 GB total · 300.0 GB used · **200.0 GB available**", report)
             self.assertEqual(report.count("| Location | Size | Details |"), 1)
@@ -184,6 +187,28 @@ class DiskWatchTests(unittest.TestCase):
             self.assertIn("80.0 GB | Folder scan · partial", report)
             self.assertIn("Unavailable folders include", report)
             self.assertIn("| **Unattributed volume space** | 50.0 GB | 81%", report)
+            self.assertIn("Install Mole", report)
+
+    def test_default_usage_shares_deadline_with_selective_mole_checks(self):
+        root = Path("/example")
+        storage = {"root": root, "total": 100 * watch.GB,
+                   "available": 50 * watch.GB, "volume_used": 40 * watch.GB}
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
+                patch.object(watch, "startup_storage", return_value=storage), \
+                patch.object(watch, "monotonic", return_value=10), \
+                patch.object(watch, "startup_folder_scan", return_value=({root: (20 * watch.GB, "partial")}, [])) as native, \
+                patch.object(watch, "bounded_mole_scan", side_effect=[
+                    ({"bytes": 3 * watch.GB, "status": "partial"}, {}),
+                    subprocess.TimeoutExpired("mo", 20),
+                ]) as mole, redirect_stdout(StringIO()):
+            watch.usage("mo", None, 10)
+            report = (Path(directory) / "latest-usage.md").read_text()
+        native.assert_called_once_with(root, 59.5)
+        self.assertEqual(mole.call_count, 2)
+        self.assertTrue(all(call.args[2:] == (69.5, 20) for call in mole.call_args_list))
+        self.assertIn("timed out", report)
+        self.assertIn("at least 3.0 GB", report)
+        self.assertIn("| **Unattributed volume space** | 20.0 GB | 50%", report)
 
     def test_folder_scan_keeps_home_subfolders_out_of_the_root_sum(self):
         with TemporaryDirectory() as directory:
@@ -229,7 +254,9 @@ class DiskWatchTests(unittest.TestCase):
              patch.object(watch, "scan", return_value=({"status": "unmarked", "bytes": 12 * watch.GB}, {"entries": entries})) as scan, \
              patch("builtins.print"):
             watch.usage("mo", "/example", 1, 90)
-            scan.assert_called_once_with("mo", Path("/example"), timeout=90)
+            scan.assert_called_once()
+            self.assertEqual(scan.call_args.args, ("mo", Path("/example")))
+            self.assertEqual(scan.call_args.kwargs["timeout"], 90)
             report = (Path(directory) / "latest-usage.md").read_text()
             self.assertIn("Mole focused scan", report)
             self.assertEqual(report.count("| Location | Size | Details |"), 1)

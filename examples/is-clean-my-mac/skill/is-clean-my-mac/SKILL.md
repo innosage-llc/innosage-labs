@@ -13,7 +13,7 @@ Wait for a choice before scanning. When the user names a task, take that route d
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
-| **What's taking up space?** | “What's using my disk space?” | Startup disk total, used and available space, with folders ranked by size |
+| **What's taking up space?** | “What's using my disk space?” | Disk totals, ranked folders, and focused Mole checks in 60 seconds. Ask for a longer timeout for more detail. |
 | **Update is-clean-my-mac** | “Update is-clean-my-mac” | Update the installed skill and runtime |
 
 Treat a numbered reply as a selection from this order. For an installation
@@ -26,6 +26,12 @@ If the runtime is missing, show the first-time setup prompt from that example.
 
 ## Rank disk usage
 
+Use the installed `mole` skill and its macOS reference for disk analysis and
+cleanup previews. Usage runs selective, read-only Mole probes and shares a
+60-second budget with the native overview. Take an explicit larger budget
+from the request and pass it to the runtime. For a deeper scan, use
+`usage --timeout 180 --limit 24`.
+
 ```sh
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" usage
 ```
@@ -37,13 +43,12 @@ the unattributed space. Preserve partial readings and the stated coverage.
 Use folder names, sizes, and verified explanations. Count parent and child
 readings once in startup totals.
 
-Read the installed `mole` skill and its macOS reference for focused scans and
-cleanup previews. For a requested drill-down, or when a material gap has a
-relevant folder to inspect and the user authorizes a deeper pass, run
-`usage FOLDER --timeout 120`. This uses Mole's `analyze --json PATH` on the
-exact folder. Label Mole detail as a breakdown within its parent and keep it
-separate from the macOS allocation total. Use `usage --timeout 120` to give a
-slow startup overview more time when requested.
+The overview checks simulator device data and Docker Desktop with Mole. For
+a named folder or an authorized drill-down, use `usage FOLDER --timeout 180`.
+It delegates to Mole's `analyze --json PATH` on that exact folder. Label
+Mole estimates, timeouts, and unavailable readings. Count overlapping
+Mole measurements once. If Mole is unavailable, present the native overview
+and flag the missing focused checks.
 
 ## Review an alert
 
