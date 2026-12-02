@@ -1,7 +1,7 @@
 # is-clean-my-mac
 
 **See what’s taking up space on your Mac.** See startup disk capacity, rank
-folders by size, investigate specific cleanup targets, and get optional daily alerts.
+folders by size, find cleanup candidates, and get optional daily alerts.
 Cleanup requires a separate request and approval for the specific files or
 data involved.
 
@@ -45,8 +45,15 @@ python3 disk_watch.py usage --timeout 180 --limit 24
 python3 disk_watch.py usage "$HOME/Library" --timeout 180
 ```
 
-Ask an agent with the installed skill for the **user manual** to see the same
-first-use menu. A direct question such as “what's taking up space?” runs the
+Ask an agent with the installed skill for the **user manual**.
+
+| Option | What it does |
+| --- | --- |
+| **What's taking up space?** | Shows startup disk capacity and ranks folders by size. Ask for a longer scan to get more detail. |
+| **What can I clean up?** | Finds candidates in a read-only pass and shows the oldest recorded use first. |
+| **Update is-clean-my-mac** | Updates the installed skill and runtime. |
+
+A direct question such as “what's taking up space?” runs the
 usage report immediately and saves `latest-usage.md` in Application Support.
 It starts with macOS's startup disk capacity, used and available space.
 One table ranks the largest measured locations, explains common folders,
@@ -56,11 +63,29 @@ the startup Data volume while Mole checks simulator data and Docker Desktop.
 Ask for a larger timeout or use `usage --timeout 180` for a deeper pass. Partial readings
 and coverage estimates are labeled. [Apple's APFS storage guide](https://support.apple.com/guide/mac-help/sysp560a2952/mac)
 
-For cleanup questions, choose one folder from the ranking and pass its path
-to `usage` to see its measured size and largest children using Mole. Nested
-sizes are included in their parent. Use the Mole skill for focused analysis
-and preview guidance. When available, a preview for the exact
-cleanup target estimates reclaimable space.
+## Find cleanup candidates
+
+Ask **“What can I clean up?”** or **“Find old data I can remove. Show oldest use
+first.”** From this directory, you can also run:
+
+```sh
+python3 disk_watch.py candidates
+```
+
+The report shows **Last activity | Candidate | Size | Evidence | How to free
+it**. A shared 60-second pass checks large rebuildable caches with old
+directory writes using Mole, old installer files in Downloads, large apps with a recorded last-use
+date, and reclaimable Docker Desktop build cache when available. It skips
+paths with observed open files and uses recent startup Usage capacity as
+context when available. Dates from Spotlight appear first, followed by
+filesystem writes and unknown dates. A missing date or an old write alone
+cannot tell you whether something is still needed.
+
+For a deeper look, name one folder, app, or simulator. The agent uses the
+Mole skill for focused analysis and a preview where supported. File, folder,
+and app sizes describe what's present. Reclaimable estimates are labeled.
+The shortlist avoids personal documents, project trees, Git databases,
+Docker volumes, and Trash. Exact removal requires separate approval.
 
 ## Schedule it
 
