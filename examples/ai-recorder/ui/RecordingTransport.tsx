@@ -24,6 +24,7 @@ const ACCESSIBLE_LABELS: Record<CapturePhase, string> = {
   starting: 'Starting…',
   recording: 'Stop and save recording',
   saving: 'Saving…',
+  deleting: 'Deleting…',
   importing: 'Start recording',
 };
 
@@ -36,32 +37,25 @@ type RecordingTransportProps = {
 
 const IS_WEB = Platform.OS === 'web';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-const FORCED_COLORS_QUERY = '(forced-colors: active)';
 
 function browserMedia(query: string) {
   return IS_WEB && typeof window !== 'undefined' ? window.matchMedia?.(query) : undefined;
 }
 
-function useTransportPreferences() {
+function useTransportReducedMotion() {
   const initialReducedMotion = useReducedMotion();
   const [reduceMotion, setReduceMotion] = useState(
     () => browserMedia(REDUCED_MOTION_QUERY)?.matches ?? initialReducedMotion,
   );
-  const [forcedColors, setForcedColors] = useState(() => browserMedia(FORCED_COLORS_QUERY)?.matches ?? false);
 
   useEffect(() => {
     if (IS_WEB) {
       const motionQuery = browserMedia(REDUCED_MOTION_QUERY);
-      const colorsQuery = browserMedia(FORCED_COLORS_QUERY);
       const updateMotion = () => setReduceMotion(motionQuery?.matches ?? false);
-      const updateColors = () => setForcedColors(colorsQuery?.matches ?? false);
       motionQuery?.addEventListener('change', updateMotion);
-      colorsQuery?.addEventListener('change', updateColors);
       updateMotion();
-      updateColors();
       return () => {
         motionQuery?.removeEventListener('change', updateMotion);
-        colorsQuery?.removeEventListener('change', updateColors);
       };
     }
 
@@ -79,13 +73,27 @@ function useTransportPreferences() {
     };
   }, []);
 
-  return { reduceMotion, forcedColors };
+  return reduceMotion;
 }
 
 function isPointerInside(event: PointerEvent) {
   const { left, right, top, bottom } = (event.currentTarget as unknown as HTMLElement).getBoundingClientRect();
   const { clientX, clientY } = event.nativeEvent;
   return clientX >= left && clientX < right && clientY >= top && clientY < bottom;
+}
+
+function canActivateNativePress({ nativeEvent }: GestureResponderEvent) {
+  const { changedTouches, touches, identifier, locationX, locationY } = nativeEvent;
+  const release = changedTouches?.find(touch => touch.identifier === identifier)
+    ?? (locationX != null || locationY != null ? nativeEvent : changedTouches?.[0]);
+
+  // Native accessibility clicks can activate Pressable without a touch payload.
+  if (!release) return identifier == null && !touches?.length;
+
+  // A responder release can arrive outside the target without a final move event.
+  const { locationX: x, locationY: y } = release;
+  return typeof x === 'number' && typeof y === 'number'
+    && x >= 0 && x < RECORD_CONTROL_SIZE && y >= 0 && y < geometry.hitTarget.height;
 }
 
 export function RecordingTransport({
@@ -96,9 +104,9 @@ export function RecordingTransport({
   const { mode, palette } = useTheme();
   const showStopGlyph = !unavailable && (phase === 'recording' || phase === 'saving');
   const disabled = unavailable || (phase !== 'idle' && phase !== 'recording');
-  const busy = !unavailable && (phase === 'starting' || phase === 'saving');
+  const busy = !unavailable && (phase === 'starting' || phase === 'saving' || phase === 'deleting');
   const label = unavailable ? ACCESSIBLE_LABELS.idle : ACCESSIBLE_LABELS[phase];
-  const { reduceMotion, forcedColors } = useTransportPreferences();
+  const reduceMotion = useTransportReducedMotion();
   const [pressed, setPressed] = useState(false);
   const isPressed = !disabled && pressed;
   const faceFill = isPressed ? appearance.pressedFace[mode] : palette.surfaceContainerHigh;
@@ -173,6 +181,7 @@ export function RecordingTransport({
       pointerReleasedInside.current = false;
     }
     clearPress();
+    if (!IS_WEB && !canActivateNativePress(event)) return;
     onPress?.();
   }
 
@@ -225,6 +234,7 @@ export function RecordingTransport({
       pressRetentionOffset={0}
       {...webPointerHandlers}
       {...nativeTouchHandlers}
+      {...(IS_WEB ? { dataSet: { pressed: String(isPressed) } } : undefined)}
       testID="carbon-record-control"
       style={{
         width: RECORD_CONTROL_SIZE,
@@ -235,6 +245,7 @@ export function RecordingTransport({
       }}
     >
       <Animated.View
+        testID="carbon-record-control-face"
         pointerEvents="none"
         accessible={false}
         importantForAccessibility="no-hide-descendants"
@@ -243,8 +254,8 @@ export function RecordingTransport({
           height: face.height,
           flexShrink: 0,
           borderRadius: face.radius,
-          backgroundColor: forcedColors ? 'transparent' : faceFill,
-          boxShadow: forcedColors || isPressed || disabled ? 'none' : REST_SHADOW[mode],
+          backgroundColor: faceFill,
+          boxShadow: isPressed || disabled ? 'none' : REST_SHADOW[mode],
         }, faceMotion]}
       >
         <Animated.View
