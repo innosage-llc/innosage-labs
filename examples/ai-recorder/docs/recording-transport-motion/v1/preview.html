@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>A4 Shape morph · InnoSage Recorder</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: light-dark(#fff,#181818); color: light-dark(#1b1b1b,#e2e2e2); }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; }
+    .a4-playback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+    .a4-playback label { display: inline-flex; align-items: center; gap: 6px; }
+    select { font: inherit; padding: 4px; max-width: 100%; }
+    button { cursor: pointer; }
+    button[aria-disabled="true"] { cursor: default; }
+    .demo-note { text-align: center; color: light-dark(#474747,#c6c6c6); font-size: 12px; margin: 12px auto; }
+    @media (pointer: coarse) { select { min-height: 44px; font-size: 16px; } }
+
+  #recorder-a4-motion { --a4-down:100ms; --a4-up:120ms; --a4-start:160ms; --a4-stop:140ms; }
+  #recorder-a4-motion[data-speed="slow"] { --a4-down:400ms; --a4-up:480ms; --a4-start:640ms; --a4-stop:560ms; }
+  #recorder-a4-motion .a4-study {
+    --canvas:light-dark(#F9F9F9,#131313); --primary-text:light-dark(#1B1B1B,#E2E2E2);
+    --secondary-text:light-dark(#474747,#C6C6C6); --face:light-dark(#E8E8E8,#2A2A2A);
+    --held:light-dark(#D4D4D4,#3C3C3C); --signal:light-dark(#B53944,#FFB1BA);
+    --shadow:light-dark(rgb(0 0 0 / 13%),rgb(0 0 0 / 26%));
+    --shape-ease:cubic-bezier(.77,0,.175,1); --press-ease:cubic-bezier(.23,1,.32,1);
+    color:var(--primary-text); font:400 14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    padding:16px 12px 8px; margin:auto; max-width:456px;
+  }
+  #recorder-a4-motion .a4-surface { background:var(--canvas); border-radius:18px; padding:18px 20px 12px; }
+  #recorder-a4-motion .a4-top { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  #recorder-a4-motion .a4-top > :first-child { font-weight:600; letter-spacing:-.025em; }
+  #recorder-a4-motion .a4-top > :last-child, #recorder-a4-motion .a4-caption { color:var(--secondary-text); font-size:12px; }
+  #recorder-a4-motion .a4-center { display:grid; justify-items:center; gap:16px; padding:20px 0 22px; }
+  #recorder-a4-motion .a4-status { display:flex; align-items:baseline; justify-content:center; gap:8px; min-height:21px; font-weight:500; }
+  #recorder-a4-motion .a4-time { color:var(--secondary-text); font-variant-numeric:tabular-nums; font-weight:400; }
+  #recorder-a4-motion .a4-hit { display:grid; place-items:center; width:96px; height:96px; padding:0; margin:0; appearance:none; border:0; border-radius:50%; background:transparent; color:inherit; touch-action:manipulation; user-select:none; -webkit-tap-highlight-color:transparent; }
+  #recorder-a4-motion .a4-hit:focus-visible { outline:2px solid var(--primary-text); outline-offset:5px; }
+  #recorder-a4-motion .a4-face { pointer-events:none; display:grid; place-items:center; width:96px; height:96px; border-radius:50%; background:var(--face); box-shadow:0 2px 4px var(--shadow); transform:scale(1); transition:transform var(--a4-up) var(--press-ease); }
+  #recorder-a4-motion .a4-hit[data-held="true"] .a4-face { background:var(--held); box-shadow:none; transform:scale(.96); transition-duration:var(--a4-down); }
+  #recorder-a4-motion .a4-hit[aria-disabled="true"] .a4-face { box-shadow:none; }
+  #recorder-a4-motion .a4-hit[aria-disabled="true"] .a4-marks { opacity:.55; }
+  #recorder-a4-motion .a4-marks { display:grid; width:56px; height:56px; place-items:center; }
+  #recorder-a4-motion .a4-marks > span { grid-area:1 / 1; background:var(--signal); }
+  #recorder-a4-motion .a4-shape { width:56px; height:56px; border-radius:28px; }
+  #recorder-a4-motion [data-icon="square"] .a4-shape { width:50px; height:50px; border-radius:5px; }
+  #recorder-a4-motion [data-variant="Shape morph"] .a4-shape { transition-property:width,height,border-radius; transition-duration:var(--a4-stop); transition-timing-function:var(--shape-ease); }
+  #recorder-a4-motion [data-variant="Shape morph"] [data-icon="square"] .a4-shape { transition-duration:var(--a4-start); }
+  #recorder-a4-motion .a4-caption { min-height:17px; text-align:center; font-variant-numeric:tabular-nums; }
+  #recorder-a4-motion .a4-playback { justify-content:center; margin-top:10px; }
+  #recorder-a4-motion #a4-play-speed { width:auto; }
+  #recorder-a4-motion[data-reduced="true"] .a4-study .a4-hit .a4-face,
+  #recorder-a4-motion[data-reduced="true"] .a4-study .a4-marks > span { transform:none; transition:none; }
+  @media (prefers-reduced-motion:reduce) {
+    #recorder-a4-motion .a4-study .a4-hit .a4-face, #recorder-a4-motion section[data-variant] .a4-study .a4-marks > span { transform:none; transition:none; }
+  }
+  @media (forced-colors:active) {
+    #recorder-a4-motion .a4-study { --canvas:Canvas; --primary-text:CanvasText; --secondary-text:CanvasText; --face:ButtonFace; --held:Highlight; --signal:ButtonText; }
+    #recorder-a4-motion .a4-face { forced-color-adjust:none; outline:1px solid ButtonText; }
+    #recorder-a4-motion .a4-hit[data-held="true"] .a4-marks > span { background:HighlightText; }
+  }
+  </style>
+</head>
+<body>
+  <main id="recorder-a4-motion" aria-label="A4 recording button motion">
+    <section data-variant="Shape morph" aria-label="Shape morph">
+      <div class="a4-study" data-phase="ready" data-icon="circle">
+        <div class="a4-surface">
+          <div class="a4-top"><span>InnoSage Recorder</span><span>Microphone off</span></div>
+          <div class="a4-center">
+            <div class="a4-status">
+              <span class="a4-state" role="status" aria-live="polite">Ready</span>
+              <span class="a4-time" aria-hidden="true" hidden>00:00</span>
+            </div>
+            <button class="a4-hit" type="button" aria-label="Start recording" aria-disabled="false">
+              <span class="a4-face" aria-hidden="true"><span class="a4-marks"><span class="a4-shape"></span></span></span>
+            </button>
+          </div>
+          <div class="a4-caption">160 ms to Stop · 140 ms back to Record</div>
+        </div>
+      </div>
+    </section>
+    <div class="a4-playback" role="group" aria-label="Motion preview controls">
+      <label>Playback
+        <select id="a4-play-speed">
+          <option value="normal">1× · Actual speed</option>
+          <option value="slow">¼× · Slow motion</option>
+          <option value="reduced">Reduced motion</option>
+        </select>
+      </label>
+      <label>Appearance
+        <select id="a4-theme">
+          <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+        </select>
+      </label>
+    </div>
+    <p class="demo-note">Motion demo · Recording and saving are simulated.</p>
+  </main>
+  <script>
+    const root = document.getElementById('recorder-a4-motion');
+    const study = root.querySelector('.a4-study');
+    const button = study.querySelector('button');
+    const statusLabel = study.querySelector('.a4-state');
+    const timer = study.querySelector('.a4-time');
+    const speed = root.querySelector('#a4-play-speed');
+    const appearance = root.querySelector('#a4-theme');
+    const osMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    function applyPlayback() {
+      root.dataset.speed = speed.value;
+      root.dataset.reduced = String(speed.value === 'reduced' || osMotion.matches);
+    }
+    speed.addEventListener('change', applyPlayback);
+    osMotion.addEventListener('change', applyPlayback);
+    applyPlayback();
+    appearance.addEventListener('change', () => {
+      document.documentElement.style.colorScheme = appearance.value === 'system' ? 'light dark' : appearance.value;
+    });
+
+    const phases = {
+      ready: ['Ready', 'Start recording'],
+      starting: ['Starting…', 'Starting recording'],
+      recording: ['Recording', 'Stop and save recording'],
+      saving: ['Saving…', 'Saving recording'],
+      saved: ['Saved to Library', 'Start recording']
+    };
+    let phase = 'ready';
+    let startedAt = 0;
+    let tick = 0;
+    let pointerId = null;
+    let heldKey = '';
+    const busy = () => phase === 'starting' || phase === 'saving';
+    const hold = value => { button.dataset.held = String(value); };
+    function inside(event) {
+      const box = button.getBoundingClientRect();
+      return event.clientX >= box.left && event.clientX < box.right &&
+             event.clientY >= box.top && event.clientY < box.bottom;
+    }
+    function updateTime() {
+      const seconds = Math.floor((performance.now() - startedAt) / 1000);
+      timer.textContent = [Math.floor(seconds / 60), seconds % 60]
+        .map(value => String(value).padStart(2, '0')).join(':');
+    }
+    function change(next) {
+      phase = next;
+      study.dataset.phase = phase;
+      study.dataset.icon = phase === 'recording' || phase === 'saving' ? 'square' : 'circle';
+      statusLabel.textContent = phases[phase][0];
+      button.setAttribute('aria-label', phases[phase][1]);
+      button.setAttribute('aria-disabled', String(busy()));
+      button.setAttribute('aria-busy', String(busy()));
+      timer.hidden = phase !== 'recording';
+      clearInterval(tick);
+      if (phase === 'recording') {
+        startedAt = performance.now();
+        updateTime();
+        tick = setInterval(updateTime, 1000);
+      }
+    }
+    function activate() {
+      if (busy()) return;
+      const stopping = phase === 'recording';
+      change(stopping ? 'saving' : 'starting');
+      // Simulate confirmation from the recorder independently of animation speed.
+      setTimeout(() => change(stopping ? 'saved' : 'recording'), stopping ? 250 : 120);
+    }
+
+    button.addEventListener('pointerdown', event => {
+      if (pointerId !== null || heldKey || !event.isPrimary || event.button !== 0 || busy()) return;
+      button.setPointerCapture(event.pointerId);
+      pointerId = event.pointerId;
+      hold(true);
+    });
+    button.addEventListener('pointermove', event => {
+      if (event.pointerId === pointerId) hold(inside(event));
+    });
+    function cancelPointer(event) {
+      if (event.pointerId !== pointerId) return;
+      pointerId = null;
+      hold(false);
+    }
+    button.addEventListener('pointercancel', cancelPointer);
+    button.addEventListener('lostpointercapture', cancelPointer);
+    button.addEventListener('pointerup', event => {
+      if (event.pointerId !== pointerId) return;
+      cancelPointer(event);
+      if (inside(event)) activate();
+    });
+    button.addEventListener('blur', () => { heldKey = ''; pointerId = null; hold(false); });
+    button.addEventListener('keydown', event => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!event.repeat && !busy() && !heldKey && pointerId === null) {
+        heldKey = event.key;
+        hold(true);
+      }
+    });
+    button.addEventListener('keyup', event => {
+      if (event.key !== heldKey) return;
+      event.preventDefault();
+      heldKey = '';
+      hold(false);
+      activate();
+    });
+    // Pointer release and keyboard events handle physical input. A virtual click
+    // with no preceding gesture is the equivalent assistive-technology action.
+    button.addEventListener('click', event => { if (event.detail === 0) activate(); });
+  </script>
+</body>
+</html>

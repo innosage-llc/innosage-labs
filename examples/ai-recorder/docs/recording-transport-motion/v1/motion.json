@@ -1,0 +1,65 @@
+{
+  "id": "recorder.transport.shape-morph",
+  "version": "1.0.0",
+  "component": "Flow D / A4 recording transport",
+  "selection": "Shape morph",
+  "visualDecision": { "status": "approved", "date": "2026-12-02" },
+  "units": {
+    "time": "milliseconds",
+    "geometry": { "android": "dp", "ios": "pt", "web": "CSS px" },
+    "easing": "cubic-bezier(x1, y1, x2, y2)"
+  },
+  "geometry": {
+    "alignment": "center",
+    "hitTarget": { "width": 96, "height": 96, "scales": false },
+    "face": { "width": 96, "height": 96, "radius": 48 },
+    "record": { "width": 56, "height": 56, "radius": 28 },
+    "stop": { "width": 50, "height": 50, "radius": 5 }
+  },
+  "easing": {
+    "press": [0.23, 1, 0.32, 1],
+    "shape": [0.77, 0, 0.175, 1]
+  },
+  "motion": {
+    "pressDown": { "target": "face and its glyph", "scaleTo": 0.96, "durationMs": 100, "easing": "press" },
+    "releaseOrCancel": { "target": "face and its glyph", "scaleTo": 1, "durationMs": 120, "easing": "press" },
+    "recordToStop": { "to": "stop", "durationMs": 160, "easing": "shape" },
+    "stopToRecord": { "to": "record", "durationMs": 140, "easing": "shape" },
+    "interpolatedGlyphProperties": ["width", "height", "radius"]
+  },
+  "appearance": {
+    "face": { "role": "surfaceContainerHigh", "light": "#E8E8E8", "dark": "#2A2A2A" },
+    "pressedFace": { "light": "#D4D4D4", "dark": "#3C3C3C", "changeMs": 0 },
+    "glyph": { "role": "onLiveContainer", "light": "#B53944", "dark": "#FFB1BA" },
+    "restShadow": { "color": "#000000", "opacityLight": 0.13, "opacityDark": 0.26, "x": 0, "y": 2, "blur": 4, "spread": 0 },
+    "shadowWhilePressedOrDisabled": "none",
+    "pendingGlyphOpacity": 0.55
+  },
+  "interaction": {
+    "stateOwner": "captureSession.ts",
+    "activate": "Release inside or equivalent accessible activation dispatches the recorder command immediately.",
+    "cancel": "Release outside or cancel restores the face and dispatches no command.",
+    "phases": {
+      "idle": { "glyph": "record", "action": "start", "label": "Start recording" },
+      "starting": { "glyph": "record", "busy": true, "action": null },
+      "recording": { "glyph": "stop", "action": "stopAndSave", "label": "Stop and save recording" },
+      "saving": { "glyph": "stop", "busy": true, "action": null },
+      "importing": { "glyph": "record", "busy": false, "action": null }
+    },
+    "startAccepted": "Morph once when the session enters recording.",
+    "saveSucceeded": "Morph back when the session returns to idle. The session owns the saved confirmation.",
+    "startFailed": "Return to the idle circle and present the session error.",
+    "stopFailed": "Use the recorder's reported phase. Show the square if recording continues, otherwise the idle circle.",
+    "saveFailed": "Return to the idle circle with the session error and no saved confirmation.",
+    "captureUnavailable": "Use the existing neutral disabled control with no transport animation."
+  },
+  "reducedMotion": {
+    "respectSystemPreference": true,
+    "faceScale": 1,
+    "pressDurationMs": 0,
+    "releaseDurationMs": 0,
+    "glyphDurationMs": 0,
+    "keepPressedFill": true,
+    "keepRecorderStateAndAccessibleActions": true
+  }
+}
