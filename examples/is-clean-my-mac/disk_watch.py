@@ -24,6 +24,7 @@ LABEL = "co.innosage.labs.disk-watch"
 GB = 10**9
 URGENT_FREE = 40 * GB
 TRIAGE_SECONDS = 60
+USAGE_SECONDS = 60
 HOME_DIR = Path.home()
 DATA_DIR = HOME_DIR / "Library/Application Support/InnoSage Disk Watch"
 SKILL_DIR = HOME_DIR / ".agents/skills/is-clean-my-mac"
@@ -36,10 +37,10 @@ NOTIFICATION_SCRIPT = """on run argv
 end run
 """
 USER_MANUAL = """is-clean-my-mac user manual
-  usage [FOLDER]       What's taking up space? Show disk totals and rank folders by size.
+  usage [FOLDER]       What's taking up space? Rank folders with focused Mole checks (60 seconds by default).
   update               Update the installed skill from the Labs example.
 
-Example: usage ~/Library shows the largest folders inside your Library.
+For a deeper scan, try usage --timeout 180 or usage ~/Library --timeout 180.
 """
 
 
@@ -399,13 +400,21 @@ def local_timestamp(at):
     return at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
-def diskutil_plist(*args):
+def diskutil_plist(*args, timeout=4):
     data = subprocess.check_output(["/usr/sbin/diskutil", *args], stdin=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=4)
+                                   stderr=subprocess.DEVNULL, timeout=timeout)
     return plistlib.loads(data)
 
 
-def startup_storage():
+def startup_storage(deadline=None):
+    def diskutil(*args):
+        if deadline is None:
+            return diskutil_plist(*args)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired("diskutil", 0)
+        return diskutil_plist(*args, timeout=min(4, remaining))
+
     startup = Path("/")
     data_mount = Path("/System/Volumes/Data")
     volume = os.statvfs(startup)
@@ -414,20 +423,20 @@ def startup_storage():
     storage = {"root": startup, "scope": "startup filesystem", "total": total,
                "available": available, "volume_used": None}
     try:
-        info = diskutil_plist("info", "-plist", "/")
+        info = diskutil("info", "-plist", "/")
         reference = info.get("APFSContainerReference", "")
         if not re.fullmatch(r"disk[0-9]+", reference):
             return storage
         # Firmlinks can make stat() report the same device on both sides of this mount.
         mounted = info
         if data_mount.is_dir():
-            data = diskutil_plist("info", "-plist", str(data_mount))
+            data = diskutil("info", "-plist", str(data_mount))
             group = info.get("APFSVolumeGroupID")
             if (data.get("MountPoint") == str(data_mount) and data.get("APFSContainerReference") == reference
                     and (not group or data.get("APFSVolumeGroupID") == group)):
                 storage["root"] = data_mount
                 mounted = data
-        containers = diskutil_plist("apfs", "list", "-plist", reference)["Containers"]
+        containers = diskutil("apfs", "list", "-plist", reference)["Containers"]
         container = next(item for item in containers if item.get("ContainerReference") == reference)
         total, available = container["CapacityCeiling"], container["CapacityFree"]
         if any(type(size) is not int for size in (total, available)) or not 0 <= available <= total:
@@ -567,17 +576,47 @@ def table_path(path):
     return f"`{label_path(path).replace('|', '&#124;')}`"
 
 
-def startup_usage(limit, timeout):
-    storage = startup_storage()
+def bounded_mole_scan(mole, path, deadline, timeout):
+    def reader(argv, timeout):
+        return json.loads(probe_command(argv, deadline, timeout))
+    return scan(mole, path, timeout=timeout, reader=reader)
+
+
+def buildup_detail(mole, path, label, deadline, timeout):
+    try:
+        size, _ = bounded_mole_scan(mole, path, deadline, timeout)
+    except subprocess.TimeoutExpired:
+        return f"{label} timed out"
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return f"{label} unavailable"
+    if size["status"] == "absent":
+        return f"{label} folder absent"
+    if size["bytes"] is None:
+        return f"{label} unavailable"
+    qualifiers = {"partial": "at least ", "unmarked": "estimated "}
+    return f"{label} {qualifiers.get(size['status'], '')}{gb(size['bytes'])}"
+
+
+def startup_usage(limit, timeout, mole=None):
+    deadline = monotonic() + timeout - min(0.5, timeout / 10)
+    storage = startup_storage(deadline)
     directory = storage["root"]
     total, available = storage["total"], storage["available"]
     used = total - available
     lines = [f"**Startup disk** · {gb(total)} total · {gb(used)} used · **{gb(available)} available**.", ""]
     allocation = storage["volume_used"]
-    try:
-        readings, paths = startup_folder_scan(directory, timeout)
-    except OSError:
-        readings, paths = {directory: (None, "unavailable")}, []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        targets = (
+            (WATCHED["Simulator devices"], "Xcode simulator devices"),
+            (HOME_DIR / "Library/Containers/com.docker.docker", "Docker Desktop"),
+        )
+        probes = [pool.submit(buildup_detail, mole, path, label, deadline, timeout / 3)
+                  for path, label in targets] if mole else []
+        try:
+            readings, paths = startup_folder_scan(directory, max(0, deadline - monotonic()))
+        except OSError:
+            readings, paths = {directory: (None, "unavailable")}, []
+        buildup = [probe.result() for probe in probes]
 
     measured = sorted((path for path in paths if (readings[path][0] or 0) >= GB / 20),
                       key=lambda path: (-readings[path][0], str(path)))
@@ -616,6 +655,10 @@ def startup_usage(limit, timeout):
     elif unknown:
         rows.append(("Unavailable folders", "—", missing + remaining))
     lines.extend(usage_table(rows))
+    if buildup:
+        lines += ["", "Mole buildup checks (supplemental measurements) · " + " · ".join(buildup) + "."]
+    else:
+        lines += ["", "Install Mole to include focused buildup checks in Usage."]
     if status != "complete" or allocation is None:
         lines.extend(["", "Folder estimates reflect the paths and times the scan could access."])
     return lines
@@ -624,7 +667,7 @@ def startup_usage(limit, timeout):
 def focused_usage(mole, folder, limit, timeout):
     path = Path(folder).expanduser().absolute()
     try:
-        measurement, result = scan(mole, path, timeout=timeout)
+        measurement, result = bounded_mole_scan(mole, path, monotonic() + timeout - min(0.5, timeout / 10), timeout)
     except subprocess.TimeoutExpired:
         return [f"Mole reached the {timeout}-second limit for {table_path(path)}.", "",
                 *usage_table([(table_path(path), "—", "No completed reading")])]
@@ -652,8 +695,9 @@ def focused_usage(mole, folder, limit, timeout):
 
 def usage(mole, folder, limit, timeout=None):
     lines = ["# What's taking up space?", "", local_timestamp(datetime.now(timezone.utc)), ""]
-    lines.extend(startup_usage(limit, timeout or 35) if folder is None
-                 else focused_usage(mole, folder, limit, timeout or 120))
+    timeout = timeout or USAGE_SECONDS
+    lines.extend(startup_usage(limit, timeout, mole) if folder is None
+                 else focused_usage(mole, folder, limit, timeout))
     text = "\n".join(lines) + "\n"
     DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     atomic_write(DATA_DIR / "latest-usage.md", text.encode())
@@ -995,8 +1039,8 @@ def main():
     ranker.add_argument("folder", nargs="?", metavar="FOLDER", help="Focus on a specific folder")
     ranker.add_argument("--limit", type=int, default=10, choices=range(1, 31),
                         metavar="COUNT", help="Largest measured folders per section (default 10)")
-    ranker.add_argument("--timeout", type=int, choices=range(1, 121), metavar="SECONDS",
-                        help="Scan time budget (default 35 for startup or 120 for a focused folder)")
+    ranker.add_argument("--timeout", type=int, choices=range(1, 301), metavar="SECONDS",
+                        help="Shared scan budget (default 60, maximum 300)")
     reviewer = commands.add_parser("review", description="Make an on-demand, read-only cleanup preview")
     reviewer.add_argument("--timeout", type=int, default=60, choices=range(1, 301),
                           metavar="SECONDS", help="Limit per Mole preview (default 60)")
@@ -1034,7 +1078,7 @@ def main():
         if args.command == "measure":
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
         elif args.command == "usage" and args.folder is None:
-            usage(None, None, args.limit, args.timeout)
+            usage(shutil.which(args.mole), None, args.limit, args.timeout)
         elif args.command == "triage":
             deadline = monotonic() + args.timeout
             preview, _ = urgent_report(shutil.which(args.mole), startup_available(), deadline)

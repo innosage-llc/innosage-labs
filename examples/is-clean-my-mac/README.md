@@ -41,7 +41,8 @@ From this directory:
 ```sh
 python3 disk_watch.py help
 python3 disk_watch.py usage
-python3 disk_watch.py usage "$HOME/Library" --limit 8 --timeout 120
+python3 disk_watch.py usage --timeout 180 --limit 24
+python3 disk_watch.py usage "$HOME/Library" --timeout 180
 ```
 
 Ask an agent with the installed skill for the **user manual** to see the same
@@ -50,8 +51,9 @@ usage report immediately and saves `latest-usage.md` in Application Support.
 It starts with macOS's startup disk capacity, used and available space.
 One table ranks the largest measured locations, explains common folders,
 and includes other APFS storage and space the scan could not attribute.
-The overview stays on the startup Data volume and defaults to a 35-second
-scan budget. Use `usage --timeout 120` for a deeper pass. Partial readings
+Usage defaults to a shared 60-second scan budget. The native overview stays on
+the startup Data volume while Mole checks simulator data and Docker Desktop.
+Ask for a larger timeout or use `usage --timeout 180` for a deeper pass. Partial readings
 and coverage estimates are labeled. [Apple's APFS storage guide](https://support.apple.com/guide/mac-help/sysp560a2952/mac)
 
 For cleanup questions, choose one folder from the ranking and pass its path
