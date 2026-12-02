@@ -1,3 +1,5 @@
+import type { CaptureSetup } from './captureDevices.web';
+
 // The display picker is needed to authorize meeting sound. Its video track is never encoded.
 const audioFormats = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
 export function recordingFormat() {
@@ -13,7 +15,11 @@ export type FinishedMeeting = { blob: Blob; durationMillis: number; interruption
 const noOutput = 'This source shared no meeting audio. Choose the meeting tab and turn on Share tab audio, or choose a screen that offers Share system audio.';
 const shareError = 'Meeting audio sharing did not start. Allow screen and system audio recording for this browser, then choose the meeting tab or a screen with audio sharing enabled.';
 const micError = 'Microphone access did not start. Connect your headset, select its microphone in your browser or system sound settings, and allow microphone access for Recorder.';
-export async function startMeetingCapture(signal: AbortSignal, onFinish: (result: FinishedMeeting) => void) {
+export async function startMeetingCapture(
+  signal: AbortSignal,
+  onFinish: (result: FinishedMeeting) => void,
+  { surface: preferredSurface = 'monitor', microphoneId }: CaptureSetup = {},
+) {
   const mimeType = recordingFormat();
   if (!mimeType || !meetingCaptureSupported()) throw new Error('Open Recorder in a desktop browser that can share meeting audio, such as Chrome.');
   const tracks = new Set<MediaStreamTrack>();
@@ -56,7 +62,7 @@ export async function startMeetingCapture(signal: AbortSignal, onFinish: (result
   try {
     // Invoke from the Record click, before any await, to retain the browser's user activation.
     const options = {
-      video: { displaySurface: 'monitor' }, audio: { echoCancellation: false, suppressLocalAudioPlayback: false },
+      video: { displaySurface: preferredSurface }, audio: { echoCancellation: false, suppressLocalAudioPlayback: false },
       systemAudio: 'include', audioSelection: 'preferred', windowAudio: 'window',
       selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
     } as const;
@@ -72,8 +78,16 @@ export async function startMeetingCapture(signal: AbortSignal, onFinish: (result
     if (!sharedAudio) throw new Error(noOutput);
     for (const video of display.getVideoTracks()) video.stop();
     watch(sharedAudio, 'Meeting audio sharing ended.');
-    const mic = await navigator.mediaDevices.getUserMedia({ video: false, audio: { echoCancellation: true } })
-      .catch(() => { throw new Error(micError); });
+    const mic = await navigator.mediaDevices.getUserMedia({
+      video: false,
+      audio: { echoCancellation: true, ...(microphoneId ? { deviceId: { exact: microphoneId } } : {}) },
+    }).catch((error: unknown) => {
+      if (microphoneId && error instanceof DOMException &&
+          (error.name === 'NotFoundError' || error.name === 'OverconstrainedError')) {
+        throw new Error('The selected microphone is unavailable. Reconnect it or choose another microphone.');
+      }
+      throw new Error(micError);
+    });
     own(mic);
     const microphone = mic.getAudioTracks()[0];
     if (!microphone) throw new Error(micError);

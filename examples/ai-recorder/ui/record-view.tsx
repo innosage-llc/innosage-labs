@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Linking, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { Host, ListItem, Text as NativeText } from '@expo/ui';
 import { ActionButton } from './ActionButton';
@@ -17,12 +17,14 @@ export type RecordViewProps = {
   durationMillis: number;
   savedUri?: string;
   savedRecording?: RecordingSummary;
+  captureOptions?: ReactNode;
+  recordDisabled?: boolean;
   onPressRecord: () => void;
   onViewInLibrary: () => void;
 };
 
 export function RecordView({
-  phase, message, helperText, durationMillis, savedUri, savedRecording, onPressRecord, onViewInLibrary,
+  phase, message, helperText, durationMillis, savedUri, savedRecording, captureOptions, recordDisabled, onPressRecord, onViewInLibrary,
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -52,6 +54,7 @@ export function RecordView({
   const savedDuration = knownRecordingDuration(savedRecording?.durationSeconds);
   const elapsed = formatRecordingTime(durationMillis / 1000);
   const hasMessage = Boolean(message && !saved);
+  const hasCaptureOptions = Boolean(captureOptions);
   const reserveTimer = recording || (Platform.OS !== 'web' && !hasMessage);
   // Keep the timer in the native layout before recording so larger text and short screens
   // reserve exactly the space they will need when the button switches to Stop.
@@ -78,7 +81,7 @@ export function RecordView({
             alignItems: 'center',
             alignSelf: 'stretch',
             gap: spacing.md,
-            paddingBottom: reserveTimer || hasMessage ? spacing.md : 0,
+            paddingBottom: reserveTimer || hasMessage || hasCaptureOptions ? spacing.md : 0,
           }}
         >
           {reserveTimer ? <View
@@ -130,8 +133,13 @@ export function RecordView({
               </Text>
             </View>
           ) : null}
+          {captureOptions ?? null}
         </View>
-        <RecordControl phase={phase} onPress={onPressRecord} />
+        <RecordControl
+          phase={phase}
+          onPress={onPressRecord}
+          {...(Platform.OS === 'web' && recordDisabled && phase === 'idle' ? { unavailable: true } : {})}
+        />
       </View>
       {saved && android ? (
         <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>

@@ -3,6 +3,8 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { File } from 'expo-file-system';
+import type { ShareSource } from './captureDevices.web';
+import { useCaptureSetup } from './useCaptureSetup.web';
 import { useMeetingAudio } from './useMeetingAudio.web';
 import {
   copyMeetingForTranscription,
@@ -20,6 +22,7 @@ import { RootShell } from './ui/RootShell';
 import { ActionButton } from './ui/ActionButton';
 import { DetailShell } from './ui/DetailShell';
 import { SettingsRow } from './ui/SettingsRow';
+import { CaptureOptions } from './ui/CaptureOptions.web';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
 import { RecordView } from './ui/record-view';
 import { handoffReducer, initialHandoff, locateRecording } from './ui/libraryHandoff';
@@ -69,13 +72,16 @@ function downloadBlobUrl(url: string, filename: string) {
 function recordHelperText(
   available: boolean,
   phase: CapturePhase,
-  captureLabel: string
+  captureLabel: string,
+  surface: ShareSource
 ): string {
   if (!available) {
     return 'Meeting audio recording is not supported in this browser. Open Recorder in desktop Chrome to record shared tab audio with your headset microphone.';
   }
   if (phase === 'starting') {
-    return 'Share the meeting tab with Share tab audio, or a screen if offered with Share system audio, then allow the mic.';
+    return surface === 'browser'
+      ? 'Choose the meeting Chrome Tab with Share tab audio enabled, then allow microphone access.'
+      : 'Choose Entire Screen with Also share system audio enabled (or switch to Chrome Tab with Share tab audio), then allow microphone access.';
   }
   if (phase === 'recording') {
     return captureLabel || 'Recording shared meeting audio and microphone.';
@@ -83,7 +89,9 @@ function recordHelperText(
   if (phase === 'saving') {
     return 'Saving recording on this device…';
   }
-  return 'Select your Bluetooth headset as system and browser microphone and output. Click Record, share the meeting tab with Share tab audio, or a screen if offered with Share system audio, then allow the mic.';
+  return surface === 'browser'
+    ? 'Click Start, choose the meeting Chrome Tab with Share tab audio enabled, then allow the mic.'
+    : 'Click Start, choose Entire Screen with Also share system audio enabled (or pick Chrome Tab with Share tab audio), then allow the mic.';
 }
 
 function SelectedRecordingPlayer({
@@ -295,6 +303,7 @@ function RecorderWebScreen() {
     start,
     stop,
   } = useMeetingAudio();
+  const setup = useCaptureSetup(available);
 
   const [handoff, dispatchHandoff] = useReducer(handoffReducer, initialHandoff);
   const library = useRef<LibraryViewHandle>(null);
@@ -442,9 +451,9 @@ function RecorderWebScreen() {
       stop();
       return;
     }
-    if (!available || phase !== 'idle' || unsaved || libraryActionBusy || transcriptRoute) return;
+    if (!available || phase !== 'idle' || unsaved || libraryActionBusy || transcriptRoute || !setup.canStart()) return;
     // Invoke synchronously inside the tap callback before any await so browser capture keeps user activation.
-    start();
+    start({ surface: setup.surface, microphoneId: setup.microphoneId });
     closePlayback();
     dispatchHandoff({ type: 'reset' });
     setNotice('');
@@ -623,7 +632,8 @@ function RecorderWebScreen() {
         onPress: handleImportPress,
       }
     : undefined;
-  const helperText = recordHelperText(available, phase, captureLabel);
+  const helperText = recordHelperText(available, phase, captureLabel, setup.surface);
+  const recordDisabled = phase === 'idle' && (setup.checking || setup.disconnected);
 
   const libraryNoticeBackground =
     libraryNotice?.tone === 'success'
@@ -839,6 +849,8 @@ function RecorderWebScreen() {
             savedUri={handoff.savedUri}
             savedRecording={recordings.find(item => item.uri === handoff.savedUri)}
             helperText={helperText}
+            captureOptions={available && phase === 'idle' ? <CaptureOptions setup={setup} /> : undefined}
+            recordDisabled={recordDisabled}
             onPressRecord={handlePressRecord}
             onViewInLibrary={viewSavedRecording}
           />
