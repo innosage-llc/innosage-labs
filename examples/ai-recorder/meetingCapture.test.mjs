@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureDevices } from './captureDevices.web.ts';
 import { meetingCaptureSupported, startMeetingCapture } from './meetingCapture.web.ts';
 
-function track(kind) {
+function track(kind, displaySurface = 'browser') {
   return Object.assign(new EventTarget(), { kind, readyState:'live', label: kind,
-    stop() { this.readyState = 'ended'; }, getSettings() { return {displaySurface:'browser'}; } });
+    stop() { this.readyState = 'ended'; }, getSettings() { return {displaySurface}; } });
 }
 class Stream {
   constructor(tracks) { this.tracks = tracks; }
@@ -47,6 +48,74 @@ test('microphone-only browsers explain that meeting audio is unavailable before 
   browser(t,{getUserMedia(){}});
   assert.equal(meetingCaptureSupported(),false);
 });
+test('the picker prefers entire screen and system audio, and recording releases the picture', async t => {
+  const video = track('video', 'monitor');
+  const output = track('audio');
+  const mic = track('audio');
+  let requestedOptions;
+  browser(t, {
+    async getDisplayMedia(options) {
+      requestedOptions = options;
+      return new Stream([video, output]);
+    },
+    async getUserMedia() {
+      assert.equal(video.readyState, 'ended');
+      return new Stream([mic]);
+    },
+  });
+  let finish;
+  const finished = new Promise(resolve => { finish = resolve; });
+  const capture = await startMeetingCapture(new AbortController().signal, finish);
+  capture.stop();
+  assert.ok((await finished).blob.size > 0);
+  assert.equal(requestedOptions.video.displaySurface, 'monitor');
+  assert.equal(requestedOptions.systemAudio, 'include');
+  assert.equal(requestedOptions.audioSelection, 'preferred');
+  assert.match(capture.label, /^Screen audio \+ /);
+});
+test('a chosen tab and headset microphone reach the real media request constraints', async t => {
+  const output = track('audio');
+  const mic = track('audio');
+  let displayOptions;
+  let micOptions;
+  browser(t, {
+    async getDisplayMedia(options) {
+      displayOptions = options;
+      return new Stream([track('video'), output]);
+    },
+    async getUserMedia(options) {
+      micOptions = options;
+      return new Stream([mic]);
+    },
+  });
+  const finished = Promise.withResolvers();
+  const capture = await startMeetingCapture(new AbortController().signal, finished.resolve, {
+    surface: 'browser', microphoneId: 'chosen-headset',
+  });
+  capture.stop();
+  await finished.promise;
+  assert.equal(displayOptions.video.displaySurface, 'browser');
+  assert.deepEqual(micOptions, {
+    video: false, audio: { echoCancellation: true, deviceId: { exact: 'chosen-headset' } },
+  });
+});
+test('a disconnected selected mic does not fall back during capture and releases shared audio', async t => {
+  const output = track('audio');
+  let requests = 0;
+  browser(t, {
+    async getDisplayMedia() { return new Stream([track('video'), output]); },
+    async getUserMedia() {
+      requests++;
+      throw new DOMException('Input disconnected', 'NotFoundError');
+    },
+  });
+  await assert.rejects(
+    startMeetingCapture(new AbortController().signal, assert.fail, { microphoneId: 'chosen-headset' }),
+    /selected microphone is unavailable/,
+  );
+  assert.equal(requests, 1);
+  assert.equal(output.readyState, 'ended');
+});
 test('cancelling sharing never opens the microphone', async t => {
   let mic = 0;
   browser(t,{async getDisplayMedia(){throw new Error('cancel');},getUserMedia(){mic++;}});
@@ -78,10 +147,39 @@ test('ending shared audio saves the captured portion once and releases both sour
   const video=track('video'), output=track('audio'), mic=track('audio'), results=[];
   browser(t,{async getDisplayMedia(){return new Stream([video,output]);},async getUserMedia(constraints){
     assert.equal(constraints.video,false);
+    assert.equal(constraints.audio.deviceId, undefined);
     return new Stream([mic]); }});
   const session=await startMeetingCapture(new AbortController().signal, result=>results.push(result));
   assert.equal(video.readyState,'ended'); output.dispatchEvent(new Event('ended')); session.stop();
   await new Promise(r=>setImmediate(r));
   assert.equal(results.length,1);assert.ok(results[0].blob.size>0);
   assert.match(results[0].interruption,/sharing ended/);assert.equal(mic.readyState,'ended');
+});
+const device = (kind, deviceId, label) => ({ kind, deviceId, label });
+
+test('lists named headset inputs and reports the browser defaults independently', () => {
+  assert.deepEqual(captureDevices([
+    device('audioinput', 'default', 'Default - Wireless Headset'),
+    device('audioinput', 'communications', 'Communications - Wireless Headset'),
+    device('audioinput', 'wireless', 'Wireless Headset'),
+    device('audioinput', 'wired-mic', 'External Microphone'),
+    device('audiooutput', 'default', 'Default - Wired Headphones'),
+    device('audiooutput', 'wired', 'Wired Headphones'),
+    device('videoinput', 'camera', 'Camera'),
+    device('audioinput', 'wireless', 'Wireless Headset'),
+  ]), {
+    microphones: [
+      { id: 'wireless', label: 'Wireless Headset' },
+      { id: 'wired-mic', label: 'External Microphone' },
+    ],
+    defaultInputLabel: 'Wireless Headset',
+    defaultOutputLabel: 'Wired Headphones',
+  });
+});
+
+test('unavailable labels and output-only earphones do not appear as selectable microphones', () => {
+  assert.deepEqual(captureDevices([
+    device('audioinput', '', ''),
+    device('audiooutput', 'default', 'Wired Headphones'),
+  ]), { microphones: [], defaultInputLabel: '', defaultOutputLabel: 'Wired Headphones' });
 });

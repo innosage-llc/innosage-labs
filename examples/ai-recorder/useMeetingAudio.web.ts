@@ -4,6 +4,7 @@ import { listMeetings, meetingFilename, saveMeeting } from './meetingLibrary.web
 import type { CapturePhase } from './ui/navigation';
 import type { RecordingSummary } from './ui/recording-display';
 import { recordingSavedMessage } from './ui/recordFeedback';
+import type { CaptureSetup } from './captureDevices.web';
 
 export function useMeetingAudio() {
   const [phase, setPhase] = useState<CapturePhase>('idle');
@@ -50,7 +51,7 @@ export function useMeetingAudio() {
     return () => window.clearInterval(timer);
   }, [phase]);
 
-  function start() {
+  function start(options?: CaptureSetup) {
     if (active.current || pendingCopy.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -83,7 +84,7 @@ export function useMeetingAudio() {
         if (active.current === controller) active.current = undefined;
       }
     }
-    void startMeetingCapture(controller.signal, result => { void finish(result); }).then(capture => {
+    void startMeetingCapture(controller.signal, result => { void finish(result); }, options).then(capture => {
       if (!updateCurrent()) { capture.stop(); return; }
       running.current = capture;
       setCaptureLabel(capture.label);
