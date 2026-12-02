@@ -2,6 +2,7 @@ import { createExtractor, initSpeakerIdentificationModule } from './voice-assets
 
 const modelSha = 'e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25';
 let loading;
+class InsufficientVoice extends Error {}
 
 async function extractor() {
   if (!loading) loading = (async () => {
@@ -36,12 +37,12 @@ self.onmessage = async ({ data }) => {
         duration < 2 || duration > 30) throw new Error('Choose 2–30 seconds of speech from one participant.');
     let power = 0;
     for (const value of samples) power += value * value;
-    if (!Number.isFinite(power) || power / samples.length <= 1e-6) throw new Error('This excerpt has too little audible speech.');
+    if (!Number.isFinite(power) || power / samples.length <= 1e-6) throw new InsufficientVoice('This excerpt has too little audible speech.');
     const vector = (await extractor()).extract(samples, sampleRate);
     if (vector.length !== 192 || !vector.every(Number.isFinite) || !vector.some(value => value !== 0)) {
       throw new Error('Could not extract a voice fingerprint.');
     }
     self.postMessage({ id, vector }, [vector.buffer]);
-  } catch (error) { self.postMessage({ id, error: error instanceof Error ? error.message : 'Speaker analysis failed.' }); }
+  } catch (error) { self.postMessage({ id, insufficient: error instanceof InsufficientVoice, error: error instanceof Error ? error.message : 'Speaker analysis failed.' }); }
   finally { if (samples instanceof Float32Array) samples.fill(0); }
 };

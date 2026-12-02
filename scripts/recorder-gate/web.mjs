@@ -22,7 +22,7 @@ export async function serveExport(directory) {
       const path = resolve(root, '.' + (name === '/' ? '/index.html' : name));
       requireThat(path.startsWith(root + sep) && files.has(path), 'not a file');
       res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' })[extname(path)] ?? 'application/octet-stream');
+      res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'application/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' })[extname(path)] ?? 'application/octet-stream');
       res.end(files.get(path));
     } catch { res.writeHead(404); res.end('Not found'); }
   });
