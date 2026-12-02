@@ -84,7 +84,7 @@ export function RecordingDetail({
               </NativeText>
               <NativeText accessibilityLabel={`Duration ${knownDuration}`}
                 style={[typography.caption, { color: palette.onSurfaceVariant, fontVariant: ['tabular-nums'] }]}>
-                {formatRecordingTime(Math.max(1, Math.round(duration)))}
+                {knownDuration}
               </NativeText>
             </View>
           </> : <NativeText style={[typography.caption, { color: palette.onSurfaceVariant }]}>Duration unknown</NativeText>}
