@@ -17,6 +17,8 @@ Tap the circle to start, then tap the square to stop. The **1×** setting shows 
 
 The face uses `cubic-bezier(0.23, 1, 0.32, 1)`. The glyph uses `cubic-bezier(0.77, 0, 0.175, 1)` in both directions. Geometry is expressed in dp on Android, points on iOS and CSS pixels on web.
 
+The [checksums](SHA256SUMS) identify the approved player and contract. To verify a downloaded copy, run `shasum -a 256 -c SHA256SUMS` in this folder.
+
 ## Implementation checks
 
 - Let the recording session drive the symbol. Keep the dim circle during a start request and the dim square during a save. Ignore additional activations while busy. The player's simulated 120 ms start acknowledgement and 250 ms save delay are for demonstration only.
