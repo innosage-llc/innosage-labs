@@ -95,7 +95,7 @@ export async function platformGate({ platform, source, candidate, output, target
       requireThat(/testDefaultSurvivesRelaunch.*passed/.test(settingsLog), 'Settings persistence test did not pass');
     } else if (platform === 'web') {
       receipt.stage = 'build'; const directory = join(output, 'export');
-      command('./node_modules/.bin/expo', ['export', '--platform', 'web', '--output-dir', directory]);
+      command(process.execPath, ['scripts/export-browser.mjs', '--output-dir', directory], { env: { RECORDER_GATE_OFFLINE: '1' } });
       receipt.artifact = artifact(directory);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await webObservation({ source, directory, output, fault, onFault }));
     } else throw new Error('unknown platform');

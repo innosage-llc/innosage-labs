@@ -1,7 +1,7 @@
 import { Host as InputHost, TextInput, useNativeState } from '@expo/ui';
 import { ChoiceMark } from './ChoiceMark';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { formatSimilarity, matchPolicy, type SpeakerMatch } from '../../deviceMatchEvidence';
 import type { VoiceWindow } from '../../deviceMatchPlan';
 import { RecorderSwitch } from '../../RecorderSwitch';
@@ -29,6 +29,9 @@ type Props = {
   onCreateAndAssign?: (window: VoiceWindow, name: string, consent: boolean) => Promise<void>;
   savedEdit?: ReactNode;
 };
+
+const localDevice = Platform.OS === 'web' ? 'this device' : 'this phone';
+const selectVerb = Platform.OS === 'web' ? 'Select' : 'Tap';
 
 function numberedSpeaker(id: string | undefined): id is string {
   return id !== undefined && /^SPEAKER_0[1-8]$/.test(id);
@@ -327,11 +330,11 @@ function SpeakerSampleReview({ speaker, assignedProfileName, turns, windows, pro
   const locked = !foreground || busy || review.phase === 'saving';
   const showTargetChoices = canAdd && profiles.length > 0;
   const confirmation = target
-    ? `I confirm ${target.name} consented to adding this excerpt to their voice profile on this phone and that it contains only their voice.`
+    ? `I confirm ${target.name} consented to adding this excerpt to their voice profile on ${localDevice} and that it contains only their voice.`
     : '';
   const createConfirmation = validName
-    ? `I confirm this excerpt contains only ${trimmedName}’s voice and they consented to creating a voice profile on this phone.`
-    : 'Confirm the excerpt contains only this participant’s voice and they consented to creating a voice profile on this phone.';
+    ? `I confirm this excerpt contains only ${trimmedName}’s voice and they consented to creating a voice profile on ${localDevice}.`
+    : `Confirm the excerpt contains only this participant’s voice and they consented to creating a voice profile on ${localDevice}.`;
   const notice = review.phase === 'playing' ? undefined : review.notice;
 
   const reviewPanel = <View style={{ gap: spacing.xs, backgroundColor: palette.surface, borderRadius: spacing.sm, padding: spacing.md }}>
@@ -962,15 +965,15 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
   }) {
     const { speakerId, profile, consented, turnIndex } = draft;
     const label = speakerLabel(speakerId);
-    const consentLabel = `I confirm ${profile.name} consents to saving meeting learning on this phone for future confirmed assignments.`;
+    const consentLabel = `I confirm ${profile.name} consents to saving meeting learning on ${localDevice} for future confirmed assignments.`;
     const assignOptions = fromSuggestion ? { fromSuggestion: true } : { turnIndex };
     return <View style={{
       gap: spacing.sm, backgroundColor: surfaceBackground, borderRadius: spacing.sm,
       padding: spacing.md, borderWidth: 1, borderColor: palette.controlBorder,
     }}>
       <Text style={muted}>{alreadyAssigned
-        ? `Optional: learn up to 2 verified clean samples for ${profile.name} from this meeting on this phone. This choice is saved for future confirmed assignments on this phone, and label-only remains available. Earlier enrollment consent does not cover meeting learning.`
-        : `Optional: learn up to 2 verified clean samples for ${profile.name} from this meeting on this phone, or label this speaker without learning. This choice is saved for future confirmed assignments on this phone, and label-only remains available. Earlier enrollment consent does not cover meeting learning.`}</Text>
+        ? `Optional: learn up to 2 verified clean samples for ${profile.name} from this meeting on ${localDevice}. This choice is saved for future confirmed assignments on ${localDevice}, and label-only remains available. Earlier enrollment consent does not cover meeting learning.`
+        : `Optional: learn up to 2 verified clean samples for ${profile.name} from this meeting on ${localDevice}, or label this speaker without learning. This choice is saved for future confirmed assignments on ${localDevice}, and label-only remains available. Earlier enrollment consent does not cover meeting learning.`}</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm }}>
         <Text style={[body, { flex: 1 }]}>{consentLabel}</Text>
         <RecorderSwitch key={`${speakerId}:${profile.id}:${turnIndex ?? 'match'}`} value={consented}
@@ -1024,16 +1027,16 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
       } else if (assignmentStatus.learned) {
         if (assignmentStatus.learnedCount !== undefined && assignmentStatus.learnedCount > 0) {
           summary = assignmentStatus.wasAlreadyAssigned
-            ? `Learned ${formatSampleCount(assignmentStatus.learnedCount)} for ${name} from ${label} on this phone.`
-            : `${name} assigned to ${label}. Learned ${formatSampleCount(assignmentStatus.learnedCount)} on this phone.`;
+            ? `Learned ${formatSampleCount(assignmentStatus.learnedCount)} for ${name} from ${label} on ${localDevice}.`
+            : `${name} assigned to ${label}. Learned ${formatSampleCount(assignmentStatus.learnedCount)} on ${localDevice}.`;
         } else if (assignmentStatus.learnedCount === 0) {
           summary = assignmentStatus.wasAlreadyAssigned
             ? `No new samples added for ${name} from ${label} (0 samples added).`
             : `${name} assigned to ${label}. 0 new samples added.`;
         } else {
           summary = assignmentStatus.wasAlreadyAssigned
-            ? `Saved learning opt-in for ${name} from ${label} on this phone.`
-            : `${name} assigned to ${label} with voice learning on this phone.`;
+            ? `Saved learning opt-in for ${name} from ${label} on ${localDevice}.`
+            : `${name} assigned to ${label} with voice learning on ${localDevice}.`;
         }
       } else {
         summary = `${name} assigned to ${label} (label only).`;
@@ -1130,7 +1133,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
       }} />
       {matchOpen ? <View style={{ gap: spacing.md }}>
         {profiles.length ? <>
-          <Text style={muted}>Choose saved voice profiles to match on this phone. Suggestions require confirmation.</Text>
+          <Text style={muted}>Choose saved voice profiles to match on {localDevice}. Suggestions require confirmation.</Text>
           {profiles.map(profile => <View key={profile.id}
             style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.md }}>
             <Text style={[body, { flex: 1 }]}>{profile.name}</Text>
@@ -1227,7 +1230,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
                     accessibilityLabel={`Label ${label} as ${profile.name} without learning`}
                     disabled={busy}
                     onPress={() => { void assign(speakerId, profile.id, false, { fromSuggestion: true }); }} />
-                  <Text style={caption}>Learns up to 2 verified samples on this phone.</Text>
+                  <Text style={caption}>Learns up to 2 verified samples on {localDevice}.</Text>
                 </View>
               ) : confirming ? renderConsentCard({
                 draft: confirming,
@@ -1279,8 +1282,8 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
       </View> : null}
     </View> : !onMatch ? <DeviceMatchNotice
       message={windows?.length && onPreviewSample
-        ? 'Automatic matching is unavailable for this transcript. Tap a numbered speaker to review an excerpt or assign a voice profile manually.'
-        : 'Verified audio ranges are unavailable for this transcript. Tap a numbered speaker to assign a voice profile manually. For automatic matching, start a new Pro transcription with Identify speakers on.'}
+        ? `Automatic matching is unavailable for this transcript. ${selectVerb} a numbered speaker to review an excerpt or assign a voice profile manually.`
+        : `Verified audio ranges are unavailable for this transcript. ${selectVerb} a numbered speaker to assign a voice profile manually. For automatic matching, start a new Pro transcription with Identify speakers on.`}
     /> : null}
     {statusLocation === 'top' ? statusBanner : null}
     {hasSavedEdit ? <ActionButton title={showNumbered ? 'Show saved edit' : 'Show numbered speakers'} variant="text"
@@ -1368,8 +1371,8 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
                     }}>
                       <Text style={body}>{choice.name}</Text>
                       <Text style={caption}>{selected
-                        ? 'Current profile · Learns up to 2 verified samples on this phone'
-                        : 'Learns up to 2 verified samples on this phone'}</Text>
+                        ? `Current profile · Learns up to 2 verified samples on ${localDevice}`
+                        : `Learns up to 2 verified samples on ${localDevice}`}</Text>
                       <ActionButton
                         title={selected ? 'Learn from this meeting' : 'Assign & learn'}
                         variant="tonal"
@@ -1407,7 +1410,7 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
                         backgroundColor: selected || confirming || pressed ? palette.background : palette.surface,
                       })}>
                       <Text style={body}>{choice.name}</Text>
-                      {selected ? <Text style={caption}>Current profile · Tap to opt in to learning</Text> : null}
+                      {selected ? <Text style={caption}>Current profile · {selectVerb} to opt in to learning</Text> : null}
                     </Pressable>
                     {confirming ? renderConsentCard({
                       draft: confirming,

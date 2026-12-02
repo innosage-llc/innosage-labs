@@ -1,7 +1,7 @@
 import { Host, TextInput, useNativeState } from '@expo/ui';
 import { ChoiceMark } from './ChoiceMark';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useEnrollmentMedia } from '../../enrollmentMedia';
 import { RecorderSwitch } from '../../RecorderSwitch';
 import { ActionButton } from '../ActionButton';
@@ -30,6 +30,8 @@ type Notice = {
   retryList?: boolean;
   profileId?: string;
 };
+
+const localDevice = Platform.OS === 'web' ? 'this device' : 'this phone';
 
 export function DeviceProfileManager({ visible, clips, onList, onEnroll, onAddSample, onDelete, onClose }: Props) {
   const { mode, palette, spacing, typography } = useTheme();
@@ -175,7 +177,7 @@ export function DeviceProfileManager({ visible, clips, onList, onEnroll, onAddSa
     const uri = clip.uri;
     void run('register', async () => {
       stopPreview();
-      let success = 'Voice profile registered on this phone.';
+      let success = `Voice profile registered on ${localDevice}.`;
       try {
         if (targetProfile) {
           const added = await onAddSample(uri, targetProfile.id, true);
@@ -245,7 +247,7 @@ export function DeviceProfileManager({ visible, clips, onList, onEnroll, onAddSa
   const previewTitle = previewing ? 'Stop preview' : 'Play preview';
   const submitTitle = targetProfile
     ? (pending === 'register' ? 'Adding sample…' : `Add sample to ${targetProfile.name}`)
-    : (pending === 'register' ? 'Registering…' : 'Register on this phone');
+    : (pending === 'register' ? 'Registering…' : `Register on ${localDevice}`);
 
   function renderRadioOption(key: string, label: string, checked: boolean, onPress: () => void) {
     return <Pressable key={key} accessibilityRole="radio" accessibilityLabel={label}
@@ -334,12 +336,12 @@ export function DeviceProfileManager({ visible, clips, onList, onEnroll, onAddSa
               </> : null}
               <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.md }}>
                 <Text style={[body, { flex: 1 }]}>
-                  {targetProfile ? 'The participant consented to adding this clip to their voice profile on this phone.'
-                    : 'The participant consented to using this clip to register their voice on this phone.'}
+                  {targetProfile ? `The participant consented to adding this clip to their voice profile on ${localDevice}.`
+                    : `The participant consented to using this clip to register their voice on ${localDevice}.`}
                 </Text>
                 <RecorderSwitch key={JSON.stringify([clip.uri, selection.profileId])} value={consented} enabled={!controlsDisabled}
-                  label={targetProfile ? `Participant consent to add ${clip.label} to the voice profile for ${targetProfile.name} on this phone`
-                    : `Participant consent to register their voice from ${clip.label} on this phone`}
+                  label={targetProfile ? `Participant consent to add ${clip.label} to the voice profile for ${targetProfile.name} on ${localDevice}`
+                    : `Participant consent to register their voice from ${clip.label} on ${localDevice}`}
                   onCheckedChange={checked => {
                     if (!controlsDisabled && !working.current && currentSelection.current === selection) {
                       updateSelection({ ...selection, consented: checked });
@@ -358,11 +360,11 @@ export function DeviceProfileManager({ visible, clips, onList, onEnroll, onAddSa
             {pending === 'list'
               ? <ActivityIndicator color={palette.accent} accessibilityLabel="Loading saved profiles" /> : null}
             {profiles?.length === 0 && !busy && !notice?.retryList
-              ? <Text style={muted}>No voice profiles saved on this phone.</Text> : null}
+              ? <Text style={muted}>No voice profiles saved on {localDevice}.</Text> : null}
             {profiles?.map(profile => <View key={profile.id} style={{ gap: spacing.xs }}>
               <Text selectable style={body}>{profile.name}</Text>
               {deleteId === profile.id ? <>
-                <Text style={muted}>Delete this voice profile from this phone?</Text>
+                <Text style={muted}>Delete this voice profile from {localDevice}?</Text>
                 {renderNotice('profiles', profile.id)}
                 <ActionButton title={pending === 'delete' ? 'Deleting…' : 'Delete profile'} variant="outlined"
                   accessibilityLabel={`Confirm deletion of ${profile.name}`} disabled={!canWrite}
