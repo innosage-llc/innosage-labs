@@ -4,6 +4,11 @@ const speaker = /^SPEAKER_0[1-8]$/;
 const digest = /^[a-f0-9]{64}$/;
 const maxDuration = 4 * 60 * 60 * 1000;
 
+export function validVoiceBounds(startMs: number, endMs: number) {
+  return Number.isSafeInteger(startMs) && Number.isSafeInteger(endMs) && startMs >= 0 &&
+    endMs <= maxDuration && endMs - startMs >= 2000 && endMs - startMs <= 5000;
+}
+
 export function parseLocalMatchPlan(value: unknown): LocalMatchPlan | undefined {
   if (!value || typeof value !== 'object') return;
   const { audioSha256, windows } = value as LocalMatchPlan;
@@ -12,9 +17,7 @@ export function parseLocalMatchPlan(value: unknown): LocalMatchPlan | undefined 
   const counts = new Map<string, number>();
   let previousEnd = 0;
   for (const w of windows) {
-    if (!w || typeof w.speaker !== 'string' || !speaker.test(w.speaker) || !Number.isSafeInteger(w.startMs) ||
-        !Number.isSafeInteger(w.endMs) || w.startMs < previousEnd || w.endMs > maxDuration ||
-        w.endMs - w.startMs < 2_000 || w.endMs - w.startMs > 5_000) return;
+    if (!w || typeof w.speaker !== 'string' || !speaker.test(w.speaker) || w.startMs < previousEnd || !validVoiceBounds(w.startMs, w.endMs)) return;
     const count = (counts.get(w.speaker) ?? 0) + 1;
     if (count > 2) return;
     counts.set(w.speaker, count);

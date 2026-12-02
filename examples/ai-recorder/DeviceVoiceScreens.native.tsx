@@ -1,7 +1,7 @@
 import { playReviewedExcerpt } from './reviewedExcerpt';
 import type { SpeakerResult } from './transcriptCompletion';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { SettingsRow } from './ui/SettingsRow';
 import { DeviceProfileManager } from './ui/device-voice/DeviceProfileManager';
 import { DeviceMatchNotice, DeviceSpeakerTurns } from './ui/device-voice/DeviceSpeakerTurns';
@@ -42,8 +42,9 @@ export function DeviceVoiceSettings({ recordings, busy, onOpen }: { recordings: 
   }, [identity, owner, openOwner]);
   if (!deviceProfilesEnabled || !voiceService) return null;
   const clips = recordings.filter(r => r.durationSeconds !== undefined && r.durationSeconds >= 2 && r.durationSeconds <= 30);
+  const localDevice = Platform.OS === 'web' ? 'this device' : 'this phone';
   return <>
-    <SettingsRow title="Voice profiles" value={owner ? 'On this phone' : identity ? 'Set up ' + services[identity.realm].label + ' Pro first' : 'Choose an InnoSage Pro service'} disclosure={!!owner}
+    <SettingsRow title="Voice profiles" value={owner ? `On ${localDevice}` : identity ? 'Set up ' + services[identity.realm].label + ' Pro first' : 'Choose an InnoSage Pro service'} disclosure={!!owner}
       disabled={busy || !owner} onPress={() => { if (owner) { onOpen?.(); setOpenOwner(owner); } }} />
     {openOwner && store ? <DeviceProfileManager key={openOwner} visible={owner === openOwner}
       clips={clips} onList={store.list} onEnroll={store.enroll} onAddSample={store.addSample}
@@ -74,8 +75,9 @@ export function DeviceVoiceReader({ operation, restoring, recordingName, uri, sp
     return () => { active = false; };
   }, [key, store]);
   if (!access.meeting || !key || !store || data?.key !== key) {
+    const localDevice = Platform.OS === 'web' ? 'this device' : 'this phone';
     const message = access.message ?? (key && failedKey === key
-      ? 'Could not open the voice profiles on this phone. Reopen the transcript to try again.' : 'Opening voice profiles…');
+      ? `Could not open the voice profiles on ${localDevice}. Reopen the transcript to try again.` : 'Opening voice profiles…');
     return <><DeviceMatchNotice message={message} />{children}</>;
   }
   const { meeting } = access;

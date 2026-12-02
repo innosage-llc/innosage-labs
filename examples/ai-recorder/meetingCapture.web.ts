@@ -1,6 +1,6 @@
 // The display picker is needed to authorize meeting sound. Its video track is never encoded.
 const audioFormats = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
-function recordingFormat() {
+export function recordingFormat() {
   return typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function' ? undefined : audioFormats.find(type => MediaRecorder.isTypeSupported(type));
 }
 export function meetingCaptureSupported() {

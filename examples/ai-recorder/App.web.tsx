@@ -11,6 +11,7 @@ import {
   readMeetingAudio,
 } from './meetingLibrary.web';
 import { openBrowserRecording } from './browserRecording.web';
+import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings.web';
 import { Transcript } from './Transcript';
 import { selectedService } from './ProAccess';
@@ -856,6 +857,11 @@ function RecorderWebScreen() {
               },
             ]}
           >
+            <DeviceVoiceSettings
+              key={String(showPro)}
+              recordings={recordings}
+              busy={phase !== 'idle' || showPro}
+            />
             <SettingsRow
               title="Transcription service"
               value={currentServiceText}

@@ -1,4 +1,5 @@
-import { File, Directory, Paths } from 'expo-file-system';
+import { discardExcerpt } from './voicePreviewCleanup';
+export { discardExcerpt } from './voicePreviewCleanup';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { clientForService, selectedService } from './ProAccess';
@@ -69,12 +70,4 @@ export function localProfiles(scope: string) {
 export function localMeetingKey(op: ProOperation, fileName: string, original: string, numbered: string) {
   if (!voiceService || ![services.staging.workerURL, services.production.workerURL].some(url => url === op.workerURL) || !op.identifySpeakers || op.lane !== 'pro') return;
   return bytesToHex(sha256(utf8ToBytes(JSON.stringify([op.workerURL, op.accountScope, op.id, fileName, original, numbered]))));
-}
-
-export function discardExcerpt(uri: string) {
-  const directory = new Directory(Paths.cache, 'RecorderVoicePreviews');
-  if (uri.startsWith(directory.uri.replace(/\/$/, '') + '/') && /^[a-f0-9-]{36}\.wav$/i.test(uri.split('/').at(-1) ?? '')) {
-    const file = new File(uri);
-    if (file.parentDirectory.uri === directory.uri && file.exists) file.delete();
-  }
 }
