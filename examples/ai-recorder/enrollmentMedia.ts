@@ -85,7 +85,7 @@ export function useEnrollmentMedia(onRecorded: (clip: Clip) => void) {
       const state = session.getSnapshot();
       const current = take.current;
       if (state.phase !== 'idle') {
-        if (current && state.phase !== 'importing') setPhase(state.phase);
+        if (current && state.phase !== 'importing' && state.phase !== 'deleting') setPhase(state.phase);
         return;
       }
       if (!current || current.state !== 'capturing') {

@@ -141,7 +141,7 @@ function RecorderScreen() {
     void session.ready.then(async () => {
       if (!current) return;
       if (recordings && session.getSnapshot().phase === 'idle') {
-        session.setPhase('saving');
+        session.setPhase('deleting');
         try { await recoverRecordingDeletions(recordings); }
         catch { session.setMessage('Could not finish a recording deletion. Reopen the app or try again from Library.'); }
         finally { session.setPhase('idle'); }
@@ -419,7 +419,7 @@ function RecorderScreen() {
     if (!recordings || sharing.current || transcriptRoute || session.getSnapshot().phase !== 'idle') return;
     ++playRequest.current;
     pausePlayback();
-    setCapturePhase('saving');
+    setCapturePhase('deleting');
     setMessage('');
     try {
       await deleteLocalRecording(file, recordings, label);

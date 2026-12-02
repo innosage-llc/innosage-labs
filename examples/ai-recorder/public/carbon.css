@@ -393,17 +393,31 @@ body.carbon-landing {
 
   [data-testid="carbon-record-control"] {
     forced-color-adjust: none;
-    background-color: Canvas !important;
-    color: GrayText !important;
-    border: 2px solid GrayText !important;
-    box-shadow: none !important;
-    opacity: 1 !important;
+    background-color: transparent !important;
+    --record-face-fill: ButtonFace;
+    --record-face-ink: ButtonText;
   }
 
-  [data-testid="carbon-record-control-glyph"] {
-    forced-color-adjust: none;
-    background-color: GrayText !important;
-    border: none !important;
+  [data-testid="carbon-record-control"][data-pressed="true"] {
+    --record-face-fill: Highlight;
+    --record-face-ink: HighlightText;
+  }
+
+  [data-testid="carbon-record-control"]:is([aria-disabled="true"], :disabled) {
+    border: 0 !important;
+    --record-face-fill: Canvas;
+    --record-face-ink: GrayText;
+  }
+
+  [data-testid="carbon-record-control"] > [data-testid="carbon-record-control-face"] {
+    background-color: var(--record-face-fill) !important;
+    outline: 2px solid var(--record-face-ink);
+    outline-offset: -2px;
+    box-shadow: none !important;
+  }
+
+  [data-testid="carbon-record-control-face"] > [data-testid="carbon-record-control-glyph"] {
+    background-color: var(--record-face-ink) !important;
     opacity: 1 !important;
   }
 

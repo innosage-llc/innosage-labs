@@ -5,7 +5,7 @@ export const destinations = [
   { id: 'settings', label: 'Settings' },
 ] as const;
 export type RootDestination = typeof destinations[number]['id'];
-export type CapturePhase = 'idle' | 'starting' | 'recording' | 'saving' | 'importing';
+export type CapturePhase = 'idle' | 'starting' | 'recording' | 'saving' | 'deleting' | 'importing';
 export function canSwitchDestination(phase: CapturePhase) {
   return phase === 'idle' || phase === 'recording';
 }
