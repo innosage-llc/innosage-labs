@@ -188,6 +188,68 @@ class DiskWatchTests(unittest.TestCase):
             self.assertIn("Unavailable folders include", report)
             self.assertIn("| **Unattributed volume space** | 50.0 GB | 81%", report)
             self.assertIn("Install Mole", report)
+            self.assertTrue(report.rstrip().endswith("Want to free up space? Ask ‘What can I clean up?’"))
+
+    def test_candidates_reports_dated_use_then_writes_and_protects_open_paths(self):
+        home = Path("/example")
+        launcher = home / "Downloads/Launcher | Update.pkg"
+        app = Path("/Applications/Example.app")
+        busy = home / ".gradle/caches"
+        partial = home / ".npm/_cacache"
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(watch, "HOME_DIR", home))
+            stack.enter_context(patch.object(watch, "startup_available", return_value=31 * watch.GB))
+            stack.enter_context(patch.object(watch, "candidate_usage_context", return_value="Recent Usage recorded 500 GB total."))
+            stack.enter_context(patch.object(watch, "candidate_open_paths", return_value={busy / "lock"}))
+            installers = stack.enter_context(patch.object(watch, "candidate_installers", return_value=[
+                (launcher, 200000, "Recorded use", "2.0 GB", "Installer file", "Move to Trash")]))
+            apps = stack.enter_context(patch.object(watch, "candidate_apps", return_value=[
+                (app, 100000, "Recorded use", "3.0 GB", "Bundle estimate from Mole", "Preview uninstall")]))
+            cache = stack.enter_context(patch.object(watch, "candidate_cache", side_effect=lambda _, path, *args: (
+                (path, 90000, "Directory write", "At least 2.0 GB", "Mole partial reading", "Review cache")
+                if path in {partial, busy} else ())))
+            stack.enter_context(patch.object(watch, "docker_cache", return_value=("4GB", "3GB (75%)")))
+            output = stack.enter_context(redirect_stdout(StringIO()))
+            watch.cleanup_candidates("mo", 60)
+        report = output.getvalue()
+        self.assertIn("31.0 GB available", report)
+        self.assertIn("Recent Usage recorded 500 GB", report)
+        self.assertIn(watch.CANDIDATE_TABLE, report)
+        self.assertLess(report.index("Example.app"), report.index("Launcher &#124; Update.pkg"))
+        self.assertLess(report.index("Launcher"), report.index(".npm/_cacache"))
+        self.assertNotIn(".gradle/caches", report)
+        self.assertIn("At least 2.0 GB | Mole partial reading", report)
+        self.assertIn("3GB (75%) | Docker estimates reclaimable", report)
+        deadline = installers.call_args.args[0]
+        self.assertEqual(apps.call_args.args[1], deadline)
+        self.assertTrue(all(call.args[2] == deadline for call in cache.call_args_list))
+
+    def test_candidate_metadata_distinguishes_spotlight_use_and_missing_dates(self):
+        path = Path("/example")
+        self.assertEqual(watch.candidate_date(path, lambda *_: "2020-01-01 00:00:00 +0000"),
+                         (1577836800, "Recorded use"))
+        self.assertEqual(watch.candidate_date(path, lambda *_: "(null)", 0), (0, "File write"))
+        self.assertEqual(watch.candidate_date(path, lambda *_: "(null)"), (None, "Unknown"))
+        files = watch.candidate_open_paths(lambda *_: "p1\0\nn/System/Volumes/Data/Users/Example/a\0\nn/tmp/b\0")
+        self.assertEqual(files, {Path("/Users/Example/a"), Path("/tmp/b")})
+
+    def test_candidate_context_reuses_only_recent_startup_usage(self):
+        with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)):
+            report = Path(directory) / "latest-usage.md"
+            report.write_text("**Startup disk** · 500.0 GB total · 100.0 GB used")
+            timestamp = report.stat().st_mtime
+            self.assertIn("500.0 GB total", watch.candidate_usage_context(timestamp + 60))
+            self.assertIsNone(watch.candidate_usage_context(timestamp + 901))
+            report.write_text("# What's taking up space?\n\nFocused folder")
+            self.assertIsNone(watch.candidate_usage_context(report.stat().st_mtime))
+
+    def test_candidates_entry_uses_one_minute_without_mole(self):
+        with patch.object(watch.sys, "platform", "darwin"), \
+             patch.object(watch.sys, "argv", ["disk_watch.py", "candidates"]), \
+             patch.object(watch.shutil, "which", return_value=None), \
+             patch.object(watch, "cleanup_candidates") as scan:
+            watch.main()
+            scan.assert_called_once_with(None, 60)
 
     def test_default_usage_shares_deadline_with_selective_mole_checks(self):
         root = Path("/example")
@@ -427,15 +489,17 @@ class DiskWatchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "latest completed"):
                 watch.measure("follow-up", "synthetic")
 
-    def test_help_shows_only_usage_and_update_without_running_tools(self):
+    def test_help_shows_only_discovery_options_without_running_tools(self):
         with patch.object(watch.sys, "argv", ["disk_watch.py", "help"]), \
-             patch.object(watch, "run") as run, patch("builtins.print") as show:
+             patch.object(watch, "run") as run, patch.object(watch, "probe_command") as probe, \
+             patch("builtins.print") as show:
             watch.main()
             run.assert_not_called()
+            probe.assert_not_called()
             manual = show.call_args.args[0]
             self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
             items = [line.split()[0] for line in manual.splitlines() if line.startswith("  ")]
-            self.assertEqual(items, ["usage", "update"])
+            self.assertEqual(items, ["usage", "candidates", "update"])
 
     def test_update_and_install_use_the_same_verified_installer(self):
         for command in ("update", "install"):
