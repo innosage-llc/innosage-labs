@@ -43,6 +43,7 @@ import { recordingDeletionPending } from './recordingDeletion';
 
 const supportsPro = supportsProUpload && !publicStore;
 type Job = { state: string; handoffUnconfirmed?: true; transcript?: string; speakerLabeling?: SpeakerResult };
+type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
 type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
 const stateLabels: Record<string, string> = {
   RESERVED: 'Ready to upload', UPLOADING: 'Uploading', STAGED: 'Preparing audio',
@@ -91,11 +92,15 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const submission = useRef<AbortController | null>(null);
   const [identifySpeakers, setIdentifySpeakers] = useState(false);
   const [job, setJob] = useState<Job>();
-  const [{ text: message, tone }, setFeedback] = useState<{ text: string; tone: 'info' | 'error' | 'success' }>({
+  const [{ text, tone, observedStatus }, setFeedback] = useState<{
+    text: string; tone: 'info' | 'error' | 'success'; observedStatus?: ObservedStatus;
+  }>({
     text: '', tone: 'info',
   });
-  const setMessage = useCallback((text: string, tone: 'info' | 'error' | 'success' = 'error') => {
-    setFeedback({ text, tone });
+  const message = !observedStatus || (job?.state === observedStatus.state && job.handoffUnconfirmed === observedStatus.handoffUnconfirmed) ? text : '';
+  const setMessage = useCallback((text: string, tone: 'info' | 'error' | 'success' = 'error', status?: ObservedStatus) => {
+    const observedStatus = status && { state: status.state, handoffUnconfirmed: status.handoffUnconfirmed };
+    setFeedback({ text, tone, observedStatus });
   }, []);
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -389,18 +394,18 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (controller.signal.aborted) return;
       setStatusUnknown(false);
       if (observation.handoffUnconfirmed) {
-        setMessage('The service still cannot confirm the upload handoff.', 'info');
+        setMessage('The service still cannot confirm the upload handoff.', 'info', observation);
       } else if (pending.has(observation.state)) {
         const message = observation.state === 'QUEUED'
           ? 'Still queued. You can return to the recording and check again later.'
           : 'Still in progress. You can return to the recording and check again later.';
-        setMessage(message, 'info');
+        setMessage(message, 'info', observation);
       } else if (observation.state === 'COMPLETED') {
-        setMessage('Transcript recovered from the same operation.', 'success');
+        setMessage('Transcript recovered from the same operation.', 'success', observation);
       } else if (observation.state === 'RESERVED') {
-        setMessage('This operation is ready to retry.', 'info');
+        setMessage('This operation is ready to retry.', 'info', observation);
       } else {
-        setMessage('This operation has ended.');
+        setMessage('This operation has ended.', 'error', observation);
       }
     } catch (error) {
       if (controller.signal.aborted) return;

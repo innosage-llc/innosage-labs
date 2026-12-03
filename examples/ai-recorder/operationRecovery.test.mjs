@@ -93,6 +93,29 @@ test('status reads retain authorization guidance and treat speaker denial as ter
   }
 });
 
+test('manual handoff feedback clears when automatic polling observes a different status', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
+  const message = component.match(/const message = (!observedStatus[^;]+);/)[1];
+  const visibleMessage = new Function('text', 'observedStatus', 'job', 'return ' + message);
+  const handoff = { state: 'QUEUED', handoffUnconfirmed: true };
+  let feedback;
+  const deps = {
+    freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
+    submission: { current: null }, manualStatusCheck: { current: false },
+    readStatus: () => ({ controller: new AbortController(), result: Promise.resolve(handoff) }),
+    setCheckingStatus() {}, setStatusUnknown() {},
+    setMessage: (text, _tone, observation) => { feedback = [text, observation]; },
+  };
+  const check = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(manual) + ')')(...Object.values(deps));
+  await check();
+  assert.match(visibleMessage(...feedback, handoff), /cannot confirm the upload handoff/);
+  for (const state of ['QUEUED', 'PROCESSING', 'COMPLETED']) {
+    assert.equal(visibleMessage(...feedback, { state }), '');
+  }
+  assert.equal(visibleMessage('Could not save the revision.', undefined, { state: 'COMPLETED' }), 'Could not save the revision.');
+});
+
 test('a Pro status read returns its saved completion while remote cleanup is still pending', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const finish = component.slice(component.indexOf('function cleanupCompleted('), component.indexOf('\n  async function request('));
