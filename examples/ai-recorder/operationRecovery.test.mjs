@@ -11,25 +11,36 @@ const { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } 
   'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64')
 );
 
-test('a stalled status read aborts at its deadline so the UI can release busy/Back', async () => {
-  // Keep the loop alive: AbortSignal.timeout itself uses an unref'ed timer in Node.
-  const keepAlive = setTimeout(() => {}, 1000);
+test('the deadline rejects a status read even if its transport ignores cancellation', async () => {
   const owner = new AbortController();
+  let transportSignal;
+  let release;
   try {
-    await assert.rejects(readOperationWithDeadline(signal => new Promise((_, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    }), owner.signal, 5), { name: 'TimeoutError' });
+    await assert.rejects(readOperationWithDeadline(signal => {
+      transportSignal = signal;
+      return new Promise(resolve => { release = resolve; });
+    }, owner.signal, 5), { name: 'TimeoutError' });
     assert.equal(owner.signal.aborted, false);
-  } finally { clearTimeout(keepAlive); }
+    assert.equal(transportSignal.aborted, true);
+  } finally {
+    release?.({ state: 'QUEUED' });
+  }
 });
 
-test('owner cancellation aborts the same status read', async () => {
+test('owner cancellation releases a status read and does not start one for a closed screen', async () => {
   const owner = new AbortController();
-  const pending = readOperationWithDeadline(signal => new Promise((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-  }), owner.signal);
+  let transportSignal;
+  const pending = readOperationWithDeadline(signal => {
+    transportSignal = signal;
+    return new Promise(() => {});
+  }, owner.signal);
+  await Promise.resolve();
   owner.abort();
   await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(transportSignal.aborted, true);
+  await assert.rejects(readOperationWithDeadline(
+    () => assert.fail('closed screen must not contact the service'), owner.signal,
+  ), { name: 'AbortError' });
 });
 
 test('known access/service failures retain actionable messages; connection failures keep status uncertain', () => {
@@ -52,7 +63,7 @@ test('a completed same-operation read returns its result without cancelling its 
 test('status reads retain authorization guidance and treat speaker denial as terminal', async () => {
   // Exercise the real component handlers without mounting native React views.
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  function confirmCancelStalled() {'));
   const poll = component.slice(component.indexOf('async function poll() {'), component.indexOf('\n    void poll();'));
   const cases = [
     new ProServiceError('Pro authorization is unavailable or expired. Check your API key.', 'authorization'),
@@ -62,15 +73,14 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     const state = { busy: false, message: '', unknown: false, job: undefined };
     const dependencies = {
       freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
-      busy: false, submission: { current: null },
-      request: async () => { throw denied; }, pending: new Set(),
-      setBusy: value => { state.busy = value; },
+      busy: false, submission: { current: null }, manualStatusCheck: { current: false }, active: true,
+      readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(),
+      setCheckingStatus: value => { state.busy = value; },
       setMessage: value => { state.message = value; },
       setStatusUnknown: value => { state.unknown = value; },
       setJob: value => { state.job = value; },
-      readOperationWithDeadline, statusRecoveryMessage,
+      statusRecoveryMessage,
       speakerUnavailable: error => error.code === 'speaker_unavailable',
-      controller: new AbortController(),
     };
     const bind = source => new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(source) + ')')(...Object.values(dependencies));
     await bind(manual)();

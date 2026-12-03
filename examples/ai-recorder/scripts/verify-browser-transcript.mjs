@@ -21,6 +21,8 @@ const writes = [];
 const errors = [];
 const scope = 'https://rd.innosage.co:8443/recorder/v1/';
 let uploads = 0, submittedId, permitSubmit = false;
+let nextStatus = 'QUEUED';
+let releaseStatus;
 function checkRequest(request) {
   if (request.url().startsWith(scope) && request.method() !== 'OPTIONS') {
     writes.push({method: request.method(), path: request.url().slice(scope.length).replace(/jobs\/.+/, 'jobs/{id}')});
@@ -44,7 +46,13 @@ if (!hosted) {
       return route.fulfill({json:{state:'PROCESSING'}});
     }
     assert.equal(request.method(),'GET'); assert.equal(url,submittedId);
-    return route.fulfill({json:{state:'COMPLETED',transcript:fixtureText}});
+    if (nextStatus === 'HOLD') {
+      await new Promise(resolve => { releaseStatus = resolve; });
+      return route.fulfill({json:{state:'QUEUED'}}).catch(() => {});
+    }
+    return route.fulfill({json:nextStatus === 'COMPLETED'
+      ? {state:'COMPLETED',transcript:fixtureText}
+      : {state:nextStatus}});
   });
 }
 const page = await context.newPage();
@@ -81,6 +89,26 @@ try {
   assert.deepEqual(writes, []);
   permitSubmit = true;
   await page.getByRole('button',{name:'Transcribe',exact:true}).last().click();
+  if (!hosted) {
+    const checkStatus = page.getByRole('button',{name:'Check status',exact:true});
+    await page.getByText('Queued',{exact:true}).waitFor();
+    await checkStatus.click();
+    await page.getByText('Still queued. You can return to the recording and check again later.',{exact:true}).waitFor();
+
+    nextStatus = 'HOLD';
+    await checkStatus.click();
+    await page.getByText('Checking status…',{exact:true}).waitFor();
+    assert.equal(await checkStatus.isDisabled(),true,'a pending status check cannot be started twice');
+    const back = page.getByRole('button',{name:'Back to recording details',exact:true});
+    await back.click({timeout:2000});
+    await page.getByRole('dialog').waitFor({state:'hidden',timeout:2000});
+    await page.getByLabel('Recording audio',{exact:true}).waitFor();
+    await page.getByRole('heading',{name:basename(file),exact:true}).waitFor();
+    nextStatus = 'COMPLETED';
+    releaseStatus?.();
+    await page.getByRole('button',{name:'Transcribe',exact:true}).click();
+    assert.equal(uploads,1,'returning and reopening should recover the same upload');
+  }
   await page.getByRole('button',{name:'Edit transcript',exact:true}).waitFor({timeout:hosted ? 240000 : 18000});
   const original = hosted ? /notebook|meeting|agenda/i : fixtureText;
   await page.getByText(original).first().waitFor();
@@ -109,5 +137,6 @@ try {
   console.error('Screen:',(await page.locator('body').innerText()).slice(-1600),'Runtime errors:',errors);
   throw error;
 } finally {
+  releaseStatus?.();
   await context.close(); await browser.close(); await server?.close();
 }

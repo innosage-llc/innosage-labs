@@ -9,7 +9,7 @@ function fixture(deviceVoice = false) {
     setItemAsync: async (key, value) => { values.set(key, value); },
     deleteItemAsync: async key => { values.delete(key); } };
   const state = { scope: 'a'.repeat(64), authorized: true, reservations: 0, uploads: 0,
-    cleanup: 0, phase: 'RESERVED', loseUploadResponse: false, wrongRouter: false, mode: false, rejectStatusOnce: false };
+    cleanup: 0, cancellations: 0, phase: 'RESERVED', loseUploadResponse: false, wrongRouter: false, mode: false, rejectStatusOnce: false };
   const worker = 'https://worker.test';
   const router = 'https://router.test';
   const calls = [];
@@ -47,8 +47,16 @@ function fixture(deviceVoice = false) {
     }
     if (url.endsWith('/transcript')) return new Response('[00:00.000 - 00:01.000] Synthetic original.');
     if (url.endsWith('/cleanup')) { state.cleanup++; return Response.json({ state: 'CLEANED' }); }
+    if (url.endsWith('/cancel')) {
+      assert.equal(init.method, 'POST');
+      assert.equal(init.body, undefined);
+      state.cancellations++;
+      if (state.cancelPending) return Response.json({ state: 'QUEUED' });
+      state.phase = 'CANCELLED';
+      return Response.json({ state: state.phase });
+    }
     if (state.rejectStatusOnce) { state.rejectStatusOnce = false; return Response.json({ error: 'capability_denied' }, { status: 401 }); }
-    return Response.json({ state: state.phase, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
+    return Response.json({ state: state.phase, failureCode: state.failureCode, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
   }
   const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice);
   const operation = { id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`, lane: 'pro',
@@ -90,6 +98,31 @@ test('paid file larger than Free limit uploads directly, and ambiguous retry doe
   assert.equal(f.state.cleanup, 0, 'Reading must not clean up before the caller persists');
   await f.client.cleanup(f.operation, 'synthetic.m4a');
   assert.equal(f.state.cleanup, 1);
+});
+
+test('the same Pro handoff can be checked and explicitly cancelled without another upload', async () => {
+  const f = fixture();
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = true;
+  await f.client.upload(f.operation, 'synthetic.m4a', f.file, async () => 'b'.repeat(64));
+
+  f.state.phase = 'QUEUED';
+  assert.deepEqual(await f.client.read(f.operation, 'synthetic.m4a'), { state: 'QUEUED' });
+  await assert.rejects(f.client.cancelStalled(f.operation, 'synthetic.m4a'), { code: 'operation_changed' });
+  assert.equal(f.state.cancellations, 0);
+
+  f.state.failureCode = 'edge_submit_uncertain';
+  assert.deepEqual(await f.client.read(f.operation, 'synthetic.m4a'), { state: 'QUEUED', handoffUnconfirmed: true });
+  f.state.cancelPending = true;
+  await assert.rejects(f.client.cancelStalled(f.operation, 'synthetic.m4a'), /still pending/);
+  assert.equal(f.state.phase, 'QUEUED');
+  f.state.cancelPending = false;
+  await f.client.cancelStalled(f.operation, 'synthetic.m4a');
+  assert.deepEqual(await f.client.read(f.operation, 'synthetic.m4a'), { state: 'CANCELLED' });
+  await f.client.cancelStalled(f.operation, 'synthetic.m4a');
+  assert.equal(f.state.cancellations, 2);
+  assert.equal(f.state.reservations, 1);
+  assert.equal(f.state.uploads, 1);
 });
 
 test('revoked access and different account deny admission before reserving a job', async () => {

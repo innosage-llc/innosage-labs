@@ -669,7 +669,7 @@ function RecorderWebScreen() {
       {showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
       {transcriptRoute ? (
         <Transcript
-          key={transcriptRoute.uri}
+          key={`transcript:${transcriptRoute.uri}`}
           recording={transcriptRoute.file}
           recordingTitle={transcriptTitle}
           recordingSummary={transcriptSummary}
@@ -893,7 +893,7 @@ function RecorderWebScreen() {
         </ScrollView>
       ) : selectedRecording ? (
         <SelectedRecordingPlayer
-          key={selectedRecording.uri}
+          key={`recording:${selectedRecording.uri}`}
           recording={selectedRecording}
           disabled={phase !== 'idle'}
           openingTranscript={openingTranscript}

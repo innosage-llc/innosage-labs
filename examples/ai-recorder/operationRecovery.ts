@@ -8,7 +8,36 @@ export function readOperationWithDeadline<T>(
   signal: AbortSignal,
   timeoutMillis = 30_000,
 ): Promise<T> {
-  return read(AbortSignal.any([signal, AbortSignal.timeout(timeoutMillis)]));
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  let onAbort: () => void;
+  const result = new Promise<T>((resolve, reject) => {
+    function cancel(reason: unknown) {
+      reject(reason);
+      controller.abort(reason);
+    }
+
+    onAbort = () => cancel(signal.reason);
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      const error = new Error('The transcription status check timed out.');
+      error.name = 'TimeoutError';
+      cancel(error);
+    }, timeoutMillis);
+    void Promise.resolve().then(() => {
+      controller.signal.throwIfAborted();
+      return read(controller.signal);
+    }).then(resolve, reject);
+  });
+  return result.finally(() => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+  });
 }
 
 export function statusRecoveryMessage(error: unknown): string {

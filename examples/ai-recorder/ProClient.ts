@@ -18,6 +18,7 @@ export type SpeakerResult = {
 };
 export type TranscriptionResult = {
   state: string;
+  handoffUnconfirmed?: true;
   transcript?: string;
   speakerLabeling?: SpeakerResult;
 };
@@ -324,7 +325,11 @@ export class ProClient {
       throw error;
     }
     const { session, status } = observation;
-    if (status.state !== "COMPLETED") return { state: status.state };
+    if (status.state !== "COMPLETED") {
+      return status.state === "QUEUED" && status.failureCode === "edge_submit_uncertain"
+        ? { state: status.state, handoffUnconfirmed: true }
+        : { state: status.state };
+    }
     const headers = { Authorization: `Bearer ${session.controlCapability}` };
     const transcript = await (
       await this.request(this.path(session) + "/transcript", {
@@ -412,6 +417,21 @@ export class ProClient {
       );
     }
     return this.read(operation, recording, signal);
+  }
+
+  async cancelStalled(operation: ProOperation, recording: string, signal?: AbortSignal) {
+    const { session, status } = await this.observed(operation, recording, signal);
+    if (status.state === "CANCELLED") return;
+    if (status.state !== "QUEUED" || status.failureCode !== "edge_submit_uncertain") {
+      throw new ProServiceError("The operation changed. Check its status again.", "operation_changed");
+    }
+    const response = await this.request(this.path(session) + "/cancel", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.controlCapability}` },
+      signal,
+    });
+    const result = await response.json();
+    if (result.state !== "CANCELLED") throw new Error("Cancellation is still pending.");
   }
 
   async cleanup(operation: ProOperation, recording: string) {
