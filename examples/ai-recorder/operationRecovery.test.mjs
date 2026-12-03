@@ -144,6 +144,35 @@ test('a Pro status read returns its saved completion while remote cleanup is sti
   }
 });
 
+test('manual completion leaves any saved-revision or cleanup warning visible', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
+  for (const warning of ['Could not recover the saved revision.', 'Service cleanup will retry when reopened.']) {
+    let message;
+    let checking;
+    let statusUnknown = true;
+    const deps = {
+      freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
+      submission: { current: null }, manualStatusCheck: { current: false },
+      readStatus: () => ({
+        controller: new AbortController(),
+        result: Promise.resolve().then(() => {
+          message = warning;
+          return { state: 'COMPLETED' };
+        }),
+      }),
+      setCheckingStatus: value => { checking = value; },
+      setStatusUnknown: value => { statusUnknown = value; },
+      setMessage: value => { message = value; },
+    };
+    const check = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(manual) + ')')(...Object.values(deps));
+    await check();
+    assert.equal(message, warning);
+    assert.equal(checking, false);
+    assert.equal(statusUnknown, false);
+  }
+});
+
 test('opening Transcript reads local state and does not activate a guest', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));

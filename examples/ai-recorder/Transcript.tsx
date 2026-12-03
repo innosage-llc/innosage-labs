@@ -393,6 +393,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       const observation = await result;
       if (controller.signal.aborted) return;
       setStatusUnknown(false);
+      // The completed reader already shows the result and any local recovery warning.
+      if (observation.state === 'COMPLETED') return;
       if (observation.handoffUnconfirmed) {
         setMessage('The service still cannot confirm the upload handoff.', 'info', observation);
       } else if (pending.has(observation.state)) {
@@ -400,8 +402,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           ? 'Still queued. You can return to the recording and check again later.'
           : 'Still in progress. You can return to the recording and check again later.';
         setMessage(message, 'info', observation);
-      } else if (observation.state === 'COMPLETED') {
-        setMessage('Transcript recovered from the same operation.', 'success', observation);
       } else if (observation.state === 'RESERVED') {
         setMessage('This operation is ready to retry.', 'info', observation);
       } else {
