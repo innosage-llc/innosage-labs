@@ -4,6 +4,8 @@ export type RecorderGlyphName =
   | 'settings'
   | 'download'
   | 'audio_file'
+  | 'recording_clock'
+  | 'audio_note'
   | 'fiber_manual_record'
   | 'stop'
   | 'play_arrow'

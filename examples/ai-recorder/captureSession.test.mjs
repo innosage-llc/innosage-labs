@@ -189,6 +189,7 @@ test('persistent Android preparation retains the SDK AAC preset across normaliza
     'expo-audio':{AudioModule:{AudioRecorder:Recorder},RecordingPresets,
       requestRecordingPermissionsAsync:async()=>({granted:true}),requestNotificationPermissionsAsync:async()=>{},setAudioModeAsync:async()=>{}},
     'expo-file-system':{},'./captureSession':{CaptureSession},
+    './audioShareFilename':load('./audioShareFilename.ts'),
     './ui/recordFeedback':{microphonePermissionMessage:()=>'',recordingSavedMessage:'Saved'},
   });
   const session=owner.getCaptureSession();await session.ready;await session.start();
@@ -212,6 +213,7 @@ test('ordinary iPhone capture clears the preceding enrollment filename', async (
     'expo-audio': { AudioModule: { AudioRecorder: Recorder }, RecordingPresets: { HIGH_QUALITY: preset },
       requestRecordingPermissionsAsync: async () => ({ granted: true }), setAudioModeAsync: async () => {} },
     'expo-file-system': {}, './captureSession': { CaptureSession },
+    './audioShareFilename': load('./audioShareFilename.ts'),
     './ui/recordFeedback': { microphonePermissionMessage: () => '', recordingSavedMessage: 'Saved' },
   });
   const session = owner.getCaptureSession();
@@ -228,6 +230,74 @@ test('ordinary Stop prepares the recovery boundary before stopping the native re
   await f.session.start();
   await f.session.stop();
   assert.deepEqual(f.calls.slice(-2), ['journal', 'stop']);
+});
+
+test('capture-local metadata is available before recovery and a denied sidecar write leaves audio saved', async () => {
+  const prepared = new Date(2026, 11, 3, 15, 37, 39).getTime();
+  const recordedAt = prepared + 3000;
+  const name = `Recording-${prepared}-12345678-1234-1234-1234-123456789abc.m4a`;
+  const savedUri = 'file:///document/recordings/' + name;
+  for (const failWrite of [false, true]) {
+    const entries = new Map();
+    let listener;
+    class Directory {
+      constructor(parent, leaf) { this.uri = leaf ? parent.uri + '/' + leaf : parent; }
+      create() {}
+    }
+    class File {
+      constructor(parent, leaf) { this.uri = leaf ? parent.uri + '/' + leaf : parent; }
+      get name() { return this.uri.split('/').at(-1); }
+      get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
+      get exists() { return entries.has(this.uri); }
+      textSync() { return entries.get(this.uri); }
+      writeSync(value) {
+        if (failWrite) throw Error('metadata unavailable');
+        entries.set(this.uri, value);
+      }
+      moveSync(destination) {
+        entries.set(destination.uri, entries.get(this.uri));
+        entries.delete(this.uri);
+      }
+    }
+    class Recorder {
+      uri = 'file:///document/Audio/' + name;
+      addListener(_, callback) { listener = callback; return { remove() {} }; }
+      record() {}
+      async stop() { listener({ isFinished: true, hasError: false, url: this.uri }); }
+    }
+    const adapter = {
+      recover: async () => {},
+      prepare: async () => {},
+      save: async () => { entries.set(savedUri, 'audio'); return savedUri; },
+    };
+    const owner = load('./captureOwner.ts', {
+      'react-native': { Platform: { OS: 'android' } },
+      './finalizedCapture': { getFinalizedCapture: () => adapter },
+      'expo-audio': { AudioModule: { AudioRecorder: Recorder }, RecordingPresets: { HIGH_QUALITY: {} },
+        requestRecordingPermissionsAsync: async () => ({ granted: true }), requestNotificationPermissionsAsync: async () => {},
+        setAudioModeAsync: async () => {} },
+      'expo-file-system': { Directory, File, Paths: { document: new Directory('file:///document') } },
+      './captureSession': { CaptureSession },
+      './audioShareFilename': load('./audioShareFilename.ts'),
+      './ui/recordFeedback': { microphonePermissionMessage: () => '', recordingSavedMessage: 'Saved' },
+    });
+    const originalNow = Date.now;
+    Date.now = () => recordedAt;
+    const session = owner.getCaptureSession();
+    try {
+      await session.ready;
+      await session.start();
+    } finally {
+      Date.now = originalNow;
+    }
+    assert.deepEqual(owner.readCaptureMetadata(new File(savedUri)), failWrite ? undefined : {
+      filename: '20261203-153742.m4a', recordedAt,
+    });
+    await session.stop();
+    await flush();
+    assert.equal(session.getSnapshot().savedUri, savedUri);
+    assert.equal(entries.get(savedUri), 'audio');
+  }
 });
 
 test('journal failure cannot leave the microphone recording after Stop', async () => {

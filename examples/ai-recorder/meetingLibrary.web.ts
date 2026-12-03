@@ -1,7 +1,8 @@
 import { recorderDatabase, transaction } from './browserDatabase.web';
+import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
-type AudioEntry = { name: string; content: Blob; durationMillis?: number; label?: string };
+type AudioEntry = { name: string; content: Blob; durationMillis?: number; label?: string; recordedAt?: number | null };
 export const recordingPrefix = 'recorder-local:/recordings/';
 // The original release uses timestamp and UUID names. Imported display names never become keys.
 const audioName = /^(?:Recording|Import)-\d+-[a-zA-Z0-9-]+\.(?:m4a|webm|ogg)(?=\.|$)/;
@@ -15,20 +16,25 @@ export function meetingFilename(blob: Blob, createdAt: number) {
   const extension = blob.type.startsWith('audio/mp4') ? 'm4a' : blob.type.startsWith('audio/ogg') ? 'ogg' : 'webm';
   return 'Recording-' + createdAt + '-' + crypto.randomUUID() + '.' + extension;
 }
-export async function saveMeeting(name: string, content: Blob, durationMillis: number) {
+export async function saveMeeting(name: string, content: Blob, durationMillis: number, recordedAt: number) {
   if (!content.size) throw new Error('The browser returned empty audio.');
-  const entry: AudioEntry = { name, content, durationMillis };
+  const entry: AudioEntry = { name, content, durationMillis, recordedAt, label: defaultM4AFilename(name) };
   await transaction('files', 'readwrite', files => files.add(entry, name));
   return recordingPrefix + name;
 }
+
 export async function listMeetings(): Promise<RecordingSummary[]> {
   const entries: Array<AudioEntry | {name:string; content:string}> = await transaction('files', 'readonly', files => files.getAll());
   const documents = new Set(entries.filter(row => typeof row.content === 'string').map(row => row.name));
   return entries.filter((row): row is AudioEntry => row.content instanceof Blob && recordingName(row.name) === row.name)
-    .map(({ name, label, durationMillis }) => {
-      const createdAt = Number(name.split('-')[1]);
+    .map(entry => {
+      const { name, label, durationMillis } = entry;
+      const storageTime = Number(name.split('-')[1]);
+      const recordedAt = entry.recordedAt ?? undefined;
       const hasSavedTranscript = documents.has(name + '.original.txt') || documents.has(name + '.revision.txt');
-      return { uri: recordingPrefix + name, label: label || new Date(createdAt).toLocaleString(), createdAt, hasSavedTranscript,
+      return { uri: recordingPrefix + name,
+        label: label || new Date(storageTime).toLocaleString(),
+        createdAt: storageTime, recordedAt, hasSavedTranscript,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -68,7 +74,9 @@ export async function importMeeting(file: globalThis.File) {
       player.src = url;
     });
     const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
-    const entry: AudioEntry = { name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: file.name };
+    const entry: AudioEntry = {
+      name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: file.name, recordedAt: null,
+    };
     await transaction('files', 'readwrite', files => files.add(entry, name));
     return recordingPrefix + name;
   } finally {
@@ -80,7 +88,10 @@ export async function copyMeetingForTranscription(uri: string, plainRevision?: s
   const source = await readMeetingEntry(uri);
   const name = 'Recording-' + Date.now() + '-' + crypto.randomUUID() + source.name.slice(source.name.lastIndexOf('.'));
   await transaction('files', 'readwrite', files => {
-    const added = files.add({ ...source, name }, name);
+    const added = files.add({
+      ...source, name, recordedAt: source.recordedAt ?? null,
+      label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
+    }, name);
     if (plainRevision !== undefined) {
       const revision = name + '.revision.txt';
       files.add({ name: revision, content: plainRevision }, revision);

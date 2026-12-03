@@ -1,7 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { captureDevices } from './captureDevices.web.ts';
 import { meetingCaptureSupported, startMeetingCapture } from './meetingCapture.web.ts';
+
+test('legacy browser copies retain their label and omit an unverified capture time', async () => {
+  const timestamp = Date.UTC(2026, 11, 3, 7, 37, 42);
+  const name = `Recording-${timestamp}-first.m4a`;
+  const content = new Blob(['synthetic audio'], { type: 'audio/mp4' });
+  const rows = new Map([[name, { name, content, durationMillis: 96000 }]]);
+  const store = {
+    getAll: () => [...rows.values()],
+    get: key => rows.get(key),
+    add: (value, key) => rows.set(key, value),
+  };
+  globalThis.recorderLibraryTestStore = store;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === './audioShareFilename') return next('./audioShareFilename.ts', context);
+      if (specifier !== './browserDatabase.web') return next(specifier, context);
+      return {
+        url: 'data:text/javascript,' + encodeURIComponent('export const transaction = async (_, mode, action) => action(globalThis.recorderLibraryTestStore); export const recorderDatabase = () => {};'),
+        shortCircuit: true,
+      };
+    },
+  });
+  try {
+    const { copyMeetingForTranscription, listMeetings, recordingPrefix, saveMeeting } = await import('./meetingLibrary.web.ts');
+    const [legacy] = await listMeetings();
+    assert.equal(legacy.recordedAt, undefined);
+    assert.equal(legacy.label, new Date(timestamp).toLocaleString());
+
+    const copy = await copyMeetingForTranscription(recordingPrefix + name);
+    const copied = (await listMeetings()).find(row => row.uri === copy);
+    assert.equal(copied.recordedAt, undefined);
+    assert.equal(copied.label, legacy.label);
+
+    const capture = await saveMeeting(`Recording-${timestamp}-new.m4a`, content, 96000, timestamp);
+    const captured = (await listMeetings()).find(row => row.uri === capture);
+    assert.equal(captured.recordedAt, timestamp);
+    assert.match(captured.label, /^\d{8}-\d{6}\.m4a$/);
+    const captureCopy = await copyMeetingForTranscription(capture);
+    const copiedCapture = (await listMeetings()).find(row => row.uri === captureCopy);
+    assert.equal(copiedCapture.recordedAt, timestamp);
+    assert.ok(copiedCapture.createdAt > timestamp);
+    assert.equal(copiedCapture.label, captured.label);
+  } finally {
+    hooks.deregister();
+    delete globalThis.recorderLibraryTestStore;
+  }
+});
 
 function track(kind, displaySurface = 'browser') {
   return Object.assign(new EventTarget(), { kind, readyState:'live', label: kind,

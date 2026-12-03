@@ -11,7 +11,7 @@ export function meetingCaptureSupported() {
     typeof navigator.mediaDevices?.getUserMedia === 'function' &&
     typeof AudioContext !== 'undefined' && !!recordingFormat();
 }
-export type FinishedMeeting = { blob: Blob; durationMillis: number; interruption?: string };
+export type FinishedMeeting = { blob: Blob; durationMillis: number; recordedAt: number; interruption?: string };
 const noOutput = 'This source shared no meeting audio. Choose the meeting tab and turn on Share tab audio, or choose a screen that offers Share system audio.';
 const shareError = 'Meeting audio sharing did not start. Allow screen and system audio recording for this browser, then choose the meeting tab or a screen with audio sharing enabled.';
 const micError = 'Microphone access did not start. Connect your headset, select its microphone in your browser or system sound settings, and allow microphone access for Recorder.';
@@ -106,6 +106,7 @@ export async function startMeetingCapture(
     }
     encoder = new MediaRecorder(mix.stream, { mimeType, audioBitsPerSecond: 96000 });
     const recorder = encoder;
+    const recordedAt = Date.now();
     recorder.ondataavailable = ({ data }) => { if (data.size) chunks.push(data); };
     recorder.onerror = () => stop('The audio encoder stopped unexpectedly.');
     recorder.onstop = () => {
@@ -113,7 +114,7 @@ export async function startMeetingCapture(
       const blob = new Blob(chunks, { type: recorder.mimeType || mimeType });
       chunks.length = 0;
       release();
-      onFinish({ blob, durationMillis, interruption });
+      onFinish({ blob, durationMillis, recordedAt, interruption });
     };
     startedAt = performance.now();
     recorder.start(1000);

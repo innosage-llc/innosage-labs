@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatRecordingTime, knownRecordingDuration, recordingDuration, updateTranscriptBadges } from './recording-display.ts';
+import { formatRecordingTime, knownRecordingDuration, libraryRecordingMetadata, recordingDuration, recordingTimeLabel, updateTranscriptBadges } from './recording-display.ts';
 import { destinations, canSwitchDestination, canLeaveTranscript, canEditTranscript } from './navigation.ts';
 
 test('scrolling retains known offscreen transcript badges and refreshes only checked or removed files', () => {
@@ -55,4 +55,18 @@ test('elapsed clocks count completed seconds and gain an hour field at one hour'
     [0, '0:00'], [17.98, '0:17'], [3599.9, '59:59'],
     [3600, '1:00:00'], [5403.9, '1:30:03'], [86400, '24:00:00'],
   ]) assert.equal(formatRecordingTime(seconds), clock);
+});
+
+test('Library uses zero-padded durations and shows a clock only for a known capture', () => {
+  const start = new Date(2026, 11, 3, 15, 37, 42);
+  const capture = { uri: 'recorder-local:/capture', label: '20261203-153742.m4a', createdAt: start.getTime(), recordedAt: start.getTime() };
+  for (const [seconds, expected] of [[0.2, '00:00:01'], [96, '00:01:36'], [3599.8, '01:00:00'], [4025, '01:07:05'], [360005, '100:00:05']]) {
+    assert.deepEqual(libraryRecordingMetadata({ ...capture, durationSeconds: seconds }), {
+      title: capture.label, time: recordingTimeLabel(start, 'minute'), duration: expected,
+    });
+  }
+  const imported = { uri: 'recorder-local:/import', label: 'interview-audio.m4a', createdAt: start.getTime(), durationSeconds: 553 };
+  assert.deepEqual(libraryRecordingMetadata(imported), { title: imported.label, time: undefined, duration: '00:09:13' });
+  assert.equal(libraryRecordingMetadata({ ...capture, durationSeconds: NaN }).duration, undefined);
+  assert.equal(libraryRecordingMetadata({ ...capture, recordedAt: NaN }).time, undefined);
 });

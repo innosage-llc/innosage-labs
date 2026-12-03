@@ -18,7 +18,8 @@ import { useLibraryTranscripts } from './useLibraryTranscripts';
 import { RecordView } from './ui/record-view';
 import { RecordingDetail } from './ui/recording-detail';
 import type { RecordingDocumentDestination } from './savedRecordingDocuments';
-import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
+import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
+import { timestampM4AFilename } from './audioShareFilename';
 import { shareRecording } from './recordingShare';
 import { handoffReducer, initialHandoff, locateRecording } from './ui/libraryHandoff';
 import { hasSavedFeedback } from './ui/recordFeedback';
@@ -31,7 +32,7 @@ import { getDocumentAsync } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
-import { getCaptureSession } from './captureOwner';
+import { getCaptureSession, readCaptureMetadata } from './captureOwner';
 import { gatewayAvailable } from './GatewayConnection';
 import { publicStore } from './ReleaseMode';
 import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletions } from './recordingDeletion';
@@ -47,45 +48,31 @@ function listRecordings() {
     .sort((a, b) => Number(b.name.split('-')[1]) - Number(a.name.split('-')[1]));
 }
 
-function recordingLabel(file: File) {
-  if (file.name.startsWith('Import-')) {
-    try {
-      return new File(file.parentDirectory, file.name + '.name').textSync();
-    } catch {
-      return 'Imported audio';
+function recordingLabel(file: File, capture = readCaptureMetadata(file)) {
+  try {
+    const label = new File(file.parentDirectory, file.name + '.name');
+    if (label.exists) {
+      const name = label.textSync();
+      if (name.trim()) return name;
     }
-  }
-  return new Date(Number(file.name.split('-')[1])).toLocaleString();
+  } catch { /* Labels are optional. */ }
+  if (file.name.startsWith('Import-')) return 'Imported audio';
+  if (capture) return capture.filename;
+  // Without a saved local name, use a stable fallback across time zones.
+  const fallback = file.name.startsWith('Recording-') ? timestampM4AFilename(Number(file.name.split('-')[1]), true) : undefined;
+  return fallback ?? file.name;
 }
 
 function summarizeRecordings(files: File[]): RecordingSummary[] {
-  const minutes = new Map<string, number>();
-  const seconds = new Map<string, number>();
-  const recordings = files.map(file => {
-    const createdAt = Number(file.name.split('-')[1]);
-    const date = recordingDate(createdAt);
-    if (!date || file.name.startsWith('Import-')) return { kind: 'file' as const, file, createdAt };
-    const shortTime = recordingTimeLabel(date, 'minute');
-    const longTime = recordingTimeLabel(date, 'second');
-    const day = date.toDateString();
-    const minuteKey = `${day} ${shortTime}`;
-    const secondKey = `${day} ${longTime}`;
-    minutes.set(minuteKey, (minutes.get(minuteKey) ?? 0) + 1);
-    seconds.set(secondKey, (seconds.get(secondKey) ?? 0) + 1);
-    return { kind: 'time' as const, file, createdAt, date, shortTime, longTime, minuteKey, secondKey };
-  });
-  return recordings.map(recording => {
-    const { file, createdAt } = recording;
-    if (recording.kind === 'file') {
-      const label = file.name.startsWith('Import-') ? recordingLabel(file) : file.name;
-      return { uri: file.uri, label, createdAt };
-    }
-    const { date, shortTime, longTime, minuteKey, secondKey } = recording;
-    let label = (minutes.get(minuteKey) ?? 0) > 1 ? longTime : shortTime;
-    if ((seconds.get(secondKey) ?? 0) > 1) {
-      label = recordingTimeLabel(date, 'millisecond');
-    }
-    return { uri: file.uri, label, createdAt };
+  return files.map(file => {
+    const capture = readCaptureMetadata(file);
+    const createdAt = capture?.recordedAt ?? Number(file.name.split('-')[1]);
+    return {
+      uri: file.uri,
+      label: recordingLabel(file, capture),
+      createdAt,
+      recordedAt: file.name.startsWith('Recording-') ? createdAt : undefined,
+    };
   });
 }
 
