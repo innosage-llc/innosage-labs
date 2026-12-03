@@ -530,7 +530,7 @@ function RecorderScreen() {
     <RootShell selected={destination} onSelect={navigate} enabled={canSwitchDestination(phase)}
       libraryImport={emptyLibraryImport ? undefined : libraryImport}>
       {detailRecording && detailFile && !transcriptRoute ? <RecordingDetail
-        key={detailUri}
+        key={`recording:${detailUri}`}
         recording={detailRecording}
         file={detailFile}
         playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
@@ -554,7 +554,7 @@ function RecorderScreen() {
         } : undefined}
       /> : null}
       {!publicStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
-      {transcriptRoute ? <Transcript key={transcriptRoute.file.uri} onCopyRecording={text => copyForTranscript(transcriptRoute.file, text)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
+      {transcriptRoute ? <Transcript key={`transcript:${transcriptRoute.file.uri}`} onCopyRecording={text => copyForTranscript(transcriptRoute.file, text)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
         recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
         initialDocument={transcriptRoute.destination}
         editCopy={transcriptRoute.editCopy}

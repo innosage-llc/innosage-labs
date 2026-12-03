@@ -18,6 +18,7 @@ export type SpeakerResult = {
 };
 export type TranscriptionResult = {
   state: string;
+  handoffUnconfirmed?: true;
   transcript?: string;
   speakerLabeling?: SpeakerResult;
 };
@@ -324,7 +325,11 @@ export class ProClient {
       throw error;
     }
     const { session, status } = observation;
-    if (status.state !== "COMPLETED") return { state: status.state };
+    if (status.state !== "COMPLETED") {
+      return status.state === "QUEUED" && status.failureCode === "edge_submit_uncertain"
+        ? { state: status.state, handoffUnconfirmed: true }
+        : { state: status.state };
+    }
     const headers = { Authorization: `Bearer ${session.controlCapability}` };
     const transcript = await (
       await this.request(this.path(session) + "/transcript", {

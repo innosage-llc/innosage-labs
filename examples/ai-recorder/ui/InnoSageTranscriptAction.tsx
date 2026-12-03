@@ -53,6 +53,8 @@ type Props = {
   identifySpeakers: boolean;
   canChooseSpeakers: boolean;
   busy: boolean;
+  checkingStatus: boolean;
+  handoffUnconfirmed: boolean;
   onUsePro(value: boolean): void;
   onIdentifySpeakers(value: boolean): void;
   onRetryService(): void;
@@ -63,8 +65,8 @@ type Props = {
 export function InnoSageTranscriptAction({
   serviceLabel, loading, serviceReady, canUseFree, supportsPro, publicMode = false, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
-  operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy,
-  onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
+  operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
+  handoffUnconfirmed, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
   const statusFirst = Platform.OS === 'android' || publicMode;
@@ -94,6 +96,7 @@ export function InnoSageTranscriptAction({
   const showUseFree = !publicMode && proDenied && canChoosePro && canChangeOptions && serviceReady;
   const limit = publicMode ? 'Up to 15 minutes and 50 MB.' : usePro ? 'Pro supports up to 4 hours and 512 MiB.' : 'Free supports up to 15 minutes and 50 MB.';
   const savedStatus = statusUnknown ? 'Status unknown'
+    : handoffUnconfirmed ? 'Upload handoff unconfirmed'
     : jobState ?? (serviceReady ? 'Checking saved transcription…' : 'Saved transcription');
 
   let uploadTitle = publicMode ? 'Send audio and transcribe' : 'Transcribe';
@@ -121,9 +124,11 @@ export function InnoSageTranscriptAction({
       {!serviceReady ? (
         <Text accessibilityLiveRegion="polite" selectable style={body}>Could not read transcription settings.</Text>
       ) : null}
-      {serviceReady && checkOnly ? (
+      {serviceReady && checkOnly && !checkingStatus ? (
         <Text style={muted}>
-          {statusUnknown ? 'Check the same operation to recover its status.' : 'Check the same operation for an update.'}
+          {statusUnknown ? 'Check the same operation to recover its status.'
+            : handoffUnconfirmed ? 'The service has no confirmed start for this upload. You can return to the recording and check again later.'
+            : 'Check the same operation for an update.'}
         </Text>
       ) : null}
       {serviceReady && !checkOnly && (freeUnavailable || proUnavailable) ? (
@@ -172,11 +177,21 @@ export function InnoSageTranscriptAction({
         <View style={row}>
           <ActivityIndicator color={palette.accent} />
           <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-            {checkOnly ? 'Checking status…' : 'Submitting recording…'}
+            Submitting recording…
           </Text>
         </View>
       ) : checkOnly ? (
-        <ActionButton title="Check status" variant="primary" onPress={onCheckStatus} />
+        <>
+          {checkingStatus ? (
+            <View style={row}>
+              <ActivityIndicator color={palette.accent} />
+              <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
+                Checking status…
+              </Text>
+            </View>
+          ) : null}
+          <ActionButton title="Check status" variant="primary" disabled={checkingStatus} onPress={onCheckStatus} />
+        </>
       ) : canUpload ? (
         <ActionButton title={uploadTitle} variant="primary" onPress={onTranscribe} />
       ) : null}

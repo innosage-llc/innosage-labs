@@ -48,7 +48,7 @@ function fixture(deviceVoice = false) {
     if (url.endsWith('/transcript')) return new Response('[00:00.000 - 00:01.000] Synthetic original.');
     if (url.endsWith('/cleanup')) { state.cleanup++; return Response.json({ state: 'CLEANED' }); }
     if (state.rejectStatusOnce) { state.rejectStatusOnce = false; return Response.json({ error: 'capability_denied' }, { status: 401 }); }
-    return Response.json({ state: state.phase, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
+    return Response.json({ state: state.phase, failureCode: state.failureCode, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
   }
   const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice);
   const operation = { id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`, lane: 'pro',
@@ -90,6 +90,25 @@ test('paid file larger than Free limit uploads directly, and ambiguous retry doe
   assert.equal(f.state.cleanup, 0, 'Reading must not clean up before the caller persists');
   await f.client.cleanup(f.operation, 'synthetic.m4a');
   assert.equal(f.state.cleanup, 1);
+});
+
+test('a Pro status read distinguishes an unconfirmed handoff without resubmitting', async () => {
+  const f = fixture();
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = true;
+  await f.client.upload(f.operation, 'synthetic.m4a', f.file, async () => 'b'.repeat(64));
+
+  f.state.phase = 'QUEUED';
+  assert.deepEqual(await f.client.read(f.operation, 'synthetic.m4a'), { state: 'QUEUED' });
+  f.state.failureCode = 'edge_submit_uncertain';
+  const originalCalls = f.calls.length;
+  assert.deepEqual(await f.client.read(f.operation, 'synthetic.m4a'), { state: 'QUEUED', handoffUnconfirmed: true });
+  assert.deepEqual(f.calls.slice(originalCalls).map(({ url }) => new URL(url).pathname), ['/v1/sessions/tx_synthetic']);
+
+  f.state.phase = 'PROCESSING';
+  assert.deepEqual(await f.client.read(f.operation, 'synthetic.m4a'), { state: 'PROCESSING' });
+  assert.equal(f.state.reservations, 1);
+  assert.equal(f.state.uploads, 1);
 });
 
 test('revoked access and different account deny admission before reserving a job', async () => {

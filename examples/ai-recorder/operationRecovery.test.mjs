@@ -11,25 +11,36 @@ const { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } 
   'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64')
 );
 
-test('a stalled status read aborts at its deadline so the UI can release busy/Back', async () => {
-  // Keep the loop alive: AbortSignal.timeout itself uses an unref'ed timer in Node.
-  const keepAlive = setTimeout(() => {}, 1000);
+test('the deadline rejects a status read even if its transport ignores cancellation', async () => {
   const owner = new AbortController();
+  let transportSignal;
+  let release;
   try {
-    await assert.rejects(readOperationWithDeadline(signal => new Promise((_, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    }), owner.signal, 5), { name: 'TimeoutError' });
+    await assert.rejects(readOperationWithDeadline(signal => {
+      transportSignal = signal;
+      return new Promise(resolve => { release = resolve; });
+    }, owner.signal, 5), { name: 'TimeoutError' });
     assert.equal(owner.signal.aborted, false);
-  } finally { clearTimeout(keepAlive); }
+    assert.equal(transportSignal.aborted, true);
+  } finally {
+    release?.({ state: 'QUEUED' });
+  }
 });
 
-test('owner cancellation aborts the same status read', async () => {
+test('owner cancellation releases a status read and does not start one for a closed screen', async () => {
   const owner = new AbortController();
-  const pending = readOperationWithDeadline(signal => new Promise((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-  }), owner.signal);
+  let transportSignal;
+  const pending = readOperationWithDeadline(signal => {
+    transportSignal = signal;
+    return new Promise(() => {});
+  }, owner.signal);
+  await Promise.resolve();
   owner.abort();
   await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(transportSignal.aborted, true);
+  await assert.rejects(readOperationWithDeadline(
+    () => assert.fail('closed screen must not contact the service'), owner.signal,
+  ), { name: 'AbortError' });
 });
 
 test('known access/service failures retain actionable messages; connection failures keep status uncertain', () => {
@@ -62,15 +73,14 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     const state = { busy: false, message: '', unknown: false, job: undefined };
     const dependencies = {
       freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
-      busy: false, submission: { current: null },
-      request: async () => { throw denied; }, pending: new Set(),
-      setBusy: value => { state.busy = value; },
+      busy: false, submission: { current: null }, manualStatusCheck: { current: false }, active: true,
+      readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(),
+      setCheckingStatus: value => { state.busy = value; },
       setMessage: value => { state.message = value; },
       setStatusUnknown: value => { state.unknown = value; },
       setJob: value => { state.job = value; },
-      readOperationWithDeadline, statusRecoveryMessage,
+      statusRecoveryMessage,
       speakerUnavailable: error => error.code === 'speaker_unavailable',
-      controller: new AbortController(),
     };
     const bind = source => new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(source) + ')')(...Object.values(dependencies));
     await bind(manual)();
@@ -80,6 +90,95 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     assert.equal(state.message, denied.message);
     assert.equal(state.unknown, denied.code === 'authorization');
     assert.deepEqual(state.job, denied.code === 'speaker_unavailable' ? { state: 'FAILED' } : undefined);
+  }
+});
+
+test('manual handoff feedback clears when automatic polling observes a different status', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
+  const message = component.match(/const message = (!observedStatus[^;]+);/)[1];
+  const visibleMessage = new Function('text', 'observedStatus', 'job', 'return ' + message);
+  const handoff = { state: 'QUEUED', handoffUnconfirmed: true };
+  let feedback;
+  const deps = {
+    freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
+    submission: { current: null }, manualStatusCheck: { current: false },
+    readStatus: () => ({ controller: new AbortController(), result: Promise.resolve(handoff) }),
+    setCheckingStatus() {}, setStatusUnknown() {},
+    setMessage: (text, _tone, observation) => { feedback = [text, observation]; },
+  };
+  const check = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(manual) + ')')(...Object.values(deps));
+  await check();
+  assert.match(visibleMessage(...feedback, handoff), /cannot confirm the upload handoff/);
+  for (const state of ['QUEUED', 'PROCESSING', 'COMPLETED']) {
+    assert.equal(visibleMessage(...feedback, { state }), '');
+  }
+  assert.equal(visibleMessage('Could not save the revision.', undefined, { state: 'COMPLETED' }), 'Could not save the revision.');
+});
+
+test('remote cleanup neither delays completion nor replaces a saved-revision warning', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const finish = component.slice(component.indexOf('function cleanupCompleted('), component.indexOf('\n  async function request('));
+  const read = component.slice(component.indexOf('function readStatus() {'), component.indexOf('\n  useEffect(() => {\n    if ((!freeOperation'));
+  const serviceCleanup = Promise.withResolvers();
+  const saved = { state: 'COMPLETED', transcript: 'Synthetic fixture.' };
+  const order = [];
+  const revisionWarning = 'The original is saved. Reopen this recording to recover its saved revision before editing.';
+  let message;
+  let cleanupRetryNeeded = false;
+  const deps = {
+    freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
+    statusRead: { current: null }, restoreLifetime: { current: new AbortController() },
+    fetchJob: async () => saved,
+    persistResult: async result => { order.push('persist'); message = revisionWarning; return result; },
+    clientForOperation: () => ({ cleanup: () => { order.push('cleanup'); return serviceCleanup.promise; } }),
+    completedSpeakerOutcome: () => undefined,
+    setMessage: value => { message = value; },
+    setCleanupRetryNeeded: value => { cleanupRetryNeeded = value; },
+    readOperationWithDeadline: (request, signal) => readOperationWithDeadline(request, signal, 5),
+  };
+  const readStatus = new Function(...Object.keys(deps), stripTypeScriptTypes(finish + '\n' + read) + '\nreturn readStatus;')(...Object.values(deps));
+  try {
+    const result = await readStatus().result;
+    assert.equal(result.state, 'COMPLETED');
+    assert.equal(result.transcript, saved.transcript);
+    assert.deepEqual(order, ['persist', 'cleanup']);
+    assert.equal(cleanupRetryNeeded, false);
+    serviceCleanup.reject(new Error('Synthetic cleanup failure'));
+    await serviceCleanup.promise.catch(() => {});
+    assert.equal(cleanupRetryNeeded, true);
+    assert.equal(message, revisionWarning);
+  } finally {
+    serviceCleanup.resolve();
+  }
+});
+
+test('manual completion leaves any saved-revision or cleanup warning visible', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
+  for (const warning of ['Could not recover the saved revision.', 'Service cleanup will retry when reopened.']) {
+    let message;
+    let checking;
+    let statusUnknown = true;
+    const deps = {
+      freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
+      submission: { current: null }, manualStatusCheck: { current: false },
+      readStatus: () => ({
+        controller: new AbortController(),
+        result: Promise.resolve().then(() => {
+          message = warning;
+          return { state: 'COMPLETED' };
+        }),
+      }),
+      setCheckingStatus: value => { checking = value; },
+      setStatusUnknown: value => { statusUnknown = value; },
+      setMessage: value => { message = value; },
+    };
+    const check = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(manual) + ')')(...Object.values(deps));
+    await check();
+    assert.equal(message, warning);
+    assert.equal(checking, false);
+    assert.equal(statusUnknown, false);
   }
 });
 
