@@ -1,9 +1,13 @@
 """Check the finished Recorder device archive before a TestFlight upload."""
+import hashlib
 import plistlib
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+
+CAMPLUS_SHA256 = "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
 
 
 def read_plist(path):
@@ -25,6 +29,12 @@ def verify(archive):
     errors = []
     if app_info.get("ITSAppUsesNonExemptEncryption") is not False:
         errors.append("missing or incorrect boolean export declaration")
+    if app_info.get("RecorderInternalTestFlight") is True:
+        model = app / "campplus.onnx"
+        if app_info.get("RecorderVoiceEnvironment") != "production":
+            errors.append("internal TestFlight archive does not enable Recorder Voice Matching")
+        if not model.is_file() or hashlib.sha256(model.read_bytes()).hexdigest() != CAMPLUS_SHA256:
+            errors.append("internal TestFlight archive is missing the pinned Recorder voice model")
     for bundle in [app, *sorted((app / "Frameworks").glob("*.framework"))]:
         name = read_plist(bundle / "Info.plist")["CFBundleExecutable"]
         binary = uuids(bundle / name)

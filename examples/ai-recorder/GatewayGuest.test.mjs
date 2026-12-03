@@ -209,29 +209,40 @@ test('Android store profile is production-only and independent of the internal A
   }
 });
 
-test('the internal TestFlight archive has release symbols and stays separate from both public store profiles', () => {
+test('the internal TestFlight archive requires local voice and stays separate from both public store profiles', () => {
   const inputs = {
-    RECORDER_IOS_INTERNAL_TESTFLIGHT: '1', EXPO_PUBLIC_RECORDER_GATEWAY_URL: approved.staging,
+    RECORDER_IOS_INTERNAL_TESTFLIGHT: '1', RECORDER_IOS_VOICE_ENVIRONMENT: 'production',
+    EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES: '1', EXPO_PUBLIC_RECORDER_GATEWAY_URL: approved.staging,
     EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL: approved.production,
   };
-  const saved = { ...process.env };
+  const forbidden = ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE',
+    'RECORDER_PARITY_ANDROID_RELEASE', 'RECORDER_STAGING_ANDROID_RELEASE'];
+  const names = [...Object.keys(inputs), ...forbidden];
+  const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   try {
+    for (const name of forbidden) delete process.env[name];
     Object.assign(process.env, inputs);
     const config = { ios: { infoPlist: { NSMicrophoneUsageDescription: 'Record' } } };
     const result = configureApp({ config });
     assert.deepEqual(result.platforms, ['ios']);
     assert.equal(result.ios.infoPlist.ITSAppUsesNonExemptEncryption, false);
     assert.equal(result.ios.infoPlist.RecorderInternalTestFlight, true);
+    assert.equal(result.ios.infoPlist.RecorderVoiceEnvironment, 'production');
     assert.ok(result.plugins.includes('./plugins/withRecorderArchiveSymbols'));
-    for (const name of ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE']) {
+    for (const name of forbidden) {
       process.env[name] = '1';
       assert.throws(() => configureApp({ config }), /Internal TestFlight/);
       delete process.env[name];
     }
-    process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL = 'https://example.invalid';
+    for (const name of Object.keys(inputs).filter(name => name !== 'RECORDER_IOS_INTERNAL_TESTFLIGHT')) {
+      delete process.env[name];
+      assert.throws(() => configureApp({ config }), /Internal TestFlight/);
+      process.env[name] = inputs[name];
+    }
+    process.env.RECORDER_IOS_VOICE_ENVIRONMENT = 'staging';
     assert.throws(() => configureApp({ config }), /Internal TestFlight/);
   } finally {
-    for (const name of [...Object.keys(inputs), 'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE']) {
+    for (const name of names) {
       if (saved[name] === undefined) delete process.env[name];
       else process.env[name] = saved[name];
     }
