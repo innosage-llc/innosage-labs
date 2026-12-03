@@ -19,7 +19,7 @@ import { RecordView } from './ui/record-view';
 import { RecordingDetail } from './ui/recording-detail';
 import type { RecordingDocumentDestination } from './savedRecordingDocuments';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
-import { defaultM4AFilename } from './audioShareFilename';
+import { timestampM4AFilename } from './audioShareFilename';
 import { shareRecording } from './recordingShare';
 import { handoffReducer, initialHandoff, locateRecording } from './ui/libraryHandoff';
 import { hasSavedFeedback } from './ui/recordFeedback';
@@ -32,7 +32,7 @@ import { getDocumentAsync } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
-import { getCaptureSession } from './captureOwner';
+import { getCaptureSession, readCaptureMetadata } from './captureOwner';
 import { gatewayAvailable } from './GatewayConnection';
 import { publicStore } from './ReleaseMode';
 import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletions } from './recordingDeletion';
@@ -48,7 +48,7 @@ function listRecordings() {
     .sort((a, b) => Number(b.name.split('-')[1]) - Number(a.name.split('-')[1]));
 }
 
-function recordingLabel(file: File) {
+function recordingLabel(file: File, capture = readCaptureMetadata(file)) {
   try {
     const label = new File(file.parentDirectory, file.name + '.name');
     if (label.exists) {
@@ -57,15 +57,19 @@ function recordingLabel(file: File) {
     }
   } catch { /* Labels are optional. */ }
   if (file.name.startsWith('Import-')) return 'Imported audio';
-  return defaultM4AFilename(file.name) ?? file.name;
+  if (capture) return capture.filename;
+  // Without a saved local name, use a stable fallback across time zones.
+  const fallback = file.name.startsWith('Recording-') ? timestampM4AFilename(Number(file.name.split('-')[1]), true) : undefined;
+  return fallback ?? file.name;
 }
 
 function summarizeRecordings(files: File[]): RecordingSummary[] {
   return files.map(file => {
-    const createdAt = Number(file.name.split('-')[1]);
+    const capture = readCaptureMetadata(file);
+    const createdAt = capture?.recordedAt ?? Number(file.name.split('-')[1]);
     return {
       uri: file.uri,
-      label: recordingLabel(file),
+      label: recordingLabel(file, capture),
       createdAt,
       recordedAt: file.name.startsWith('Recording-') ? createdAt : undefined,
     };

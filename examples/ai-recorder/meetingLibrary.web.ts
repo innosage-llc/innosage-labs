@@ -23,24 +23,18 @@ export async function saveMeeting(name: string, content: Blob, durationMillis: n
   return recordingPrefix + name;
 }
 
-function captureTime({ name, label, recordedAt }: AudioEntry) {
-  if (recordedAt !== undefined) return recordedAt ?? undefined;
-  // Older entries don't distinguish saved copies from captures. A labeled
-  // legacy entry may have been imported, so its storage timestamp is ambiguous.
-  return name.startsWith('Recording-') && !label ? Number(name.split('-')[1]) : undefined;
-}
-
 export async function listMeetings(): Promise<RecordingSummary[]> {
   const entries: Array<AudioEntry | {name:string; content:string}> = await transaction('files', 'readonly', files => files.getAll());
   const documents = new Set(entries.filter(row => typeof row.content === 'string').map(row => row.name));
   return entries.filter((row): row is AudioEntry => row.content instanceof Blob && recordingName(row.name) === row.name)
     .map(entry => {
       const { name, label, durationMillis } = entry;
-      const createdAt = Number(name.split('-')[1]);
+      const storageTime = Number(name.split('-')[1]);
+      const recordedAt = entry.recordedAt ?? undefined;
       const hasSavedTranscript = documents.has(name + '.original.txt') || documents.has(name + '.revision.txt');
       return { uri: recordingPrefix + name,
-        label: label || defaultM4AFilename(name) || new Date(createdAt).toLocaleString(),
-        createdAt, recordedAt: captureTime(entry), hasSavedTranscript,
+        label: label || new Date(storageTime).toLocaleString(),
+        createdAt: recordedAt ?? storageTime, recordedAt, hasSavedTranscript,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -95,7 +89,8 @@ export async function copyMeetingForTranscription(uri: string, plainRevision?: s
   const name = 'Recording-' + Date.now() + '-' + crypto.randomUUID() + source.name.slice(source.name.lastIndexOf('.'));
   await transaction('files', 'readwrite', files => {
     const added = files.add({
-      ...source, name, recordedAt: captureTime(source) ?? null, label: source.label || defaultM4AFilename(source.name),
+      ...source, name, recordedAt: source.recordedAt ?? null,
+      label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
     }, name);
     if (plainRevision !== undefined) {
       const revision = name + '.revision.txt';

@@ -121,7 +121,8 @@ function SelectedRecordingPlayer({
   const [error, setError] = useState('');
 
   const storageName = recordingFilename(recording.uri);
-  const downloadName = storageName.endsWith('.m4a') ? audioShareFilename(recording.label) : storageName;
+  const downloadName = storageName.endsWith('.m4a') && /\.m4a$/i.test(recording.label)
+    ? audioShareFilename(recording.label) : storageName;
   const row = recordingRowText(recording.label, recordingDate(recording.recordedAt));
   const title = row.title || recording.label;
   const meta = [row.time, knownRecordingDuration(recording.durationSeconds)]

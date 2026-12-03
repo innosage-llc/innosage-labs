@@ -10,6 +10,7 @@ export type AudioShareOutcome = 'dismissed' | 'missing' | 'unavailable' | 'no-sp
 const retentionMs = 24 * 60 * 60 * 1000;
 const leaseName = '.last-share';
 const ownerName = '.source-id';
+const shareDirectory = /^[a-f0-9]{64}$/;
 
 function sourceId(recording: File) {
   return digestStringAsync(CryptoDigestAlgorithm.SHA256, recording.name);
@@ -20,15 +21,25 @@ function shareKey(recording: File, filename: string) {
     JSON.stringify([recording.name, recording.size, recording.lastModified, filename]));
 }
 
+async function matchingShare(directory: Directory, recording: File) {
+  // Recompute the original cache key with the staged name. This identifies an
+  // older copy even if its optional owner marker was never written.
+  for (const entry of directory.list()) {
+    if (!(entry instanceof File) || !/\.m4a$/i.test(entry.name)) continue;
+    if (entry.size === recording.size && await shareKey(recording, entry.name) === directory.name) return entry;
+  }
+}
+
 export async function forgetLocalAudioShares(recording: File, label: string) {
   const root = new Directory(Paths.cache, 'recording-shares');
   if (!root.exists) return;
   const owner = await sourceId(recording);
-  const legacy = recording.exists ? await shareKey(recording, audioShareFilename(label)) : undefined;
+  const current = recording.exists ? await shareKey(recording, audioShareFilename(label)) : undefined;
   for (const entry of root.list()) {
-    if (!(entry instanceof Directory) || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
+    if (!(entry instanceof Directory) || !shareDirectory.test(entry.name)) continue;
     const source = new File(entry, ownerName);
-    if (entry.name === legacy || (source.exists && await source.text() === owner)) {
+    if (entry.name === current || (source.exists && await source.text() === owner) ||
+      (!source.exists && recording.exists && await matchingShare(entry, recording))) {
       entry.delete();
       recentSharesWithoutMarker.delete(entry.name);
     }
@@ -51,7 +62,7 @@ function discardExpired(root: Directory, currentKey: string) {
   }
   try {
     for (const entry of root.list()) {
-      if (!(entry instanceof Directory) || entry.name === currentKey || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
+      if (!(entry instanceof Directory) || entry.name === currentKey || !shareDirectory.test(entry.name)) continue;
       const lastUsed = recentSharesWithoutMarker.get(entry.name)
         ?? (new File(entry, leaseName).lastModified || entry.info().modificationTime);
       if (lastUsed && lastUsed < cutoff) discard(entry);
@@ -83,27 +94,39 @@ export async function shareRecording(recording: File, label: string): Promise<Au
     if (!await isAvailableAsync()) return 'unavailable';
 
     const filename = audioShareFilename(label);
-    const key = await shareKey(recording, filename);
+    let key = await shareKey(recording, filename);
     const root = new Directory(Paths.cache, 'recording-shares');
     root.create({ idempotent: true });
     discardExpired(root, key);
-
-    const directory = new Directory(root, key);
-    const copy = new File(directory, filename);
+    let directory = new Directory(root, key);
+    let copy = new File(directory, filename);
     // A saved recording is immutable. Reuse the complete snapshot on retry,
     // even when the remaining free space could not hold a second full copy.
     if (!copy.exists || copy.size !== sourceSize) {
       discard(directory);
       const available = Paths.availableDiskSpace;
-      if (available > 0 && sourceSize > available) return 'no-space';
-
-      directory.create();
-      incomplete = directory;
-      const pending = new File(directory, '.copying');
-      await recording.copy(pending);
-      if (pending.size !== sourceSize) return 'failed';
-      // A killed copy leaves no complete, reusable filename.
-      await pending.move(copy);
+      // With a full disk, reuse an intact older snapshot rather than invalidating
+      // a recipient's existing URI or requiring another full audio copy.
+      if (available > 0 && sourceSize > available) {
+        for (const previous of root.list()) {
+          if (!(previous instanceof Directory) || !shareDirectory.test(previous.name)) continue;
+          const priorCopy = await matchingShare(previous, recording);
+          if (!priorCopy) continue;
+          key = previous.name;
+          directory = previous;
+          copy = priorCopy;
+          break;
+        }
+        if (!copy.exists || copy.size !== sourceSize) return 'no-space';
+      } else {
+        directory.create();
+        incomplete = directory;
+        const pending = new File(directory, '.copying');
+        await recording.copy(pending);
+        if (pending.size !== sourceSize) return 'failed';
+        // A killed copy leaves no complete, reusable filename.
+        await pending.move(copy);
+      }
     }
 
     incomplete = undefined;

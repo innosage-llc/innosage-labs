@@ -35,7 +35,13 @@ class Directory extends Entry {
       }
     }
   }
-  list() { return [...directories.keys()].filter(uri => uri.startsWith(this.uri + '/')).map(uri => new Directory(uri)); }
+  list() {
+    const child = uri => uri.startsWith(this.uri + '/') && !uri.slice(this.uri.length + 1).includes('/');
+    return [
+      ...[...directories.keys()].filter(child).map(uri => new Directory(uri)),
+      ...[...files.keys()].filter(child).map(uri => new File(uri)),
+    ];
+  }
 }
 
 class File extends Entry {
@@ -94,6 +100,7 @@ const hooks = registerHooks({
 });
 const { shareRecording, forgetLocalAudioShares } = await import('./recordingShare.ts');
 hooks.deregister();
+const { audioShareFilename } = await import('./audioShareFilename.ts');
 
 beforeEach(() => {
   files.clear();
@@ -214,4 +221,26 @@ test('deletion forgets copies of the selected recording across renamed exports',
   assert.equal(files.has(shown[0].uri), false);
   assert.equal(files.has(shown[1].uri), false);
   assert.equal(files.get(shown[2].uri), 'audio-two');
+});
+
+test('an old markerless share survives a low-space retry and is removed on recording deletion', async () => {
+  const time = new Date(2026, 11, 3, 15, 37, 42);
+  const name = `Recording-${time.getTime()}-first.m4a`;
+  const recording = new File('file:///recordings/' + name);
+  files.set(recording.uri, 'audio from original');
+  const filename = audioShareFilename('Different locale, ' + time.toISOString());
+  const key = createHash('sha256').update(JSON.stringify([name, recording.size, recording.lastModified, filename])).digest('hex');
+  const previousDirectory = new Directory('file:///cache/recording-shares/' + key);
+  previousDirectory.create();
+  const previous = new File(previousDirectory, filename);
+  files.set(previous.uri, files.get(recording.uri));
+  freeSpace = 1;
+  failMarker = true;
+
+  assert.equal(await shareRecording(recording, '20261203-153742.m4a'), 'dismissed');
+  assert.equal(shown[0].uri, previous.uri);
+  assert.equal(copies, 0);
+  await forgetLocalAudioShares(recording, '20261203-153742.m4a');
+  assert.equal(previous.exists, false);
+  assert.equal(recording.exists, true);
 });

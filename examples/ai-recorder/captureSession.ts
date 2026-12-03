@@ -16,6 +16,7 @@ type Dependencies = {
   prepare?: () => Promise<void>;
   recover?: () => Promise<unknown>;
   beforeStop?: () => void;
+  didStart?: (recordedAt: number) => void;
   save: (url: string) => Promise<string>;
   permissionMessage: (canAskAgain: boolean) => string;
   savedMessage: string;
@@ -113,7 +114,11 @@ export class CaptureSession {
       this.activeCapture = true;
       this.enrollment = clip;
       if (clip) this.recorder.record({ forDuration: clip.forDuration });
-      else this.recorder.record();
+      else {
+        const recordedAt = Date.now();
+        this.recorder.record();
+        try { this.dependencies.didStart?.(recordedAt); } catch { /* Capture can finish without metadata. */ }
+      }
       this.setPhase('recording');
     } catch {
       this.activeCapture = false;

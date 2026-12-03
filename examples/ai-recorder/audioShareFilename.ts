@@ -1,14 +1,19 @@
 /** Keep the Library and exports in sync without using the display name as a key. */
 export function defaultM4AFilename(storageName: string): string | undefined {
   const timestamp = /^Recording-(\d+)-.+\.m4a$/i.exec(storageName)?.[1];
-  if (!timestamp) return undefined;
-  const start = new Date(Number(timestamp));
+  return timestamp ? timestampM4AFilename(Number(timestamp)) : undefined;
+}
+
+export function timestampM4AFilename(recordedAt: number, utc = false): string | undefined {
+  const start = new Date(recordedAt);
   if (!Number.isFinite(start.getTime())) return undefined;
 
   const twoDigits = (value: number) => String(value).padStart(2, '0');
-  const date = String(start.getFullYear()).padStart(4, '0')
-    + twoDigits(start.getMonth() + 1) + twoDigits(start.getDate());
-  const time = twoDigits(start.getHours()) + twoDigits(start.getMinutes()) + twoDigits(start.getSeconds());
+  const [year, month, day, hour, minute, second] = utc
+    ? [start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate(), start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds()]
+    : [start.getFullYear(), start.getMonth(), start.getDate(), start.getHours(), start.getMinutes(), start.getSeconds()];
+  const date = String(year).padStart(4, '0') + twoDigits(month + 1) + twoDigits(day);
+  const time = twoDigits(hour) + twoDigits(minute) + twoDigits(second);
   return `${date}-${time}.m4a`;
 }
 
