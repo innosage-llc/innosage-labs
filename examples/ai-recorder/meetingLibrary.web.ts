@@ -34,7 +34,7 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
       const hasSavedTranscript = documents.has(name + '.original.txt') || documents.has(name + '.revision.txt');
       return { uri: recordingPrefix + name,
         label: label || new Date(storageTime).toLocaleString(),
-        createdAt: recordedAt ?? storageTime, recordedAt, hasSavedTranscript,
+        createdAt: storageTime, recordedAt, hasSavedTranscript,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);
 }

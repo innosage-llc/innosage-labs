@@ -223,7 +223,7 @@ test('deletion forgets copies of the selected recording across renamed exports',
   assert.equal(files.get(shown[2].uri), 'audio-two');
 });
 
-test('an old markerless share survives a low-space retry and is removed on recording deletion', async () => {
+test('an old share with an incomplete owner marker survives low-space retry and is removed on deletion', async () => {
   const time = new Date(2026, 11, 3, 15, 37, 42);
   const name = `Recording-${time.getTime()}-first.m4a`;
   const recording = new File('file:///recordings/' + name);
@@ -234,6 +234,7 @@ test('an old markerless share survives a low-space retry and is removed on recor
   previousDirectory.create();
   const previous = new File(previousDirectory, filename);
   files.set(previous.uri, files.get(recording.uri));
+  files.set(new File(previousDirectory, '.source-id').uri, '');
   freeSpace = 1;
   failMarker = true;
 

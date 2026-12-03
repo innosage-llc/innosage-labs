@@ -42,7 +42,8 @@ test('legacy browser copies retain their label and omit an unverified capture ti
     assert.match(captured.label, /^\d{8}-\d{6}\.m4a$/);
     const captureCopy = await copyMeetingForTranscription(capture);
     const copiedCapture = (await listMeetings()).find(row => row.uri === captureCopy);
-    assert.equal(copiedCapture.createdAt, timestamp);
+    assert.equal(copiedCapture.recordedAt, timestamp);
+    assert.ok(copiedCapture.createdAt > timestamp);
     assert.equal(copiedCapture.label, captured.label);
   } finally {
     hooks.deregister();

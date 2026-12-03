@@ -6,4 +6,4 @@ Format Library durations as hours, minutes and seconds. Use the local capture st
 
 Native capture records its actual start and capture-local filename beside the eventual Library file. The same metadata survives recovery of the audio. If writes cannot persist the metadata, the committed audio stays available with a stable timestamp filename derived in UTC from its storage key. Browser records carry the capture timestamp independently of import or copy time. Unlabeled legacy browser rows may be copies and omit the unverified time.
 
-An older cached share stays reusable when there is insufficient space to copy the audio under the new display name. The hash of the original cache key ties a markerless share to its recording for retry and deletion.
+An older cached share stays reusable when there is insufficient space to copy the audio under the new display name. The original cache key identifies the recording even when its optional owner marker is incomplete. A browser copy retains its place in newest-first order and continues to display the source capture time when known.

@@ -38,8 +38,8 @@ export async function forgetLocalAudioShares(recording: File, label: string) {
   for (const entry of root.list()) {
     if (!(entry instanceof Directory) || !shareDirectory.test(entry.name)) continue;
     const source = new File(entry, ownerName);
-    if (entry.name === current || (source.exists && await source.text() === owner) ||
-      (!source.exists && recording.exists && await matchingShare(entry, recording))) {
+    if (entry.name === current || (recording.exists && await matchingShare(entry, recording)) ||
+      (source.exists && await source.text().catch(() => undefined) === owner)) {
       entry.delete();
       recentSharesWithoutMarker.delete(entry.name);
     }
