@@ -5,7 +5,7 @@ import { LibraryDisclosure } from './LibraryDisclosure';
 import { LibraryAudioIcon } from './library-icons';
 import type { CapturePhase } from './navigation';
 import { RecorderGlyph } from './RecorderGlyph';
-import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingRowText, type RecordingSummary } from './recording-display';
+import { libraryRecordingMetadata, recordingDate, recordingDayLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 
 type LibraryItem =
@@ -139,10 +139,12 @@ export function LibraryView({
           );
         }
 
-        const { label, uri, createdAt, durationSeconds, hasSavedTranscript } = item.recording;
-        const { title, time } = recordingRowText(label, recordingDate(createdAt));
-        const duration = knownRecordingDuration(durationSeconds);
-        const metadata = [time, duration].filter(Boolean);
+        const { uri, hasSavedTranscript } = item.recording;
+        const { title, time, duration } = libraryRecordingMetadata(item.recording);
+        const metadata = ([
+          { glyph: 'recording_clock', value: time, label: 'Recorded at' },
+          { glyph: 'audio_note', value: duration, label: 'Audio duration' },
+        ] as const).filter(({ value }) => value !== undefined);
         const highlighted = uri === highlightedUri;
         const status = highlighted ? 'Just saved' : undefined;
         const transcriptSaved = ios && Boolean(hasSavedTranscript);
@@ -155,7 +157,12 @@ export function LibraryView({
           <View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={[title, ...metadata, transcriptSaved ? 'Transcript saved' : undefined, status].filter(Boolean).join(', ')}
+              accessibilityLabel={[
+                title,
+                ...metadata.map(({ label, value }) => `${label} ${value}`),
+                transcriptSaved ? 'Transcript saved' : undefined,
+                status,
+              ].filter(Boolean).join(', ')}
               accessibilityHint="Opens recording details"
               accessibilityState={{ disabled }}
               disabled={disabled}
@@ -163,7 +170,7 @@ export function LibraryView({
               android_ripple={{ color: palette.surfaceContainerHighest }}
               style={({ pressed }) => ({
                 flexDirection: 'row',
-                alignItems: ios ? 'center' : 'flex-start',
+                alignItems: 'flex-start',
                 gap: spacing.md,
                 minHeight: ios ? 56 : 48,
                 paddingHorizontal: ios ? spacing.sm : spacing.md,
@@ -185,52 +192,18 @@ export function LibraryView({
                 >
                   {title}
                 </Text>
-                {metadata.length > 0 ? ios ? (
-                  <Text
-                    style={[
-                      typography.dayLabel,
-                      {
-                        color: secondaryInk,
-                        fontVariant: ['tabular-nums'],
-                      },
-                    ]}
-                  >
-                    {metadata.join(' · ')}
-                  </Text>
-                ) : (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm, rowGap: spacing.xs }}>
-                    {time ? (
-                      <Text
-                        style={[
-                          typography.caption,
-                          {
-                            color: secondaryInk,
-                            fontVariant: ['tabular-nums'],
-                            flexShrink: 1,
-                            maxWidth: '100%',
-                          },
-                        ]}
-                      >
-                        {time}
-                      </Text>
-                    ) : null}
-                    {duration ? (
-                      <Text
-                        style={[
-                          typography.caption,
-                          {
-                            color: secondaryInk,
-                            fontVariant: ['tabular-nums'],
-                            marginLeft: 'auto',
-                            flexShrink: 0,
-                            maxWidth: '100%',
-                            textAlign: 'right',
-                          },
-                        ]}
-                      >
-                        {duration}
-                      </Text>
-                    ) : null}
+                {metadata.length > 0 ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.xs }}>
+                    {metadata.map(({ glyph, value }) => (
+                      <View key={glyph} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%' }}>
+                        <View pointerEvents="none" accessible={false} aria-hidden>
+                          <RecorderGlyph name={glyph} color={secondaryInk} />
+                        </View>
+                        <Text style={[typography.dayLabel, { color: secondaryInk, fontVariant: ['tabular-nums'], flexShrink: 1 }]}>
+                          {value}
+                        </Text>
+                      </View>
+                    ))}
                   </View>
                 ) : null}
                 {transcriptSaved ? (
@@ -250,7 +223,7 @@ export function LibraryView({
                 ) : null}
               </View>
               {ios ? (
-                <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={{ alignSelf: 'center' }}>
                   <LibraryDisclosure color={secondaryInk} />
                 </View>
               ) : null}

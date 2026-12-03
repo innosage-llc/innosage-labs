@@ -23,6 +23,8 @@ const icons = {
   settings: SettingsIcon,
   download: DownloadIcon,
   audio_file: AudioFileIcon,
+  recording_clock: require('../assets/recorder-glyphs/recording_clock.android.xml'),
+  audio_note: require('../assets/recorder-glyphs/audio_note.android.xml'),
   fiber_manual_record: FiberManualRecordIcon,
   stop: StopIcon,
   play_arrow: PlayArrowIcon,
@@ -38,7 +40,8 @@ const icons = {
 
 export function ComposeRecorderGlyph({ name, color }: RecorderGlyphProps) {
   const { palette } = useTheme();
-  return <Icon source={icons[name]} size={24} tint={color ?? palette.onSurfaceVariant} />;
+  const size = name === 'recording_clock' || name === 'audio_note' ? 16 : 24;
+  return <Icon source={icons[name]} size={size} tint={color ?? palette.onSurfaceVariant} />;
 }
 
 export function RecorderGlyph(props: RecorderGlyphProps) {
