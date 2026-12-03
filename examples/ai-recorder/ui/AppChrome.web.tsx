@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { destinations, type RootDestination } from './navigation';
 import { ActionButton } from './ActionButton';
 import type { AppHeaderProps } from './AppChrome';
@@ -17,6 +17,7 @@ export function AppHeader({
   onBack,
   backLabel = 'Back',
   backDisabled = false,
+  compactBack = false,
   quietTitle = false,
   libraryImport,
 }: AppHeaderProps) {
@@ -36,8 +37,14 @@ export function AppHeader({
         },
       ]}
     >
-      <View style={styles.headerInner}>
-        {onBack ? (
+      <View style={[styles.headerInner, compactBack && styles.compactHeader]}>
+        {onBack && compactBack ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+            accessibilityState={{ disabled: backDisabled }} disabled={backDisabled} onPress={onBack}
+            style={({ pressed }) => [styles.backIcon, { backgroundColor: pressed ? palette.surfaceContainerHigh : 'transparent' }]}>
+            <RecorderGlyph name="arrow_back" color={backDisabled ? palette.onSurfaceVariant : palette.onSurface} />
+          </Pressable>
+        ) : onBack ? (
           <View style={{ marginBottom: spacing.xs }}>
             <ActionButton
               title={backLabel}
@@ -49,7 +56,7 @@ export function AppHeader({
             />
           </View>
         ) : null}
-        <View style={[styles.titleRow, { gap: spacing.sm }]}>
+        <View style={[styles.titleRow, compactBack && { flex: 1 }, { gap: spacing.sm }]}>
           <Text
             accessibilityRole="header"
             style={[
@@ -120,6 +127,19 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 840,
     alignSelf: 'center',
+  },
+  compactHeader: {
+    maxWidth: 680,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  backIcon: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
   },
   titleRow: {
     flexDirection: 'row',

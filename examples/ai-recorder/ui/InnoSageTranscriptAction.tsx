@@ -1,8 +1,30 @@
 import { confirmRecorderAction } from '../recorderConfirm';
-import { ActivityIndicator, Platform, Text, View } from 'react-native';
-import { RecorderSwitch } from '../RecorderSwitch';
+import { Host, Switch } from '@expo/ui';
+import { ActivityIndicator, Platform, Pressable, Switch as NativeSwitch, Text, View } from 'react-native';
+import type { RecorderSwitchProps } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
+
+function TranscriptionOption({ label, value, enabled, onCheckedChange }: RecorderSwitchProps) {
+  const { palette, mode, spacing, typography } = useTheme();
+  if (Platform.OS !== 'android') {
+    return <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm }}>
+      <Pressable accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        tabIndex={-1} disabled={!enabled} onPress={() => onCheckedChange(!value)}
+        style={{ flex: 1, justifyContent: 'center', minHeight: 44 }}>
+        <Text style={[typography.body, { color: palette.text }]}>{label}</Text>
+      </Pressable>
+      <NativeSwitch accessibilityLabel={label} accessibilityRole="switch" disabled={!enabled}
+        value={value} onValueChange={onCheckedChange} hitSlop={8}
+        trackColor={{ false: palette.surfaceContainerHigh, true: palette.primary }}
+        thumbColor={value ? palette.onPrimary : undefined} />
+    </View>;
+  }
+  return <Host matchContents={{ vertical: true }} colorScheme={mode} seedColor={palette.primary}
+    style={{ width: '100%', minHeight: 48, justifyContent: 'center' }}>
+    <Switch label={label} value={value} disabled={!enabled} onValueChange={onCheckedChange} />
+  </Host>;
+}
 
 export function RetranscribeAction({ onPress, disabled, earlierService = false }: { onPress: () => void; disabled: boolean; earlierService?: boolean }) {
   const title = earlierService ? 'Transcribe a new copy' : 'Transcribe again';
@@ -16,7 +38,8 @@ export function RetranscribeAction({ onPress, disabled, earlierService = false }
     );
   }
 
-  return <ActionButton title={title} variant="outlined" disabled={disabled} onPress={confirmRetranscription} />;
+  return <ActionButton title={title} variant={earlierService ? 'outlined' : 'text'} fullWidth={earlierService}
+    disabled={disabled} onPress={confirmRetranscription} />;
 }
 
 export function SpeakerIdentificationNotice({ message }: { message: string }) {
@@ -35,7 +58,6 @@ export function SpeakerIdentificationNotice({ message }: { message: string }) {
 }
 
 type Props = {
-  serviceLabel: string;
   loading: boolean;
   serviceReady: boolean;
   canUseFree: boolean;
@@ -55,6 +77,7 @@ type Props = {
   busy: boolean;
   checkingStatus: boolean;
   handoffUnconfirmed: boolean;
+  checkedMessage?: string;
   onUsePro(value: boolean): void;
   onIdentifySpeakers(value: boolean): void;
   onRetryService(): void;
@@ -63,13 +86,12 @@ type Props = {
 };
 
 export function InnoSageTranscriptAction({
-  serviceLabel, loading, serviceReady, canUseFree, supportsPro, publicMode = false, usePro,
+  loading, serviceReady, canUseFree, supportsPro, publicMode = false, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
-  handoffUnconfirmed, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
+  handoffUnconfirmed, checkedMessage, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
-  const statusFirst = Platform.OS === 'android' || publicMode;
   const body = { ...typography.body, color: palette.text };
   const muted = { ...typography.body, color: palette.muted };
   const row = { flexDirection: 'row', alignItems: 'center', gap: spacing.sm } as const;
@@ -92,12 +114,17 @@ export function InnoSageTranscriptAction({
   const freeUnavailable = !usePro && !canUseFree;
   const canUpload = serviceReady && !checkOnly && !proUnavailable && !freeUnavailable;
   const canChangeOptions = !lockedJob && !checkOnly && !busy;
-  const showProSwitch = !publicMode && supportsPro && !proDenied && (canChoosePro || lockedJob || usePro);
+  const showProSwitch = !publicMode && supportsPro && !proDenied && (canChoosePro || usePro);
   const showUseFree = !publicMode && proDenied && canChoosePro && canChangeOptions && serviceReady;
-  const limit = publicMode ? 'Up to 15 minutes and 50 MB.' : usePro ? 'Pro supports up to 4 hours and 512 MiB.' : 'Free supports up to 15 minutes and 50 MB.';
+  const plan = usePro ? 'Pro' : 'Free';
+  const limit = usePro ? 'Up to 4 hours and 512 MiB' : 'Up to 15 min and 50 MB';
+  const environment = publicMode ? undefined : isProduction ? 'Production' : 'Staging';
   const savedStatus = statusUnknown ? 'Status unknown'
     : handoffUnconfirmed ? 'Upload handoff unconfirmed'
-    : jobState ?? (serviceReady ? 'Checking saved transcription…' : 'Saved transcription');
+    : jobState ?? 'Saved transcription';
+  const detail = statusUnknown ? 'Check again to see whether your recording was received.'
+    : handoffUnconfirmed ? 'The service hasn’t confirmed that processing started. You can check again later.'
+    : 'You can go back to the recording. The status updates automatically while this page is open.';
 
   let uploadTitle = publicMode ? 'Send audio and transcribe' : 'Transcribe';
   if (canResumeUpload) uploadTitle = publicMode ? 'Send audio and resume' : 'Resume upload';
@@ -105,31 +132,20 @@ export function InnoSageTranscriptAction({
   else if (operationEnded) uploadTitle = publicMode ? 'Send audio and try again' : 'Start new transcription';
 
   return (
-    <View style={{ gap: spacing.md }}>
-      {serviceReady || hasOperation ? (
-        <View style={{ gap: spacing.xs }}>
-          {statusFirst && hasOperation ? <Text accessibilityRole="header" accessibilityLiveRegion="polite"
-            style={[typography.heading, { color: palette.text }]}>{savedStatus}</Text> : null}
-          <Text accessibilityRole={statusFirst && hasOperation ? undefined : 'header'}
-            style={statusFirst ? muted : [typography.heading, { color: palette.text }]}>{serviceLabel}</Text>
-          {hasOperation ? (
-            <>
-              {!statusFirst ? <Text accessibilityLiveRegion="polite" style={body}>{savedStatus}</Text> : null}
-              <Text style={muted}>This job keeps its original service.</Text>
-            </>
-          ) : null}
-        </View>
-      ) : null}
+    <View style={{ gap: spacing.xl }}>
+      {hasOperation ? <View style={{ gap: spacing.sm }}>
+        <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+          style={[typography.heading, { color: palette.text }]}>{savedStatus}</Text>
+        {serviceReady && (checkOnly || checkedMessage) ? <Text accessibilityLiveRegion="polite" style={body}>
+          {checkingStatus ? 'Checking status…' : checkedMessage || detail}
+        </Text> : null}
+        {lockedJob && !canUpload && !publicMode ? <Text style={[typography.dayLabel, { color: palette.muted }]}>
+          {['InnoSage', environment, plan, identifySpeakers ? 'Speaker identification on' : undefined].filter(Boolean).join(' · ')}
+        </Text> : null}
+      </View> : null}
 
       {!serviceReady ? (
         <Text accessibilityLiveRegion="polite" selectable style={body}>Could not read transcription settings.</Text>
-      ) : null}
-      {serviceReady && checkOnly && !checkingStatus ? (
-        <Text style={muted}>
-          {statusUnknown ? 'Check the same operation to recover its status.'
-            : handoffUnconfirmed ? 'The service has no confirmed start for this upload. You can return to the recording and check again later.'
-            : 'Check the same operation for an update.'}
-        </Text>
       ) : null}
       {serviceReady && !checkOnly && (freeUnavailable || proUnavailable) ? (
         <View style={{ gap: spacing.xs }}>
@@ -138,36 +154,26 @@ export function InnoSageTranscriptAction({
               {isProduction ? 'Free transcription is unavailable in Production.' : 'Free transcription is unavailable in this build.'}
             </Text>
           ) : null}
-          {!publicMode && proUnavailable ? <Text style={body}>Pro uploads are unavailable on iOS.</Text> : null}
+          {!publicMode && proUnavailable ? <Text style={body}>Pro transcription is unavailable in this build.</Text> : null}
           {!publicMode && isProduction && !proUnavailable ? <Text style={muted}>A Production Pro key is required.</Text> : null}
         </View>
       ) : null}
 
       {canUpload ? (
-        <View style={{ gap: spacing.xs }}>
-          <Text style={body}>
-            {publicMode
-              ? 'InnoSage processes this audio recording to create a transcript. Your original recording remains on this phone.'
-              : 'Transcribing uploads this M4A recording to InnoSage.'}
+        <View style={{ gap: spacing.sm }}>
+          <Text style={body}>Send a copy of this recording to InnoSage for transcription. The original stays on this device.</Text>
+          <Text style={[typography.dayLabel, { color: palette.muted }]}>
+            {[environment, publicMode ? undefined : plan, limit].filter(Boolean).join(' · ')}
           </Text>
-          <Text style={muted}>{limit}</Text>
         </View>
       ) : null}
 
-      {!publicMode && (canUpload || (serviceReady && hasOperation)) ? (
+      {!publicMode && canUpload && !lockedJob ? (
         <View style={{ gap: spacing.xs }}>
-          {showProSwitch ? (
-            <View style={row}>
-              <Text style={[body, rowText]}>Use Pro</Text>
-              <RecorderSwitch label="Use Pro" value={usePro}
-                enabled={canChoosePro && canChangeOptions} onCheckedChange={onUsePro} />
-            </View>
-          ) : null}
-          <View style={row}>
-            <Text style={[body, rowText]}>Identify speakers</Text>
-            <RecorderSwitch label="Identify speakers" value={identifySpeakers}
-              enabled={canUpload && canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />
-          </View>
+          {showProSwitch ? <TranscriptionOption label="Use Pro" value={usePro}
+            enabled={canChoosePro && canChangeOptions} onCheckedChange={onUsePro} /> : null}
+          <TranscriptionOption label="Identify speakers" value={identifySpeakers}
+            enabled={canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />
         </View>
       ) : null}
 
@@ -181,17 +187,7 @@ export function InnoSageTranscriptAction({
           </Text>
         </View>
       ) : checkOnly ? (
-        <>
-          {checkingStatus ? (
-            <View style={row}>
-              <ActivityIndicator color={palette.accent} />
-              <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-                Checking status…
-              </Text>
-            </View>
-          ) : null}
-          <ActionButton title="Check status" variant="primary" disabled={checkingStatus} onPress={onCheckStatus} />
-        </>
+        <ActionButton title="Check status" variant="tonal" disabled={checkingStatus} onPress={onCheckStatus} />
       ) : canUpload ? (
         <ActionButton title={uploadTitle} variant="primary" onPress={onTranscribe} />
       ) : null}

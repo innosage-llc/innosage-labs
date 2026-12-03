@@ -85,13 +85,16 @@ try {
   const row = page.getByRole('button',{name:new RegExp(basename(file).replaceAll('.','\\.'))});
   if (!(await page.getByRole('button',{name:'Transcribe',exact:true}).isVisible())) await row.first().click();
   await page.getByRole('button',{name:/^Transcribe( recording)?$/i}).first().click();
-  await page.getByText(/Transcribing uploads this M4A recording to InnoSage/).waitFor();
+  await page.getByText('Send a copy of this recording to InnoSage for transcription. The original stays on this device.', {exact:true}).waitFor();
+  const returnButton = page.getByRole('button', {name:'Back to recording details',exact:true});
+  assert.equal((await returnButton.innerText()).trim(), '', 'Back should have an accessible name and only a visible icon');
   assert.deepEqual(writes, []);
   permitSubmit = true;
   await page.getByRole('button',{name:'Transcribe',exact:true}).last().click();
   if (!hosted) {
     const checkStatus = page.getByRole('button',{name:'Check status',exact:true});
     await page.getByText('Queued',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('switch').count(), 0, 'queued options should not look editable');
     await checkStatus.click();
     await page.getByText('Still queued. You can return to the recording and check again later.',{exact:true}).waitFor();
 

@@ -20,6 +20,7 @@ export type AppHeaderProps = {
   onBack?: () => void;
   backLabel?: string;
   backDisabled?: boolean;
+  compactBack?: boolean;
   quietTitle?: boolean;
   leadingText?: string;
   confirmAction?: { label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean };
