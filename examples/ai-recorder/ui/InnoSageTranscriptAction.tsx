@@ -178,7 +178,7 @@ export function InnoSageTranscriptAction({
         <View style={row}>
           <ActivityIndicator color={palette.accent} />
           <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-            Submitting recording…
+            {cancellingStalled ? 'Cancelling transcription…' : 'Submitting recording…'}
           </Text>
         </View>
       ) : checkOnly ? (
@@ -187,7 +187,7 @@ export function InnoSageTranscriptAction({
             <View style={row}>
               <ActivityIndicator color={palette.accent} />
               <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-                {cancellingStalled ? 'Cancelling transcription…' : 'Checking status…'}
+                {cancellingStalled ? 'Checking before cancelling…' : 'Checking status…'}
               </Text>
             </View>
           ) : null}

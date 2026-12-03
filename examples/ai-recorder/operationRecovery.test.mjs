@@ -73,7 +73,7 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     const state = { busy: false, message: '', unknown: false, job: undefined };
     const dependencies = {
       freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
-      busy: false, submission: { current: null }, manualStatusCheck: { current: false }, active: true,
+      busy: false, submission: { current: null }, cancelAttempt: { current: null }, manualStatusCheck: { current: false }, active: true,
       readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(),
       setCheckingStatus: value => { state.busy = value; },
       setMessage: value => { state.message = value; },
@@ -90,6 +90,78 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     assert.equal(state.message, denied.message);
     assert.equal(state.unknown, denied.code === 'authorization');
     assert.deepEqual(state.job, denied.code === 'speaker_unavailable' ? { state: 'FAILED' } : undefined);
+  }
+});
+
+test('an in-flight cancellation preflight allows Back and leaves the job unchanged', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const cancellation = component.slice(component.indexOf('async function cancelStalled() {'), component.indexOf('\n  async function submit() {'));
+  const navigation = component.slice(component.indexOf('const canGoBack = '), component.indexOf('\n  const canChooseSpeakers'));
+  const submission = { current: null };
+  const cancelAttempt = { current: null };
+  const started = Promise.withResolvers();
+  const status = Promise.withResolvers();
+  let closed = false;
+  const deps = {
+    paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
+    job: { state: 'QUEUED', handoffUnconfirmed: true }, manualStatusCheck: { current: false },
+    copying: { current: false }, statusRead: { current: null }, submission, cancelAttempt,
+    busy: false, preparingCopy: false, summaryLocked: false, unsavedOpenAI: undefined,
+    dirty: false, showOriginal: false, editingReader: false, showSummaryTools: false,
+    onClose: () => { closed = true; },
+    canLeaveTranscript: (busy, locked, unsaved) => !busy && !locked && !unsaved,
+    setJob: () => assert.fail('leaving preflight must not change the job'),
+    setStatusUnknown: () => assert.fail('leaving preflight must not change the status'),
+    setBusy: () => assert.fail('a status read must not lock navigation'),
+    setCancellingStalled() {}, setMessage() {}, readOperationWithDeadline, ProServiceError,
+    clientForOperation: () => ({
+      cancelStalled: async (_operation, _recording, signal) => {
+        started.resolve(signal);
+        return status.promise;
+      },
+    }),
+  };
+  const { cancelStalled, requestClose } = new Function(...Object.keys(deps),
+    stripTypeScriptTypes(cancellation + '\n' + navigation) + '\nreturn { cancelStalled, requestClose };')(...Object.values(deps));
+  const pending = cancelStalled();
+  const transportSignal = await started.promise;
+  try {
+    requestClose();
+    await pending;
+    assert.equal(closed, true);
+    assert.equal(transportSignal.aborted, true);
+    assert.equal(submission.current, null);
+    assert.equal(cancelAttempt.current, null);
+  } finally {
+    status.resolve();
+  }
+});
+
+test('a Pro status read returns its saved completion while remote cleanup is still pending', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const finish = component.slice(component.indexOf('function cleanupCompleted('), component.indexOf('\n  async function request('));
+  const read = component.slice(component.indexOf('function readStatus() {'), component.indexOf('\n  useEffect(() => {\n    if ((!freeOperation'));
+  const serviceCleanup = Promise.withResolvers();
+  const saved = { state: 'COMPLETED', transcript: 'Synthetic fixture.' };
+  const order = [];
+  const deps = {
+    freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
+    statusRead: { current: null }, restoreLifetime: { current: new AbortController() },
+    fetchJob: async () => saved,
+    persistResult: async result => { order.push('persist'); return result; },
+    clientForOperation: () => ({ cleanup: () => { order.push('cleanup'); return serviceCleanup.promise; } }),
+    completedSpeakerOutcome: () => undefined,
+    setMessage: () => assert.fail('pending cleanup does not change the completion status'),
+    readOperationWithDeadline: (request, signal) => readOperationWithDeadline(request, signal, 5),
+  };
+  const readStatus = new Function(...Object.keys(deps), stripTypeScriptTypes(finish + '\n' + read) + '\nreturn readStatus;')(...Object.values(deps));
+  try {
+    const result = await readStatus().result;
+    assert.equal(result.state, 'COMPLETED');
+    assert.equal(result.transcript, saved.transcript);
+    assert.deepEqual(order, ['persist', 'cleanup']);
+  } finally {
+    serviceCleanup.resolve();
   }
 });
 

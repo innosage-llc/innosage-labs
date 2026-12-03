@@ -104,7 +104,7 @@ test('Pro upload cannot reserve an operation on unsupported platforms', () => {
   const submit = transcript.slice(transcript.indexOf('async function submit()'));
   assert.match(submit, /if \(!supportsPro && \(usePro \|\| \(service === 'production' && !gatewayAvailable\('production'\)\)\)\) return/);
   assert.match(submit, /if \(publicStore && \(service !== 'production' \|\| usePro \|\| identifySpeakers\)\) return/);
-  const request = transcript.slice(transcript.indexOf('async function request('), transcript.indexOf('async function submit()'));
+  const request = transcript.slice(transcript.indexOf('async function fetchJob('), transcript.indexOf('function cleanupCompleted('));
   assert.match(request, /if \(publicStore \|\| \(upload && !supportsPro\)\) throw new Error/);
   assert.match(transcript, /const supportsPro = supportsProUpload && !publicStore/);
 });

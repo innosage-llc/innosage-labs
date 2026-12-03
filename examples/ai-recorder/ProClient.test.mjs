@@ -56,6 +56,7 @@ function fixture(deviceVoice = false) {
       return Response.json({ state: state.phase });
     }
     if (state.rejectStatusOnce) { state.rejectStatusOnce = false; return Response.json({ error: 'capability_denied' }, { status: 401 }); }
+    await state.beforeStatus?.();
     return Response.json({ state: state.phase, failureCode: state.failureCode, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
   }
   const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice);
@@ -123,6 +124,29 @@ test('the same Pro handoff can be checked and explicitly cancelled without anoth
   assert.equal(f.state.cancellations, 2);
   assert.equal(f.state.reservations, 1);
   assert.equal(f.state.uploads, 1);
+});
+
+test('leaving while cancellation checks status prevents a late cancellation write', async () => {
+  const f = fixture();
+  await f.client.configure('synthetic-pro-key');
+  await f.client.upload(f.operation, 'synthetic.m4a', f.file, async () => 'b'.repeat(64));
+  f.state.phase = 'QUEUED';
+  f.state.failureCode = 'edge_submit_uncertain';
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  f.state.beforeStatus = () => {
+    started.resolve();
+    return response.promise;
+  };
+  const controller = new AbortController();
+  const cancellation = f.client.cancelStalled(f.operation, 'synthetic.m4a', controller.signal,
+    () => assert.fail('the cancellation write must not begin after leaving'));
+  await started.promise;
+  controller.abort();
+  response.resolve();
+  await assert.rejects(cancellation, { name: 'AbortError' });
+  assert.equal(f.state.cancellations, 0);
+  assert.equal(f.state.phase, 'QUEUED');
 });
 
 test('revoked access and different account deny admission before reserving a job', async () => {

@@ -100,13 +100,15 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [cancellingStalled, setCancellingStalled] = useState(false);
+  const cancelAttempt = useRef<AbortController | null>(null);
+  const restoreLifetime = useRef<AbortController | null>(null);
   const statusRead = useRef<{ controller: AbortController; result: Promise<Job> } | null>(null);
   const manualStatusCheck = useRef(false);
   const [statusUnknown, setStatusUnknown] = useState(false);
   const [summaryLocked, setSummaryLocked] = useState(false);
   const [draft, setDraft] = useState('');
   const [dirty, setDirty] = useState(false);
-  useTranscriptUnloadGuard(dirty || busy || cancellingStalled || summaryLocked || !!unsavedOpenAI);
+  useTranscriptUnloadGuard(dirty || busy || summaryLocked || !!unsavedOpenAI);
   const seededRevision = useRef(false);
   const [revisionReadFailed, setRevisionReadFailed] = useState(false);
   const [revisionOnly, setRevisionOnly] = useState(false);
@@ -182,6 +184,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   useEffect(() => {
+    const lifetime = new AbortController();
+    restoreLifetime.current = lifetime;
     let active = true;
     async function restore() {
       let originalFailure: unknown;
@@ -245,7 +249,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       }
       if (committed) {
         setServiceReady(true);
-        if (active && paid) await clientForOperation(paid).cleanup(paid, recording.name).catch(() => { if (active) setMessage('Saved locally. Service cleanup will retry when reopened.', 'info'); });
+        if (paid) cleanupCompleted(paid, lifetime.signal);
         return;
       }
       if (restoredService === 'openai') {
@@ -267,36 +271,49 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       .finally(() => { if (active) setConnecting(false); });
     return () => {
       active = false;
+      lifetime.abort();
+      cancelAttempt.current?.abort();
       submission.current?.abort();
       statusRead.current?.controller.abort();
     };
   }, [operationKey, restoreAttempt]);
 
-  async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
-    let result: Job;
+  async function fetchJob(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void): Promise<Job> {
     if (paid) {
       if (publicStore || (upload && !supportsPro)) throw new Error('Pro uploads are unavailable on this device.');
       const operationClient = clientForOperation(paid);
-      result = upload
+      return upload
         ? await operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer)
         : await operationClient.read(paid, recording.name, signal);
-    } else {
-      if (!free) throw new KnownServiceFailure('Could not recover this recording’s Free operation.');
-      const guest = await restoreGateway(free).catch(() => {
-        throw new KnownServiceFailure('Could not restore Free access for this recording’s original operation.');
-      });
-      signal?.throwIfAborted();
-      result = await requestGuestJob(guest, { ...free, accountScope: guest.accountScope }, upload ? recording : undefined, signal);
     }
+    if (!free) throw new KnownServiceFailure('Could not recover this recording’s Free operation.');
+    const guest = await restoreGateway(free).catch(() => {
+      throw new KnownServiceFailure('Could not restore Free access for this recording’s original operation.');
+    });
     signal?.throwIfAborted();
+    return requestGuestJob(guest, { ...free, accountScope: guest.accountScope }, upload ? recording : undefined, signal);
+  }
+
+  function cleanupCompleted(paid: ProOperation, lifetime: AbortSignal | undefined) {
+    void clientForOperation(paid).cleanup(paid, recording.name).catch(() => {
+      if (!lifetime?.aborted) setMessage('Saved locally. Service cleanup will retry when reopened.', 'info');
+    });
+  }
+
+  async function finishObservation(result: Job, free: FreeOperation | LegacyFreeOperation | undefined, paid: ProOperation | undefined, signal: AbortSignal | undefined) {
+    signal?.throwIfAborted();
+    const lifetime = restoreLifetime.current?.signal;
     if (result.state === 'COMPLETED') {
       result = { ...result, speakerLabeling: completedSpeakerOutcome((paid ?? free)?.identifySpeakers === true, result.speakerLabeling) };
     }
     const local = await persistResult(result);
-    if (paid && result.state === 'COMPLETED') {
-      await clientForOperation(paid).cleanup(paid, recording.name).catch(() => setMessage('Saved locally. Service cleanup will retry when reopened.', 'info'));
-    }
+    if (paid && result.state === 'COMPLETED') cleanupCompleted(paid, lifetime);
     return local;
+  }
+
+  async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
+    const result = await fetchJob(free, upload, signal, paid, onTransfer);
+    return finishObservation(result, free, paid, signal);
   }
 
   async function persistResult(result: Job): Promise<Job> {
@@ -333,8 +350,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (statusRead.current && !statusRead.current.controller.signal.aborted) return statusRead.current;
     const controller = new AbortController();
     const result = readOperationWithDeadline(
-      signal => request(freeOperation, false, signal, paidOperation), controller.signal,
-    ).finally(() => {
+      signal => fetchJob(freeOperation, false, signal, paidOperation), controller.signal,
+    ).then(observation => finishObservation(observation, freeOperation, paidOperation, controller.signal)).finally(() => {
       if (statusRead.current?.controller === controller) statusRead.current = null;
     });
     const read = { controller, result };
@@ -365,7 +382,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }, [freeOperation, connecting, serviceReady, busy, cancellingStalled, complete, paidOperation, statusUnknown, operationEnded]);
 
   async function checkOperationStatus() {
-    if ((!freeOperation && !paidOperation) || busy || submission.current || manualStatusCheck.current) return;
+    if ((!freeOperation && !paidOperation) || busy || submission.current || cancelAttempt.current || manualStatusCheck.current) return;
     manualStatusCheck.current = true;
     setCheckingStatus(true);
     setMessage('');
@@ -409,23 +426,37 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   async function cancelStalled() {
-    if (!paidOperation || !job?.handoffUnconfirmed || busy || submission.current || manualStatusCheck.current) return;
+    if (!paidOperation || !job?.handoffUnconfirmed || busy || submission.current || cancelAttempt.current || manualStatusCheck.current) return;
     const controller = new AbortController();
-    submission.current = controller;
+    cancelAttempt.current = controller;
     statusRead.current?.controller.abort();
     setCancellingStalled(true);
     setMessage('');
+    let sent = false;
     try {
-      await clientForOperation(paidOperation).cancelStalled(paidOperation, recording.name, controller.signal);
+      await readOperationWithDeadline(signal =>
+        clientForOperation(paidOperation).cancelStalled(paidOperation, recording.name, signal, () => {
+          sent = true;
+          submission.current = controller;
+          setBusy(true);
+        }), controller.signal);
       setJob({ state: 'CANCELLED' });
       setStatusUnknown(false);
       setMessage('Transcription cancelled. The original recording stays in Library.', 'info');
     } catch (error) {
       if (controller.signal.aborted) return;
-      setMessage(error instanceof ProServiceError ? error.message : 'Cancellation could not be confirmed. Check this operation again before starting a new one.');
+      setMessage(error instanceof ProServiceError ? error.message : sent
+        ? 'Cancellation could not be confirmed. Check this operation again before starting a new one.'
+        : 'Could not check this operation before cancelling. Check its status and try again.');
     } finally {
-      if (submission.current === controller) submission.current = null;
-      setCancellingStalled(false);
+      if (cancelAttempt.current === controller) {
+        cancelAttempt.current = null;
+        if (!controller.signal.aborted) setCancellingStalled(false);
+      }
+      if (sent) {
+        submission.current = null;
+        if (!controller.signal.aborted) setBusy(false);
+      }
     }
   }
 
@@ -629,7 +660,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       setPreparingCopy(false);
     }
   }
-  const canGoBack = !preparingCopy && canLeaveTranscript(busy || cancellingStalled, summaryLocked, !!unsavedOpenAI);
+  const canGoBack = !preparingCopy && canLeaveTranscript(busy, summaryLocked, !!unsavedOpenAI);
   function requestClose() {
     if (copying.current || submission.current || !canGoBack) return;
     const goBack = () => {
@@ -642,6 +673,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         }
         setEditingReader(false);
       } else {
+        cancelAttempt.current?.abort();
         statusRead.current?.controller.abort();
         onClose();
       }
