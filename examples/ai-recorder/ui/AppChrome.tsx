@@ -30,13 +30,13 @@ export type AppHeaderProps = {
   readerControls?: ReaderControls;
 };
 
-function ReaderMenu({ commands }: { commands: ReaderControls['more'] }) {
+function ReaderMenu({ commands, label = 'More transcript actions' }: { commands: ReaderControls['more']; label?: string }) {
   const [expanded, setExpanded] = useState(false);
   const { palette } = useTheme();
   return <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)} color={palette.surfaceContainer}>
     <DropdownMenu.Trigger>
       <IconButton onClick={() => setExpanded(true)} modifiers={[
-        defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: 'More transcript actions' }),
+        defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: label }),
       ]}><ComposeRecorderGlyph name="more_horiz" color={palette.onSurface} /></IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Items>
@@ -81,7 +81,7 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
             modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: readerControls.share.label })]}>
             <ComposeRecorderGlyph name="share" color={palette.onSurface} />
           </IconButton> : null}
-          {readerControls?.more.length ? <ReaderMenu commands={readerControls.more} /> : null}
+          {readerControls?.more.length ? <ReaderMenu commands={readerControls.more} label={readerControls.moreLabel} /> : null}
         </TopAppBar.Actions> : null}
       </TopAppBar>
     </Host>

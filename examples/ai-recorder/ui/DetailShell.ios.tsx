@@ -26,7 +26,7 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
           {/* Expo layers toolbar items from the inside out, which reverses each placement on screen. */}
           {readerControls?.more.length ? <ToolbarItem placement="topBarTrailing">
             <Menu label={<HStack modifiers={target}><SwiftRecorderGlyph name="more_horiz" color={palette.primary} /></HStack>}
-              modifiers={[accessibilityLabel('More transcript actions')]}>
+              modifiers={[accessibilityLabel(readerControls.moreLabel ?? 'More transcript actions')]}>
               {readerControls.more.map(command => <Button key={command.label} label={command.label}
                 onPress={command.onPress} modifiers={[disabled(!!command.disabled)]} />)}
             </Menu>

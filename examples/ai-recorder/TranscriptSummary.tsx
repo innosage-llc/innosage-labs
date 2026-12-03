@@ -1,270 +1,309 @@
-import { useEffect, useRef, useState } from 'react';
-import { Linking, Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Host, Picker, TextInput, useNativeState } from '@expo/ui';
 import { RecorderSwitch } from './RecorderSwitch';
 import { randomUUID } from 'expo-crypto';
 import { File } from './recorderFiles';
 import * as SecureStore from './credentialStore';
-import { meetingEssentials, thinkingBudgets, type ThinkingEffort, type SummaryCitation } from './OpenAIClient';
+import { meetingEssentials, thinkingBudgets, type ThinkingEffort } from './OpenAIClient';
 import { openAIAccess } from './OpenAIAccess';
 import { useTheme } from './ui/theme';
 import { ActionButton } from './ui/ActionButton';
-import { DetailShell } from './ui/DetailShell';
 import { readSummaryInput } from './summaryDraftLifecycle';
-import { readSavedRecordingSummary, savedSummaryFiles } from './savedRecordingDocuments';
-import { summaryReaderSections } from './ui/document-content';
+import { savedSummaryFiles } from './savedRecordingDocuments';
+import { SummaryDocument, type Summary } from './SummaryDocument';
 
-type Summary = { recipe: string; model: string; source: 'original' | 'revision'; text: string; citations?: SummaryCitation[]; effort?: ThinkingEffort; webSearch?: boolean };
 export type RecipeRequest = Pick<Summary, 'recipe'|'model'|'source'> & {effort:ThinkingEffort; webSearch:boolean; instructions?:string};
 export type SummaryProps = {
+  recordingTitle: string;
   original: File;
   hasRevision: boolean;
   readRevision: () => Promise<string | undefined>;
   output: File;
   save: (file: File, text: string) => Promise<void>;
   onLockChange: (locked: boolean) => void;
-  generateInDraft?: (request: RecipeRequest, signal: AbortSignal) => Promise<void>;
-  startOpen?: boolean;
+  onSaved: () => void;
 };
 
-export function TranscriptSummary({ original, hasRevision, readRevision, output, save, onLockChange, generateInDraft, startOpen }: SummaryProps) {
-  const { palette, spacing } = useTheme();
-  const [open, setOpen] = useState(!!generateInDraft || !!startOpen);
-  const [recipe, setRecipe] = useState<string>();
+function SummaryPicker<T extends string>({ label, value, options, onChange, disabled = false }: {
+  label: string; value: T; options: readonly {label: string; value: T}[]; onChange: (value: T) => void; disabled?: boolean;
+}) {
+  const { mode, palette, spacing, typography } = useTheme();
+  return <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    columnGap: spacing.md, paddingVertical: spacing.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.outlineVariant }}>
+    <Text style={[typography.body, { color: palette.text }]}>{label}</Text>
+    <Host matchContents colorScheme={mode} seedColor={palette.primary} style={{ maxWidth: '100%', minHeight: 48, justifyContent: 'center' }}>
+      <Picker testID={'summary-' + label.toLowerCase().replaceAll(' ', '-')} selectedValue={value} onValueChange={onChange} enabled={!disabled}>
+        {options.map(option => <Picker.Item key={option.value} {...option} />)}
+      </Picker>
+    </Host>
+  </View>;
+}
+
+const formats = [{ label: meetingEssentials.label, value: meetingEssentials.id }, { label: 'Custom recipe', value: 'custom' }] as const;
+const sources = [{ label: 'Original transcript', value: 'original' }, { label: 'Saved revision', value: 'revision' }] as const;
+const efforts = thinkingBudgets.map(({ label, effort }) => ({ label, value: effort }));
+
+type PendingSummary = { summary: Summary; state: 'review' | 'save'; hasSaved: boolean };
+type ModelStatus = 'loading' | 'missing' | 'ready' | 'error';
+
+export function TranscriptSummary({ recordingTitle, original, hasRevision, readRevision, output, save, onLockChange, onSaved,
+  generateInDraft, onCancel }: SummaryProps & {
+    generateInDraft?: (request: RecipeRequest, signal: AbortSignal) => Promise<void>;
+    onCancel?: () => void;
+}) {
+  const { mode, palette, spacing, typography } = useTheme();
+  const [recipe, setRecipe] = useState<(typeof formats)[number]['value']>(meetingEssentials.id);
   const [effort, setEffort] = useState<ThinkingEffort>('medium');
+  const recipeInput = useNativeState('');
   const [instructions, setInstructions] = useState('');
   const [webSearch, setWebSearch] = useState(false);
-  const customLoaded = useRef(false);
+  const [advanced, setAdvanced] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState('');
-  const [choosing, setChoosing] = useState(false);
+  const [modelStatus, setModelStatus] = useState<ModelStatus>('loading');
+  const [refresh, setRefresh] = useState(0);
+  const [addingKey, setAddingKey] = useState(false);
+  const key = useNativeState('');
+  const [hasKeyInput, setHasKeyInput] = useState(false);
   const [source, setSource] = useState<Summary['source']>('original');
-  const [summary, setSummary] = useState<Summary>();
-  const [unsaved, setUnsaved] = useState<Summary>();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState<PendingSummary>();
+  const [activity, setActivity] = useState<'Preparing summary…' | 'Generating summary…' | 'Saving summary…' | 'Checking key…' | 'Opening recipe…' | 'Saving recipe…'>();
+  const [feedback, setFeedback] = useState<{text: string; error: boolean}>();
+  const customLoaded = useRef(false);
   const active = useRef<AbortController | null>(null);
-  useEffect(() => () => active.current?.abort(), []);
-  useEffect(() => { onLockChange(busy || !!unsaved); }, [busy, unsaved, onLockChange]);
+  const busy = activity !== undefined;
+  const selectedSource = hasRevision ? source : 'original';
 
-  async function run(action: (signal: AbortSignal) => Promise<void>) {
+  useEffect(() => {
+    const controller = new AbortController();
+    setModelStatus('loading');
+    void openAIAccess.profile().then(async configured => {
+      if (controller.signal.aborted) return;
+      if (!configured) {
+        setModels([]);
+        setModel('');
+        setModelStatus('missing');
+        return;
+      }
+      const available = await openAIAccess.summaryModels(controller.signal);
+      if (!controller.signal.aborted) applyModels(available);
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setModelStatus('error');
+      setFeedback({text: error instanceof Error ? error.message : 'Could not check your OpenAI key.', error: true});
+    });
+    return () => controller.abort();
+  }, [refresh]);
+  useEffect(() => () => active.current?.abort(), []);
+  useLayoutEffect(() => { onLockChange(busy || !!pending); }, [busy, pending, onLockChange]);
+
+  function applyModels(available: string[]) {
+    setModels(available);
+    setModel(previous => available.includes(previous) ? previous
+      : available.includes('gpt-5.6-mini') ? 'gpt-5.6-mini' : available.length === 1 ? available[0] : '');
+    setModelStatus('ready');
+  }
+
+  async function run(label: NonNullable<typeof activity>, action: (signal: AbortSignal) => Promise<void>) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setBusy(true);
-    setMessage('');
+    setActivity(label);
+    setFeedback(undefined);
     try {
       await action(controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : 'Could not complete the summary action.');
+      if (!controller.signal.aborted) setFeedback({text: error instanceof Error ? error.message : 'Could not complete the summary action.', error: true});
     } finally {
       active.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setActivity(undefined);
     }
   }
 
-  async function persist(result: Summary) {
+  function chooseRecipe(next: typeof recipe) {
+    setRecipe(next);
+    if (next !== 'custom' || customLoaded.current) return;
+    void run('Opening recipe…', async () => {
+      const raw = await SecureStore.getItemAsync('recorder.custom-summary-recipe');
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (typeof saved.instructions === 'string') {
+          setInstructions(saved.instructions);
+          recipeInput.set(saved.instructions);
+        }
+        setWebSearch(saved.webSearch === true);
+      }
+      customLoaded.current = true;
+    });
+  }
+
+  async function persist(result: Summary, hasSaved: boolean) {
+    setActivity('Saving summary…');
     try {
       const previous = savedSummaryFiles(output);
-      const next = new File(output.parentDirectory, `${output.name}.${Date.now()}-${randomUUID()}.json`);
+      const next = new File(output.parentDirectory, output.name + '.' + Date.now() + '-' + randomUUID() + '.json');
       await save(next, JSON.stringify(result));
       for (const file of previous) {
         try { await file.delete(); } catch { /* The new summary has already been saved. */ }
       }
       try { if (output.exists) await output.delete(); } catch { /* Legacy copy. */ }
-      setSummary(result);
-      setUnsaved(undefined);
     } catch {
-      setUnsaved(result);
-      throw new Error('Summary is ready. Retry saving before closing the transcript.');
+      setPending({ summary: result, state: 'save', hasSaved });
+      throw new Error('Your summary is ready. Retry saving it to this device.');
     }
+    setPending(undefined);
+    onSaved();
   }
 
-  return (
-    <View style={{ gap: spacing.sm }}>
-      {!generateInDraft && !startOpen ? <ActionButton title={open ? 'Hide summary' : 'Summarize'} disabled={busy || !!unsaved} onPress={() => {
-        setOpen(!open);
-        if (!open && !summary) void run(async () => {
-          const file = savedSummaryFiles(output)[0] ?? output;
-          if (!file.exists) return;
-          const saved = JSON.parse(await file.text()) as Summary;
-          if (typeof saved.text !== 'string' || typeof saved.model !== 'string') throw new Error('Could not read the saved summary.');
-          setSummary(saved);
-        });
-      }} /> : null}
-      {open ? <>
-        <Text accessibilityRole="header" style={{ color: palette.text }}>Recipe library</Text>
-        <ActionButton title={recipe === meetingEssentials.id ? '✓ Meeting Essentials' : 'Meeting Essentials'} disabled={busy || recipe === meetingEssentials.id} onPress={() => setRecipe(meetingEssentials.id)} />
-        <ActionButton title={recipe === 'custom' ? '✓ Custom recipe' : 'Custom recipe'} disabled={busy || recipe === 'custom'} onPress={() => {
-          setRecipe('custom');
-          if (!customLoaded.current) void run(async () => {
-            const value = await SecureStore.getItemAsync('recorder.custom-summary-recipe');
-            if (value) {
-              const saved = JSON.parse(value);
-              if (typeof saved.instructions === 'string') setInstructions(saved.instructions);
-              setWebSearch(saved.webSearch === true);
-            }
-            customLoaded.current = true;
-          });
-        }} />
-        {recipe === 'custom' ? <>
-          <TextInput accessibilityLabel="Custom recipe instructions" placeholder="Example: Fact-check the meeting’s claims and cite reliable sources."
-            placeholderTextColor={palette.muted} editable={!busy} multiline maxLength={4000}
-            value={instructions} onChangeText={setInstructions} style={{ color: palette.text, borderWidth: 1, borderColor: palette.muted, padding: spacing.sm }} />
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ color: palette.text }}>Search the web</Text>
-            <View style={{ minWidth: 60 }}>
-              <RecorderSwitch label="Search the web"
-                enabled={!busy} value={webSearch} onCheckedChange={setWebSearch} />
-            </View>
-          </View>
-          <ActionButton title="Save custom recipe" disabled={busy || !instructions.trim()}
-            onPress={() => void run(async () => {
-              await SecureStore.setItemAsync('recorder.custom-summary-recipe', JSON.stringify({ instructions: instructions.trim(), webSearch }));
-              customLoaded.current = true;
-              setMessage('Custom recipe saved on this device.');
-            })} />
-        </> : null}
-        <Text accessibilityRole="header" style={{ color: palette.text }}>Thinking budget</Text>
-        {thinkingBudgets.map(budget => (
-          <ActionButton key={budget.effort} title={effort === budget.effort ? '✓ ' + budget.label : budget.label}
-            disabled={busy || effort === budget.effort} onPress={() => setEffort(budget.effort)} />
-        ))}
-        <ActionButton title={model ? 'Model: ' + model : 'Choose OpenAI model'} disabled={busy} onPress={() => {
-          if (choosing) { setChoosing(false); return; }
-          void run(async signal => {
-            const available = await openAIAccess.summaryModels(signal);
-            setModels(available);
-            if (!available.includes(model)) setModel('');
-            if (!available.length) setMessage('No GPT-5.6 or newer summary models are available for this OpenAI key.');
-            setChoosing(true);
-          });
-        }} />
-        {choosing ? models.map(id => (
-          <ActionButton key={id} title={id} disabled={busy} variant="text" onPress={() => { setModel(id); setChoosing(false); }} />
-        )) : null}
-        {hasRevision ? <ActionButton title={source === 'original' ? 'Source: Original · Switch to saved revision' : 'Source: Saved revision · Switch to original'}
-          disabled={busy} onPress={() => setSource(source === 'original' ? 'revision' : 'original')} /> : null}
-        <Text style={{ color: palette.muted }}>Only the selected transcript text is sent to OpenAI for this summary. The source, model, and thinking budget are saved with the result on this device. Summary generation uses your OpenAI project quota.
-          {recipe === 'custom' && webSearch ? ' Web search is on. OpenAI may use relevant details from the text to form public web queries.' : ' Web search is off.'}</Text>
-        <ActionButton title={busy ? 'Working…' : unsaved ? 'Retry saving summary' : 'Generate summary'} variant="primary"
-          disabled={busy || (!unsaved && (!recipe || !model || (recipe === 'custom' && !instructions.trim())))} onPress={() => void run(async signal => {
-            if (unsaved) { await persist(unsaved); return; }
-            if (!recipe) return;
-            const searchEnabled = recipe === 'custom' && webSearch;
-            if (generateInDraft) {
-              await generateInDraft({recipe,model,source,effort,webSearch:searchEnabled,
-                instructions:recipe === 'custom' ? instructions.trim() : undefined},signal);
-              return;
-            }
-            const transcript = await readSummaryInput(source, () => original.text(), readRevision);
-            const result = await openAIAccess.summarize(model, transcript, {
-              effort, instructions: recipe === 'custom' ? instructions.trim() : undefined, webSearch: searchEnabled,
-            }, signal);
-            signal.throwIfAborted();
-            await persist({ recipe, model, source, effort, webSearch: searchEnabled, ...result });
-          })} />
-        {unsaved ? <ActionButton title="Discard unsaved summary" variant="outlined" disabled={busy} onPress={() => { setUnsaved(undefined); setMessage(''); }} /> : null}
-        {message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{message}</Text> : null}
-        {unsaved || summary ? <>
-          <Text accessibilityRole="header" style={{ color: palette.text }}>{(unsaved ?? summary)?.recipe === 'custom' ? 'Custom recipe' : 'Meeting Essentials'}</Text>
-          <Text style={{ color: palette.muted }}>{(unsaved ?? summary)?.model} · {(unsaved ?? summary)?.source === 'revision' ? 'Saved revision' : 'Original'}{unsaved ? ' · Unsaved' : ''}</Text>
-          {(unsaved ?? summary)?.webSearch && !(unsaved ?? summary)?.citations?.length
-            ? <Text style={{ color: palette.muted }}>No sources were returned. Treat factual claims as unverified.</Text> : null}
-          <CitedSummary summary={(unsaved ?? summary)!} />
-        </> : null}
-      </> : null}
-    </View>
-  );
-}
-
-export function SavedRecordingSummary({ recording, recordingTitle, onClose, backLabel = 'Back to recording details' }: {
-  recording: File;
-  recordingTitle: string;
-  onClose: () => void;
-  backLabel?: string;
-}) {
-  const { palette, spacing, typography } = useTheme();
-  const android = Platform.OS === 'android';
-  const [summary, setSummary] = useState<Summary>();
-  const [message, setMessage] = useState('Opening saved summary…');
-  useEffect(() => {
-    let current = true;
-    void readSavedRecordingSummary(recording).then(saved => {
-      if (!current) return;
-      setSummary(saved);
-      setMessage(saved ? '' : 'No readable summary is saved on this device.');
-    }, () => {
-      if (current) setMessage('Could not read the saved summary.');
+  const custom = recipe === 'custom';
+  const searchEnabled = custom && webSearch;
+  function generate() {
+    if (!model || modelStatus !== 'ready' || (custom && !instructions.trim())) return;
+    void run('Preparing summary…', async signal => {
+      const request = { recipe, model, source: selectedSource, effort, webSearch: searchEnabled,
+        instructions: custom ? instructions.trim() : undefined };
+      if (generateInDraft) {
+        setActivity('Generating summary…');
+        await generateInDraft(request, signal);
+        return;
+      }
+      const transcript = await readSummaryInput(selectedSource, () => original.text(), readRevision);
+      signal.throwIfAborted();
+      setActivity('Generating summary…');
+      const result = await openAIAccess.summarize(model, transcript, request, signal);
+      signal.throwIfAborted();
+      const resolved: Summary = { recipe, model, source: selectedSource, effort, webSearch: searchEnabled, ...result };
+      if (output.exists || savedSummaryFiles(output).length) {
+        setPending({ summary: resolved, state: 'review', hasSaved: true });
+      } else {
+        await persist(resolved, false);
+      }
     });
-    return () => { current = false; };
-  }, [recording]);
-  return <Modal onRequestClose={onClose}>
-    <DetailShell title="Summary" quietTitle backLabel={backLabel} onBack={onClose}>
-      <ScrollView contentContainerStyle={{ padding: spacing.xxl, gap: spacing.md }}>
-        <Text accessibilityRole={android ? 'header' : undefined}
-          style={android ? [typography.title, { color: palette.text }] : [typography.dayLabel, { color: palette.muted }]}>{recordingTitle}</Text>
-        {summary ? <>
-          {!android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>
-            {summary.recipe === 'custom' ? 'Custom summary' : 'Meeting summary'}
-          </Text> : null}
-          <Text style={[typography.caption, { color: palette.muted }]}>
-            {android ? `${summary.recipe === 'custom' ? 'Custom recipe' : summary.recipe === meetingEssentials.id ? 'Meeting Essentials' : 'Summary'} · Saved on this device\n` : ''}
-            {summary.model} · {summary.source === 'revision' ? 'Saved revision' : 'Original transcript'}
-          </Text>
-          {android ? <SavedSummarySections summary={summary} /> : <CitedSummary summary={summary} />}
-        </> : <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>{message}</Text>}
-      </ScrollView>
-    </DetailShell>
-  </Modal>;
-}
-
-function SavedSummarySections({ summary }: { summary: Summary }) {
-  const { palette, spacing, typography } = useTheme();
-  const sections = summaryReaderSections(summary.text);
-  const citations = summary.citations ?? [];
-  const text = Array.from(summary.text);
-  const sectionContains = (section: (typeof sections)[number], citation: SummaryCitation) =>
-    (citation.start ?? citation.end) >= section.start && citation.end <= section.end;
-  if (!sections.some(section => section.heading) ||
-      citations.some(citation => !sections.some(section => sectionContains(section, citation)))) {
-    return <View style={{ marginTop: spacing.xxl }}><CitedSummary summary={summary} /></View>;
   }
 
-  return <View style={{ gap: spacing.xxl, marginTop: spacing.xxl }}>
-    {sections.map(section => (
-      <View key={section.start} style={{ gap: spacing.sm }}>
-        {section.heading ? <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>{section.heading}</Text> : null}
-        <CitedSummary summary={{
-          ...summary,
-          text: text.slice(section.start, section.end).join(''),
-          citations: citations.filter(citation => sectionContains(section, citation)).map(citation => ({
-            ...citation,
-            start: citation.start === undefined ? undefined : citation.start - section.start,
-            end: citation.end - section.start,
-          })),
-        }} />
-      </View>
-    ))}
-  </View>;
-}
+  function openKey() {
+    key.set('');
+    setHasKeyInput(false);
+    setFeedback(undefined);
+    setAddingKey(true);
+  }
 
-function CitedSummary({ summary }: { summary: Summary }) {
-  const { palette, typography } = useTheme();
-  const characters = Array.from(summary.text);
-  const citations = (summary.citations ?? []).filter(citation => Number.isInteger(citation.end) &&
-    citation.end > 0 && citation.end <= characters.length && /^https?:\/\//i.test(citation.url))
-    .sort((a, b) => a.end - b.end);
-  let start = 0;
-  const parts = citations.map((citation, index) => {
-    const span = citation.start !== undefined && citation.start >= start && citation.start < citation.end
-      ? characters.slice(citation.start, citation.end).join('') : '';
-    const linkText = span.trim().replace(/^\((.*)\)$/, '$1');
-    const existingLink = /^(?:\[[^\]]+\]\(https?:\/\/.+\)|https?:\/\/\S+)$/i.test(linkText);
-    const fragment = characters.slice(start, existingLink ? citation.start : citation.end).join('');
-    start = citation.end;
-    return <Text key={index}>{fragment}<Text accessibilityRole="link" accessibilityLabel={citation.title}
-      style={{ textDecorationLine: 'underline', color: palette.text }}
-      onPress={() => { void Linking.openURL(citation.url).catch(() => {}); }}> [{index + 1}]</Text></Text>;
-  });
-  return <Text selectable style={[Platform.OS === 'android' && typography.body, { color: palette.text }]}>{parts}{characters.slice(start).join('')}</Text>;
+  function saveKey() {
+    void run('Checking key…', async signal => {
+      applyModels(await openAIAccess.configureForSummary(key.get(), signal));
+      key.set('');
+      setHasKeyInput(false);
+      setAddingKey(false);
+    });
+  }
+
+  const body = [typography.body, { color: palette.text }];
+  const muted = [typography.body, { color: palette.muted }];
+  const input = { width: '100%' as const, borderWidth: 1, borderColor: palette.outline, borderRadius: 10, padding: spacing.md };
+  const column = { width: '100%' as const, alignSelf: 'center' as const, maxWidth: 680, paddingHorizontal: spacing.xl };
+
+  let status = '';
+  let primary: ReactNode;
+  if (pending) {
+    status = pending.state === 'review' ? 'This replaces the saved summary for this recording.' : '';
+    primary = <>
+      <ActionButton title={pending.state === 'review' ? 'Replace saved summary' : 'Retry saving summary'} variant="primary"
+        disabled={busy} onPress={() => void run('Saving summary…', () => persist(pending.summary, pending.hasSaved))} />
+      <ActionButton title={pending.hasSaved ? 'Keep saved summary' : 'Discard unsaved summary'} variant="text"
+        disabled={busy} onPress={() => { setPending(undefined); setFeedback(undefined); if (pending.hasSaved) onSaved(); }} />
+    </>;
+  } else if (addingKey) {
+    primary = <>
+      <ActionButton title="Verify and save key" variant="primary" disabled={busy || !hasKeyInput} onPress={saveKey} />
+      <ActionButton title="Cancel key setup" variant="text" disabled={busy} onPress={() => { key.set(''); setHasKeyInput(false); setAddingKey(false); setFeedback(undefined); }} />
+    </>;
+  } else if (modelStatus === 'loading') {
+    status = 'Checking OpenAI access…';
+  } else if (modelStatus === 'missing') {
+    status = 'An OpenAI API key is required to generate a summary.';
+    primary = <ActionButton title="Set up OpenAI key" variant="primary" onPress={openKey} disabled={busy} />;
+  } else if (modelStatus === 'error' || models.length === 0) {
+    status = modelStatus === 'ready' ? 'Your OpenAI key has no compatible summary model.' : '';
+    primary = <>
+      <ActionButton title="Check OpenAI access again" variant="primary" disabled={busy} onPress={() => { setFeedback(undefined); setRefresh(count => count + 1); }} />
+      <ActionButton title="Use a different key" variant="text" disabled={busy} onPress={openKey} />
+    </>;
+  } else {
+    status = !model ? 'Choose an OpenAI model.' : custom && !instructions.trim() ? 'Add instructions for your custom recipe.' :
+      searchEnabled ? 'Uses your OpenAI project quota. OpenAI may use details from the transcript to form public web queries.' :
+      'Sends the selected transcript text to OpenAI and uses your project quota.';
+    primary = <ActionButton title="Generate summary" variant="primary" disabled={busy || !model || (custom && !instructions.trim())} onPress={generate} />;
+  }
+
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ScrollView key={pending ? 'result' : addingKey ? 'key' : 'setup'} testID="summary-setup-scroll" style={{ flex: 1 }}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={[column, { paddingTop: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.lg }]}>
+      {onCancel && !pending ? <ActionButton title="Back to summary" variant="text" fullWidth={false} disabled={busy} onPress={onCancel} /> : null}
+      <View style={{ gap: spacing.xs }}>
+        <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>{pending ? 'Review new summary' : recordingTitle}</Text>
+        {pending ? <Text style={muted}>{recordingTitle} · {pending.summary.source === 'revision' ? 'Saved revision' : 'Original transcript'}</Text> : null}
+      </View>
+      {pending ? <SummaryDocument summary={pending.summary} /> : <>
+        <View>
+          <SummaryPicker label="Format" value={recipe} options={formats} onChange={chooseRecipe} disabled={busy} />
+          <Text style={[muted, { marginVertical: spacing.sm }]}>
+            {custom ? 'Use your own instructions for this transcript.' : 'An overview, key decisions, action items and open questions.'}
+          </Text>
+          {hasRevision ? <SummaryPicker label="Transcript" value={selectedSource} options={sources} onChange={setSource} disabled={busy} />
+            : <Text style={muted}>Uses the original transcript.</Text>}
+          {modelStatus === 'ready' && models.length > 0 ? <SummaryPicker label="Model" value={model} onChange={setModel} disabled={busy}
+            options={model ? models.map(value => ({ label: value, value })) : [{ label: 'Choose a model', value: '' }, ...models.map(value => ({ label: value, value }))]} /> : null}
+        </View>
+        {addingKey ? <View style={{ gap: spacing.sm }}>
+          <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>OpenAI API key</Text>
+          <Text style={muted}>Your key is saved on this device. Verifying access does not send your transcript.</Text>
+          <Host matchContents={{ vertical: true }} colorScheme={mode}>
+            <TextInput accessibilityLabel="OpenAI API key" placeholder="Paste your OpenAI API key" value={key}
+              onChangeText={value => setHasKeyInput(!!value.trim())} secureTextEntry autoCapitalize="none"
+              autoCorrect={false} editable={!busy} textStyle={{ color: palette.text }} style={input} />
+          </Host>
+        </View> : <>
+          {custom ? <View style={{ gap: spacing.sm }}>
+            <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>Instructions</Text>
+            <Host matchContents={{ vertical: true }} colorScheme={mode}>
+              <TextInput accessibilityLabel="Custom recipe instructions" placeholder="Focus on decisions, owners and deadlines."
+                multiline numberOfLines={4} maxLength={4000} value={recipeInput} onChangeText={setInstructions}
+                editable={!busy} textStyle={{ color: palette.text }} style={input} />
+            </Host>
+            <ActionButton title="Save custom recipe" variant="text" fullWidth={false} disabled={busy || !instructions.trim()}
+              onPress={() => void run('Saving recipe…', async () => {
+                await SecureStore.setItemAsync('recorder.custom-summary-recipe', JSON.stringify({ instructions: instructions.trim(), webSearch }));
+                customLoaded.current = true;
+                setFeedback({text: 'Custom recipe saved on this device.', error: false});
+              })} />
+          </View> : null}
+          <View style={{ gap: spacing.sm }}>
+            <ActionButton title={advanced ? 'Hide advanced options' : 'Advanced options'} variant="text" fullWidth={false}
+              disabled={busy} onPress={() => setAdvanced(open => !open)} />
+            {advanced ? <>
+              <SummaryPicker label="Thinking effort" value={effort} options={efforts} onChange={setEffort} disabled={busy} />
+              {custom ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center',
+                justifyContent: 'space-between', gap: spacing.sm }}>
+                <Text style={body}>Search the web</Text>
+                <RecorderSwitch label="Search the web" enabled={!busy} value={webSearch} onCheckedChange={setWebSearch} />
+              </View> : null}
+            </> : null}
+          </View>
+        </>}
+      </>}
+    </ScrollView>
+    <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.outlineVariant, backgroundColor: palette.background }}>
+      <View style={[column, { paddingVertical: spacing.md, gap: spacing.sm }]}>
+        {activity || status ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          {activity || modelStatus === 'loading' ? <ActivityIndicator color={palette.primary} /> : null}
+          <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { flex: 1, color: palette.muted }]}>{activity ?? status}</Text>
+        </View> : null}
+        {feedback ? <Text accessibilityLiveRegion="polite"
+          style={[typography.body, { color: feedback.error ? palette.error : palette.text }]}>{feedback.text}</Text> : null}
+        {primary}
+      </View>
+    </View>
+  </KeyboardAvoidingView>;
 }

@@ -3,7 +3,8 @@ import { assertServiceAllowed } from './serviceEnvironment';
 import { useTranscriptUnloadGuard } from './recorderConfirm';
 import { confirmRecorderAction } from './recorderConfirm';
 import { DraftSummary } from './DraftSummary';
-import { SavedRecordingSummary, TranscriptSummary } from './TranscriptSummary';
+import { TranscriptSummary, type SummaryProps } from './TranscriptSummary';
+import { SavedRecordingSummary } from './SummaryDocument';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, type ScrollViewProps, View } from 'react-native';
 import { recordingDurationMillis, supportsProUpload } from './NativeUpload';
@@ -71,7 +72,14 @@ type TranscriptProps = {
 };
 
 export function Transcript({ initialDocument, ...props }: TranscriptProps) {
-  return initialDocument === 'summary' && !publicStore ? <SavedRecordingSummary {...props} /> : <RecordingTranscript {...props} />;
+  const [document, setDocument] = useState<'transcript' | 'summary' | 'new-summary'>(
+    initialDocument === 'summary' && !publicStore ? 'summary' : 'transcript',
+  );
+  if (document === 'summary') {
+    return <SavedRecordingSummary {...props} onViewTranscript={() => setDocument('transcript')}
+      onNewVersion={() => setDocument('new-summary')} />;
+  }
+  return <RecordingTranscript {...props} returnToSummary={document === 'new-summary' ? () => setDocument('summary') : undefined} />;
 }
 
 // Each subpage starts at the top. Returning to the saved transcript restores its own reading position.
@@ -90,7 +98,8 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
     } : undefined} />;
 }
 
-function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
+function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library',
+  onClose, returnToSummary }: TranscriptProps & { returnToSummary?: () => void }) {
   const { palette, spacing, typography } = useTheme();
   const [connecting, setConnecting] = useState(true);
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
@@ -139,8 +148,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [draftDocument, setDraftDocument] = useState<Awaited<ReturnType<typeof createDraftDocument>>>();
   const [editingDraft, setEditingDraft] = useState(false);
   const [editingReader, setEditingReader] = useState(false);
-  const [showSummaryTools, setShowSummaryTools] = useState(false);
-  const [showSavedSummary, setShowSavedSummary] = useState(false);
+  const [summaryRoute, setSummaryRoute] = useState<'closed' | 'setup' | 'reader' | 'new-version'>(returnToSummary ? 'new-version' : 'closed');
+  const showSummaryTools = summaryRoute === 'setup' || summaryRoute === 'new-version';
+  const showSavedSummary = summaryRoute === 'reader';
   const [summaryAvailable, setSummaryAvailable] = useState(false);
   const beforeEdit = useRef('');
   const [draftRevision, setDraftRevision] = useState(0);
@@ -642,7 +652,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   function requestClose() {
     if (copying.current || submission.current || !canGoBack) return;
     const goBack = () => {
-      if (showSummaryTools) setShowSummaryTools(false);
+      if (summaryRoute === 'new-version' && returnToSummary) returnToSummary();
+      else if (summaryRoute === 'new-version') setSummaryRoute('reader');
+      else if (summaryRoute === 'setup' || summaryRoute === 'reader') setSummaryRoute('closed');
       else if (showOriginal) setShowOriginal(false);
       else if (editingReader) {
         if (dirty) {
@@ -744,10 +756,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         readerControls.more.push({ label: 'View original', disabled: busy, onPress: () => setShowOriginal(true) });
       }
       if (!publicStore) {
-        const summaryOptions = () => { if (!exportPending.current) setShowSummaryTools(true); };
+        const summaryOptions = () => { if (!exportPending.current) setSummaryRoute('setup'); };
         readerControls.bottom.push({
           label: summaryAvailable ? 'Open summary' : 'Summarize', disabled: busy || summaryLocked || preparingCopy,
-          onPress: summaryAvailable ? () => { if (!exportPending.current) setShowSavedSummary(true); } : summaryOptions,
+          onPress: summaryAvailable ? () => { if (!exportPending.current) setSummaryRoute('reader'); } : summaryOptions,
         });
         if (summaryAvailable) readerControls.more.push({ label: 'Summary options', disabled: busy || summaryLocked, onPress: summaryOptions });
       }
@@ -782,7 +794,17 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk, flexShrink: 1 }]}>{message}</Text>
     </View> : null}
   </View> : null;
-  const content = (
+  const summaryProps: SummaryProps = {
+    recordingTitle, original, hasRevision: hasSavedTranscriptEdit, readRevision: readCommittedRevision,
+    output: summaryFile, save: saveText, onLockChange: setSummaryLocked,
+    onSaved: () => {
+      setSummaryAvailable(true);
+      setSummaryLocked(false);
+      if (returnToSummary) returnToSummary();
+      else setSummaryRoute('reader');
+    },
+  };
+  const transcriptContent = (
     <KeyboardAvoidingView behavior={ios ? 'padding' : 'height'} style={{ flex: 1 }}>
       {readerControls && notices ? <View style={{ alignSelf: 'center', width: '100%', maxWidth: 680,
         paddingHorizontal: spacing.xl, paddingVertical: spacing.sm }}>{notices}</View> : null}
@@ -803,7 +825,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         </Text> : null}
         {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
           <>
-            {showSummaryTools ? null : editingReader ? <>
+            {editingReader ? <>
               <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { color: dirty ? palette.onSurface : palette.muted, fontWeight: dirty ? '600' : '400' }]}>
                 {dirty ? 'Unsaved changes' : hasSavedTranscriptEdit ? 'Saved revision' : 'New revision'}
               </Text>
@@ -815,18 +837,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
               {numberedReader}
               {!publicStore && !showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
             </>}
-            {!publicStore && showSummaryTools ? showDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
-              output={summaryFile} hasRevision={hasSavedTranscriptEdit} readRevision={readCommittedRevision}
-              readRevisionWithId={async () => {
-                if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
-                const saved = await readSavedTranscriptEdit(recording);
-                return saved.revisionNumber > 0
-                  ? { text: saved.text ?? '', sourceRevision: saved.revisionNumber }
-                  : { text: saved.text ?? '' };
-              }}
-              save={saveText} onLockChange={setSummaryLocked} /> : <TranscriptSummary original={original} hasRevision={hasSavedTranscriptEdit}
-              readRevision={readCommittedRevision} output={summaryFile} save={saveText} onLockChange={setSummaryLocked}
-              startOpen /> : null}
           </>
         ) : revisionOnly ? (
           <>
@@ -881,15 +891,37 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       </TranscriptScroll>
     </KeyboardAvoidingView>
   );
+  let content = transcriptContent;
+  if (showSummaryTools && !publicStore) {
+    if (!complete) {
+      content = <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted, padding: spacing.xl }]}>
+        {connecting ? 'Opening the transcript…' : 'Open a completed transcript to generate its summary.'}
+      </Text>;
+    } else if (showDraftEditor) {
+      content = <DraftSummary {...summaryProps} recordingUri={recordingUri} readRevisionWithId={async () => {
+        if (revisionReadFailed) throw new Error('Reopen the recording to read its saved revision.');
+        const saved = await readSavedTranscriptEdit(recording);
+        return saved.revisionNumber > 0
+          ? { text: saved.text ?? '', sourceRevision: saved.revisionNumber }
+          : { text: saved.text ?? '' };
+      }} />;
+    } else {
+      content = <TranscriptSummary {...summaryProps} />;
+    }
+  }
   return (
     <Modal onRequestClose={requestClose}>
-      {iosEditing ? <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
+      {!publicStore && showSavedSummary ?
+        <SavedRecordingSummary embedded recording={recording} recordingTitle={recordingTitle} backLabel="Back to transcript"
+          onNewVersion={() => setSummaryRoute('new-version')} onClose={requestClose} /> :
+        iosEditing ? <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
         <AppHeader title={screenTitle} onBack={requestClose} backLabel="Cancel editing" backDisabled={!canGoBack}
           leadingText="Cancel" confirmAction={{ label: 'Save', accessibilityLabel: 'Save revision',
             onPress: () => { void save(); }, disabled: busy || revisionReadFailed || !dirty }} />
         {content}
       </SafeAreaView> : <DetailShell title={screenTitle} compactBack quietTitle onBack={requestClose} readerControls={readerControls}
-        backDisabled={!canGoBack} backLabel={showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel}>
+        backDisabled={!canGoBack} backLabel={summaryRoute === 'new-version' ? 'Back to summary'
+          : showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel}>
         {content}
       </DetailShell>}
       {showDraftEditor && editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}
@@ -897,8 +929,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           setDraftRevision(snapshot.revision);
           setDraft(draftText(snapshot));
         }} /> : null}
-      {!publicStore && showSavedSummary ? <SavedRecordingSummary recording={recording} recordingTitle={recordingTitle} backLabel="Back to transcript"
-        onClose={() => setShowSavedSummary(false)} /> : null}
     </Modal>
   );
 }

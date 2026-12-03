@@ -14,7 +14,7 @@ const navIcons: Record<RootDestination, RecorderGlyphName> = {
   settings: 'settings',
 };
 
-function ReaderHeaderActions({ share, more }: ReaderControls) {
+function ReaderHeaderActions({ share, more, moreLabel = 'More transcript actions' }: ReaderControls) {
   const disclosure = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -41,7 +41,7 @@ function ReaderHeaderActions({ share, more }: ReaderControls) {
           event.preventDefault(); event.stopPropagation(); closeMenu();
         }
       }}>
-      <summary ref={trigger} role="button" aria-expanded={expanded} aria-label="More transcript actions" title="More transcript actions"><RecorderGlyph name="more_horiz" /></summary>
+      <summary ref={trigger} role="button" aria-expanded={expanded} aria-label={moreLabel} title={moreLabel}><RecorderGlyph name="more_horiz" /></summary>
       <div className="reader-menu">{more.map(command => <button key={command.label} type="button" disabled={command.disabled}
         onClick={() => { closeMenu(); command.onPress(); }}>{command.label}</button>)}</div>
     </details> : null}

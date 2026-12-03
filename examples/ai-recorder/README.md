@@ -314,16 +314,17 @@ saved transcript.
 
 ### Meeting Essentials
 
-Save an OpenAI Platform key in **Transcription service** settings. Open any
-completed transcript and tap **Summarize**. Select **Meeting Essentials** and a
-compatible model from the OpenAI project's model list. Choose the original or
-a saved revision, then tap **Generate summary** to send that text to OpenAI.
-The latest summary is saved locally alongside its model and source. Reopen
-the transcript and tap **Summarize** to read the saved result.
+Open a completed transcript and tap **Summarize**. **Meeting Essentials**
+includes an overview, key decisions, action items and open questions. Set up
+your OpenAI key from the same screen, then choose the original or a saved
+revision and tap **Generate summary**. The selected text is sent to OpenAI.
+The saved result opens with its source and model. Use the top-right menu to
+jump between sections and the bottom **New version** action to generate and
+review a replacement. Open the saved summary again from the transcript.
 
 Summary model selection is limited to GPT-5.6 and newer compatible GPT models
-visible to the configured OpenAI project. Choose Light, Medium, High, or Extra
-high thinking. Use **Custom recipe** to enter and save reusable instructions.
+visible to the configured OpenAI project. Under **Advanced options**, choose
+Light, Medium, High, or Extra high thinking. Use **Custom recipe** to enter and save reusable instructions.
 Enable **Search the web** for a custom recipe to require an OpenAI web search
 during generation. Source links appear inline and persist with the summary.
 
