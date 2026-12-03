@@ -54,8 +54,7 @@ type Props = {
   canChooseSpeakers: boolean;
   busy: boolean;
   checkingStatus: boolean;
-  cancellingStalled: boolean;
-  onCancelStalled?(): void;
+  handoffUnconfirmed: boolean;
   onUsePro(value: boolean): void;
   onIdentifySpeakers(value: boolean): void;
   onRetryService(): void;
@@ -67,7 +66,7 @@ export function InnoSageTranscriptAction({
   serviceLabel, loading, serviceReady, canUseFree, supportsPro, publicMode = false, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
-  cancellingStalled, onCancelStalled, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
+  handoffUnconfirmed, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
   const statusFirst = Platform.OS === 'android' || publicMode;
@@ -96,8 +95,8 @@ export function InnoSageTranscriptAction({
   const showProSwitch = !publicMode && supportsPro && !proDenied && (canChoosePro || lockedJob || usePro);
   const showUseFree = !publicMode && proDenied && canChoosePro && canChangeOptions && serviceReady;
   const limit = publicMode ? 'Up to 15 minutes and 50 MB.' : usePro ? 'Pro supports up to 4 hours and 512 MiB.' : 'Free supports up to 15 minutes and 50 MB.';
-  const savedStatus = onCancelStalled ? 'Upload handoff unconfirmed'
-    : statusUnknown ? 'Status unknown'
+  const savedStatus = statusUnknown ? 'Status unknown'
+    : handoffUnconfirmed ? 'Upload handoff unconfirmed'
     : jobState ?? (serviceReady ? 'Checking saved transcription…' : 'Saved transcription');
 
   let uploadTitle = publicMode ? 'Send audio and transcribe' : 'Transcribe';
@@ -127,9 +126,9 @@ export function InnoSageTranscriptAction({
       ) : null}
       {serviceReady && checkOnly && !checkingStatus ? (
         <Text style={muted}>
-          {onCancelStalled
-            ? 'The service has no confirmed start for this upload. You can check again or cancel the stalled transcription.'
-            : statusUnknown ? 'Check the same operation to recover its status.' : 'Check the same operation for an update.'}
+          {statusUnknown ? 'Check the same operation to recover its status.'
+            : handoffUnconfirmed ? 'The service has no confirmed start for this upload. You can return to the recording and check again later.'
+            : 'Check the same operation for an update.'}
         </Text>
       ) : null}
       {serviceReady && !checkOnly && (freeUnavailable || proUnavailable) ? (
@@ -178,25 +177,21 @@ export function InnoSageTranscriptAction({
         <View style={row}>
           <ActivityIndicator color={palette.accent} />
           <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-            {cancellingStalled ? 'Cancelling transcription…' : 'Submitting recording…'}
+            Submitting recording…
           </Text>
         </View>
       ) : checkOnly ? (
-        <View style={{ gap: spacing.xs }}>
-          {checkingStatus || cancellingStalled ? (
+        <>
+          {checkingStatus ? (
             <View style={row}>
               <ActivityIndicator color={palette.accent} />
               <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-                {cancellingStalled ? 'Checking before cancelling…' : 'Checking status…'}
+                Checking status…
               </Text>
             </View>
           ) : null}
-          <ActionButton title="Check status" variant="primary" disabled={checkingStatus || cancellingStalled} onPress={onCheckStatus} />
-          {onCancelStalled ? (
-            <ActionButton title="Cancel stalled transcription" variant="outlined"
-              disabled={checkingStatus || cancellingStalled} onPress={onCancelStalled} />
-          ) : null}
-        </View>
+          <ActionButton title="Check status" variant="primary" disabled={checkingStatus} onPress={onCheckStatus} />
+        </>
       ) : canUpload ? (
         <ActionButton title={uploadTitle} variant="primary" onPress={onTranscribe} />
       ) : null}

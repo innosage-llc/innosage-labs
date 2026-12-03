@@ -419,23 +419,6 @@ export class ProClient {
     return this.read(operation, recording, signal);
   }
 
-  async cancelStalled(operation: ProOperation, recording: string, signal?: AbortSignal, onSend?: () => void) {
-    const { session, status } = await this.observed(operation, recording, signal);
-    signal?.throwIfAborted();
-    if (status.state === "CANCELLED") return;
-    if (status.state !== "QUEUED" || status.failureCode !== "edge_submit_uncertain") {
-      throw new ProServiceError("The operation changed. Check its status again.", "operation_changed");
-    }
-    onSend?.();
-    const response = await this.request(this.path(session) + "/cancel", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${session.controlCapability}` },
-      signal,
-    });
-    const result = await response.json();
-    if (result.state !== "CANCELLED") throw new Error("Cancellation is still pending.");
-  }
-
   async cleanup(operation: ProOperation, recording: string) {
     const key = this.sessionKey(recording, operation);
     const saved = await this.store.getItemAsync(key);

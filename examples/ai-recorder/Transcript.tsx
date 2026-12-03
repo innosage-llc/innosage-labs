@@ -99,8 +99,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }, []);
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
-  const [cancellingStalled, setCancellingStalled] = useState(false);
-  const cancelAttempt = useRef<AbortController | null>(null);
   const restoreLifetime = useRef<AbortController | null>(null);
   const statusRead = useRef<{ controller: AbortController; result: Promise<Job> } | null>(null);
   const manualStatusCheck = useRef(false);
@@ -272,7 +270,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     return () => {
       active = false;
       lifetime.abort();
-      cancelAttempt.current?.abort();
       submission.current?.abort();
       statusRead.current?.controller.abort();
     };
@@ -360,7 +357,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   useEffect(() => {
-    if ((!freeOperation && !paidOperation) || connecting || !serviceReady || busy || cancellingStalled || complete || statusUnknown || operationEnded) return;
+    if ((!freeOperation && !paidOperation) || connecting || !serviceReady || busy || complete || statusUnknown || operationEnded) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -379,10 +376,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     }
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [freeOperation, connecting, serviceReady, busy, cancellingStalled, complete, paidOperation, statusUnknown, operationEnded]);
+  }, [freeOperation, connecting, serviceReady, busy, complete, paidOperation, statusUnknown, operationEnded]);
 
   async function checkOperationStatus() {
-    if ((!freeOperation && !paidOperation) || busy || submission.current || cancelAttempt.current || manualStatusCheck.current) return;
+    if ((!freeOperation && !paidOperation) || busy || submission.current || manualStatusCheck.current) return;
     manualStatusCheck.current = true;
     setCheckingStatus(true);
     setMessage('');
@@ -414,49 +411,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     } finally {
       manualStatusCheck.current = false;
       if (!controller.signal.aborted) setCheckingStatus(false);
-    }
-  }
-
-  function confirmCancelStalled() {
-    confirmRecorderAction(
-      'Cancel this transcription?',
-      'The service will discard its uploaded copy. The original recording stays in Library and you can start another transcription.',
-      'Cancel transcription', () => { void cancelStalled(); }, 'Keep transcription', true,
-    );
-  }
-
-  async function cancelStalled() {
-    if (!paidOperation || !job?.handoffUnconfirmed || busy || submission.current || cancelAttempt.current || manualStatusCheck.current) return;
-    const controller = new AbortController();
-    cancelAttempt.current = controller;
-    statusRead.current?.controller.abort();
-    setCancellingStalled(true);
-    setMessage('');
-    let sent = false;
-    try {
-      await readOperationWithDeadline(signal =>
-        clientForOperation(paidOperation).cancelStalled(paidOperation, recording.name, signal, () => {
-          sent = true;
-          submission.current = controller;
-          setBusy(true);
-        }), controller.signal);
-      setJob({ state: 'CANCELLED' });
-      setStatusUnknown(false);
-      setMessage('Transcription cancelled. The original recording stays in Library.', 'info');
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setMessage(error instanceof ProServiceError ? error.message : sent
-        ? 'Cancellation could not be confirmed. Check this operation again before starting a new one.'
-        : 'Could not check this operation before cancelling. Check its status and try again.');
-    } finally {
-      if (cancelAttempt.current === controller) {
-        cancelAttempt.current = null;
-        if (!controller.signal.aborted) setCancellingStalled(false);
-      }
-      if (sent) {
-        submission.current = null;
-        if (!controller.signal.aborted) setBusy(false);
-      }
     }
   }
 
@@ -673,7 +627,6 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         }
         setEditingReader(false);
       } else {
-        cancelAttempt.current?.abort();
         statusRead.current?.controller.abort();
         onClose();
       }
@@ -901,8 +854,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
               canChooseSpeakers={canChooseSpeakers}
               busy={busy}
               checkingStatus={checkingStatus}
-              cancellingStalled={cancellingStalled}
-              onCancelStalled={paidOperation && job?.handoffUnconfirmed ? confirmCancelStalled : undefined}
+              handoffUnconfirmed={job?.handoffUnconfirmed === true}
               onUsePro={value => { setUsePro(value); setProDenied(false); setMessage(''); }}
               onIdentifySpeakers={setIdentifySpeakers}
               onRetryService={retryService}
