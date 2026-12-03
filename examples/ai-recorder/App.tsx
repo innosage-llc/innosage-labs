@@ -51,7 +51,10 @@ function listRecordings() {
 function recordingLabel(file: File) {
   try {
     const label = new File(file.parentDirectory, file.name + '.name');
-    if (label.exists) return label.textSync() || file.name;
+    if (label.exists) {
+      const name = label.textSync();
+      if (name.trim()) return name;
+    }
   } catch { /* Labels are optional. */ }
   if (file.name.startsWith('Import-')) return 'Imported audio';
   return defaultM4AFilename(file.name) ?? file.name;

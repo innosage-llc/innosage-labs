@@ -189,6 +189,7 @@ test('persistent Android preparation retains the SDK AAC preset across normaliza
     'expo-audio':{AudioModule:{AudioRecorder:Recorder},RecordingPresets,
       requestRecordingPermissionsAsync:async()=>({granted:true}),requestNotificationPermissionsAsync:async()=>{},setAudioModeAsync:async()=>{}},
     'expo-file-system':{},'./captureSession':{CaptureSession},
+    './audioShareFilename':load('./audioShareFilename.ts'),
     './ui/recordFeedback':{microphonePermissionMessage:()=>'',recordingSavedMessage:'Saved'},
   });
   const session=owner.getCaptureSession();await session.ready;await session.start();
@@ -212,6 +213,7 @@ test('ordinary iPhone capture clears the preceding enrollment filename', async (
     'expo-audio': { AudioModule: { AudioRecorder: Recorder }, RecordingPresets: { HIGH_QUALITY: preset },
       requestRecordingPermissionsAsync: async () => ({ granted: true }), setAudioModeAsync: async () => {} },
     'expo-file-system': {}, './captureSession': { CaptureSession },
+    './audioShareFilename': load('./audioShareFilename.ts'),
     './ui/recordFeedback': { microphonePermissionMessage: () => '', recordingSavedMessage: 'Saved' },
   });
   const session = owner.getCaptureSession();

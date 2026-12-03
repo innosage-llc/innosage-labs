@@ -37,16 +37,19 @@ export function getCaptureSession() {
       save: async url => {
         if (recovery) {
           const uri = await recovery.save(url);
-          const file = new File(uri);
-          const name = defaultM4AFilename(file.name);
-          if (name) {
-            // A saved name stays stable when the device moves to another time zone.
-            // An unavailable sidecar must not invalidate the committed audio.
-            try {
+          // Persist the local name independently of the committed audio and its key.
+          try {
+            const file = new File(uri);
+            const name = defaultM4AFilename(file.name);
+            if (name) {
               const label = new File(file.parentDirectory, file.name + '.name');
-              if (!label.exists) await label.write(name);
-            } catch { /* Library can derive the name from the recording key. */ }
-          }
+              if (!label.exists) {
+                const pending = new File(file.parentDirectory, file.name + '.name.pending');
+                await pending.write(name);
+                await pending.move(label);
+              }
+            }
+          } catch { /* An unavailable sidecar must not invalidate the committed audio. */ }
           return uri;
         }
         const source = new File(url);
