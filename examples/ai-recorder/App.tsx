@@ -18,7 +18,8 @@ import { useLibraryTranscripts } from './useLibraryTranscripts';
 import { RecordView } from './ui/record-view';
 import { RecordingDetail } from './ui/recording-detail';
 import type { RecordingDocumentDestination } from './savedRecordingDocuments';
-import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
+import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
+import { defaultM4AFilename } from './audioShareFilename';
 import { shareRecording } from './recordingShare';
 import { handoffReducer, initialHandoff, locateRecording } from './ui/libraryHandoff';
 import { hasSavedFeedback } from './ui/recordFeedback';
@@ -48,44 +49,23 @@ function listRecordings() {
 }
 
 function recordingLabel(file: File) {
-  if (file.name.startsWith('Import-')) {
-    try {
-      return new File(file.parentDirectory, file.name + '.name').textSync();
-    } catch {
-      return 'Imported audio';
-    }
-  }
-  return new Date(Number(file.name.split('-')[1])).toLocaleString();
+  try {
+    const label = new File(file.parentDirectory, file.name + '.name');
+    if (label.exists) return label.textSync() || file.name;
+  } catch { /* Labels are optional. */ }
+  if (file.name.startsWith('Import-')) return 'Imported audio';
+  return defaultM4AFilename(file.name) ?? file.name;
 }
 
 function summarizeRecordings(files: File[]): RecordingSummary[] {
-  const minutes = new Map<string, number>();
-  const seconds = new Map<string, number>();
-  const recordings = files.map(file => {
+  return files.map(file => {
     const createdAt = Number(file.name.split('-')[1]);
-    const date = recordingDate(createdAt);
-    if (!date || file.name.startsWith('Import-')) return { kind: 'file' as const, file, createdAt };
-    const shortTime = recordingTimeLabel(date, 'minute');
-    const longTime = recordingTimeLabel(date, 'second');
-    const day = date.toDateString();
-    const minuteKey = `${day} ${shortTime}`;
-    const secondKey = `${day} ${longTime}`;
-    minutes.set(minuteKey, (minutes.get(minuteKey) ?? 0) + 1);
-    seconds.set(secondKey, (seconds.get(secondKey) ?? 0) + 1);
-    return { kind: 'time' as const, file, createdAt, date, shortTime, longTime, minuteKey, secondKey };
-  });
-  return recordings.map(recording => {
-    const { file, createdAt } = recording;
-    if (recording.kind === 'file') {
-      const label = file.name.startsWith('Import-') ? recordingLabel(file) : file.name;
-      return { uri: file.uri, label, createdAt };
-    }
-    const { date, shortTime, longTime, minuteKey, secondKey } = recording;
-    let label = (minutes.get(minuteKey) ?? 0) > 1 ? longTime : shortTime;
-    if ((seconds.get(secondKey) ?? 0) > 1) {
-      label = recordingTimeLabel(date, 'millisecond');
-    }
-    return { uri: file.uri, label, createdAt };
+    return {
+      uri: file.uri,
+      label: recordingLabel(file),
+      createdAt,
+      recordedAt: file.name.startsWith('Recording-') ? createdAt : undefined,
+    };
   });
 }
 

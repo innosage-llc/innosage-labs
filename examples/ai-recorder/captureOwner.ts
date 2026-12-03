@@ -10,6 +10,7 @@ import {
 import { Directory, File, Paths } from 'expo-file-system';
 import { CaptureSession } from './captureSession';
 import { microphonePermissionMessage, recordingSavedMessage } from './ui/recordFeedback';
+import { defaultM4AFilename } from './audioShareFilename';
 
 let session: CaptureSession | undefined;
 
@@ -34,7 +35,20 @@ export function getCaptureSession() {
       permissionMessage: canAskAgain => microphonePermissionMessage(canAskAgain, Platform.OS),
       savedMessage: recordingSavedMessage,
       save: async url => {
-        if (recovery) return recovery.save(url);
+        if (recovery) {
+          const uri = await recovery.save(url);
+          const file = new File(uri);
+          const name = defaultM4AFilename(file.name);
+          if (name) {
+            // A saved name stays stable when the device moves to another time zone.
+            // An unavailable sidecar must not invalidate the committed audio.
+            try {
+              const label = new File(file.parentDirectory, file.name + '.name');
+              if (!label.exists) await label.write(name);
+            } catch { /* Library can derive the name from the recording key. */ }
+          }
+          return uri;
+        }
         const source = new File(url);
         if (!source.exists || !source.size) throw new Error('Recording file is empty.');
         const recordings = new Directory(Paths.document, 'recordings');

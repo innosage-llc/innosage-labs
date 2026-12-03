@@ -3,6 +3,8 @@ export type RecordingSummary = {
   label: string;
   /** Local recording or import timestamp, in epoch milliseconds. */
   createdAt?: number;
+  /** Actual capture time when known. Import time is only used for grouping. */
+  recordedAt?: number;
   durationSeconds?: number;
   hasSavedTranscript?: boolean;
 };
@@ -97,6 +99,20 @@ export function formatRecordingTime(time: number) {
     return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function libraryRecordingMetadata(recording: RecordingSummary) {
+  const { label, recordedAt, durationSeconds } = recording;
+  const date = recordingDate(recordedAt);
+  const time = date ? recordingTimeLabel(date, 'minute') : undefined;
+  const title = recordingRowText(label, date).title;
+  let duration: string | undefined;
+  if (durationSeconds !== undefined && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    const seconds = Math.max(1, Math.round(durationSeconds));
+    duration = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(value => String(value).padStart(2, '0')).join(':');
+  }
+  return { title, time, duration };
 }
 
 export function knownRecordingDuration(seconds?: number) {

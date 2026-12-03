@@ -3,6 +3,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { File } from 'expo-file-system';
+import { audioShareFilename } from './audioShareFilename';
 import type { ShareSource } from './captureDevices.web';
 import { useCaptureSetup } from './useCaptureSetup.web';
 import { useMeetingAudio } from './useMeetingAudio.web';
@@ -56,7 +57,7 @@ function recordingFilename(uri: string): string {
 }
 
 function recordingDisplayTitle(recording: RecordingSummary): string {
-  const row = recordingRowText(recording.label, recordingDate(recording.createdAt));
+  const row = recordingRowText(recording.label, recordingDate(recording.recordedAt));
   return row.title || recording.label;
 }
 
@@ -119,7 +120,9 @@ function SelectedRecordingPlayer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const row = recordingRowText(recording.label, recordingDate(recording.createdAt));
+  const storageName = recordingFilename(recording.uri);
+  const downloadName = storageName.endsWith('.m4a') ? audioShareFilename(recording.label) : storageName;
+  const row = recordingRowText(recording.label, recordingDate(recording.recordedAt));
   const title = row.title || recording.label;
   const meta = [row.time, knownRecordingDuration(recording.durationSeconds)]
     .filter(Boolean)
@@ -252,7 +255,7 @@ function SelectedRecordingPlayer({
               variant="tonal"
               fullWidth={false}
               disabled={deleting}
-              onPress={() => downloadBlobUrl(audioUrl, recordingFilename(recording.uri))}
+              onPress={() => downloadBlobUrl(audioUrl, downloadName)}
             />
           ) : null}
         </View>

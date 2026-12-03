@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { defaultM4AFilename } from './audioShareFilename';
 import { meetingCaptureSupported, startMeetingCapture, type FinishedMeeting } from './meetingCapture.web';
 import { listMeetings, meetingFilename, saveMeeting } from './meetingLibrary.web';
 import type { CapturePhase } from './ui/navigation';
@@ -57,14 +58,13 @@ export function useMeetingAudio() {
     active.current = controller;
     setMessage(''); setSavedUri(undefined); setDuration(0); setCaptureLabel('');
     setPhase('starting');
-    const createdAt = Date.now();
     function updateCurrent() { return mounted.current && active.current === controller; }
-    async function finish({ blob, durationMillis, interruption }: FinishedMeeting) {
+    async function finish({ blob, durationMillis, interruption, recordedAt }: FinishedMeeting) {
       running.current = undefined;
       if (updateCurrent()) setPhase('saving');
-      const filename = meetingFilename(blob, createdAt);
+      const storageName = meetingFilename(blob, recordedAt);
       try {
-        const uri = await saveMeeting(filename, blob, durationMillis);
+        const uri = await saveMeeting(storageName, blob, durationMillis, recordedAt);
         if (updateCurrent()) {
           setSavedUri(uri);
           setDuration(durationMillis);
@@ -75,7 +75,7 @@ export function useMeetingAudio() {
         if (updateCurrent()) {
           if (blob.size) {
             pendingCopy.current = true;
-            setUnsaved({ blob, filename });
+            setUnsaved({ blob, filename: defaultM4AFilename(storageName) ?? storageName });
             setMessage('Local storage could not save this recording. Download the audio before leaving.');
           } else setMessage('No audio was recorded. Check the shared audio source and microphone, then try again.');
         }
