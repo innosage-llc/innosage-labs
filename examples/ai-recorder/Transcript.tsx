@@ -104,6 +104,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }, []);
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [cleanupRetryNeeded, setCleanupRetryNeeded] = useState(false);
   const restoreLifetime = useRef<AbortController | null>(null);
   const statusRead = useRef<{ controller: AbortController; result: Promise<Job> } | null>(null);
   const manualStatusCheck = useRef(false);
@@ -298,7 +299,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
 
   function cleanupCompleted(paid: ProOperation, lifetime: AbortSignal | undefined) {
     void clientForOperation(paid).cleanup(paid, recording.name).catch(() => {
-      if (!lifetime?.aborted) setMessage('Saved locally. Service cleanup will retry when reopened.', 'info');
+      if (!lifetime?.aborted) setCleanupRetryNeeded(true);
     });
   }
 
@@ -758,6 +759,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             ) : null}
             <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk, flexShrink: 1 }]}>{message}</Text>
           </View> : null}
+          {complete && cleanupRetryNeeded ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>
+            Saved locally. Service cleanup will retry when reopened.
+          </Text> : null}
           {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
             <>
               {showSummaryTools ? null : editingReader ? <>

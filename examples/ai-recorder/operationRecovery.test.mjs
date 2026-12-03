@@ -116,21 +116,25 @@ test('manual handoff feedback clears when automatic polling observes a different
   assert.equal(visibleMessage('Could not save the revision.', undefined, { state: 'COMPLETED' }), 'Could not save the revision.');
 });
 
-test('a Pro status read returns its saved completion while remote cleanup is still pending', async () => {
+test('remote cleanup neither delays completion nor replaces a saved-revision warning', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const finish = component.slice(component.indexOf('function cleanupCompleted('), component.indexOf('\n  async function request('));
   const read = component.slice(component.indexOf('function readStatus() {'), component.indexOf('\n  useEffect(() => {\n    if ((!freeOperation'));
   const serviceCleanup = Promise.withResolvers();
   const saved = { state: 'COMPLETED', transcript: 'Synthetic fixture.' };
   const order = [];
+  const revisionWarning = 'The original is saved. Reopen this recording to recover its saved revision before editing.';
+  let message;
+  let cleanupRetryNeeded = false;
   const deps = {
     freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
     statusRead: { current: null }, restoreLifetime: { current: new AbortController() },
     fetchJob: async () => saved,
-    persistResult: async result => { order.push('persist'); return result; },
+    persistResult: async result => { order.push('persist'); message = revisionWarning; return result; },
     clientForOperation: () => ({ cleanup: () => { order.push('cleanup'); return serviceCleanup.promise; } }),
     completedSpeakerOutcome: () => undefined,
-    setMessage: () => assert.fail('pending cleanup does not change the completion status'),
+    setMessage: value => { message = value; },
+    setCleanupRetryNeeded: value => { cleanupRetryNeeded = value; },
     readOperationWithDeadline: (request, signal) => readOperationWithDeadline(request, signal, 5),
   };
   const readStatus = new Function(...Object.keys(deps), stripTypeScriptTypes(finish + '\n' + read) + '\nreturn readStatus;')(...Object.values(deps));
@@ -139,6 +143,11 @@ test('a Pro status read returns its saved completion while remote cleanup is sti
     assert.equal(result.state, 'COMPLETED');
     assert.equal(result.transcript, saved.transcript);
     assert.deepEqual(order, ['persist', 'cleanup']);
+    assert.equal(cleanupRetryNeeded, false);
+    serviceCleanup.reject(new Error('Synthetic cleanup failure'));
+    await serviceCleanup.promise.catch(() => {});
+    assert.equal(cleanupRetryNeeded, true);
+    assert.equal(message, revisionWarning);
   } finally {
     serviceCleanup.resolve();
   }
