@@ -36,6 +36,22 @@ For a Release device archive, the generated app target includes the React, React
 
 Before distributing an Xcode archive, run `python3 scripts/verify-ios-archive.py "/path/to/Recorder.xcarchive"`. It checks the signed app's actual plist, code signature and matching dSYM for the app and each embedded framework. Keep the archive for crash symbolication. For an already-uploaded build with a missing declaration, record the confirmed answer on that specific build in App Store Connect.
 
+## Internal reader verification
+
+For an internal-only TestFlight build with the full transcript toolbar and **Match speakers**, prepare the pinned model and frameworks using `scripts/prepare-ios-voice.sh` and the [voice profile build instructions](docs/voice-profile/v1.md). Set these inputs for prebuild, pod install and archive:
+
+```sh
+export RECORDER_IOS_INTERNAL_TESTFLIGHT=1
+export EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES=1
+export RECORDER_IOS_VOICE_ENVIRONMENT=production
+export EXPO_PUBLIC_RECORDER_GATEWAY_URL="$(node -p "require('./recorder-free-targets.json').staging")"
+export EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL="$(node -p "require('./recorder-free-targets.json').production")"
+```
+
+In Settings, select the environment and verify its existing InnoSage Pro key. Register a participant under **Voice profiles** with consent. Open a saved Pro transcript from that same account with **Identify speakers** enabled and verified audio ranges. **Match speakers** appears above the text. Summaries use the tester’s configured summary key.
+
+Check that the signed app has the boolean `RecorderInternalTestFlight=true` and run `scripts/verify-ios-archive.py`. It verifies the expected model in the signed app alongside the export declaration and symbols. Distribute with Xcode’s **TestFlight Internal Only** option (export plist `testFlightInternalTestingOnly=true`, `uploadSymbols=true`) to the existing internal group. The regular `testflight` store profile continues to use Production Free.
+
 ## Commands after account/project/signing prerequisites are authorized
 
 Run from `examples/ai-recorder`, using the official `eas-cli` npm package:

@@ -54,8 +54,8 @@ try {
       const transcribe = page.getByRole('button',{name:'Transcribe',exact:true});
       if (!await transcribe.isVisible()) await page.getByRole('button',{name:new RegExp(basename(fixture).replaceAll('.','\\.'))}).first().click();
       await transcribe.first().click();
-      await page.getByRole('heading',{name:'Transcript',exact:true}).first().waitFor();
-      await page.getByText(service === 'Production' ? /Transcribing uploads this M4A/ : /OpenAI Platform API key|OpenAI transcription/i).first().waitFor();
+      await page.getByRole('heading',{name:'Transcribe',exact:true}).first().waitFor();
+      await page.getByText(service === 'Production' ? /Send a copy of this recording to InnoSage/ : /Send this M4A to OpenAI using your project quota/).waitFor();
       if (service === 'OpenAI') {
         // Inject one local write failure after the simulated provider has returned.
         await page.evaluate(() => {

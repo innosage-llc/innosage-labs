@@ -1,10 +1,12 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
 import { destinations, type RootDestination } from './navigation';
 import { ActionButton } from './ActionButton';
 import type { AppHeaderProps } from './AppChrome';
 import { RecorderGlyph } from './RecorderGlyph';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
+import type { ReaderControls } from './reader-controls';
 
 const navIcons: Record<RootDestination, RecorderGlyphName> = {
   record: 'mic',
@@ -12,13 +14,49 @@ const navIcons: Record<RootDestination, RecorderGlyphName> = {
   settings: 'settings',
 };
 
+function ReaderHeaderActions({ share, more }: ReaderControls) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const menu = disclosure.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
+  function closeMenu() {
+    if (disclosure.current) disclosure.current.open = false;
+    trigger.current?.focus();
+  }
+  return <div className="reader-header-actions">
+    {share ? <button type="button" aria-label={share.label} title={share.label} disabled={share.disabled} onClick={share.onPress}>
+      <RecorderGlyph name="share" />
+    </button> : null}
+    {more.length ? <details ref={disclosure} onToggle={event => setExpanded(event.currentTarget.open)}
+      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+      onKeyUp={event => {
+        if (event.key === 'Escape' && disclosure.current?.open) {
+          event.preventDefault(); event.stopPropagation(); closeMenu();
+        }
+      }}>
+      <summary ref={trigger} role="button" aria-expanded={expanded} aria-label="More transcript actions" title="More transcript actions"><RecorderGlyph name="more_horiz" /></summary>
+      <div className="reader-menu">{more.map(command => <button key={command.label} type="button" disabled={command.disabled}
+        onClick={() => { closeMenu(); command.onPress(); }}>{command.label}</button>)}</div>
+    </details> : null}
+  </div>;
+}
+
 export function AppHeader({
   title,
   onBack,
   backLabel = 'Back',
   backDisabled = false,
+  compactBack = false,
   quietTitle = false,
   libraryImport,
+  readerControls,
 }: AppHeaderProps) {
   const { palette, spacing, typography } = useTheme();
 
@@ -36,8 +74,14 @@ export function AppHeader({
         },
       ]}
     >
-      <View style={styles.headerInner}>
-        {onBack ? (
+      <View style={[styles.headerInner, compactBack && styles.compactHeader]}>
+        {onBack && compactBack ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+            accessibilityState={{ disabled: backDisabled }} disabled={backDisabled} onPress={onBack}
+            style={({ pressed }) => [styles.backIcon, { backgroundColor: pressed ? palette.surfaceContainerHigh : 'transparent' }]}>
+            <RecorderGlyph name="arrow_back" color={backDisabled ? palette.onSurfaceVariant : palette.onSurface} />
+          </Pressable>
+        ) : onBack ? (
           <View style={{ marginBottom: spacing.xs }}>
             <ActionButton
               title={backLabel}
@@ -49,7 +93,7 @@ export function AppHeader({
             />
           </View>
         ) : null}
-        <View style={[styles.titleRow, { gap: spacing.sm }]}>
+        <View style={[styles.titleRow, compactBack && { flex: 1 }, { gap: spacing.sm }]}>
           <Text
             accessibilityRole="header"
             style={[
@@ -71,6 +115,7 @@ export function AppHeader({
             />
           ) : null}
         </View>
+        {readerControls ? <ReaderHeaderActions {...readerControls} /> : null}
       </View>
     </View>
   );
@@ -115,11 +160,25 @@ const styles = StyleSheet.create({
   header: {
     width: '100%',
     borderBottomWidth: 1,
+    zIndex: 1,
   },
   headerInner: {
     width: '100%',
     maxWidth: 840,
     alignSelf: 'center',
+  },
+  compactHeader: {
+    maxWidth: 680,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  backIcon: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
   },
   titleRow: {
     flexDirection: 'row',

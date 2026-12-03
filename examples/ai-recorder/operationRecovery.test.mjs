@@ -244,7 +244,8 @@ test('a surviving saved edit opens locally without starting or restoring a provi
     await restore();
     assert.deepEqual(restored, { document: owner, text: 'Corrected final line.', revisionOnly: true });
   }
-  assert.match(component, /: revisionOnly \? \(\s*<>[\s\S]*?\{exportActions\}/);
+  assert.match(component, /: revisionOnly \? \([\s\S]*?\{draft\}<\/Text>/);
+  assert.match(component, /if \(readerOpen \|\| revisionOnly\) \{[\s\S]*?if \(!publicStore\) \{\s*readerControls\.share = [^\n]+exportTranscript\(false\)/);
 });
 
 test('Free submission checks known limits and binds access before upload', async () => {
