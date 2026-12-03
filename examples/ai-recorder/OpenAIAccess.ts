@@ -21,6 +21,14 @@ export const openAIAccess = {
     await verifyOpenAI(http, key);
     await SecureStore.setItemAsync(storageKey, key);
   },
+  async configureForSummary(input: string, signal: AbortSignal) {
+    const key = openAIKey(input);
+    const models = await listSummaryModels(http, key, signal);
+    if (!models.length) throw new Error('This OpenAI key has no compatible summary model.');
+    signal.throwIfAborted();
+    await SecureStore.setItemAsync(storageKey, key);
+    return models;
+  },
   remove() {
     return SecureStore.deleteItemAsync(storageKey);
   },

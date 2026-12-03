@@ -11,6 +11,6 @@ export function DetailShell({ children, readerControls, ...header }: DetailShell
   return <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
     <AppHeader {...header} readerControls={readerControls} />
     {children}
-    {readerControls?.bottom.length ? <ReaderDock commands={readerControls.bottom} /> : null}
+    {readerControls?.bottom.length ? <ReaderDock commands={readerControls.bottom} label={readerControls.bottomLabel} /> : null}
   </SafeAreaView>;
 }

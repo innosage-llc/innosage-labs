@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Share, Text, View } from 'react-native';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Linking, ScrollView, Share, Text, View } from 'react-native';
 import { File } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
 import { draftText, editedSummaryCitations, type DraftSnapshot } from './draftDocumentModel';
@@ -9,6 +9,7 @@ import { RecorderDraftHost } from './RecorderDraftHost';
 import { recorderSummaryPublication, recorderSummaryShareEnvironment } from './recorderSummaryPublication';
 import { generateSummaryCandidate, loadSummaryDocument, saveSummaryCandidate, type SummaryCandidate } from './summaryDraftLifecycle';
 import { TranscriptSummary, type RecipeRequest, type SummaryProps } from './TranscriptSummary';
+import { SummaryDocument } from './SummaryDocument';
 import { ActionButton } from './ui/ActionButton';
 import { useTheme } from './ui/theme';
 import { readLegacyRecordingSummary } from './savedRecordingDocuments';
@@ -44,14 +45,14 @@ export function DraftSummary(props:Props) {
   const otherTarget = target === 'production' ? 'staging' : 'production';
   const publication = useMemo(() => document && target ? recorderSummaryPublication(document,target) : undefined,[document,target]);
   const otherPublication = useMemo(() => document && target ? recorderSummaryPublication(document,otherTarget) : undefined,[document,target,otherTarget]);
-  useEffect(() => { onLockChange(busy || formBusy || !!candidate || editing); },[busy,formBusy,candidate,editing,onLockChange]);
+  useLayoutEffect(() => { onLockChange(busy || formBusy || !!candidate || editing); },[busy,formBusy,candidate,editing,onLockChange]);
   useEffect(() => {
     let alive = true;
     setLoading(true);
     void (async () => {
       const doc = await createDraftDocument(new File(recordingUri),'summary');
       const saved = await loadSummaryDocument(doc, () => readLegacyRecordingSummary(new File(outputUri)));
-      if (alive) { setDocument(doc); setSnapshot(saved); setMessage(''); }
+      if (alive) { setDocument(doc); setSnapshot(saved); setRecipes(!saved); setMessage(''); }
     })().catch(() => { if (alive) setMessage('Could not read the saved summary. Your local files have not been replaced.'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -101,8 +102,14 @@ export function DraftSummary(props:Props) {
   const characters = useMemo(() => sharing ? Array.from(text) : [],[sharing,text]);
   const citations = useMemo(() => snapshot?.generation ? editedSummaryCitations(text,snapshot.generation) : [],[snapshot,text]);
   const secondary = {color:palette.muted};
-  return <View style={{gap:spacing.sm}}>
-    <Text accessibilityRole="header" style={{color:palette.text}}>Meeting summary</Text>
+  if (recipes && !candidate) {
+    return <TranscriptSummary {...props} onLockChange={setFormBusy} generateInDraft={generate}
+      onCancel={snapshot ? () => setRecipes(false) : undefined} />;
+  }
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{
+    width: '100%', maxWidth: 680, alignSelf: 'center', padding: spacing.xl, gap: spacing.md,
+  }}>
+    <Text accessibilityRole="header" style={{color:palette.text}}>{props.recordingTitle}</Text>
     {message ? <Text accessibilityLiveRegion="polite" style={{color:palette.text}}>{message}</Text> : null}
     {!document ? loading ? <Text style={secondary}>Checking for a saved summary…</Text> :
       <ActionButton title="Retry opening summary" onPress={()=>setRetry(n=>n+1)} /> : null}
@@ -114,13 +121,9 @@ export function DraftSummary(props:Props) {
       </> : null}
       <ActionButton title={snapshot ? 'Generate another version' : 'Summarize'} variant={snapshot ? 'outlined' : 'primary'} disabled={locked} onPress={()=>{setRecipes(true);setMessage('');}} />
     </> : null}
-    {recipes && !candidate ? <>
-      <ActionButton title="Back to summary" variant="text" disabled={locked} onPress={()=>setRecipes(false)} />
-      <TranscriptSummary {...props} onLockChange={setFormBusy} generateInDraft={generate} />
-    </> : null}
     {candidate ? <>
       <Text accessibilityRole="header" style={{color:palette.text}}>{snapshot ? 'Review new version' : 'Generated summary'}</Text>
-      <Text selectable style={{color:palette.text}}>{candidate.generation.text}</Text>
+      <SummaryDocument summary={candidate.generation} />
       <ActionButton title={snapshot ? 'Replace saved summary' : 'Save and open in Draft'} disabled={locked} onPress={()=>void run(()=>accept(candidate))} />
       <ActionButton title={snapshot ? 'Keep my saved summary' : 'Discard unsaved result'} variant="outlined" disabled={locked} onPress={()=>{setCandidate(undefined);setMessage('');}} />
     </> : null}
@@ -158,5 +161,5 @@ export function DraftSummary(props:Props) {
     </> : null}
     {editing && snapshot && document ? <RecorderDraftHost document={document} title="Meeting Summary"
       initial={text} onClose={()=>setEditing(false)} onCommitted={setSnapshot} /> : null}
-  </View>;
+  </ScrollView>;
 }

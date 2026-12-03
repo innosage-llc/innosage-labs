@@ -4,7 +4,7 @@ import { defaultMinSize, semantics } from '@expo/ui/jetpack-compose/modifiers';
 import type { ReaderCommand } from './reader-controls';
 import { useTheme } from './theme';
 
-export function ReaderDock({ commands }: { commands: ReaderCommand[] }) {
+export function ReaderDock({ commands }: { commands: ReaderCommand[]; label?: string }) {
   const { mode, palette, spacing } = useTheme();
   return <View style={{ alignItems: 'center', paddingHorizontal: spacing.sm, paddingVertical: spacing.sm }}>
     <Host matchContents colorScheme={mode} seedColor={palette.primary}>

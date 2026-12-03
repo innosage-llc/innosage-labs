@@ -7,6 +7,8 @@ export type ReaderCommand = {
 
 export type ReaderControls = {
   share?: ReaderCommand;
+  moreLabel?: string;
+  bottomLabel?: string;
   more: ReaderCommand[];
   bottom: ReaderCommand[];
 };
