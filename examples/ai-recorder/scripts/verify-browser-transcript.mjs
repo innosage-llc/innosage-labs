@@ -11,7 +11,11 @@ assert.ok(site && file && output, 'dist-directory|staging-url synthetic.m4a evid
 const hosted = mode === '--staging';
 if (hosted) assert.equal(site, 'https://recorder-staging.innosage.co/');
 else assert.ok(!site.includes('://'));
-const fixtureText = 'The blue notebook is on the table.';
+const firstPassage = 'The blue notebook is on the table.';
+const lastPassage = 'We will revisit this decision during the next interview.';
+const fixtureText = [firstPassage, ...Array.from({length: 32}, (_, i) =>
+  `Interview excerpt ${i + 1}. We returned to the recording to check the wording before sharing our notes with the team.`
+), lastPassage].join('\n\n');
 const bytes = await readFile(file);
 const server = hosted ? undefined : await serveExport(resolve(site));
 await mkdir(output, { recursive: true });
@@ -113,9 +117,64 @@ try {
     assert.equal(uploads,1,'returning and reopening should recover the same upload');
   }
   await page.getByRole('button',{name:'Edit transcript',exact:true}).waitFor({timeout:hosted ? 240000 : 18000});
-  const original = hosted ? /notebook|meeting|agenda/i : fixtureText;
+  const original = hosted ? /notebook|meeting|agenda/i : firstPassage;
   await page.getByText(original).first().waitFor();
   const requestCount = writes.length;
+  const moreActions = page.getByRole('button', {name:'More transcript actions'});
+  if (!hosted) {
+    const scroller = page.getByTestId('transcript-scroll');
+    const edit = page.getByRole('button', {name:'Edit transcript', exact:true});
+    const share = page.getByRole('button', {name:'Share transcript', exact:true});
+    const summarize = page.getByRole('button', {name:'Summarize', exact:true});
+    const rect = async control => {
+      const bounds = await control.boundingBox();
+      assert.ok(bounds);
+      return bounds;
+    };
+    for (const viewport of [{width:390,height:844},{width:1240,height:900}]) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await scroller.evaluate(node => { node.scrollTop = 0; });
+      const top = await rect(share), bottom = await rect(edit);
+      for (const fraction of [0.5, 1]) {
+        const y = await scroller.evaluate((node, value) => {
+          node.scrollTop = (node.scrollHeight - node.clientHeight) * value;
+          return node.scrollTop;
+        }, fraction);
+        assert.ok(y > viewport.height / 2, 'fixture must exceed one viewport');
+        assert.deepEqual(await rect(share), top, 'sharing moved with the transcript');
+        assert.deepEqual(await rect(edit), bottom, 'editing moved with the transcript');
+        assert.ok(top.y + top.height < bottom.y && bottom.y + bottom.height <= viewport.height);
+        assert.ok((await rect(summarize)).y >= bottom.y - 2);
+        if (fraction === 1) {
+          const end = await rect(page.getByText(lastPassage,{exact:true}));
+          assert.ok(end.y + end.height <= bottom.y, 'the dock covers the final line');
+        }
+      }
+    }
+    const readingY = await scroller.evaluate(node => {
+      node.scrollTop = (node.scrollHeight - node.clientHeight) * 0.5;
+      return node.scrollTop;
+    });
+    await moreActions.click();
+    await page.getByRole('button',{name:'Transcribe again',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Transcribe again',exact:true}).waitFor({state:'hidden'});
+    await summarize.click();
+    await page.getByRole('button',{name:'Back to transcript',exact:true}).click();
+    await page.waitForFunction(y => Math.abs(document.querySelector('[data-testid="transcript-scroll"]').scrollTop - y) < 3, readingY);
+    // Exercise a browser without a native share target, including its actual Markdown download.
+    await page.evaluate(() => Object.defineProperty(navigator, 'canShare', {configurable:true, value:() => false}));
+    const downloadEvent = page.waitForEvent('download');
+    await share.click();
+    const file = await downloadEvent;
+    assert.ok(file.suggestedFilename().endsWith('.md'));
+    const exported = await readFile(await file.path(), 'utf8');
+    assert.ok(exported.includes(firstPassage) && exported.includes(lastPassage));
+    const notice = await rect(page.getByText('Markdown file saved.', {exact:true}));
+    assert.ok(notice.y >= 0 && notice.y + notice.height < (await rect(edit)).y, 'export feedback is visible while reading');
+
+  }
   await page.getByRole('button',{name:'Edit transcript',exact:true}).click();
   await page.getByRole('textbox',{name:'Transcript text'}).fill('Reviewed transcript from Library.');
   assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');
@@ -128,6 +187,7 @@ try {
   await row.first().click();
   await page.getByRole('button',{name:/Open transcript/i}).first().click();
   await page.getByText('Reviewed transcript from Library.',{exact:true}).waitFor();
+  await moreActions.click();
   await page.getByRole('button',{name:'View original',exact:true}).click();
   await page.getByText(original).first().waitFor();
   assert.equal(writes.length,requestCount, 'reopening contacted transcription');

@@ -458,3 +458,33 @@ body.carbon-landing {
     color: inherit !important;
   }
 }
+
+/* Saved transcript commands stay outside the scrolling document. */
+.reader-header-actions, .reader-dock { display: inline-flex; align-items: center; flex-shrink: 0; }
+/* The reader restores its own scroll position when its toolbar returns. */
+#saved-transcript-reader { overflow-anchor: none; }
+.reader-header-actions { gap: 4px; }
+.reader-header-actions details { position: relative; }
+.reader-header-actions > button, .reader-header-actions summary, .reader-menu button, .reader-dock button {
+  min-height: 44px; font: inherit; color: var(--carbon-ink); border: 0; background: transparent; cursor: pointer;
+}
+.reader-header-actions > button, .reader-header-actions summary {
+  display: grid; place-items: center; min-width: 44px; border-radius: 50%; list-style: none;
+}
+.reader-header-actions summary::-webkit-details-marker { display: none; }
+.reader-header-actions summary:focus-visible { outline: 2px solid var(--carbon-focus); outline-offset: 2px; }
+.reader-menu {
+  position: absolute; z-index: 2; inset-block-start: calc(100% + 4px); inset-inline-end: 0;
+  min-width: 185px; max-width: calc(100vw - 32px); padding: 4px;
+  border-radius: 12px; border: 1px solid var(--carbon-border); background: var(--carbon-surface-low);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 12%);
+}
+.reader-menu button { display: block; width: 100%; text-align: start; padding: 0 12px; border-radius: 8px; }
+.reader-dock {
+  align-self: center; justify-content: center; gap: 4px; max-width: calc(100% - 24px);
+  margin: 6px 12px max(12px, env(safe-area-inset-bottom)); padding: 4px; border-radius: 28px;
+  background: var(--carbon-surface); box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
+}
+.reader-dock button { padding: 0 16px; font-weight: 600; border-radius: 22px; }
+.reader-header-actions :is(button,summary):hover, .reader-dock button:hover { background: var(--carbon-surface-high); }
+.reader-header-actions button:disabled, .reader-dock button:disabled { opacity: .5; cursor: default; }

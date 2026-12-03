@@ -209,6 +209,35 @@ test('Android store profile is production-only and independent of the internal A
   }
 });
 
+test('the internal TestFlight archive has release symbols and stays separate from both public store profiles', () => {
+  const inputs = {
+    RECORDER_IOS_INTERNAL_TESTFLIGHT: '1', EXPO_PUBLIC_RECORDER_GATEWAY_URL: approved.staging,
+    EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL: approved.production,
+  };
+  const saved = { ...process.env };
+  try {
+    Object.assign(process.env, inputs);
+    const config = { ios: { infoPlist: { NSMicrophoneUsageDescription: 'Record' } } };
+    const result = configureApp({ config });
+    assert.deepEqual(result.platforms, ['ios']);
+    assert.equal(result.ios.infoPlist.ITSAppUsesNonExemptEncryption, false);
+    assert.equal(result.ios.infoPlist.RecorderInternalTestFlight, true);
+    assert.ok(result.plugins.includes('./plugins/withRecorderArchiveSymbols'));
+    for (const name of ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE']) {
+      process.env[name] = '1';
+      assert.throws(() => configureApp({ config }), /Internal TestFlight/);
+      delete process.env[name];
+    }
+    process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL = 'https://example.invalid';
+    assert.throws(() => configureApp({ config }), /Internal TestFlight/);
+  } finally {
+    for (const name of [...Object.keys(inputs), 'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE']) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  }
+});
+
 test('guest erasure never provisions and retains the original credential until confirmed', async () => {
   const storage = new Map();
   let provisionCount = 0;

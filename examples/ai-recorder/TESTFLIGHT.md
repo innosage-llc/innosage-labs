@@ -36,6 +36,12 @@ For a Release device archive, the generated app target includes the React, React
 
 Before distributing an Xcode archive, run `python3 scripts/verify-ios-archive.py "/path/to/Recorder.xcarchive"`. It checks the signed app's actual plist, code signature and matching dSYM for the app and each embedded framework. Keep the archive for crash symbolication. For an already-uploaded build with a missing declaration, record the confirmed answer on that specific build in App Store Connect.
 
+## Internal reader verification
+
+For an internal-only TestFlight build with the complete transcript toolbar, set `RECORDER_IOS_INTERNAL_TESTFLIGHT=1`, `EXPO_PUBLIC_RECORDER_GATEWAY_URL` to the tracked staging URL, and `EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL` to the tracked production URL in `recorder-free-targets.json`. Use these inputs for both prebuild and archive. This profile uses the established internal service selector and explicit submission flow. Summaries require the tester’s configured key. It embeds the same release dSYMs and encryption declaration as the public archive.
+
+Check that the signed app has the boolean `RecorderInternalTestFlight=true` and run `scripts/verify-ios-archive.py`. Distribute with Xcode’s **TestFlight Internal Only** option (export plist `testFlightInternalTestingOnly=true`, `uploadSymbols=true`) to the existing internal group. The regular `testflight` store profile continues to use Production Free.
+
 ## Commands after account/project/signing prerequisites are authorized
 
 Run from `examples/ai-recorder`, using the official `eas-cli` npm package:

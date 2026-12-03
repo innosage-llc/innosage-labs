@@ -26,20 +26,20 @@ function TranscriptionOption({ label, value, enabled, onCheckedChange }: Recorde
   </Host>;
 }
 
+export function confirmRetranscription(onPress: () => void, earlierService = false) {
+  confirmRecorderAction(
+    earlierService ? 'Transcribe a new copy' : 'Transcribe again',
+    earlierService
+      ? 'This keeps the earlier job and adds a copy to Library. You can review the upload before sending any audio.'
+      : 'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
+    'Continue', onPress,
+  );
+}
+
 export function RetranscribeAction({ onPress, disabled, earlierService = false }: { onPress: () => void; disabled: boolean; earlierService?: boolean }) {
   const title = earlierService ? 'Transcribe a new copy' : 'Transcribe again';
-  function confirmRetranscription() {
-    confirmRecorderAction(
-      title,
-      earlierService
-        ? 'This keeps the earlier job and adds a copy to Library. You can review the upload before sending any audio.'
-        : 'Transcribing again creates a new copy in Library and keeps your previous transcript. You can choose settings before sending.',
-      'Continue', onPress,
-    );
-  }
-
   return <ActionButton title={title} variant={earlierService ? 'outlined' : 'text'} fullWidth={earlierService}
-    disabled={disabled} onPress={confirmRetranscription} />;
+    disabled={disabled} onPress={() => confirmRetranscription(onPress, earlierService)} />;
 }
 
 export function SpeakerIdentificationNotice({ message }: { message: string }) {

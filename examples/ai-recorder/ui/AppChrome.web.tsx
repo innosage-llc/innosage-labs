@@ -1,16 +1,52 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
 import { destinations, type RootDestination } from './navigation';
 import { ActionButton } from './ActionButton';
 import type { AppHeaderProps } from './AppChrome';
 import { RecorderGlyph } from './RecorderGlyph';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
+import type { ReaderControls } from './reader-controls';
 
 const navIcons: Record<RootDestination, RecorderGlyphName> = {
   record: 'mic',
   library: 'folder',
   settings: 'settings',
 };
+
+function ReaderHeaderActions({ share, more }: ReaderControls) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const menu = disclosure.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
+  function closeMenu() {
+    if (disclosure.current) disclosure.current.open = false;
+    trigger.current?.focus();
+  }
+  return <div className="reader-header-actions">
+    {share ? <button type="button" aria-label={share.label} title={share.label} disabled={share.disabled} onClick={share.onPress}>
+      <RecorderGlyph name="share" />
+    </button> : null}
+    {more.length ? <details ref={disclosure} onToggle={event => setExpanded(event.currentTarget.open)}
+      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+      onKeyUp={event => {
+        if (event.key === 'Escape' && disclosure.current?.open) {
+          event.preventDefault(); event.stopPropagation(); closeMenu();
+        }
+      }}>
+      <summary ref={trigger} role="button" aria-expanded={expanded} aria-label="More transcript actions" title="More transcript actions"><RecorderGlyph name="more_horiz" /></summary>
+      <div className="reader-menu">{more.map(command => <button key={command.label} type="button" disabled={command.disabled}
+        onClick={() => { closeMenu(); command.onPress(); }}>{command.label}</button>)}</div>
+    </details> : null}
+  </div>;
+}
 
 export function AppHeader({
   title,
@@ -20,6 +56,7 @@ export function AppHeader({
   compactBack = false,
   quietTitle = false,
   libraryImport,
+  readerControls,
 }: AppHeaderProps) {
   const { palette, spacing, typography } = useTheme();
 
@@ -78,6 +115,7 @@ export function AppHeader({
             />
           ) : null}
         </View>
+        {readerControls ? <ReaderHeaderActions {...readerControls} /> : null}
       </View>
     </View>
   );
@@ -122,6 +160,7 @@ const styles = StyleSheet.create({
   header: {
     width: '100%',
     borderBottomWidth: 1,
+    zIndex: 1,
   },
   headerInner: {
     width: '100%',
