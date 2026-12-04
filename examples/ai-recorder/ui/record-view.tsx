@@ -3,7 +3,6 @@ import { AccessibilityInfo, Linking, Platform, ScrollView, Text, useWindowDimens
 import { Host, ListItem, Text as NativeText } from '@expo/ui';
 import { ActionButton } from './ActionButton';
 import { RecordControl } from './RecordControl';
-import { RECORD_CONTROL_SIZE } from './RecordingTransport';
 import { RecorderGlyph } from './RecorderGlyph';
 import type { CapturePhase } from './navigation';
 import { hasSavedFeedback, microphonePermissionMessage } from './recordFeedback';
@@ -28,7 +27,6 @@ export function RecordView({
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
-  const [viewportHeight, setViewportHeight] = useState(0);
   const [settingsOpenFailed, setSettingsOpenFailed] = useState(false);
   const recording = phase === 'recording';
   const saved = hasSavedFeedback(phase, savedUri, message);
@@ -56,28 +54,25 @@ export function RecordView({
   const hasMessage = Boolean(message && !saved);
   const hasCaptureOptions = Boolean(captureOptions);
   const reserveTimer = recording || (Platform.OS !== 'web' && !hasMessage);
-  // Keep the timer in the native layout before recording so larger text and short screens
-  // reserve exactly the space they will need when the button switches to Stop.
-  const anchorTop = Math.max(spacing.lg, Math.round((viewportHeight - RECORD_CONTROL_SIZE) * 0.45));
-  const statusSlotMinHeight = Math.max(0, anchorTop - spacing.lg);
+  const hideHelper = android && recording;
 
   return (
     <ScrollView
       style={{ flex: 1 }}
-      onLayout={({ nativeEvent }) => setViewportHeight(nativeEvent.layout.height)}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
+        flexGrow: 1,
         paddingHorizontal: spacing.lg,
         paddingTop: spacing.lg,
         paddingBottom: spacing.xxl,
         gap: spacing.lg,
       }}
     >
-      <View style={{ alignItems: 'center', alignSelf: 'stretch' }}>
+      {/* Center the control in the initial layout. The two sections share spare
+          height and retain their natural size when the page needs to scroll. */}
+      <View style={{ flexGrow: hasCaptureOptions ? 0 : 2, justifyContent: 'flex-end', alignItems: 'center' }}>
         <View
           style={{
-            minHeight: statusSlotMinHeight,
-            justifyContent: 'flex-end',
             alignItems: 'center',
             alignSelf: 'stretch',
             gap: spacing.md,
@@ -141,71 +136,75 @@ export function RecordView({
           {...(Platform.OS === 'web' && recordDisabled && phase === 'idle' ? { unavailable: true } : {})}
         />
       </View>
-      {saved && android ? (
-        <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>
-          <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
-            <RecorderGlyph name="check" color={palette.inverseOnSurface} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Host matchContents={{ vertical: true }} colorScheme={mode}>
-              <ListItem onPress={onViewInLibrary} testID="last-recording-saved"
-                colors={{ containerColor: palette.inverseSurface, contentColor: palette.inverseOnSurface, supportingContentColor: palette.inversePrimary }}
-                supportingText={[savedTime, savedDuration].filter(Boolean).join(' · ') || undefined}
-                trailing={<NativeText textStyle={{ color: palette.inversePrimary, fontWeight: '600' }}>View in Library</NativeText>}>
-                <NativeText textStyle={{ fontWeight: '600', color: palette.inverseOnSurface }}>Last recording saved</NativeText>
-              </ListItem>
-            </Host>
-          </View>
-        </View>
-      ) : saved ? (
-        <View style={{ gap: spacing.sm }}>
-          <View style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: spacing.sm,
-            backgroundColor: palette.inverseSurface,
-            borderRadius: 12,
-            borderCurve: 'continuous',
-            paddingHorizontal: spacing.lg,
-            paddingVertical: spacing.md,
-          }}>
+      <View style={{ flexGrow: 3 }}>
+        {saved && android ? (
+          <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>
             <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
               <RecorderGlyph name="check" color={palette.inverseOnSurface} />
             </View>
-            <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.inverseOnSurface, fontWeight: '600', flexShrink: 1 }]}>
-              {message}
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Host matchContents={{ vertical: true }} colorScheme={mode}>
+                <ListItem onPress={onViewInLibrary} testID="last-recording-saved"
+                  colors={{ containerColor: palette.inverseSurface, contentColor: palette.inverseOnSurface, supportingContentColor: palette.inversePrimary }}
+                  supportingText={[savedTime, savedDuration].filter(Boolean).join(' · ') || undefined}
+                  trailing={<NativeText textStyle={{ color: palette.inversePrimary, fontWeight: '600' }}>View in Library</NativeText>}>
+                  <NativeText textStyle={{ fontWeight: '600', color: palette.inverseOnSurface }}>Last recording saved</NativeText>
+                </ListItem>
+              </Host>
+            </View>
           </View>
-          <ActionButton title="View in Library" icon="folder" variant="tonal" onPress={onViewInLibrary} />
-        </View>
-      ) : iosBlockedMic ? (
-        <View style={{ alignItems: 'center', gap: spacing.sm }}>
-          <View style={{ alignSelf: largeText ? 'stretch' : 'center' }}>
-            <ActionButton title="Open Settings" variant="primary" fullWidth={largeText} onPress={openAppSettings} />
+        ) : saved ? (
+          <View style={{ gap: spacing.sm }}>
+            <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: spacing.sm,
+              backgroundColor: palette.inverseSurface,
+              borderRadius: 12,
+              borderCurve: 'continuous',
+              paddingHorizontal: spacing.lg,
+              paddingVertical: spacing.md,
+            }}>
+              <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
+                <RecorderGlyph name="check" color={palette.inverseOnSurface} />
+              </View>
+              <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.inverseOnSurface, fontWeight: '600', flexShrink: 1 }]}>
+                {message}
+              </Text>
+            </View>
+            <ActionButton title="View in Library" icon="folder" variant="tonal" onPress={onViewInLibrary} />
           </View>
-          {settingsOpenFailed ? (
-            <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-              Could not open Settings automatically. Follow the steps above in iPhone Settings.
-            </Text>
-          ) : null}
-        </View>
-      ) : android && recording ? null : (
-        <Text
-          accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
-          style={[
-            typography.body,
-            { color: palette.onSurfaceVariant, textAlign: 'center' },
-            Platform.OS === 'web' ? { maxWidth: 520, alignSelf: 'center' } : undefined,
-          ]}
-        >
-          {helperText ?? (Platform.OS === 'web'
-            ? 'Record meeting audio in supported desktop browsers. Recordings are stored on this device.'
-            : ios && recording
-              ? 'Tap the square to stop and save.'
-              : 'Recordings are stored on this device.')}
-        </Text>
-      )}
+        ) : iosBlockedMic ? (
+          <View style={{ alignItems: 'center', gap: spacing.sm }}>
+            <View style={{ alignSelf: largeText ? 'stretch' : 'center' }}>
+              <ActionButton title="Open Settings" variant="primary" fullWidth={largeText} onPress={openAppSettings} />
+            </View>
+            {settingsOpenFailed ? (
+              <Text accessibilityLiveRegion="polite" style={[typography.dayLabel, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
+                Could not open Settings automatically. Follow the steps above in iPhone Settings.
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <Text
+            accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined}
+            importantForAccessibility={hideHelper ? 'no' : undefined}
+            style={[
+              typography.body,
+              { color: palette.onSurfaceVariant, textAlign: 'center' },
+              hideHelper ? { opacity: 0 } : undefined,
+              Platform.OS === 'web' ? { maxWidth: 520, alignSelf: 'center' } : undefined,
+            ]}
+          >
+            {helperText ?? (Platform.OS === 'web'
+              ? 'Record meeting audio in supported desktop browsers. Recordings are stored on this device.'
+              : ios && recording
+                ? 'Tap the square to stop and save.'
+                : 'Recordings are stored on this device.')}
+          </Text>
+        )}
+      </View>
     </ScrollView>
   );
 }

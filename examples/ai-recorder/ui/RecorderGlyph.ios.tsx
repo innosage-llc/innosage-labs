@@ -17,5 +17,12 @@ export function SwiftRecorderGlyph({ name, color }: RecorderGlyphProps) {
 
 export function RecorderGlyph(props: RecorderGlyphProps) {
   const { mode } = useTheme();
-  return <Host matchContents colorScheme={mode}><SwiftRecorderGlyph {...props} /></Host>;
+  const size = props.name === 'recording_clock' || props.name === 'audio_note' ? 16 : 22;
+  // Reserve the asset's slot in the React Native layout. A SwiftUI safe-area
+  // adjustment inside a scrolling row can otherwise displace its drawing.
+  return (
+    <Host colorScheme={mode} alignment="center" ignoreSafeArea="all" style={{ width: size, height: size }}>
+      <SwiftRecorderGlyph {...props} />
+    </Host>
+  );
 }
