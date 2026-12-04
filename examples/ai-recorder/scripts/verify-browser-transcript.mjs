@@ -88,14 +88,13 @@ try {
   await page.getByRole('button',{name:'Import audio',exact:true}).first().click();
   await (await chooser).setFiles(file);
   const row = page.getByRole('button',{name:new RegExp(basename(file).replaceAll('.','\\.'))});
-  if (!(await page.getByRole('button',{name:'Transcribe',exact:true}).isVisible())) await row.first().click();
-  await page.getByRole('button',{name:/^Transcribe( recording)?$/i}).first().click();
-  await page.getByText('Send a copy of this recording to InnoSage for transcription. The original stays on this device.', {exact:true}).waitFor();
-  const returnButton = page.getByRole('button', {name:'Back to recording details',exact:true});
+  await row.first().click();
+  await page.getByText('Audio is sent to InnoSage when you start transcription.', {exact:true}).waitFor();
+  const returnButton = page.getByRole('button', {name:'Back to Library',exact:true});
   assert.equal((await returnButton.innerText()).trim(), '', 'Back should have an accessible name and only a visible icon');
   assert.deepEqual(writes, []);
   permitSubmit = true;
-  await page.getByRole('button',{name:'Transcribe',exact:true}).last().click();
+  await page.getByRole('button',{name:'Send audio and transcribe',exact:true}).click();
   if (!hosted) {
     const checkStatus = page.getByRole('button',{name:'Check status',exact:true});
     await page.getByText('Queued',{exact:true}).waitFor();
@@ -107,24 +106,22 @@ try {
     await checkStatus.click();
     await page.getByText('Checking status…',{exact:true}).waitFor();
     assert.equal(await checkStatus.isDisabled(),true,'a pending status check cannot be started twice');
-    const back = page.getByRole('button',{name:'Back to recording details',exact:true});
+    const back = page.getByRole('button',{name:'Back to Library',exact:true});
     await back.click({timeout:2000});
     await page.getByRole('dialog').waitFor({state:'hidden',timeout:2000});
-    await page.getByLabel('Recording audio',{exact:true}).waitFor();
-    await page.getByRole('heading',{name:basename(file),exact:true}).waitFor();
+    await row.first().waitFor();
     nextStatus = 'COMPLETED';
     releaseStatus?.();
-    await page.getByRole('button',{name:'Transcribe',exact:true}).click();
+    await row.first().click();
     assert.equal(uploads,1,'returning and reopening should recover the same upload');
   }
-  await page.getByRole('button',{name:'Edit transcript',exact:true}).waitFor({timeout:hosted ? 240000 : 18000});
+  await page.getByRole('button',{name:'Share transcript',exact:true}).waitFor({timeout:hosted ? 240000 : 18000});
   const original = hosted ? /notebook|meeting|agenda/i : firstPassage;
   await page.getByText(original).first().waitFor();
   const requestCount = writes.length;
-  const moreActions = page.getByRole('button', {name:'More transcript actions'});
+  const moreActions = page.getByRole('button', {name:'More recording actions'});
   if (!hosted) {
     const scroller = page.getByTestId('transcript-scroll');
-    const edit = page.getByRole('button', {name:'Edit transcript', exact:true});
     const share = page.getByRole('button', {name:'Share transcript', exact:true});
     const summarize = page.getByRole('button', {name:'Summarize', exact:true});
     const rect = async control => {
@@ -136,7 +133,7 @@ try {
       await page.setViewportSize(viewport);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await scroller.evaluate(node => { node.scrollTop = 0; });
-      const top = await rect(share), bottom = await rect(edit);
+      const top = await rect(share), menu = await rect(moreActions);
       for (const fraction of [0.5, 1]) {
         const y = await scroller.evaluate((node, value) => {
           node.scrollTop = (node.scrollHeight - node.clientHeight) * value;
@@ -144,12 +141,11 @@ try {
         }, fraction);
         assert.ok(y > viewport.height / 2, 'fixture must exceed one viewport');
         assert.deepEqual(await rect(share), top, 'sharing moved with the transcript');
-        assert.deepEqual(await rect(edit), bottom, 'editing moved with the transcript');
-        assert.ok(top.y + top.height < bottom.y && bottom.y + bottom.height <= viewport.height);
-        assert.ok((await rect(summarize)).y >= bottom.y - 2);
+        assert.deepEqual(await rect(moreActions), menu, 'editing menu moved with the transcript');
+        assert.ok(top.y < viewport.height / 4 && menu.y < viewport.height / 4);
         if (fraction === 1) {
           const end = await rect(page.getByText(lastPassage,{exact:true}));
-          assert.ok(end.y + end.height <= bottom.y, 'the dock covers the final line');
+          assert.ok(end.y + end.height <= viewport.height, 'the final line is cut off');
         }
       }
     }
@@ -161,8 +157,11 @@ try {
     await page.getByRole('button',{name:'Transcribe again',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('button',{name:'Transcribe again',exact:true}).waitFor({state:'hidden'});
+    const pane = name => page.getByRole('tab',{name,exact:true});
+    await pane('Summary').click();
     await summarize.click();
-    await page.getByRole('button',{name:'Back to transcript',exact:true}).click();
+    await page.getByRole('button',{name:'Back to summary',exact:true}).click();
+    await pane('Transcript').click();
     await page.waitForFunction(y => Math.abs(document.querySelector('[data-testid="transcript-scroll"]').scrollTop - y) < 3, readingY);
     await context.grantPermissions(['clipboard-read','clipboard-write'], {origin: new URL(server.url).origin});
     await page.evaluate(() => Object.defineProperty(navigator, 'canShare', {configurable:true, value:() => false}));
@@ -270,7 +269,7 @@ try {
   async function openSavedTranscript(tab) {
     await tab.getByRole('button',{name:'Library',exact:true}).click();
     await tab.getByRole('button',{name:new RegExp(basename(file).replaceAll('.','\\.'))}).first().click();
-    await tab.getByRole('button',{name:/Open transcript/i}).first().click();
+    await tab.getByRole('tab',{name:'Transcript',exact:true}).waitFor();
   }
   async function verifyEditedShare(screenshot) {
     await page.getByRole('button',{name:'Share transcript',exact:true}).click();
@@ -293,6 +292,7 @@ try {
     await editor.goto(server?.url ?? site);
     await openSavedTranscript(editor);
   }
+  await editor.getByRole('button',{name:'More recording actions',exact:true}).click();
   await editor.getByRole('button',{name:'Edit transcript',exact:true}).click();
   await editor.getByRole('textbox',{name:'Transcript text'}).fill(editedText);
   assert.equal(await editor.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');

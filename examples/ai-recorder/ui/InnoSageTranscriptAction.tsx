@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, Pressable, Switch as NativeSwitch, Text, V
 import type { RecorderSwitchProps } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
+import { RecordingEmptyState } from './recording-workspace';
 
 function TranscriptionOption({ label, value, enabled, onCheckedChange }: RecorderSwitchProps) {
   const { palette, mode, spacing, typography } = useTheme();
@@ -63,6 +64,7 @@ type Props = {
   canUseFree: boolean;
   supportsPro: boolean;
   publicMode?: boolean;
+  showEmptyState?: boolean;
   usePro: boolean;
   canChoosePro: boolean;
   proDenied: boolean;
@@ -86,7 +88,7 @@ type Props = {
 };
 
 export function InnoSageTranscriptAction({
-  loading, serviceReady, canUseFree, supportsPro, publicMode = false, usePro,
+  loading, serviceReady, canUseFree, supportsPro, publicMode = false, showEmptyState, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
   handoffUnconfirmed, checkedMessage, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
@@ -130,6 +132,24 @@ export function InnoSageTranscriptAction({
   if (canResumeUpload) uploadTitle = publicMode ? 'Send audio and resume' : 'Resume upload';
   else if (!publicMode && proDenied) uploadTitle = 'Retry Pro';
   else if (operationEnded) uploadTitle = publicMode ? 'Send audio and try again' : 'Start new transcription';
+  const options = !publicMode && canUpload && !lockedJob ? (
+    <View style={{ gap: spacing.xs }}>
+      {showProSwitch ? <TranscriptionOption label="Use Pro" value={usePro}
+        enabled={canChoosePro && canChangeOptions} onCheckedChange={onUsePro} /> : null}
+      <TranscriptionOption label="Identify speakers" value={identifySpeakers}
+        enabled={canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />
+    </View>
+  ) : null;
+  if (showEmptyState && !hasOperation && !busy && !proDenied && canUpload) {
+    return <RecordingEmptyState kind="transcript" onAction={onTranscribe}>
+      {options ? <View style={{ width: '100%', maxWidth: 284, marginTop: spacing.md }}>
+        <Text style={[typography.dayLabel, { color: palette.secondary }]}>
+          {[environment, plan, limit].filter(Boolean).join(' · ')}
+        </Text>
+        {options}
+      </View> : null}
+    </RecordingEmptyState>;
+  }
 
   return (
     <View style={{ gap: spacing.xl }}>
@@ -168,14 +188,7 @@ export function InnoSageTranscriptAction({
         </View>
       ) : null}
 
-      {!publicMode && canUpload && !lockedJob ? (
-        <View style={{ gap: spacing.xs }}>
-          {showProSwitch ? <TranscriptionOption label="Use Pro" value={usePro}
-            enabled={canChoosePro && canChangeOptions} onCheckedChange={onUsePro} /> : null}
-          <TranscriptionOption label="Identify speakers" value={identifySpeakers}
-            enabled={canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />
-        </View>
-      ) : null}
+      {options}
 
       {!serviceReady ? (
         <ActionButton title="Retry" variant="primary" onPress={onRetryService} />

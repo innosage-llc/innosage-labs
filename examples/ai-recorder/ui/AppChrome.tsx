@@ -24,19 +24,20 @@ export type AppHeaderProps = {
   backDisabled?: boolean;
   compactBack?: boolean;
   quietTitle?: boolean;
+  compactRecording?: boolean;
   leadingText?: string;
   confirmAction?: { label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean };
   libraryImport?: { importing: boolean; disabled: boolean; onPress: () => void };
   readerControls?: ReaderControls;
 };
 
-function ReaderMenu({ commands }: { commands: ReaderControls['more'] }) {
+function ReaderMenu({ commands, label = 'More transcript actions' }: { commands: ReaderControls['more']; label?: string }) {
   const [expanded, setExpanded] = useState(false);
   const { palette } = useTheme();
   return <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)} color={palette.surfaceContainer}>
     <DropdownMenu.Trigger>
       <IconButton onClick={() => setExpanded(true)} modifiers={[
-        defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: 'More transcript actions' }),
+        defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: label }),
       ]}><ComposeRecorderGlyph name="more_horiz" color={palette.onSurface} /></IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Items>
@@ -48,7 +49,7 @@ function ReaderMenu({ commands }: { commands: ReaderControls['more'] }) {
   </DropdownMenu>;
 }
 
-export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = false, quietTitle = false, libraryImport, readerControls }: AppHeaderProps) {
+export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = false, quietTitle = false, compactRecording, libraryImport, readerControls }: AppHeaderProps) {
   const { palette, mode } = useTheme();
   const isRoot = !onBack && ['Record', 'Library', 'Settings'].includes(title);
   return <>
@@ -68,7 +69,8 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
           </IconButton>
         </TopAppBar.NavigationIcon> : null}
         <TopAppBar.Title>
-          {isRoot ? <Text style={{ typography: 'headlineMedium' }}>{title}</Text>
+          {compactRecording ? <Text maxLines={1} overflow="ellipsis" style={{ typography: 'titleMedium' }}>{title}</Text>
+            : isRoot ? <Text style={{ typography: 'headlineMedium' }}>{title}</Text>
             : quietTitle ? <Text style={{ typography: 'bodyLarge' }}>{title}</Text> : <Text>{title}</Text>}
         </TopAppBar.Title>
         {libraryImport || readerControls ? <TopAppBar.Actions>
@@ -81,7 +83,7 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
             modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: readerControls.share.label })]}>
             <ComposeRecorderGlyph name="share" color={palette.onSurface} />
           </IconButton> : null}
-          {readerControls?.more.length ? <ReaderMenu commands={readerControls.more} /> : null}
+          {readerControls?.more.length ? <ReaderMenu commands={readerControls.more} label={readerControls.menuLabel} /> : null}
         </TopAppBar.Actions> : null}
       </TopAppBar>
     </Host>

@@ -15,7 +15,7 @@ const navIcons: Record<RootDestination, RecorderGlyphName> = {
   settings: 'settings',
 };
 
-function ReaderHeaderActions({ share, readShareMarkdown, more }: ReaderControls) {
+function ReaderHeaderActions({ share, readShareMarkdown, overflowShare, more, menuLabel = 'More transcript actions' }: ReaderControls) {
   const disclosure = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -32,8 +32,11 @@ function ReaderHeaderActions({ share, readShareMarkdown, more }: ReaderControls)
     trigger.current?.focus();
   }
   return <div className="reader-header-actions">
-    {share && readShareMarkdown
-      ? <TranscriptShare label={share.label} disabled={share.disabled} readMarkdown={readShareMarkdown} /> : null}
+    {share ? readShareMarkdown
+      ? <TranscriptShare label={share.label} disabled={share.disabled} readMarkdown={readShareMarkdown} />
+      : <button type="button" aria-label={share.label} title={share.label} disabled={share.disabled} onClick={share.onPress}>
+        <RecorderGlyph name="share" />
+      </button> : null}
     {more.length ? <details ref={disclosure} onToggle={event => setExpanded(event.currentTarget.open)}
       onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
       onKeyUp={event => {
@@ -41,9 +44,12 @@ function ReaderHeaderActions({ share, readShareMarkdown, more }: ReaderControls)
           event.preventDefault(); event.stopPropagation(); closeMenu();
         }
       }}>
-      <summary ref={trigger} role="button" aria-expanded={expanded} aria-label="More transcript actions" title="More transcript actions"><RecorderGlyph name="more_horiz" /></summary>
-      <div className="reader-menu">{more.map(command => <button key={command.label} type="button" disabled={command.disabled}
-        onClick={() => { closeMenu(); command.onPress(); }}>{command.label}</button>)}</div>
+      <summary ref={trigger} role="button" aria-expanded={expanded} aria-label={menuLabel} title={menuLabel}><RecorderGlyph name="more_horiz" /></summary>
+      <div className="reader-menu">
+        {more.map(command => <button key={command.label} type="button" disabled={command.disabled}
+          onClick={() => { closeMenu(); command.onPress(); }}>{command.label}</button>)}
+        {overflowShare ? <TranscriptShare {...overflowShare} inMenu /> : null}
+      </div>
     </details> : null}
   </div>;
 }
@@ -55,6 +61,7 @@ export function AppHeader({
   backDisabled = false,
   compactBack = false,
   quietTitle = false,
+  compactRecording = false,
   libraryImport,
   readerControls,
 }: AppHeaderProps) {
@@ -74,7 +81,7 @@ export function AppHeader({
         },
       ]}
     >
-      <View style={[styles.headerInner, compactBack && styles.compactHeader]}>
+      <View testID={compactRecording ? 'compact-recording-header' : undefined} style={[styles.headerInner, compactBack && styles.compactHeader]}>
         {onBack && compactBack ? (
           <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
             accessibilityState={{ disabled: backDisabled }} disabled={backDisabled} onPress={onBack}
@@ -96,8 +103,9 @@ export function AppHeader({
         <View style={[styles.titleRow, compactBack && { flex: 1 }, { gap: spacing.sm }]}>
           <Text
             accessibilityRole="header"
+            numberOfLines={compactRecording ? 1 : undefined}
             style={[
-              quietTitle ? typography.body : typography.title,
+              compactRecording ? typography.heading : quietTitle ? typography.body : typography.title,
               styles.title,
               { color: quietTitle ? palette.onSurfaceVariant : palette.onSurface },
             ]}

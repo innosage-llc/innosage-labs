@@ -6,21 +6,7 @@ export type RecordingSummary = {
   /** Actual capture time when known. Import time is only used for grouping. */
   recordedAt?: number;
   durationSeconds?: number;
-  hasSavedTranscript?: boolean;
 };
-
-/** Retain an offscreen row's measured layout until its own document is checked again. */
-export function updateTranscriptBadges(
-  previous: ReadonlySet<string>, recordingUris: ReadonlySet<string>, checked: ReadonlyMap<string, boolean>,
-): ReadonlySet<string> {
-  const next = new Set(previous);
-  for (const uri of previous) if (!recordingUris.has(uri)) next.delete(uri);
-  for (const [uri, saved] of checked) {
-    if (saved && recordingUris.has(uri)) next.add(uri);
-    else next.delete(uri);
-  }
-  return next.size === previous.size && [...next].every(uri => previous.has(uri)) ? previous : next;
-}
 
 export function recordingDate(timestamp?: number) {
   if (timestamp === undefined) return undefined;

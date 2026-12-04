@@ -28,6 +28,7 @@ type Props = {
   /** Creates a profile and assigns all turns of the reviewed speaker in this meeting. */
   onCreateAndAssign?: (window: VoiceWindow, name: string, consent: boolean) => Promise<void>;
   savedEdit?: ReactNode;
+  renderTimestamp?: (start?: string, end?: string) => ReactNode;
 };
 
 const localDevice = Platform.OS === 'web' ? 'this device' : 'this phone';
@@ -473,7 +474,7 @@ function hasWindowsForSpeaker(speakerId: string, windows: readonly VoiceWindow[]
   return excerptCount > 0;
 }
 
-export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onUndoSamples, onMatch, windows,
+export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onUndoSamples, onMatch, windows, renderTimestamp,
   onPreviewSample, onAddReviewedSample, onCreateAndAssign, savedEdit }: Props) {
   const { palette, spacing, typography } = useTheme();
   const [openTurn, setOpenTurn] = useState<{ index: number; speakerId: string }>();
@@ -1307,7 +1308,8 @@ export function DeviceSpeakerTurns({ turns, profiles, assignments, onAssign, onU
         const speakerHasWindows = speaker ? hasWindowsForSpeaker(speaker, windows) : false;
         const transcript = text ? <Text selectable style={body}>{text}</Text> : null;
         return <View key={index} style={{ gap: spacing.xs }}>
-          {time ? <Text style={[caption, { fontVariant: ['tabular-nums'] }]}>{time}</Text> : null}
+          {timestamp && renderTimestamp ? renderTimestamp(timestamp, endTimestamp)
+            : time ? <Text style={[caption, { fontVariant: ['tabular-nums'] }]}>{time}</Text> : null}
           {speaker ? <Pressable accessibilityRole="button"
             accessibilityLabel={profile ? `${profile.name}, ${label}` : label}
             accessibilityHint={onCreateAndAssign

@@ -488,6 +488,28 @@ body.carbon-landing {
 .reader-dock button { padding: 0 16px; font-weight: 600; border-radius: 22px; }
 .reader-header-actions :is(button,summary):hover, .reader-dock button:hover { background: var(--carbon-surface-high); }
 .reader-header-actions button:disabled, .reader-dock button:disabled { opacity: .5; cursor: default; }
+[data-testid="compact-recording-header"] .reader-header-actions > button,
+[data-testid="compact-recording-header"] .reader-header-actions summary,
+[data-testid="compact-recording-header"] .reader-menu button { min-height: 48px; min-width: 48px; }
+[data-testid="compact-recording-action"] [role="button"] { min-height: 48px; }
+.recorder-playback-range {
+  appearance: none; display: block; width: 100%; height: 48px; margin: 0;
+  background: transparent; color: var(--carbon-ink); cursor: pointer;
+}
+.recorder-playback-range:disabled { opacity: .5; cursor: default; }
+.recorder-playback-range:focus-visible { outline: 2px solid var(--carbon-focus); outline-offset: 2px; }
+.recorder-playback-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, currentColor var(--recorder-progress), var(--carbon-border) var(--recorder-progress));
+}
+.recorder-playback-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--carbon-border); }
+.recorder-playback-range::-moz-range-progress { height: 4px; border-radius: 2px; background: currentColor; }
+.recorder-playback-range::-webkit-slider-thumb {
+  appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: currentColor;
+}
+.recorder-playback-range::-moz-range-thumb {
+  width: 12px; height: 12px; border: 0; border-radius: 50%; background: currentColor;
+}
 
 .transcript-share-dialog {
   box-sizing: border-box; width: min(380px, calc(100% - 32px));

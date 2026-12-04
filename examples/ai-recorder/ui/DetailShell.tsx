@@ -5,7 +5,7 @@ import { useTheme } from './theme';
 import { ReaderDock } from './ReaderDock';
 import type { ReaderControls } from './reader-controls';
 
-export type DetailShellProps = { title: string; onBack: () => void; backLabel: string; backDisabled?: boolean; compactBack?: boolean; quietTitle?: boolean; readerControls?: ReaderControls; children: ReactNode };
+export type DetailShellProps = { title: string; onBack: () => void; backLabel: string; backDisabled?: boolean; compactBack?: boolean; quietTitle?: boolean; compactRecording?: boolean; readerControls?: ReaderControls; children: ReactNode };
 export function DetailShell({ children, readerControls, ...header }: DetailShellProps) {
   const { palette } = useTheme();
   return <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>

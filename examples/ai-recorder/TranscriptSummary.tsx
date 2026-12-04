@@ -177,32 +177,49 @@ export function TranscriptSummary({ original, hasRevision, readRevision, output,
   );
 }
 
-export function SavedRecordingSummary({ recording, recordingTitle, onClose, backLabel = 'Back to recording details' }: {
-  recording: File;
+type SavedSummaryState = { status: 'loading' | 'empty' | 'error' } | { status: 'ready'; summary: Summary };
+
+export function useSavedRecordingSummary(recording: File | undefined, paused = false) {
+  const [state, setState] = useState<SavedSummaryState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!recording || paused) return;
+    let current = true;
+    setState({ status: 'loading' });
+    void readSavedRecordingSummary(recording).then(saved => {
+      if (current) setState(saved ? { status: 'ready', summary: saved } : { status: 'empty' });
+    }, () => {
+      if (current) setState({ status: 'error' });
+    });
+    return () => { current = false; };
+  }, [recording, paused, attempt]);
+  return { state, retry: () => setAttempt(value => value + 1) };
+}
+
+type SavedSummaryReaderProps = {
   recordingTitle: string;
   onClose: () => void;
   backLabel?: string;
+  inline?: boolean;
+};
+
+export function SavedRecordingSummary({ recording, ...props }: SavedSummaryReaderProps & { recording: File }) {
+  const load = useSavedRecordingSummary(recording);
+  return <SavedSummaryReader {...props} load={load} />;
+}
+
+export function SavedSummaryReader({ load, recordingTitle, onClose, backLabel = 'Back to recording details', inline }: SavedSummaryReaderProps & {
+  load: ReturnType<typeof useSavedRecordingSummary>;
 }) {
   const { palette, spacing, typography } = useTheme();
   const android = Platform.OS === 'android';
-  const [summary, setSummary] = useState<Summary>();
-  const [message, setMessage] = useState('Opening saved summary…');
-  useEffect(() => {
-    let current = true;
-    void readSavedRecordingSummary(recording).then(saved => {
-      if (!current) return;
-      setSummary(saved);
-      setMessage(saved ? '' : 'No readable summary is saved on this device.');
-    }, () => {
-      if (current) setMessage('Could not read the saved summary.');
-    });
-    return () => { current = false; };
-  }, [recording]);
-  return <Modal onRequestClose={onClose}>
-    <DetailShell title="Summary" quietTitle backLabel={backLabel} onBack={onClose}>
-      <ScrollView contentContainerStyle={{ padding: spacing.xxl, gap: spacing.md }}>
-        <Text accessibilityRole={android ? 'header' : undefined}
-          style={android ? [typography.title, { color: palette.text }] : [typography.dayLabel, { color: palette.muted }]}>{recordingTitle}</Text>
+  const { state, retry } = load;
+  const summary = state.status === 'ready' ? state.summary : undefined;
+  const message = state.status === 'loading' ? 'Opening saved summary…'
+    : state.status === 'error' ? 'Could not read the saved summary.' : 'No summary is saved on this device.';
+  const content = <>
+        {!inline ? <Text accessibilityRole={android ? 'header' : undefined}
+          style={android ? [typography.title, { color: palette.text }] : [typography.dayLabel, { color: palette.muted }]}>{recordingTitle}</Text> : null}
         {summary ? <>
           {!android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>
             {summary.recipe === 'custom' ? 'Custom summary' : 'Meeting summary'}
@@ -212,7 +229,16 @@ export function SavedRecordingSummary({ recording, recordingTitle, onClose, back
             {summary.model} · {summary.source === 'revision' ? 'Saved revision' : 'Original transcript'}
           </Text>
           {android ? <SavedSummarySections summary={summary} /> : <CitedSummary summary={summary} />}
-        </> : <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>{message}</Text>}
+        </> : <>
+          <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>{message}</Text>
+          {state.status === 'error' ? <ActionButton title="Retry opening summary" variant="tonal" onPress={retry} /> : null}
+        </>}
+  </>;
+  if (inline) return content;
+  return <Modal onRequestClose={onClose}>
+    <DetailShell title="Summary" quietTitle backLabel={backLabel} onBack={onClose}>
+      <ScrollView contentContainerStyle={{ padding: spacing.xxl, gap: spacing.md }}>
+        {content}
       </ScrollView>
     </DetailShell>
   </Modal>;

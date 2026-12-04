@@ -18,6 +18,7 @@ type ShareStatus = Awaited<ReturnType<ReturnType<typeof recorderSummaryPublicati
 type Props = SummaryProps & {
   recordingUri:string;
   readRevisionWithId():Promise<{text:string; sourceRevision?:number}>;
+  openSavedInDraft?: boolean;
 };
 
 export function DraftSummary(props:Props) {
@@ -51,7 +52,10 @@ export function DraftSummary(props:Props) {
     void (async () => {
       const doc = await createDraftDocument(new File(recordingUri),'summary');
       const saved = await loadSummaryDocument(doc, () => readLegacyRecordingSummary(new File(outputUri)));
-      if (alive) { setDocument(doc); setSnapshot(saved); setMessage(''); }
+      if (alive) {
+        setDocument(doc); setSnapshot(saved); setMessage('');
+        if (saved && props.openSavedInDraft) setEditing(true);
+      }
     })().catch(() => { if (alive) setMessage('Could not read the saved summary. Your local files have not been replaced.'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };

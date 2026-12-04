@@ -141,6 +141,11 @@ export const spacing = {
 } as const;
 
 export const typography = {
+  recordingEmptyHeading: {
+    fontSize: 21,
+    lineHeight: 28,
+    fontWeight: '500' as const,
+  },
   title: {
     fontSize: 24,
     lineHeight: 32,
