@@ -4,9 +4,9 @@ import { useTheme } from './theme';
 
 export function LibraryDisclosure({ color }: { color: string }) {
   const { mode } = useTheme();
-  return <Host matchContents colorScheme={mode}>
+  return <Host colorScheme={mode} alignment="center" ignoreSafeArea="all" style={{ width: 16, height: 16 }}>
     <Image systemName="chevron.forward" modifiers={[
-      font({ textStyle: 'footnote', weight: 'semibold' }), foregroundStyle(color), accessibilityHidden(true),
+      font({ size: 13, weight: 'semibold' }), foregroundStyle(color), accessibilityHidden(true),
     ]} />
   </Host>;
 }
