@@ -19,3 +19,9 @@ The Founder confirmed native sharing already meets the need. The prepared
 handoff and the detached-scroll guard now run only on Web. Android and iOS
 use the same native share commands, transfer modules, and Markdown data as
 before. Reuse the existing serializer for the Web handoff.
+
+Pre-merge independent review found two browser edge cases. The share dialog
+now captures Escape while a transfer is pending, including when the active
+button has lost focus. Web share also reads the committed sidecar directly
+from IndexedDB so the first revision saved in another tab is exported.
+Chrome covered both cases from the Recorder reader.

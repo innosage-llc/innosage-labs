@@ -215,13 +215,27 @@ try {
     assert.ok(await download.isEnabled());
     await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, 'writeText'));
 
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {configurable:true, value:() =>
+        new Promise(resolve => { window.finishClipboardWrite = resolve; })});
+    });
+    await copy.click();
+    await page.waitForFunction(() => typeof window.finishClipboardWrite === 'function');
+    assert.equal(await copy.isDisabled(), true);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    await share.waitFor();
+    assert.equal(await share.evaluate(button => document.activeElement === button), true);
+    await page.evaluate(() => {
+      window.finishClipboardWrite();
+      Reflect.deleteProperty(navigator.clipboard, 'writeText');
+    });
+
     // The OS picker is simulated here. It gets one file during the click gesture.
     let automaticDownloads = 0;
     const onDownload = () => { automaticDownloads++; };
     page.on('download', onDownload);
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({state:'hidden'});
-    assert.equal(await share.evaluate(button => document.activeElement === button), true);
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'canShare', {configurable:true, value:({files}) =>
         files.length === 1 && files[0].type === 'text/markdown' && files[0].name.endsWith('.md')});
@@ -253,32 +267,49 @@ try {
     page.off('download',onDownload);
     await page.setViewportSize({width:1240,height:900});
   }
-  await page.getByRole('button',{name:'Edit transcript',exact:true}).click();
-  await page.getByRole('textbox',{name:'Transcript text'}).fill(editedText);
-  assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');
-  await page.getByRole('button',{name:'Save revision',exact:true}).click();
-  await page.getByText('Revision saved on this device.',{exact:true}).waitFor();
-  await page.getByRole('textbox',{name:'Transcript text'}).waitFor({state:'hidden'});
-  await page.getByText(editedText,{exact:true}).first().waitFor();
-  await page.reload();
-  await page.getByRole('button',{name:'Library',exact:true}).click();
-  await row.first().click();
-  await page.getByRole('button',{name:/Open transcript/i}).first().click();
-  await page.getByText(editedText,{exact:true}).waitFor();
-  if (!hosted) {
+  async function openSavedTranscript(tab) {
+    await tab.getByRole('button',{name:'Library',exact:true}).click();
+    await tab.getByRole('button',{name:new RegExp(basename(file).replaceAll('.','\\.'))}).first().click();
+    await tab.getByRole('button',{name:/Open transcript/i}).first().click();
+  }
+  async function verifyEditedShare(screenshot) {
     await page.getByRole('button',{name:'Share transcript',exact:true}).click();
     const dialog = page.getByRole('dialog',{name:'Share transcript',exact:true});
     await dialog.getByRole('button',{name:'Copy Markdown'}).click();
     await dialog.getByText('Markdown copied. Paste it into your chat.',{exact:true}).waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert.ok(copied.includes('Transcript source: Edited (saved revision)') && copied.endsWith(editedText));
-    assert.ok(!copied.includes(firstPassage), 'Share must use the reopened revision');
+    assert.ok(!copied.includes(firstPassage), 'Share must read the latest committed revision');
     const downloadEvent = page.waitForEvent('download');
     await dialog.getByRole('button',{name:'Download Markdown'}).click();
     assert.equal(await readFile(await (await downloadEvent).path(),'utf8'),copied);
-    await page.screenshot({path:resolve(output,'transcript-share.png'),animations:'disabled'});
+    if (screenshot) await page.screenshot({path:resolve(output,'transcript-share.png'),animations:'disabled'});
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
   }
+
+  // Keep one reader open before the first edit is committed in another tab.
+  const editor = hosted ? page : await context.newPage();
+  if (!hosted) {
+    await editor.goto(server?.url ?? site);
+    await openSavedTranscript(editor);
+  }
+  await editor.getByRole('button',{name:'Edit transcript',exact:true}).click();
+  await editor.getByRole('textbox',{name:'Transcript text'}).fill(editedText);
+  assert.equal(await editor.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');
+  await editor.getByRole('button',{name:'Save revision',exact:true}).click();
+  await editor.getByText('Revision saved on this device.',{exact:true}).waitFor();
+  await editor.getByRole('textbox',{name:'Transcript text'}).waitFor({state:'hidden'});
+  await editor.getByText(editedText,{exact:true}).first().waitFor();
+  if (!hosted) {
+    await editor.close();
+    await page.bringToFront();
+    await page.getByText(firstPassage,{exact:true}).waitFor();
+    await verifyEditedShare(false);
+  }
+  await page.reload();
+  await openSavedTranscript(page);
+  await page.getByText(editedText,{exact:true}).waitFor();
+  if (!hosted) await verifyEditedShare(true);
   await moreActions.click();
   await page.getByRole('button',{name:'View original',exact:true}).click();
   await page.getByText(original).first().waitFor();

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   canShareTranscriptFile,
   downloadTranscriptFile,
@@ -23,6 +23,24 @@ export function TranscriptShare({ label, disabled, readMarkdown }: Props) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    function handleEscape(event: KeyboardEvent) {
+      const element = dialog.current;
+      if (event.key !== 'Escape' || !element?.open) return;
+      // The reader also closes on Escape keyup. Capture it even when a
+      // pending transfer disables the focused button.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type === 'keyup') element.close();
+    }
+    window.addEventListener('keydown', handleEscape, true);
+    window.addEventListener('keyup', handleEscape, true);
+    return () => {
+      window.removeEventListener('keydown', handleEscape, true);
+      window.removeEventListener('keyup', handleEscape, true);
+    };
+  }, []);
 
   function isOpen(current: object) {
     return dialog.current?.open && session.current === current;
@@ -83,17 +101,7 @@ export function TranscriptShare({ label, disabled, readMarkdown }: Props) {
       <RecorderGlyph name="share" />
     </button>
     <dialog ref={dialog} className="transcript-share-dialog" aria-labelledby={heading}
-      onClose={() => { if (!dialog.current?.open) setSnapshot(undefined); }}
-      onKeyDown={event => {
-        // Keep Escape inside this dialog until keyup. The reader's outer modal
-        // also listens for Escape on keyup to close the entire transcript.
-        if (event.key === 'Escape') event.preventDefault();
-      }}
-      onKeyUp={event => {
-        if (event.key !== 'Escape') return;
-        event.stopPropagation();
-        event.currentTarget.close();
-      }}>
+      onClose={() => { if (!dialog.current?.open) setSnapshot(undefined); }}>
       <h2 id={heading} ref={headingRef} tabIndex={-1}>{label}</h2>
       <p>{canCopy
         ? 'Copy the Markdown and paste it into Codex or ChatGPT. To attach a file, download the .md.'

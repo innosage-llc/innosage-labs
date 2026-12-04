@@ -2,7 +2,7 @@ import type { File as RecordingFile } from './recorderFiles.web';
 import type { TransferOutcome } from './transcriptTransfer';
 
 export async function readTranscriptSidecar(file: RecordingFile) {
-  return file.exists ? file.text() : undefined;
+  return file.textIfPresent();
 }
 
 export function transcriptMarkdownFile(filename: string, markdown: string) {
