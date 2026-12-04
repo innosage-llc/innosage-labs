@@ -54,14 +54,16 @@ test('iOS seek uses a 0-to-duration range rather than SwiftUI default 0-to-1', (
   const seek = files.get(resolve(root, 'PlaybackSeek.ios.tsx'));
   assert.match(seek, /<Slider \{\.\.\.props\} min=\{0\}/);
   assert.match(seek, /enabled, label, onValueChangeFinished, \.\.\.props/);
-  assert.match(files.get(resolve(root, 'App.tsx')), /<RecordingDetail\b[\s\S]*?seek=\{detailOwnsPlayer[^\n]*\{\s*max: playback\.duration/);
-  assert.match(files.get(resolve(root, 'ui/recording-detail.native.tsx')), /<PlaybackSeek\s+\{\.\.\.seek\}/);
+  const app = files.get(resolve(root, 'App.tsx'));
+  assert.match(app, /const seek = detailOwnsPlayer[^\n]*\{\s*max: playback\.duration/);
+  assert.match(app, /<CompactRecordingPlayer\b[^>]*seek=\{seek\}/);
+  assert.match(files.get(resolve(root, 'ui/recording-workspace.tsx')), /<PlaybackSeek\s+\{\.\.\.seek\}/);
 });
 
 test('Android retains its Compose controls and bounded native uploader', () => {
   const files = graph('android');
   for (const name of ['ProSettings.tsx', 'PlaybackSeek.tsx', 'RecorderSwitch.tsx', 'NativeUpload.native.ts', 'ui/RecordControl.android.tsx',
-    'ui/recording-detail.native.tsx', 'ui/RecordingDetailControls.tsx', 'ui/GuestErasureSettings.android.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.tsx']) {
+    'ui/recording-workspace.tsx', 'ui/RecordingDetailControls.tsx', 'ui/GuestErasureSettings.android.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
   assert.match(files.get(resolve(root, 'NativeUpload.native.ts')), /supportsProUpload = true/);
@@ -76,7 +78,8 @@ test('Web shares Record and Library while its capture and storage adapters stay 
     assert.ok(!/\.(?:android|ios)\.tsx?$/.test(file), file);
   }
   for (const name of ['App.web.tsx', 'ui/RootShell.web.tsx', 'ui/AppChrome.web.tsx', 'ui/RecordControl.web.tsx',
-    'ui/record-view.tsx', 'ui/library-view.tsx', 'ProSettings.web.tsx', 'meetingCapture.web.ts', 'meetingLibrary.web.ts']) {
+    'ui/record-view.tsx', 'ui/library-view.tsx', 'ui/recording-workspace.tsx', 'browser-recording-detail.web.tsx',
+    'ProSettings.web.tsx', 'meetingCapture.web.ts', 'meetingLibrary.web.ts']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
   assert.ok(!files.has(resolve(root, 'captureOwner.ts')));

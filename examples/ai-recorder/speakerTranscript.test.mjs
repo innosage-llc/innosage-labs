@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readableSpeakerTranscript } from './speakerTranscript.ts';
-import { transcriptReaderBlocks } from './ui/document-content.ts';
+import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-content.ts';
 
 const row = (time, speaker, text) => `[${time}] ${speaker}: ${text}`;
 
@@ -36,4 +36,14 @@ test('reader displays real timestamp ranges and leaves untimed revisions untimed
   assert.deepEqual(transcriptReaderBlocks('Untimed revision.\n\n[Note] Keep this.'), [
     { text: 'Untimed revision.' }, { text: '[Note] Keep this.' },
   ]);
+});
+
+test('only source timestamps within loaded audio can become seek actions', () => {
+  assert.equal(playableTranscriptTime('00:00', 96), 0);
+  assert.equal(playableTranscriptTime('00:34.250', 96), 34.25);
+  assert.equal(playableTranscriptTime('01:02:03', 4000), 3723);
+  for (const [timestamp, duration] of [['00:96', 120], ['00:01', undefined], ['01:36', 96],
+    ['01:65:00', 8000], ['-00:10', 96], ['00:34x', 96]]) {
+    assert.equal(playableTranscriptTime(timestamp, duration), undefined);
+  }
 });

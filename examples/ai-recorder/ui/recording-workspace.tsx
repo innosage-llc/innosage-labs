@@ -1,0 +1,117 @@
+import type { ReactNode } from 'react';
+import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { PlaybackSeek } from '../PlaybackSeek';
+import type { PlaybackSeekProps } from '../PlaybackSeek.types';
+import { ActionButton } from './ActionButton';
+import { PlayButton } from './RecordingDetailControls';
+import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
+import { useTheme } from './theme';
+
+export type RecordingPane = 'transcript' | 'summary';
+export type RecordingWorkspace = {
+  player: ReactNode;
+  seekTo?: (seconds: number) => void;
+  duration?: number;
+  pause: () => void;
+  share: { label: string; disabled?: boolean; onPress: () => void };
+  remove?: () => void;
+  disabled?: boolean;
+  message?: string;
+};
+
+export function recordingProvenance(recording?: RecordingSummary) {
+  const date = recordingDate(recording?.recordedAt ?? recording?.createdAt);
+  const label = date?.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return [label, date && recordingTimeLabel(date, 'minute'), 'On this device'].filter(Boolean).join(' · ');
+}
+
+export function RecordingDetailTabs({ pane, summary, disabled, onSelect }: {
+  pane: RecordingPane; summary: boolean; disabled: boolean; onSelect: (pane: RecordingPane) => void;
+}) {
+  const { palette, spacing, typography } = useTheme();
+  const tabs: { key: RecordingPane; title: string }[] = [{ key: 'transcript', title: 'Transcript' }];
+  if (summary) tabs.push({ key: 'summary', title: 'Summary' });
+  return <View accessibilityRole="tablist" style={{
+    flexDirection: 'row', marginHorizontal: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: palette.outlineVariant,
+  }}>
+    {tabs.map(({ key, title }) => {
+      const selected = pane === key;
+      return <Pressable key={key} accessibilityRole="tab" accessibilityLabel={title}
+        accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => onSelect(key)}
+        android_ripple={{ color: palette.surfaceContainerHighest }}
+        style={({ pressed }) => ({
+          flex: summary ? 1 : undefined, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+          alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? palette.surfaceContainerLow : undefined,
+        })}>
+        <Text style={[typography.body, { textAlign: 'center', color: selected ? palette.onSurface : palette.secondary,
+          fontWeight: selected ? '600' : '400' }]}>{title}</Text>
+        {selected ? <View pointerEvents="none" style={{
+          position: 'absolute', bottom: 0, start: spacing.md, end: spacing.md, height: 3,
+          borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: palette.onSurface,
+        }} /> : null}
+      </Pressable>;
+    })}
+  </View>;
+}
+
+export function RecordingEmptyState({ kind, onAction, children }: {
+  kind: RecordingPane; onAction: () => void; children?: ReactNode;
+}) {
+  const { palette, spacing, typography } = useTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const isTranscript = kind === 'transcript';
+  const artwork = isTranscript
+    ? require('../assets/recording-detail/listening.png')
+    : require('../assets/recording-detail/summary.png');
+  const tight = width <= 340 || height < 660 || fontScale >= 1.3;
+  return <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: spacing.xl }}>
+    <Image testID={`recording-${kind}-artwork`} source={artwork} resizeMode="contain" accessible={false} accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants" aria-hidden style={{ width: tight ? 77 : 96, height: tight ? 64 : 80 }} />
+    <Text accessibilityRole="header" style={[typography.recordingEmptyHeading, {
+      color: palette.onSurface, textAlign: 'center', marginTop: 14,
+    }]}>
+      {isTranscript ? 'Read along with your recording' : 'Get the key points'}
+    </Text>
+    <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: 332 }]}>
+      {isTranscript ? 'Audio is sent to InnoSage when you start transcription.' : 'Create a transcript first. Then turn it into a short summary.'}
+    </Text>
+    {children}
+    <View testID="compact-recording-action" style={{ width: '100%', maxWidth: 284, marginTop: spacing.xl }}>
+      <ActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
+        variant={isTranscript ? 'primary' : 'outlined'} />
+    </View>
+  </View>;
+}
+
+export function CompactRecordingPlayer({ title, playing, duration, seek, disabled, onToggle }: {
+  title: string; playing: boolean; duration?: number; seek?: Omit<PlaybackSeekProps, 'enabled' | 'label'>;
+  disabled: boolean; onToggle: () => void;
+}) {
+  const { palette, spacing, typography } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width <= 340 || fontScale >= 1.3;
+  const max = seek?.max ?? duration;
+  const total = max && Number.isFinite(max) && max > 0 ? formatRecordingTime(Math.max(1, Math.round(max))).padStart(5, '0') : '—';
+  const elapsed = formatRecordingTime(seek?.value ?? 0).padStart(5, '0');
+  const timeStyle = [typography.caption, { color: palette.secondary, fontVariant: ['tabular-nums' as const] }];
+  return <View testID="compact-recording-player" style={{
+    flexDirection: 'row', alignItems: 'center', minHeight: 56,
+    marginHorizontal: spacing.xl, paddingHorizontal: spacing.sm, gap: spacing.md,
+    borderRadius: 10, borderCurve: 'continuous', backgroundColor: palette.surfaceContainerLow,
+  }}>
+    <PlayButton playing={playing} title={title} disabled={disabled} onPress={onToggle} />
+    <View style={{ flex: 1, minWidth: 0 }}>
+      {seek ? <View style={stacked ? undefined : { marginBottom: -10 }}>
+        <PlaybackSeek {...seek} enabled={!disabled} useRecordingPalette label={`Playback position for ${title}`} />
+      </View> : <View aria-hidden style={{ height: 25, justifyContent: 'center' }}>
+        <View style={{ height: 4, backgroundColor: palette.outlineVariant, borderRadius: 2 }} />
+      </View>}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.sm,
+        paddingBottom: stacked ? spacing.sm : spacing.xs }} pointerEvents="none">
+        <Text accessibilityLabel={`Elapsed ${elapsed}`} style={timeStyle}>{elapsed}</Text>
+        <Text accessibilityLabel={total === '—' ? 'Duration unavailable' : `Duration ${total}`} style={timeStyle}>{total}</Text>
+      </View>
+    </View>
+  </View>;
+}

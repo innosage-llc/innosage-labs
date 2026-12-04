@@ -6,9 +6,10 @@ import type { DetailShellProps } from './DetailShell';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
-export function DetailShell({ title, onBack, backLabel, backDisabled = false, compactBack = false, readerControls, children }: DetailShellProps) {
+export function DetailShell({ title, onBack, backLabel, backDisabled = false, compactBack = false, compactRecording, readerControls, children }: DetailShellProps) {
   const { palette, mode } = useTheme();
-  const target = [frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())];
+  const minimum = compactRecording ? 48 : 44;
+  const target = [frame({ minWidth: minimum, minHeight: minimum }), contentShape(shapes.rectangle())];
   return <Host style={{ flex: 1 }} colorScheme={mode} seedColor={palette.primary}>
     <NavigationStack>
       <Toolbar modifiers={[navigationTitle(title), navigationBarTitleDisplayMode('inline')]}>
@@ -26,7 +27,7 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
           {/* Expo layers toolbar items from the inside out, which reverses each placement on screen. */}
           {readerControls?.more.length ? <ToolbarItem placement="topBarTrailing">
             <Menu label={<HStack modifiers={target}><SwiftRecorderGlyph name="more_horiz" color={palette.primary} /></HStack>}
-              modifiers={[accessibilityLabel('More transcript actions')]}>
+              modifiers={[accessibilityLabel(readerControls.menuLabel ?? 'More transcript actions')]}>
               {readerControls.more.map(command => <Button key={command.label} label={command.label}
                 onPress={command.onPress} modifiers={[disabled(!!command.disabled)]} />)}
             </Menu>

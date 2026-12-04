@@ -435,6 +435,7 @@ test('upgrade copies preserve the source and open either a local plain revision 
       'one.m4a.speakers.json': 'speakers', 'one.m4a.rich-draft': 'formatted content', 'one.m4a.job': 'old job' };
     const files = new Map(Object.entries(initial));
     let route;
+    let editCopy;
     class File {
       constructor(parentDirectory, name) { this.parentDirectory = parentDirectory; this.name = name; this.uri = name; }
       get size() { return files.get(this.name)?.length ?? 0; }
@@ -445,7 +446,8 @@ test('upgrade copies preserve the source and open either a local plain revision 
       delete() { files.delete(this.name); }
     }
     const deps = { File, recordings: {}, randomUUID: () => 'unique', recordingLabel: () => 'First',
-      setFiles() {}, listRecordings() {}, setDetailUri() {}, setTranscriptRoute: value => { route = value; } };
+      setFiles() {}, listRecordings() {}, openRecording: (uri, file) => { route = { uri, file }; },
+      setEditDetailCopy: value => { editCopy = value; } };
     const copy = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(deps));
     const result = copy(new File(deps.recordings, 'one.m4a'), plainRevision);
     if (failCopy) {
@@ -456,7 +458,8 @@ test('upgrade copies preserve the source and open either a local plain revision 
     }
     await result;
     for (const [key, value] of Object.entries(initial)) assert.equal(files.get(key), value);
-    assert.equal(route.editCopy, plainRevision !== undefined);
+    assert.equal(editCopy, plainRevision !== undefined);
+    assert.equal(route.uri, route.file.uri);
     const name = route.file.name;
     assert.equal(files.get(name), 'audio');
     assert.equal(files.get(name + '.revision.txt'), plainRevision);

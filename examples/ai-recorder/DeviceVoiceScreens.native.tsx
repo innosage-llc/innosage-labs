@@ -53,9 +53,10 @@ export function DeviceVoiceSettings({ recordings, busy, onOpen }: { recordings: 
 }
 
 type ReaderProps = { operation?: ProOperation; restoring: boolean; recordingName: string; uri: string;
-  speakers?: SpeakerResult; original: string; hasSavedEdit: boolean; children: ReactNode };
+  speakers?: SpeakerResult; original: string; hasSavedEdit: boolean; children: ReactNode;
+  renderTimestamp?: (start?: string, end?: string) => ReactNode; pauseRecording?: () => void };
 
-export function DeviceVoiceReader({ operation, restoring, recordingName, uri, speakers, original, hasSavedEdit, children }: ReaderProps) {
+export function DeviceVoiceReader({ operation, restoring, recordingName, uri, speakers, original, hasSavedEdit, children, renderTimestamp, pauseRecording }: ReaderProps) {
   const identity = useLocalOwner();
   const owner = identity?.scope;
   const lastLearning = useRef<{ key: string; speaker: string; id: string; token: string } | null>(null);
@@ -83,8 +84,9 @@ export function DeviceVoiceReader({ operation, restoring, recordingName, uri, sp
   const { meeting } = access;
   const plan = speakers?.localMatch;
   return <DeviceSpeakerTurns key={key} turns={meeting.turns} profiles={data.profiles} assignments={data.labels}
-    windows={plan?.windows}
+    windows={plan?.windows} renderTimestamp={renderTimestamp}
     onPreviewSample={plan ? async (w, signal) => {
+      pauseRecording?.();
       const audio = await store.excerptAudio(uri, plan, w);
       try { await playReviewedExcerpt(audio, signal); } finally { discardExcerpt(audio); }
     } : undefined}

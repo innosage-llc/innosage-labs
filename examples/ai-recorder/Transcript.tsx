@@ -5,7 +5,7 @@ import { confirmRecorderAction } from './recorderConfirm';
 import { DraftSummary } from './DraftSummary';
 import { SavedRecordingSummary, TranscriptSummary } from './TranscriptSummary';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, type ScrollViewProps, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, type ScrollViewProps, useWindowDimensions, View } from 'react-native';
 import { recordingDurationMillis, supportsProUpload } from './NativeUpload';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { readTranscriptSidecar, transferTranscript } from './transcriptTransfer';
@@ -39,7 +39,9 @@ import { readSavedRecordingSummary, readSavedTranscriptEdit, type RecordingDocum
 import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
 import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
-import { transcriptReaderBlocks } from './ui/document-content';
+import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-content';
+import { RecordingDetailTabs, RecordingEmptyState, recordingProvenance, type RecordingPane, type RecordingWorkspace } from './ui/recording-workspace';
+import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { publicStore } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
 
@@ -68,6 +70,7 @@ type TranscriptProps = {
   backLabel?: string;
   onClose: () => void;
   initialDocument?: RecordingDocumentDestination;
+  workspace?: RecordingWorkspace;
 };
 
 export function Transcript({ initialDocument, ...props }: TranscriptProps) {
@@ -92,8 +95,13 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
     } : undefined} />;
 }
 
-function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose }: TranscriptProps) {
+function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose, workspace }: TranscriptProps) {
   const { palette, spacing, typography } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const [pane, setPane] = useState<RecordingPane>('transcript');
+  const [showInfo, setShowInfo] = useState(false);
+  const [openSavedInDraft, setOpenSavedInDraft] = useState(false);
+  const summaryPosition = useRef(0);
   const [connecting, setConnecting] = useState(true);
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
   const [operation, setOperation] = useState<string>();
@@ -152,6 +160,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const android = Platform.OS === 'android';
   const ios = Platform.OS === 'ios';
   const readingPosition = useRef(0);
+  const freshPosition = useRef(0);
   const recordingUri = recording.uri;
   const original = new File(recording.parentDirectory, recording.name + '.original.txt');
   const summaryFile = new File(recording.parentDirectory, recording.name + '.summary.json');
@@ -646,9 +655,13 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
   const canGoBack = !preparingCopy && canLeaveTranscript(busy, summaryLocked, !!unsavedOpenAI);
   function requestClose() {
-    if (copying.current || submission.current || !canGoBack) return;
+    if (copying.current || submission.current || !canGoBack || workspace?.disabled) return;
     const goBack = () => {
-      if (showSummaryTools) setShowSummaryTools(false);
+      if (showInfo) setShowInfo(false);
+      else if (showSummaryTools) {
+        setShowSummaryTools(false);
+        setOpenSavedInDraft(false);
+      }
       else if (showOriginal) setShowOriginal(false);
       else if (editingReader) {
         if (dirty) {
@@ -658,12 +671,19 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         setEditingReader(false);
       } else {
         statusRead.current?.controller.abort();
+        workspace?.pause();
         onClose();
       }
     };
     if (dirty) {
       confirmRecorderAction('Discard unsaved revision?', 'Your saved transcript will not change.', 'Discard', goBack, 'Keep editing', true);
     } else goBack();
+  }
+
+  function selectPane(next: RecordingPane) {
+    if (next === pane || (next === 'summary' && publicStore) || !canGoBack || dirty || workspace?.disabled) return;
+    if (pane === 'transcript') workspace?.pause();
+    setPane(next);
   }
 
   const canChooseSpeakers = !busy && (!operation || ['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED'].includes(job?.state ?? ''));
@@ -681,22 +701,29 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const identificationMessage = identificationNotice((paidOperation ?? freeOperation)?.identifySpeakers === true, job?.speakerLabeling);
   const readerText = showOriginal ? originalText
     : seededRevision.current ? draft : readableSpeakerTranscript(originalText, job?.speakerLabeling?.transcript);
+  function renderTimeCue(start?: string, end?: string, trusted = true) {
+    if (!start) return null;
+    const label = end ? `${start} – ${end}` : start;
+    const time = trusted && !showOriginal ? playableTranscriptTime(start, workspace?.duration) : undefined;
+    const seek = workspace?.seekTo;
+    const caption = <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{label}</Text>;
+    if (time === undefined || !seek) return <View style={{
+      alignSelf: 'flex-start', backgroundColor: palette.tertiaryContainer,
+      paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: 6,
+    }}>{caption}</View>;
+    return <Pressable accessibilityRole="button" accessibilityLabel={`Seek to ${start}`}
+      disabled={workspace?.disabled} onPress={() => seek(time)} style={({ pressed }) => ({
+        alignSelf: 'flex-start', minHeight: 48, minWidth: 48, justifyContent: 'center',
+        paddingHorizontal: spacing.sm, borderRadius: 6,
+        backgroundColor: pressed ? palette.secondaryContainer : palette.tertiaryContainer,
+      })}>{caption}</Pressable>;
+  }
   const plainReader = complete ? (
     <View style={{ gap: spacing.lg }}>
       {!readerText.trim() ? <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>This revision is empty.</Text> : null}
       {transcriptReaderBlocks(readerText).map((block, index) => (
         <View key={index} style={{ gap: spacing.xs }}>
-          {block.timestamp ? <View style={{
-            alignSelf: 'flex-start',
-            backgroundColor: palette.tertiaryContainer,
-            paddingHorizontal: spacing.sm,
-            paddingVertical: 2,
-            borderRadius: 6,
-          }}>
-            <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>
-              {block.endTimestamp ? `${block.timestamp} – ${block.endTimestamp}` : block.timestamp}
-            </Text>
-          </View> : null}
+          {renderTimeCue(block.timestamp, block.endTimestamp, showOriginal || !hasSavedTranscriptEdit)}
           {block.text ? <Text selectable style={[typography.body, { color: palette.onSurface, fontSize: 17, lineHeight: 26 }]}>{block.text}</Text> : null}
         </View>
       ))}
@@ -704,7 +731,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   ) : null;
   const numberedReader = deviceProfilesEnabled && !showOriginal
     ? <DeviceVoiceReader operation={paidOperation} restoring={connecting} recordingName={recording.name} uri={recording.uri}
-        original={originalText} speakers={job?.speakerLabeling} hasSavedEdit={hasSavedTranscriptEdit}>{plainReader}</DeviceVoiceReader>
+        original={originalText} speakers={job?.speakerLabeling} hasSavedEdit={hasSavedTranscriptEdit}
+        renderTimestamp={workspace ? renderTimeCue : undefined} pauseRecording={workspace?.pause}>{plainReader}</DeviceVoiceReader>
     : plainReader;
   const recordedOn = recordingDate(recordingSummary?.createdAt);
   const recordingTime = (ios || android) && recording.name.startsWith('Recording-') ? recordingSummary?.label : undefined;
@@ -720,6 +748,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       : complete || revisionOnly ? 'Transcript' : operation ? 'Transcription status' : 'Transcribe';
   const iosEditing = ios && editingReader;
   const openEditor = () => {
+    workspace?.pause();
     if (showDraftEditor) setEditingDraft(true);
     else if (needsPlainCopy) confirmRecorderAction('Edit a plain-text copy?', 'A new recording in Library will hold your plain-text edits. The formatted revision stays with this recording.', 'Make copy', () => prepareCopy(draft));
     else {
@@ -748,7 +777,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         disabled: busy || preparingCopy || summaryLocked || revisionReadFailed || (showDraftEditor && !draftDocument), onPress: openEditor,
       });
       if (originalAvailable) {
-        readerControls.more.push({ label: 'View original', disabled: busy, onPress: () => setShowOriginal(true) });
+        readerControls.more.push({ label: 'View original', disabled: busy, onPress: () => {
+          workspace?.pause();
+          setShowOriginal(true);
+        } });
       }
       if (!publicStore) {
         const summaryOptions = () => { if (!exportPending.current) setShowSummaryTools(true); };
@@ -767,6 +799,34 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         onPress: () => confirmRetranscription(() => { void prepareCopy(); }) });
     }
   }
+  const workspaceVisible = !!workspace && !editingReader && !showOriginal && !showSummaryTools && !showInfo;
+  if (workspaceVisible && workspace) {
+    const existing = readerControls;
+    const narrow = width <= 340 || (width < 390 && fontScale >= 1.3);
+    const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
+    const info = { label: 'Recording info', onPress: () => { workspace.pause(); setShowInfo(true); } };
+    readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: narrow ? undefined : audio };
+    const browserShare = pane === 'transcript' && existing?.share && existing.readShareMarkdown;
+    if (browserShare && existing?.share) {
+      if (narrow) readerControls.overflowShare = { label: existing.share.label, disabled: existing.share.disabled, readMarkdown: browserShare };
+      else {
+        readerControls.share = existing.share;
+        readerControls.readShareMarkdown = browserShare;
+      }
+    }
+    if (narrow || browserShare) readerControls.more.push(audio);
+    if (pane === 'transcript' && existing) {
+      const edit = existing.bottom.find(command => command.accessibilityLabel?.startsWith('Edit'));
+      if (edit) readerControls.more.push({ ...edit, label: edit.accessibilityLabel ?? edit.label });
+      if (existing.share && !browserShare) readerControls.more.push(existing.share);
+      readerControls.more.push(...existing.more.filter(command => command.label !== 'Summary options'));
+    }
+    if (pane === 'summary' && summaryAvailable) readerControls.more.push({
+      label: 'Summary options', disabled: summaryLocked, onPress: () => setShowSummaryTools(true),
+    });
+  }
+  const freshWorkspace = workspaceVisible && !complete && !revisionOnly && !connecting && !operation
+    && !earlierServiceJob && !isOpenAI && serviceReady && (canUseFree || (usePro && supportsPro)) && !proDenied && !busy;
   const notices = (!canGoBack || (message && !checkedMessage)) ? <View style={{ gap: spacing.sm }}>
     {!canGoBack ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onSurfaceVariant }}>
       {unsavedOpenAI ? 'Save the transcript before leaving.' : 'Keep this page open until this step finishes.'}
@@ -793,17 +853,19 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     <KeyboardAvoidingView behavior={ios ? 'padding' : 'height'} style={{ flex: 1 }}>
       {readerControls && notices ? <View style={{ alignSelf: 'center', width: '100%', maxWidth: 680,
         paddingHorizontal: spacing.xl, paddingVertical: spacing.sm }}>{notices}</View> : null}
-      <TranscriptScroll key={screenTitle} readingPosition={readerOpen ? readingPosition : undefined}
+      <TranscriptScroll key={screenTitle}
+        readingPosition={readerOpen || (workspaceVisible && revisionOnly) ? readingPosition : workspaceVisible ? freshPosition : undefined}
         nativeID={readerControls ? 'saved-transcript-reader' : undefined} testID="transcript-scroll" keyboardShouldPersistTaps="handled" contentContainerStyle={{
         alignSelf: 'center', width: '100%', maxWidth: 680, paddingHorizontal: spacing.xl,
-        paddingTop: spacing.xxl, paddingBottom: spacing.xxxl, gap: spacing.xl,
+        paddingTop: workspaceVisible ? spacing.md : spacing.xxl, paddingBottom: workspaceVisible ? spacing.xl : spacing.xxxl,
+        flexGrow: freshWorkspace ? 1 : undefined, gap: spacing.xl,
       }}>
-        <View style={{ gap: spacing.xs, paddingBottom: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.outlineVariant }}>
+        {!workspaceVisible ? <View style={{ gap: spacing.xs, paddingBottom: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.outlineVariant }}>
           <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>
             {recordingTime ? `Recording at ${recordingTime}` : recordingTitle}
           </Text>
           {readerMeta ? <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>{readerMeta}</Text> : null}
-        </View>
+        </View> : null}
         {readerControls ? null : notices}
         {complete && cleanupRetryNeeded ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>
           Saved locally. Service cleanup will retry when reopened.
@@ -823,6 +885,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
               {!publicStore && !showOriginal && identificationMessage ? <SpeakerIdentificationNotice message={identificationMessage} /> : null}
             </>}
             {!publicStore && showSummaryTools ? showDraftEditor ? <DraftSummary key={recordingUri} recordingUri={recordingUri} original={original}
+              openSavedInDraft={openSavedInDraft}
               output={summaryFile} hasRevision={hasSavedTranscriptEdit} readRevision={readCommittedRevision}
               readRevisionWithId={async () => {
                 if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
@@ -863,6 +926,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             canUseFree={canUseFree}
             supportsPro={supportsPro}
             publicMode={publicStore}
+            showEmptyState={freshWorkspace}
             usePro={usePro}
             canChoosePro={canChangeInnoSagePlan}
             proDenied={proDenied}
@@ -888,6 +952,28 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       </TranscriptScroll>
     </KeyboardAvoidingView>
   );
+  const summaryContent = <TranscriptScroll key="summary" readingPosition={summaryPosition}
+    keyboardShouldPersistTaps="handled" contentContainerStyle={{
+      width: '100%', maxWidth: 680, alignSelf: 'center', flexGrow: 1, paddingHorizontal: spacing.xl,
+      paddingVertical: spacing.md, gap: spacing.md,
+    }}>
+    {connecting && !complete ? <ActivityIndicator accessibilityLabel="Opening summary" color={palette.primary} />
+    : !complete ? <RecordingEmptyState kind="summary" onAction={() => selectPane('transcript')} />
+    : summaryAvailable ? <>
+      {showDraftEditor ? <ActionButton title="Open in Draft" fullWidth={false} variant="tonal" onPress={() => {
+        setOpenSavedInDraft(true);
+        setShowSummaryTools(true);
+      }} /> : null}
+      <SavedRecordingSummary recording={recording} recordingTitle={recordingTitle} onClose={() => selectPane('transcript')} inline />
+    </> : <ActionButton title="Summarize" variant="primary" onPress={() => setShowSummaryTools(true)} />}
+  </TranscriptScroll>;
+  const infoContent = <ScrollView contentContainerStyle={{ padding: spacing.xl, gap: spacing.md }}>
+    <Text accessibilityRole="header" selectable style={[typography.title, { color: palette.onSurface }]}>{recordingTitle}</Text>
+    <Text style={[typography.body, { color: palette.secondary }]}>{recordingProvenance(recordingSummary)}</Text>
+    {workspace?.remove ? <RecordingDeleteAction label={recordingTitle}
+      disabled={!canGoBack || !!workspace.disabled || !!workspace.share.disabled} onDelete={workspace.remove} /> : null}
+    {workspace?.message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onErrorContainer, backgroundColor: palette.errorContainer }}>{workspace.message}</Text> : null}
+  </ScrollView>;
   return (
     <Modal onRequestClose={requestClose}>
       {iosEditing ? <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
@@ -895,9 +981,21 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           leadingText="Cancel" confirmAction={{ label: 'Save', accessibilityLabel: 'Save revision',
             onPress: () => { void save(); }, disabled: busy || revisionReadFailed || !dirty }} />
         {content}
-      </SafeAreaView> : <DetailShell title={screenTitle} compactBack quietTitle onBack={requestClose} readerControls={readerControls}
-        backDisabled={!canGoBack} backLabel={showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel}>
-        {content}
+      </SafeAreaView> : <DetailShell title={workspaceVisible ? recordingTitle : showInfo ? 'Recording info' : screenTitle}
+        compactBack quietTitle={!workspaceVisible} compactRecording={workspaceVisible}
+        onBack={requestClose} readerControls={showInfo ? undefined : readerControls}
+        backDisabled={!canGoBack || workspace?.disabled}
+        backLabel={showInfo ? 'Back to recording' : showSummaryTools && pane === 'summary' ? 'Back to summary'
+          : showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel}>
+        {workspaceVisible && workspace ? <>
+          <Text style={[typography.dayLabel, { color: palette.secondary, marginHorizontal: spacing.xl }]}>{recordingProvenance(recordingSummary)}</Text>
+          <RecordingDetailTabs pane={pane} summary={!publicStore} disabled={!canGoBack || !!workspace.disabled} onSelect={selectPane} />
+          {pane === 'transcript' ? workspace.player : null}
+          {workspace.message ? <Text accessibilityLiveRegion="polite" style={[typography.body, {
+            color: palette.onErrorContainer, backgroundColor: palette.errorContainer, marginHorizontal: spacing.xl, padding: spacing.sm,
+          }]}>{workspace.message}</Text> : null}
+          {pane === 'transcript' ? content : summaryContent}
+        </> : showInfo ? infoContent : content}
       </DetailShell>}
       {showDraftEditor && editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}
         initial={draft} onClose={() => setEditingDraft(false)} onCommitted={snapshot => {

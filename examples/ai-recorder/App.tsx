@@ -16,8 +16,7 @@ import { ActionButton } from './ui/ActionButton';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
 import { useLibraryTranscripts } from './useLibraryTranscripts';
 import { RecordView } from './ui/record-view';
-import { RecordingDetail } from './ui/recording-detail';
-import type { RecordingDocumentDestination } from './savedRecordingDocuments';
+import { CompactRecordingPlayer } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
 import { timestampM4AFilename } from './audioShareFilename';
 import { shareRecording } from './recordingShare';
@@ -151,10 +150,10 @@ function RecorderScreen() {
   const playback = useAudioPlayerStatus(player);
   // Clear before the old player's deferred release; old cleanup cannot clear a newer binding.
   useLayoutEffect(() => session.bindPlayback(() => player.pause()), [session, player]);
-  const [transcriptRoute, setTranscriptRoute] = useState<{ file: File; destination: RecordingDocumentDestination; editCopy?: boolean }>();
   const [detailUri, setDetailUri] = useState<string>();
+  const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [visibleLibraryUris, setVisibleLibraryUris] = useState<string[]>([]);
-  const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, files, destination === 'library' && !detailUri && !transcriptRoute);
+  const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, files, destination === 'library' && !detailUri);
   const librarySummaries = useMemo(() => savedTranscripts.size === 0 ? summaries : summaries.map(
     item => savedTranscripts.has(item.uri) ? { ...item, hasSavedTranscript: true } : item
   ), [summaries, savedTranscripts]);
@@ -232,9 +231,9 @@ function RecorderScreen() {
     setMessage('');
   }
 
-  function openRecording(uri: string) {
+  function openRecording(uri: string, existingFile?: File) {
     if (session.getSnapshot().phase !== 'idle') return;
-    const file = files.find(file => file.uri === uri && file.exists);
+    const file = existingFile ?? files.find(file => file.uri === uri && file.exists);
     if (!file) {
       setFiles(listRecordings());
       setMessage('This recording is no longer available on this device.');
@@ -243,6 +242,7 @@ function RecorderScreen() {
     dispatchHandoff({ type: 'leave' });
     setMessage('');
     setDetailUri(uri);
+    setEditDetailCopy(false);
     if (Platform.OS !== 'web' && playingFile !== uri) {
       ++playRequest.current;
       try {
@@ -260,18 +260,6 @@ function RecorderScreen() {
     setSeekPosition(undefined);
     setDetailUri(undefined);
     setMessage('');
-  }
-
-  function openTranscript(file: File, destination: RecordingDocumentDestination = 'transcript') {
-    if (session.getSnapshot().phase !== 'idle') return;
-    if (recordingDeletionPending(file)) {
-      setMessage('Finish deleting this recording before opening its transcript.');
-      return;
-    }
-    ++playRequest.current;
-    pausePlayback();
-    setMessage('');
-    setTranscriptRoute({ file, destination });
   }
 
   function viewSavedRecording() {
@@ -337,8 +325,8 @@ function RecorderScreen() {
       throw error;
     }
     setFiles(listRecordings());
-    setDetailUri(copy.uri);
-    setTranscriptRoute({ file: copy, destination: 'transcript', editCopy: plainRevision !== undefined });
+    openRecording(copy.uri, copy);
+    setEditDetailCopy(plainRevision !== undefined);
   }
 
   async function importAudio() {
@@ -403,7 +391,7 @@ function RecorderScreen() {
   }
 
   async function removeRecording(file: File, label: string) {
-    if (!recordings || sharing.current || transcriptRoute || session.getSnapshot().phase !== 'idle') return;
+    if (!recordings || sharing.current || session.getSnapshot().phase !== 'idle') return;
     ++playRequest.current;
     pausePlayback();
     setCapturePhase('deleting');
@@ -440,6 +428,11 @@ function RecorderScreen() {
   function pausePlayback() {
     cancelAndroidPlayRequest();
     player.pause();
+  }
+
+  function parkPlayback() {
+    ++playRequest.current;
+    pausePlayback();
   }
 
   function preparePlayback(file: File) {
@@ -510,42 +503,47 @@ function RecorderScreen() {
     || message === 'Audio imported to this device.'
     || message === 'Recording deleted from this device.';
   const detailOwnsPlayer = detailUri !== undefined && playingFile === detailUri;
+  const seek = detailOwnsPlayer && playback.isLoaded && playback.duration > 0 ? {
+    max: playback.duration,
+    value: position,
+    onValueChange: (value: number) => {
+      pendingSeek.current = value;
+      setSeekPosition(value);
+    },
+    onValueChangeFinished: finishSeek,
+  } : undefined;
+  function seekToTime(seconds: number) {
+    if (!seek) return;
+    seek.onValueChange(seconds);
+    void finishSeek();
+  }
   const libraryImport = { importing: phase === 'importing', disabled: phase !== 'idle' || !recordings, onPress: importAudio };
   const emptyLibraryImport = Platform.OS === 'ios' && summaries.length === 0;
 
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canSwitchDestination(phase)}
       libraryImport={emptyLibraryImport ? undefined : libraryImport}>
-      {detailRecording && detailFile && !transcriptRoute ? <RecordingDetail
+      {detailRecording && detailFile ? <Transcript
         key={`recording:${detailUri}`}
-        recording={detailRecording}
-        file={detailFile}
-        playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
-        disabled={phase !== 'idle'}
-        shareDisabled={sharePending}
-        message={message}
-        onBack={closeRecording}
-        onTogglePlayback={() => { void togglePlayback(detailFile); }}
-        onShare={() => { void shareAudio(detailFile, recordingLabel(detailFile)); }}
-        onDelete={Platform.OS !== 'web' ? () => { void removeRecording(detailFile, recordingLabel(detailFile)); } : undefined}
-        onTranscript={() => openTranscript(detailFile)}
-        onSummary={() => openTranscript(detailFile, 'summary')}
-        seek={detailOwnsPlayer && playback.isLoaded && playback.duration > 0 ? {
-          max: playback.duration,
-          value: position,
-          onValueChange: value => {
-            pendingSeek.current = value;
-            setSeekPosition(value);
-          },
-          onValueChangeFinished: finishSeek,
-        } : undefined}
+        recording={detailFile}
+        recordingTitle={detailRecording.label}
+        recordingSummary={detailRecording}
+        editCopy={editDetailCopy}
+        backLabel="Back to Library"
+        onClose={closeRecording}
+        onCopyRecording={text => copyForTranscript(detailFile, text)}
+        workspace={{
+          player: <CompactRecordingPlayer title={detailRecording.label} seek={seek}
+            duration={detailRecording.durationSeconds} playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
+            disabled={phase !== 'idle'} onToggle={() => { void togglePlayback(detailFile); }} />,
+          duration: seek?.max, seekTo: seek ? seekToTime : undefined, pause: parkPlayback,
+          disabled: phase !== 'idle', message: message ||
+            (recordingDeletionPending(detailFile) ? 'Finish deleting this recording before opening its transcript.' : undefined),
+          share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(detailFile, detailRecording.label); } },
+          remove: () => { void removeRecording(detailFile, detailRecording.label); },
+        }}
       /> : null}
       {!publicStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
-      {transcriptRoute ? <Transcript key={`transcript:${transcriptRoute.file.uri}`} onCopyRecording={text => copyForTranscript(transcriptRoute.file, text)} recording={transcriptRoute.file} recordingTitle={recordingLabel(transcriptRoute.file)}
-        recordingSummary={summaries.find(item => item.uri === transcriptRoute.file.uri)}
-        initialDocument={transcriptRoute.destination}
-        editCopy={transcriptRoute.editCopy}
-        backLabel="Back to recording details" onClose={() => setTranscriptRoute(undefined)} /> : null}
       {phase === 'recording' && destination !== 'record' ? <View style={[styles.recordingBanner, { backgroundColor: palette.liveContainer, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.outlineVariant }]}>
         <View style={{ flex: 1 }}>
           <Text accessibilityLiveRegion="polite" style={{ color: palette.onLiveContainer, fontWeight: '700', fontVariant: ['tabular-nums'] }}>Recording · {formatRecordingTime(durationMillis / 1000)}</Text>

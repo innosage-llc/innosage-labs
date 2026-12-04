@@ -93,14 +93,13 @@ async function setup() {
 async function submitNumbered() {
   const title = sessionNumber ? 'second-numbered-meeting.m4a' : basename(meeting);
   await importLocal(meeting, title);
-  if (!await button(/^Transcribe( recording)?$/i).first().isVisible()) await button(new RegExp(title.replaceAll('.','\\.'))).first().click();
-  await button(/^Transcribe( recording)?$/i).first().click();
+  await button(new RegExp(title.replaceAll('.','\\.'))).first().click();
   const paid = page.getByLabel('Use Pro', {exact:true});
   if (!await paid.isChecked()) await paid.click();
   const identify = page.getByLabel('Identify speakers', {exact:true});
   if (!await identify.isChecked()) await identify.click();
   authorizeTransfer = true;
-  await button(/^(Transcribe|Transcribe with Pro)$/i).last().click();
+  await button(/^Send audio and transcribe$/i).last().click();
   await button('Match speakers', true).waitFor({timeout:22000});
   assert.ok(uploaded);
   for (let i=0; i<25 && !finished; i++) await new Promise(r=>setTimeout(r,80));
@@ -211,7 +210,7 @@ try {
   await page.reload();
   await toLibrary();
   await button(new RegExp(basename(meeting).replaceAll('.','\\.'))).first().click();
-  await button(/Open transcript/i).first().click();
+  await page.getByRole('tab',{name:'Transcript',exact:true}).waitFor();
   await button('Local test speaker, Speaker 1',true).waitFor();
   await button('Reviewed guest, Speaker 2',true).waitFor();
   assert.equal(remote.length,speechCalls,'Reopening the labeled transcript contacted the service.');

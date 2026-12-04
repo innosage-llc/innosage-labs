@@ -12,10 +12,11 @@ type Props = {
   label: string;
   disabled?: boolean;
   readMarkdown: NonNullable<ReaderControls['readShareMarkdown']>;
+  inMenu?: boolean;
 };
 type Snapshot = { markdown: string; file: File; canShare: boolean };
 
-export function TranscriptShare({ label, disabled, readMarkdown }: Props) {
+export function TranscriptShare({ label, disabled, readMarkdown, inMenu }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const session = useRef<object | null>(null);
   const heading = useId();
@@ -98,7 +99,7 @@ export function TranscriptShare({ label, disabled, readMarkdown }: Props) {
   return <>
     <button type="button" aria-label={label} title={label} aria-haspopup="dialog"
       disabled={disabled} onClick={() => { void open(); }}>
-      <RecorderGlyph name="share" />
+      {inMenu ? label : <RecorderGlyph name="share" />}
     </button>
     <dialog ref={dialog} className="transcript-share-dialog" aria-labelledby={heading}
       onClose={() => { if (!dialog.current?.open) setSnapshot(undefined); }}>

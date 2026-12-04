@@ -6,4 +6,6 @@ import type { ProOperation } from './ProClient';
 export function DeviceVoiceSettings(_props: { recordings: readonly RecordingSummary[]; busy: boolean; onOpen?: () => void }) { return null; }
 export function DeviceVoiceReader({ children }: {
   operation?: ProOperation; restoring: boolean; recordingName: string; uri: string; speakers?: SpeakerResult; original: string; hasSavedEdit: boolean; children: ReactNode;
+  renderTimestamp?: (start?: string, end?: string) => ReactNode;
+  pauseRecording?: () => void;
 }) { return children; }

@@ -2,8 +2,6 @@ import type { ChangeEvent } from 'react';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import type { File } from 'expo-file-system';
-import { audioShareFilename } from './audioShareFilename';
 import type { ShareSource } from './captureDevices.web';
 import { useCaptureSetup } from './useCaptureSetup.web';
 import { useMeetingAudio } from './useMeetingAudio.web';
@@ -11,17 +9,14 @@ import {
   copyMeetingForTranscription,
   deleteMeeting,
   importMeeting,
-  readMeetingAudio,
 } from './meetingLibrary.web';
-import { openBrowserRecording } from './browserRecording.web';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings.web';
-import { Transcript } from './Transcript';
+import { BrowserRecordingDetail, downloadRecordingBlob } from './browser-recording-detail.web';
 import { selectedService } from './ProAccess';
 import { services } from './ServiceConfig';
 import { RootShell } from './ui/RootShell';
 import { ActionButton } from './ui/ActionButton';
-import { DetailShell } from './ui/DetailShell';
 import { SettingsRow } from './ui/SettingsRow';
 import { CaptureOptions } from './ui/CaptureOptions.web';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
@@ -31,9 +26,6 @@ import { hasSavedFeedback } from './ui/recordFeedback';
 import { canSwitchDestination, type CapturePhase, type RootDestination } from './ui/navigation';
 import {
   formatRecordingTime,
-  knownRecordingDuration,
-  recordingDate,
-  recordingRowText,
   type RecordingSummary,
 } from './ui/recording-display';
 import { ThemeProvider, useTheme } from './ui/theme';
@@ -42,33 +34,6 @@ type LocalNotice = {
   text: string;
   tone: 'info' | 'error' | 'success';
 };
-
-type TranscriptRoute = {
-  uri: string;
-  file: File;
-  title: string;
-  editCopy?: boolean;
-};
-
-function recordingFilename(uri: string): string {
-  const slash = uri.lastIndexOf('/');
-  const name = slash >= 0 ? uri.slice(slash + 1) : uri;
-  return name || 'meeting-recording.webm';
-}
-
-function recordingDisplayTitle(recording: RecordingSummary): string {
-  const row = recordingRowText(recording.label, recordingDate(recording.recordedAt));
-  return row.title || recording.label;
-}
-
-function downloadBlobUrl(url: string, filename: string) {
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
 
 function recordHelperText(
   available: boolean,
@@ -93,194 +58,6 @@ function recordHelperText(
   return surface === 'browser'
     ? 'Click Start, choose the meeting Chrome Tab with Share tab audio enabled, then allow the mic.'
     : 'Click Start, choose Entire Screen with Also share system audio enabled (or pick Chrome Tab with Share tab audio), then allow the mic.';
-}
-
-function SelectedRecordingPlayer({
-  recording,
-  disabled,
-  openingTranscript,
-  deleting,
-  actionError,
-  onBack,
-  onOpenTranscript,
-  onDelete,
-}: {
-  recording: RecordingSummary;
-  disabled: boolean;
-  openingTranscript: boolean;
-  deleting: boolean;
-  actionError: string;
-  onBack: () => void;
-  onOpenTranscript: () => void;
-  onDelete: () => void;
-}) {
-  const { palette, spacing, typography } = useTheme();
-  const [reloadKey, setReloadKey] = useState(0);
-  const [audioUrl, setAudioUrl] = useState<string>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const storageName = recordingFilename(recording.uri);
-  const downloadName = storageName.endsWith('.m4a') && /\.m4a$/i.test(recording.label)
-    ? audioShareFilename(recording.label) : storageName;
-  const row = recordingRowText(recording.label, recordingDate(recording.recordedAt));
-  const title = row.title || recording.label;
-  const meta = [row.time, knownRecordingDuration(recording.durationSeconds)]
-    .filter(Boolean)
-    .join(' · ');
-  const transcriptActionLabel = openingTranscript
-    ? 'Opening…'
-    : recording.hasSavedTranscript
-      ? 'Open transcript'
-      : 'Transcribe';
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | undefined;
-    setAudioUrl(undefined);
-    setError('');
-    setLoading(true);
-    void readMeetingAudio(recording.uri)
-      .then(blob => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(blob);
-        setAudioUrl(objectUrl);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setError('Could not load this recording from browser storage.');
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [recording.uri, reloadKey]);
-
-  return (
-    <DetailShell
-      title={title}
-      onBack={onBack}
-      backLabel="Back to Library"
-      backDisabled={openingTranscript || deleting}
-    >
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}
-      >
-        {meta ? (
-          <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
-            {meta}
-          </Text>
-        ) : null}
-        {loading ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[typography.body, { color: palette.onSurfaceVariant }]}
-          >
-            Loading recording…
-          </Text>
-        ) : null}
-        {error ? (
-          <View
-            style={[
-              styles.errorBox,
-              {
-                backgroundColor: palette.errorContainer,
-                padding: spacing.md,
-                gap: spacing.sm,
-              },
-            ]}
-          >
-            <Text
-              accessibilityLiveRegion="polite"
-              selectable
-              style={[typography.body, { color: palette.onErrorContainer }]}
-            >
-              {error}
-            </Text>
-            <ActionButton
-              title="Try again"
-              variant="tonal"
-              fullWidth={false}
-              onPress={() => setReloadKey(k => k + 1)}
-            />
-          </View>
-        ) : null}
-        {actionError ? (
-          <View
-            style={[
-              styles.errorBox,
-              {
-                backgroundColor: palette.errorContainer,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <Text
-              accessibilityLiveRegion="polite"
-              selectable
-              style={[typography.body, { color: palette.onErrorContainer }]}
-            >
-              {actionError}
-            </Text>
-          </View>
-        ) : null}
-        {!loading && audioUrl && !error ? (
-          <audio
-            key={audioUrl}
-            controls
-            preload="metadata"
-            src={audioUrl}
-            aria-label="Recording audio"
-            onError={() =>
-              setError('This browser could not play this audio. Download it to play in another app.')
-            }
-            style={{ width: '100%', display: 'block' }}
-          />
-        ) : null}
-        <View style={[styles.detailActions, { gap: spacing.sm }]}>
-          <ActionButton
-            title={transcriptActionLabel}
-            icon="article"
-            variant="primary"
-            fullWidth={false}
-            disabled={disabled || openingTranscript || deleting}
-            onPress={onOpenTranscript}
-          />
-          {!loading && audioUrl ? (
-            <ActionButton
-              title="Download audio"
-              icon="download"
-              variant="tonal"
-              fullWidth={false}
-              disabled={deleting}
-              onPress={() => downloadBlobUrl(audioUrl, downloadName)}
-            />
-          ) : null}
-        </View>
-        <View
-          style={[
-            styles.deleteSection,
-            {
-              paddingTop: spacing.md,
-              borderTopColor: palette.outlineVariant,
-            },
-          ]}
-        >
-          <ActionButton
-            title={deleting ? 'Deleting…' : 'Delete recording'}
-            accessibilityLabel={`Delete ${title}`}
-            variant="outlined"
-            fullWidth={false}
-            disabled={disabled || openingTranscript || deleting}
-            onPress={onDelete}
-          />
-        </View>
-      </ScrollView>
-    </DetailShell>
-  );
 }
 
 function RecorderWebScreen() {
@@ -314,12 +91,10 @@ function RecorderWebScreen() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedUri, setSelectedUri] = useState<string>();
-  const [transcriptRoute, setTranscriptRoute] = useState<TranscriptRoute>();
+  const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [openingTranscript, setOpeningTranscript] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const importingRef = useRef(false);
-  const openingTranscriptRef = useRef(false);
   const deletingRef = useRef(false);
   const selectionRequest = useRef(0);
 
@@ -329,12 +104,6 @@ function RecorderWebScreen() {
   const selectedRecording = destination === 'library' && selectedUri
     ? recordings.find(item => item.uri === selectedUri)
     : undefined;
-  const transcriptSummary = transcriptRoute
-    ? recordings.find(item => item.uri === transcriptRoute.uri)
-    : undefined;
-  const transcriptTitle = transcriptSummary
-    ? recordingDisplayTitle(transcriptSummary)
-    : transcriptRoute?.title ?? '';
 
   useEffect(() => {
     if (!savedUri) return;
@@ -398,18 +167,18 @@ function RecorderWebScreen() {
     ? serviceLabel
     : serviceState === 'loading' ? 'Loading…' : 'Unavailable';
 
-  const libraryActionBusy = importing || deleting || openingTranscript;
+  const libraryActionBusy = importing || deleting;
 
   function closePlayback() {
     ++selectionRequest.current;
-    openingTranscriptRef.current = false;
-    setOpeningTranscript(false);
     setDetailError('');
     setSelectedUri(undefined);
+    setEditDetailCopy(false);
+    if (selectedUri) void refresh().catch(() => setLibraryNotice({ text: 'Could not refresh Library status.', tone: 'error' }));
   }
 
   function navigate(next: RootDestination) {
-    if (!canSwitchDestination(phase) || libraryActionBusy || transcriptRoute || next === destination) {
+    if (!canSwitchDestination(phase) || libraryActionBusy || selectedUri || next === destination) {
       return;
     }
     dispatchHandoff({ type: 'leave' });
@@ -420,7 +189,7 @@ function RecorderWebScreen() {
   }
 
   function openRecording(uri: string) {
-    if (phase !== 'idle' || libraryActionBusy || transcriptRoute || selectedUri === uri) return;
+    if (phase !== 'idle' || libraryActionBusy || selectedUri) return;
     if (!recordings.some(item => item.uri === uri)) {
       setLibraryNotice({
         text: 'This recording is no longer available on this device.',
@@ -437,7 +206,7 @@ function RecorderWebScreen() {
   }
 
   function viewSavedRecording() {
-    if (phase !== 'idle' || libraryActionBusy || transcriptRoute || !handoff.savedUri) return;
+    if (phase !== 'idle' || libraryActionBusy || selectedUri || !handoff.savedUri) return;
     if (!recordings.some(item => item.uri === handoff.savedUri)) {
       dispatchHandoff({ type: 'reset' });
       setNotice('This recording is no longer available on this device.');
@@ -455,7 +224,7 @@ function RecorderWebScreen() {
       stop();
       return;
     }
-    if (!available || phase !== 'idle' || unsaved || libraryActionBusy || transcriptRoute || !setup.canStart()) return;
+    if (!available || phase !== 'idle' || unsaved || libraryActionBusy || selectedUri || !setup.canStart()) return;
     // Invoke synchronously inside the tap callback before any await so browser capture keeps user activation.
     start({ surface: setup.surface, microphoneId: setup.microphoneId });
     closePlayback();
@@ -466,7 +235,7 @@ function RecorderWebScreen() {
 
   function handleDownloadUnsaved() {
     if (!unsaved || !unsavedUrl) return;
-    downloadBlobUrl(unsavedUrl, unsaved.filename);
+    downloadRecordingBlob(unsavedUrl, unsaved.filename);
     setDownloadedUnsavedCopy(true);
   }
 
@@ -476,7 +245,7 @@ function RecorderWebScreen() {
   }
 
   function handleImportPress() {
-    if (phase !== 'idle' || importingRef.current || deletingRef.current || selectedRecording || transcriptRoute) {
+    if (phase !== 'idle' || importingRef.current || deletingRef.current || selectedRecording) {
       return;
     }
     const input = fileInputRef.current;
@@ -514,77 +283,18 @@ function RecorderWebScreen() {
     }
   }
 
-  async function openTranscriptFor(recording: RecordingSummary) {
-    if (phase !== 'idle' || openingTranscriptRef.current || deletingRef.current || transcriptRoute) {
-      return;
-    }
-    const requestId = ++selectionRequest.current;
-    openingTranscriptRef.current = true;
-    setOpeningTranscript(true);
-    setDetailError('');
-    try {
-      const file = await openBrowserRecording(recording.uri);
-      if (requestId !== selectionRequest.current) return;
-      setTranscriptRoute({
-        uri: recording.uri,
-        file,
-        title: recordingDisplayTitle(recording),
-      });
-    } catch (error) {
-      if (requestId !== selectionRequest.current) return;
-      setDetailError(
-        error instanceof Error && error.message
-          ? error.message
-          : 'Could not open this recording for transcription.'
-      );
-    } finally {
-      if (requestId === selectionRequest.current) {
-        openingTranscriptRef.current = false;
-        setOpeningTranscript(false);
-      }
-    }
-  }
-
   async function copyRecordingForTranscript(sourceUri: string, plainRevision?: string) {
     const requestId = ++selectionRequest.current;
     const newUri = await copyMeetingForTranscription(sourceUri, plainRevision);
-    const [file] = await Promise.all([
-      openBrowserRecording(newUri),
-      refresh(),
-    ]);
+    await refresh();
     if (requestId !== selectionRequest.current) return;
     setSelectedUri(newUri);
     setDetailError('');
-    setTranscriptRoute({
-      uri: newUri,
-      file,
-      title: file.name,
-      editCopy: plainRevision !== undefined,
-    });
-  }
-
-  function closeTranscript() {
-    setTranscriptRoute(undefined);
-    void refresh().catch(() => {
-      setLibraryNotice({
-        text: 'Could not refresh Library status.',
-        tone: 'error',
-      });
-    });
+    setEditDetailCopy(plainRevision !== undefined);
   }
 
   async function handleDeleteRecording(recording: RecordingSummary) {
-    if (phase !== 'idle' || deletingRef.current || openingTranscriptRef.current || transcriptRoute) {
-      return;
-    }
-    const title = recordingDisplayTitle(recording);
-    if (
-      !window.confirm(
-        `Delete "${title}"? This removes the recording and any saved transcript from this browser.`
-      )
-    ) {
-      return;
-    }
+    if (phase !== 'idle' || deletingRef.current || selectedUri !== recording.uri) return;
     const requestId = ++selectionRequest.current;
     deletingRef.current = true;
     setDeleting(true);
@@ -625,10 +335,10 @@ function RecorderWebScreen() {
       !showSavedFeedback
   );
   const showLibraryNotice = Boolean(
-    libraryNotice && destination === 'library' && !selectedRecording && !transcriptRoute
+    libraryNotice && destination === 'library' && !selectedRecording
   );
   const showLibraryImport =
-    destination === 'library' && !selectedRecording && !transcriptRoute;
+    destination === 'library' && !selectedRecording;
   const libraryImport = showLibraryImport
     ? {
         importing,
@@ -656,7 +366,7 @@ function RecorderWebScreen() {
     <RootShell
       selected={destination}
       onSelect={navigate}
-      enabled={canSwitchDestination(phase) && !libraryActionBusy && !transcriptRoute}
+      enabled={canSwitchDestination(phase) && !libraryActionBusy && !selectedUri}
       libraryImport={libraryImport}
     >
       <input
@@ -671,19 +381,12 @@ function RecorderWebScreen() {
         }}
       />
       {showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
-      {transcriptRoute ? (
-        <Transcript
-          key={`transcript:${transcriptRoute.uri}`}
-          recording={transcriptRoute.file}
-          recordingTitle={transcriptTitle}
-          recordingSummary={transcriptSummary}
-          editCopy={transcriptRoute.editCopy}
-          backLabel="Back to recording details"
-          onCopyRecording={plainRevision =>
-            copyRecordingForTranscript(transcriptRoute.uri, plainRevision)
-          }
-          onClose={closeTranscript}
-        />
+      {selectedRecording ? (
+        <BrowserRecordingDetail key={selectedRecording.uri} recording={selectedRecording}
+          disabled={phase !== 'idle'} deleting={deleting} message={detailError} editCopy={editDetailCopy}
+          onBack={closePlayback}
+          onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
+          onDelete={() => { void handleDeleteRecording(selectedRecording); }} />
       ) : null}
       {phase === 'recording' && destination !== 'record' ? (
         <View
@@ -895,22 +598,6 @@ function RecorderWebScreen() {
             Recordings and saved results stay on this device. Services are used only when you choose to transcribe or summarize a recording.
           </Text>
         </ScrollView>
-      ) : selectedRecording ? (
-        <SelectedRecordingPlayer
-          key={`recording:${selectedRecording.uri}`}
-          recording={selectedRecording}
-          disabled={phase !== 'idle'}
-          openingTranscript={openingTranscript}
-          deleting={deleting}
-          actionError={detailError}
-          onBack={closePlayback}
-          onOpenTranscript={() => {
-            void openTranscriptFor(selectedRecording);
-          }}
-          onDelete={() => {
-            void handleDeleteRecording(selectedRecording);
-          }}
-        />
       ) : (
         <LibraryView
           ref={library}
@@ -957,15 +644,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-  },
-  detailActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-  },
-  deleteSection: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    alignItems: 'flex-start',
   },
   notice: { padding: 16, gap: 8 },
   errorBox: { borderRadius: 12, borderCurve: 'continuous' },

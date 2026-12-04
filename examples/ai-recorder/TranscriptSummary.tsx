@@ -177,11 +177,12 @@ export function TranscriptSummary({ original, hasRevision, readRevision, output,
   );
 }
 
-export function SavedRecordingSummary({ recording, recordingTitle, onClose, backLabel = 'Back to recording details' }: {
+export function SavedRecordingSummary({ recording, recordingTitle, onClose, backLabel = 'Back to recording details', inline }: {
   recording: File;
   recordingTitle: string;
   onClose: () => void;
   backLabel?: string;
+  inline?: boolean;
 }) {
   const { palette, spacing, typography } = useTheme();
   const android = Platform.OS === 'android';
@@ -198,11 +199,9 @@ export function SavedRecordingSummary({ recording, recordingTitle, onClose, back
     });
     return () => { current = false; };
   }, [recording]);
-  return <Modal onRequestClose={onClose}>
-    <DetailShell title="Summary" quietTitle backLabel={backLabel} onBack={onClose}>
-      <ScrollView contentContainerStyle={{ padding: spacing.xxl, gap: spacing.md }}>
-        <Text accessibilityRole={android ? 'header' : undefined}
-          style={android ? [typography.title, { color: palette.text }] : [typography.dayLabel, { color: palette.muted }]}>{recordingTitle}</Text>
+  const content = <>
+        {!inline ? <Text accessibilityRole={android ? 'header' : undefined}
+          style={android ? [typography.title, { color: palette.text }] : [typography.dayLabel, { color: palette.muted }]}>{recordingTitle}</Text> : null}
         {summary ? <>
           {!android ? <Text accessibilityRole="header" style={[typography.title, { color: palette.text }]}>
             {summary.recipe === 'custom' ? 'Custom summary' : 'Meeting summary'}
@@ -213,6 +212,12 @@ export function SavedRecordingSummary({ recording, recordingTitle, onClose, back
           </Text>
           {android ? <SavedSummarySections summary={summary} /> : <CitedSummary summary={summary} />}
         </> : <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>{message}</Text>}
+  </>;
+  if (inline) return content;
+  return <Modal onRequestClose={onClose}>
+    <DetailShell title="Summary" quietTitle backLabel={backLabel} onBack={onClose}>
+      <ScrollView contentContainerStyle={{ padding: spacing.xxl, gap: spacing.md }}>
+        {content}
       </ScrollView>
     </DetailShell>
   </Modal>;
