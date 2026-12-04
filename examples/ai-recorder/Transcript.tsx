@@ -40,7 +40,7 @@ import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTime
 import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
 import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-content';
-import { RecordingDetailTabs, RecordingEmptyState, recordingProvenance, type RecordingPane, type RecordingWorkspace } from './ui/recording-workspace';
+import { RecordingActionButton, RecordingDetailTabs, RecordingEmptyState, recordingProvenance, type RecordingPane, type RecordingWorkspace } from './ui/recording-workspace';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { publicStore } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
@@ -872,14 +872,15 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk, flexShrink: 1 }]}>{message}</Text>
     </View> : null}
   </View> : null;
+  const OpenAIActionButton = workspaceVisible ? RecordingActionButton : ActionButton;
   const openAIAction = isOpenAI ? <>
     {unsavedOpenAI ? <Text style={[typography.body, { color: palette.text }]}>Your transcript is ready. Retry saving it to this device.</Text> : <>
       <Text style={[typography.body, { color: palette.text }]}>Send this M4A to OpenAI using your project quota. The recording must be under 25 MB.</Text>
       <Text style={[typography.dayLabel, { color: palette.muted }]}>If the connection drops, OpenAI can’t confirm the status here. Retrying may send the audio twice.</Text>
     </>}
     {busy || connecting ? <ActivityIndicator color={palette.primary} accessibilityLabel="Connecting to OpenAI" /> : (openAIConfigured || unsavedOpenAI) ? (
-      <ActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'}
-        variant="primary" compact={workspaceVisible} fullWidth={!workspaceVisible} onPress={submit} />
+      <OpenAIActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'}
+        variant="primary" onPress={submit} />
     ) : (
       <Text style={{ color: palette.text }}>Verify and save your OpenAI API key in Transcription service.</Text>
     )}

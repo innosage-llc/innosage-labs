@@ -6,6 +6,8 @@ import type { DetailShellProps } from './DetailShell';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
+const recordingToolbarIcon = labelStyle('iconOnly');
+
 export function DetailShell({ title, onBack, backLabel, backDisabled = false, compactBack = false, compactRecording, readerControls, children }: DetailShellProps) {
   const { palette, mode } = useTheme();
   const target = [frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())];
@@ -22,7 +24,7 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
           <ToolbarItem placement="topBarLeading">
             {compactNativeBack ? (
               <Button label={backLabel} systemImage="chevron.backward" onPress={onBack}
-                modifiers={[labelStyle('iconOnly'), disabled(backDisabled)]} />
+                modifiers={[recordingToolbarIcon, disabled(backDisabled)]} />
             ) : (
               <Button onPress={onBack}
                 modifiers={[controlSize('large'), disabled(backDisabled), accessibilityLabel(backLabel)]}>
@@ -38,7 +40,7 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
             <Menu label={compactRecording ? moreLabel
               : <HStack modifiers={target}><SwiftRecorderGlyph name="more_horiz" color={palette.primary} /></HStack>}
               systemImage={compactRecording ? 'ellipsis' : undefined}
-              modifiers={compactRecording ? [labelStyle('iconOnly'), accessibilityLabel(moreLabel)] : [accessibilityLabel(moreLabel)]}>
+              modifiers={[...(compactRecording ? [recordingToolbarIcon] : []), accessibilityLabel(moreLabel)]}>
               {readerControls.more.map(command => <Button key={command.label} label={command.label}
                 onPress={command.onPress} modifiers={[disabled(!!command.disabled)]} />)}
             </Menu>
@@ -47,7 +49,7 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
             <Button label={compactRecording ? readerControls.share.label : undefined}
               systemImage={compactRecording ? 'square.and.arrow.up' : undefined}
               onPress={readerControls.share.onPress} modifiers={[
-              ...(compactRecording ? [labelStyle('iconOnly')] : []),
+              ...(compactRecording ? [recordingToolbarIcon] : []),
               disabled(!!readerControls.share.disabled), accessibilityLabel(readerControls.share.label),
             ]}>
               {compactRecording ? undefined : <HStack modifiers={target}><SwiftRecorderGlyph name="share" color={palette.primary} /></HStack>}

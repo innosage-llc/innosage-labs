@@ -3,10 +3,9 @@ import { defaultMinSize, fillMaxWidth, semantics } from '@expo/ui/jetpack-compos
 import type { ColorValue } from 'react-native';
 import { ComposeRecorderGlyph } from './RecorderGlyph.android';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
-import { recordingButtonSizing } from './recording-button-sizing';
 import { useTheme } from './theme';
 
-export type ActionButtonProps = {
+type Props = {
   title: string;
   onPress: () => void;
   disabled?: boolean;
@@ -14,14 +13,12 @@ export type ActionButtonProps = {
   variant?: 'primary' | 'tonal' | 'outlined' | 'text';
   destructive?: boolean;
   fullWidth?: boolean;
-  compact?: boolean;
   icon?: RecorderGlyphName;
 };
 
 /** Android-native Material 3 action with a consistent 48dp minimum target. */
-export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', destructive = false, fullWidth = true, compact = false, icon }: ActionButtonProps) {
+export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', destructive = false, fullWidth = true, icon }: Props) {
   const { palette, mode, spacing } = useTheme();
-  const { androidTarget, labelMinHeight, labelHorizontalPadding } = recordingButtonSizing;
   const Component = variant === 'primary' ? MaterialButton
     : variant === 'outlined' ? OutlinedButton
       : variant === 'text' ? TextButton : FilledTonalButton;
@@ -51,15 +48,12 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
   };
 
   return <Host matchContents={{ vertical: true, horizontal: !fullWidth }} colorScheme={mode}
-    style={{ width: fullWidth ? '100%' : undefined, alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: androidTarget,
-      maxWidth: compact ? '100%' : undefined }}>
+    style={{ width: fullWidth ? '100%' : undefined, alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
     <Component enabled={!disabled} onClick={onPress} colors={colors}
-      contentPadding={compact ? { start: labelHorizontalPadding, end: labelHorizontalPadding, top: spacing.xs, bottom: spacing.xs } : undefined}
-      modifiers={[defaultMinSize({ minHeight: compact ? labelMinHeight : androidTarget }), ...(fullWidth ? [fillMaxWidth()] : []), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : [])]}>
-      {icon || compact ? (
-        <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: spacing.sm }}
-          modifiers={compact ? [defaultMinSize({ minHeight: labelMinHeight - 2 * spacing.xs })] : undefined}>
-          {icon ? <ComposeRecorderGlyph name={icon} color={contentInk} /> : null}
+      modifiers={[defaultMinSize({ minHeight: 48 }), ...(fullWidth ? [fillMaxWidth()] : []), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : [])]}>
+      {icon ? (
+        <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: spacing.sm }}>
+          <ComposeRecorderGlyph name={icon} color={contentInk} />
           <Text>{title}</Text>
         </Row>
       ) : (
