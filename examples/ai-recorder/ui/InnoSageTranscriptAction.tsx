@@ -151,7 +151,7 @@ export function InnoSageTranscriptAction({
     </RecordingEmptyState>;
   }
 
-  return (
+  const controls = (
     <View style={{ gap: spacing.xl }}>
       {hasOperation ? <View style={{ gap: spacing.sm }}>
         <Text accessibilityRole="header" accessibilityLiveRegion="polite"
@@ -207,4 +207,7 @@ export function InnoSageTranscriptAction({
       {showUseFree ? <ActionButton title="Use Free" variant="outlined" onPress={() => onUsePro(false)} /> : null}
     </View>
   );
+  return showEmptyState && !canUpload
+    ? <RecordingEmptyState kind="transcript">{controls}</RecordingEmptyState>
+    : controls;
 }
