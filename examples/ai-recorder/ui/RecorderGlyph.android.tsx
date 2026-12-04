@@ -14,7 +14,7 @@ import ArrowBackIcon from '@expo/material-symbols/arrow_back.xml';
 import CheckIcon from '@expo/material-symbols/check.xml';
 import ErrorIcon from '@expo/material-symbols/error.xml';
 import DeleteIcon from '@expo/material-symbols/delete.xml';
-import type { RecorderGlyphProps } from './RecorderGlyph.types';
+import { libraryGlyphSizes, type RecorderGlyphProps } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 
 const icons = {
@@ -25,6 +25,7 @@ const icons = {
   audio_file: AudioFileIcon,
   recording_clock: require('../assets/recorder-glyphs/recording_clock.android.xml'),
   audio_note: require('../assets/recorder-glyphs/audio_note.android.xml'),
+  library_camera: require('../assets/recorder-glyphs/library_camera.android.xml'),
   fiber_manual_record: FiberManualRecordIcon,
   stop: StopIcon,
   play_arrow: PlayArrowIcon,
@@ -40,10 +41,14 @@ const icons = {
 
 export function ComposeRecorderGlyph({ name, color }: RecorderGlyphProps) {
   const { palette } = useTheme();
-  const size = name === 'recording_clock' || name === 'audio_note' ? 16 : 24;
+  const size = libraryGlyphSizes[name] ?? 24;
   return <Icon source={icons[name]} size={size} tint={color ?? palette.onSurfaceVariant} />;
 }
 
 export function RecorderGlyph(props: RecorderGlyphProps) {
+  const size = libraryGlyphSizes[props.name];
+  if (size !== undefined) {
+    return <Host style={{ width: size, height: size }}><ComposeRecorderGlyph {...props} /></Host>;
+  }
   return <Host matchContents><ComposeRecorderGlyph {...props} /></Host>;
 }

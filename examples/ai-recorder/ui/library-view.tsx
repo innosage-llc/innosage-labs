@@ -2,7 +2,7 @@ import { useImperativeHandle, useMemo, useRef, type Ref } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ActionButton } from './ActionButton';
 import { LibraryDisclosure } from './LibraryDisclosure';
-import { LibraryAudioIcon } from './library-icons';
+import { LibraryRecordingIcon, libraryTileSize } from './library-icons';
 import type { CapturePhase } from './navigation';
 import { RecorderGlyph } from './RecorderGlyph';
 import { libraryRecordingMetadata, recordingDate, recordingDayLabel, type RecordingSummary } from './recording-display';
@@ -11,6 +11,9 @@ import { useTheme } from './theme';
 type LibraryItem =
   | { kind: 'day'; key: string; date: Date | undefined }
   | { kind: 'recording'; key: string; recording: RecordingSummary };
+
+// WebM is also used by the browser's audio recorder.
+const videoFilename = /\.(mp4|mov|m4v)$/i;
 
 export type LibraryViewHandle = {
   /** Scrolls toward the URI and returns true once its row is visible. */
@@ -54,6 +57,8 @@ export function LibraryView({
   const { fontScale } = useWindowDimensions();
   const ios = Platform.OS === 'ios';
   const largeText = fontScale >= 1.3;
+  const secondaryInk = palette.secondary;
+  const secondaryText = [typography.dayLabel, styles.secondaryText, { color: secondaryInk }];
   const data = useMemo(() => groupByDay(recordings), [recordings]);
   const today = new Date();
   const list = useRef<FlatList<LibraryItem>>(null);
@@ -130,8 +135,8 @@ export function LibraryView({
           return (
             <Text
               accessibilityRole="header"
-              style={[typography.dayLabel, {
-                color: palette.onSurfaceVariant, fontWeight: '600', paddingTop: spacing.lg, paddingBottom: spacing.sm,
+              style={[secondaryText, {
+                paddingTop: index === 0 ? spacing.lg : spacing.xl, paddingBottom: spacing.xs,
               }]}
             >
               {recordingDayLabel(item.date, today)}
@@ -139,17 +144,16 @@ export function LibraryView({
           );
         }
 
-        const { uri, hasSavedTranscript } = item.recording;
+        const { uri, label, hasSavedTranscript } = item.recording;
         const { title, time, duration } = libraryRecordingMetadata(item.recording);
-        const metadata = ([
-          { glyph: 'recording_clock', value: time, label: 'Recorded at' },
-          { glyph: 'audio_note', value: duration, label: 'Audio duration' },
-        ] as const).filter(({ value }) => value !== undefined);
+        const video = videoFilename.test(label.trim()) || videoFilename.test(uri);
         const highlighted = uri === highlightedUri;
-        const status = highlighted ? 'Just saved' : undefined;
-        const transcriptSaved = ios && Boolean(hasSavedTranscript);
-        const primaryInk = highlighted ? palette.onSecondaryContainer : palette.onSurface;
-        const secondaryInk = highlighted ? palette.onSecondaryContainer : palette.onSurfaceVariant;
+        const metadata = ([
+          highlighted
+            ? { key: 'status', glyph: undefined, value: 'Just saved', label: undefined }
+            : { key: 'time', glyph: 'recording_clock' as const, value: time, label: 'Recorded at' },
+          { key: 'duration', glyph: 'audio_note' as const, value: duration, label: video ? 'Duration' : 'Audio duration' },
+        ] as const).filter(({ value }) => value !== undefined);
         const nextItem = data[index + 1];
         const showIosSeparator = ios && !highlighted && nextItem?.kind === 'recording';
 
@@ -158,10 +162,10 @@ export function LibraryView({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={[
-                title,
-                ...metadata.map(({ label, value }) => `${label} ${value}`),
-                transcriptSaved ? 'Transcript saved' : undefined,
-                status,
+                label,
+                video ? 'Video recording' : undefined,
+                ...metadata.map(({ label: prefix, value }) => prefix ? `${prefix} ${value}` : value),
+                hasSavedTranscript ? 'Transcript saved' : undefined,
               ].filter(Boolean).join(', ')}
               accessibilityHint="Opens recording details"
               accessibilityState={{ disabled }}
@@ -170,56 +174,47 @@ export function LibraryView({
               android_ripple={{ color: palette.surfaceContainerHighest }}
               style={({ pressed }) => ({
                 flexDirection: 'row',
-                alignItems: 'flex-start',
+                alignItems: 'center',
                 gap: spacing.md,
-                minHeight: ios ? 56 : 48,
-                paddingHorizontal: ios ? spacing.sm : spacing.md,
-                paddingVertical: ios ? spacing.md : spacing.sm,
+                minHeight: 68,
+                paddingHorizontal: spacing.lg,
+                paddingVertical: 10,
                 borderRadius: spacing.md,
                 borderCurve: 'continuous',
-                backgroundColor: highlighted ? palette.secondaryContainer : pressed ? palette.surfaceContainerHigh : undefined,
+                backgroundColor: pressed ? palette.surfaceContainerHigh : highlighted ? palette.surfaceContainerLow : undefined,
                 overflow: 'hidden',
               })}
             >
-              <LibraryAudioIcon highlighted={highlighted} />
-              <View style={{ flex: 1, minWidth: 0, gap: spacing.xs }}>
+              <LibraryRecordingIcon video={video} />
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                   textBreakStrategy="simple"
-                  style={[
-                    typography.heading,
-                    { color: primaryInk, fontWeight: '500' },
-                  ]}
+                  style={[styles.recordingTitle, { color: palette.onSurface }]}
                 >
                   {title}
                 </Text>
                 {metadata.length > 0 ? (
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.md, rowGap: spacing.xs }}>
-                    {metadata.map(({ glyph, value }) => (
-                      <View key={glyph} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%' }}>
-                        <View pointerEvents="none" accessible={false} aria-hidden>
-                          <RecorderGlyph name={glyph} color={secondaryInk} />
-                        </View>
-                        <Text style={[typography.dayLabel, { color: secondaryInk, fontVariant: ['tabular-nums'], flexShrink: 1 }]}>
+                    {metadata.map(({ key, glyph, value }) => (
+                      <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%', flexShrink: 0 }}>
+                        {glyph ? (
+                          <View pointerEvents="none" accessible={false} aria-hidden>
+                            <RecorderGlyph name={glyph} color={secondaryInk} />
+                          </View>
+                        ) : null}
+                        <Text accessibilityLiveRegion={key === 'status' ? 'polite' : undefined} style={[secondaryText, styles.metadataValue]}>
                           {value}
                         </Text>
                       </View>
                     ))}
                   </View>
                 ) : null}
-                {transcriptSaved ? (
+                {hasSavedTranscript ? (
                   <Text style={[typography.caption, { color: secondaryInk, fontWeight: '500' }]}>
                     Transcript saved
                   </Text>
-                ) : null}
-                {status ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-                    <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
-                      <RecorderGlyph name="check" color={palette.onSecondaryContainer} />
-                    </View>
-                    <Text accessibilityLiveRegion="polite" style={[typography.caption, { color: palette.onSecondaryContainer, fontWeight: '600', flexShrink: 1 }]}>
-                      {status}
-                    </Text>
-                  </View>
                 ) : null}
               </View>
               {ios ? (
@@ -234,7 +229,7 @@ export function LibraryView({
                 style={{
                   height: StyleSheet.hairlineWidth,
                   backgroundColor: palette.outlineVariant,
-                  marginStart: spacing.sm + 40 + spacing.md,
+                  marginStart: spacing.lg + libraryTileSize + spacing.md,
                 }}
               />
             ) : null}
@@ -244,3 +239,19 @@ export function LibraryView({
     />
   );
 }
+
+const styles = StyleSheet.create({
+  recordingTitle: {
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '500',
+    includeFontPadding: false,
+  },
+  secondaryText: {
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  metadataValue: {
+    flexShrink: 1,
+  },
+});

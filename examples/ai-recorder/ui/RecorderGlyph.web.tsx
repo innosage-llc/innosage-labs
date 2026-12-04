@@ -1,9 +1,9 @@
-import type { RecorderGlyphProps } from './RecorderGlyph.types';
+import { libraryGlyphSizes, type RecorderGlyphProps } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 
 export function RecorderGlyph({ name, color }: RecorderGlyphProps) {
   const { palette } = useTheme();
-  const isMetadataGlyph = name === 'recording_clock' || name === 'audio_note';
+  const size = libraryGlyphSizes[name];
   return (
     <span
       aria-hidden="true"
@@ -12,7 +12,7 @@ export function RecorderGlyph({ name, color }: RecorderGlyphProps) {
       style={{
         color: color ?? palette.onSurfaceVariant,
         maskImage: `url("./icons/glyphs/${name}.svg")`,
-        ...(isMetadataGlyph ? { width: 16, height: 16, flexBasis: 16 } : undefined),
+        ...(size !== undefined ? { width: size, height: size, flexBasis: size } : undefined),
       }}
     />
   );
