@@ -14,3 +14,8 @@ destination URL. The macOS link resolves to the installed ChatGPT desktop app.
 The reader keeps its existing scroll position when a detached Web scroll view
 delivers its final event. Escape dismisses the share dialog inside the reader.
 The live service and receiving chat clients were outside the browser fixture.
+
+The Founder confirmed native sharing already meets the need. The prepared
+handoff and the detached-scroll guard now run only on Web. Android and iOS
+use the same native share commands, transfer modules, and Markdown data as
+before. Reuse the existing serializer for the Web handoff.

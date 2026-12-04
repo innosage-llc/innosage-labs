@@ -8,7 +8,11 @@ import {
 import type { ReaderControls } from './reader-controls';
 import { RecorderGlyph } from './RecorderGlyph';
 
-type Props = Pick<NonNullable<ReaderControls['share']>, 'label' | 'disabled' | 'readMarkdown'>;
+type Props = {
+  label: string;
+  disabled?: boolean;
+  readMarkdown: NonNullable<ReaderControls['readShareMarkdown']>;
+};
 type Snapshot = { markdown: string; file: File; canShare: boolean };
 
 export function TranscriptShare({ label, disabled, readMarkdown }: Props) {

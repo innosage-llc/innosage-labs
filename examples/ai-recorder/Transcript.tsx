@@ -87,9 +87,8 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
     }}
     onScroll={readingPosition ? event => {
       // Web can deliver the previous scroll view's final event after it unmounts.
-      if (scroll.current && restoreY.current === 0) {
-        readingPosition.current = Math.max(0, event.nativeEvent.contentOffset.y);
-      }
+      if (Platform.OS === 'web' && !scroll.current) return;
+      if (restoreY.current === 0) readingPosition.current = Math.max(0, event.nativeEvent.contentOffset.y);
     } : undefined} />;
 }
 
@@ -740,12 +739,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   if (readerOpen || revisionOnly) {
     readerControls = { more: [], bottom: [] };
     if (!publicStore) {
-      readerControls.share = {
-        label: 'Share transcript',
-        disabled: exportDisabled,
-        onPress: () => { void exportTranscript(false); },
-        readMarkdown: readTranscriptMarkdown,
-      };
+      readerControls.share = { label: 'Share transcript', disabled: exportDisabled, onPress: () => { void exportTranscript(false); } };
+      if (Platform.OS === 'web') readerControls.readShareMarkdown = readTranscriptMarkdown;
     }
     if (readerOpen) {
       readerControls.bottom.push({
