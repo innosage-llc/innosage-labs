@@ -13,6 +13,7 @@ if (hosted) assert.equal(site, 'https://recorder-staging.innosage.co/');
 else assert.ok(!site.includes('://'));
 const firstPassage = 'The blue notebook is on the table.';
 const lastPassage = 'We will revisit this decision during the next interview.';
+const editedText = 'Reviewed transcript from Library. 已核对，café 🎧';
 const fixtureText = [firstPassage, ...Array.from({length: 32}, (_, i) =>
   `Interview excerpt ${i + 1}. We returned to the recording to check the wording before sharing our notes with the team.`
 ), lastPassage].join('\n\n');
@@ -163,30 +164,121 @@ try {
     await summarize.click();
     await page.getByRole('button',{name:'Back to transcript',exact:true}).click();
     await page.waitForFunction(y => Math.abs(document.querySelector('[data-testid="transcript-scroll"]').scrollTop - y) < 3, readingY);
-    // Exercise a browser without a native share target, including its actual Markdown download.
+    await context.grantPermissions(['clipboard-read','clipboard-write'], {origin: new URL(server.url).origin});
     await page.evaluate(() => Object.defineProperty(navigator, 'canShare', {configurable:true, value:() => false}));
-    const downloadEvent = page.waitForEvent('download');
+    const dialog = page.getByRole('dialog', {name:'Share transcript',exact:true});
+    const copy = dialog.getByRole('button', {name:'Copy Markdown',exact:true});
+    const download = dialog.getByRole('button', {name:'Download Markdown',exact:true});
     await share.click();
+    assert.equal(await dialog.getByRole('heading').evaluate(heading => heading === document.activeElement),true);
+    assert.equal(await dialog.getByRole('button',{name:'Share file…'}).count(),0);
+    await copy.click();
+    await dialog.getByText('Markdown copied. Paste it into your chat.',{exact:true}).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copied.includes('Transcript source: Original') && copied.includes(firstPassage));
+    assert.ok(copied.endsWith(lastPassage), 'the final line was lost');
+
+    const desktop = dialog.getByRole('link', {name:'Open desktop app'});
+    assert.equal(await desktop.getAttribute('href'), 'codex://threads/new');
+    await context.route('https://chatgpt.com/**', route => {
+      assert.equal(route.request().url(), 'https://chatgpt.com/');
+      assert.equal(route.request().method(), 'GET');
+      assert.equal(route.request().postData(), null);
+      assert.equal(route.request().headers().referer, undefined);
+      return route.fulfill({contentType:'text/html',body:'<textarea aria-label="Test composer"></textarea>'});
+    });
+    const popup = page.waitForEvent('popup');
+    await dialog.getByRole('link', {name:'Open ChatGPT in a new tab'}).click();
+    const chat = await popup;
+    const composer = chat.getByRole('textbox', {name:'Test composer'});
+    await composer.focus();
+    await chat.keyboard.press(process.platform === 'darwin' ? 'Meta+v' : 'Control+v');
+    assert.equal(await composer.inputValue(), copied);
+    assert.equal(await chat.evaluate(() => window.opener), null);
+    await chat.close();
+
+    const downloadEvent = page.waitForEvent('download');
+    await download.click();
     const file = await downloadEvent;
     assert.ok(file.suggestedFilename().endsWith('.md'));
-    const exported = await readFile(await file.path(), 'utf8');
-    assert.ok(exported.includes(firstPassage) && exported.includes(lastPassage));
-    const notice = await rect(page.getByText('Markdown file saved.', {exact:true}));
-    assert.ok(notice.y >= 0 && notice.y + notice.height < (await rect(edit)).y, 'export feedback is visible while reading');
+    assert.equal(await readFile(await file.path(), 'utf8'), copied);
+    await dialog.getByText('Markdown download started.',{exact:true}).waitFor();
 
+    // Denying clipboard access still leaves the Markdown file available.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {configurable:true, value:async () => {
+        throw new DOMException('clipboard blocked', 'NotAllowedError');
+      }});
+    });
+    await copy.click();
+    await dialog.getByText('Could not copy to the clipboard. Download the Markdown file to attach it.',{exact:true}).waitFor();
+    assert.ok(await download.isEnabled());
+    await page.evaluate(() => Reflect.deleteProperty(navigator.clipboard, 'writeText'));
+
+    // The OS picker is simulated here. It gets one file during the click gesture.
+    let automaticDownloads = 0;
+    const onDownload = () => { automaticDownloads++; };
+    page.on('download', onDownload);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(await share.evaluate(button => document.activeElement === button), true);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'canShare', {configurable:true, value:({files}) =>
+        files.length === 1 && files[0].type === 'text/markdown' && files[0].name.endsWith('.md')});
+      Object.defineProperty(navigator, 'share', {configurable:true, value:async ({files}) => {
+        const activation = navigator.userActivation.isActive;
+        window.recorderFileShare = {activation, name:files[0].name, text:await files[0].text()};
+        throw new DOMException('dismissed', 'AbortError');
+      }});
+    });
+    await share.click();
+    const fileShare = dialog.getByRole('button', {name:'Share file…',exact:true});
+    await fileShare.click();
+    await page.waitForFunction(() => !!window.recorderFileShare);
+    assert.deepEqual(await page.evaluate(() => window.recorderFileShare), {
+      activation:true, name:file.suggestedFilename(), text:copied,
+    });
+    assert.equal(automaticDownloads, 0);
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    await page.setViewportSize({width:390,height:844});
+    await page.getByTestId('carbon-shell-mobile').waitFor();
+    await share.click();
+    await download.waitFor();
+    const panel = await rect(dialog);
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= 390 && panel.y >= 0 && panel.y + panel.height <= 844);
+    await page.screenshot({path:resolve(output,'transcript-share-narrow.png'),animations:'disabled'});
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    page.off('download',onDownload);
+    await page.setViewportSize({width:1240,height:900});
   }
   await page.getByRole('button',{name:'Edit transcript',exact:true}).click();
-  await page.getByRole('textbox',{name:'Transcript text'}).fill('Reviewed transcript from Library.');
+  await page.getByRole('textbox',{name:'Transcript text'}).fill(editedText);
   assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');
   await page.getByRole('button',{name:'Save revision',exact:true}).click();
   await page.getByText('Revision saved on this device.',{exact:true}).waitFor();
   await page.getByRole('textbox',{name:'Transcript text'}).waitFor({state:'hidden'});
-  await page.getByText('Reviewed transcript from Library.',{exact:true}).first().waitFor();
+  await page.getByText(editedText,{exact:true}).first().waitFor();
   await page.reload();
   await page.getByRole('button',{name:'Library',exact:true}).click();
   await row.first().click();
   await page.getByRole('button',{name:/Open transcript/i}).first().click();
-  await page.getByText('Reviewed transcript from Library.',{exact:true}).waitFor();
+  await page.getByText(editedText,{exact:true}).waitFor();
+  if (!hosted) {
+    await page.getByRole('button',{name:'Share transcript',exact:true}).click();
+    const dialog = page.getByRole('dialog',{name:'Share transcript',exact:true});
+    await dialog.getByRole('button',{name:'Copy Markdown'}).click();
+    await dialog.getByText('Markdown copied. Paste it into your chat.',{exact:true}).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copied.includes('Transcript source: Edited (saved revision)') && copied.endsWith(editedText));
+    assert.ok(!copied.includes(firstPassage), 'Share must use the reopened revision');
+    const downloadEvent = page.waitForEvent('download');
+    await dialog.getByRole('button',{name:'Download Markdown'}).click();
+    assert.equal(await readFile(await (await downloadEvent).path(),'utf8'),copied);
+    await page.screenshot({path:resolve(output,'transcript-share.png'),animations:'disabled'});
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  }
   await moreActions.click();
   await page.getByRole('button',{name:'View original',exact:true}).click();
   await page.getByText(original).first().waitFor();
@@ -194,7 +286,7 @@ try {
   if (!hosted) assert.equal(uploads,1);
   assert.deepEqual(errors,[]);
   await page.screenshot({path:resolve(output,'reopened-transcript.png')});
-  console.log(JSON.stringify({status:'PASS',mode:hosted?'public Staging, real speech service':'local Chromium, controlled transcription service',browser:browser.version(),bytes:bytes.length,serviceRequests:writes,originalAndEditSurviveReload:true}));
+  console.log(JSON.stringify({status:'PASS',mode:hosted?'public Staging, real speech service':'local Chromium, controlled transcription service',browser:browser.version(),bytes:bytes.length,serviceRequests:writes,originalAndEditSurviveReload:true,markdownHandoff:hosted?undefined:"copy and paste, download, simulated share cancellation"}));
 } catch (error) {
   await page.screenshot({path:resolve(output,'failure.png')}).catch(()=>{});
   console.error('Screen:',(await page.locator('body').innerText()).slice(-1600),'Runtime errors:',errors);

@@ -86,7 +86,10 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
       }
     }}
     onScroll={readingPosition ? event => {
-      if (restoreY.current === 0) readingPosition.current = Math.max(0, event.nativeEvent.contentOffset.y);
+      // Web can deliver the previous scroll view's final event after it unmounts.
+      if (scroll.current && restoreY.current === 0) {
+        readingPosition.current = Math.max(0, event.nativeEvent.contentOffset.y);
+      }
     } : undefined} />;
 }
 
@@ -594,23 +597,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     setBusy(true);
     setMessage('');
     try {
-      const { filename, markdown } = await transcriptMarkdown(recordingTitle, recording.name, {
-        readDraft: async () => {
-          // Android can retain a Draft document even when the optional editor is disabled.
-          if (!android) return undefined;
-          if (!draftDocument) throw new Error('The saved Draft revision is unavailable.');
-          const snapshot = await draftDocument.recover();
-          return snapshot && { text: draftTranscriptMarkdown(snapshot), revision: snapshot.revision };
-        },
-        readLegacy: () => readTranscriptSidecar(revision),
-        readOriginal: async () => {
-          const saved = await readCommittedTranscript(original.uri, {
-            readOriginal: () => readTranscriptSidecar(original),
-            readSpeakers: completionFiles.readSpeakers,
-          });
-          return saved && { text: saved.transcript, attribution: saved.speakerLabeling?.transcript };
-        },
-      });
+      const { filename, markdown } = await readTranscriptMarkdown();
       const result = await transferTranscript(filename, markdown, saveFile, recording.name);
       if (result === 'incomplete') setMessage('The destination may contain an incomplete file. Save again with a new filename, then check the last line.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
@@ -621,6 +608,26 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       exportPending.current = false;
       setBusy(false);
     }
+  }
+
+  function readTranscriptMarkdown() {
+    return transcriptMarkdown(recordingTitle, recording.name, {
+      readDraft: async () => {
+        // Android can retain a Draft document even when the optional editor is disabled.
+        if (!android) return undefined;
+        if (!draftDocument) throw new Error('The saved Draft revision is unavailable.');
+        const snapshot = await draftDocument.recover();
+        return snapshot && { text: draftTranscriptMarkdown(snapshot), revision: snapshot.revision };
+      },
+      readLegacy: () => readTranscriptSidecar(revision),
+      readOriginal: async () => {
+        const saved = await readCommittedTranscript(original.uri, {
+          readOriginal: () => readTranscriptSidecar(original),
+          readSpeakers: completionFiles.readSpeakers,
+        });
+        return saved && { text: saved.transcript, attribution: saved.speakerLabeling?.transcript };
+      },
+    });
   }
 
   const copying = useRef(false);
@@ -733,7 +740,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   if (readerOpen || revisionOnly) {
     readerControls = { more: [], bottom: [] };
     if (!publicStore) {
-      readerControls.share = { label: 'Share transcript', disabled: exportDisabled, onPress: () => { void exportTranscript(false); } };
+      readerControls.share = {
+        label: 'Share transcript',
+        disabled: exportDisabled,
+        onPress: () => { void exportTranscript(false); },
+        readMarkdown: readTranscriptMarkdown,
+      };
     }
     if (readerOpen) {
       readerControls.bottom.push({
