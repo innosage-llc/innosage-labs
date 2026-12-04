@@ -32,7 +32,7 @@ export function RecordingDetailTabs({ pane, summary, disabled, onSelect }: {
   const tabs: { key: RecordingPane; title: string }[] = [{ key: 'transcript', title: 'Transcript' }];
   if (summary) tabs.push({ key: 'summary', title: 'Summary' });
   return <View accessibilityRole="tablist" style={{
-    flexDirection: 'row', marginHorizontal: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', paddingHorizontal: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: palette.outlineVariant,
   }}>
     {tabs.map(({ key, title }) => {
@@ -56,7 +56,7 @@ export function RecordingDetailTabs({ pane, summary, disabled, onSelect }: {
 }
 
 export function RecordingEmptyState({ kind, onAction, children }: {
-  kind: RecordingPane; onAction: () => void; children?: ReactNode;
+  kind: RecordingPane; onAction?: () => void; children?: ReactNode;
 }) {
   const { palette, spacing, typography } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
@@ -73,14 +73,16 @@ export function RecordingEmptyState({ kind, onAction, children }: {
     }]}>
       {isTranscript ? 'Read along with your recording' : 'Get the key points'}
     </Text>
-    <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: 332 }]}>
+    {!isTranscript || onAction ? <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: 332 }]}>
       {isTranscript ? 'Audio is sent to InnoSage when you start transcription.' : 'Create a transcript first. Then turn it into a short summary.'}
-    </Text>
-    {children}
-    <View testID="compact-recording-action" style={{ width: '100%', maxWidth: 284, marginTop: spacing.xl }}>
+    </Text> : null}
+    {onAction ? children : children ? <View style={{ width: '100%', maxWidth: 332, marginTop: spacing.md, gap: spacing.xl }}>
+      {children}
+    </View> : null}
+    {onAction ? <View testID="compact-recording-action" style={{ width: '100%', maxWidth: 284, marginTop: spacing.xl }}>
       <ActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
         variant={isTranscript ? 'primary' : 'outlined'} />
-    </View>
+    </View> : null}
   </View>;
 }
 

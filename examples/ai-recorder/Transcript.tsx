@@ -847,8 +847,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       label: 'Summary options', disabled: summaryLocked, onPress: () => setShowSummaryTools(true),
     });
   }
-  const freshWorkspace = workspaceVisible && !complete && !revisionOnly && !connecting && !operation
-    && !earlierServiceJob && !isOpenAI && serviceReady && (canUseFree || (usePro && supportsPro)) && !proDenied && !busy;
+  const emptyWorkspace = workspaceVisible && !workspace?.disabled && !complete && !original.exists && !revisionOnly
+    && !hasSavedTranscriptEdit && !revisionReadFailed && !connecting && !operation && !job && !earlierServiceJob
+    && !statusUnknown && !checkingStatus && !proDenied && canGoBack && !busy && !preparingCopy && !unsavedOpenAI;
   const notices = (!canGoBack || (message && !checkedMessage)) ? <View style={{ gap: spacing.sm }}>
     {!canGoBack ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onSurfaceVariant }}>
       {unsavedOpenAI ? 'Save the transcript before leaving.' : 'Keep this page open until this step finishes.'}
@@ -871,6 +872,17 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       <Text accessibilityLiveRegion="polite" selectable style={[typography.body, { color: messageInk, flexShrink: 1 }]}>{message}</Text>
     </View> : null}
   </View> : null;
+  const openAIAction = isOpenAI ? <>
+    {unsavedOpenAI ? <Text style={[typography.body, { color: palette.text }]}>Your transcript is ready. Retry saving it to this device.</Text> : <>
+      <Text style={[typography.body, { color: palette.text }]}>Send this M4A to OpenAI using your project quota. The recording must be under 25 MB.</Text>
+      <Text style={[typography.dayLabel, { color: palette.muted }]}>If the connection drops, OpenAI can’t confirm the status here. Retrying may send the audio twice.</Text>
+    </>}
+    {busy || connecting ? <ActivityIndicator color={palette.primary} accessibilityLabel="Connecting to OpenAI" /> : (openAIConfigured || unsavedOpenAI) ? (
+      <ActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'} variant="primary" onPress={submit} />
+    ) : (
+      <Text style={{ color: palette.text }}>Verify and save your OpenAI API key in Transcription service.</Text>
+    )}
+  </> : null;
   const content = (
     <KeyboardAvoidingView behavior={ios ? 'padding' : 'height'} style={{ flex: 1 }}>
       {readerControls && notices ? <View style={{ alignSelf: 'center', width: '100%', maxWidth: 680,
@@ -880,7 +892,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         nativeID={readerControls ? 'saved-transcript-reader' : undefined} testID="transcript-scroll" keyboardShouldPersistTaps="handled" contentContainerStyle={{
         alignSelf: 'center', width: '100%', maxWidth: 680, paddingHorizontal: spacing.xl,
         paddingTop: workspaceVisible ? spacing.md : spacing.xxl, paddingBottom: workspaceVisible ? spacing.xl : spacing.xxxl,
-        flexGrow: freshWorkspace ? 1 : undefined, gap: spacing.xl,
+        flexGrow: emptyWorkspace ? 1 : undefined, gap: spacing.xl,
       }}>
         {!workspaceVisible ? <View style={{ gap: spacing.xs, paddingBottom: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.outlineVariant }}>
           <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>
@@ -930,17 +942,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         ) : earlierServiceJob ? (
           <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} />
         ) : isOpenAI ? (
-          <>
-            {unsavedOpenAI ? <Text style={[typography.body, { color: palette.text }]}>Your transcript is ready. Retry saving it to this device.</Text> : <>
-              <Text style={[typography.body, { color: palette.text }]}>Send this M4A to OpenAI using your project quota. The recording must be under 25 MB.</Text>
-              <Text style={[typography.dayLabel, { color: palette.muted }]}>If the connection drops, OpenAI can’t confirm the status here. Retrying may send the audio twice.</Text>
-            </>}
-            {busy || connecting ? <ActivityIndicator color={palette.primary} accessibilityLabel="Connecting to OpenAI" /> : (openAIConfigured || unsavedOpenAI) ? (
-              <ActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'} variant="primary" onPress={submit} />
-            ) : (
-              <Text style={{ color: palette.text }}>Verify and save your OpenAI API key in Transcription service.</Text>
-            )}
-          </>
+          emptyWorkspace ? <RecordingEmptyState kind="transcript">{openAIAction}</RecordingEmptyState> : openAIAction
         ) : (
           <InnoSageTranscriptAction
             loading={connecting}
@@ -948,7 +950,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             canUseFree={canUseFree}
             supportsPro={supportsPro}
             publicMode={publicStore}
-            showEmptyState={freshWorkspace}
+            showEmptyState={emptyWorkspace}
             usePro={usePro}
             canChoosePro={canChangeInnoSagePlan}
             proDenied={proDenied}

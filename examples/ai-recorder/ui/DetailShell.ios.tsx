@@ -1,7 +1,7 @@
 import { View } from 'react-native';
 import { Host } from '@expo/ui';
 import { Button, HStack, Menu, NavigationStack, RNHostView, Text, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
-import { accessibilityLabel, contentShape, controlSize, disabled, frame, navigationTitle, navigationBarTitleDisplayMode, shapes } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, background, containerBackground, contentShape, controlSize, disabled, frame, navigationTitle, navigationBarTitleDisplayMode, shapes } from '@expo/ui/swift-ui/modifiers';
 import type { DetailShellProps } from './DetailShell';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
@@ -10,9 +10,12 @@ export function DetailShell({ title, onBack, backLabel, backDisabled = false, co
   const { palette, mode } = useTheme();
   const minimum = compactRecording ? 48 : 44;
   const target = [frame({ minWidth: minimum, minHeight: minimum }), contentShape(shapes.rectangle())];
-  return <Host style={{ flex: 1 }} colorScheme={mode} seedColor={palette.primary}>
+  return <Host style={{ flex: 1, backgroundColor: palette.background }} colorScheme={mode} seedColor={palette.primary}>
     <NavigationStack>
-      <Toolbar modifiers={[navigationTitle(title), navigationBarTitleDisplayMode('inline')]}>
+      <Toolbar modifiers={[
+        background(palette.background), containerBackground(palette.background, 'navigation'),
+        navigationTitle(title), navigationBarTitleDisplayMode('inline'),
+      ]}>
         <RNHostView><View style={{ flex: 1, backgroundColor: palette.background }}>{children}</View></RNHostView>
         <Toolbar.Content>
           <ToolbarItem placement="topBarLeading">
