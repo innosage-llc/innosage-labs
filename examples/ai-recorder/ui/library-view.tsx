@@ -1,4 +1,4 @@
-import { useImperativeHandle, useMemo, useRef, type Ref } from 'react';
+import { createContext, use, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ActionButton } from './ActionButton';
 import { LibraryRecordingIcon } from './library-icons';
@@ -13,6 +13,8 @@ type LibraryItem =
 
 // WebM is also used by the browser's audio recorder.
 const videoFilename = /\.(mp4|mov|m4v)$/i;
+
+export const LibraryTabBarHeightContext = createContext(0);
 
 export type LibraryViewHandle = {
   /** Scrolls toward the URI and returns true once its row is visible. */
@@ -54,6 +56,8 @@ export function LibraryView({
   const { palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
   const ios = Platform.OS === 'ios';
+  const tabBarHeight = use(LibraryTabBarHeightContext);
+  const hasOverlay = tabBarHeight > 0;
   const largeText = fontScale >= 1.3;
   const secondaryInk = palette.secondary;
   const secondaryText = [typography.dayLabel, styles.secondaryText, { color: secondaryInk }];
@@ -85,8 +89,11 @@ export function LibraryView({
       ref={list}
       style={{ flex: 1 }}
       data={data}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg }}
+      contentInsetAdjustmentBehavior={hasOverlay ? 'never' : 'automatic'}
+      automaticallyAdjustContentInsets={hasOverlay ? false : undefined}
+      automaticallyAdjustsScrollIndicatorInsets={hasOverlay ? false : undefined}
+      scrollIndicatorInsets={hasOverlay ? { bottom: tabBarHeight } : undefined}
+      contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg + tabBarHeight }}
       keyExtractor={item => item.key}
       onLayout={() => { listReady.current = true; }}
       onViewableItemsChanged={onViewableItemsChanged}
