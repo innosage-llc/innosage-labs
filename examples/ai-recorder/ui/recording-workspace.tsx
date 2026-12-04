@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { PlaybackSeek } from '../PlaybackSeek';
 import type { PlaybackSeekProps } from '../PlaybackSeek.types';
-import { ActionButton } from './ActionButton';
 import { PlayButton } from './RecordingDetailControls';
+import { recordingButtonSizing } from './recording-button-sizing';
 import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 
@@ -55,6 +55,38 @@ export function RecordingDetailTabs({ pane, summary, disabled, onSelect }: {
   </View>;
 }
 
+export function RecordingActionButton({ title, variant, onPress }: {
+  title: string;
+  variant: 'primary' | 'outlined';
+  onPress: () => void;
+}) {
+  const { palette, spacing, typography } = useTheme();
+  const { androidTarget, target, labelMinHeight, labelHorizontalPadding } = recordingButtonSizing;
+  const targetSize = Platform.OS === 'android' ? androidTarget : target;
+  const primary = variant === 'primary';
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
+      style={{ alignSelf: 'flex-start', justifyContent: 'center', minWidth: targetSize, minHeight: targetSize, maxWidth: '100%' }}>
+      {({ pressed }) => (
+        <View style={{
+          minHeight: labelMinHeight, paddingHorizontal: labelHorizontalPadding, paddingVertical: spacing.xs,
+          alignItems: 'center', justifyContent: 'center',
+          borderRadius: Platform.OS === 'web' ? 10 : labelMinHeight / 2,
+          borderWidth: primary ? 0 : 1, borderColor: palette.outline,
+          backgroundColor: primary ? palette.primary : pressed ? palette.surfaceContainerHigh : 'transparent',
+          opacity: primary && pressed ? 0.85 : 1,
+        }}>
+          <Text style={[typography.body, {
+            color: primary ? palette.onPrimary : palette.onSurface, fontWeight: '600', textAlign: 'center',
+          }]}>
+            {title}
+          </Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
 export function RecordingEmptyState({ kind, onAction, children }: {
   kind: RecordingPane; onAction?: () => void; children?: ReactNode;
 }) {
@@ -79,8 +111,8 @@ export function RecordingEmptyState({ kind, onAction, children }: {
     {onAction ? children : children ? <View style={{ width: '100%', maxWidth: 332, marginTop: spacing.md, gap: spacing.xl }}>
       {children}
     </View> : null}
-    {onAction ? <View testID="compact-recording-action" style={{ width: '100%', maxWidth: 284, marginTop: spacing.xl }}>
-      <ActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
+    {onAction ? <View testID="compact-recording-action" style={{ maxWidth: '100%', marginTop: spacing.xl }}>
+      <RecordingActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
         variant={isTranscript ? 'primary' : 'outlined'} />
     </View> : null}
   </View>;

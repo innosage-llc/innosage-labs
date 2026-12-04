@@ -4,7 +4,7 @@ import { ActivityIndicator, Platform, Pressable, Switch as NativeSwitch, Text, V
 import type { RecorderSwitchProps } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
-import { RecordingEmptyState } from './recording-workspace';
+import { RecordingActionButton, RecordingEmptyState } from './recording-workspace';
 
 function TranscriptionOption({ label, value, enabled, onCheckedChange }: RecorderSwitchProps) {
   const { palette, mode, spacing, typography } = useTheme();
@@ -151,6 +151,7 @@ export function InnoSageTranscriptAction({
     </RecordingEmptyState>;
   }
 
+  const PrimaryAction = showEmptyState ? RecordingActionButton : ActionButton;
   const controls = (
     <View style={{ gap: spacing.xl }}>
       {hasOperation ? <View style={{ gap: spacing.sm }}>
@@ -191,7 +192,7 @@ export function InnoSageTranscriptAction({
       {options}
 
       {!serviceReady ? (
-        <ActionButton title="Retry" variant="primary" onPress={onRetryService} />
+        <PrimaryAction title="Retry" variant="primary" onPress={onRetryService} />
       ) : busy ? (
         <View style={row}>
           <ActivityIndicator color={palette.accent} />
@@ -202,7 +203,7 @@ export function InnoSageTranscriptAction({
       ) : checkOnly ? (
         <ActionButton title="Check status" variant="tonal" disabled={checkingStatus} onPress={onCheckStatus} />
       ) : canUpload ? (
-        <ActionButton title={uploadTitle} variant="primary" onPress={onTranscribe} />
+        <PrimaryAction title={uploadTitle} variant="primary" onPress={onTranscribe} />
       ) : null}
       {showUseFree ? <ActionButton title="Use Free" variant="outlined" onPress={() => onUsePro(false)} /> : null}
     </View>

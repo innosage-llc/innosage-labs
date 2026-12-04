@@ -92,9 +92,30 @@ try {
   await page.getByText('Audio is sent to InnoSage when you start transcription.', {exact:true}).waitFor();
   const returnButton = page.getByRole('button', {name:'Back to Library',exact:true});
   assert.equal((await returnButton.innerText()).trim(), '', 'Back should have an accessible name and only a visible icon');
+  const submit = page.getByRole('button',{name:'Send audio and transcribe',exact:true});
+  if (!hosted) {
+    const player = page.getByTestId('compact-recording-player');
+    const play = player.getByRole('button',{name:/^Play /});
+    const shareAudio = page.getByRole('button',{name:'Download audio',exact:true});
+    const more = page.getByRole('button',{name:'More recording actions',exact:true});
+    for (const width of [390, 1240]) {
+      await page.setViewportSize({width,height:900});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      for (const button of [returnButton, play, shareAudio, more]) {
+        const box = await button.boundingBox();
+        assert.ok(box && box.width >= 44 && box.height >= 44, 'Recording controls need a 44 px target');
+      }
+      const face = await play.locator(':scope > [aria-hidden="true"]').boundingBox();
+      assert.ok(face && face.width === 36 && face.height === 36, 'Play face should remain 36 px');
+      const action = await submit.boundingBox();
+      const label = await submit.getByText('Send audio and transcribe',{exact:true}).boundingBox();
+      assert.ok(action && label && action.height >= 44 && Math.abs(action.width - label.width - 32) < 1,
+        'Transcribe should fit its label with 16 px padding on each side');
+    }
+  }
   assert.deepEqual(writes, []);
   permitSubmit = true;
-  await page.getByRole('button',{name:'Send audio and transcribe',exact:true}).click();
+  await submit.click();
   if (!hosted) {
     const checkStatus = page.getByRole('button',{name:'Check status',exact:true});
     await page.getByText('Queued',{exact:true}).waitFor();
