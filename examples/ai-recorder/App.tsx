@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useAudioPlayer,
@@ -13,10 +13,12 @@ import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings';
 import { RootShell } from './ui/RootShell';
 import { ActionButton } from './ui/ActionButton';
+import { DetailShell } from './ui/DetailShell';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
+import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { useLibraryTranscripts } from './useLibraryTranscripts';
 import { RecordView } from './ui/record-view';
-import { CompactRecordingPlayer } from './ui/recording-workspace';
+import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
 import { timestampM4AFilename } from './audioShareFilename';
 import { shareRecording } from './recordingShare';
@@ -152,6 +154,7 @@ function RecorderScreen() {
   useLayoutEffect(() => session.bindPlayback(() => player.pause()), [session, player]);
   const [detailUri, setDetailUri] = useState<string>();
   const [editDetailCopy, setEditDetailCopy] = useState(false);
+  const [, refreshDetail] = useReducer((revision: number) => revision + 1, 0);
   const [visibleLibraryUris, setVisibleLibraryUris] = useState<string[]>([]);
   const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, files, destination === 'library' && !detailUri);
   const librarySummaries = useMemo(() => savedTranscripts.size === 0 ? summaries : summaries.map(
@@ -159,6 +162,7 @@ function RecorderScreen() {
   ), [summaries, savedTranscripts]);
   const detailRecording = summaries.find(recording => recording.uri === detailUri);
   const detailFile = files.find(file => file.uri === detailUri);
+  const detailDeletePending = !!detailFile && recordingDeletionPending(detailFile);
   const [playingFile, setPlayingFile] = useState<string>();
   const androidPlayRequested = useRef<{ status: typeof playback; deadline: number } | undefined>(undefined);
   const [androidPlayPending, setAndroidPlayPending] = useState(false);
@@ -243,7 +247,7 @@ function RecorderScreen() {
     setMessage('');
     setDetailUri(uri);
     setEditDetailCopy(false);
-    if (Platform.OS !== 'web' && playingFile !== uri) {
+    if (Platform.OS !== 'web' && playingFile !== uri && !recordingDeletionPending(file)) {
       ++playRequest.current;
       try {
         preparePlayback(file);
@@ -435,6 +439,10 @@ function RecorderScreen() {
     pausePlayback();
   }
 
+  useEffect(() => {
+    if (detailDeletePending) parkPlayback();
+  }, [detailDeletePending]);
+
   function preparePlayback(file: File) {
     pausePlayback();
     pendingSeek.current = undefined;
@@ -519,11 +527,27 @@ function RecorderScreen() {
   }
   const libraryImport = { importing: phase === 'importing', disabled: phase !== 'idle' || !recordings, onPress: importAudio };
   const emptyLibraryImport = Platform.OS === 'ios' && summaries.length === 0;
+  const deletingDetail = phase === 'deleting';
+  const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };
 
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canSwitchDestination(phase)}
       libraryImport={emptyLibraryImport ? undefined : libraryImport}>
-      {detailRecording && detailFile ? <Transcript
+      {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
+        <Modal onRequestClose={closeDeletionRecovery}>
+          <DetailShell title={detailRecording.label} compactBack compactRecording backLabel="Back to Library"
+            onBack={closeDeletionRecovery} backDisabled={deletingDetail}>
+            <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingVertical: spacing.md, gap: spacing.md }}>
+              <Text style={[typography.dayLabel, { color: palette.secondary }]}>{recordingProvenance(detailRecording)}</Text>
+              <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurface }]}>
+                {deletingDetail ? 'Deleting recording…' : message || 'Finish deleting this recording from this device.'}
+              </Text>
+              <RecordingDeleteAction label={detailRecording.label} disabled={phase !== 'idle' || sharePending}
+                onDelete={() => { void removeRecording(detailFile, detailRecording.label); }} />
+            </ScrollView>
+          </DetailShell>
+        </Modal>
+      ) : <Transcript
         key={`recording:${detailUri}`}
         recording={detailFile}
         recordingTitle={detailRecording.label}
@@ -531,14 +555,14 @@ function RecorderScreen() {
         editCopy={editDetailCopy}
         backLabel="Back to Library"
         onClose={closeRecording}
+        onDeletionPending={refreshDetail}
         onCopyRecording={text => copyForTranscript(detailFile, text)}
         workspace={{
           player: <CompactRecordingPlayer title={detailRecording.label} seek={seek}
             duration={detailRecording.durationSeconds} playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
             disabled={phase !== 'idle'} onToggle={() => { void togglePlayback(detailFile); }} />,
           duration: seek?.max, seekTo: seek ? seekToTime : undefined, pause: parkPlayback,
-          disabled: phase !== 'idle', message: message ||
-            (recordingDeletionPending(detailFile) ? 'Finish deleting this recording before opening its transcript.' : undefined),
+          disabled: phase !== 'idle', message,
           share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(detailFile, detailRecording.label); } },
           remove: () => { void removeRecording(detailFile, detailRecording.label); },
         }}

@@ -12,6 +12,10 @@ import type { RecordingSummary } from './ui/recording-display';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { useTheme } from './ui/theme';
 
+function usableDuration(seconds?: number) {
+  return seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
 export function downloadRecordingBlob(url: string, filename: string) {
   const link = document.createElement('a');
   link.href = url;
@@ -32,7 +36,8 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const [fileAttempt, setFileAttempt] = useState(0);
   const [audioAttempt, setAudioAttempt] = useState(0);
   const [position, setPosition] = useState(0);
-  const [duration, setDuration] = useState<number>();
+  const [mediaDuration, setMediaDuration] = useState<number>();
+  const [mediaReady, setMediaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string>();
   const audio = useRef<HTMLAudioElement | undefined>(undefined);
@@ -55,13 +60,26 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     const player = new Audio();
     audio.current = player;
     player.preload = 'metadata';
-    player.onloadedmetadata = () => {
-      if (Number.isFinite(player.duration) && player.duration > 0) setDuration(player.duration);
+    const readDuration = () => setMediaDuration(usableDuration(player.duration));
+    const ready = () => {
+      setMediaReady(true);
+      readDuration();
     };
-    player.ontimeupdate = () => setPosition(player.currentTime);
-    player.onplaying = () => setPlaying(true);
+    player.ondurationchange = readDuration;
+    player.onloadedmetadata = player.oncanplay = ready;
+    player.ontimeupdate = () => {
+      if (Number.isFinite(player.currentTime)) setPosition(player.currentTime);
+    };
+    player.onplay = () => setPlaying(true);
+    player.onplaying = () => {
+      ready();
+      setPlaying(true);
+    };
     player.onpause = player.onended = () => setPlaying(false);
-    player.onerror = () => setMediaError('This browser could not play the audio. Download it to play in another app.');
+    player.onerror = () => {
+      setPlaying(false);
+      setMediaError('This browser could not play the audio. Download it to play in another app.');
+    };
     void readMeetingAudio(recording.uri).then(blob => {
       if (!current) return;
       url = URL.createObjectURL(blob);
@@ -71,7 +89,8 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     return () => {
       current = false;
       audio.current = undefined;
-      player.onloadedmetadata = player.ontimeupdate = player.onplaying = player.onpause = player.onended = player.onerror = null;
+      player.ondurationchange = player.onloadedmetadata = player.oncanplay = player.ontimeupdate = null;
+      player.onplay = player.onplaying = player.onpause = player.onended = player.onerror = null;
       player.pause();
       player.removeAttribute('src');
       player.load();
@@ -79,21 +98,32 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     };
   }, [recording.uri, audioAttempt]);
 
+  const duration = mediaDuration ?? (mediaReady ? usableDuration(recording.durationSeconds) : undefined);
+  const pending = disabled || deleting;
+  const seekDuration = mediaReady && !mediaError ? duration : undefined;
+
   function close() {
     audio.current?.pause();
     onBack();
   }
   function seekTo(value: number) {
     const player = audio.current;
-    if (!player || !duration || !Number.isFinite(value)) return;
-    player.currentTime = Math.min(Math.max(value, 0), duration);
-    setPosition(player.currentTime);
+    if (!player || seekDuration === undefined || pending || !Number.isFinite(value) || player.error ||
+        player.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    try {
+      player.currentTime = Math.min(Math.max(value, 0), seekDuration);
+      if (Number.isFinite(player.currentTime)) setPosition(player.currentTime);
+    } catch { /* The source may become unavailable while seeking. */ }
   }
   function toggle() {
     const player = audio.current;
     if (!player || !downloadUrl || disabled || deleting) return;
     if (!player.paused) player.pause();
-    else void player.play().catch(() => setMediaError('Could not play the recording. Try again or download it.'));
+    else void player.play().catch(error => {
+      if (audio.current !== player || error?.name === 'AbortError') return;
+      setPlaying(false);
+      setMediaError('Could not play the recording. Try again or download it.');
+    });
   }
   function download() {
     if (!downloadUrl) return;
@@ -109,15 +139,15 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     setMediaError('');
     setDownloadUrl(undefined);
     setPosition(0);
-    setDuration(undefined);
+    setMediaDuration(undefined);
+    setMediaReady(false);
     setPlaying(false);
     setAudioAttempt(attempt => attempt + 1);
   }
-  const pending = disabled || deleting;
-  const player = <CompactRecordingPlayer title={title} playing={playing} duration={recording.durationSeconds}
+  const player = <CompactRecordingPlayer title={title} playing={playing} duration={duration}
     disabled={pending || !downloadUrl || !!mediaError} onToggle={toggle}
-    seek={duration === undefined ? undefined : {
-      value: position, max: duration, onValueChange: value => { seekValue.current = value; },
+    seek={seekDuration === undefined ? undefined : {
+      value: Math.min(Math.max(position, 0), seekDuration), max: seekDuration, onValueChange: value => { seekValue.current = value; },
       onValueChangeFinished: () => seekTo(seekValue.current),
     }} />;
   if (file) {
@@ -126,7 +156,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
         player: <>{player}{mediaError ? <View style={{ marginHorizontal: spacing.xl }}>
           <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} />
         </View> : null}</>,
-        duration, seekTo: duration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
+        duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
         share: { label: 'Download audio', disabled: pending || !downloadUrl, onPress: download },
         remove, disabled: pending, message: message || mediaError,
       }} />;
