@@ -151,8 +151,8 @@ export function LibraryView({
         const metadata = ([
           highlighted
             ? { key: 'status', glyph: undefined, value: 'Just saved', label: undefined }
-            : { key: 'time', glyph: 'recording_clock', value: time, label: 'Recorded at' },
-          { key: 'duration', glyph: 'audio_note', value: duration, label: video ? 'Duration' : 'Audio duration' },
+            : { key: 'time', glyph: 'recording_clock' as const, value: time, label: 'Recorded at' },
+          { key: 'duration', glyph: 'audio_note' as const, value: duration, label: video ? 'Duration' : 'Audio duration' },
         ] as const).filter(({ value }) => value !== undefined);
         const nextItem = data[index + 1];
         const showIosSeparator = ios && !highlighted && nextItem?.kind === 'recording';
