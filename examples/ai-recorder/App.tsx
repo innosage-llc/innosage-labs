@@ -16,7 +16,6 @@ import { ActionButton } from './ui/ActionButton';
 import { DetailShell } from './ui/DetailShell';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
-import { useLibraryTranscripts } from './useLibraryTranscripts';
 import { RecordView } from './ui/record-view';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
@@ -155,11 +154,6 @@ function RecorderScreen() {
   const [detailUri, setDetailUri] = useState<string>();
   const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [, refreshDetail] = useReducer((revision: number) => revision + 1, 0);
-  const [visibleLibraryUris, setVisibleLibraryUris] = useState<string[]>([]);
-  const savedTranscripts = useLibraryTranscripts(visibleLibraryUris, files, destination === 'library' && !detailUri);
-  const librarySummaries = useMemo(() => savedTranscripts.size === 0 ? summaries : summaries.map(
-    item => savedTranscripts.has(item.uri) ? { ...item, hasSavedTranscript: true } : item
-  ), [summaries, savedTranscripts]);
   const detailRecording = summaries.find(recording => recording.uri === detailUri);
   const detailFile = files.find(file => file.uri === detailUri);
   const detailDeletePending = !!detailFile && recordingDeletionPending(detailFile);
@@ -621,9 +615,8 @@ function RecorderScreen() {
         </View>
       </ScrollView> : <LibraryView
         ref={library}
-        recordings={librarySummaries}
+        recordings={summaries}
         importAction={emptyLibraryImport ? libraryImport : undefined}
-        onVisibleRecordingsChange={Platform.OS === 'ios' ? setVisibleLibraryUris : undefined}
         phase={phase}
         highlightedUri={handoff.request?.located ? handoff.request.uri : undefined}
         onOpenRecording={openRecording}

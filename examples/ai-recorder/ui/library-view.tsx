@@ -26,7 +26,6 @@ export type LibraryViewProps = {
   /** Most recently saved capture during the Record-to-Library handoff. */
   highlightedUri?: string;
   importAction?: { onPress: () => void; disabled: boolean; importing: boolean };
-  onVisibleRecordingsChange?: (uris: string[]) => void;
   onOpenRecording: (uri: string) => void;
 };
 
@@ -50,7 +49,7 @@ function groupByDay(recordings: readonly RecordingSummary[]): LibraryItem[] {
 }
 
 export function LibraryView({
-  ref, recordings, phase, highlightedUri, importAction, onVisibleRecordingsChange, onOpenRecording,
+  ref, recordings, phase, highlightedUri, importAction, onOpenRecording,
 }: LibraryViewProps) {
   const { palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -67,7 +66,6 @@ export function LibraryView({
     const next = viewableItems.flatMap(({ item }) => item.kind === 'recording' ? [item.recording.uri] : []);
     if (visibleUris.current.size === next.length && next.every(uri => visibleUris.current.has(uri))) return;
     visibleUris.current = new Set(next);
-    onVisibleRecordingsChange?.(next);
   }).current;
   const disabled = phase !== 'idle';
 
@@ -143,7 +141,7 @@ export function LibraryView({
           );
         }
 
-        const { uri, label, hasSavedTranscript } = item.recording;
+        const { uri, label } = item.recording;
         const { title, time, duration } = libraryRecordingMetadata(item.recording);
         const video = videoFilename.test(label.trim()) || videoFilename.test(uri);
         const highlighted = uri === highlightedUri;
@@ -160,7 +158,6 @@ export function LibraryView({
               label,
               video ? 'Video recording' : undefined,
               ...metadata.map(({ label: prefix, value }) => prefix ? `${prefix} ${value}` : value),
-              hasSavedTranscript ? 'Transcript saved' : undefined,
             ].filter(Boolean).join(', ')}
             accessibilityHint="Opens recording details"
             accessibilityState={{ disabled }}
@@ -205,11 +202,6 @@ export function LibraryView({
                     </View>
                   ))}
                 </View>
-              ) : null}
-              {hasSavedTranscript ? (
-                <Text style={[typography.caption, { color: secondaryInk, fontWeight: '500' }]}>
-                  Transcript saved
-                </Text>
               ) : null}
             </View>
           </Pressable>

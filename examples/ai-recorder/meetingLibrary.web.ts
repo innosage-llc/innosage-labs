@@ -25,16 +25,14 @@ export async function saveMeeting(name: string, content: Blob, durationMillis: n
 
 export async function listMeetings(): Promise<RecordingSummary[]> {
   const entries: Array<AudioEntry | {name:string; content:string}> = await transaction('files', 'readonly', files => files.getAll());
-  const documents = new Set(entries.filter(row => typeof row.content === 'string').map(row => row.name));
   return entries.filter((row): row is AudioEntry => row.content instanceof Blob && recordingName(row.name) === row.name)
     .map(entry => {
       const { name, label, durationMillis } = entry;
       const storageTime = Number(name.split('-')[1]);
       const recordedAt = entry.recordedAt ?? undefined;
-      const hasSavedTranscript = documents.has(name + '.original.txt') || documents.has(name + '.revision.txt');
       return { uri: recordingPrefix + name,
         label: label || new Date(storageTime).toLocaleString(),
-        createdAt: storageTime, recordedAt, hasSavedTranscript,
+        createdAt: storageTime, recordedAt,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);
 }
