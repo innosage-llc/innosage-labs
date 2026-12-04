@@ -34,6 +34,17 @@ what it saves. The original remains in Recorder.
 
 The file handoff runs locally on your device. Saving a page follows the workspace’s existing storage settings. Dismissing the Sharesheet lets you retry from the same recording.
 
+## Share a saved transcript from the Web
+
+Open a saved transcript in Library and choose **Share transcript** in the
+upper-right corner. Choose **Copy Markdown** and paste into your Codex or
+ChatGPT chat. Use the desktop or Web link to open a new chat if needed.
+
+To attach a file, choose **Download Markdown** and add the `.md` to your chat.
+When the browser supports Markdown files in its system share picker, **Share
+file…** is also available. All choices use the same saved revision, or the
+original transcript if there is no saved edit.
+
 ## Finalized save recovery (Android)
 
 New Android captures use a stable identity in persistent storage. On cold launch,

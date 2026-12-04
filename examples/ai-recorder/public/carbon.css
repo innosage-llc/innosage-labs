@@ -488,3 +488,26 @@ body.carbon-landing {
 .reader-dock button { padding: 0 16px; font-weight: 600; border-radius: 22px; }
 .reader-header-actions :is(button,summary):hover, .reader-dock button:hover { background: var(--carbon-surface-high); }
 .reader-header-actions button:disabled, .reader-dock button:disabled { opacity: .5; cursor: default; }
+
+.transcript-share-dialog {
+  box-sizing: border-box; width: min(380px, calc(100% - 32px));
+  max-height: calc(100% - 32px); padding: 20px;
+  border: 1px solid var(--carbon-border); border-radius: 16px;
+  background: var(--carbon-bg); color: var(--carbon-ink);
+}
+.transcript-share-dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.transcript-share-dialog h2 { margin: 0; font-size: 1.25rem; }
+.transcript-share-dialog p { margin: 12px 0; color: var(--carbon-ink-muted); }
+.transcript-share-dialog a, .transcript-share-dialog button {
+  display: inline-flex; align-items: center; min-height: 44px; color: var(--carbon-ink);
+}
+.transcript-share-dialog button {
+  padding: 0 12px; font: inherit; text-align: start; cursor: pointer;
+  border: 1px solid var(--carbon-border); border-radius: 10px; background: var(--carbon-surface);
+}
+.transcript-share-dialog button:disabled { cursor: default; opacity: .5; }
+.transcript-share-dialog button:not(:disabled):hover { background: var(--carbon-surface-high); }
+.transcript-share-actions { display: grid; gap: 8px; }
+.transcript-share-destinations { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.transcript-share-notice:empty { margin: 0; }
+.transcript-share-dialog form { text-align: end; }

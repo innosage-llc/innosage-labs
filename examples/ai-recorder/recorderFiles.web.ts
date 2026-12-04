@@ -32,10 +32,15 @@ export class File extends Blob {
     this.uri = recordingPrefix + name;
   }
   get exists() { return this.parentDirectory.entries.has(this.name); }
-  async text() {
+  async textIfPresent() {
     const row: Entry | undefined = await transaction('files', 'readonly', store => store.get(this.name));
-    if (!row) throw new Error('The saved file is no longer available.');
+    if (!row) return undefined;
     return typeof row.content === 'string' ? row.content : row.content.text();
+  }
+  async text() {
+    const text = await this.textIfPresent();
+    if (text === undefined) throw new Error('The saved file is no longer available.');
+    return text;
   }
   async write(text: string) {
     const entry = { name: this.name, content: text };

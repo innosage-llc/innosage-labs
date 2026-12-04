@@ -7,6 +7,7 @@ export type ReaderCommand = {
 
 export type ReaderControls = {
   share?: ReaderCommand;
+  readShareMarkdown?: () => Promise<{ filename: string; markdown: string }>;
   more: ReaderCommand[];
   bottom: ReaderCommand[];
 };

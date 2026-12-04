@@ -7,6 +7,7 @@ import { RecorderGlyph } from './RecorderGlyph';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 import type { ReaderControls } from './reader-controls';
+import { TranscriptShare } from './TranscriptShare.web';
 
 const navIcons: Record<RootDestination, RecorderGlyphName> = {
   record: 'mic',
@@ -14,7 +15,7 @@ const navIcons: Record<RootDestination, RecorderGlyphName> = {
   settings: 'settings',
 };
 
-function ReaderHeaderActions({ share, more }: ReaderControls) {
+function ReaderHeaderActions({ share, readShareMarkdown, more }: ReaderControls) {
   const disclosure = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -31,9 +32,8 @@ function ReaderHeaderActions({ share, more }: ReaderControls) {
     trigger.current?.focus();
   }
   return <div className="reader-header-actions">
-    {share ? <button type="button" aria-label={share.label} title={share.label} disabled={share.disabled} onClick={share.onPress}>
-      <RecorderGlyph name="share" />
-    </button> : null}
+    {share && readShareMarkdown
+      ? <TranscriptShare label={share.label} disabled={share.disabled} readMarkdown={readShareMarkdown} /> : null}
     {more.length ? <details ref={disclosure} onToggle={event => setExpanded(event.currentTarget.open)}
       onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
       onKeyUp={event => {
