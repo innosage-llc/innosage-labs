@@ -127,6 +127,7 @@ test('remote cleanup neither delays completion nor replaces a saved-revision war
   let message;
   let cleanupRetryNeeded = false;
   const deps = {
+    canAccessRecording: () => true, assertRecordingAvailable() {},
     freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
     statusRead: { current: null }, restoreLifetime: { current: new AbortController() },
     fetchJob: async () => saved,
@@ -194,7 +195,7 @@ test('opening Transcript reads local state and does not activate a guest', async
     const restored = {};
     let hasProProfile;
     const dependencies = {
-      active: true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
+      active: true, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation,
@@ -229,7 +230,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
     const owner = { pageId: 'selected-recording' };
     const recording = { name: 'selected-recording.m4a' };
     const dependencies = {
-      active: true, committedResult: readOriginal,
+      active: true, canAccessRecording: () => true, committedResult: readOriginal,
       recording,
       readSavedTranscriptEdit: async selected => {
         assert.equal(selected, recording);
@@ -258,6 +259,7 @@ test('Free submission checks known limits and binds access before upload', async
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
     const dependencies = {
       service, connecting: false, publicStore, supportsPro: !publicStore, usePro: false, serviceReady: true,
+      canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers: false,
@@ -318,6 +320,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     const prior = previous ? { lane: 'pro', id: 'original-operation' } : undefined;
     const dependencies = {
       connecting: false, publicStore: false, supportsPro: true, usePro: true, serviceReady: true,
+      canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
       committedResult: async () => undefined, recording: { size: 1234 },
@@ -385,7 +388,7 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
   ]) {
     const events = [];
     const dependencies = {
-      active: true, publicStore: true, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
+      active: true, canAccessRecording: () => true, publicStore: true, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
       committedResult: async () => committed,
       showCompletion: async result => { assert.equal(result, committed); events.push('result'); },
       setServiceReady: () => events.push('ready'),
@@ -404,6 +407,27 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
     assert.deepEqual(events, committed ? ['result', 'ready'] : ['read-job', 'offer-copy', 'blocked']);
   }
   assert.match(component, /: earlierServiceJob \? \(\s*<RetranscribeAction earlierService[^>]*onPress=\{\(\) => prepareCopy\(\)\}/);
+});
+
+test('pending deletion leaves transcript restore and submission in local recovery', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const guard = component.slice(component.indexOf('function canAccessRecording()'), component.indexOf('  function assertRecordingAvailable()'));
+  const restore = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
+  const submit = component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function submitCurrent()'));
+  let recoveries = 0;
+  const dependencies = {
+    recording: { name: 'pending.m4a' },
+    recordingDeletionPending: () => true,
+    onDeletionPending: () => { recoveries++; },
+    committedResult: () => assert.fail('must not restore a pending recording'),
+    runRecordingSubmit: () => assert.fail('must not submit a pending recording'),
+  };
+  const actions = new Function(...Object.keys(dependencies), stripTypeScriptTypes(
+    guard + '\n' + restore + '\n' + submit + '\nreturn { restore, submit };'
+  ))(...Object.values(dependencies));
+  await actions.restore();
+  await actions.submit();
+  assert.equal(recoveries, 2);
 });
 
 test('the plain transcript editor never overwrites a formatted Android revision or writes an unchanged edit', async () => {
