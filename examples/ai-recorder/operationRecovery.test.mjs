@@ -246,7 +246,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
     assert.deepEqual(restored, { document: owner, text: 'Corrected final line.', revisionOnly: true });
   }
   assert.match(component, /: revisionOnly \? \([\s\S]*?\{draft\}<\/Text>/);
-  assert.match(component, /if \(readerOpen \|\| revisionOnly\) \{[\s\S]*?if \(!publicStore\) \{\s*readerControls\.share = [^\n]+exportTranscript\(false\)/);
+  assert.match(component, /if \(!publicStore && \(readerOpen \|\| revisionOnly\)\) \{\s*readerControls\.share = [^\n]+exportTranscript\(false\)/);
 });
 
 test('Free submission checks known limits and binds access before upload', async () => {
@@ -422,9 +422,8 @@ test('pending deletion leaves transcript restore and submission in local recover
     committedResult: () => assert.fail('must not restore a pending recording'),
     runRecordingSubmit: () => assert.fail('must not submit a pending recording'),
   };
-  const actions = new Function(...Object.keys(dependencies), stripTypeScriptTypes(
-    guard + '\n' + restore + '\n' + submit + '\nreturn { restore, submit };'
-  ))(...Object.values(dependencies));
+  const functions = stripTypeScriptTypes(guard + '\n' + restore + '\n' + submit);
+  const actions = new Function(...Object.keys(dependencies), functions + '\nreturn { restore, submit };')(...Object.values(dependencies));
   await actions.restore();
   await actions.submit();
   assert.equal(recoveries, 2);
