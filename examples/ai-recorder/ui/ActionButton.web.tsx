@@ -1,17 +1,8 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
+import type { ActionButtonProps } from './ActionButton';
 import { RecorderGlyph } from './RecorderGlyph';
-import type { RecorderGlyphName } from './RecorderGlyph.types';
+import { recordingButtonSizing } from './recording-button-sizing';
 import { useTheme } from './theme';
-
-type Props = {
-  title: string;
-  onPress: () => void;
-  disabled?: boolean;
-  accessibilityLabel?: string;
-  variant?: 'primary' | 'tonal' | 'outlined' | 'text';
-  fullWidth?: boolean;
-  icon?: RecorderGlyphName;
-};
 
 export function ActionButton({
   title,
@@ -20,8 +11,9 @@ export function ActionButton({
   accessibilityLabel,
   variant = 'tonal',
   fullWidth = true,
+  compact = false,
   icon,
-}: Props) {
+}: ActionButtonProps) {
   const { palette, spacing, typography } = useTheme();
 
   const backgroundColor =
@@ -60,7 +52,8 @@ export function ActionButton({
         styles.base,
         {
           alignSelf: fullWidth ? 'stretch' : 'flex-start',
-          paddingHorizontal: spacing.lg,
+          minWidth: compact ? recordingButtonSizing.target : undefined,
+          paddingHorizontal: compact ? recordingButtonSizing.labelHorizontalPadding : spacing.lg,
           paddingVertical: spacing.sm,
           gap: spacing.sm,
           backgroundColor: pressed && !disabled ? pressedBackgroundColor : backgroundColor,
@@ -72,7 +65,7 @@ export function ActionButton({
     >
       {icon ? <RecorderGlyph name={icon} color={textColor} /> : null}
       <Text
-        numberOfLines={2}
+        numberOfLines={compact ? undefined : 2}
         style={[
           typography.body,
           styles.label,
@@ -88,7 +81,7 @@ export function ActionButton({
 const styles = StyleSheet.create({
   base: {
     flexDirection: 'row',
-    minHeight: 44,
+    minHeight: recordingButtonSizing.labelMinHeight,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',

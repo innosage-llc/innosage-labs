@@ -878,7 +878,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       <Text style={[typography.dayLabel, { color: palette.muted }]}>If the connection drops, OpenAI can’t confirm the status here. Retrying may send the audio twice.</Text>
     </>}
     {busy || connecting ? <ActivityIndicator color={palette.primary} accessibilityLabel="Connecting to OpenAI" /> : (openAIConfigured || unsavedOpenAI) ? (
-      <ActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'} variant="primary" onPress={submit} />
+      <ActionButton title={unsavedOpenAI ? 'Retry save' : operation ? 'Retry transcription' : 'Transcribe'}
+        variant="primary" compact={workspaceVisible} fullWidth={!workspaceVisible} onPress={submit} />
     ) : (
       <Text style={{ color: palette.text }}>Verify and save your OpenAI API key in Transcription service.</Text>
     )}

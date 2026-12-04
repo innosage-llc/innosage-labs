@@ -79,9 +79,9 @@ export function RecordingEmptyState({ kind, onAction, children }: {
     {onAction ? children : children ? <View style={{ width: '100%', maxWidth: 332, marginTop: spacing.md, gap: spacing.xl }}>
       {children}
     </View> : null}
-    {onAction ? <View testID="compact-recording-action" style={{ width: '100%', maxWidth: 284, marginTop: spacing.xl }}>
+    {onAction ? <View testID="compact-recording-action" style={{ maxWidth: '100%', marginTop: spacing.xl }}>
       <ActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
-        variant={isTranscript ? 'primary' : 'outlined'} />
+        variant={isTranscript ? 'primary' : 'outlined'} compact fullWidth={false} />
     </View> : null}
   </View>;
 }

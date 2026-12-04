@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
 import { destinations, type RootDestination } from './navigation';
 import { ActionButton } from './ActionButton';
+import { recordingButtonSizing } from './recording-button-sizing';
 import type { AppHeaderProps } from './AppChrome';
 import { RecorderGlyph } from './RecorderGlyph';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
@@ -182,11 +183,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   backIcon: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: recordingButtonSizing.target,
+    minHeight: recordingButtonSizing.target,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 22,
+    borderRadius: recordingButtonSizing.target / 2,
   },
   titleRow: {
     flexDirection: 'row',
