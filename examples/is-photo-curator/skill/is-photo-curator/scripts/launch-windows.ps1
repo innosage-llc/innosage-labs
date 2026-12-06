@@ -1,0 +1,96 @@
+param(
+    [Parameter(Mandatory = $true)][string]$Root,
+    [Parameter(Mandatory = $true)][ValidateSet('start','scan','grids','scene-check','group-check','status','finish','apply-review')][string]$Action,
+    [string]$Batch,
+    [switch]$NoOpen,
+    [string]$Tools = (Join-Path $env:LOCALAPPDATA 'PhotoCurator\v2')
+)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$env:PYTHONUTF8 = '1'
+$rootPath = (Resolve-Path -LiteralPath $Root).Path
+$python = Join-Path $Tools 'python\python.exe'
+$media = Join-Path $Tools 'media'
+$ready = Join-Path $Tools 'runtime-1.ready'
+
+function Get-CheckedArchive($Url, $Hash, $Path) {
+    & curl.exe --fail --silent --show-error --location $Url --output $Path
+    if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Hash) {
+        throw 'Photo Curator could not download or verify a Windows runtime dependency.'
+    }
+}
+
+if (-not (Test-Path -LiteralPath $ready)) {
+    New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+    $lock = $null
+    for ($attempt = 0; $attempt -lt 150 -and -not $lock; $attempt++) {
+        try {
+            $lock = [IO.File]::Open((Join-Path $Tools 'setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        } catch [IO.IOException] {
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    if (-not $lock) { throw 'Photo Curator runtime setup is still running.' }
+    try {
+        if (-not (Test-Path -LiteralPath $ready)) {
+            if ($env:PROCESSOR_ARCHITECTURE -notin @('AMD64', 'ARM64') -and $env:PROCESSOR_ARCHITEW6432 -notin @('AMD64', 'ARM64')) {
+                throw 'This Photo Curator Windows preview requires 64-bit Windows.'
+            }
+            Write-Host 'Photo Curator is preparing its private Python and media tools. This runs once.'
+            # Short extraction paths keep legacy Windows ZIP APIs below MAX_PATH.
+            $stage = Join-Path $env:TEMP ('pcv2-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $stage | Out-Null
+            try {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $pythonZip = Join-Path $stage 'python.zip'
+                $pythonDir = Join-Path $stage 'python'
+                Get-CheckedArchive 'https://www.python.org/ftp/python/3.13.13/python-3.13.13-embed-amd64.zip' '8766A8775746235E23CF5AEE5027AB1060BB981D93110577ADCF3508AA0CBD55' $pythonZip
+                [IO.Compression.ZipFile]::ExtractToDirectory($pythonZip, $pythonDir)
+                Remove-Item -LiteralPath (Join-Path $pythonDir 'python313._pth')
+                $site = Join-Path $pythonDir 'Lib\site-packages'
+                New-Item -ItemType Directory -Force -Path $site | Out-Null
+                $wheel = Join-Path $stage 'media-library.zip'
+                Get-CheckedArchive 'https://files.pythonhosted.org/packages/3f/82/8a3739a5e470b3c6cbb1d21d315800d8e16bff503d1f16b03a4ec3212786/pillow-12.2.0-cp313-cp313-win_amd64.whl' '390EDE346628CCC626E5730107CDE16C42D3836B89662A115A921F28440E6A3B' $wheel
+                [IO.Compression.ZipFile]::ExtractToDirectory($wheel, $site)
+                Get-CheckedArchive 'https://files.pythonhosted.org/packages/df/4b/3250c23b53f3ae0b39000da6bc517f2762600516f1d44549c9eb65657587/pillow_heif-1.4.0-cp313-cp313-win_amd64.whl' '19A2D9BD52B1F6DABED5305B8B5C4962B2BF7C21E8195C909E9425E4CA8EBF72' $wheel
+                [IO.Compression.ZipFile]::ExtractToDirectory($wheel, $site)
+                # A wheel installer normally merges .data/platlib into site-packages.
+                $heifDlls = Join-Path $site 'pillow_heif-1.4.0.data\platlib'
+                Get-ChildItem -LiteralPath $heifDlls -File | Move-Item -Destination $site
+                $ffzip = Join-Path $stage 'ffmpeg.zip'
+                $ffdir = Join-Path $stage 'media'
+                New-Item -ItemType Directory -Path $ffdir | Out-Null
+                Get-CheckedArchive 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip' '60F467265B1E312373DBCD92200C2618A74850F98D3D078E94296BB3FA2047BA' $ffzip
+                $archive = [IO.Compression.ZipFile]::OpenRead($ffzip)
+                try {
+                    foreach ($name in @('ffmpeg.exe', 'ffprobe.exe')) {
+                        $entry = $archive.Entries | Where-Object { $_.FullName.EndsWith('/bin/' + $name) } | Select-Object -First 1
+                        if (-not $entry) { throw 'A media executable is missing from the archive.' }
+                        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $ffdir $name))
+                    }
+                } finally { $archive.Dispose() }
+                & (Join-Path $pythonDir 'python.exe') -c 'from PIL import Image; from pillow_heif import register_heif_opener; register_heif_opener()'
+                if ($LASTEXITCODE -ne 0) { throw 'Photo Curator could not load the Windows image decoder.' }
+                if (-not (Test-Path (Join-Path $Tools 'python'))) { Move-Item -LiteralPath $pythonDir -Destination $Tools }
+                if (-not (Test-Path $media)) { Move-Item -LiteralPath $ffdir -Destination $Tools }
+                Set-Content -LiteralPath $ready -Value '1' -Encoding ASCII
+            } finally {
+                if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+            }
+        }
+    } finally { $lock.Dispose() }
+}
+
+if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath (Join-Path $media 'ffprobe.exe'))) {
+    throw 'Photo Curator runtime files are missing from its private tools folder.'
+}
+$env:PATH = "$media;$env:PATH"
+$params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
+if ($Action -eq 'start' -and $NoOpen) { $params += '--no-open' }
+if ($Action -eq 'apply-review') {
+    if (-not $Batch) { throw 'apply-review requires a review batch path.' }
+    $params += $Batch
+}
+& $python @params
+exit $LASTEXITCODE

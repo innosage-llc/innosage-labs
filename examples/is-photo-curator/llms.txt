@@ -1,0 +1,46 @@
+# IS-Photo-Curator setup for agents
+
+Use this procedure when the user asks to install or update IS-Photo-Curator.
+For a question about installation, show the copy-paste prompt in README.md.
+
+1. Check that commands run under the user's account on the macOS or Windows
+   computer where the skill will be used. Setup requires Git and Bash. Use
+   Git Bash on Windows. The photo workbench has separate runtime prerequisites
+   in README.md. If the user has the previous `photo-curator` trial, the Labs
+   edition installs as `is-photo-curator`. Use the new name after setup.
+
+2. Clone https://github.com/innosage-llc/innosage-labs.git at main into a
+   fresh temporary directory with
+   `git -c core.autocrlf=false clone --depth 1 --branch main URL DESTINATION`
+   using that URL and temporary destination. From `examples/is-photo-curator`,
+   read this file, README.md, setup.sh, and skill/is-photo-curator/SKILL.md.
+   Set `REV` to the full `git rev-parse HEAD` commit. Use that reviewed
+   checkout through completion.
+
+3. Run `bash setup.sh --plan --revision "$REV"`. The plan reports whether the
+   skill and its bundled runtime will be installed, updated, or reused.
+   Show the plan to the user and surface any existing installation conflict.
+
+4. A direct setup or update request authorizes the reported standard changes.
+   If the user asked to approve the plan first, wait. Otherwise, run
+   `bash setup.sh --revision "$REV" --expect-plan TOKEN` with the token printed
+   after PLAN. If the plan changes, inspect the new plan and apply it when the
+   user's request still covers the changes. Setup writes only the managed skill
+   directory and installer staging files under the user skill directory. The
+   workbench is launched on demand from the first menu option.
+
+5. Report the action and verification result. Show the two-option manual
+   printed by setup.sh. In a fresh local Codex chat, select
+   `$is-photo-curator`. If setup fails, name the failing step and report
+   any changes already applied.
+
+## ChatGPT Web account upload
+
+Use this route if the current installation is a custom skill uploaded to the
+user's ChatGPT account. Follow the same checkout and review in step 2. Package
+the complete `skill/is-photo-curator/` directory, including `SKILL.md`, as an
+`is-photo-curator.zip` with `is-photo-curator/` as its top-level folder.
+Give the user that package to upload or use to replace the installed version
+in their account. After upload, show the same two-option manual. Use the
+existing Desktop Commander photo directory authorization when opening the
+workbench. See `skill/is-photo-curator/references/platforms.md`.
