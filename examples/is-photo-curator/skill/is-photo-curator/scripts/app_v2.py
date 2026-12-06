@@ -68,14 +68,19 @@ def worker(task, action, snapshot, log):
         try:
             with LOCK:
                 latest=journal.load(STATE)
-                if latest.get('task_id') != task or latest.get('current_round') != str(log):
+                if latest.get('task_id') != task or latest.get('current_round') != (str(log) if log else None):
                     return
             if action=='audit':
-                signatures={}
-                reconcile.verify(log, lambda stage,n,total:report('核验上次整理',n,total),signatures)
-                result=reconcile.summary(snapshot,log); result.update({'verified':True,'changed_files':0,'audit_only':True})
+                report('核对视频类型',0,0)
+                scan.refresh_unverified_videos(snapshot['items'])
+                changes = {'items': snapshot['items'], 'status': snapshot['status'], 'startup_status': None, 'last_error': ''}
+                if snapshot['status'] == 'organized':
+                    signatures={}
+                    reconcile.verify(log, lambda stage,n,total:report('核验上次整理',n,total),signatures)
+                    result=reconcile.summary(snapshot,log); result.update({'verified':True,'changed_files':0,'audit_only':True})
+                    changes.update(last_result=result, verified_signatures=signatures)
                 write_progress(task,'完成核对',1,1,True)
-                update_task(task,status='organized',last_result=result,last_error='',verified_signatures=signatures)
+                update_task(task,**changes)
             elif action in ('confirm','resume'):
                 if not log.exists():
                     report('建立原始清单',0,0)
@@ -83,6 +88,7 @@ def worker(task, action, snapshot, log):
                 journal.record_run(log,task,action,'running')
                 if action == 'resume':
                     report('核对中断记录',0,0)
+                    operations.verify_round_sources(snapshot, log)
                     reconcile.recover_interrupted_steps(log)
                 signatures={}
                 count=reconcile.execute(snapshot,log,report,signatures)
@@ -119,7 +125,7 @@ def worker(task, action, snapshot, log):
             data=journal.load(STATE)
             if data.get('task_id')==task:
                 data['status']='operation_failed'; data['last_error']=str(e); data['last_action']=action
-                if not log.exists(): data.pop('current_round',None)
+                if not log or not log.exists(): data.pop('current_round',None)
                 journal.save(STATE,data)
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -372,33 +378,36 @@ def mark_interrupted():
                 data.update(status='operation_failed',last_error='上次操作中断，请核对后继续执行或一键还原。')
                 journal.save(STATE,data)
             elif data.get('status')=='auditing':
-                data['status']='organized'; journal.save(STATE,data)
+                data['status']=data.pop('startup_status',None) or 'organized'
+                journal.save(STATE,data)
     except RuntimeError:
         pass  # Another instance is still processing.
 
 def start_audit():
+    if not STATE.is_file():
+        return
     try:
         with LOCK, operations.exclusive(STATE.parent):
             data=journal.load(STATE)
-            if data.get('status')!='organized' or not data.get('current_round'): return
-            log=Path(data['current_round'])
-            if log.parent!=STATE.parent/'rounds' or log.is_symlink() or not log.is_file():
+            status = data['status']
+            log = Path(data['current_round']) if data.get('current_round') else None
+            if status == 'organized' and not log:
+                return
+            if status != 'organized' and (
+                status not in ('awaiting_visual_review', 'adjusting') or not any(
+                    item['kind'] == 'video_unverified' and item.get('sha256')
+                    and 'has_video_stream' not in item.get('video_metadata', {}) for item in data['items']
+                )
+            ):
+                return
+            if log and (log.parent!=STATE.parent/'rounds' or log.is_symlink() or not log.is_file()):
                 data.update(status='operation_failed',last_error='整理记录缺失，无法核验。'); journal.save(STATE,data); return
             snapshot=copy.deepcopy(data); task=uuid.uuid4().hex
-            data.update(status='auditing',task_id=task,last_action='audit',last_error='')
+            data.update(status='auditing',startup_status=status,task_id=task,last_action='audit',last_error='')
             journal.save(STATE,data)
         threading.Thread(target=worker,args=(task,'audit',snapshot,log),daemon=True).start()
     except (OSError,RuntimeError,ValueError):
         pass
-
-def refresh_video_status():
-    if not STATE.is_file():
-        return
-    with operations.exclusive(STATE.parent):
-        data = journal.load(STATE)
-        if data['status'] in ('awaiting_visual_review', 'adjusting', 'organized'):
-            if scan.refresh_unverified_videos(data['items']):
-                journal.save(STATE, data)
 
 def main():
     import webbrowser
@@ -423,7 +432,6 @@ def main():
         return
     try:
         mark_interrupted()
-        refresh_video_status()
         start_audit()
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             url = f'http://127.0.0.1:{server.server_port}/{TOKEN}/'

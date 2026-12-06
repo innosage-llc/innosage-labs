@@ -72,13 +72,21 @@ def inventory(roots, progress=None):
     return files
 
 
-def new_round(journal_path, roots, moves, progress=None):
+def check_source_digests(inventory_by_path, expected):
+    for path, digest in expected.items():
+        if inventory_by_path.get(path, {}).get('sha256') != digest:
+            raise RuntimeError('扫描后文件已改变：' + path)
+
+
+def new_round(journal_path, roots, moves, progress=None, expected=None):
     """moves is a list of (absolute source path, archive directory name)."""
     journal_path = Path(journal_path)
     if journal_path.exists():
         raise FileExistsError(journal_path)
     records = inventory(roots, progress)
     by_path = {r['path']: r for r in records}
+    if expected:
+        check_source_digests(by_path, expected)
     operations = []
     seen = set()
     for source, category in moves:

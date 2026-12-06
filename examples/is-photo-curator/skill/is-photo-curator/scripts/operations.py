@@ -17,17 +17,20 @@ def exclusive(state_directory):
         with_lock.__exit__(None, None, None)
 
 
+def source_digests(state):
+    return {item['path']: item['sha256'] for item in state['items'] if item.get('sha256')}
+
+
 def create_round(state, journal_path, progress=None):
     if state.get('status') != 'awaiting_visual_review':
         raise ValueError('扫描尚未完成')
     # The reconciliation planner chooses exact, pair-aware destinations after snapshotting.
-    data = journal.new_round(journal_path, state['roots'], [], progress)
-    original = {x['path']: x for x in data['inventory']}
-    for item in state['items']:
-        # Verify that files read for analysis have not changed before any move.
-        if item.get('sha256') and original.get(item['path'], {}).get('sha256') != item['sha256']:
-            raise RuntimeError('扫描后文件已改变：' + item['path'])
-    return data
+    return journal.new_round(journal_path, state['roots'], [], progress, expected=source_digests(state))
+
+
+def verify_round_sources(state, journal_path):
+    data = journal.load(journal_path)
+    journal.check_source_digests({item['path']: item for item in data['inventory']}, source_digests(state))
 
 
 def archive(journal_path):
