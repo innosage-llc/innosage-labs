@@ -4,10 +4,8 @@
 
 ## 复制这段话，安装或更新工作台
 
-如果你是从小红书来的，复制下面整段话，发给能在这台电脑上运行命令的 Codex 或其他助手。
-
 ```text
-请在这台电脑上安装或更新 InnoSage is-photo-curator。按照以下指南操作，完成后请用中文显示使用菜单。
+按 llms.txt 的步骤操作，完成后用中文显示菜单。
 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt
 ```
 
