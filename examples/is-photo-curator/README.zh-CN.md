@@ -4,10 +4,8 @@
 
 ## 复制这段话，安装或更新工作台
 
-如果你是从小红书来的，复制下面整段话，发给能在这台电脑上运行命令的 Codex 或其他助手。
-
 ```text
-请在这台电脑上安装或更新 InnoSage is-photo-curator。按照以下指南操作，完成后请用中文显示使用菜单。
+按 llms.txt 的步骤操作，完成后用中文显示菜单。
 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt
 ```
 
@@ -24,6 +22,8 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 在 macOS 上，工作台需要 Python 3.9 或更新版本、Swift 命令行工具、FFmpeg 和 ffprobe。在 64 位 Windows 上，启动器首次运行时会准备专用的 Python 和媒体工具，并校验文件哈希。生成 AI 建议时，助手需要用图像工具查看实际预览。
 
+目前已在 macOS 上验证。Windows 原生运行和 ChatGPT 网页版账号上传仍待端到端验证。
+
 ## 挑选、整理和还原
 
 1. **挑选照片。** 点照片可放大，点 **LIVE** 封面可播放实况。选择会自动保存。勾选保留的照片默认留在原文件夹。想归档的话，在审核页勾选 **将保留照片归入「保留照片」文件夹**。确认整理后，每张照片会移入原文件夹下的 **保留照片** 子文件夹。如果已经整理过，先点 **继续调整** 回到审核页。标记为 **待复核** 或无法通过预览判断的照片会留在当前位置。
@@ -32,14 +32,5 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 4. **一键还原。** 点 **一键还原** 可恢复原文件路径和素材清单。请保留照片文件夹中的隐藏目录 `.photo-curator`，里面有预览、选择和还原记录。
 
 文件操作在照片所在的设备上完成。助手通过已启用的图像工具查看预览。使用 ChatGPT 网页版上传技能或通过 Desktop Commander 打开已授权的照片文件夹，请参阅[安装指南](llms.txt)和[平台说明](skill/is-photo-curator/references/platforms.md)。
-
-## 用测试照片试一遍
-
-1. 如需单独验证安装器，可用 `bash setup.sh --plan --revision REV --skills-dir DIR` 查看计划。执行时沿用相同参数，把 `--plan` 换成计划输出的 `--expect-plan TOKEN`。
-2. 把照片副本或测试图放进一个文件夹，选择菜单第 1 项，检查工作台能否在默认浏览器中打开。选一张照片保存，刷新后检查选择是否保留。
-3. 确认整理，再一键还原，核对文件是否回到原路径。选择菜单第 2 项，可以检查安装器是否复用同一版本，或在有新版本时提示更新。
-4. 在已经整理过的测试文件夹里，开启保留照片归档，并将一个类型不明确的短片标为独立视频。确认文件在点击 **确认整理** 前仍在原位，点击后检查 **保留照片** 和 **独立视频** 文件夹。使用 Diffusion Studio 时，也核对整理和还原后的 `assets.yml` 路径。
-
-已在 macOS 上用独立安装和测试照片验证安装、更新、预览、自动保存、归档和逐字节还原。Windows 原生运行和 ChatGPT 网页版账号上传仍待端到端验证。
 
 这个 Labs 示例基于提供的 Photo Curator V2 技能。各支持平台共用同一套工作台和整理日志格式。
