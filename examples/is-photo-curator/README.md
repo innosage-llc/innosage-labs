@@ -36,9 +36,17 @@ and media tools on first use on 64-bit Windows. AI recommendations require
 the agent to inspect actual previews through its image tools.
 
 Select a photo to zoom in or click a LIVE cover to play its motion clip.
-Selections save as you review. The workbench keeps uncertain videos and
-photos marked **待复核** in place. Organizing originals starts when you click
-**确认整理**. Use **一键还原** to recover original paths and keep the hidden
+Selections save as you review. Selected photos stay in their original
+folders by default. To archive them, open **继续调整** and enable
+**将保留照片归入「保留照片」文件夹**. Photos marked **待复核** or unavailable
+for visual review stay in their current locations.
+
+The workbench can recognize short clips as independent from their
+recording metadata. In **截图与视频**, review clips with uncertain types
+and use **标为独立视频** when appropriate. **确认整理** applies changes
+incrementally, including updating both local path fields in a Diffusion
+Studio `assets.yml`. **一键还原** restores original paths and manifest
+contents. Keep the hidden
 `.photo-curator` workspace directory, which stores previews, choices and
 recovery records. Ordinary model preview inputs follow your agent's enabled
 image tools. File operations run on the photo device.
@@ -57,6 +65,11 @@ The account-upload and Desktop Commander workflow for ChatGPT Web is in the
 3. Confirm organization on the copies, then restore them and verify the
    original paths. Select menu option 2 and verify that setup reports reuse
    for the same revision or update for a newer revision.
+4. With an organized test workspace, enable retained-photo archiving and
+   mark an ambiguous clip as independent. Confirm that the files stay in
+   place until **确认整理**, then check **保留照片** and **独立视频**. For a
+   Diffusion Studio workspace, check both `path` and `source` in
+   `assets.yml` after confirmation and after restoration.
 
 Verified on macOS with an isolated skill installation and a synthetic JPEG
 in Chrome. Fresh install, reuse, update, preview, choice persistence,

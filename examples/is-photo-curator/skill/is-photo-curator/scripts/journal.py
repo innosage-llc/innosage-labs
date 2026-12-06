@@ -1,10 +1,12 @@
-"""Recoverable same-volume moves. Not connected to the review UI yet."""
+"""Recoverable same-volume moves and verification of the original inventory."""
+import base64
 import hashlib
 import json
 import os
 import uuid
 from datetime import datetime
-from platform_io import is_link, move_verified, replace_file, sync_directory, Path, walk
+import asset_manifest
+from platform_io import ARCHIVE_FOLDERS, is_link, move_verified, replace_file, sync_directory, Path, walk
 
 
 def stamp():
@@ -70,20 +72,28 @@ def inventory(roots, progress=None):
     return files
 
 
-def new_round(journal_path, roots, moves, progress=None):
+def check_source_digests(inventory_by_path, expected):
+    for path, digest in expected.items():
+        if inventory_by_path.get(path, {}).get('sha256') != digest:
+            raise RuntimeError('扫描后文件已改变：' + path)
+
+
+def new_round(journal_path, roots, moves, progress=None, expected=None):
     """moves is a list of (absolute source path, archive directory name)."""
     journal_path = Path(journal_path)
     if journal_path.exists():
         raise FileExistsError(journal_path)
     records = inventory(roots, progress)
     by_path = {r['path']: r for r in records}
+    if expected:
+        check_source_digests(by_path, expected)
     operations = []
     seen = set()
     for source, category in moves:
         source = str(Path(source).absolute())
         if source in seen or source not in by_path or by_path[source]['type'] != 'file':
             raise ValueError('source missing or repeated: ' + source)
-        if category not in {'待删除照片', '截图', '独立视频', 'Live动态附件'}:
+        if category not in ARCHIVE_FOLDERS:
             raise ValueError('invalid category')
         seen.add(source)
         src = Path(source)
@@ -102,6 +112,58 @@ def new_round(journal_path, roots, moves, progress=None):
 def load(path):
     with open(Path(path), encoding='utf-8') as f:
         return json.load(f)
+
+
+def matches_inventory_file(path, item):
+    if is_link(path) or not path.is_file():
+        return False
+    edit = item.get('asset_manifest_edit')
+    if edit:
+        return digest(path) in (edit['expected_sha256'], edit.get('previous_sha256'))
+    return path.stat().st_size == item['size'] and digest(path) == item['sha256']
+
+
+def sync_asset_manifest(journal_path):
+    """Project the original manifest through the round's recorded destinations."""
+    data = load(journal_path)
+    root = Path(journal_path).parent.parent.parent
+    path = root / 'assets.yml'
+    item = next((entry for entry in data['inventory'] if entry['path'] == str(path)), None)
+    if not item or item.get('type') != 'file':
+        return False
+    check_parents(path)
+    if is_link(path) or not path.is_file():
+        raise RuntimeError('素材清单缺失或路径是链接：' + str(path))
+    current = path.read_bytes()
+    edit = item.get('asset_manifest_edit')
+    if not edit and not current.startswith(asset_manifest.HEADER):
+        return False
+    current_sha = hashlib.sha256(current).hexdigest()
+    if edit:
+        if current_sha not in (edit['expected_sha256'], edit.get('previous_sha256')):
+            raise RuntimeError('素材清单已被外部修改：' + str(path))
+        original = base64.b64decode(edit['original'], validate=True)
+    else:
+        original = current
+    if hashlib.sha256(original).hexdigest() != item['sha256']:
+        raise RuntimeError('素材清单原始内容与整理记录不一致：' + str(path))
+    updated = asset_manifest.render(original, root, data['operations'])
+    if updated != current:
+        item['asset_manifest_edit'] = {
+            'original': base64.b64encode(original).decode('ascii'),
+            'expected_sha256': hashlib.sha256(updated).hexdigest(),
+            'previous_sha256': current_sha,
+        }
+        save(journal_path, data)
+        asset_manifest.replace(path, current, updated)
+        edit = item['asset_manifest_edit']
+    if updated == original and edit:
+        item.pop('asset_manifest_edit')
+        save(journal_path, data)
+    elif edit and 'previous_sha256' in edit:
+        edit.pop('previous_sha256')
+        save(journal_path, data)
+    return updated != current
 
 
 def verify_inventory(journal_path, progress=None):
@@ -203,7 +265,7 @@ def restore(journal_path, progress=None):
                     raise RuntimeError('原始符号链接缺失或已改变')
             elif typ == 'special':
                 if not path.exists(): raise RuntimeError('原始文件缺失')
-            elif path.is_symlink() or not path.is_file() or path.stat().st_size != item['size'] or digest(path) != item['sha256']:
+            elif not matches_inventory_file(path, item):
                 raise RuntimeError('原始文件缺失或已改变；已永久删除的文件无法通过本工具还原')
         except (OSError, RuntimeError) as e:
             errors.append(str(path) + ': ' + str(e))

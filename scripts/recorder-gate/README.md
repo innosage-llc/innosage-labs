@@ -82,7 +82,7 @@ until their checks are registered.
 
 The registry includes Recorder typecheck, unit, and helper tests, changed
 Recorder server tests, Studio tests and typecheck, CMO checks, and Python
-suites for is-clean-my-mac and the Tibo generator. The former Mole Disk
+suites for is-clean-my-mac, is-photo-curator and the Tibo generator. The former Mole Disk
 Watch path forwards users to is-clean-my-mac and runs that same suite.
 Register new example folders and their checks before merging. Git diff
 checks are required for every candidate.

@@ -2,12 +2,13 @@
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 
 from journal import save
-from platform_io import STATE_FILENAME, WINDOWS, is_link, Path, walk
+from platform_io import ARCHIVE_FOLDERS, STATE_FILENAME, WINDOWS, is_link, Path, walk
 import portable_images
 from burst_gif import usable_bursts
 
@@ -23,6 +24,20 @@ def fingerprint(path):
         for block in iter(lambda: f.read(1024 * 1024), b''):
             h.update(block)
     return h.hexdigest()
+
+
+def video_metadata(path):
+    result = subprocess.run(
+        ['ffprobe', '-v', 'error', '-show_entries',
+         'format=duration:format_tags:stream=codec_type:stream_disposition=attached_pic',
+         '-of', 'json', os.fspath(path)],
+        check=True, capture_output=True, text=True, timeout=60,
+    )
+    data = json.loads(result.stdout)
+    return dict(data.get('format', {}), has_video_stream=any(
+        stream.get('codec_type') == 'video' and not stream.get('disposition', {}).get('attached_pic')
+        for stream in data.get('streams', [])
+    ))
 
 
 def capture_seconds(value):
@@ -101,22 +116,65 @@ def identify_videos(items):
             video['paired_id'] = still['id']
             still['paired_id'] = video['id']
             video['reason'] = '静态照片与视频的实况标识一致'
+    classify_unverified_videos(items)
+
+
+def classify_unverified_videos(items):
     still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo']
     stems = {path.stem.casefold() for path in still_paths}
     local_stems = {(path.parent, path.stem.casefold()) for path in still_paths}
     for item in items:
         if item['kind'] != 'video_unverified': continue
-        try: duration = float(item.get('video_metadata', {}).get('duration', 0))
+        metadata = item.get('video_metadata', {})
+        tags = metadata.get('tags', {})
+        try: duration = float(metadata.get('duration', 0))
         except (TypeError, ValueError): duration = 0
-        asset = item.get('video_metadata', {}).get('tags', {}).get('com.apple.quicktime.content.identifier')
+        asset = tags.get('com.apple.quicktime.content.identifier')
         path = Path(item['path'])
-        if duration > 15 and not asset and path.stem.casefold() not in stems:
+        same_local_stem = (path.parent, path.stem.casefold()) in local_stems
+        recorded_by_meta = (
+            tags.get('composer', '').casefold() == 'meta ai'
+            and tags.get('copyright', '').casefold() == 'meta ai'
+            and 'app=Meta AI' in tags.get('comment', '').split('&')
+        )
+        if item.get('manual_independent_video') and metadata.get('has_video_stream'):
+            item['kind'] = 'video'
+            item['reason'] = '由你标为独立视频'
+        elif (recorded_by_meta and metadata.get('has_video_stream') and math.isfinite(duration)
+              and duration > 0 and not asset and not same_local_stem):
+            item['kind'] = 'video'
+            item['reason'] = 'Meta AI 录像标记和视频轨完整，且无实况标识或同目录同名照片'
+        elif 15 < duration < math.inf and not asset and path.stem.casefold() not in stems:
             item['kind'] = 'video'
             item['reason'] = '时长超过 15 秒，且没有同名静态照片'
-        elif (path.parent, path.stem.casefold()) in local_stems and 0 < duration <= 15:
+        elif asset:
+            item['reason'] = '视频带有实况标识，但没有找到唯一匹配的照片，保留原位'
+        elif same_local_stem:
             item['reason'] = '有同目录同名照片，但缺少唯一且一致的实况标识，保留原位'
+        elif not metadata.get('has_video_stream'):
+            item['reason'] = '未能确认可读的视频轨，保留原位'
         else:
-            item['reason'] = '缺少足够的独立视频或实况配对证据，保留原位'
+            item['reason'] = '未识别出录像来源或实况配对，请复核后标记'
+
+
+def refresh_unverified_videos(items):
+    """Recheck older video records without rescanning photos or touching archives."""
+    targets = [item for item in items if item['kind'] == 'video_unverified']
+    before = [item.copy() for item in targets]
+    for item in targets:
+        if 'has_video_stream' in item.get('video_metadata', {}):
+            continue
+        path = Path(item['path'])
+        try:
+            if item.get('sha256') and path.is_file() and not is_link(path) and item['sha256'] == fingerprint(path):
+                metadata = video_metadata(path)
+                # A scan recorded the Live identifiers before this upgrade. Photos are
+                # still bound to their existing pairs for an active round.
+                item['video_metadata'] = metadata
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+    classify_unverified_videos(items)
+    return before != targets
 
 
 def display_time(item, path, mtime=None):
@@ -146,8 +204,7 @@ def scan(roots, output, previews, progress=None, previous=None):
     def onerror(e): errors.append(str(e))
     for root in roots:
         for parent, dirs, names in walk(root, followlinks=False, onerror=onerror):
-            reserved = {'待删除照片', '截图', '独立视频', 'Live动态附件'}
-            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in reserved and not is_link(Path(parent, d)))
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ARCHIVE_FOLDERS and not is_link(Path(parent, d)))
             for name in sorted(names):
                 p = Path(parent, name)
                 if name.startswith('.'):
@@ -212,8 +269,7 @@ def scan(roots, output, previews, progress=None, previous=None):
             item['kind'] = 'video_unverified'
             (previews / (item['id'] + '.jpg')).unlink(missing_ok=True)
             try:
-                run = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:format_tags', '-of',  'json', os.fspath(p)], check=True, capture_output=True, text=True, timeout=60)
-                item['video_metadata'] = json.loads(run.stdout).get('format', {})
+                item['video_metadata'] = video_metadata(p)
                 item['sha256'] = fingerprint(p)
             except (OSError, subprocess.SubprocessError, ValueError) as e:
                 item['error'] = str(e)
@@ -228,6 +284,7 @@ def scan(roots, output, previews, progress=None, previous=None):
     state['status'] = 'awaiting_visual_review'
     if previous and not errors and len(unchanged) == len(previous_items) == len(paths):
         state = dict(previous, items=state['items'])
+        refresh_unverified_videos(state['items'])
         if any(item['kind'] == 'photo' and 'similarity' not in item for item in state['items']):
             state['candidate_groups'] = candidates(state['items'])
     else:
@@ -241,6 +298,7 @@ def scan(roots, output, previews, progress=None, previous=None):
         state['candidate_groups'] = candidate_groups
         if previous:
             state['desired_strength'] = previous.get('desired_strength', 'smart')
+            state['archive_kept_photos'] = previous.get('archive_kept_photos', False)
             retained = {i for i in unchanged if by_id[i]['kind'] == 'photo'}
             for key in ('scene_coherence', 'scene_separations', 'last_reconciliation'):
                 if key in previous:

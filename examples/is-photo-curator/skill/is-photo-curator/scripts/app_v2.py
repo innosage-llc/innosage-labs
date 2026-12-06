@@ -14,9 +14,10 @@ from urllib.request import urlopen
 import journal
 import operations
 import reconcile
+import scan
 import live_preview
 import burst_gif
-from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, file_lock, open_folder, Path
+from platform_io import APP_PROTOCOL, KEEP_PHOTOS, SHARED_ASSETS, STATE_FILENAME, file_lock, open_folder, Path
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
@@ -67,14 +68,19 @@ def worker(task, action, snapshot, log):
         try:
             with LOCK:
                 latest=journal.load(STATE)
-                if latest.get('task_id') != task or latest.get('current_round') != str(log):
+                if latest.get('task_id') != task or latest.get('current_round') != (str(log) if log else None):
                     return
             if action=='audit':
-                signatures={}
-                reconcile.verify(log, lambda stage,n,total:report('核验上次整理',n,total),signatures)
-                result=reconcile.summary(snapshot,log); result.update({'verified':True,'changed_files':0,'audit_only':True})
+                report('核对视频类型',0,0)
+                scan.refresh_unverified_videos(snapshot['items'])
+                changes = {'items': snapshot['items'], 'status': snapshot['status'], 'startup_status': None, 'last_error': ''}
+                if snapshot['status'] == 'organized':
+                    signatures={}
+                    reconcile.verify(log, lambda stage,n,total:report('核验上次整理',n,total),signatures)
+                    result=reconcile.summary(snapshot,log); result.update({'verified':True,'changed_files':0,'audit_only':True})
+                    changes.update(last_result=result, verified_signatures=signatures)
                 write_progress(task,'完成核对',1,1,True)
-                update_task(task,status='organized',last_result=result,last_error='',verified_signatures=signatures)
+                update_task(task,**changes)
             elif action in ('confirm','resume'):
                 if not log.exists():
                     report('建立原始清单',0,0)
@@ -82,6 +88,7 @@ def worker(task, action, snapshot, log):
                 journal.record_run(log,task,action,'running')
                 if action == 'resume':
                     report('核对中断记录',0,0)
+                    operations.verify_round_sources(snapshot, log)
                     reconcile.recover_interrupted_steps(log)
                 signatures={}
                 count=reconcile.execute(snapshot,log,report,signatures)
@@ -118,7 +125,7 @@ def worker(task, action, snapshot, log):
             data=journal.load(STATE)
             if data.get('task_id')==task:
                 data['status']='operation_failed'; data['last_error']=str(e); data['last_action']=action
-                if not log.exists(): data.pop('current_round',None)
+                if not log or not log.exists(): data.pop('current_round',None)
                 journal.save(STATE,data)
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -199,6 +206,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if log and Path(log).parent==STATE.parent/'rounds' and Path(log).is_file():
                     data['current_summary']=reconcile.summary(data,log)
                     data['archive_map']={o['source']:o['destination'] for o in journal.load(log)['operations'] if o['state']=='moved'}
+                data['kept_archive_candidates'] = sum(
+                    item['kind'] == 'photo' and not item.get('user_hold')
+                    and reconcile.photo_category(item, True) == KEEP_PHOTOS
+                    for item in data['items']
+                )
                 signatures=data.pop('verified_signatures',{})
                 if data.get('status')=='organized' and signatures:
                     for name, expected in signatures.items():
@@ -237,7 +249,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
-        if action not in ('selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export'): return self.send_error(404)
+        if action not in ('selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<100000: return self.send_error(400)
@@ -259,12 +271,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action=='continue' and status=='organized':
                     data.update(status='adjusting',finished=False); journal.save(STATE,data)
                     return self.respond(200,{'saved':True})
+                if action == 'kept_archive' and status in ('awaiting_visual_review', 'adjusting') and type(payload.get('enabled')) is bool:
+                    data['archive_kept_photos'] = payload['enabled']
+                    journal.save(STATE, data)
+                    return self.respond(200, {'saved': True})
                 if action=='end' and status=='organized':
                     log=data.get('current_round')
-                    if log and Path(log).is_file() and reconcile.summary(data,log).get('live_pending'):
-                        return self.respond(409,{'error':'实况照片的新规则尚未应用，请先点击“继续调整”，确认处理方式后再整理。'})
+                    if log and Path(log).is_file():
+                        pending = reconcile.summary(data, log)
+                        if pending['live_pending'] or pending['videos_pending'] or pending['kept_photos_pending']:
+                            return self.respond(409, {'error':'还有待归档的素材，请点击“继续调整”，然后确认整理。'})
                     data['finished']=True; journal.save(STATE,data)
                     return self.respond(200,{'saved':True})
+                if action == 'video_kind' and status in ('awaiting_visual_review', 'adjusting'):
+                    item = next((entry for entry in data['items'] if entry['id'] == payload.get('id')), None)
+                    independent = payload.get('independent')
+                    if item and independent is True and item['kind'] == 'video_unverified' and item.get('video_metadata', {}).get('has_video_stream'):
+                        item.update(manual_independent_video=True, kind='video', reason='由你标为独立视频')
+                    elif item and independent is False and item.get('manual_independent_video') and item['kind'] == 'video':
+                        log = data.get('current_round')
+                        if log and any(op['source'] == item['path'] and op['state'] == 'moved'
+                                       for op in journal.load(log)['operations']):
+                            return self.respond(409, {'error':'此视频已归档，可通过一键还原恢复。'})
+                        item.pop('manual_independent_video')
+                        item['kind'] = 'video_unverified'
+                        scan.classify_unverified_videos(data['items'])
+                    else:
+                        return self.respond(409, {'error':'请选择类型待确认、且带有可读视频轨的文件。'})
+                    journal.save(STATE, data)
+                    return self.respond(200, {'saved': True})
                 if action=='strength' and status in ('awaiting_visual_review','adjusting') and payload.get('value') in ('light','smart','strict'):
                     data['desired_strength']=payload['value']; journal.save(STATE,data)
                     return self.respond(200,{'saved':True})
@@ -343,20 +378,32 @@ def mark_interrupted():
                 data.update(status='operation_failed',last_error='上次操作中断，请核对后继续执行或一键还原。')
                 journal.save(STATE,data)
             elif data.get('status')=='auditing':
-                data['status']='organized'; journal.save(STATE,data)
+                data['status']=data.pop('startup_status',None) or 'organized'
+                journal.save(STATE,data)
     except RuntimeError:
         pass  # Another instance is still processing.
 
 def start_audit():
+    if not STATE.is_file():
+        return
     try:
         with LOCK, operations.exclusive(STATE.parent):
             data=journal.load(STATE)
-            if data.get('status')!='organized' or not data.get('current_round'): return
-            log=Path(data['current_round'])
-            if log.parent!=STATE.parent/'rounds' or log.is_symlink() or not log.is_file():
+            status = data['status']
+            log = Path(data['current_round']) if data.get('current_round') else None
+            if status == 'organized' and not log:
+                return
+            if status != 'organized' and (
+                status not in ('awaiting_visual_review', 'adjusting') or not any(
+                    item['kind'] == 'video_unverified' and item.get('sha256')
+                    and 'has_video_stream' not in item.get('video_metadata', {}) for item in data['items']
+                )
+            ):
+                return
+            if log and (log.parent!=STATE.parent/'rounds' or log.is_symlink() or not log.is_file()):
                 data.update(status='operation_failed',last_error='整理记录缺失，无法核验。'); journal.save(STATE,data); return
             snapshot=copy.deepcopy(data); task=uuid.uuid4().hex
-            data.update(status='auditing',task_id=task,last_action='audit',last_error='')
+            data.update(status='auditing',startup_status=status,task_id=task,last_action='audit',last_error='')
             journal.save(STATE,data)
         threading.Thread(target=worker,args=(task,'audit',snapshot,log),daemon=True).start()
     except (OSError,RuntimeError,ValueError):
