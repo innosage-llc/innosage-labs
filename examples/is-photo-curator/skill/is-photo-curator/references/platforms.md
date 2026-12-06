@@ -1,0 +1,20 @@
+# Launch on the device that holds the photos
+
+Use the same bundled `assets/review_v2.html` and `assets/live.js` on every platform. The page is served from the photo device's local runtime; give a `127.0.0.1` URL only for use on that device. Opening the HTML asset directly bypasses the runtime. Never use a generated replacement page or put a remote image service between the page and the user's photos.
+
+## Codex on macOS or Windows
+
+Resolve `<skill>` from the location of `SKILL.md`. Use the current workspace directory as `<root>` and keep it for all commands in the round. In the commands below, replace `<action>` with `start`, `scan`, `grids`, `status`, `scene-check`, `group-check`, `apply-review`, or `finish`.
+
+- macOS: `python3 -B "<skill>/scripts/workspace.py" --root "<root>" <action>`. For `apply-review`, append the batch path. The source device needs Python 3.9+, Swift Command Line Tools, ffmpeg and ffprobe. Report a specific missing dependency before asking for normal setup authorization.
+- Windows: `& '<skill>\scripts\launch-windows.ps1' -Root '<root>' -Action '<action>'`. For `apply-review`, add `-Batch '<batch path>'`. Use PowerShell. The launcher prepares a private, hash-verified 64-bit runtime on first use, then reuses it. No global PATH setting or administrator install is needed. Make initial download progress visible if it takes time.
+
+## ChatGPT Web with an authorized Desktop Commander folder
+
+1. Reuse the device selector and exact photo path established in this conversation. Confirm that the authorized device is reachable and the directory exists. Do not substitute a folder from the chat sandbox, infer a different user directory, or ask the user to choose again. An authorization lost or a path rejected by the device must be reported as such.
+2. Reuse the runtime only when its package digest matches the first line of this Skill's bundled `assets/runtime-payload.txt`. Otherwise read that file exactly and use Desktop Commander's text write/append to transfer it into the authorized root's hidden `.photo-curator` directory. The first line is the runtime ZIP SHA-256; the other lines are Base64. Copy the actual resource in chunks if needed. Do not reconstruct code, abbreviate Base64, or send user media with this transfer. Verify all bytes against the digest before extracting the verified ZIP into a versioned subdirectory of `.photo-curator`. It contains only the runtime scripts and UI. If the resource cannot be read or transferred by the available tools, report the dependency and stop rather than replacing the UI.
+3. Use Desktop Commander terminal on that same device to run the applicable platform launcher. It opens the user's default browser there. Then run `scan` and `grids` there. Use an image-capable reader on the authorized device to inspect numbered preview sheets; read their index for photo IDs. Write the evidence batch directly into `.photo-curator` via Desktop Commander and invoke `apply-review` there. Follow the same checks and handoff as Codex. A chat sandbox and the user's computer have different local file paths and local HTTP servers.
+
+For verified extraction on Windows, read lines with `Get-Content -LiteralPath`, decode the lines after the digest with `[Convert]::FromBase64String`, write temporary ZIP bytes, compare `Get-FileHash -Algorithm SHA256` with the first line, and extract using `System.IO.Compression.ZipFile`. On macOS use Python `base64.b64decode` and `hashlib.sha256`, verify the digest before `zipfile` extraction, and extract into a freshly created versioned directory under the authorized root's `.photo-curator`. The command entrypoint is inside the extracted `photo-curator/scripts/`.
+
+For Windows LIVE playback, the local server delivers an H.264 MP4 preview even if the original motion file is an HEVC MOV. The UI requests it only when the user clicks the visible cover. The paired motion stays on the same photo card. Independent and unresolved videos are listed with thumbnails in the media view. An unsupported preview is reported without changing the original.

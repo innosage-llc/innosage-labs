@@ -12,6 +12,7 @@ InnoSage Labs is a public collection of small tools, agent workflows, and engine
 | --- | --- | --- |
 | **AI CMO Workbench (LAN-only lab)** | Android capture → local Mac Qwen → OpenAI Intake → CMO → XHS review; requires private credentials, **not a hosted web tool** | [Isolated demo source](examples/ai-cmo-workbench/README.md) |
 | **is-clean-my-mac** | See what’s taking up space on your Mac, preview cleanup, and get optional daily alerts | [Set up with your agent](examples/is-clean-my-mac/README.md) |
+| **is-photo-curator** | Review and organize photos in a local HTML workbench with Live Photo playback and restore | [Set up with your agent](examples/is-photo-curator/README.md) |
 | **Tibo Reset Post Generator** | Turn a sourced reset update into a genuine 3:4 Chinese poster + caption | [Try the Web-first project](examples/tibo-reset-post-generator/README.md) |
 | **Issue → PR workflow** | Give a coding agent a bounded task and demand a reviewable, evidence-backed PR | [Workflow + copy/paste prompt](workflows/issue-to-pr/README.md) |
 | **Draft Skills** | Work with Draft pages from supported agent/CLI environments | [Install and compatibility guide](https://github.com/innosage-llc/draft-skills#readme) |

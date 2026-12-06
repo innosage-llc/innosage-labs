@@ -1,0 +1,174 @@
+"""Prepare previews and publish Codex review batches into the workspace state."""
+import argparse
+from collections import Counter
+import json
+import shutil
+import subprocess
+import sys
+
+import journal
+import live_covers
+import merge_review
+import operations
+import scan
+import video_previews
+import portable_images
+from platform_io import STATE_FILENAME, WINDOWS, replace_file, Path
+
+HERE = Path(__file__).resolve().parent
+STATE = HERE / STATE_FILENAME
+
+
+def build_helper(name, source):
+    binary = HERE / name
+    source = HERE / source
+    if binary.is_file() and binary.stat().st_mtime_ns >= source.stat().st_mtime_ns:
+        return binary
+    subprocess.run(
+        ['swiftc', '-module-cache-path', str(HERE / 'swift-cache'), str(source), '-o', str(binary)],
+        check=True,
+    )
+    return binary
+
+
+def scan_workspace():
+    with operations.exclusive(HERE):
+        previous = journal.load(STATE) if STATE.exists() else None
+        if previous and (previous.get('current_round') or previous['status'] not in ('scanning', 'awaiting_visual_review', 'adjusting')):
+            if previous['status'] in ('awaiting_visual_review', 'adjusting', 'organized'):
+                live_covers.repair(previous, STATE)
+            print('已载入本轮存档。活动整理记录结束或安全还原后才能更新素材清单。')
+            return
+        commands = ('ffmpeg', 'ffprobe') if WINDOWS else ('swiftc', 'ffmpeg', 'ffprobe')
+        missing = [name for name in commands if not shutil.which(name)]
+        if missing:
+            raise RuntimeError('缺少本机工具：' + ', '.join(missing))
+        if WINDOWS:
+            portable_images.image_tools()
+        else:
+            build_helper('preview', 'preview.swift')
+        if previous and previous['status'] == 'scanning':
+            previous = None
+        output = HERE / 'scan.pending.json' if previous else STATE
+        state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous)
+        if previous:
+            before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
+            after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
+            if before != after:
+                (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
+            replace_file(output, STATE)
+            print('已更新素材清单，沿用未变化照片的已保存选择。')
+        live_covers.repair(state, STATE)
+        video_previews.main()
+
+
+def make_grids():
+    with operations.exclusive(HERE):
+        state = journal.load(STATE)
+        if state['status'] not in ('awaiting_visual_review', 'adjusting'):
+            raise RuntimeError('请先完成扫描，或从结果页进入继续调整。')
+        if not (HERE / 'grids' / 'index.json').is_file():
+            if WINDOWS:
+                portable_images.grids(state, HERE / 'grids')
+            else:
+                binary = build_helper('grids-tool', 'grids.swift')
+                subprocess.run([str(binary), STATE_FILENAME], cwd=HERE, check=True)
+        print(HERE / 'grids')
+
+
+def scene_check():
+    state = journal.load(STATE)
+    print(json.dumps(pending_scene_boundaries(state), ensure_ascii=False))
+
+
+def group_check():
+    state = journal.load(STATE)
+    print(json.dumps(merge_review.pending_scene_groups(state, review_index(state)), ensure_ascii=False))
+
+
+def review_index(state):
+    reviewable = sum(item['kind'] == 'photo' and not item.get('analysis_unavailable')
+                     for item in state['items'])
+    if reviewable < 2:
+        return []
+    path = HERE / 'grids' / 'index.json'
+    if not path.is_file():
+        raise RuntimeError('请先运行 grids 生成照片网格，再运行 scene-check 复核场景分界。')
+    index = journal.load(path)
+    indexed = {entry['id'] for entry in index}
+    if any(item['kind'] == 'photo' and not item.get('analysis_unavailable')
+           and item['id'] not in indexed for item in state['items']):
+        raise RuntimeError('照片网格缺少可审核的照片，请重新生成网格后再复核场景分界。')
+    return index
+
+
+def pending_scene_boundaries(state):
+    return merge_review.pending_scene_boundaries(state, review_index(state))
+
+
+def finish():
+    with operations.exclusive(HERE):
+        state = journal.load(STATE)
+        if state['status'] not in ('awaiting_visual_review', 'adjusting'):
+            raise RuntimeError('当前不能发布分析结果。')
+        if state['errors']:
+            raise RuntimeError(f'扫描发现无法访问的文件夹。请检查 {STATE_FILENAME} 中的 errors。')
+        pending = [
+            item for item in state['items']
+            if item['kind'] == 'photo' and item.get('recommendation') is None
+            and not item.get('analysis_unavailable')
+        ]
+        if pending:
+            raise RuntimeError(f'仍有 {len(pending)} 张照片未发布视觉判断或无法分析原因。')
+        index = review_index(state)
+        groups = merge_review.pending_scene_groups(state, index)
+        if groups:
+            raise RuntimeError(f'仍有 {len(groups)} 组需核对主体和互动。请运行 group-check。')
+        boundaries = merge_review.pending_scene_boundaries(state, index)
+        if boundaries:
+            raise RuntimeError(f'仍有 {len(boundaries)} 处场景分界未复核。请运行 scene-check。')
+        state['analysis_complete'] = True
+        state['review_strength'] = state.get('desired_strength', 'smart')
+        journal.save(STATE, state)
+
+
+def status():
+    state = journal.load(STATE)
+    photos = [item for item in state['items'] if item['kind'] == 'photo']
+    print(json.dumps({
+        'status': state['status'],
+        'analysis_complete': state.get('analysis_complete', False),
+        'review_strength': state.get('review_strength'),
+        'desired_strength': state.get('desired_strength', 'smart'),
+        'counts': dict(Counter(item['kind'] for item in state['items'])),
+        'reviewed_photos': sum(item.get('recommendation') is not None for item in photos),
+        'unavailable_photos': sum(bool(item.get('analysis_unavailable')) for item in photos),
+        'pending_photos': sum(item.get('recommendation') is None and not item.get('analysis_unavailable') for item in photos),
+        'errors': state['errors'],
+        'last_error': state.get('last_error'),
+    }, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    actions = {'scan': scan_workspace, 'grids': make_grids, 'scene-check': scene_check, 'group-check': group_check,
+               'finish': finish, 'status': status}
+    for action in actions:
+        sub.add_parser(action)
+    batch = sub.add_parser('apply-review')
+    batch.add_argument('file', type=Path)
+    args = parser.parse_args()
+    try:
+        if args.command == 'apply-review':
+            merge_review.merge(journal.load(args.file))
+        else:
+            actions[args.command]()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

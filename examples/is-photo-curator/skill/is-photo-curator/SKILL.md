@@ -1,0 +1,45 @@
+---
+name: is-photo-curator
+description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+---
+
+# is-photo-curator
+
+## User manual
+
+When the user invokes the skill without a specific task, asks for the menu,
+or asks how to use it, show only these two options in order. Recommend the
+first for new users. Use the user's language.
+
+| Option | Example prompt | Result |
+| --- | --- | --- |
+| **Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
+| **Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
+
+Accept a numbered reply as a choice from this order. Wait for a choice before
+opening or scanning a folder. When the user names a task, take that route
+directly.
+
+For installation or option 2, read and follow the
+[agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt). Run setup on the installation's device under
+the current user's account. If the user asks how to install, or the local
+skill files are missing, show the copy-paste prompt from the
+[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-photo-curator#install-or-update-with-your-agent). For a ChatGPT Web account upload, use the account
+update guidance in the same setup guide.
+
+## Open the photo workbench
+
+Use the bundled HTML and programs on the device holding the photos. In Codex, use the photo folder the user specifies or the current photo workspace. In ChatGPT Web, use the device and photo folder already selected or explicitly authorized through Desktop Commander in the current conversation. If there is no selected photo folder, ask which folder to use before launching. Read [platform launch and Web handoff](references/platforms.md). Reuse that authorization and path without asking for a second selection. Use the current assistant's visual understanding of actual previews. Keep processing on the device except for the ordinary visual input to the current model. Do not install a vision model, add a paid API or CDN, upload source media separately, or substitute hashes for visual judgment.
+
+## Start and resume
+
+1. Run `start` through the platform launcher to open the same local review page in the default browser of the photo device before scanning. Share the returned local URL when useful on that device. The runtime creates the local review and recovery launchers.
+2. Run `scan`, then `status`. It recurses, skips tool and archive directories, extracts metadata and generates previews. It reuses unchanged sources and saved selections when there is no active archival round. Only matching, unique embedded asset IDs confirm Live pairing. Keep unsupported media and ambiguous videos in place. An organized or interrupted round always takes precedence over a new scan. Surface its stored results or recovery error and preserve the logs.
+3. When visual review is needed, run `grids` and follow [the shared review protocol](references/review.md). Inspect the previews and publish actual recommendations with `apply-review`. Review both the boundaries between groups (`scene-check`) and the members within each group (`group-check`). Subject changes, independent portraits, and a new activity matter more than similar backgrounds. Preserve distinct valuable frames within a continuous scene. Then run `finish` and `status`. Report actual review coverage, unavailable images and unresolved pairs. If no image-capable tool is available on the authorized device, explain the limitation and leave those items unassessed.
+4. If asked only to correct an existing grouping, reuse the saved recommendations, preview grids and selections. Publish only scene corrections and their evidence. Recheck affected groups and boundaries, then finish the review.
+
+## Handoff and recovery
+
+Send the user to the real HTML page for choices. Only the user clicks **确认整理** for a real collection. The local server handles moves after that click. Keep selections, original SHA-256 manifests, archive destinations and run histories for incremental changes and restore. Keep selected originals in place. Use the four archive categories in each originating folder. Pair a rejected Live still and its confirmed video in the same pending-deletion directory. By default keep a selected Live pair together, with a user option to archive only its motion file. The tool never permanently deletes media or overwrites occupied paths.
+
+The page offers filtering, zoom, clickable LIVE covers, group and batch selection, autosave, AI default reset, incremental confirmation and full restore. A manual **待复核** hold preserves the current physical placement of the photo and motion companion until the user resolves it. Confirmed bursts have an optional GIF download. After **还原并重新开始**, the user can change the standard and invoke this skill again. Reuse existing previews, recheck the relevant images, and preserve explicit overrides. The independent **一键还原** launcher (`.command` or `.cmd`) works without the review page. Verify completion from the recorded file operation result.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "is-photo-curator"
+  short_description: "Visual photo review with reversible local archiving"
+  default_prompt: "打开 $is-photo-curator 菜单。"

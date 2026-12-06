@@ -1,0 +1,264 @@
+"""Read-only inventory and candidate grouping. It does not make visual judgments."""
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+
+from journal import save
+from platform_io import STATE_FILENAME, WINDOWS, is_link, Path, walk
+import portable_images
+from burst_gif import usable_bursts
+
+HERE = Path(__file__).resolve().parent
+IMAGES = {'.jpg', '.jpeg', '.heic', '.heif', '.png', '.webp', '.tif', '.tiff'}
+VIDEOS = {'.mp4', '.mov', '.m4v', '.avi'}
+LAUNCHERS = {'照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd'}
+
+
+def fingerprint(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def capture_seconds(value):
+    try:
+        captured = datetime.datetime.strptime(value, '%Y:%m:%d %H:%M:%S')
+        return (captured - datetime.datetime(1970, 1, 1)).total_seconds()
+    except (ValueError, TypeError):
+        return None
+
+
+def candidates(items):
+    photos = [x for x in items if x['kind'] == 'photo']
+    parents = list(range(len(photos)))
+    flags = [set() for _ in photos]
+
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+    exact, timed = {}, []
+    for i, photo in enumerate(photos):
+        digest = photo.get('sha256')
+        if digest:
+            first = exact.setdefault(digest, i)
+            if first != i:
+                flags[i].add('exact'); flags[first].add('exact')
+                parents[root(i)] = root(first)
+        timestamp = capture_seconds(photo.get('display_time') or photo.get('captured'))
+        if timestamp is not None and photo.get('dhash') and photo.get('luma_range', 1) > 0:
+            reliable_time = bool(photo.get('captured') or photo.get('time_source') == '文件名时间（备用）')
+            timed.append((timestamp, i, int(photo['dhash'], 16), reliable_time))
+    timed.sort()
+    start = 0
+    for index, (timestamp, i, dhash, reliable) in enumerate(timed):
+        while timestamp - timed[start][0] > 90:
+            start += 1
+        for earlier, j, other_hash, other_reliable in timed[start:index]:
+            if photos[i].get('sha256') and photos[i]['sha256'] == photos[j].get('sha256'):
+                continue
+            if bin(dhash ^ other_hash).count('1') <= 6:
+                flags[i].add('near'); flags[j].add('near')
+                if reliable and other_reliable and timestamp - earlier <= 2:
+                    flags[i].add('burst_candidate'); flags[j].add('burst_candidate')
+                parents[root(i)] = root(j)
+    grouped = {}
+    for i, item in enumerate(photos):
+        item['similarity'] = sorted(flags[i])
+        grouped.setdefault(root(i), []).append(item['id'])
+    byid = {p['id']: p for p in photos}
+    def sortkey(pid):
+        p = byid[pid]
+        return (p.get('display_time') or '9999', p['path'])
+    groups = [sorted(ids, key=sortkey) for ids in grouped.values() if len(ids) > 1]
+    return sorted(groups, key=lambda ids: sortkey(ids[0]))
+
+
+def identify_videos(items):
+    """Only identical, unique embedded asset identifiers establish Live pairing."""
+    stills = {}
+    for item in items:
+        if item['kind'] == 'photo' and item.get('asset_id'):
+            stills.setdefault(item['asset_id'].lower(), []).append(item)
+    videos = {}
+    for item in items:
+        if item['kind'] != 'video_unverified':
+            continue
+        tags = item.get('video_metadata', {}).get('tags', {})
+        asset = tags.get('com.apple.quicktime.content.identifier', '').lower()
+        if asset:
+            videos.setdefault(asset, []).append(item)
+    for asset, matches in videos.items():
+        if len(matches) == 1 and len(stills.get(asset, [])) == 1:
+            video, still = matches[0], stills[asset][0]
+            video['kind'] = 'live_attachment'
+            video['paired_id'] = still['id']
+            still['paired_id'] = video['id']
+            video['reason'] = '静态照片与视频的实况标识一致'
+    still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo']
+    stems = {path.stem.casefold() for path in still_paths}
+    local_stems = {(path.parent, path.stem.casefold()) for path in still_paths}
+    for item in items:
+        if item['kind'] != 'video_unverified': continue
+        try: duration = float(item.get('video_metadata', {}).get('duration', 0))
+        except (TypeError, ValueError): duration = 0
+        asset = item.get('video_metadata', {}).get('tags', {}).get('com.apple.quicktime.content.identifier')
+        path = Path(item['path'])
+        if duration > 15 and not asset and path.stem.casefold() not in stems:
+            item['kind'] = 'video'
+            item['reason'] = '时长超过 15 秒，且没有同名静态照片'
+        elif (path.parent, path.stem.casefold()) in local_stems and 0 < duration <= 15:
+            item['reason'] = '有同目录同名照片，但缺少唯一且一致的实况标识，保留原位'
+        else:
+            item['reason'] = '缺少足够的独立视频或实况配对证据，保留原位'
+
+
+def display_time(item, path, mtime=None):
+    if capture_seconds(item.get('captured')) is not None:
+        item['display_time'], item['time_source'] = item['captured'], '原始拍摄时间'
+        return
+    match = re.search(r'(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})', path.name)
+    if match:
+        s = match.groups()
+        candidate = '%s:%s:%s %s:%s:%s' % s
+        if capture_seconds(candidate) is not None:
+            item['display_time'], item['time_source'] = candidate, '文件名时间（备用）'
+            return
+    item['display_time'] = datetime.datetime.fromtimestamp(path.stat().st_mtime if mtime is None else mtime).strftime('%Y:%m:%d %H:%M:%S')
+    item['time_source'] = '文件修改时间（备用，可能不是拍摄时间）'
+
+
+def scan(roots, output, previews, progress=None, previous=None):
+    roots = [Path(x).resolve(strict=True) for x in roots]
+    for i, root in enumerate(roots):
+        if not root.is_dir() or any(root == x or root in x.parents or x in root.parents for x in roots[:i]):
+            raise ValueError('文件夹重复或互相包含')
+    previews = Path(previews)
+    previews.mkdir(parents=True, exist_ok=True)
+    paths = []
+    errors = []
+    def onerror(e): errors.append(str(e))
+    for root in roots:
+        for parent, dirs, names in walk(root, followlinks=False, onerror=onerror):
+            reserved = {'待删除照片', '截图', '独立视频', 'Live动态附件'}
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in reserved and not is_link(Path(parent, d)))
+            for name in sorted(names):
+                p = Path(parent, name)
+                if name.startswith('.'):
+                    continue
+                if p.parent == root and name in LAUNCHERS:
+                    continue
+                if p.is_symlink() or not p.is_file():
+                    continue
+                paths.append((root, p))
+    state = {'version': 1, 'roots': list(map(str, roots)), 'status': 'scanning', 'total': len(paths), 'done': 0, 'items': [], 'groups': [], 'errors': errors, 'analysis_complete': False}
+    previous_items = {item['path']: item for item in (previous or {}).get('items', [])}
+    unchanged = set()
+    save(output, state)
+    for root, p in paths:
+        try:
+            stat = p.stat()
+        except OSError as error:
+            errors.append(str(error))
+            state['done'] += 1
+            continue
+        old = previous_items.get(str(p))
+        if old and old['size'] == stat.st_size:
+            same = stat.st_mtime_ns == old.get('mtime_ns')
+            if not same and old.get('sha256'):
+                try:
+                    same = fingerprint(p) == old['sha256']
+                except OSError:
+                    pass
+            if 'mtime_ns' not in old and old['kind'] == 'other':
+                same = True
+            if same:
+                item = dict(old, mtime_ns=stat.st_mtime_ns)
+                unchanged.add(item['id'])
+                state['items'].append(item)
+                state['done'] += 1
+                if progress: progress(state)
+                continue
+        item = {'id': hashlib.sha256(os.fsencode(str(p))).hexdigest()[:20], 'path': str(p), 'root': str(root), 'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns, 'kind': 'other', 'recommendation': None, 'selection': True, 'reason': '尚未由 Codex 查看画面'}
+        ext = p.suffix.lower()
+        if ext in IMAGES:
+            item['kind'] = 'screenshot' if re.search(r'(screenshot|screen.?shot|截屏|截图)', p.name, re.I) else 'photo'
+            if item['kind'] == 'screenshot':
+                item['reason'] = '按文件名中的截图标记识别'
+            out = previews / (item['id'] + '.jpg')
+            staged = previews / (item['id'] + '.new.jpg')
+            try:
+                item['sha256'] = fingerprint(p)
+                if WINDOWS:
+                    item.update(portable_images.preview(p, staged))
+                else:
+                    run = subprocess.run([str(HERE / 'preview'), str(p), str(staged)], check=True, capture_output=True, text=True, timeout=60)
+                    item.update(json.loads(run.stdout))
+                display_time(item, p, stat.st_mtime)
+                staged.replace(out)
+                item['preview'] = str(out)
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
+                staged.unlink(missing_ok=True)
+                out.unlink(missing_ok=True)
+                item['error'] = str(e)
+                item['reason'] = '图像预览生成失败。请尝试打开原图，无法查看时保留原位。'
+        elif ext in VIDEOS:
+            item['kind'] = 'video_unverified'
+            (previews / (item['id'] + '.jpg')).unlink(missing_ok=True)
+            try:
+                run = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration:format_tags', '-of',  'json', os.fspath(p)], check=True, capture_output=True, text=True, timeout=60)
+                item['video_metadata'] = json.loads(run.stdout).get('format', {})
+                item['sha256'] = fingerprint(p)
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
+                item['error'] = str(e)
+        if 'display_time' not in item: display_time(item, p, stat.st_mtime)
+        if old and item.get('sha256') and item['sha256'] != old.get('sha256'):
+            item['source_revision'] = item['sha256']
+        state['items'].append(item)
+        state['done'] += 1
+        if progress: progress(state)
+        if state['done'] % 5 == 0:
+            save(output, state)
+    state['status'] = 'awaiting_visual_review'
+    if previous and not errors and len(unchanged) == len(previous_items) == len(paths):
+        state = dict(previous, items=state['items'])
+        if any(item['kind'] == 'photo' and 'similarity' not in item for item in state['items']):
+            state['candidate_groups'] = candidates(state['items'])
+    else:
+        by_id = {i['id']: i for i in state['items']}
+        for item in state['items']:
+            if Path(item['path']).suffix.lower() in VIDEOS:
+                item['kind'] = 'video_unverified'
+            item.pop('paired_id', None)
+        identify_videos(state['items'])
+        candidate_groups = candidates(state['items'])
+        state['candidate_groups'] = candidate_groups
+        if previous:
+            state['desired_strength'] = previous.get('desired_strength', 'smart')
+            retained = {i for i in unchanged if by_id[i]['kind'] == 'photo'}
+            for key in ('scene_coherence', 'scene_separations', 'last_reconciliation'):
+                if key in previous:
+                    state[key] = previous[key]
+            old_groups = previous.get('manual_groups', previous.get('groups', []))
+            manual = [[i for i in group if i in retained] for group in old_groups]
+            state['manual_groups'] = [group for group in manual if len(group) > 1]
+            reviewed = set(previous.get('visually_reviewed', [])) & retained
+            state['visually_reviewed'] = sorted(reviewed)
+            assigned = reviewed.union(*(set(group) for group in state['manual_groups']))
+            groups = [[i for i in group if i not in assigned] for group in candidate_groups]
+            state['groups'] = state['manual_groups'] + [group for group in groups if len(group) > 1]
+            state['bursts'] = list(usable_bursts(state, previous.get('bursts', [])))
+        else:
+            state['groups'] = candidate_groups
+    save(output, state)
+    return state
+
+
+if __name__ == '__main__':
+    scan([HERE.parent], HERE / STATE_FILENAME, HERE / 'previews')

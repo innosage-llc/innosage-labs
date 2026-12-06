@@ -1,0 +1,188 @@
+"""Set up a self-contained local runtime for the current photo workspace."""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+import journal
+import operations
+from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, detached_options, file_lock, hide_directory, is_link, replace_file, Path
+
+PACKAGE = Path(__file__).resolve().parents[1]
+RUNTIME = '.photo-curator'
+MODULES = (
+    'app_v2.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
+    'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
+    'video_previews.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py',
+)
+ASSETS = ('review_v2.html', 'live.js')
+LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
+
+
+def runtime_for(root):
+    if sys.platform not in ('darwin', 'win32'):
+        raise RuntimeError('请在已经选好照片文件夹的 macOS 或 Windows 电脑上启动。')
+    root = root.resolve(strict=True)
+    if not root.is_dir() or root in (root.parent, Path.home()):
+        raise RuntimeError('请将要整理的照片文件夹设为工作区。')
+    runtime = root / RUNTIME
+    if is_link(runtime):
+        raise RuntimeError('工具目录不能是符号链接。')
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    hide_directory(runtime)
+    for name in (SHARED_ASSETS, 'previews'):
+        path = runtime / name
+        if is_link(path):
+            raise RuntimeError('工具子目录不能是符号链接。')
+        path.mkdir(exist_ok=True)
+    return runtime
+
+
+def service_url(runtime):
+    try:
+        url = (runtime / 'service.url').read_text().strip()
+        if not url.startswith('http://127.0.0.1:') or not url.endswith('/'):
+            return None
+        with urllib.request.urlopen(url + 'health', timeout=0.5) as response:
+            health = json.load(response)
+            if health.get('workspace') == str(runtime.parent) and health.get('protocol') == APP_PROTOCOL:
+                return url
+    except (OSError, ValueError, urllib.error.URLError):
+        pass
+    return None
+
+
+def deploy(runtime):
+    if (runtime.parent / '.照片整理系统' / 'scan.json').is_file() and not any((runtime / name).exists() for name in ('scan.json', STATE_FILENAME)):
+        raise RuntimeError('此文件夹已有旧版整理记录。请使用原审核台继续或还原，避免跨版本混用恢复日志。')
+    for name in MODULES:
+        shutil.copyfile(PACKAGE / 'scripts' / name, runtime / (name + '.incoming'))
+        replace_file(runtime / (name + '.incoming'), runtime / name)
+    for name in ASSETS:
+        shutil.copyfile(PACKAGE / 'assets' / name, runtime / SHARED_ASSETS / (name + '.incoming'))
+        replace_file(runtime / SHARED_ASSETS / (name + '.incoming'), runtime / SHARED_ASSETS / name)
+    for name, command in LAUNCHERS.items():
+        launcher = runtime.parent / (name + ('.cmd' if WINDOWS else '.command'))
+        if launcher.exists() or launcher.is_symlink():
+            continue
+        with launcher.open('x', encoding='utf-8') as file:
+            if WINDOWS:
+                file.write(
+                    '@echo off\nsetlocal\ncd /d "%~dp0.photo-curator" || exit /b 1\n'
+                    'set "KIT=%LOCALAPPDATA%\\PhotoCurator\\v2"\n'
+                    'set "PATH=%KIT%\\media;%PATH%"\nset "PY=python"\n'
+                    'if exist "%KIT%\\python\\python.exe" set "PY=%KIT%\\python\\python.exe"\n'
+                    f'"%PY%" -X utf8 {command}\n'
+                    + ('pause\n' if command == 'recover.py' else 'if errorlevel 1 pause\n')
+                )
+            else:
+                file.write(
+                '#!/bin/sh\n'
+                'cd "$(dirname "$0")/.photo-curator" || exit 1\n'
+                'export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
+                f'exec /usr/bin/python3 {command}\n'
+                )
+        if not WINDOWS:
+            launcher.chmod(0o755)
+
+
+def revision():
+    digest = hashlib.sha256()
+    for directory, files in (('scripts', MODULES), ('assets', ASSETS)):
+        for name in files:
+            digest.update((PACKAGE / directory / name).read_bytes())
+    return digest.hexdigest()
+
+
+def migrate_state(runtime):
+    legacy = runtime / 'scan.json'
+    current = runtime / STATE_FILENAME
+    if not legacy.exists() and not is_link(legacy):
+        return
+    if current.is_file() and not is_link(legacy) and not is_link(current) and journal.load(legacy)['status'] == 'upgraded':
+        return
+    with operations.exclusive(runtime):
+        if is_link(legacy) or is_link(current):
+            raise RuntimeError('审核记录位置不能是链接。')
+        state = journal.load(legacy)
+        if state['status'] == 'upgraded':
+            if not current.is_file():
+                raise RuntimeError('升级后的审核记录缺失。请保留整理日志并检查本地记录。')
+            return
+        if current.exists():
+            raise RuntimeError('同一目录检测到两份审核记录，已保留它们以便核对。')
+        if state['status'] in ('organizing', 'restoring', 'auditing'):
+            raise RuntimeError('旧审核台有尚未结束的文件操作。请先完成整理或还原，再打开新版。')
+        # The old listener loads scan.json for every action. Retiring that state
+        # under the common lock prevents an already-open old tab from moving files.
+        replace_file(legacy, current)
+        journal.save(legacy, {'status': 'upgraded', 'roots': state.get('roots', []),
+                              'items': [], 'groups': [], 'errors': []})
+
+
+def start(runtime, open_browser):
+    with file_lock(runtime / 'startup.lock', wait=True):
+        migrate_state(runtime)
+        url = service_url(runtime)
+        version = revision()
+        marker = runtime / 'package.revision'
+        if not url or not marker.is_file() or marker.read_text() != version:
+            deploy(runtime)
+            marker.write_text(version)
+        if not url:
+            with (runtime / 'service.log').open('ab') as log:
+                subprocess.Popen(
+                    [sys.executable, os.fspath(runtime / 'app_v2.py'), '--no-open'],
+                    cwd=runtime, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                    **detached_options(),
+                )
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                url = service_url(runtime)
+                if url:
+                    break
+                time.sleep(0.15)
+            if not url:
+                raise RuntimeError('审核台未启动。请检查系统权限及隐藏目录内的 service.log。')
+        if open_browser:
+            webbrowser.open(url)
+    print(url, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path.cwd())
+    sub = parser.add_subparsers(dest='command', required=True)
+    open_command = sub.add_parser('start')
+    open_command.add_argument('--no-open', action='store_true')
+    for action in ('scan', 'grids', 'scene-check', 'group-check', 'status', 'finish'):
+        sub.add_parser(action)
+    batch = sub.add_parser('apply-review')
+    batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
+    args = parser.parse_args()
+    try:
+        if not WINDOWS:
+            os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
+        runtime = runtime_for(args.root)
+        if args.command == 'start':
+            start(runtime, not args.no_open)
+        else:
+            workflow = runtime / 'workflow.py'
+            if not workflow.is_file():
+                raise RuntimeError('请先启动审核台。')
+            extra = [args.batch] if args.command == 'apply-review' else []
+            return subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
+    except (OSError, RuntimeError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
