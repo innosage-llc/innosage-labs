@@ -312,7 +312,7 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
     });
   };
   const counts = {
-    'ai-cmo-workbench': 1, 'is-clean-my-mac': 1,
+    'ai-cmo-workbench': 1, 'is-clean-my-mac': 1, 'is-photo-curator': 1,
     'studio-workspace': 3, 'tibo-reset-post-generator': 1,
   };
   for (const [owner, count] of Object.entries(counts)) {
@@ -323,6 +323,9 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   }
   assert.equal(check(['examples/README.md']).commands.length, 1);
   assert.equal(check(['README.md']).commands.length, 1);
+  const curator = check(['examples/is-photo-curator/README.md']);
+  assert.equal(curator.commands[1].command, 'python3');
+  assert.deepEqual(curator.commands[1].args, ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v']);
   const alias = check(['examples/mole-disk-watch/llms.txt', 'examples/is-clean-my-mac/disk_watch.py']);
   assert.equal(alias.recorder.affected, false);
   assert.deepEqual(alias.commands.map(entry => entry.cwd), ['.', 'examples/is-clean-my-mac']);
