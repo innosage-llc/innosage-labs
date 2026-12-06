@@ -39,15 +39,19 @@ the agent to inspect actual previews through its image tools.
 
 Select a photo to zoom in or click a LIVE cover to play its motion clip.
 Selections save as you review. Selected photos stay in their original
-folders by default. To archive them, open **继续调整** and enable
-**将保留照片归入「保留照片」文件夹**. Photos marked **待复核** or unavailable
-for visual review stay in their current locations.
+folders by default. To archive them, enable
+**将保留照片归入「保留照片」文件夹** on the review page. On confirmation,
+each photo goes into a **保留照片** subfolder in its original folder.
+For a workspace you already organized, click **继续调整** to reopen the
+review page. Photos marked **待复核** or unavailable for visual review
+stay in their current locations.
 
 The workbench can recognize short clips as independent from their
-recording metadata. In **截图与视频**, review clips with uncertain types
-and use **标为独立视频** when appropriate. **确认整理** applies changes
-incrementally, including updating both local path fields in a Diffusion
-Studio `assets.yml`. **一键还原** restores original paths and manifest
+recording metadata. In **截图与视频**, review clips with uncertain types.
+If a card offers **标为独立视频**, use it once you've confirmed the clip is
+independent. **确认整理** applies changes incrementally, including updating
+both local path fields in a Diffusion Studio `assets.yml`. **一键还原**
+restores original paths and manifest
 contents. Keep the hidden
 `.photo-curator` workspace directory, which stores previews, choices and
 recovery records. Ordinary model preview inputs follow your agent's enabled
