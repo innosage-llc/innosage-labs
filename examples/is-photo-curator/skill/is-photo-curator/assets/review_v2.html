@@ -11,15 +11,48 @@
 </style></head><body><header><strong>照片审核台</strong><span class="header-sub">本地运行 · 原始照片按你的选择整理</span></header><main id="app"><p>正在读取整理记录……</p></main><dialog id="zoom"><img alt="放大预览"><p class="muted">点击关闭</p></dialog><script>
 const base=location.pathname,main=document.querySelector('#app'),modal=document.querySelector('#zoom');let state=null,mode=0,busy=false,last='',timer=null;const modes=['全部分组','待复核','待删除照片','精选预览','截图与视频','用户已修改'];const make=(tag,cl,text)=>{let n=document.createElement(tag);if(cl)n.className=cl;if(text!==undefined)n.textContent=text;return n};const size=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GiB':(n/1048576).toFixed(1)+' MiB';const sortkey=x=>(x.display_time||'9999')+'|'+(x.path||'');const date=x=>(x.display_time||'时间未知')+' · '+(x.time_source||'时间来源未知');const btn=(label,action,primary=false)=>{let b=make('button',primary?'primary':'',label);b.disabled=busy;b.onclick=()=>perform(action);return b};const stat=(label,value)=>{let n=make('div','stat');n.append(make('b','',String(value)),make('span','',label));return n};
 async function post(action,data={}){let r=await fetch(base+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||(j.errors||[]).join('\n')||'操作未完成');return j}
-async function perform(action){if(busy)return;busy=true;try{await post(action);last='';await refresh(true)}catch(e){alert(e.message)}finally{busy=false;last='';await refresh(true)}}
+async function perform(action,data={}){if(busy)return;busy=true;try{await post(action,data);last='';await refresh(true)}catch(e){alert(e.message)}finally{busy=false;last='';await refresh(true)}}
 async function choose(item,input){busy=true;try{await post('selection',{id:item.id,selection:input.checked});last=''}catch(e){input.checked=!input.checked;alert('保存失败：'+e.message)}finally{busy=false;await refresh(true)}}
 function title(t,desc){main.append(make('h1','',t));if(desc)main.append(make('p','',desc))}
 function drawProgress(){main.replaceChildren();let s=state.status, p=state.progress||{}, titleText=s==='auditing'?'正在核验上次整理':s==='restoring'?'正在还原文件':'正在执行整理';title(titleText,'请保持本地程序运行；页面会自动显示实际进度和最终结果。');let panel=make('section','panel'),info=make('p','',p.stage||'正在准备…');panel.append(info);let bar=make('div','progressbar'),fill=make('span');fill.style.width=p.total?Math.min(100,100*p.done/p.total)+'%':'0%';bar.append(fill);panel.append(bar,make('p','',p.total?`${p.done} / ${p.total}`:`已处理 ${p.done||0} 个文件`));main.append(panel)}
 function drawError(){main.replaceChildren();title('操作未完成','未显示整理成功。请根据以下信息处理，已有移动记录仍会保留。');let n=make('div','notice error error-text',state.last_error||'操作中断。');main.append(n);let b=make('div','bar actions');b.append(btn('打开原文件夹','open_folder'));if(state.current_round)b.append(btn('一键还原','restore',true),btn('还原并重新开始','restart'));else b.append(btn('继续调整','continue',true));main.append(b)}
-function drawResult(){main.replaceChildren();let r=state.current_summary||state.last_result;if(!r||!state.last_result||!state.last_result.verified){title('整理结果待核验','请重新打开审核台，程序会核验实际文件后展示结果。');return}title(state.finished?'整理结果已保存':'整理完成','文件已按上次确认的选择归档，校验通过。你可以继续调整或还原。');let n=make('div','notice',state.finished?'已结束本轮整理；重新打开审核台后仍可查看、修改和还原。':'整理及文件完整性核验成功。已确认的分类文件均保留在对应归档目录。');main.append(n);let grid=make('div','stats');[['整理前照片',r.before_photos],['原位保留',r.kept_photos],['待删除照片',r.archived_photos],['截图已归档',r.screenshots],['独立视频已归档',r.videos],['实况附件已归档',r.live],['待删除占用',size(r.pending_bytes)],['实际释放','0 MiB']].forEach(x=>grid.append(stat(x[0],x[1])));main.append(grid);let note=make('div','panel');note.append(make('h2','','视频与文件状态'),make('p','',`已归档 ${r.videos} 个独立视频和 ${r.live} 个已确认的 Live Photo 动态附件。另有 ${r.unknown_videos} 个视频缺少足够的配对或类型证据，保留原位。`),make('p','',`待删除照片占用 ${size(r.pending_bytes)}；只有你自行永久删除这些文件后才可能释放空间。程序未永久删除文件。`));main.append(note);let actions=make('div','bar actions');actions.append(btn('打开原文件夹','open_folder'),btn('继续调整','continue',true),btn(state.finished?'已结束并保存':'结束整理','end'),btn('一键还原','restore'),btn('还原并重新开始','restart'));main.append(actions);let link=make('button','','查看截图与视频预览');link.onclick=()=>{mode=4;drawMediaResult()};main.append(link)}
-function drawMediaResult(){main.replaceChildren();title('截图与视频','动态实况请在对应照片卡片打开。类型不明确的视频仍在原位。');let b=make('div','bar');let back=make('button','','返回整理结果');back.onclick=drawResult;b.append(back,btn('打开原文件夹','open_folder'));main.append(b);drawMedia()}
-function card(x,editable){let c=make('article','card'),med=make('div','media'),img=make('img');img.loading='lazy';img.alt=(x.path||'').split(/[\\/]/).pop();img.src=base+'preview/'+x.id;img.onclick=()=>{modal.querySelector('img').src=img.src;modal.showModal()};img.onerror=()=>{med.replaceChildren(make('span','muted','暂无预览'))};med.append(img);c.append(med);let m=make('div','meta');if(x.kind==='photo'){let label=make('label'),input=document.createElement('input');input.type='checkbox';input.checked=!!x.selection;input.disabled=!editable||busy;input.onchange=()=>choose(x,input);label.append(input,document.createTextNode(' 保留'));m.append(label)}m.append(make('div','filename',(x.path||'').split(/[\\/]/).pop()),make('p','',date(x)));let kind=x.kind==='photo'?(x.recommendation==null?'尚未分析':x.recommendation?'AI 建议保留':'AI 建议淘汰'):({'screenshot':'截图','video':'独立视频','live_attachment':'Live Photo 动态附件','video_unverified':'视频类型未确认 · 保留原位'}[x.kind]||x.kind);m.append(make('span',x.kind==='video_unverified'?'badge warn':'badge',kind));if(x.reason)m.append(make('p','',x.reason));if(x.priority)m.append(make('p','badge warn','优先检查'));if(state.archive_map&&state.archive_map[x.path])m.append(make('p','','目前位于：'+state.archive_map[x.path]));c.append(m);return c}
-function drawMedia(){let items=(state.items||[]).filter(x=>['screenshot','video','video_unverified'].includes(x.kind)).sort((a,b)=>sortkey(a).localeCompare(sortkey(b))),group=make('section','group');group.append(make('h2','',`截图与视频 · ${items.length} 个`));let grid=make('div','grid');items.forEach(x=>grid.append(card(x,false)));group.append(grid);main.append(group)}
+function drawResult(){main.replaceChildren();let r=state.current_summary||state.last_result;if(!r||!state.last_result||!state.last_result.verified){title('整理结果待核验','请重新打开审核台，程序会核验实际文件后展示结果。');return}title(state.finished?'整理结果已保存':'整理完成','文件已按上次确认的选择归档，校验通过。你可以继续调整或还原。');let n=make('div','notice',state.finished?'已结束本轮整理；重新打开审核台后仍可查看、修改和还原。':'整理及文件完整性核验成功。已确认的分类文件均保留在对应归档目录。');main.append(n);let grid=make('div','stats');[['整理前照片',r.before_photos],['原位保留',r.kept_photos],['保留照片已归档',r.kept_archived_photos||0],['待删除照片',r.archived_photos],['截图已归档',r.screenshots],['独立视频已归档',r.videos],['实况附件已归档',r.live],['待删除占用',size(r.pending_bytes)],['实际释放','0 MiB']].forEach(x=>grid.append(stat(x[0],x[1])));main.append(grid);let note=make('div','panel');note.append(make('h2','','视频与文件状态'),make('p','',`已归档 ${r.videos} 个独立视频和 ${r.live} 个已确认的 Live Photo 动态附件。另有 ${r.unknown_videos} 个视频缺少足够的配对或类型证据，保留原位。`),make('p','',`待删除照片占用 ${size(r.pending_bytes)}；只有你自行永久删除这些文件后才可能释放空间。程序未永久删除文件。`));if (r.videos_pending) {
+  note.append(make('p', '', `另有 ${r.videos_pending} 个独立视频待归档。点击“继续调整”，复核后确认整理。`));
+}
+main.append(note);let actions=make('div','bar actions');const adjust=btn('继续调整','continue',true);
+if(r.videos_pending) adjust.onclick=()=>{mode=4;perform('continue')};
+actions.append(btn('打开原文件夹','open_folder'),adjust,btn(state.finished?'已结束并保存':'结束整理','end'),btn('一键还原','restore'),btn('还原并重新开始','restart'));main.append(actions);let link=make('button','','查看截图与视频预览');link.onclick=()=>{mode=4;drawMediaResult()};main.append(link)}
+function drawMediaResult(){main.replaceChildren();title('截图与视频','动态实况请在对应照片卡片打开。类型不明确的视频仍在原位。');let b=make('div','bar');let back=make('button','','返回整理结果');back.onclick=drawResult;const adjust=btn('继续调整','continue',true);
+adjust.onclick=()=>{mode=4;perform('continue')};
+b.append(back,adjust,btn('打开原文件夹','open_folder'));main.append(b);drawMedia()}
+function card(x,editable){let c=make('article','card'),med=make('div','media'),img=make('img');img.loading='lazy';img.alt=(x.path||'').split(/[\\/]/).pop();img.src=base+'preview/'+x.id;img.onclick=()=>{modal.querySelector('img').src=img.src;modal.showModal()};img.onerror=()=>{med.replaceChildren(make('span','muted','暂无预览'))};med.append(img);c.append(med);let m=make('div','meta');if(x.kind==='photo'){let label=make('label'),input=document.createElement('input');input.type='checkbox';input.checked=!!x.selection;input.disabled=!editable||busy;input.onchange=()=>choose(x,input);label.append(input,document.createTextNode(' 保留'));m.append(label)}m.append(make('div','filename',(x.path||'').split(/[\\/]/).pop()),make('p','',date(x)));let kind=x.kind==='photo'?(x.recommendation==null?'尚未分析':x.recommendation?'AI 建议保留':'AI 建议淘汰'):({'screenshot':'截图','video':state.archive_map?.[x.path]?'独立视频 · 已归档':'独立视频 · 待归档','live_attachment':'Live Photo 动态附件','video_unverified':'视频类型未确认 · 保留原位'}[x.kind]||x.kind);m.append(make('span',x.kind==='video_unverified'?'badge warn':'badge',kind));if(x.reason)m.append(make('p','',x.reason));
+if (editable && x.kind==='video_unverified' && x.video_metadata?.has_video_stream) {
+  const mark=make('button','','标为独立视频');
+  mark.disabled=busy;
+  mark.onclick=()=>perform('video_kind',{id:x.id,independent:true});
+  m.append(mark);
+} else if (editable && x.kind==='video' && x.manual_independent_video && !state.archive_map?.[x.path]) {
+  const undo=make('button','','撤销标记');
+  undo.disabled=busy;
+  undo.onclick=()=>perform('video_kind',{id:x.id,independent:false});
+  m.append(undo);
+}
+if(x.priority)m.append(make('p','badge warn','优先检查'));if(state.archive_map&&state.archive_map[x.path])m.append(make('p','','目前位于：'+state.archive_map[x.path]));c.append(m);return c}
+function drawMedia(){
+  const editable=['adjusting','awaiting_visual_review'].includes(state.status);
+  const bucket=x=>x.kind==='video'&&!state.archive_map?.[x.path]?0:x.kind==='video_unverified'?1:2;
+  const items=(state.items||[]).filter(x=>['screenshot','video','video_unverified'].includes(x.kind))
+    .sort((a,b)=>bucket(a)-bucket(b)||sortkey(a).localeCompare(sortkey(b)));
+  const group=make('section','group');
+  group.append(make('h2','',`截图与视频 · ${items.length} 个`));
+  if (editable && items.some(x=>bucket(x)<2)) {
+    group.append(make('p','','待归档和待确认的视频列在前面。点击“确认整理”才会移动文件。'));
+  }
+  const grid=make('div','grid');
+  items.forEach(x=>grid.append(card(x,editable)));
+  group.append(grid);
+  main.append(group);
+}
 function estimatedDiscard(photos,items){
   const sizes=new Map(items.filter(x=>x.kind==='live_attachment').map(x=>[x.id,x.size]));
   return photos.filter(x=>!x.selection&&!x.user_hold).reduce((n,x)=>n+x.size+(sizes.get(x.paired_id)||0),0);

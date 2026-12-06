@@ -124,7 +124,16 @@ drawGallery=function(){
   selectStrength.value=desired;
   selectStrength.onchange=()=>saveControl('strength',{value:selectStrength.value});
   standard.append(make('span','muted','筛选标准'),selectStrength);
-  if(toolbar)toolbar.after(standard);
+  const archiveBar=make('div','bar actions');
+  const archiveLabel=make('label');
+  const archiveKept=document.createElement('input');
+  archiveKept.type='checkbox';
+  archiveKept.checked=state.archive_kept_photos===true;
+  archiveKept.disabled=busy;
+  archiveKept.onchange=()=>saveControl('kept_archive',{enabled:archiveKept.checked});
+  archiveLabel.append(archiveKept,document.createTextNode(' 将保留照片归入「保留照片」文件夹'));
+  archiveBar.append(archiveLabel,make('span','muted',`当前有 ${state.kept_archive_candidates||0} 张符合归档条件。待复核和无法分析的照片保留当前位置。`));
+  if(toolbar)toolbar.after(standard,archiveBar);
   const reconciliation=state.last_reconciliation;
   if(reconciliation&&(reconciliation.metadata_exceptions||[]).length){
     const info=make('div','notice',`上次恢复核验：${reconciliation.verified_materials} 个素材内容与原始清单一致。Finder 元数据 .DS_Store 已缺失或变化，无法由本工具还原；照片和视频不受影响。`);
@@ -212,6 +221,7 @@ drawResult=function(){
   if(!r||!state.last_result||!state.last_result.verified)return;
   for(const el of main.querySelectorAll('.stat span'))if(el.textContent==='实况附件已归档')el.textContent='仅静态（实况）';
   if(r.held_photos)main.querySelector('.stats')?.append(stat('待复核暂缓',r.held_photos));
+  if(r.kept_photos_pending)main.querySelector('.notice')?.after(make('p','',`有 ${r.kept_photos_pending} 张保留照片的位置待调整。点击“继续调整”，复核后确认整理。`));
   const panel=main.querySelector('.panel');
   if(panel){panel.replaceChildren(make('h2','','实况与视频状态'),
     make('p','',`已确认 ${r.live_total||0} 对实况：完整保留 ${r.live_complete||0} 对，仅保留静态 ${r.live||0} 对，两部分均在待删除目录 ${r.live_discarded||0} 对；还有 ${r.live_mismatch||0} 对沿用上一轮分离状态。`),

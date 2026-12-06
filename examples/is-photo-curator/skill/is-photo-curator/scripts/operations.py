@@ -38,4 +38,5 @@ def restore_and_verify(journal_path, progress=None):
     errors = journal.restore(journal_path, progress)
     if errors:
         return errors
+    journal.sync_asset_manifest(journal_path)
     return journal.verify_inventory(journal_path, progress)

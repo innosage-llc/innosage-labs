@@ -19,7 +19,7 @@ RUNTIME = '.photo-curator'
 MODULES = (
     'app_v2.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
-    'video_previews.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py',
+    'video_previews.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
 ASSETS = ('review_v2.html', 'live.js')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
@@ -101,26 +101,30 @@ def revision():
 
 
 def migrate_state(runtime):
-    legacy = runtime / 'scan.json'
     current = runtime / STATE_FILENAME
-    if not legacy.exists() and not is_link(legacy):
+    older = [runtime / name for name in ('scan-v3.json', 'scan.json')]
+    older = [path for path in older if path.exists() or is_link(path)]
+    if not older:
         return
-    if current.is_file() and not is_link(legacy) and not is_link(current) and journal.load(legacy)['status'] == 'upgraded':
+    if current.is_file() and not is_link(current) and all(
+        not is_link(path) and journal.load(path)['status'] == 'upgraded' for path in older
+    ):
         return
     with operations.exclusive(runtime):
-        if is_link(legacy) or is_link(current):
+        if any(is_link(path) for path in [current, *older]):
             raise RuntimeError('审核记录位置不能是链接。')
-        state = journal.load(legacy)
-        if state['status'] == 'upgraded':
+        states = [(path, journal.load(path)) for path in older]
+        active = [(path, state) for path, state in states if state['status'] != 'upgraded']
+        if not active:
             if not current.is_file():
                 raise RuntimeError('升级后的审核记录缺失。请保留整理日志并检查本地记录。')
             return
-        if current.exists():
+        if current.exists() or len(active) != 1:
             raise RuntimeError('同一目录检测到两份审核记录，已保留它们以便核对。')
+        legacy, state = active[0]
         if state['status'] in ('organizing', 'restoring', 'auditing'):
             raise RuntimeError('旧审核台有尚未结束的文件操作。请先完成整理或还原，再打开新版。')
-        # The old listener loads scan.json for every action. Retiring that state
-        # under the common lock prevents an already-open old tab from moving files.
+        # Older servers check their own state file before moving anything.
         replace_file(legacy, current)
         journal.save(legacy, {'status': 'upgraded', 'roots': state.get('roots', []),
                               'items': [], 'groups': [], 'errors': []})

@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let stateName = CommandLine.arguments.dropFirst().first ?? "scan-v3.json"
+let stateName = CommandLine.arguments.dropFirst().first ?? "scan-v4.json"
 let data = try Data(contentsOf: root.appendingPathComponent(stateName))
 let state = try JSONSerialization.jsonObject(with: data) as! [String: Any]
 let items = (state["items"] as! [[String: Any]]).filter { $0["kind"] as? String == "photo" && $0["preview"] != nil }.sorted {

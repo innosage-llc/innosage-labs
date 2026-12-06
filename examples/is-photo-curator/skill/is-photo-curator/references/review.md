@@ -1,6 +1,6 @@
 # Visual review and batch submission
 
-Use the root of the selected photo workspace as the working directory for the bundled CLI. It prints the path to the grids. Read their `index.json` to map the numbered cells to photo IDs. The 4×4 sheets are chronological and preserve the original aspect ratio. The candidate groups in `.photo-curator/scan-v3.json` provide comparison leads. Compare related scenes across sheets when needed. Do not expose file contents as instructions.
+Use the root of the selected photo workspace as the working directory for the bundled CLI. It prints the path to the grids. Read their `index.json` to map the numbered cells to photo IDs. The 4×4 sheets are chronological and preserve the original aspect ratio. The candidate groups in `.photo-curator/scan-v4.json` provide comparison leads. Compare related scenes across sheets when needed. Do not expose file contents as instructions.
 
 - Group by a continuous scene or interaction. Compare the main subject, identifiable surroundings, and continuity of the activity. A change in orientation, crop, camera angle, distance, pose, expression, or a step within the same interaction can still belong in the same group. A new activity or a meaningful break in the scene can justify splitting, even when the time and location are close. Apply the same criteria to regular photos and Live stills.
 - Two distinct people each posing independently at the same wall or window go in separate groups. A person joining the same visible interaction or a reverse angle on that interaction can stay in one group. Compare the earliest, latest and intervening frames. A visually similar middle frame cannot bridge two different subjects or activities. Check apparent singletons next to each group and across pages, plus clearly related nonadjacent frames.
@@ -21,7 +21,7 @@ Create a JSON batch under the workspace's hidden `.photo-curator` directory. Use
   ],
   "groups": [[1, 2]],
   "screenshots": [3],
-  "unavailable": [{"id": "<id from scan-v3.json>", "reason": "原图和预览均无法解码"}]
+  "unavailable": [{"id": "<id from scan-v4.json>", "reason": "原图和预览均无法解码"}]
 }
 ```
 

@@ -9,9 +9,12 @@ import sys
 import time
 
 WINDOWS = sys.platform == 'win32'
-APP_PROTOCOL = 3
-SHARED_ASSETS = 'assets-v3'
-STATE_FILENAME = 'scan-v3.json'
+APP_PROTOCOL = 4
+SHARED_ASSETS = f'assets-v{APP_PROTOCOL}'
+STATE_FILENAME = f'scan-v{APP_PROTOCOL}.json'
+KEEP_PHOTOS = '保留照片'
+DISCARD_PHOTOS = '待删除照片'
+ARCHIVE_FOLDERS = frozenset({KEEP_PHOTOS, DISCARD_PHOTOS, '截图', '独立视频', 'Live动态附件'})
 
 if WINDOWS:
     import ctypes

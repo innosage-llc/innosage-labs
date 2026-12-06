@@ -2,9 +2,23 @@
 import os
 import uuid
 import journal
-from platform_io import is_link, move_verified, Path
+from platform_io import DISCARD_PHOTOS, KEEP_PHOTOS, is_link, move_verified, Path
 
 CATEGORIES = {'screenshot':'截图', 'video':'独立视频', 'live_attachment':'Live动态附件'}
+
+
+def photo_category(photo, archive_kept):
+    if photo.get('selection') is False:
+        return DISCARD_PHOTOS
+    if archive_kept and photo.get('selection') is True and not photo.get('analysis_unavailable'):
+        return KEEP_PHOTOS
+    return None
+
+
+def live_category(photo, still_category):
+    if still_category == DISCARD_PHOTOS:
+        return DISCARD_PHOTOS
+    return CATEGORIES['live_attachment'] if photo.get('live_mode') == 'static' else still_category
 
 def verify(log, progress=lambda *args: None, signatures=None):
     data = journal.load(log)
@@ -28,7 +42,7 @@ def verify(log, progress=lambda *args: None, signatures=None):
         else:
             if target.is_symlink() or not target.is_file(): raise RuntimeError('文件缺失或内容已改变：' + str(target))
             before = target.stat()
-            if before.st_size != item['size'] or journal.digest(target) != item['sha256']:
+            if not journal.matches_inventory_file(target, item):
                 raise RuntimeError('文件缺失或内容已改变：' + str(target))
             after = target.stat()
             if (before.st_ino,before.st_size,before.st_mtime_ns) != (after.st_ino,after.st_size,after.st_mtime_ns):
@@ -70,6 +84,7 @@ def plan(state, log, progress=lambda *args: None):
         return not (candidate.exists() or candidate.is_symlink())
 
     ordered = sorted(state['items'], key=lambda x: x['kind']=='live_attachment')
+    archive_kept = state.get('archive_kept_photos', False)
     for item in ordered:
         kind = item['kind']
         if kind == 'live_attachment':
@@ -77,12 +92,12 @@ def plan(state, log, progress=lambda *args: None):
             if not photo or photo.get('user_hold'): continue
             if photo.get('live_mode','complete') not in ('complete','static'):
                 raise RuntimeError('实况保留方式无效：' + photo['path'])
-            category = ('待删除照片' if photo.get('selection') is False else
-                        'Live动态附件' if photo.get('live_mode', 'complete') == 'static' else None)
+            category = live_category(photo, photo_category(photo, archive_kept))
+        elif kind == 'photo':
+            if item.get('user_hold'): continue
+            category = photo_category(item, archive_kept)
         else:
-            if kind == 'photo' and item.get('user_hold'):
-                continue
-            category = '待删除照片' if kind == 'photo' and item.get('selection') is False else CATEGORIES.get(kind)
+            category = CATEGORIES.get(kind)
         if kind not in ('photo', *CATEGORIES):
             continue
         source = item['path']
@@ -93,7 +108,8 @@ def plan(state, log, progress=lambda *args: None):
             src = Path(source)
             directory = src.parent / category
             preferred_stem = src.stem
-            if kind == 'live_attachment' and category == '待删除照片':
+            paired_archive = category in (KEEP_PHOTOS, DISCARD_PHOTOS)
+            if kind == 'live_attachment' and paired_archive:
                 photo = pairs[source]
                 photo_dest = destinations.get(photo['path'])
                 if photo_dest:
@@ -101,7 +117,7 @@ def plan(state, log, progress=lambda *args: None):
                     preferred_stem = Path(photo_dest).stem
             journal.check_parents(directory / src.name)
             if directory.is_symlink(): raise RuntimeError('归档目录是符号链接：' + str(directory))
-            paired_video = motion_by_photo.get(source) if category == '待删除照片' else None
+            paired_video = motion_by_photo.get(source) if paired_archive and live_category(item, category) == category else None
 
             def available(candidate):
                 if not free_for(candidate, source):
@@ -119,7 +135,7 @@ def plan(state, log, progress=lambda *args: None):
                     dst = candidate
             if dst is None:
                 dst = directory / (preferred_stem + src.suffix)
-                if kind == 'live_attachment' and category == '待删除照片' and not available(dst):
+                if kind == 'live_attachment' and paired_archive and not available(dst):
                     raise RuntimeError('实况归档路径已被占用：' + str(dst))
                 while not available(dst):
                     dst = directory / (preferred_stem + '-' + uuid.uuid4().hex + src.suffix)
@@ -216,6 +232,7 @@ def execute(state, log, progress=lambda *args: None, signatures=None):
         progress('移动步骤', i-1, len(tasks))
         move(log, source, want_moved, target)
         progress('移动步骤', i, len(tasks))
+    journal.sync_asset_manifest(log)
     data=journal.load(log)
     directories={Path(p) for p in data.get('created_dirs',[])} | {Path(op['destination']).parent for op in data['operations'] if op.get('created_dir')}
     for directory in directories:
@@ -231,7 +248,16 @@ def summary(state, log):
     data = journal.load(log)
     moved = {o['source']:o for o in data['operations'] if o['state'] == 'moved'}
     items = state['items']; photos = [x for x in items if x['kind']=='photo']
-    counts = {k:sum(x['path'] in moved for x in items if x['kind']==k) for k in ('photo','screenshot','video','live_attachment')}
+    categories = {source: Path(op['destination']).parent.name for source, op in moved.items()}
+    counts = {k:sum(x['path'] in moved for x in items if x['kind']==k) for k in ('screenshot','video')}
+    archive_kept = state.get('archive_kept_photos', False)
+    kept_originals = sum(photo['path'] not in moved for photo in photos)
+    kept_archived = sum(categories.get(photo['path']) == KEEP_PHOTOS for photo in photos)
+    discarded = [photo for photo in photos if categories.get(photo['path']) == DISCARD_PHOTOS]
+    kept_pending = sum(
+        (categories.get(photo['path']) == KEEP_PHOTOS) != (photo_category(photo, archive_kept) == KEEP_PHOTOS)
+        for photo in photos if not photo.get('user_hold')
+    )
     byid={x['id']:x for x in items if 'id' in x}
     live_total=live_complete=live_static=live_discarded=live_mismatch=live_pending=0
     confirmed_videos=set()
@@ -239,14 +265,24 @@ def summary(state, log):
         video=byid.get(photo.get('paired_id'))
         if not video or video.get('kind')!='live_attachment' or video.get('paired_id')!=photo.get('id'): continue
         confirmed_videos.add(video['id'])
-        live_total+=1; po=moved.get(photo['path']); vo=moved.get(video['path'])
-        if not po and not vo: live_complete+=1; actual='complete'
-        elif not po and vo and Path(vo['destination']).parent.name=='Live动态附件': live_static+=1; actual='static'
-        elif po and vo and Path(po['destination']).parent==Path(vo['destination']).parent: live_discarded+=1; actual='discarded'
-        else: live_mismatch+=1; actual='mismatch'
-        desired='discarded' if photo.get('selection') is False else photo.get('live_mode','complete')
-        if actual != desired and not photo.get('user_hold'): live_pending+=1
-    pending=sum(x['size'] for x in photos if x['path'] in moved)
-    pending+=sum(x['size'] for x in items if x['kind']=='live_attachment' and x['path'] in moved and Path(moved[x['path']]['destination']).parent.name=='待删除照片')
+        live_total += 1
+        still_folder, motion_folder = categories.get(photo['path']), categories.get(video['path'])
+        same_location = not still_folder and not motion_folder
+        if still_folder and still_folder == motion_folder:
+            still_path = Path(moved[photo['path']]['destination'])
+            motion_path = Path(moved[video['path']]['destination'])
+            same_location = still_path.parent == motion_path.parent and still_path.stem == motion_path.stem
+        if same_location and still_folder in (None, KEEP_PHOTOS): live_complete += 1
+        elif same_location and still_folder == DISCARD_PHOTOS: live_discarded += 1
+        elif still_folder in (None, KEEP_PHOTOS) and motion_folder == CATEGORIES['live_attachment']: live_static += 1
+        else: live_mismatch += 1
+        desired_still = photo_category(photo, archive_kept)
+        desired_motion = live_category(photo, desired_still)
+        motion_matches = desired_motion != desired_still or same_location
+        if not photo.get('user_hold') and ((still_folder, motion_folder) != (desired_still, desired_motion) or not motion_matches):
+            live_pending += 1
+    pending = sum(photo['size'] for photo in discarded)
+    pending += sum(x['size'] for x in items if x['kind']=='live_attachment' and categories.get(x['path']) == DISCARD_PHOTOS)
     unknown=sum(x['kind']=='video_unverified' or (x['kind']=='live_attachment' and x.get('id') not in confirmed_videos) for x in items)
-    return {'before_photos':len(photos),'kept_photos':len(photos)-counts['photo'],'held_photos':sum(bool(x.get('user_hold')) for x in photos),'archived_photos':counts['photo'],'screenshots':counts['screenshot'],'videos':counts['video'],'live':live_static,'live_total':live_total,'live_complete':live_complete,'live_discarded':live_discarded,'live_mismatch':live_mismatch,'live_pending':live_pending,'unknown_videos':unknown,'pending_bytes':pending}
+    videos_pending = sum(x['kind']=='video' and x['path'] not in moved for x in items)
+    return {'before_photos':len(photos),'kept_photos':kept_originals,'held_photos':sum(bool(x.get('user_hold')) for x in photos),'archived_photos':len(discarded),'kept_archived_photos':kept_archived,'kept_photos_pending':kept_pending,'screenshots':counts['screenshot'],'videos':counts['video'],'videos_pending':videos_pending,'live':live_static,'live_total':live_total,'live_complete':live_complete,'live_discarded':live_discarded,'live_mismatch':live_mismatch,'live_pending':live_pending,'unknown_videos':unknown,'pending_bytes':pending}
