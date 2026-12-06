@@ -1,4 +1,4 @@
-# IS-Photo-Curator
+# is-photo-curator
 
 Review photo groups and Live Photos in a local HTML workbench. Choose what
 to keep, organize the original files, and restore their original locations
@@ -10,7 +10,7 @@ Paste this into a chat with an agent that can run commands on the computer
 where you use the skill.
 
 ```text
-Set up the current InnoSage IS-Photo-Curator on this computer. Follow https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt to install or update what’s needed, then show me the user manual.
+Set up the current InnoSage is-photo-curator on this computer. Follow https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt to install or update what’s needed, then show me the user manual.
 ```
 
 The agent checks what is installed, shows the plan, applies it, and verifies
@@ -27,7 +27,7 @@ You can reply with the option number or ask for either action directly.
 | Option | What it does |
 | --- | --- |
 | **Open the photo workbench** | Opens the local HTML workbench for the selected photo folder. |
-| **Update IS-Photo-Curator** | Checks and updates the installed skill and bundled runtime. |
+| **Update is-photo-curator** | Checks and updates the installed skill and bundled runtime. |
 
 Use a workspace containing the photos to review. On macOS, the workbench
 uses Python 3.9 or newer, Swift command-line tools, FFmpeg and ffprobe. The

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 fail() {
-    printf 'IS-Photo-Curator setup: %s\n' "$*" >&2
+    printf 'is-photo-curator setup: %s\n' "$*" >&2
     exit 1
 }
 

@@ -1,9 +1,9 @@
 ---
 name: is-photo-curator
-description: Open the IS-Photo-Curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
-# IS-Photo-Curator
+# is-photo-curator
 
 ## User manual
 
@@ -14,7 +14,7 @@ first for new users. Use the user's language.
 | Option | Example prompt | Result |
 | --- | --- | --- |
 | **Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
-| **Update IS-Photo-Curator** | “Update IS-Photo-Curator” | Check and update the installed skill using the Labs setup guide. |
+| **Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route

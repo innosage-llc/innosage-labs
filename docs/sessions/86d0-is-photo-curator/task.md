@@ -1,4 +1,4 @@
-# IS-Photo-Curator
+# is-photo-curator
 
 - [x] Review the Photo Curator V2 archive and the is-clean-my-mac setup and menu.
 - [x] Add the Labs example, agent setup guide, and two-option menu.

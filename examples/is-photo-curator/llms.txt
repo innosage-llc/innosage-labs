@@ -1,6 +1,6 @@
-# IS-Photo-Curator setup for agents
+# is-photo-curator setup for agents
 
-Use this procedure when the user asks to install or update IS-Photo-Curator.
+Use this procedure when the user asks to install or update is-photo-curator.
 For a question about installation, show the copy-paste prompt in README.md.
 
 1. Check that commands run under the user's account on the macOS or Windows
