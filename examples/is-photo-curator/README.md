@@ -1,5 +1,7 @@
 # is-photo-curator
 
+**English** · [简体中文](README.zh-CN.md)
+
 Review photo groups and Live Photos in a local HTML workbench. Choose what
 to keep, organize the original files, and restore their original locations
 from the same workspace.
