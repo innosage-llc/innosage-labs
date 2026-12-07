@@ -4,6 +4,12 @@
 
 Let AI handle the first pass of photo selection, while you decide what to keep. Photo Curator is a local-first skill that opens a photo workbench on your computer.
 
+## Product demo
+
+Chinese · 66 seconds
+
+https://github.com/user-attachments/assets/67809e9b-31e1-48ab-921a-78ef75c1e810
+
 ## What it does
 
 - **Save time:** group similar photos and duplicates; get AI recommendations with reasons.
