@@ -41,6 +41,31 @@ Upload or replace the skill in your account using the ZIP supplied by the agent.
 - **Find space-saving opportunities:** play Live Photos, choose to keep only the original still, and review screenshots and independent videos.
 - **Organize with confidence:** review changes before moving originals, and restore their original paths when needed.
 
+## Supported platforms
+
+| Where you use the skill | Requirements |
+| --- | --- |
+| Codex on macOS or 64-bit Windows | Local file and command access |
+| Other compatible local agents | Skill installation, local file and command access, and image tools |
+| ChatGPT Web on macOS or 64-bit Windows | An account that supports custom skill uploads, Desktop Commander access to the photo device, and image tools |
+
+AI recommendations require the agent to inspect actual photo previews. See [system requirements](#system-requirements) below.
+
+## Quick start
+
+In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invoke your uploaded skill. Choose a menu option by number, or ask the agent directly:
+
+| Option | What it does |
+| --- | --- |
+| **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
+| **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
+
+1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
+2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
+3. **Review screenshots and videos.** Use **截图与视频** (Screenshots and videos). If an ambiguous clip is actually a standalone video, choose **标为独立视频** (Mark as standalone video).
+4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
+5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
+
 ## How large photo folders are handled
 
 - Scan folders and reuse unchanged file records and previews when eligible.
@@ -69,31 +94,6 @@ One API Usage dashboard sample associated with the founder's 50-photo test showe
 The same API key was used for Skill installation, folder-permission troubleshooting, and the successful workbench run. These figures are an aggregate for that test process, not usage isolated to the 50-photo visual analysis. The 93.49% value is a token-weighted input-cache share, not a guarantee for every run and not the percentage of total task cost saved.
 
 For the detailed explanation and measurement limits, see [Token usage, caching, and large-folder processing](docs/token-usage-and-caching.md).
-
-## Supported platforms
-
-| Where you use the skill | Requirements |
-| --- | --- |
-| Codex on macOS or 64-bit Windows | Local file and command access |
-| Other compatible local agents | Skill installation, local file and command access, and image tools |
-| ChatGPT Web on macOS or 64-bit Windows | An account that supports custom skill uploads, Desktop Commander access to the photo device, and image tools |
-
-AI recommendations require the agent to inspect actual photo previews. See [system requirements](#system-requirements) below.
-
-## Quick start
-
-In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invoke your uploaded skill. Choose a menu option by number, or ask the agent directly:
-
-| Option | What it does |
-| --- | --- |
-| **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
-| **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
-
-1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
-2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
-3. **Review screenshots and videos.** Use **截图与视频** (Screenshots and videos). If an ambiguous clip is actually a standalone video, choose **标为独立视频** (Mark as standalone video).
-4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
-5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
 
 ## Privacy and file safety
 
