@@ -10,6 +10,30 @@
 
 https://github.com/user-attachments/assets/67809e9b-31e1-48ab-921a-78ef75c1e810
 
+## 安装或更新 Skill
+
+### Codex 或兼容的本地 Agent
+
+在需要使用 Photo Curator 的电脑上打开 Codex（或兼容的本地 AI Agent），新建一个对话，将下面的完整指令复制到对话框并发送给 AI。**这是发给 AI 的指令，不是终端命令。**
+
+~~~text
+请按照以下指南在当前电脑上安装或更新 Photo Curator（is-photo-curator），验证安装成功后用中文展示使用菜单。
+https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt
+~~~
+
+助手会检查安装情况、展示安装计划、安装或更新 Skill 并验证结果。已有的照片工作区、选择和还原记录会保留在原位置。
+
+### ChatGPT 网页版 + Desktop Commander
+
+连接 Desktop Commander 插件，使 ChatGPT 能操作照片所在的电脑。如果你的 ChatGPT 账号支持自定义 Skill 上传，请在 ChatGPT 对话框中发送以下指令：
+
+~~~text
+请按照以下指南中的 ChatGPT Web 账号上传流程，打包完整的 Photo Curator（is-photo-curator）Skill ZIP 供我上传到账号。上传完成后用中文展示使用菜单。
+https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt
+~~~
+
+将助手提供的 ZIP 上传到 ChatGPT 账号，或替换已经安装的 Skill。调用 Skill 打开工作台时，通过 Desktop Commander 授权需要整理的本地照片文件夹。后续更新也走同样的账号上传流程。
+
 ## 主要功能
 
 - **节省时间：** 自动将相似照片和重复照片分组，由 AI 推荐值得保留的照片，并说明理由。
@@ -27,33 +51,9 @@ https://github.com/user-attachments/assets/67809e9b-31e1-48ab-921a-78ef75c1e810
 
 生成 AI 建议时，助手需要用图像工具查看实际照片预览。详见下方的[系统要求](#系统要求)。
 
-## 安装或更新工作台
-
-### Codex 或兼容的本地 Agent
-
-在需要使用 Photo Curator 的电脑上打开 Codex（或兼容的本地 AI Agent），新建一个对话，将下面的完整指令复制到对话框并发送给 AI。**这是发给 AI 的指令，不是终端命令。**
-
-```text
-请按照以下指南在当前电脑上安装或更新 Photo Curator（is-photo-curator），验证安装成功后用中文展示使用菜单。
-https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt
-```
-
-助手会检查安装情况、展示安装计划、安装或更新 Skill 并验证结果。已有的照片工作区、选择和还原记录会保留在原位置。
-
-### ChatGPT 网页版 + Desktop Commander
-
-连接 Desktop Commander 插件，使 ChatGPT 能操作照片所在的电脑。如果你的 ChatGPT 账号支持自定义 Skill 上传，请在 ChatGPT 对话框中发送以下指令：
-
-```text
-请按照以下指南中的 ChatGPT Web 账号上传流程，打包完整的 Photo Curator（is-photo-curator）Skill ZIP 供我上传到账号。上传完成后用中文展示使用菜单。
-https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt
-```
-
-将助手提供的 ZIP 上传到 ChatGPT 账号，或替换已经安装的 Skill。调用 Skill 打开工作台时，通过 Desktop Commander 授权需要整理的本地照片文件夹。后续更新也走同样的账号上传流程。
-
 ## 快速上手
 
-在新的本地 Codex 对话中选择 `$is-photo-curator`；使用 ChatGPT 网页版时，调用已上传的 Skill。回复菜单编号，或直接告诉助手你想做什么：
+在新的本地 Codex 对话中选择 **$is-photo-curator**；使用 ChatGPT 网页版时，调用已上传的 Skill。回复菜单编号，或直接告诉助手你想做什么：
 
 | 选项 | 用途 |
 | --- | --- |
@@ -66,16 +66,45 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 4. **确认整理。** 点 **确认整理** 才会移动文件。勾选保留的照片默认留在原文件夹。想归档时，勾选 **将保留照片归入「保留照片」文件夹**，将保留照片归入各自原文件夹下的 **保留照片** 子文件夹。不保留的照片移入待删除文件夹。标记为 **待复核** 或无法通过预览判断的照片留在当前位置。
 5. **继续调整或还原。** 点 **继续调整** 可以修改选择，再确认本次改动；点 **一键还原** 可恢复原始文件路径。
 
+## 大批量照片如何处理
+
+- 在本地扫描文件，并在符合条件时复用未变化文件的记录和预览。
+- 在本地生成最长边不超过 1200px 的 JPEG 预览，原始照片保持不变。
+- 使用本地 SHA-256、dHash 和拍摄时间线索，识别完全重复和可能相似或连拍的候选照片。
+- 按时间顺序生成 4×4 网格，每张最多包含 16 张照片，供 AI 视觉复核。
+- 由 Agent 查看实际画面、检查分组和场景边界；无法可靠判断的照片保留待复核，不凭空猜测。
+- 工作台和文件操作在本地完成。只有用户确认后才会移动文件，并且可以还原。
+
+4×4 网格便于批量视觉复核，但不保证模型 Token 减少 16 倍。详细的处理机制、Token 计量、缓存实测观察和后续优化建议，请阅读[Token 消耗、缓存与大批量照片处理说明](docs/token-usage-and-caching.zh-CN.md)。
+
+## Token 用量与缓存：一次实测观察
+
+创始人 50 张照片测试期间的一次 API Usage Dashboard 样本，在选中的 2026 年 12 月 8 日 UTC 数据点显示：
+
+| 指标 | 观察值 |
+| --- | ---: |
+| 输入 Token | 2,192,412 |
+| **输入缓存命中 Token** | **2,049,728（93.49%）** |
+| 写入缓存的输入 Token | 141,994 |
+| 未缓存输入 Token | 690 |
+| 输出 Token | 10,968 |
+| 输出缓存命中 | 不适用——Prompt Caching 复用输入前缀，不缓存模型生成的输出 |
+| Token 总数 | 2,203,380 |
+
+同一 API Key 用于 Skill 安装、文件夹权限排查和成功运行工作台。因此，这些数据是整个测试过程的汇总，并非单独 50 张照片视觉分析的用量。93.49% 是按 Token 数计算的输入缓存占比，不是每次运行都能达到的保证值，也不代表整个任务成本节省了 93.49%。
+
+详细解释和测量边界请参阅[Token 消耗、缓存与大批量照片处理说明](docs/token-usage-and-caching.zh-CN.md)。
+
 ## 隐私与文件安全
 
 - 照片工作台、预览生成、文件移动和还原记录均在照片所在的设备上运行。
 - AI 通过助手已启用的图像工具查看实际照片预览，这些预览可能会发送给 AI 模型分析。本地优先不代表 AI 分析完全离线。
 - 确认整理后才会移动原文件。Photo Curator 不永久删除照片或视频，也不会覆盖已被占用的目标路径。仅将文件移入待删除文件夹，并不会释放磁盘空间。
-- 请保留照片文件夹中的隐藏目录 `.photo-curator`，里面有预览、选择和还原记录。关闭工作台后，也可使用独立的一键还原启动器。
+- 请保留照片文件夹中的隐藏目录 **.photo-curator**，里面有预览、选择和还原记录。关闭工作台后，也可使用独立的一键还原启动器。
 
 ## 系统要求
 
-- 本地 Skill 安装需要 Git 和 Bash，安装目录为 `~/.agents/skills/is-photo-curator/`，其中包含 Skill 和运行文件。
+- 本地 Skill 安装需要 Git 和 Bash，安装目录为 **~/.agents/skills/is-photo-curator/**，其中包含 Skill 和运行文件。
 - **macOS：** Python 3.9 或更新版本、Swift 命令行工具、FFmpeg 和 ffprobe。
 - **Windows（64 位）：** 用 Git Bash 安装，用 PowerShell 启动。首次运行时会下载并校验专用 Python 和媒体运行环境，不需要管理员安装或修改全局 PATH。
 - **ChatGPT 网页版：** 获得授权的照片设备仍需要对应平台的运行环境；AI 复核需要图像工具。
