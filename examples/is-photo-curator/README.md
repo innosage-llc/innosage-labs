@@ -10,55 +10,6 @@ Chinese · 66 seconds
 
 https://github.com/user-attachments/assets/67809e9b-31e1-48ab-921a-78ef75c1e810
 
-## What it does
-
-- **Save time:** group similar photos and duplicates; get AI recommendations with reasons.
-- **Make choosing easier:** compare and zoom in on photos, change AI selections, and keep more than one photo in a group.
-- **Find space-saving opportunities:** play Live Photos, choose to keep only the original still, and review screenshots and independent videos.
-- **Organize with confidence:** review changes before moving originals, and restore their original paths when needed.
-
-## How large photo folders are handled
-
-Photo Curator keeps scanning, preview generation, the workbench, and file operations on the computer that holds the photos. Visual judgment comes from the current agent's enabled image tool.
-
-1. **Incremental local scan.** The scanner skips hidden folders, its own working data, archive folders, and symlinks. On an eligible rescan, unchanged files can reuse their existing records and previews. It checks file size and modification time, and uses SHA-256 when timestamps have changed.
-2. **Lightweight previews.** It creates orientation-corrected JPEG previews with a longest edge of up to 1,200 px and extracts available capture metadata. The original files are not resized or overwritten.
-3. **Local duplicate candidates.** SHA-256 identifies byte-identical files. A perceptual difference hash (dHash), together with capture-time proximity, proposes near-duplicate and burst candidates. These are review leads, not final keep/reject decisions.
-4. **Batched visual review.** Previews are ordered chronologically into 4×4 contact sheets, with up to 16 photos per sheet. **index.json** maps each numbered cell back to its photo ID and path. The agent reviews actual images and checks both group membership and scene boundaries. If a photo cannot be judged reliably, it can remain for review rather than receiving a guessed decision.
-5. **Reversible organization.** Selections and file-operation records are stored locally. Nothing moves until you click **Confirm organization**. Moves can be restored, and Photo Curator does not permanently delete media.
-
-**Token-cost note:** 4×4 sheets make visual review easier to batch, but do not guarantee a 16× reduction in model tokens. Image tokenization and cost depend on the agent, model, image detail, and provider.
-
-Implementation references: [scanner](skill/is-photo-curator/scripts/scan.py), [preview generation](skill/is-photo-curator/scripts/preview.swift), [Windows image processing](skill/is-photo-curator/scripts/portable_images.py), [contact sheets](skill/is-photo-curator/scripts/grids.swift), and [visual review protocol](skill/is-photo-curator/references/review.md).
-
-## Observed API usage (one test window; not a product benchmark)
-
-In one founder-run test window (December 2–8, 2026 UTC), the API Usage dashboard filtered to one API key and **gpt-6.2-sol** showed:
-
-| Metric | Observed |
-| --- | ---: |
-| Input tokens | 2,192,412 |
-| Cached input tokens | 2,049,728 |
-| Cached-input share | **93.49%** |
-| Cache-write input tokens | 141,994 |
-| Uncached input tokens | 690 |
-| Output tokens | 10,968 |
-| Total tokens | 2,203,380 |
-
-The same API key was used during skill setup, folder-permission troubleshooting, and the successful workbench run. These figures are aggregated across that test window, not isolated to the 50-photo visual analysis. The 93.49% figure is a cached-input share for this sample—not a guaranteed Photo Curator cache-hit rate or a per-run expectation.
-
-API prompt caching is provided by the model provider; Photo Curator does not implement a separate API cache. Actual usage varies with the agent, prompts, model, and provider settings. Check your own API Usage and Spend records for your run.
-
-## Supported platforms
-
-| Where you use the skill | Requirements |
-| --- | --- |
-| Codex on macOS or 64-bit Windows | Local file and command access |
-| Other compatible local agents | Skill installation, local file and command access, and image tools |
-| ChatGPT Web on macOS or 64-bit Windows | An account that supports custom skill uploads, Desktop Commander access to the photo device, and image tools |
-
-AI recommendations require the agent to inspect actual photo previews. See [system requirements](#system-requirements) below.
-
 ## Install or update with your agent
 
 ### Codex or a compatible local agent
@@ -82,6 +33,52 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 ~~~
 
 Upload or replace the skill in your account using the ZIP supplied by the agent. Invoke the skill and authorize the local photo folder through Desktop Commander when opening the workbench. Updates use the same account-upload route.
+
+## What it does
+
+- **Save time:** group similar photos and duplicates; get AI recommendations with reasons.
+- **Make choosing easier:** compare and zoom in on photos, change AI selections, and keep more than one photo in a group.
+- **Find space-saving opportunities:** play Live Photos, choose to keep only the original still, and review screenshots and independent videos.
+- **Organize with confidence:** review changes before moving originals, and restore their original paths when needed.
+
+## How large photo folders are handled
+
+- Scan folders and reuse unchanged file records and previews when eligible.
+- Generate local JPEG previews with a longest edge of up to 1,200 px; keep original files untouched.
+- Use local SHA-256 and dHash/time signals to find exact duplicates and likely similar-photo or burst candidates.
+- Arrange previews into chronological 4×4 contact sheets, with up to 16 photos per sheet, for visual review.
+- Let the agent check actual images, group membership, and scene boundaries; keep uncertain photos unassessed rather than guessing.
+- Keep the workbench and file operations local. Nothing moves until you confirm, and changes can be restored.
+
+A contact sheet helps batch visual review; it does not guarantee a 16× reduction in model tokens. See [Token usage, caching, and large-folder processing](docs/token-usage-and-caching.md) for the detailed processing explanation, token accounting, measured cache observation, and optimization guidance.
+
+## Token usage and caching: one observed sample
+
+One API Usage dashboard sample associated with the founder's 50-photo test showed the following for the selected December 8, 2026 UTC data point:
+
+| Metric | Observed |
+| --- | ---: |
+| Input tokens | 2,192,412 |
+| **Input cache hits** | **2,049,728 (93.49%)** |
+| Cache-write input tokens | 141,994 |
+| Uncached input tokens | 690 |
+| Output tokens | 10,968 |
+| Output cache hits | Not applicable — Prompt Caching reuses input prefixes, not generated output |
+| Total tokens | 2,203,380 |
+
+The same API key was used for Skill installation, folder-permission troubleshooting, and the successful workbench run. These figures are an aggregate for that test process, not usage isolated to the 50-photo visual analysis. The 93.49% value is a token-weighted input-cache share, not a guarantee for every run and not the percentage of total task cost saved.
+
+For the detailed explanation and measurement limits, see [Token usage, caching, and large-folder processing](docs/token-usage-and-caching.md).
+
+## Supported platforms
+
+| Where you use the skill | Requirements |
+| --- | --- |
+| Codex on macOS or 64-bit Windows | Local file and command access |
+| Other compatible local agents | Skill installation, local file and command access, and image tools |
+| ChatGPT Web on macOS or 64-bit Windows | An account that supports custom skill uploads, Desktop Commander access to the photo device, and image tools |
+
+AI recommendations require the agent to inspect actual photo previews. See [system requirements](#system-requirements) below.
 
 ## Quick start
 
