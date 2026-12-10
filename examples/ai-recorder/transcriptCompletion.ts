@@ -35,6 +35,10 @@ export function identificationNotice(requested: boolean, result?: SpeakerResult)
   }
 }
 
+export class NoTranscribedSpeech extends Error {
+  constructor() { super('No speech text was returned. Check that the recording contains clear speech.'); }
+}
+
 export type CompletedTranscript = { state: 'COMPLETED'; transcript: string; speakerLabeling?: SpeakerResult };
 
 type ReadFiles = {
@@ -90,6 +94,7 @@ export function persistTranscriptCompletion(
     const saved = await readCommitted(files);
     if (saved) return saved;
     const transcript = result.transcript;
+    if (typeof transcript === 'string' && !transcript.trim()) throw new NoTranscribedSpeech();
     if (!isTranscriptText(transcript)) throw new Error('The service completed without a transcript.');
     const speakerLabeling = parseSpeakerResult(result.speakerLabeling);
     await files.writeSpeakers(speakerLabeling);

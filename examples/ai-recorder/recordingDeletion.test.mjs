@@ -66,7 +66,7 @@ test('removes only the selected recording and the associated local data', async 
   const other = new f.File(f.library, 'selected-extra.m4a');
   await selected.write('audio');
   await other.write('other audio');
-  const sidecars = ['.name', '.capture.json', '.capture.json.pending', '.original.txt', '.speakers.json', '.summary.json.1.json', '.summary.json.2.json.pending'].map(suffix => new f.File(f.library, selected.name + suffix));
+  const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.capture.json.pending', '.original.txt', '.speakers.json', '.summary.json.1.json', '.summary.json.2.json.pending'].map(suffix => new f.File(f.library, selected.name + suffix));
   for (const file of sidecars) await file.write('owned data');
   await f.deleteLocalRecording(selected, f.library, 'Selected recording');
   assert.equal(selected.exists, false);

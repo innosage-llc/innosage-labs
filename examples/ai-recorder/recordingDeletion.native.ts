@@ -9,7 +9,7 @@ import { forgetDraftDocuments } from './draftDocumentStore';
 import { forgetLocalCapture } from './finalizedCapture';
 
 const markerSuffix = '.delete-pending';
-const sidecars = ['.name', '.capture.json', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json'];
+const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json'];
 
 function verifiedName(name: string) {
   return /^[^/\\]+\.m4a$/i.test(name);

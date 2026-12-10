@@ -52,7 +52,7 @@ export async function forgetLocalTranscriptShares(recordingName: string) {
 }
 
 export async function transferTranscript(filename: string, markdown: string, _save: boolean, recordingName?: string): Promise<TransferOutcome> {
-  if (!filename.endsWith('.md') || /[/\\]/.test(filename) || !markdown.trim()) {
+  if (!/\.(?:md|srt)$/.test(filename) || /[/\\]/.test(filename) || !markdown.trim()) {
     throw new Error('Invalid saved transcript attachment.');
   }
   if (!await isAvailableAsync()) throw new Error('No share destination is available.');

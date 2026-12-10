@@ -72,7 +72,7 @@ test('a remounted reader waits for the original and speaker pair after an in-fli
 });
 
 test('rejects missing, non-string and blank completions; leaves a malformed legacy marker untouched', async () => {
-  for (const [index, transcript] of [undefined, null, 5, ' \n\t '].entries()) {
+  for (const [index, transcript] of [undefined, null, 5].entries()) {
     const disk = files();
     await assert.rejects(persistTranscriptCompletion('invalid-' + index, disk, { state:'COMPLETED', transcript }), /without a transcript/);
     assert.deepEqual(disk.writes, []);
@@ -120,4 +120,11 @@ test('new requested outcomes survive cold reopen, including a single label and e
   assert.equal(completedSpeakerOutcome(false, completed), undefined);
   assert.equal(identificationNotice(false), undefined);
   assert.match(identificationNotice(true), /result is unavailable/);
+});
+
+test('empty measured result provides no-speech guidance and commits no transcript', async () => {
+  const input = files();
+  await assert.rejects(persistTranscriptCompletion('silence', input,
+    { state:'COMPLETED', transcript:' \n' }), /No speech text was returned/);
+  assert.deepEqual(input.writes, []);
 });

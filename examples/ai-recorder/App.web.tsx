@@ -10,6 +10,7 @@ import {
   deleteMeeting,
   importMeeting,
 } from './meetingLibrary.web';
+import { subtitleMediaMessage } from './subtitleMediaErrors';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings.web';
 import { BrowserRecordingDetail, downloadRecordingBlob } from './browser-recording-detail.web';
@@ -95,6 +96,8 @@ function RecorderWebScreen() {
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const importingRef = useRef(false);
+  const importAttempt = useRef<AbortController | null>(null);
+  useEffect(() => () => importAttempt.current?.abort(), []);
   const deletingRef = useRef(false);
   const selectionRequest = useRef(0);
 
@@ -260,10 +263,12 @@ function RecorderWebScreen() {
     if (!file) return;
     if (phase !== 'idle' || importingRef.current || deletingRef.current) return;
     importingRef.current = true;
+    const controller = new AbortController();
+    importAttempt.current = controller;
     setImporting(true);
     setLibraryNotice(undefined);
     try {
-      await importMeeting(file);
+      await importMeeting(file, controller.signal);
       await refresh();
       setLibraryNotice({
         text: 'Audio imported to this device.',
@@ -271,14 +276,12 @@ function RecorderWebScreen() {
       });
     } catch (error) {
       setLibraryNotice({
-        text:
-          error instanceof Error && error.message
-            ? error.message
-            : 'Could not import the audio. Check available storage and try again.',
+        text: controller.signal.aborted ? 'Import cancelled.' : subtitleMediaMessage(error),
         tone: 'error',
       });
     } finally {
       importingRef.current = false;
+      importAttempt.current = null;
       setImporting(false);
     }
   }
@@ -342,8 +345,8 @@ function RecorderWebScreen() {
   const libraryImport = showLibraryImport
     ? {
         importing,
-        disabled: phase !== 'idle' || importing || deleting,
-        onPress: handleImportPress,
+        disabled: phase !== 'idle' || deleting,
+        onPress: importing ? () => importAttempt.current?.abort() : handleImportPress,
       }
     : undefined;
   const helperText = recordHelperText(available, phase, captureLabel, setup.surface);
@@ -372,7 +375,7 @@ function RecorderWebScreen() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="audio/mp4,.m4a"
+        accept="audio/mp4,.m4a,video/mp4,.mp4,video/quicktime,.mov"
         aria-hidden="true"
         tabIndex={-1}
         style={{ display: 'none' }}

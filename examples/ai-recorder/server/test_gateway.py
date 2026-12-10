@@ -32,6 +32,8 @@ class GatewayTest(unittest.TestCase):
             "Content-Type": "audio/mp4",
         }
         self.uploads = 0
+        self.cleanups = 0
+        self.transcript = "Synthetic original transcript"
         self.reserved_modes = []
         self.speaker_status = None
         self.speaker_response = None
@@ -72,8 +74,9 @@ class GatewayTest(unittest.TestCase):
                     "annotations": [{"speaker": "SPEAKER_01"}, {"speaker": "SPEAKER_UNKNOWN"}],
                 })
             if path.endswith("/transcript"):
-                return httpx.Response(200, text="Synthetic original transcript")
+                return httpx.Response(200, text=self.transcript)
             if path.endswith("/cleanup"):
+                self.cleanups += 1
                 return httpx.Response(200, json={"state": "CLEANED"})
             result = {"state": self.state}
             if self.speaker_status:
@@ -337,6 +340,20 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(completed.json()["transcript"], "Synthetic original transcript")
         self.fail_reserve = True
         self.assertEqual(self.client.get(path, headers=self.headers).json(), completed.json())
+
+    def test_empty_completed_result_is_terminal_and_cleans_up_without_reupload(self):
+        path = "/v1/jobs/" + str(uuid4())
+        self.client.put(path, headers=self.headers, content=b"synthetic-audio")
+        self.state = "COMPLETED"
+        self.transcript = " "
+        result = self.client.get(path, headers=self.headers)
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(result.json(), {"detail": "Speech service returned an empty transcript"})
+        self.assertEqual(self.cleanups, 1)
+        self.fail_reserve = True
+        self.assertEqual(self.client.get(path, headers=self.headers).json(), result.json())
+        self.assertEqual(self.uploads, 1)
+        self.assertEqual(self.cleanups, 1)
 
     def test_lost_upload_response_recovers_without_resubmission(self):
         path = "/v1/jobs/" + str(uuid4())

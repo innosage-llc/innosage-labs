@@ -1,4 +1,5 @@
-import { ProServiceError } from './ProClient';
+import { NoTranscribedSpeech } from './transcriptCompletion.ts';
+import { ProServiceError } from './ProClient.ts';
 
 export class KnownServiceFailure extends Error {}
 
@@ -41,6 +42,6 @@ export function readOperationWithDeadline<T>(
 }
 
 export function statusRecoveryMessage(error: unknown): string {
-  if (error instanceof KnownServiceFailure || error instanceof ProServiceError) return error.message;
+  if (error instanceof KnownServiceFailure || error instanceof ProServiceError || error instanceof NoTranscribedSpeech) return error.message;
   return 'Could not check this operation. Its status is still unknown. Check your connection and try this same operation again.';
 }

@@ -11,6 +11,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { readTranscriptSidecar, transferTranscript } from './transcriptTransfer';
 import { randomUUID } from 'expo-crypto';
 import { draftTranscriptMarkdown, transcriptMarkdown } from './transcriptExport';
+import { canExportRecordingSubtitles } from './recordingSubtitles';
+import { exportRecordingSubtitles } from './exportRecordingSubtitles';
 import { File } from './recorderFiles';
 import * as SecureStore from './credentialStore';
 import { AppHeader } from './ui/AppChrome';
@@ -28,9 +30,9 @@ import { initialService, clientForService, clientForOperation, selectedService, 
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
 import { serviceForWorker, type ServiceId } from './ServiceConfig';
-import { ProServiceError, type ProOperation } from './ProClient';
+import { forgetProNoSpeech, proNoSpeechKey, ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
-import { completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
+import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
 import { freeRecordingLimit, readFreeOperation, type FreeOperation, type LegacyFreeOperation } from './GatewayGuest';
 import { confirmRetranscription, InnoSageTranscriptAction, RetranscribeAction, SpeakerIdentificationNotice } from './ui/InnoSageTranscriptAction';
@@ -52,10 +54,11 @@ type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: tru
 const stateLabels: Record<string, string> = {
   RESERVED: 'Ready to upload', UPLOADING: 'Uploading', STAGED: 'Preparing audio',
   QUEUED: 'Queued', PROCESSING: 'Transcribing', COMPLETED: 'Complete',
+  NO_SPEECH: 'No speech text was returned',
   FAILED: 'Transcription failed', CANCELLED: 'Cancelled', CLEANED: 'Expired', EXPIRED: 'Expired',
 };
 const pending = new Set(['UPLOADING', 'STAGED', 'QUEUED', 'PROCESSING']);
-const terminal = new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']);
+const terminal = new Set(['NO_SPEECH', 'FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']);
 const speakerUnavailable = (error: unknown) => error instanceof GuestSpeakerUnavailable ||
   (error instanceof ProServiceError && error.code === 'speaker_unavailable');
 
@@ -141,7 +144,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [summaryLocked, setSummaryLocked] = useState(false);
   const [draft, setDraft] = useState('');
   const [dirty, setDirty] = useState(false);
-  useTranscriptUnloadGuard(dirty || busy || summaryLocked || !!unsavedOpenAI);
+  const copying = useRef(false);
+  const [preparingCopy, setPreparingCopy] = useState(false);
+  useTranscriptUnloadGuard(dirty || busy || preparingCopy || summaryLocked || !!unsavedOpenAI);
   const seededRevision = useRef(false);
   const [revisionReadFailed, setRevisionReadFailed] = useState(false);
   const [revisionOnly, setRevisionOnly] = useState(false);
@@ -285,6 +290,16 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       setPaidOperation(paid);
       setFreeOperation(free);
       setUsePro(!!paid);
+      const noSpeech = !committed && paid ? await readNoSpeech(paid) : undefined;
+      if (!active || !canAccessRecording()) return;
+      if (paid && noSpeech) {
+        const result = { state: 'NO_SPEECH' };
+        setJob(result);
+        setMessage(new NoTranscribedSpeech().message, 'error', result);
+        setServiceReady(true);
+        if (noSpeech === 'pending') void cleanupNoSpeech(paid, lifetime.signal);
+        return;
+      }
       if (!committed && paid?.authorizationDeniedBeforeUpload === true) {
         setJob({ state: 'FAILED' });
         setProDenied(true);
@@ -346,6 +361,38 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     });
   }
 
+  async function readNoSpeech(paid: ProOperation) {
+    const pending = await SecureStore.getItemAsync(proNoSpeechKey(recording.name, paid.id, 'pending'));
+    const cleaned = await SecureStore.getItemAsync(proNoSpeechKey(recording.name, paid.id, 'cleaned'));
+    return cleaned ? 'cleaned' : pending ? 'pending' : undefined;
+  }
+
+  async function saveNoSpeech(paid: ProOperation, stage: 'pending' | 'cleaned') {
+    assertRecordingAvailable();
+    const key = proNoSpeechKey(recording.name, paid.id, stage);
+    // The primary operation slot is never written from a status callback. A
+    // completed cleanup marker takes precedence over any concurrent pending write.
+    await SecureStore.setItemAsync(key, '1');
+    const raw = await SecureStore.getItemAsync(operationKey);
+    const saved: StoredProOperation | null = raw ? JSON.parse(raw) : null;
+    if (!canAccessRecording() || !recording.exists || saved?.lane !== 'pro' || saved.id !== paid.id) {
+      await SecureStore.deleteItemAsync(key);
+      throw new KnownServiceFailure('Reopen this recording to read its latest transcription result.');
+    }
+  }
+
+  async function cleanupNoSpeech(paid: ProOperation, lifetime: AbortSignal | undefined) {
+    if (lifetime?.aborted || !canAccessRecording()) return;
+    setCleanupRetryNeeded(true);
+    try {
+      await clientForOperation(paid).cleanup(paid, recording.name);
+      await saveNoSpeech(paid, 'cleaned');
+      if (!lifetime?.aborted) setCleanupRetryNeeded(false);
+    } catch {
+      // The durable outcome retains this operation for cleanup on reopen.
+    }
+  }
+
   async function finishObservation(result: Job, free: FreeOperation | LegacyFreeOperation | undefined, paid: ProOperation | undefined, signal: AbortSignal | undefined) {
     signal?.throwIfAborted();
     assertRecordingAvailable();
@@ -353,8 +400,15 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (result.state === 'COMPLETED') {
       result = { ...result, speakerLabeling: completedSpeakerOutcome((paid ?? free)?.identifySpeakers === true, result.speakerLabeling) };
     }
+    if (result.state === 'COMPLETED' && typeof result.transcript === 'string' && !result.transcript.trim()) {
+      result = { state: 'NO_SPEECH' };
+    }
+    if (paid && result.state === 'NO_SPEECH') await saveNoSpeech(paid, 'pending');
     const local = await persistResult(result);
-    if (paid && result.state === 'COMPLETED') cleanupCompleted(paid, lifetime);
+    if (local.state === 'NO_SPEECH') {
+      setMessage(new NoTranscribedSpeech().message, 'error', local);
+      if (paid) void cleanupNoSpeech(paid, lifetime);
+    } else if (paid && result.state === 'COMPLETED') cleanupCompleted(paid, lifetime);
     return local;
   }
 
@@ -431,7 +485,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (controller.signal.aborted) return;
       setStatusUnknown(false);
       // The completed reader already shows the result and any local recovery warning.
-      if (observation.state === 'COMPLETED') return;
+      if (observation.state === 'COMPLETED' || observation.state === 'NO_SPEECH') return;
       if (observation.handoffUnconfirmed) {
         setMessage('The service still cannot confirm the upload handoff.', 'info', observation);
       } else if (pending.has(observation.state)) {
@@ -458,6 +512,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
 
   async function submit() {
     if (!canAccessRecording()) return;
+    if (job?.state === 'NO_SPEECH' && paidOperation && cleanupRetryNeeded) {
+      await cleanupNoSpeech(paidOperation, restoreLifetime.current?.signal);
+      return;
+    }
     try {
       if (!await runRecordingSubmit(operationKey, operation, submitCurrent)) {
         setMessage('This recording already has a transcription in another tab. Checking its saved status.', 'info');
@@ -544,6 +602,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (!next) throw new KnownServiceFailure('Could not recover the transcription operation.');
       assertRecordingAvailable();
       await SecureStore.setItemAsync(operationKey, JSON.stringify(next));
+      if (job?.state === 'NO_SPEECH' && paidOperation && paidOperation.id !== next.id) {
+        await forgetProNoSpeech(SecureStore, recording.name, paidOperation.id).catch(() => {});
+      }
       setPaidOperation(paid);
       setFreeOperation(free);
       setOperation(next.id);
@@ -560,8 +621,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       }
     } catch (error) {
       const failure = error instanceof Error ? error.message : undefined;
-      const openAIDefinitiveFailure = !!failure && /^(OpenAI rejected this API key\.|Check that your OpenAI project key|Check your OpenAI project quota|OpenAI rejected the recording size\.|Choose a non-empty M4A recording|Enter an OpenAI Platform API key\.)/.test(failure);
-      const knownServiceFailure = error instanceof KnownServiceFailure || error instanceof ProServiceError || !!failure && /^(This recording exceeds the supported file size\.|This recording or speaker identification is unavailable\.|This source exceeds 512 MiB or has changed\.|This source exceeds the service limit\.)/.test(failure);
+      const openAIDefinitiveFailure = error instanceof NoTranscribedSpeech || !!failure && /^(OpenAI rejected this API key\.|Check that your OpenAI project key|Check your OpenAI project quota|OpenAI rejected the recording size\.|Choose a non-empty M4A recording|Enter an OpenAI Platform API key\.)/.test(failure);
+      const knownServiceFailure = error instanceof NoTranscribedSpeech || error instanceof KnownServiceFailure || error instanceof ProServiceError || !!failure && /^(This recording exceeds the supported file size\.|This recording or speaker identification is unavailable\.|This source exceeds 512 MiB or has changed\.|This source exceeds the service limit\.)/.test(failure);
       const proAuthorizationDenied = usePro && error instanceof ProServiceError && error.code === 'authorization';
       const mayOfferFreeAfterDenial = proAuthorizationDenied && startingPro && !paidTransferStarted;
       if (isOpenAI) {
@@ -619,7 +680,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   async function exportTranscript(saveFile: boolean) {
-    if (busy || exportPending.current || summaryLocked || revisionReadFailed || dirty) return;
+    if (busy || copying.current || exportPending.current || summaryLocked || revisionReadFailed || dirty) return;
     exportPending.current = true;
     setBusy(true);
     setMessage('');
@@ -631,6 +692,24 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (result === 'saved') setMessage('Markdown file saved.', 'success');
     } catch {
       setMessage('Could not export the saved transcript. Check the saved revision and destination, then retry.');
+    } finally {
+      exportPending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function exportSubtitles() {
+    if (!canExportSubtitles || subtitleActionsDisabled || copying.current || exportPending.current) return;
+    exportPending.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await exportRecordingSubtitles(recording, recordingTitle, originalText);
+      if (result === 'incomplete') setMessage('The destination may contain an incomplete subtitle file. Save again with a new filename.');
+      if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
+      if (result === 'saved') setMessage('Subtitle file saved.', 'success');
+    } catch {
+      setMessage(ios ? 'Could not share the subtitles. Try again.' : 'Could not save the subtitles. Try again.');
     } finally {
       exportPending.current = false;
       setBusy(false);
@@ -657,12 +736,11 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     });
   }
 
-  const copying = useRef(false);
-  const [preparingCopy, setPreparingCopy] = useState(false);
   async function prepareCopy(plainRevision?: string) {
-    if (copying.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools) return;
+    if (copying.current || exportPending.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools || workspace?.disabled) return;
     copying.current = true;
     setPreparingCopy(true);
+    setMessage('');
     try {
       await onCopyRecording(plainRevision);
     } catch {
@@ -674,7 +752,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
   const canGoBack = !preparingCopy && canLeaveTranscript(busy, summaryLocked, !!unsavedOpenAI);
   function requestClose() {
-    if (copying.current || submission.current || !canGoBack || workspace?.disabled) return;
+    if (copying.current || exportPending.current || submission.current || !canGoBack || workspace?.disabled) return;
     const goBack = () => {
       if (showInfo) setShowInfo(false);
       else if (showSummaryTools) {
@@ -700,12 +778,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   function selectPane(next: RecordingPane) {
-    if (next === pane || (next === 'summary' && publicStore) || !canGoBack || dirty || workspace?.disabled) return;
+    if (next === pane || (next === 'summary' && publicStore) || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
     if (pane === 'transcript') workspace?.pause();
     setPane(next);
   }
 
-  const canChooseSpeakers = !busy && (!operation || ['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED'].includes(job?.state ?? ''));
+  const canChooseSpeakers = !busy && (!operation || terminal.has(job?.state ?? ''));
   const canUseFree = !isOpenAI && gatewayAvailable(service);
   const canChangeInnoSagePlan = canUseFree && canChooseSpeakers && (proAvailable || proDenied);
   const retryService = () => {
@@ -713,10 +791,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     setConnecting(true);
     setRestoreAttempt(attempt => attempt + 1);
   };
-  const exportDisabled = busy || dirty || revisionReadFailed || summaryLocked;
+  const exportDisabled = busy || preparingCopy || dirty || revisionReadFailed || summaryLocked;
   const hasSavedTranscriptEdit = !revisionReadFailed && (draftRevision > 0 || revision.exists);
   const input = { color: palette.onSurface, backgroundColor: palette.surfaceContainerLow, borderColor: palette.outline, borderWidth: 1, borderRadius: 10, padding: spacing.md };
   const originalText = job?.transcript ?? '';
+  const canExportSubtitles = useMemo(() => canExportRecordingSubtitles(originalText), [originalText]);
+  const subtitleActionsDisabled = busy || preparingCopy || summaryLocked || !!workspace?.disabled;
   const identificationMessage = identificationNotice((paidOperation ?? freeOperation)?.identifySpeakers === true, job?.speakerLabeling);
   const readerText = showOriginal ? originalText
     : seededRevision.current ? draft : readableSpeakerTranscript(originalText, job?.speakerLabeling?.transcript);
@@ -781,6 +861,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const messageInk = tone === 'success' ? palette.inverseOnSurface
     : tone === 'error' ? palette.onErrorContainer : palette.onSurface;
   const readerOpen = complete && !editingReader && !showOriginal && !showSummaryTools;
+  const canGenerateSubtitleTiming = (readerOpen || (revisionOnly && !revisionReadFailed))
+    && !canExportSubtitles && recording.exists && recording.size > 0;
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
   const checkedMessage = observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
   let readerControls: ReaderControls | undefined;
@@ -797,7 +879,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         disabled: busy || preparingCopy || summaryLocked || revisionReadFailed || (showDraftEditor && !draftDocument), onPress: openEditor,
       });
       if (originalAvailable) {
-        readerControls.more.push({ label: 'View original', disabled: busy, onPress: () => {
+        readerControls.more.push({ label: 'View original', disabled: busy || preparingCopy, onPress: () => {
           workspace?.pause();
           setShowOriginal(true);
         } });
@@ -810,13 +892,24 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         onPress: showSavedSummaryAction ? () => { if (!exportPending.current) setShowSavedSummary(true); } : summaryOptions,
       });
       if (readerOpen && canGenerateSummary && showSavedSummaryAction) {
-        readerControls.more.push({ label: 'Summary options', disabled: busy || summaryLocked, onPress: summaryOptions });
+        readerControls.more.push({ label: 'Summary options', disabled: busy || preparingCopy || summaryLocked, onPress: summaryOptions });
       }
     }
     if (!publicStore && android && (readerOpen || revisionOnly)) {
       readerControls.more.push({ label: 'Save Markdown file', disabled: exportDisabled, onPress: () => { void exportTranscript(true); } });
     }
-    if (readerOpen && !publicStore) {
+    if (readerOpen && canExportSubtitles) {
+      readerControls.more.push({ label: (ios ? 'Share ' : 'Save ') + (hasSavedTranscriptEdit ? 'original speech subtitles (.srt)' : 'subtitles (.srt)'),
+        disabled: subtitleActionsDisabled, onPress: () => { void exportSubtitles(); } });
+    } else if (canGenerateSubtitleTiming) {
+      readerControls.more.push({ label: 'Generate subtitle timing', disabled: subtitleActionsDisabled,
+        onPress: () => confirmRecorderAction('Generate subtitle timing',
+          'This adds a copy to Library and keeps the original recording and transcript. ' + (publicStore
+            ? 'Transcribe the copy with InnoSage to generate subtitle timing.'
+            : 'Choose InnoSage in Settings under Transcription service before transcribing the copy.'),
+          'Make copy', () => { void prepareCopy(); }) });
+    }
+    if (readerOpen && !canGenerateSubtitleTiming && !publicStore) {
       readerControls.more.push({ label: 'Transcribe again', disabled: busy || summaryLocked || preparingCopy,
         onPress: () => confirmRetranscription(() => { void prepareCopy(); }) });
     }
@@ -826,7 +919,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     const existing = readerControls;
     const narrow = width <= 340 || (width < 390 && fontScale >= 1.3);
     const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
-    const info = { label: 'Recording info', onPress: () => { workspace.pause(); setShowInfo(true); } };
+    const info = { label: 'Recording info', disabled: !canGoBack, onPress: () => { workspace.pause(); setShowInfo(true); } };
     readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: narrow ? undefined : audio };
     const browserShare = pane === 'transcript' && existing?.share && existing.readShareMarkdown;
     if (browserShare && existing?.share) {
@@ -903,8 +996,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           {readerMeta ? <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>{readerMeta}</Text> : null}
         </View> : null}
         {readerControls ? null : notices}
-        {complete && cleanupRetryNeeded ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>
-          Saved locally. Service cleanup will retry when reopened.
+        {(complete || job?.state === 'NO_SPEECH') && cleanupRetryNeeded ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>
+          {complete ? 'Saved locally. Service cleanup will retry when reopened.' : 'This transcription is finished. Reopen the recording to retry service cleanup.'}
         </Text> : null}
         {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
           <>

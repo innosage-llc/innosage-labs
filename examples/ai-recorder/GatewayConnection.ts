@@ -76,6 +76,10 @@ export async function requestGuestJob(
     }
     throw new KnownServiceFailure('The service could not use this audio. Choose an M4A within the 15-minute Free limit.');
   }
+  if (response.status === 502) {
+    const failure = await response.json().catch(() => ({}));
+    if (failure.detail === 'Speech service returned an empty transcript') return { state: 'NO_SPEECH' };
+  }
   if (!response.ok) throw new Error('Free transcription is temporarily unavailable. Check your connection and retry.');
   return response.json();
 }

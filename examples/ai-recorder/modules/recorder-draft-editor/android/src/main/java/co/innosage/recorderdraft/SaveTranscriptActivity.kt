@@ -24,10 +24,11 @@ class SaveTranscriptActivity : Activity() {
     try {
       val job = UUID.fromString(intent.getStringExtra("job")).toString()
       val filename = requireNotNull(intent.getStringExtra("filename"))
-      require(File(filename).name == filename && filename.endsWith(".md"))
+      require(File(filename).name == filename)
+      val mime = transcriptMime(filename)
       snapshot = File(File(File(noBackupFilesDir, "transcript-saves"), job), filename)
       check(snapshot.isFile)
-      val progress = ProgressBar(this).apply { contentDescription = "Saving Markdown file" }
+      val progress = ProgressBar(this).apply { contentDescription = "Saving transcript file" }
       setContentView(FrameLayout(this).apply {
         addView(progress, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
       })
@@ -36,7 +37,7 @@ class SaveTranscriptActivity : Activity() {
         destination.isFile -> writeDocument(Uri.parse(destination.readText()))
         state == null -> startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
           addCategory(Intent.CATEGORY_OPENABLE)
-          type = MARKDOWN
+          type = mime
           putExtra(Intent.EXTRA_TITLE, filename)
           putExtra(Intent.EXTRA_LOCAL_ONLY, true)
         }, PICK_DOCUMENT)
