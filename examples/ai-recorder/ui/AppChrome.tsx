@@ -76,7 +76,7 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
         {libraryImport || readerControls ? <TopAppBar.Actions>
           {libraryImport ? <IconButton enabled={!libraryImport.disabled} onClick={libraryImport.onPress}
             modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }),
-              semantics({ contentDescription: libraryImport.importing ? 'Importing media' : 'Import media' })]}>
+              semantics({ contentDescription: libraryImport.importing ? 'Importing audio' : 'Import audio' })]}>
             <ComposeRecorderGlyph name="download" color={libraryImport.disabled ? palette.muted : palette.text} />
           </IconButton> : null}
           {readerControls?.share ? <IconButton enabled={!readerControls.share.disabled} onClick={readerControls.share.onPress}

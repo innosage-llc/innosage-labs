@@ -34,7 +34,7 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
       {isLibrary && libraryImport ? <Host matchContents colorScheme={mode} seedColor={palette.primary}>
         <Button onPress={libraryImport.onPress} modifiers={[
           buttonStyle('bordered'), disabled(libraryImport.disabled),
-          accessibilityLabel(libraryImport.importing ? 'Importing media' : 'Import media'),
+          accessibilityLabel(libraryImport.importing ? 'Importing audio' : 'Import audio'),
         ]}>
           <HStack spacing={spacing.xs} modifiers={[padding({ horizontal: spacing.sm, vertical: spacing.xs }), frame({ minWidth: 44, minHeight: 44 }), contentShape(shapes.rectangle())]}>
             {libraryImport.importing
