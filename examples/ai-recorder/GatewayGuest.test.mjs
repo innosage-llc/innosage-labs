@@ -90,9 +90,10 @@ test('unconfigured services fail closed and a staging release rejects invalid bu
   const parityFlag = 'RECORDER_PARITY_ANDROID_RELEASE';
   const stagingInput = 'EXPO_PUBLIC_RECORDER_GATEWAY_URL';
   const productionInput = 'EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL';
-  const variables = [stagingFlag, parityFlag, stagingInput, productionInput];
+  const voiceFlag = 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES';
+  const variables = [stagingFlag, parityFlag, stagingInput, productionInput, voiceFlag];
   const prior = variables.map(variable => process.env[variable]);
-  const config = { name: 'Recorder' };
+  const config = require('./app.json').expo;
   try {
     for (const variable of variables) delete process.env[variable];
     assert.equal(configureApp({ config }), config);
@@ -102,11 +103,13 @@ test('unconfigured services fail closed and a staging release rejects invalid bu
     assert.throws(() => configureApp({ config }), /approved Staging Free gateway/);
     process.env[stagingInput] = approved.staging;
     assert.equal(configureApp({ config }), config);
+    process.env[voiceFlag] = '1';
+    assert.equal(configureApp({ config }).android.versionCode, config.android.versionCode);
     process.env[productionInput] = approved.production;
     assert.throws(() => configureApp({ config }), /must exclude the Production Free gateway/);
     delete process.env[stagingFlag];
     process.env[parityFlag] = '1';
-    assert.equal(configureApp({ config }), config);
+    assert.equal(configureApp({ config }).android.versionCode, config.android.versionCode);
     delete process.env[productionInput];
     assert.throws(() => configureApp({ config }), /approved Production Free gateway/);
     process.env[productionInput] = approved.staging;
