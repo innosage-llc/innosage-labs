@@ -194,7 +194,7 @@ test('opening Transcript reads local state and does not activate a guest', async
       active: true, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
-      SecureStore: { getItemAsync: async () => saved }, readFreeOperation,
+      SecureStore: { getItemAsync: async () => saved }, readFreeOperation, readNoSpeech: async () => undefined,
       selectedService: async () => 'production',
       assertServiceAllowed: service => assert.ok(['staging', 'production'].includes(service)),
       serviceForWorker: url => { assert.equal(url, denied.workerURL); return 'staging'; },
@@ -270,7 +270,7 @@ test('Free submission checks known limits and binds access before upload', async
       request: async (operation, upload) => { assert.equal(upload, true); events.push(['upload', operation]); },
       setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {}, setJob() {}, setStatusUnknown() {},
       setMessage: message => { if (message) events.push(message); },
-      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, speakerUnavailable: () => false,
+      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
     await submit();
@@ -339,7 +339,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       setProDenied: value => { proDenied = value; },
       setStatusUnknown: value => { statusUnknown = value; },
       setMessage: value => { message = value; },
-      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, speakerUnavailable: () => false,
+      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + body + ')')(...Object.values(dependencies));
     await submit();

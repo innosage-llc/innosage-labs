@@ -30,7 +30,7 @@ import { initialService, clientForService, clientForOperation, selectedService, 
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
 import { serviceForWorker, type ServiceId } from './ServiceConfig';
-import { ProServiceError, type ProOperation } from './ProClient';
+import { forgetProNoSpeech, proNoSpeechKey, ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
 import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
@@ -50,7 +50,7 @@ import { recordingDeletionPending } from './recordingDeletion';
 const supportsPro = supportsProUpload && !publicStore;
 type Job = { state: string; handoffUnconfirmed?: true; transcript?: string; speakerLabeling?: SpeakerResult };
 type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
-type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true; noSpeech?: 'cleanup-pending' | 'cleaned' };
+type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
 const stateLabels: Record<string, string> = {
   RESERVED: 'Ready to upload', UPLOADING: 'Uploading', STAGED: 'Preparing audio',
   QUEUED: 'Queued', PROCESSING: 'Transcribing', COMPLETED: 'Complete',
@@ -290,12 +290,14 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       setPaidOperation(paid);
       setFreeOperation(free);
       setUsePro(!!paid);
-      if (!committed && paid && (paid.noSpeech === 'cleanup-pending' || paid.noSpeech === 'cleaned')) {
+      const noSpeech = !committed && paid ? await readNoSpeech(paid) : undefined;
+      if (!active || !canAccessRecording()) return;
+      if (paid && noSpeech) {
         const result = { state: 'NO_SPEECH' };
         setJob(result);
         setMessage(new NoTranscribedSpeech().message, 'error', result);
         setServiceReady(true);
-        if (paid.noSpeech === 'cleanup-pending') void cleanupNoSpeech(paid, lifetime.signal);
+        if (noSpeech === 'pending') void cleanupNoSpeech(paid, lifetime.signal);
         return;
       }
       if (!committed && paid?.authorizationDeniedBeforeUpload === true) {
@@ -359,13 +361,24 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     });
   }
 
-  async function saveNoSpeech(paid: ProOperation, noSpeech: StoredProOperation['noSpeech']) {
+  async function readNoSpeech(paid: ProOperation) {
+    const pending = await SecureStore.getItemAsync(proNoSpeechKey(recording.name, paid.id, 'pending'));
+    const cleaned = await SecureStore.getItemAsync(proNoSpeechKey(recording.name, paid.id, 'cleaned'));
+    return cleaned ? 'cleaned' : pending ? 'pending' : undefined;
+  }
+
+  async function saveNoSpeech(paid: ProOperation, stage: 'pending' | 'cleaned') {
     assertRecordingAvailable();
+    const key = proNoSpeechKey(recording.name, paid.id, stage);
+    // The primary operation slot is never written from a status callback. A
+    // completed cleanup marker takes precedence over any concurrent pending write.
+    await SecureStore.setItemAsync(key, '1');
     const raw = await SecureStore.getItemAsync(operationKey);
     const saved: StoredProOperation | null = raw ? JSON.parse(raw) : null;
-    if (saved?.lane !== 'pro' || saved.id !== paid.id) throw new KnownServiceFailure('Reopen this recording to read its latest transcription result.');
-    assertRecordingAvailable();
-    await SecureStore.setItemAsync(operationKey, JSON.stringify({ ...saved, noSpeech }));
+    if (!canAccessRecording() || !recording.exists || saved?.lane !== 'pro' || saved.id !== paid.id) {
+      await SecureStore.deleteItemAsync(key);
+      throw new KnownServiceFailure('Reopen this recording to read its latest transcription result.');
+    }
   }
 
   async function cleanupNoSpeech(paid: ProOperation, lifetime: AbortSignal | undefined) {
@@ -390,7 +403,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (result.state === 'COMPLETED' && typeof result.transcript === 'string' && !result.transcript.trim()) {
       result = { state: 'NO_SPEECH' };
     }
-    if (paid && result.state === 'NO_SPEECH') await saveNoSpeech(paid, 'cleanup-pending');
+    if (paid && result.state === 'NO_SPEECH') await saveNoSpeech(paid, 'pending');
     const local = await persistResult(result);
     if (local.state === 'NO_SPEECH') {
       setMessage(new NoTranscribedSpeech().message, 'error', local);
@@ -589,6 +602,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (!next) throw new KnownServiceFailure('Could not recover the transcription operation.');
       assertRecordingAvailable();
       await SecureStore.setItemAsync(operationKey, JSON.stringify(next));
+      if (job?.state === 'NO_SPEECH' && paidOperation && paidOperation.id !== next.id) {
+        await forgetProNoSpeech(SecureStore, recording.name, paidOperation.id).catch(() => {});
+      }
       setPaidOperation(paid);
       setFreeOperation(free);
       setOperation(next.id);

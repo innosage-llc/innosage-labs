@@ -60,8 +60,18 @@ function proSessionKey(recording: string, operationId: string) {
   return "pro.session." + recording + "." + operationId;
 }
 
+export function proNoSpeechKey(recording: string, operationId: string, stage: 'pending' | 'cleaned') {
+  return proSessionKey(recording, operationId) + '.no-speech-' + stage;
+}
+
+export async function forgetProNoSpeech(store: Pick<Store, "deleteItemAsync">, recording: string, operationId: string) {
+  await store.deleteItemAsync(proNoSpeechKey(recording, operationId, 'pending'));
+  await store.deleteItemAsync(proNoSpeechKey(recording, operationId, 'cleaned'));
+}
+
 export async function forgetLocalProSession(store: Pick<Store, "deleteItemAsync">, recording: string, operationId: string) {
   const key = proSessionKey(recording, operationId);
+  await forgetProNoSpeech(store, recording, operationId);
   await store.deleteItemAsync(key + ".voice-source");
   await store.deleteItemAsync(key);
 }
