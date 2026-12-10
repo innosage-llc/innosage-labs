@@ -278,7 +278,10 @@ def job(request, operation, source=None, length=0, digest=None, identify_speaker
         ).fetchone()
         if saved:
             if not saved[0].strip():
-                return {"state": "NO_SPEECH", "provider": "edge-speech"}
+                if existing and time.time() >= existing[0]:
+                    return {"state": "EXPIRED", "provider": "edge-speech"}
+                # Older Recorder clients already recognize this failure envelope.
+                raise HTTPException(502, "Speech service returned an empty transcript")
             return {"state": "COMPLETED", "provider": "edge-speech", "transcript": saved[0],
                     "speakerLabeling": json.loads(saved[1]) if saved[1] else None}
         # A status read must not reserve a default-mode job before its upload arrives.
@@ -340,7 +343,7 @@ def job(request, operation, source=None, length=0, digest=None, identify_speaker
                     # Router lease expiry can retire the upstream artifact.
                     pass
                 if no_speech:
-                    return {"state": "NO_SPEECH", "provider": "edge-speech"}
+                    raise HTTPException(502, "Speech service returned an empty transcript")
                 return {"state": "COMPLETED", "provider": "edge-speech", "transcript": transcript, "speakerLabeling": speakers}
         except httpx.RequestError:
             raise HTTPException(503, "Speech service temporarily unavailable") from None

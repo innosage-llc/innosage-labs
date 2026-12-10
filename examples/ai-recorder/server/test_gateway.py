@@ -347,7 +347,8 @@ class GatewayTest(unittest.TestCase):
         self.state = "COMPLETED"
         self.transcript = " "
         result = self.client.get(path, headers=self.headers)
-        self.assertEqual(result.json(), {"state": "NO_SPEECH", "provider": "edge-speech"})
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(result.json(), {"detail": "Speech service returned an empty transcript"})
         self.assertEqual(self.cleanups, 1)
         self.fail_reserve = True
         self.assertEqual(self.client.get(path, headers=self.headers).json(), result.json())
