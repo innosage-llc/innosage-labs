@@ -92,6 +92,8 @@ function RecorderScreen() {
     return durationSeconds === undefined ? summary : { ...summary, durationSeconds };
   }), [fileSummaries, recordingDurations]);
   const session = getCaptureSession();
+  const importAttempt = useRef<AbortController | null>(null);
+  useEffect(() => () => importAttempt.current?.abort(), []);
   const capture = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const latestCapture = capture.savedUri;
   useEffect(() => {
@@ -333,7 +335,9 @@ function RecorderScreen() {
 
   async function importAudio() {
     if (!recordings) return;
-    if (session.getSnapshot().phase !== 'idle') return;
+    if (session.getSnapshot().phase !== 'idle' || importAttempt.current) return;
+    const controller = new AbortController();
+    importAttempt.current = controller;
     setCapturePhase('importing');
     dispatchHandoff({ type: 'reset' });
     setMessage('');
@@ -343,19 +347,21 @@ function RecorderScreen() {
       if (selection.canceled) return;
       const asset = selection.assets[0];
       cachedFile = new File(asset.uri);
+      controller.signal.throwIfAborted();
       recordings.create({ idempotent: true });
       const generatedM4aName = `Import-${Date.now()}-${randomUUID()}.m4a`;
-      await importNativeSubtitleMedia(cachedFile, asset.name, recordings, generatedM4aName);
+      await importNativeSubtitleMedia(cachedFile, asset.name, recordings, generatedM4aName, controller.signal);
       setFiles(listRecordings());
       setMessage('Audio imported to this device.');
     } catch (error) {
-      setMessage(subtitleMediaMessage(error) ?? 'Could not import the audio. Check available storage and try again.');
+      setMessage(controller.signal.aborted ? 'Import cancelled.' : subtitleMediaMessage(error));
     } finally {
       try {
         if (cachedFile?.exists) cachedFile.delete();
       } catch {
         // A cache cleanup failure must not leave the import controls disabled.
       }
+      importAttempt.current = null;
       setCapturePhase('idle');
     }
   }
@@ -508,7 +514,7 @@ function RecorderScreen() {
     seek.onValueChange(seconds);
     void finishSeek();
   }
-  const libraryImport = { importing: phase === 'importing', disabled: phase !== 'idle' || !recordings, onPress: importAudio };
+  const libraryImport = { importing: phase === 'importing', disabled: (phase !== 'idle' && phase !== 'importing') || !recordings, onPress: phase === 'importing' ? () => importAttempt.current?.abort() : importAudio };
   const emptyLibraryImport = Platform.OS === 'ios' && summaries.length === 0;
   const deletingDetail = phase === 'deleting';
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };

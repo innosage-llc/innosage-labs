@@ -842,7 +842,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       readerControls.more.push({ label: 'Save Markdown file', disabled: exportDisabled, onPress: () => { void exportTranscript(true); } });
     }
     if (readerOpen && canExportSubtitles) {
-      readerControls.more.push({ label: ios ? 'Share subtitles (.srt)' : 'Save subtitles (.srt)',
+      readerControls.more.push({ label: (ios ? 'Share ' : 'Save ') + (hasSavedTranscriptEdit ? 'original speech subtitles (.srt)' : 'subtitles (.srt)'),
         disabled: subtitleActionsDisabled, onPress: () => { void exportSubtitles(); } });
     } else if (canGenerateSubtitleTiming) {
       readerControls.more.push({ label: 'Generate subtitle timing', disabled: subtitleActionsDisabled,

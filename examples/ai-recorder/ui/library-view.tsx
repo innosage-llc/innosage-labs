@@ -111,8 +111,8 @@ export function LibraryView({
             </Text>
             <View style={{ marginTop: spacing.sm, alignSelf: largeText ? 'stretch' : 'center' }}>
               <ActionButton
-                title={importAction.importing ? 'Importing audio…' : 'Import audio'}
-                accessibilityLabel={importAction.importing ? 'Importing audio' : 'Import audio'}
+                title={importAction.importing ? 'Cancel import' : 'Import audio'}
+                accessibilityLabel={importAction.importing ? 'Cancel import' : 'Import audio'}
                 icon="download"
                 variant="primary"
                 fullWidth={largeText}

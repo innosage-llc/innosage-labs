@@ -46,6 +46,7 @@ export async function importNativeSubtitleMedia(cached: File, label: string, dir
     }
     signal?.throwIfAborted();
     await title.write(label);
+    signal?.throwIfAborted();
     await pending.move(audio);
   } catch (error) {
     for (const file of [pending, title, offset]) if (file.exists) file.delete();

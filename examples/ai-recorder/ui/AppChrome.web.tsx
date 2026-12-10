@@ -115,8 +115,8 @@ export function AppHeader({
           </Text>
           {libraryImport ? (
             <ActionButton
-              title={libraryImport.importing ? 'Importing audio…' : 'Import audio'}
-              accessibilityLabel={libraryImport.importing ? 'Importing audio' : 'Import audio'}
+              title={libraryImport.importing ? 'Cancel import' : 'Import audio'}
+              accessibilityLabel={libraryImport.importing ? 'Cancel import' : 'Import audio'}
               icon="download"
               onPress={libraryImport.onPress}
               disabled={libraryImport.disabled}
