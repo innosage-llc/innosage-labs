@@ -54,10 +54,11 @@ type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: tru
 const stateLabels: Record<string, string> = {
   RESERVED: 'Ready to upload', UPLOADING: 'Uploading', STAGED: 'Preparing audio',
   QUEUED: 'Queued', PROCESSING: 'Transcribing', COMPLETED: 'Complete',
+  NO_SPEECH: 'No speech text was returned',
   FAILED: 'Transcription failed', CANCELLED: 'Cancelled', CLEANED: 'Expired', EXPIRED: 'Expired',
 };
 const pending = new Set(['UPLOADING', 'STAGED', 'QUEUED', 'PROCESSING']);
-const terminal = new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']);
+const terminal = new Set(['NO_SPEECH', 'FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']);
 const speakerUnavailable = (error: unknown) => error instanceof GuestSpeakerUnavailable ||
   (error instanceof ProServiceError && error.code === 'speaker_unavailable');
 
@@ -357,8 +358,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (result.state === 'COMPLETED') {
       result = { ...result, speakerLabeling: completedSpeakerOutcome((paid ?? free)?.identifySpeakers === true, result.speakerLabeling) };
     }
+    if (result.state === 'COMPLETED' && typeof result.transcript === 'string' && !result.transcript.trim()) {
+      result = { state: 'NO_SPEECH' };
+    }
     const local = await persistResult(result);
-    if (paid && result.state === 'COMPLETED') cleanupCompleted(paid, lifetime);
+    if (local.state === 'NO_SPEECH') setMessage(new NoTranscribedSpeech().message, 'error', local);
+    if (paid && (result.state === 'COMPLETED' || result.state === 'NO_SPEECH')) cleanupCompleted(paid, lifetime);
     return local;
   }
 
@@ -435,7 +440,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (controller.signal.aborted) return;
       setStatusUnknown(false);
       // The completed reader already shows the result and any local recovery warning.
-      if (observation.state === 'COMPLETED') return;
+      if (observation.state === 'COMPLETED' || observation.state === 'NO_SPEECH') return;
       if (observation.handoffUnconfirmed) {
         setMessage('The service still cannot confirm the upload handoff.', 'info', observation);
       } else if (pending.has(observation.state)) {
@@ -726,7 +731,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     setPane(next);
   }
 
-  const canChooseSpeakers = !busy && (!operation || ['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED'].includes(job?.state ?? ''));
+  const canChooseSpeakers = !busy && (!operation || terminal.has(job?.state ?? ''));
   const canUseFree = !isOpenAI && gatewayAvailable(service);
   const canChangeInnoSagePlan = canUseFree && canChooseSpeakers && (proAvailable || proDenied);
   const retryService = () => {

@@ -277,6 +277,8 @@ def job(request, operation, source=None, length=0, digest=None, identify_speaker
             "SELECT text, speaker_result FROM transcripts WHERE account=? AND operation=?", (account, operation)
         ).fetchone()
         if saved:
+            if not saved[0].strip():
+                return {"state": "NO_SPEECH", "provider": "edge-speech"}
             return {"state": "COMPLETED", "provider": "edge-speech", "transcript": saved[0],
                     "speakerLabeling": json.loads(saved[1]) if saved[1] else None}
         # A status read must not reserve a default-mode job before its upload arrives.
@@ -327,9 +329,8 @@ def job(request, operation, source=None, length=0, digest=None, identify_speaker
                 if status["state"] != "COMPLETED":
                     return {"state": status["state"], "provider": "edge-speech", "speakerLabeling": status.get("speakerLabeling")}
                 transcript = checked(router.get(path + "/transcript", headers=headers)).text
-                if not transcript.strip():
-                    raise HTTPException(502, "Speech service returned an empty transcript")
-                speakers = speaker_result(router, path, headers, status) if identify_speakers else None
+                no_speech = not transcript.strip()
+                speakers = speaker_result(router, path, headers, status) if identify_speakers and not no_speech else None
                 db.execute("INSERT INTO transcripts (account, operation, text, speaker_result) VALUES (?, ?, ?, ?)",
                            (account, operation, transcript, json.dumps(speakers) if speakers else None))
                 db.commit()
@@ -338,6 +339,8 @@ def job(request, operation, source=None, length=0, digest=None, identify_speaker
                 except httpx.HTTPError:
                     # Router lease expiry can retire the upstream artifact.
                     pass
+                if no_speech:
+                    return {"state": "NO_SPEECH", "provider": "edge-speech"}
                 return {"state": "COMPLETED", "provider": "edge-speech", "transcript": transcript, "speakerLabeling": speakers}
         except httpx.RequestError:
             raise HTTPException(503, "Speech service temporarily unavailable") from None

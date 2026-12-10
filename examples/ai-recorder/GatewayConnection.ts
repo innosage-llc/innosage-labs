@@ -4,7 +4,7 @@ import * as SecureStore from './credentialStore';
 import { createGatewayGuests, provisionedGuestToken, readGuestErasureState, type FreeOperation, type GatewayGuest } from './GatewayGuest';
 import type { File } from 'expo-file-system';
 import { KnownServiceFailure } from './operationRecovery';
-import { NoTranscribedSpeech, type SpeakerResult } from './transcriptCompletion';
+import type { SpeakerResult } from './transcriptCompletion';
 import type { InnoSageServiceId } from './ServiceConfig';
 import allowedTargets from './recorder-free-targets.json';
 
@@ -78,7 +78,7 @@ export async function requestGuestJob(
   }
   if (response.status === 502) {
     const failure = await response.json().catch(() => ({}));
-    if (failure.detail === 'Speech service returned an empty transcript') throw new NoTranscribedSpeech();
+    if (failure.detail === 'Speech service returned an empty transcript') return { state: 'NO_SPEECH' };
   }
   if (!response.ok) throw new Error('Free transcription is temporarily unavailable. Check your connection and retry.');
   return response.json();
