@@ -8,9 +8,8 @@ export async function recordingDurationMillis(file: { uri: string }) {
   return (await readMeetingEntry(file.uri)).durationMillis;
 }
 export async function uploadRecording(url: string, file: Blob, headers: Record<string, string>, signal?: AbortSignal) {
-  const environment = webServiceEnvironment();
   const dest = new URL(url);
-  if (!environment || dest.origin !== services[environment].routerURL || !/^\/v1\/sessions\/tx_[\w-]+\/upload$/.test(dest.pathname)
+  if (!supportsProUpload || (dest.origin !== services.staging.routerURL && dest.origin !== services.production.routerURL) || !/^\/v1\/sessions\/tx_[\w-]+\/upload$/.test(dest.pathname)
     || dest.search || dest.hash || dest.username || dest.password) throw new Error('Unexpected Pro upload destination.');
   const uploadHeaders = new Headers(headers);
   uploadHeaders.delete('Content-Length'); // The browser supplies the length for a Blob body.

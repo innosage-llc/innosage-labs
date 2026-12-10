@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { webServiceEnvironment } from './browserEnvironment.web';
+import { webServiceChoices } from './browserEnvironment.web';
 import { gatewayAvailable } from './GatewayConnection';
 import { supportsProUpload } from './NativeUpload';
 import { openAIAccess } from './OpenAIAccess';
@@ -38,10 +38,7 @@ type FeedbackState = {
 
 export function ProSettings({ onClose }: { onClose: () => void }) {
   const { palette, spacing, typography } = useTheme();
-  const innoSageEnvironment = webServiceEnvironment();
-  const choices: readonly ServiceId[] = innoSageEnvironment
-    ? [innoSageEnvironment, 'openai']
-    : ['openai'];
+  const choices = webServiceChoices();
 
   const working = useRef(false);
   const [service, setService] = useState<ServiceId>();
@@ -63,11 +60,9 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     void selectedService()
       .then(async id => {
         if (!active) return;
-        const resolved: ServiceId =
-          id === 'openai' || id === innoSageEnvironment ? id : 'openai';
-        setService(resolved);
+        setService(id);
         try {
-          const profile = await accessFor(resolved).profile();
+          const profile = await accessFor(id).profile();
           if (active) setConfigured(Boolean(profile));
         } catch {
           if (active) {
@@ -92,7 +87,7 @@ export function ProSettings({ onClose }: { onClose: () => void }) {
     return () => {
       active = false;
     };
-  }, [innoSageEnvironment]);
+  }, []);
 
   async function changeService(id: ServiceId) {
     if (busy || working.current || id === service || !capabilitiesFor(id).selectable) return;

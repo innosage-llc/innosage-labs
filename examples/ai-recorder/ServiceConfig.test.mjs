@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { services, serviceId, serviceForWorker } from './ServiceConfig.ts';
+import { browserServicesForHost } from './browserEnvironment.web.ts';
 import { ProClient } from './ProClient.ts';
 
 test('new-job default preserves staging; saved jobs resolve their own environment', () => {
@@ -11,6 +12,13 @@ test('new-job default preserves staging; saved jobs resolve their own environmen
   assert.equal(serviceForWorker(services.staging.workerURL), 'staging');
   assert.equal(serviceForWorker(services.production.workerURL), 'production');
   assert.throws(() => serviceForWorker('https://untrusted.test'));
+});
+
+test('Recorder web hosts offer both InnoSage environments with the matching default first', () => {
+  assert.deepEqual(browserServicesForHost('recorder-staging.innosage.co'), ['staging', 'production', 'openai']);
+  assert.deepEqual(browserServicesForHost('recorder.innosage.co'), ['production', 'staging', 'openai']);
+  assert.deepEqual(browserServicesForHost('localhost'), ['staging', 'production', 'openai']);
+  assert.deepEqual(browserServicesForHost('untrusted.example'), ['openai']);
 });
 
 test('service profiles remain isolated through save, wrong-environment validation and removal', async () => {

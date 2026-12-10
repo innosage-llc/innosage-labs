@@ -69,6 +69,12 @@ try {
   assert.equal(await page.getByText('Saved on this device',{exact:true}).count(),0);
   await serviceRow.click();
   await page.getByRole('radio',{name:/Staging/}).waitFor();
+  await page.getByRole('radio',{name:/Production/}).click();
+  await page.getByRole('button',{name:/Back to settings/i}).click();
+  await page.getByRole('button',{name:/Transcription service.*Production/i}).waitFor();
+  await page.reload();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:/Transcription service.*Production/i}).click();
   await page.getByRole('radio',{name:/OpenAI/}).click();
   await page.getByRole('button',{name:/Back to settings/i}).click();
   await page.getByRole('button',{name:/Transcription service.*OpenAI/i}).click();
