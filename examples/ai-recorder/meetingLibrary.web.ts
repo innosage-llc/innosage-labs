@@ -44,15 +44,14 @@ export async function readMeetingEntry(uri: string): Promise<AudioEntry> {
 }
 export async function readMeetingAudio(uri: string) { return (await readMeetingEntry(uri)).content; }
 
-export async function importMeeting(file: globalThis.File) {
+export async function importMeeting(file: globalThis.File, signal?: AbortSignal) {
   const sourceName = file.name;
   let subtitleOffsetMs: number | undefined;
   if (/\.(mov|mp4)$/i.test(sourceName)) {
-    const { BlobSource } = await import('mediabunny');
-    const { extractSubtitleAudio } = await import('./subtitleVideo');
+    const { extractSubtitleAudio, subtitleBlobMedia } = await import('./subtitleVideo');
     const { subtitleMediaMessage } = await import('./subtitleMediaErrors');
     try {
-      const audio = await extractSubtitleAudio(new BlobSource(file), file.size);
+      const audio = await extractSubtitleAudio(subtitleBlobMedia(file), signal);
       subtitleOffsetMs = audio.offsetMs;
       file = new File([audio.buffer], sourceName.replace(/\.[^.]+$/, '.m4a'), { type: 'audio/mp4' });
     } catch (error) { throw new Error(subtitleMediaMessage(error)); }
@@ -83,6 +82,7 @@ export async function importMeeting(file: globalThis.File) {
       player.preload = 'auto';
       player.src = url;
     });
+    signal?.throwIfAborted();
     const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
     const entry: AudioEntry = {
       name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: sourceName, subtitleOffsetMs, recordedAt: null,
@@ -105,6 +105,14 @@ export async function copyMeetingForTranscription(uri: string, plainRevision?: s
     if (plainRevision !== undefined) {
       const revision = name + '.revision.txt';
       files.add({ name: revision, content: plainRevision }, revision);
+      for (const suffix of ['.original.txt', '.speakers.json']) {
+        const request = files.get(source.name + suffix);
+        request.onsuccess = () => {
+          if (!request.result) return;
+          const copiedName = name + suffix;
+          files.add({ name: copiedName, content: request.result.content }, copiedName);
+        };
+      }
     }
     return added;
   });

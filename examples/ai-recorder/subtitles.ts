@@ -15,15 +15,19 @@ function timestamp(ms: number): string {
 export function serializeSubtitles(cues: readonly SubtitleCue[], offsetMs = 0): string {
   if (!cues.length || !Number.isSafeInteger(offsetMs)) throw new Error('No usable subtitle timing.');
   let previous = -1;
-  return cues.map(({ startMs, endMs, text }, index) => {
+  const records: string[] = [];
+  for (const { startMs, endMs, text } of cues) {
     const start = Math.max(0, startMs + offsetMs);
     const end = endMs + offsetMs;
     if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 ||
-        startMs < previous || !Number.isSafeInteger(end) || end <= start || !text.trim()) {
+        startMs < previous || !Number.isSafeInteger(end) || endMs < startMs || !text.trim()) {
       throw new Error('Invalid subtitle timing or text.');
     }
     previous = startMs;
+    if (end <= start) continue;
     const body = text.trim().replace(/\r\n?/g, '\n').replace(/\n(?:[ \t]*\n)+/g, '\n');
-    return [index + 1, timestamp(start) + ' --> ' + timestamp(end), body, ''].join('\n');
-  }).join('\n');
+    records.push([records.length + 1, timestamp(start) + ' --> ' + timestamp(end), body, ''].join('\n'));
+  }
+  if (!records.length) throw new Error('No usable subtitle timing.');
+  return records.join('\n');
 }

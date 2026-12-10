@@ -1,16 +1,28 @@
-import type { Source } from 'mediabunny';
+import { movieAudioBounds } from './subtitleMovieTimeline.ts';
+
+export type SubtitleMedia = { size: number; read(start: number, end: number): Promise<Uint8Array> };
+export function subtitleBlobMedia(blob: Blob): SubtitleMedia {
+  return { size: blob.size, read: async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer()) };
+}
 
 export const maxVideoBytes = 256 * 1024 * 1024;
 const maxAudioBytes = 48 * 1024 * 1024;
 
 /** Remux compressed AAC only. Return the movie time corresponding to the new audio's zero. */
-export async function extractSubtitleAudio(source: Source, size: number, signal?: AbortSignal) {
-  const { Input, MP4, QTFF, Output, Mp4OutputFormat, BufferTarget,
+export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortSignal) {
+  const { Input, CustomSource, MP4, QTFF, Output, Mp4OutputFormat, BufferTarget,
     EncodedAudioPacketSource, EncodedPacketSink } = await import('mediabunny');
+  const { size } = media;
+  if (size <= 0 || size > maxVideoBytes) throw new Error('Choose a video up to 256 MiB.');
+  const read = (start: number, end: number) => {
+    signal?.throwIfAborted();
+    return media.read(start, end);
+  };
+  const bounds = await movieAudioBounds(read, size);
+  const endTime = bounds?.end;
+  const source = new CustomSource({ getSize: () => size, read });
   const input = new Input({ formats: [MP4, QTFF], source });
   try {
-    if (size <= 0 || size > maxVideoBytes) throw new Error('Choose a video up to 256 MiB.');
-    signal?.throwIfAborted();
     const tracks = await input.getAudioTracks();
     if (!tracks.length) throw new Error('This video has no audio track.');
     if (tracks.length !== 1 || await tracks[0].getCodec() !== 'aac') {
@@ -22,6 +34,11 @@ export async function extractSubtitleAudio(source: Source, size: number, signal?
     const sink = new EncodedPacketSink(audio);
     const first = await sink.getFirstPacket();
     if (!first) throw new Error('The audio track is empty.');
+    // Accept ordinary AAC encoder priming (at most one packet) while refusing
+    // trims that would expose an intentionally hidden audio prefix.
+    if (bounds && first.timestamp + first.duration + 0.002 < bounds.start) {
+      throw new Error('This video uses an unsupported audio edit timeline.');
+    }
     const target = new BufferTarget();
     const output = new Output({ target, format: new Mp4OutputFormat() });
     const packets = new EncodedAudioPacketSource('aac');
@@ -32,14 +49,17 @@ export async function extractSubtitleAudio(source: Source, size: number, signal?
       let count = 0;
       for await (const packet of sink.packets(first)) {
         signal?.throwIfAborted();
+        if (endTime !== undefined && packet.timestamp >= endTime) break;
         bytes += packet.byteLength;
         if (bytes > maxAudioBytes || ++count > 800000) {
           throw new Error('The extracted audio is too large. Choose a shorter video.');
         }
-        await packets.add(packet.clone({ timestamp: packet.timestamp - first.timestamp }),
+        await packets.add(packet.clone({ timestamp: packet.timestamp - first.timestamp,
+          duration: endTime === undefined ? packet.duration : Math.min(packet.duration, endTime - packet.timestamp) }),
           count === 1 ? { decoderConfig: config } : undefined);
       }
       signal?.throwIfAborted();
+      if (!count) throw new Error('The audio track is empty.');
       packets.close();
       await output.finalize();
       return { buffer: target.buffer!, offsetMs: Math.round(first.timestamp * 1000) };

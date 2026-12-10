@@ -11,6 +11,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { readTranscriptSidecar, transferTranscript } from './transcriptTransfer';
 import { randomUUID } from 'expo-crypto';
 import { draftTranscriptMarkdown, transcriptMarkdown } from './transcriptExport';
+import { canExportRecordingSubtitles } from './recordingSubtitles';
+import { exportRecordingSubtitles } from './exportRecordingSubtitles';
 import { File } from './recorderFiles';
 import * as SecureStore from './credentialStore';
 import { AppHeader } from './ui/AppChrome';
@@ -141,7 +143,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [summaryLocked, setSummaryLocked] = useState(false);
   const [draft, setDraft] = useState('');
   const [dirty, setDirty] = useState(false);
-  useTranscriptUnloadGuard(dirty || busy || summaryLocked || !!unsavedOpenAI);
+  const copying = useRef(false);
+  const [preparingCopy, setPreparingCopy] = useState(false);
+  useTranscriptUnloadGuard(dirty || busy || preparingCopy || summaryLocked || !!unsavedOpenAI);
   const seededRevision = useRef(false);
   const [revisionReadFailed, setRevisionReadFailed] = useState(false);
   const [revisionOnly, setRevisionOnly] = useState(false);
@@ -619,7 +623,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   async function exportTranscript(saveFile: boolean) {
-    if (busy || exportPending.current || summaryLocked || revisionReadFailed || dirty) return;
+    if (busy || copying.current || exportPending.current || summaryLocked || revisionReadFailed || dirty) return;
     exportPending.current = true;
     setBusy(true);
     setMessage('');
@@ -631,6 +635,24 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       if (result === 'saved') setMessage('Markdown file saved.', 'success');
     } catch {
       setMessage('Could not export the saved transcript. Check the saved revision and destination, then retry.');
+    } finally {
+      exportPending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function exportSubtitles() {
+    if (!canExportSubtitles || subtitleActionsDisabled || copying.current || exportPending.current) return;
+    exportPending.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await exportRecordingSubtitles(recording, recordingTitle, originalText);
+      if (result === 'incomplete') setMessage('The destination may contain an incomplete subtitle file. Save again with a new filename.');
+      if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
+      if (result === 'saved') setMessage('Subtitle file saved.', 'success');
+    } catch {
+      setMessage(ios ? 'Could not share the subtitles. Try again.' : 'Could not save the subtitles. Try again.');
     } finally {
       exportPending.current = false;
       setBusy(false);
@@ -657,12 +679,11 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     });
   }
 
-  const copying = useRef(false);
-  const [preparingCopy, setPreparingCopy] = useState(false);
   async function prepareCopy(plainRevision?: string) {
-    if (copying.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools) return;
+    if (copying.current || exportPending.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools || workspace?.disabled) return;
     copying.current = true;
     setPreparingCopy(true);
+    setMessage('');
     try {
       await onCopyRecording(plainRevision);
     } catch {
@@ -674,7 +695,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
   const canGoBack = !preparingCopy && canLeaveTranscript(busy, summaryLocked, !!unsavedOpenAI);
   function requestClose() {
-    if (copying.current || submission.current || !canGoBack || workspace?.disabled) return;
+    if (copying.current || exportPending.current || submission.current || !canGoBack || workspace?.disabled) return;
     const goBack = () => {
       if (showInfo) setShowInfo(false);
       else if (showSummaryTools) {
@@ -700,7 +721,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   function selectPane(next: RecordingPane) {
-    if (next === pane || (next === 'summary' && publicStore) || !canGoBack || dirty || workspace?.disabled) return;
+    if (next === pane || (next === 'summary' && publicStore) || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
     if (pane === 'transcript') workspace?.pause();
     setPane(next);
   }
@@ -713,10 +734,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     setConnecting(true);
     setRestoreAttempt(attempt => attempt + 1);
   };
-  const exportDisabled = busy || dirty || revisionReadFailed || summaryLocked;
+  const exportDisabled = busy || preparingCopy || dirty || revisionReadFailed || summaryLocked;
   const hasSavedTranscriptEdit = !revisionReadFailed && (draftRevision > 0 || revision.exists);
   const input = { color: palette.onSurface, backgroundColor: palette.surfaceContainerLow, borderColor: palette.outline, borderWidth: 1, borderRadius: 10, padding: spacing.md };
   const originalText = job?.transcript ?? '';
+  const canExportSubtitles = useMemo(() => canExportRecordingSubtitles(originalText), [originalText]);
+  const subtitleActionsDisabled = busy || preparingCopy || summaryLocked || !!workspace?.disabled;
   const identificationMessage = identificationNotice((paidOperation ?? freeOperation)?.identifySpeakers === true, job?.speakerLabeling);
   const readerText = showOriginal ? originalText
     : seededRevision.current ? draft : readableSpeakerTranscript(originalText, job?.speakerLabeling?.transcript);
@@ -781,6 +804,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const messageInk = tone === 'success' ? palette.inverseOnSurface
     : tone === 'error' ? palette.onErrorContainer : palette.onSurface;
   const readerOpen = complete && !editingReader && !showOriginal && !showSummaryTools;
+  const canGenerateSubtitleTiming = (readerOpen || (revisionOnly && !revisionReadFailed))
+    && !canExportSubtitles && recording.exists && recording.size > 0;
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
   const checkedMessage = observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
   let readerControls: ReaderControls | undefined;
@@ -797,7 +822,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         disabled: busy || preparingCopy || summaryLocked || revisionReadFailed || (showDraftEditor && !draftDocument), onPress: openEditor,
       });
       if (originalAvailable) {
-        readerControls.more.push({ label: 'View original', disabled: busy, onPress: () => {
+        readerControls.more.push({ label: 'View original', disabled: busy || preparingCopy, onPress: () => {
           workspace?.pause();
           setShowOriginal(true);
         } });
@@ -810,13 +835,24 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         onPress: showSavedSummaryAction ? () => { if (!exportPending.current) setShowSavedSummary(true); } : summaryOptions,
       });
       if (readerOpen && canGenerateSummary && showSavedSummaryAction) {
-        readerControls.more.push({ label: 'Summary options', disabled: busy || summaryLocked, onPress: summaryOptions });
+        readerControls.more.push({ label: 'Summary options', disabled: busy || preparingCopy || summaryLocked, onPress: summaryOptions });
       }
     }
     if (!publicStore && android && (readerOpen || revisionOnly)) {
       readerControls.more.push({ label: 'Save Markdown file', disabled: exportDisabled, onPress: () => { void exportTranscript(true); } });
     }
-    if (readerOpen && !publicStore) {
+    if (readerOpen && canExportSubtitles) {
+      readerControls.more.push({ label: ios ? 'Share subtitles (.srt)' : 'Save subtitles (.srt)',
+        disabled: subtitleActionsDisabled, onPress: () => { void exportSubtitles(); } });
+    } else if (canGenerateSubtitleTiming) {
+      readerControls.more.push({ label: 'Generate subtitle timing', disabled: subtitleActionsDisabled,
+        onPress: () => confirmRecorderAction('Generate subtitle timing',
+          'This adds a copy to Library and keeps the original recording and transcript. ' + (publicStore
+            ? 'Transcribe the copy with InnoSage to generate subtitle timing.'
+            : 'Choose InnoSage in Settings under Transcription service before transcribing the copy.'),
+          'Make copy', () => { void prepareCopy(); }) });
+    }
+    if (readerOpen && !canGenerateSubtitleTiming && !publicStore) {
       readerControls.more.push({ label: 'Transcribe again', disabled: busy || summaryLocked || preparingCopy,
         onPress: () => confirmRetranscription(() => { void prepareCopy(); }) });
     }
@@ -826,7 +862,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     const existing = readerControls;
     const narrow = width <= 340 || (width < 390 && fontScale >= 1.3);
     const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
-    const info = { label: 'Recording info', onPress: () => { workspace.pause(); setShowInfo(true); } };
+    const info = { label: 'Recording info', disabled: !canGoBack, onPress: () => { workspace.pause(); setShowInfo(true); } };
     readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: narrow ? undefined : audio };
     const browserShare = pane === 'transcript' && existing?.share && existing.readShareMarkdown;
     if (browserShare && existing?.share) {

@@ -10,6 +10,7 @@ import {
   deleteMeeting,
   importMeeting,
 } from './meetingLibrary.web';
+import { subtitleMediaMessage } from './subtitleMediaErrors';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings.web';
 import { BrowserRecordingDetail, downloadRecordingBlob } from './browser-recording-detail.web';
@@ -271,10 +272,7 @@ function RecorderWebScreen() {
       });
     } catch (error) {
       setLibraryNotice({
-        text:
-          error instanceof Error && error.message
-            ? error.message
-            : 'Could not import the audio. Check available storage and try again.',
+        text: subtitleMediaMessage(error) ?? 'Could not import the audio. Check available storage and try again.',
         tone: 'error',
       });
     } finally {
@@ -372,7 +370,7 @@ function RecorderWebScreen() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="audio/mp4,.m4a"
+        accept="audio/mp4,.m4a,video/mp4,.mp4,video/quicktime,.mov"
         aria-hidden="true"
         tabIndex={-1}
         style={{ display: 'none' }}

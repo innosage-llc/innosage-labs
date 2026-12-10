@@ -8,6 +8,8 @@ import {
 } from 'expo-audio';
 import { Transcript } from './Transcript';
 import { recordingDurationMillis } from './NativeUpload';
+import { copySubtitleOffset, importNativeSubtitleMedia } from './nativeSubtitleMedia';
+import { subtitleMediaMessage } from './subtitleMediaErrors';
 import { pruneTranscriptShareCache } from './transcriptTransfer';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings';
@@ -316,6 +318,8 @@ function RecorderScreen() {
         sidecars.push(edited);
         await edited.write(plainRevision);
       }
+      const subtitleOffset = await copySubtitleOffset(source, copy);
+      if (subtitleOffset) sidecars.push(subtitleOffset);
       await temporary.move(copy);
     } catch (error) {
       if (temporary.exists) temporary.delete();
@@ -333,37 +337,22 @@ function RecorderScreen() {
     setCapturePhase('importing');
     dispatchHandoff({ type: 'reset' });
     setMessage('');
-    let cached: File | undefined;
-    let label: File | undefined;
-    let imported = false;
+    let cachedFile: File | undefined;
     try {
       const selection = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
       if (selection.canceled) return;
       const asset = selection.assets[0];
-      cached = new File(asset.uri);
-      if (!asset.name.toLowerCase().endsWith('.m4a')) {
-        setMessage('Choose an M4A audio file.');
-        return;
-      }
-      if (!cached.exists || !cached.size) {
-        setMessage('The selected audio file is empty or unavailable.');
-        return;
-      }
+      cachedFile = new File(asset.uri);
       recordings.create({ idempotent: true });
-      const name = `Import-${Date.now()}-${randomUUID()}.m4a`;
-      label = new File(recordings, name + '.name');
-      await label.write(asset.name);
-      await cached.move(new File(recordings, name));
-      cached = undefined;
-      imported = true;
+      const generatedM4aName = `Import-${Date.now()}-${randomUUID()}.m4a`;
+      await importNativeSubtitleMedia(cachedFile, asset.name, recordings, generatedM4aName);
       setFiles(listRecordings());
       setMessage('Audio imported to this device.');
-    } catch {
-      setMessage('Could not import the audio. Check available storage and try again.');
+    } catch (error) {
+      setMessage(subtitleMediaMessage(error) ?? 'Could not import the audio. Check available storage and try again.');
     } finally {
       try {
-        if (cached?.exists) cached.delete();
-        if (!imported && label?.exists) label.delete();
+        if (cachedFile?.exists) cachedFile.delete();
       } catch {
         // A cache cleanup failure must not leave the import controls disabled.
       }

@@ -455,7 +455,7 @@ test('upgrade copies preserve the source and open either a local plain revision 
   const body = component.slice(component.indexOf('async function copyForTranscript('), component.indexOf('async function importAudio()'));
   for (const [plainRevision, failCopy] of [[undefined, false], ['', false], ['edited text', false], ['edited text', true]]) {
     const initial = { 'one.m4a': 'audio', 'one.m4a.original.txt': 'original',
-      'one.m4a.speakers.json': 'speakers', 'one.m4a.rich-draft': 'formatted content', 'one.m4a.job': 'old job' };
+      'one.m4a.speakers.json': 'speakers', 'one.m4a.subtitle-offset-ms': '1979', 'one.m4a.rich-draft': 'formatted content', 'one.m4a.job': 'old job' };
     const files = new Map(Object.entries(initial));
     let route;
     let editCopy;
@@ -469,6 +469,11 @@ test('upgrade copies preserve the source and open either a local plain revision 
       delete() { files.delete(this.name); }
     }
     const deps = { File, recordings: {}, randomUUID: () => 'unique', recordingLabel: () => 'First',
+      copySubtitleOffset: async (source, destination) => {
+        const copy = new File(destination.parentDirectory, destination.name + '.subtitle-offset-ms');
+        await new File(source.parentDirectory, source.name + '.subtitle-offset-ms').copy(copy);
+        return copy;
+      },
       setFiles() {}, listRecordings() {}, openRecording: (uri, file) => { route = { uri, file }; },
       setEditDetailCopy: value => { editCopy = value; } };
     const copy = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(deps));
@@ -489,5 +494,6 @@ test('upgrade copies preserve the source and open either a local plain revision 
     assert.equal(files.get(name + '.original.txt'), plainRevision === undefined ? undefined : 'original');
     assert.equal(files.get(name + '.speakers.json'), plainRevision === undefined ? undefined : 'speakers');
     assert.equal(files.has(name + '.job'), false);
+    assert.equal(files.get(name + '.subtitle-offset-ms'), '1979');
   }
 });

@@ -107,12 +107,12 @@ export function LibraryView({
               Your recordings live here
             </Text>
             <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-              Import an M4A audio file, or go to Record to make your first recording.
+              Import an audio or video file, or go to Record to make your first recording.
             </Text>
             <View style={{ marginTop: spacing.sm, alignSelf: largeText ? 'stretch' : 'center' }}>
               <ActionButton
-                title={importAction.importing ? 'Importing audio…' : 'Import audio'}
-                accessibilityLabel={importAction.importing ? 'Importing audio' : 'Import audio'}
+                title={importAction.importing ? 'Importing media…' : 'Import media'}
+                accessibilityLabel={importAction.importing ? 'Importing media' : 'Import media'}
                 icon="download"
                 variant="primary"
                 fullWidth={largeText}
@@ -128,8 +128,8 @@ export function LibraryView({
             </Text>
             <Text style={[typography.body, { color: palette.muted }]}>
               {Platform.OS === 'web'
-                ? 'Record a meeting in this browser to find it here.'
-                : 'Make a recording or import an M4A file. Playback and transcript choices stay on this device.'}
+                ? 'Record a meeting in this browser or import an audio or video file.'
+                : 'Make a recording or import an audio or video file. Playback and transcript choices stay on this device.'}
             </Text>
           </View>
         )

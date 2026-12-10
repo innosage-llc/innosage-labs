@@ -17,7 +17,7 @@ export async function copySubtitleOffset(source: File, destination: File) {
 }
 
 /** The final M4A is the Library commit marker. Publish it after the label and timing. */
-export async function importNativeSubtitleMedia(cached: File, label: string, directory: Directory, name: string) {
+export async function importNativeSubtitleMedia(cached: File, label: string, directory: Directory, name: string, signal?: AbortSignal) {
   if (!cached.exists || !cached.size || !/\.(m4a|mov|mp4)$/i.test(label)) {
     throw new Error('Choose a non-empty M4A, MP4 or MOV file.');
   }
@@ -28,25 +28,23 @@ export async function importNativeSubtitleMedia(cached: File, label: string, dir
   const offset = offsetFile(audio);
   try {
     if (/\.m4a$/i.test(label)) {
-      await cached.copy(pending);
+      await cached.move(pending);
     } else {
       if (cached.size > maxVideoBytes) throw new Error('Choose a video up to 256 MiB.');
-      const { CustomSource } = await import('mediabunny');
-      const source = new CustomSource({
-        getSize: () => cached.size,
-        read: (start, end) => {
+      const result = await extractSubtitleAudio({
+        size: cached.size,
+        read: async (start, end) => {
           const handle = cached.open(FileMode.ReadOnly);
           try {
             handle.offset = start;
-            return handle.readBytesSync(end - start);
+            return await handle.readBytes(end - start);
           } finally { handle.close(); }
         },
-        prefetchProfile: 'fileSystem',
-      });
-      const result = await extractSubtitleAudio(source, cached.size);
+      }, signal);
       await pending.write(new Uint8Array(result.buffer));
       await offset.write(String(result.offsetMs));
     }
+    signal?.throwIfAborted();
     await title.write(label);
     await pending.move(audio);
   } catch (error) {
