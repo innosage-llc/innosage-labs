@@ -56,8 +56,5 @@ module.exports = ({ config }) => {
   if (parityRelease && process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL?.replace(/\/$/, '') !== production) {
     throw new Error('The Recorder Android parity release requires the approved Production Free gateway build input.');
   }
-  if ((stagingRelease || parityRelease) && localVoiceProfiles) {
-    return { ...config, android: { ...config.android, versionCode: 31 } };
-  }
   return config;
 };
