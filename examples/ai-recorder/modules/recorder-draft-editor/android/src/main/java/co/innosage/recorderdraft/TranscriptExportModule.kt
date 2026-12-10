@@ -22,18 +22,23 @@ import java.util.TimeZone
 import java.util.UUID
 
 internal const val MARKDOWN = "text/markdown"
+internal fun transcriptMime(name: String) = when {
+  name.endsWith(".srt") -> "application/x-subrip"
+  name.endsWith(".md") -> MARKDOWN
+  else -> throw IllegalArgumentException("Unsupported transcript attachment")
+}
 
 // Some Android versions report application/octet-stream for .md. WebAPK uses the
 // resolver as well as ACTION_SEND's type when constructing the multipart File.
 class TranscriptProvider : FileProvider() {
-  override fun getType(uri: Uri): String = MARKDOWN
+  override fun getType(uri: Uri): String = transcriptMime(requireNotNull(uri.lastPathSegment))
 }
 
 private object ShareTranscript : AppContextActivityResultContract<String, Unit> {
   override fun createIntent(context: Context, input: String): Intent {
     val attachment = Uri.parse(input)
     val send = Intent(Intent.ACTION_SEND).apply {
-      type = MARKDOWN
+      type = transcriptMime(requireNotNull(attachment.lastPathSegment))
       putExtra(Intent.EXTRA_STREAM, attachment)
       clipData = ClipData.newUri(context.contentResolver, "Transcript", attachment)
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -143,7 +148,8 @@ class TranscriptExportModule : Module() {
     }
     AsyncFunction("exportMarkdown") Coroutine { filename: String, markdown: String, save: Boolean, recordingName: String ->
       require(recordingName.endsWith(".m4a") && File(recordingName).name == recordingName)
-      require(filename.endsWith(".md") && File(filename).name == filename)
+      require(File(filename).name == filename)
+      transcriptMime(filename)
       val context = requireNotNull(appContext.reactContext)
       val snapshot = withContext(Dispatchers.IO) {
         val root = if (save) File(context.noBackupFilesDir, "transcript-saves") else File(context.cacheDir, "transcript-shares")

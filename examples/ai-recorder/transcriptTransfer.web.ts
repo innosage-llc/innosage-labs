@@ -6,7 +6,7 @@ export async function readTranscriptSidecar(file: RecordingFile) {
 }
 
 export function transcriptMarkdownFile(filename: string, markdown: string) {
-  return new File([markdown], filename, { type: 'text/markdown' });
+  return new File([markdown], filename, { type: filename.endsWith('.srt') ? 'application/x-subrip' : 'text/markdown' });
 }
 
 export function canShareTranscriptFile(file: File) {

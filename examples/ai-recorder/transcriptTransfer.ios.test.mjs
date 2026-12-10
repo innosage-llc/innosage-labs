@@ -114,3 +114,10 @@ test('deletion forgets only app-owned transcript attachments from the selected r
   assert.equal(files.has(urls[1]), false);
   assert.equal(files.get(urls[2]).content, 'Other recording');
 });
+
+test('shares a UTF-8 SRT with its subtitle extension', async () => {
+  let path;
+  chooser = async (uri) => { path = uri; };
+  await transferTranscript('Meeting.srt', '1\n00:00:00,000 --> 00:00:01,000\n你好\n', false, 'Recording-1-A.m4a');
+  assert.ok(path.endsWith('/Meeting.srt'));
+});

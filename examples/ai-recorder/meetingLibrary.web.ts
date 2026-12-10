@@ -2,7 +2,7 @@ import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
-type AudioEntry = { name: string; content: Blob; durationMillis?: number; label?: string; recordedAt?: number | null };
+type AudioEntry = { name: string; content: Blob; durationMillis?: number; subtitleOffsetMs?: number; label?: string; recordedAt?: number | null };
 export const recordingPrefix = 'recorder-local:/recordings/';
 // The original release uses timestamp and UUID names. Imported display names never become keys.
 const audioName = /^(?:Recording|Import)-\d+-[a-zA-Z0-9-]+\.(?:m4a|webm|ogg)(?=\.|$)/;
@@ -45,6 +45,18 @@ export async function readMeetingEntry(uri: string): Promise<AudioEntry> {
 export async function readMeetingAudio(uri: string) { return (await readMeetingEntry(uri)).content; }
 
 export async function importMeeting(file: globalThis.File) {
+  const sourceName = file.name;
+  let subtitleOffsetMs: number | undefined;
+  if (/\.(mov|mp4)$/i.test(sourceName)) {
+    const { BlobSource } = await import('mediabunny');
+    const { extractSubtitleAudio } = await import('./subtitleVideo');
+    const { subtitleMediaMessage } = await import('./subtitleMediaErrors');
+    try {
+      const audio = await extractSubtitleAudio(new BlobSource(file), file.size);
+      subtitleOffsetMs = audio.offsetMs;
+      file = new File([audio.buffer], sourceName.replace(/\.[^.]+$/, '.m4a'), { type: 'audio/mp4' });
+    } catch (error) { throw new Error(subtitleMediaMessage(error)); }
+  }
   if (!/\.m4a$/i.test(file.name) || !file.size) throw new Error('Choose a non-empty M4A audio file.');
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') throw new Error('Choose a playable M4A audio file.');
@@ -73,7 +85,7 @@ export async function importMeeting(file: globalThis.File) {
     });
     const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
     const entry: AudioEntry = {
-      name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: file.name, recordedAt: null,
+      name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: sourceName, subtitleOffsetMs, recordedAt: null,
     };
     await transaction('files', 'readwrite', files => files.add(entry, name));
     return recordingPrefix + name;
