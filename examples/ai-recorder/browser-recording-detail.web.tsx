@@ -9,8 +9,10 @@ import { ActionButton } from './ui/ActionButton';
 import { WebRecordingDetailShell, WebRecordingTabs } from './ui/web-recording-detail.web';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import type { RecordingSummary } from './ui/recording-display';
-import { CompactRecordingPlayer, recordingProvenance, type WebRecordingPresentation } from './ui/recording-workspace';
+import { CompactRecordingPlayer, recordingProvenance, type RecordingWorkspace, type WebRecordingPresentation } from './ui/recording-workspace';
 import { useTheme } from './ui/theme';
+
+type WebRecordingShare = RecordingWorkspace['share'];
 
 function usableDuration(seconds?: number) {
   return seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
@@ -46,7 +48,10 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const audio = useRef<HTMLAudioElement | undefined>(undefined);
   const seekValue = useRef(0);
   const title = recording.label;
-  const extracted = /\.(mov|mp4|m4v)$/i.test(title) && recording.uri.startsWith('recorder-local:/recordings/Import-');
+  // A browser copy keeps the imported display name and no capture time,
+  // but its local URI starts with Recording- rather than Import-.
+  const extracted = /\.(mov|mp4|m4v)$/i.test(title) && /\.m4a$/i.test(recording.uri)
+    && (recording.recordedAt === undefined || recording.uri.startsWith('recorder-local:/recordings/Import-'));
 
   useEffect(() => {
     let current = true;
@@ -154,7 +159,9 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
       if (error?.name !== 'AbortError') setShareError('Could not open sharing. Download the audio instead.');
     });
   }
-  const share = { label: extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
+  const share: WebRecordingShare = shareError
+    ? { label: 'Download audio', icon: 'download', disabled: pending || !downloadUrl, onPress: download }
+    : { label: extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
   const localMessage = message || mediaError || shareError;
   function remove() {
     audio.current?.pause();
@@ -178,9 +185,8 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   if (file) {
     return <Transcript recording={file} recordingTitle={title} recordingSummary={recording} editCopy={editCopy}
       onCopyRecording={onCopy} onClose={close} backLabel="Back to Library" workspace={{
-        player: <>{player}{mediaError || shareError ? <View style={{ marginHorizontal: spacing.xl, flexDirection: 'row', flexWrap: 'wrap' }}>
-          {mediaError ? <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} /> : null}
-          {shareError ? <ActionButton title="Download audio" fullWidth={false} variant="text" onPress={download} /> : null}
+        player: <>{player}{mediaError ? <View style={{ marginHorizontal: spacing.xl }}>
+          <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} />
         </View> : null}</>,
         duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
         share,

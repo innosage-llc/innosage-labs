@@ -29,7 +29,7 @@ export function WebRecordingDetailShell({
       {workspaceHeader ? <>
         {workspaceHeader.player}
         <div className="recorder-detail-share">
-          <ActionButton title={workspaceHeader.share.label} icon="share"
+          <ActionButton title={workspaceHeader.share.label} icon={workspaceHeader.share.icon ?? "share"}
             disabled={workspaceHeader.share.disabled} onPress={workspaceHeader.share.onPress} variant="outlined" fullWidth={false} />
         </div>
       </> : null}

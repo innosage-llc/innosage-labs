@@ -189,10 +189,11 @@ function RecorderWebScreen() {
   }, [selectedUri, destination]);
 
   useEffect(() => {
-    if (window.history.state?.[detailHistoryKey]) {
-      const state = { ...window.history.state };
-      delete state[detailHistoryKey];
-      window.history.replaceState(state, '');
+    if (!detailHistoryClosing.current && window.history.state?.[detailHistoryKey]) {
+      // A reload resets the in-memory selection. Return to the original
+      // workspace entry so Back does not first land on a duplicate URL.
+      detailHistoryClosing.current = true;
+      window.history.back();
     }
   }, []);
 

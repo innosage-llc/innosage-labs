@@ -186,6 +186,19 @@ try {
   assert.equal(downloads, 0, 'cancel does not fall back to download');
   assert.equal(await page.getByText(/Could not open sharing/).count(), 0);
   result.shareCancellation = 'simulated native-picker cancellation; no upload, automatic download or error';
+  await page.getByRole('tab', { name: 'Summary' }).click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: async () => {
+    throw new DOMException('Sharing rejected', 'NotAllowedError');
+  } }));
+  await button(page, 'Share original').click();
+  await page.getByText('Could not open sharing. Download the audio instead.').waitFor();
+  assert.equal(downloads, 0, 'failure requires an explicit download action');
+  const fallbackDownload = page.waitForEvent('download');
+  await button(page, 'Download audio').click();
+  const fallback = await fallbackDownload;
+  assert.equal(fallback.suggestedFilename(), result.original.file);
+  assert.equal(digest(await readFile(await fallback.path())), result.original.sha256);
+  result.shareFallback = 'explicit byte-identical audio download remains available on Summary after failed sharing';
   await page.goBack();
   await detail(page).waitFor({ state: 'hidden' });
   assert.equal(await customerCall(page).evaluate(row => row === document.activeElement), true);
@@ -218,6 +231,7 @@ try {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await settle(page);
   assert.equal(await page.locator('.recorder-compact-bar:visible').count(), 1);
+  assert.equal(await page.locator('.recorder-compact-bar:visible').evaluate(node => getComputedStyle(node).borderBlockEndWidth), '0px');
   await page.screenshot({ path: join(out, '390-dark-list.png'), animations: 'disabled' });
   const menu = button(page, 'Menu');
   await menu.click();
@@ -242,6 +256,44 @@ try {
   await noOverflow(page, 390);
   await page.screenshot({ path: join(out, '390-dark-consent.png'), animations: 'disabled' });
   result.drawer = 'Esc, outside click, focus restoration, focus on accepted destination, reduced motion';
+
+  await page.evaluate(async bytes => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('innosage.audio-recorder', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction('files', 'readwrite');
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      const name = 'Recording-' + Date.now() + '-copied-video-fixture.m4a';
+      transaction.objectStore('files').add({
+        name, label: 'Copied interview.mov', recordedAt: null, durationMillis: 5000,
+        content: new Blob([new Uint8Array(bytes)], { type: 'audio/mp4' }),
+      }, name);
+    });
+    db.close();
+  }, [...await readFile(earlierFile)]);
+  const about = new URL('about/index.html', target).href;
+  await page.goto(about);
+  await page.goto(target);
+  await openLibrary(page, 390);
+  await button(page, /^Copied interview\.mov/).click();
+  await button(page, 'Share extracted audio').waitFor();
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: () => false, configurable: true }));
+  const extractedDownload = page.waitForEvent('download');
+  await button(page, 'Share extracted audio').click();
+  const extractedAudio = await extractedDownload;
+  assert.equal(extractedAudio.suggestedFilename(), 'Copied interview.m4a');
+  assert.equal(digest(await readFile(await extractedAudio.path())), result.original.sha256);
+  result.extractedCopy = 'imported video copy shares the stored audio, labelled and downloaded as M4A';
+  await page.reload();
+  await page.waitForFunction(() => !history.state?.recorderLibraryDetail);
+  await detail(page).waitFor({ state: 'hidden' });
+  await page.goBack();
+  assert.equal(page.url(), about);
+  result.reloadHistory = 'reload leaves no dead Back step before About Recorder';
 
   await context.close();
   context = await start();

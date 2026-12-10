@@ -40,7 +40,7 @@ export type RecordingWorkspace = {
   seekTo?: (seconds: number) => void;
   duration?: number;
   pause: () => void;
-  share: { label: string; disabled?: boolean; onPress: () => void };
+  share: { label: string; disabled?: boolean; icon?: 'share' | 'download'; onPress: () => void };
   remove?: () => void;
   disabled?: boolean;
   message?: string;
