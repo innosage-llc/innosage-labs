@@ -50,7 +50,7 @@ import { recordingDeletionPending } from './recordingDeletion';
 const supportsPro = supportsProUpload && !publicStore;
 type Job = { state: string; handoffUnconfirmed?: true; transcript?: string; speakerLabeling?: SpeakerResult };
 type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
-type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
+type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true; noSpeech?: 'cleanup-pending' | 'cleaned' };
 const stateLabels: Record<string, string> = {
   RESERVED: 'Ready to upload', UPLOADING: 'Uploading', STAGED: 'Preparing audio',
   QUEUED: 'Queued', PROCESSING: 'Transcribing', COMPLETED: 'Complete',
@@ -290,6 +290,14 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       setPaidOperation(paid);
       setFreeOperation(free);
       setUsePro(!!paid);
+      if (!committed && paid && (paid.noSpeech === 'cleanup-pending' || paid.noSpeech === 'cleaned')) {
+        const result = { state: 'NO_SPEECH' };
+        setJob(result);
+        setMessage(new NoTranscribedSpeech().message, 'error', result);
+        setServiceReady(true);
+        if (paid.noSpeech === 'cleanup-pending') void cleanupNoSpeech(paid, lifetime.signal);
+        return;
+      }
       if (!committed && paid?.authorizationDeniedBeforeUpload === true) {
         setJob({ state: 'FAILED' });
         setProDenied(true);
@@ -351,6 +359,27 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     });
   }
 
+  async function saveNoSpeech(paid: ProOperation, noSpeech: StoredProOperation['noSpeech']) {
+    assertRecordingAvailable();
+    const raw = await SecureStore.getItemAsync(operationKey);
+    const saved: StoredProOperation | null = raw ? JSON.parse(raw) : null;
+    if (saved?.lane !== 'pro' || saved.id !== paid.id) throw new KnownServiceFailure('Reopen this recording to read its latest transcription result.');
+    assertRecordingAvailable();
+    await SecureStore.setItemAsync(operationKey, JSON.stringify({ ...saved, noSpeech }));
+  }
+
+  async function cleanupNoSpeech(paid: ProOperation, lifetime: AbortSignal | undefined) {
+    if (lifetime?.aborted || !canAccessRecording()) return;
+    setCleanupRetryNeeded(true);
+    try {
+      await clientForOperation(paid).cleanup(paid, recording.name);
+      await saveNoSpeech(paid, 'cleaned');
+      if (!lifetime?.aborted) setCleanupRetryNeeded(false);
+    } catch {
+      // The durable outcome retains this operation for cleanup on reopen.
+    }
+  }
+
   async function finishObservation(result: Job, free: FreeOperation | LegacyFreeOperation | undefined, paid: ProOperation | undefined, signal: AbortSignal | undefined) {
     signal?.throwIfAborted();
     assertRecordingAvailable();
@@ -361,9 +390,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (result.state === 'COMPLETED' && typeof result.transcript === 'string' && !result.transcript.trim()) {
       result = { state: 'NO_SPEECH' };
     }
+    if (paid && result.state === 'NO_SPEECH') await saveNoSpeech(paid, 'cleanup-pending');
     const local = await persistResult(result);
-    if (local.state === 'NO_SPEECH') setMessage(new NoTranscribedSpeech().message, 'error', local);
-    if (paid && (result.state === 'COMPLETED' || result.state === 'NO_SPEECH')) cleanupCompleted(paid, lifetime);
+    if (local.state === 'NO_SPEECH') {
+      setMessage(new NoTranscribedSpeech().message, 'error', local);
+      if (paid) void cleanupNoSpeech(paid, lifetime);
+    } else if (paid && result.state === 'COMPLETED') cleanupCompleted(paid, lifetime);
     return local;
   }
 
@@ -467,6 +499,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
 
   async function submit() {
     if (!canAccessRecording()) return;
+    if (job?.state === 'NO_SPEECH' && paidOperation && cleanupRetryNeeded) {
+      await cleanupNoSpeech(paidOperation, restoreLifetime.current?.signal);
+      return;
+    }
     try {
       if (!await runRecordingSubmit(operationKey, operation, submitCurrent)) {
         setMessage('This recording already has a transcription in another tab. Checking its saved status.', 'info');
@@ -944,8 +980,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           {readerMeta ? <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>{readerMeta}</Text> : null}
         </View> : null}
         {readerControls ? null : notices}
-        {complete && cleanupRetryNeeded ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>
-          Saved locally. Service cleanup will retry when reopened.
+        {(complete || job?.state === 'NO_SPEECH') && cleanupRetryNeeded ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.muted }]}>
+          {complete ? 'Saved locally. Service cleanup will retry when reopened.' : 'This transcription is finished. Reopen the recording to retry service cleanup.'}
         </Text> : null}
         {preparingCopy ? <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Preparing recording…</Text> : complete ? (
           <>
