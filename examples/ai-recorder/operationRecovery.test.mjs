@@ -1,15 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ProServiceError } from './ProClient.ts';
+import { NoTranscribedSpeech } from './transcriptCompletion.ts';
 import { freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
-// Resolve the app's extensionless import for Node without changing Expo/Metro settings.
-const source = (await readFile(new URL('./operationRecovery.ts', import.meta.url), 'utf8'))
-  .replace("'./ProClient'", JSON.stringify(new URL('./ProClient.ts', import.meta.url).href));
-const { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } = await import(
-  'data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64')
-);
+import { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } from './operationRecovery.ts';
 
 test('the deadline rejects a status read even if its transport ignores cancellation', async () => {
   const owner = new AbortController();
@@ -274,7 +270,7 @@ test('Free submission checks known limits and binds access before upload', async
       request: async (operation, upload) => { assert.equal(upload, true); events.push(['upload', operation]); },
       setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {}, setJob() {}, setStatusUnknown() {},
       setMessage: message => { if (message) events.push(message); },
-      KnownServiceFailure, ProServiceError, speakerUnavailable: () => false,
+      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, speakerUnavailable: () => false,
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
     await submit();
@@ -343,7 +339,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       setProDenied: value => { proDenied = value; },
       setStatusUnknown: value => { statusUnknown = value; },
       setMessage: value => { message = value; },
-      KnownServiceFailure, ProServiceError, speakerUnavailable: () => false,
+      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, speakerUnavailable: () => false,
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + body + ')')(...Object.values(dependencies));
     await submit();

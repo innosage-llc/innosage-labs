@@ -4,7 +4,7 @@ import * as SecureStore from './credentialStore';
 import { createGatewayGuests, provisionedGuestToken, readGuestErasureState, type FreeOperation, type GatewayGuest } from './GatewayGuest';
 import type { File } from 'expo-file-system';
 import { KnownServiceFailure } from './operationRecovery';
-import type { SpeakerResult } from './transcriptCompletion';
+import { NoTranscribedSpeech, type SpeakerResult } from './transcriptCompletion';
 import type { InnoSageServiceId } from './ServiceConfig';
 import allowedTargets from './recorder-free-targets.json';
 
@@ -75,6 +75,10 @@ export async function requestGuestJob(
       throw new GuestSpeakerUnavailable('Speaker identification is unavailable. You can turn it off and start a new transcription.');
     }
     throw new KnownServiceFailure('The service could not use this audio. Choose an M4A within the 15-minute Free limit.');
+  }
+  if (response.status === 502) {
+    const failure = await response.json().catch(() => ({}));
+    if (failure.detail === 'Speech service returned an empty transcript') throw new NoTranscribedSpeech();
   }
   if (!response.ok) throw new Error('Free transcription is temporarily unavailable. Check your connection and retry.');
   return response.json();

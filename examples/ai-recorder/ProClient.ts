@@ -1,5 +1,5 @@
 import { localMatchPlan, type LocalMatchPlan } from './deviceMatchPlan.ts';
-import { completedSpeakerOutcome } from './transcriptCompletion.ts';
+import { completedSpeakerOutcome, NoTranscribedSpeech } from './transcriptCompletion.ts';
 import { formatServiceSpeakers } from './speakerTranscript.ts';
 export type ProProfile = { key: string; accountScope: string };
 export type ProOperation = {
@@ -337,10 +337,7 @@ export class ProClient {
         signal,
       })
     ).text();
-    if (!transcript.trim())
-      throw new Error(
-        "The transcript is empty. Retry to recover this operation.",
-      );
+    if (!transcript.trim()) throw new NoTranscribedSpeech();
     const summary = status.speakerLabeling;
     let speakers: SpeakerResult | undefined = summary;
     if (operation.identifySpeakers && summary?.requested === true && summary.status === "completed") {

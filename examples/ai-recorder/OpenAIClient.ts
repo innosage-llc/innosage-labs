@@ -1,3 +1,5 @@
+import { NoTranscribedSpeech } from './transcriptCompletion.ts';
+
 export const meetingEssentials = {
   id: 'meeting-essentials',
   label: 'Meeting Essentials',
@@ -67,7 +69,8 @@ export async function transcribeOpenAI(http: Http, key: string, file: Blob, sign
   const response = await request(http, '/audio/transcriptions', key, {
     method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
   });
-  if (typeof response?.text !== 'string' || !response.text.trim()) {
+  if (typeof response?.text === 'string' && !response.text.trim()) throw new NoTranscribedSpeech();
+  if (typeof response?.text !== 'string') {
     throw new Error('OpenAI returned no transcript.');
   }
   return response.text;
