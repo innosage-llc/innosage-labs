@@ -16,11 +16,12 @@ import { ProSettings } from './ProSettings.web';
 import { BrowserRecordingDetail, downloadRecordingBlob } from './browser-recording-detail.web';
 import { selectedService } from './ProAccess';
 import { services } from './ServiceConfig';
-import { RootShell } from './ui/RootShell';
+import { RootShell } from './ui/RootShell.web';
 import { ActionButton } from './ui/ActionButton';
 import { SettingsRow } from './ui/SettingsRow';
 import { CaptureOptions } from './ui/CaptureOptions.web';
-import { LibraryView, type LibraryViewHandle } from './ui/library-view';
+import { WebLibraryWorkspace, type WebLibraryHandle } from './ui/library-workspace.web';
+import type { WebRecordingNavigation } from './ui/recording-workspace';
 import { RecordView } from './ui/record-view';
 import { handoffReducer, initialHandoff, locateRecording } from './ui/libraryHandoff';
 import { hasSavedFeedback } from './ui/recordFeedback';
@@ -30,6 +31,8 @@ import {
   type RecordingSummary,
 } from './ui/recording-display';
 import { ThemeProvider, useTheme } from './ui/theme';
+
+const detailHistoryKey = 'recorderLibraryDetail';
 
 type LocalNotice = {
   text: string;
@@ -77,6 +80,7 @@ function RecorderWebScreen() {
     durationMillis,
     savedUri,
     recordings,
+    libraryStatus,
     available,
     captureLabel,
     unsaved,
@@ -88,7 +92,12 @@ function RecorderWebScreen() {
   const setup = useCaptureSetup(available);
 
   const [handoff, dispatchHandoff] = useReducer(handoffReducer, initialHandoff);
-  const library = useRef<LibraryViewHandle>(null);
+  const library = useRef<WebLibraryHandle>(null);
+  const detailNavigation = useRef<WebRecordingNavigation | undefined>(undefined);
+  const detailHistoryClosing = useRef(false);
+  const [detailControls, setDetailControls] = useState({ label: 'Back to Library', disabled: false, locked: false });
+  const originRow = useRef<string | undefined>(undefined);
+  const returnFocus = useRef<string | null | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedUri, setSelectedUri] = useState<string>();
@@ -166,33 +175,93 @@ function RecorderWebScreen() {
     return () => clearTimeout(timer);
   }, [handoff.request]);
 
+  // Keep the original row mounted in single-pane layouts. Focus restores after the
+  // detail leaves the render tree; do not scroll a row that never left the window.
+  useEffect(() => {
+    if (selectedUri || returnFocus.current === undefined || destination !== 'library') return;
+    const uri = returnFocus.current;
+    returnFocus.current = undefined;
+    if (uri === null) {
+      library.current?.focusList();
+      return;
+    }
+    return locateRecording(() => library.current?.focusRecording(uri) ?? false, () => library.current?.focusList());
+  }, [selectedUri, destination]);
+
+  useEffect(() => {
+    if (window.history.state?.[detailHistoryKey]) {
+      const state = { ...window.history.state };
+      delete state[detailHistoryKey];
+      window.history.replaceState(state, '');
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      if (detailHistoryClosing.current) {
+        detailHistoryClosing.current = false;
+        return;
+      }
+      if (!selectedUri) {
+        if (event.state?.[detailHistoryKey]) {
+          const state = { ...event.state };
+          delete state[detailHistoryKey];
+          window.history.replaceState(state, '');
+        }
+        return;
+      }
+      if (!event.state?.[detailHistoryKey]) {
+        // Reuse the same guarded Back action. If the user keeps a draft or a job
+        // is busy, there is still one detail entry above the list.
+        window.history.pushState({ ...event.state, [detailHistoryKey]: true }, '');
+        detailNavigation.current?.back();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [selectedUri]);
+
   const currentServiceText = serviceState === 'ready' && serviceLabel
     ? serviceLabel
     : serviceState === 'loading' ? 'Loading…' : 'Unavailable';
 
   const libraryActionBusy = importing || deleting;
 
-  function closePlayback() {
+  function registerDetailNavigation(navigation: WebRecordingNavigation) {
+    detailNavigation.current = navigation;
+    const next = { label: navigation.backLabel, disabled: navigation.backDisabled, locked: !navigation.canSwitch() };
+    setDetailControls(value => value.label === next.label && value.disabled === next.disabled && value.locked === next.locked ? value : next);
+    return () => { if (detailNavigation.current === navigation) detailNavigation.current = undefined; };
+  }
+
+  function closePlayback({ restoreFocus = true, reload = true } = {}) {
     ++selectionRequest.current;
+    if (selectedUri && restoreFocus) returnFocus.current = originRow.current;
+    originRow.current = undefined;
     setDetailError('');
     setSelectedUri(undefined);
     setEditDetailCopy(false);
-    if (selectedUri) void refresh().catch(() => setLibraryNotice({ text: 'Could not refresh Library status.', tone: 'error' }));
+    if (selectedUri && window.history.state?.[detailHistoryKey]) {
+      detailHistoryClosing.current = true;
+      window.history.back();
+    }
+    if (selectedUri && reload) void refresh().catch(() => setLibraryNotice({ text: 'Could not refresh Library status.', tone: 'error' }));
   }
 
   function navigate(next: RootDestination) {
-    if (!canSwitchDestination(phase) || libraryActionBusy || selectedUri || next === destination) {
+    if (!canSwitchDestination(phase) || libraryActionBusy || next === destination || (selectedUri && !detailNavigation.current?.canSwitch())) {
       return;
     }
     dispatchHandoff({ type: 'leave' });
-    if (destination === 'library') closePlayback();
+    if (destination === 'library') closePlayback({ restoreFocus: false });
     setDestination(next);
     setNotice('');
     setLibraryNotice(undefined);
   }
 
   function openRecording(uri: string) {
-    if (phase !== 'idle' || libraryActionBusy || selectedUri) return;
+    if (phase !== 'idle' || libraryActionBusy || detailHistoryClosing.current || selectedUri === uri
+      || (selectedUri && !detailNavigation.current?.canSwitch())) return;
     if (!recordings.some(item => item.uri === uri)) {
       setLibraryNotice({
         text: 'This recording is no longer available on this device.',
@@ -203,8 +272,13 @@ function RecorderWebScreen() {
     ++selectionRequest.current;
     dispatchHandoff({ type: 'leave' });
     setNotice('');
-    setLibraryNotice(undefined);
     setDetailError('');
+    originRow.current = uri;
+    setDetailControls({ label: 'Back to Library', disabled: false, locked: false });
+    if (!selectedUri) {
+      if (!window.history.state?.[detailHistoryKey]) window.history.pushState({ ...window.history.state, [detailHistoryKey]: true }, '');
+    }
+    setEditDetailCopy(false);
     setSelectedUri(uri);
   }
 
@@ -248,7 +322,7 @@ function RecorderWebScreen() {
   }
 
   function handleImportPress() {
-    if (phase !== 'idle' || importingRef.current || deletingRef.current || selectedRecording) {
+    if (phase !== 'idle' || importingRef.current || deletingRef.current || (selectedUri && !detailNavigation.current?.canSwitch())) {
       return;
     }
     const input = fileInputRef.current;
@@ -275,10 +349,7 @@ function RecorderWebScreen() {
         tone: 'success',
       });
     } catch (error) {
-      setLibraryNotice({
-        text: controller.signal.aborted ? 'Import cancelled.' : subtitleMediaMessage(error),
-        tone: 'error',
-      });
+      if (!controller.signal.aborted) setLibraryNotice({ text: subtitleMediaMessage(error), tone: 'error' });
     } finally {
       importingRef.current = false;
       importAttempt.current = null;
@@ -306,7 +377,10 @@ function RecorderWebScreen() {
       await deleteMeeting(recording.uri);
       await refresh();
       if (requestId !== selectionRequest.current) return;
-      setSelectedUri(undefined);
+      closePlayback({ restoreFocus: false, reload: false });
+      returnFocus.current = null;
+      deletingRef.current = false;
+      setDeleting(false);
       setLibraryNotice({
         text: 'Recording deleted from this device.',
         tone: 'success',
@@ -338,14 +412,14 @@ function RecorderWebScreen() {
       !showSavedFeedback
   );
   const showLibraryNotice = Boolean(
-    libraryNotice && destination === 'library' && !selectedRecording
+    libraryNotice && destination === 'library'
   );
   const showLibraryImport =
-    destination === 'library' && !selectedRecording;
+    destination === 'library';
   const libraryImport = showLibraryImport
     ? {
         importing,
-        disabled: phase !== 'idle' || deleting,
+        disabled: phase !== 'idle' || deleting || (!!selectedUri && detailControls.locked),
         onPress: importing ? () => importAttempt.current?.abort() : handleImportPress,
       }
     : undefined;
@@ -369,8 +443,9 @@ function RecorderWebScreen() {
     <RootShell
       selected={destination}
       onSelect={navigate}
-      enabled={canSwitchDestination(phase) && !libraryActionBusy && !selectedUri}
+      enabled={canSwitchDestination(phase) && !libraryActionBusy && (!selectedUri || !detailControls.locked)}
       libraryImport={libraryImport}
+      compactDetailBack={selectedRecording ? { ...detailControls, onPress: () => detailNavigation.current?.back() } : undefined}
     >
       <input
         ref={fileInputRef}
@@ -384,13 +459,6 @@ function RecorderWebScreen() {
         }}
       />
       {showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
-      {selectedRecording ? (
-        <BrowserRecordingDetail key={selectedRecording.uri} recording={selectedRecording}
-          disabled={phase !== 'idle'} deleting={deleting} message={detailError} editCopy={editDetailCopy}
-          onBack={closePlayback}
-          onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
-          onDelete={() => { void handleDeleteRecording(selectedRecording); }} />
-      ) : null}
       {phase === 'recording' && destination !== 'record' ? (
         <View
           style={[
@@ -482,22 +550,6 @@ function RecorderWebScreen() {
             style={{ color: palette.onErrorContainer }}
           >
             {activeMessage}
-          </Text>
-        </View>
-      ) : null}
-      {showLibraryNotice && libraryNotice ? (
-        <View
-          style={[
-            styles.notice,
-            { backgroundColor: libraryNoticeBackground },
-          ]}
-        >
-          <Text
-            accessibilityLiveRegion="polite"
-            selectable
-            style={{ color: libraryNoticeInk }}
-          >
-            {libraryNotice.text}
           </Text>
         </View>
       ) : null}
@@ -602,12 +654,23 @@ function RecorderWebScreen() {
           </Text>
         </ScrollView>
       ) : (
-        <LibraryView
-          ref={library}
-          recordings={recordings}
+        <WebLibraryWorkspace
+          ref={library} recordings={recordings} status={libraryStatus}
           phase={importing || deleting ? 'importing' : phase}
           highlightedUri={handoff.request?.located ? handoff.request.uri : undefined}
-          onOpenRecording={openRecording}
+          selectedUri={selectedRecording?.uri} importAction={libraryImport}
+          rowChangesBlocked={!!selectedUri && detailControls.locked}
+          onOpenRecording={openRecording} onRecord={() => navigate('record')}
+          recordEnabled={phase === 'idle' && !libraryActionBusy}
+          onRetry={() => { void refresh().catch(() => {}); }}
+          notice={showLibraryNotice && libraryNotice ? <View style={[styles.notice, { backgroundColor: libraryNoticeBackground }]}>
+            <Text accessibilityLiveRegion="polite" selectable style={{ color: libraryNoticeInk }}>{libraryNotice.text}</Text>
+          </View> : undefined}
+          detail={selectedRecording ? <BrowserRecordingDetail key={selectedRecording.uri} recording={selectedRecording}
+            disabled={phase !== 'idle' || importing} deleting={deleting} message={detailError} editCopy={editDetailCopy}
+            onBack={closePlayback} registerNavigation={registerDetailNavigation}
+            onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
+            onDelete={() => { void handleDeleteRecording(selectedRecording); }} /> : undefined}
         />
       )}
     </RootShell>

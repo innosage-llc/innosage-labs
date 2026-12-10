@@ -16,7 +16,7 @@ const navIcons: Record<RootDestination, RecorderGlyphName> = {
   settings: 'settings',
 };
 
-function ReaderHeaderActions({ share, readShareMarkdown, overflowShare, more, menuLabel = 'More transcript actions' }: ReaderControls) {
+export function ReaderHeaderActions({ share, readShareMarkdown, overflowShare, more, menuLabel = 'More transcript actions' }: ReaderControls) {
   const disclosure = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);

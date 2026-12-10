@@ -1,154 +1,106 @@
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect, useRef, type MouseEvent } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { AppHeader, RootNavigation } from './AppChrome.web';
+import { ActionButton } from './ActionButton';
 import type { RootShellProps } from './RootShell';
-import { useTheme } from './theme';
+import type { RootDestination } from './navigation';
 
-const DESKTOP_BREAKPOINT = 768;
+const compactBreakpoint = 768;
+const titles = { record: 'Record', library: 'Library', settings: 'Settings' } as const;
 
-const titles = {
-  record: 'Record',
-  library: 'Library',
-  settings: 'Settings',
-} as const;
+type Props = RootShellProps & {
+  compactDetailBack?: { label: string; disabled: boolean; onPress(): void };
+};
 
-export function RootShell({ selected, onSelect, enabled, libraryImport, children }: RootShellProps) {
-  const { palette, spacing, typography } = useTheme();
+export function RootShell({ selected, onSelect, enabled, libraryImport, children, compactDetailBack }: Props) {
   const { width } = useWindowDimensions();
-  const isDesktop = width >= DESKTOP_BREAKPOINT;
-  const activeLibraryImport = selected === 'library' ? libraryImport : undefined;
+  const compact = width < compactBreakpoint;
+  const activeImport = selected === 'library' && !compactDetailBack ? libraryImport : undefined;
+  const menu = useRef<HTMLButtonElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const previous = useRef(selected);
+  const restoreMenu = useRef(true);
 
-  if (isDesktop) {
-    return (
-      <View
-        testID="carbon-shell-desktop"
-        style={[styles.desktopRoot, { backgroundColor: palette.background }]}
-      >
-        <View
-          testID="carbon-sidebar"
-          style={[
-            styles.sidebar,
-            {
-              backgroundColor: palette.surfaceContainerLow,
-              borderRightColor: palette.outlineVariant,
-              padding: spacing.lg,
-              gap: spacing.xl,
-            },
-          ]}
-        >
-          <View style={{ gap: spacing.lg }}>
-            <Text style={[typography.heading, { color: palette.onSurface }]}>
-              InnoSage Recorder
-            </Text>
-            <RootNavigation
-              selected={selected}
-              onSelect={onSelect}
-              enabled={enabled}
-              orientation="rail"
-            />
-          </View>
-          <View
-            style={[
-              styles.sidebarFooter,
-              { borderTopColor: palette.outlineVariant, paddingTop: spacing.md },
-            ]}
-          >
-            <a className="carbon-about-link" href="./about/index.html">About Recorder</a>
-          </View>
-        </View>
-        <View style={styles.mainColumn}>
-          <AppHeader title={titles[selected]} libraryImport={activeLibraryImport} />
-          <View style={styles.contentFrame}>{children}</View>
-        </View>
-      </View>
-    );
+  useEffect(() => {
+    if (!compact) drawer.current?.close();
+  }, [compact]);
+  useEffect(() => {
+    if (previous.current !== selected) {
+      previous.current = selected;
+      main.current?.focus({ preventScroll: true });
+    }
+  }, [selected]);
+
+  function openMenu() {
+    if (!drawer.current || drawer.current.open) return;
+    restoreMenu.current = true;
+    drawer.current.showModal();
+    drawerClose.current?.focus();
   }
 
-  return (
-    <View
-      testID="carbon-shell-mobile"
-      style={[styles.mobileRoot, { backgroundColor: palette.background }]}
-    >
-      <View
-        testID="carbon-identity-bar"
-        style={[
-          styles.identityBar,
-          {
-            backgroundColor: palette.surfaceContainerLow,
-            borderBottomColor: palette.outlineVariant,
-            paddingHorizontal: spacing.lg,
-            paddingVertical: spacing.sm,
-            gap: spacing.sm,
-          },
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          style={[typography.body, styles.identityName, { color: palette.onSurface }]}
-        >
-          InnoSage Recorder
-        </Text>
-        <a className="carbon-about-link" href="./about/index.html">About Recorder</a>
-      </View>
-      <AppHeader title={titles[selected]} libraryImport={activeLibraryImport} />
-      <View style={styles.mobileContent}>{children}</View>
-      <RootNavigation
-        selected={selected}
-        onSelect={onSelect}
-        enabled={enabled}
-        orientation="bar"
-      />
-    </View>
-  );
+  function closeMenu() { drawer.current?.close(); }
+  function dismissOutside(event: MouseEvent<HTMLDialogElement>) {
+    if (event.target !== event.currentTarget) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) closeMenu();
+  }
+  function choose(value: RootDestination) {
+    restoreMenu.current = value === selected;
+    closeMenu();
+    onSelect(value);
+  }
+  const railContent = (chooseDestination: (value: RootDestination) => void) => <>
+    <div className="recorder-navigation-group">
+      <p className="recorder-navigation-label">Workspace</p>
+      <RootNavigation selected={selected} onSelect={chooseDestination} enabled={enabled} orientation="rail" />
+    </div>
+    <div className="recorder-navigation-footer">
+      <a className="carbon-about-link" href="./about/index.html">About Recorder</a>
+      <span>This browser</span>
+    </div>
+  </>;
+  return <div className="recorder-web-shell" data-testid={compact ? 'carbon-shell-mobile' : 'carbon-shell-desktop'}>
+    <aside className="recorder-web-rail" data-testid="carbon-sidebar" aria-label="Recorder workspace">
+      <div className="recorder-web-brand">
+        <img src="./icons/recorder-pwa-any-192.png" width="32" height="32" alt="" />
+        <span>Recorder</span>
+      </div>
+      {railContent(onSelect)}
+    </aside>
+    <div className="recorder-compact-bar" data-testid="carbon-identity-bar">
+      <button className="recorder-icon-button" type="button" ref={menu} aria-label="Menu" aria-haspopup="dialog"
+        aria-controls="recorder-workspace-menu" onClick={openMenu}>
+        <span className="recorder-menu-glyph" aria-hidden="true"><i /><i /><i /></span>
+      </button>
+      {compactDetailBack ? <ActionButton title={compactDetailBack.label} icon="arrow_back" variant="text" fullWidth={false}
+        onPress={compactDetailBack.onPress} disabled={compactDetailBack.disabled} />
+        : selected === 'library' ? <span className="recorder-compact-title" aria-hidden="true">Library</span>
+          : <h1 className="recorder-compact-title">{titles[selected]}</h1>}
+      {activeImport ? <ActionButton title={activeImport.importing ? 'Cancel import' : 'Import audio'} icon="download"
+        variant="outlined" fullWidth={false} disabled={activeImport.disabled} onPress={activeImport.onPress} /> : null}
+    </div>
+    <dialog id="recorder-workspace-menu" className="recorder-web-drawer" ref={drawer}
+      aria-label="Workspace menu" onClick={dismissOutside}
+      onClose={() => { if (compact && restoreMenu.current) menu.current?.focus({ preventScroll: true }); }}>
+      <div className="recorder-drawer-header">
+        <div className="recorder-web-brand">
+          <img src="./icons/recorder-pwa-any-192.png" width="32" height="32" alt="" />
+          <span>Recorder</span>
+        </div>
+        <button className="recorder-icon-button" ref={drawerClose} type="button" aria-label="Close menu" onClick={closeMenu}>
+          <span className="recorder-close-glyph" aria-hidden="true" />
+        </button>
+      </div>
+      {railContent(choose)}
+    </dialog>
+    <main ref={main} tabIndex={-1} className="recorder-web-main" aria-label={titles[selected]}>
+      {selected === 'library' ? children : <>
+        <div className="recorder-wide-root-header"><AppHeader title={titles[selected]} /></div>
+        <div className="recorder-existing-content">{children}</div>
+      </>}
+    </main>
+  </div>;
 }
-
-const styles = StyleSheet.create({
-  desktopRoot: {
-    flex: 1,
-    flexDirection: 'row',
-    width: '100%',
-    minHeight: 0,
-  },
-  sidebar: {
-    width: 240,
-    flexShrink: 0,
-    borderRightWidth: 1,
-    justifyContent: 'space-between',
-  },
-  sidebarFooter: {
-    borderTopWidth: 1,
-  },
-  mainColumn: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 0,
-  },
-  contentFrame: {
-    flex: 1,
-    minHeight: 0,
-    width: '100%',
-    maxWidth: 840,
-    alignSelf: 'center',
-  },
-  mobileRoot: {
-    flex: 1,
-    width: '100%',
-    minHeight: 0,
-  },
-  identityBar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-  },
-  identityName: {
-    fontWeight: '600',
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  mobileContent: {
-    flex: 1,
-    minHeight: 0,
-    width: '100%',
-  },
-});

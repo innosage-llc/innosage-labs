@@ -70,7 +70,7 @@ test('Android retains its Compose controls and bounded native uploader', () => {
   for (const file of files.keys()) assert.ok(!/\.ios\.tsx?$/.test(file), file);
 });
 
-test('Web shares Record and Library while its capture and storage adapters stay browser-only', () => {
+test('Web shares Record, detail and metadata contracts with a browser-only Library layout and local adapters', () => {
   const files = graph('web');
   for (const [file, source] of files) {
     assert.doesNotMatch(source, /from ['"]@expo\/ui\/(?:jetpack-compose|swift-ui)/);
@@ -78,12 +78,19 @@ test('Web shares Record and Library while its capture and storage adapters stay 
     assert.ok(!/\.(?:android|ios)\.tsx?$/.test(file), file);
   }
   for (const name of ['App.web.tsx', 'ui/RootShell.web.tsx', 'ui/AppChrome.web.tsx', 'ui/RecordControl.web.tsx',
-    'ui/record-view.tsx', 'ui/library-view.tsx', 'ui/recording-workspace.tsx', 'browser-recording-detail.web.tsx',
+    'ui/record-view.tsx', 'ui/library-workspace.web.tsx', 'ui/web-library-model.ts', 'ui/web-recording-detail.web.tsx',
+    'ui/recording-display.ts', 'ui/recording-workspace.tsx', 'browser-recording-detail.web.tsx',
     'ProSettings.web.tsx', 'meetingCapture.web.ts', 'meetingLibrary.web.ts']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
   assert.ok(!files.has(resolve(root, 'captureOwner.ts')));
-  for (const platform of ['android', 'ios']) assert.ok(!graph(platform).has(resolve(root, 'meetingCapture.web.ts')));
+  for (const platform of ['android', 'ios']) {
+    const native = graph(platform);
+    assert.ok(!native.has(resolve(root, 'meetingCapture.web.ts')));
+    assert.ok(!native.has(resolve(root, 'ui/library-workspace.web.tsx')));
+    assert.ok(native.has(resolve(root, 'ui/library-view.tsx')));
+    assert.ok(native.has(resolve(root, 'ui/recording-display.ts')));
+  }
 });
 
 test('only the native entry graphs can load the local audio sharing service', () => {

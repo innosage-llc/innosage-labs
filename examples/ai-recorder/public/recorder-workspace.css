@@ -1,0 +1,476 @@
+/* Recorder browser workspace: the existing Carbon roles, no new shared colors. */
+.recorder-web-shell,
+.recorder-web-main,
+.recorder-existing-content,
+.recorder-library,
+.recorder-library-list,
+.recorder-library-detail,
+.recorder-detail-shell {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.recorder-web-shell {
+  width: 100%;
+  flex: 1;
+  background: var(--carbon-bg);
+}
+
+.recorder-web-main,
+.recorder-existing-content,
+.recorder-detail-shell {
+  flex: 1;
+  flex-direction: column;
+}
+
+.recorder-existing-content {
+  width: 100%;
+  max-width: 840px;
+  align-self: center;
+}
+
+.recorder-web-rail,
+.recorder-web-drawer[open] {
+  display: flex;
+  flex-direction: column;
+  background: var(--carbon-surface-low);
+}
+
+.recorder-web-rail {
+  width: 224px;
+  flex: 0 0 224px;
+  padding: 34px 14px 30px;
+  border-inline-end: 1px solid var(--carbon-border);
+  overflow: auto;
+}
+
+.recorder-web-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 12px;
+  color: var(--carbon-ink);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.recorder-web-brand img {
+  flex: 0 0 32px;
+  border-radius: 8px;
+}
+
+.recorder-navigation-group { margin-block: 38px 20px; }
+
+.recorder-navigation-label {
+  margin: 0 12px 18px;
+  color: var(--carbon-ink-muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.recorder-web-shell .carbon-nav--rail { gap: 6px; }
+
+.recorder-web-shell .carbon-nav--rail .carbon-nav-item {
+  min-height: 46px;
+  border-radius: 8px;
+}
+
+.recorder-navigation-footer {
+  display: grid;
+  gap: 12px;
+  margin-top: auto;
+  padding-inline: 12px;
+  color: var(--carbon-ink-muted);
+  font-size: 13px;
+}
+
+.recorder-compact-bar { display: none; }
+
+.recorder-web-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(280px, calc(100% - 32px));
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 10px 12px 20px;
+  border: 0;
+  border-inline-end: 1px solid var(--carbon-border);
+  color: var(--carbon-ink);
+}
+
+.recorder-web-drawer::backdrop {
+  background: color-mix(in srgb, var(--carbon-ink) 24%, transparent);
+}
+
+.recorder-drawer-header,
+.recorder-icon-button {
+  display: flex;
+  align-items: center;
+}
+
+.recorder-drawer-header { justify-content: space-between; }
+.recorder-web-drawer .recorder-navigation-group { margin-top: 20px; }
+
+.recorder-icon-button {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+  background: transparent;
+  color: var(--carbon-ink);
+  cursor: pointer;
+}
+
+.recorder-icon-button:enabled:hover { background: var(--carbon-surface-high); }
+.recorder-icon-button:disabled { opacity: .48; }
+
+.recorder-menu-glyph {
+  display: grid;
+  gap: 4px;
+  width: 18px;
+}
+
+.recorder-menu-glyph i,
+.recorder-close-glyph::before,
+.recorder-close-glyph::after {
+  display: block;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.recorder-close-glyph { position: relative; width: 18px; height: 18px; }
+.recorder-close-glyph::before,
+.recorder-close-glyph::after { content: ''; position: absolute; width: 18px; top: 8px; }
+.recorder-close-glyph::before { transform: rotate(45deg); }
+.recorder-close-glyph::after { transform: rotate(-45deg); }
+
+.recorder-library {
+  --library-gutter: clamp(24px, calc(20vw - 181px), 104px);
+  --library-top: 52px;
+  --library-bottom: 24px;
+  position: relative;
+  flex: 1;
+  gap: 52px;
+  padding: var(--library-top) 24px var(--library-bottom) var(--library-gutter);
+}
+
+.recorder-library-list {
+  flex: 0 1 920px;
+  width: 100%;
+  max-width: 920px;
+  flex-direction: column;
+}
+
+.recorder-library-list:focus { outline: none; }
+
+.recorder-library-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  margin: 0 8px 42px 0;
+}
+
+.recorder-library-header > [role="button"] { align-self: center; }
+
+.recorder-library-header h1,
+.recorder-library-empty h2,
+.recorder-library-day h2,
+.recorder-detail-title {
+  margin: 0;
+}
+
+.recorder-library-header h1 {
+  font-size: clamp(32px, 4vw, 48px);
+  font-weight: 600;
+  letter-spacing: -.025em;
+  line-height: 1.2;
+}
+
+.recorder-library-day,
+.recorder-library-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 21%) minmax(80px, 15%);
+  align-items: center;
+  gap: 12px;
+  padding-inline: 12px;
+}
+
+.recorder-library-day {
+  min-height: 52px;
+  padding-block-start: 18px;
+  color: var(--carbon-ink-muted);
+  font-size: 13px;
+}
+
+.recorder-library-day--first { min-height: 34px; padding-block-start: 0; }
+.recorder-library-day h2 { font-size: 15px; font-weight: 600; }
+
+.recorder-library-row {
+  width: 100%;
+  min-height: 68px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--carbon-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.recorder-library-row:enabled:hover,
+.recorder-library-row[data-highlighted="true"] { background: var(--carbon-surface-low); }
+.recorder-library-row[aria-current="true"],
+.recorder-library-row[aria-current="true"]:enabled:hover { background: var(--carbon-secondary-container); }
+.recorder-library-row:focus-visible { outline-offset: -2px; }
+
+.recorder-library-recording {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  font-weight: 500;
+}
+
+.recorder-library-recording > :first-child { flex-shrink: 0; }
+.recorder-library-recording > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recorder-library-recording > span:only-child { white-space: normal; }
+
+.recorder-library-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--carbon-ink-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recorder-library-empty-frame { overflow: auto; }
+.recorder-library-empty { text-align: center; padding: 74px 12px 28px; }
+.recorder-library-empty h2 { font-size: clamp(25px, 3.2vw, 40px); font-weight: 600; letter-spacing: -.02em; }
+.recorder-library-empty p { color: var(--carbon-ink-muted); line-height: 1.5; margin: 14px 0 34px; }
+
+.recorder-library-empty-icon {
+  display: inline-grid;
+  width: 66px;
+  height: 66px;
+  margin-block-end: 22px;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--carbon-surface-low);
+}
+
+.recorder-library-empty-icon .recorder-glyph { width: 28px; height: 28px; }
+
+.recorder-library-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.recorder-library--detail .recorder-library-list {
+  position: absolute;
+  inset: var(--library-top) 24px var(--library-bottom) var(--library-gutter);
+  width: auto;
+  visibility: hidden; /* Keep the scroll owner and virtualization window mounted. */
+  pointer-events: none;
+}
+
+.recorder-library-detail {
+  position: relative;
+  flex: 1 1 638px;
+  max-width: 638px;
+  margin-inline-start: -24px;
+}
+
+.recorder-detail-shell { overflow: hidden; }
+.recorder-detail-scroll-header { min-width: 0; }
+.recorder-detail-back { padding: 12px 24px 24px; }
+.recorder-detail-dismiss { display: none; }
+
+.recorder-detail-heading {
+  position: relative;
+  padding: 10px 24px 0;
+}
+
+.recorder-detail-context {
+  margin: 0 54px 22px 0;
+  color: var(--carbon-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.recorder-detail-title {
+  overflow-wrap: anywhere;
+  color: var(--carbon-ink);
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 600;
+  letter-spacing: -.018em;
+  line-height: 1.14;
+}
+
+.recorder-detail-title:focus { outline: none; }
+.recorder-detail-title:focus-visible { outline: 2px solid var(--carbon-focus); outline-offset: 2px; }
+.recorder-detail-meta { margin-block: 12px 38px; color: var(--carbon-ink-muted); font-size: 14px; }
+
+.recorder-detail-tools {
+  position: absolute;
+  top: 0;
+  right: 26px;
+}
+
+.recorder-detail-heading:has(.recorder-detail-tools) .recorder-detail-context { padding-inline-end: 60px; }
+.recorder-detail-share { margin: 16px 24px 10px; }
+.recorder-detail-scroll-header [data-testid="compact-recording-player"] { margin-inline: 24px; min-height: 78px; }
+
+.recorder-detail-tabs {
+  display: flex;
+  gap: 24px;
+  padding-inline: 24px;
+  border-block-end: 1px solid var(--carbon-border);
+}
+
+.recorder-detail-tabs > button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 1px;
+  border: 0;
+  border-block-end: 3px solid transparent;
+  background: transparent;
+  color: var(--carbon-ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.recorder-detail-tabs > button[aria-selected="true"] {
+  border-block-end-color: var(--carbon-ink);
+  color: var(--carbon-ink);
+  font-weight: 600;
+}
+
+.recorder-detail-tabs > button:focus-visible { outline-offset: -2px; }
+.recorder-detail-body { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+
+@media (min-width: 1880px) {
+  .recorder-library--detail .recorder-library-list,
+  .recorder-library-list {
+    position: static;
+    flex: 0 0 920px;
+    width: 920px;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .recorder-library-detail {
+    margin-inline-start: 0;
+    margin-block-start: 90px;
+  }
+  .recorder-library-detail::before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    bottom: 0;
+    inset-inline-start: -23px;
+    border-inline-start: 1px solid var(--carbon-border);
+  }
+  .recorder-detail-back:not(.recorder-detail-subview-back) { display: none; }
+  .recorder-detail-dismiss { display: flex; position: absolute; inset: 0 0 auto auto; }
+  .recorder-detail-tools { right: 52px; }
+}
+
+@media (max-width: 767px) {
+  .recorder-web-shell { flex-direction: column; }
+  .recorder-web-rail, .recorder-wide-root-header { display: none; }
+  .recorder-compact-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px 8px 8px;
+    min-height: 64px;
+    border-block-end: 1px solid var(--carbon-border);
+    background: var(--carbon-bg);
+  }
+  .recorder-compact-title { flex: 1; margin: 0; font-size: 23px; font-weight: 600; }
+  .recorder-library { --library-gutter:16px; --library-top:14px; --library-bottom: 0px; padding-inline-end: 16px; }
+  .recorder-library--detail .recorder-library-list { inset-inline-end: 16px; }
+  .recorder-library-header { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+  .recorder-library-header [role="button"] { display: none; }
+  .recorder-library-empty { padding-block-start: 50px; }
+  .recorder-library-day { display: flex; padding-inline: 0; }
+  .recorder-library-day > span { display: none; }
+  .recorder-library-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    padding: 8px;
+  }
+  .recorder-library-recording { grid-column: 1 / -1; }
+  .recorder-library-row .recorder-library-meta:nth-child(2) { grid-column: 1; grid-row: 2; margin-inline-start: 48px; }
+  .recorder-library-row .recorder-library-meta:nth-child(3) { grid-column: 2; grid-row: 2; }
+  .recorder-library-detail { margin-inline: -16px; max-width: none; }
+  .recorder-detail-back { display: none; }
+  .recorder-detail-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .recorder-detail-heading { padding-top: 10px; }
+  .recorder-detail-meta { margin-block-end: 16px; }
+  .recorder-detail-heading:has(.recorder-detail-tools) .recorder-detail-title { padding-inline-end: 64px; }
+  .recorder-detail-tools { right: 10px; top: 0; }
+}
+
+@media (max-width: 359px) {
+  .recorder-compact-title { font-size: 20px; }
+  .recorder-library { --library-gutter: 10px; padding-inline-end: 10px; }
+  .recorder-library--detail .recorder-library-list { inset-inline-end: 10px; }
+  .recorder-library-detail { margin-inline: -10px; }
+  .recorder-library-row .recorder-library-meta:nth-child(2) { margin-inline-start: 46px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .recorder-web-drawer[open] { animation: recorder-enter-drawer 150ms ease-out; }
+  .recorder-library-detail { animation: recorder-enter-detail 140ms ease-out; }
+}
+
+@keyframes recorder-enter-drawer {
+  from { transform: translateX(-12px); opacity: .5; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes recorder-enter-detail {
+  from { opacity: .65; }
+  to { opacity: 1; }
+}
+
+.recorder-library-notice { flex: 0 0 auto; margin-block-end: 8px; }
+
+@media (max-height: 690px) {
+  .recorder-library { --library-top: 24px; }
+  .recorder-library-detail { margin-block-start: 0; }
+  .recorder-detail-shell { overflow: auto; }
+  .recorder-detail-body { min-height: 230px; }
+}
+
+@media (max-width: 767px) {
+  .recorder-library { --library-top: 14px; }
+  .recorder-detail-shell { overflow: auto; }
+  .recorder-detail-body { min-height: 260px; }
+}
+
+.recorder-detail-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}

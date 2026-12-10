@@ -6,8 +6,35 @@ import { PlayButton } from './RecordingDetailControls';
 import { recordingButtonSizing } from './recording-button-sizing';
 import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
+import type { ReaderControls } from './reader-controls';
 
 export type RecordingPane = 'transcript' | 'summary';
+export type WebRecordingNavigation = {
+  canSwitch(): boolean;
+  back(): void;
+  backLabel: string;
+  backDisabled: boolean;
+};
+
+export type WebRecordingPresentation = {
+  registerNavigation(navigation: WebRecordingNavigation): () => void;
+  renderDetail(props: {
+    title: string;
+    onBack(): void;
+    backLabel: string;
+    backDisabled?: boolean;
+    readerControls?: ReaderControls;
+    workspaceHeader?: { metadata: string; player: ReactNode; share: RecordingWorkspace['share'] };
+    children: ReactNode;
+  }): ReactNode;
+  renderTabs(props: {
+    pane: RecordingPane;
+    summary: boolean;
+    disabled: boolean;
+    onSelect(pane: RecordingPane): void;
+  }): ReactNode;
+};
+
 export type RecordingWorkspace = {
   player: ReactNode;
   seekTo?: (seconds: number) => void;
@@ -17,11 +44,18 @@ export type RecordingWorkspace = {
   remove?: () => void;
   disabled?: boolean;
   message?: string;
+  web?: WebRecordingPresentation;
 };
 
-export function recordingProvenance(recording?: RecordingSummary) {
-  const date = recordingDate(recording?.recordedAt ?? recording?.createdAt);
+export function recordingProvenance(recording?: RecordingSummary, presentation?: 'web-library') {
+  const recorded = recordingDate(recording?.recordedAt);
+  const date = recorded ?? recordingDate(recording?.createdAt);
   const label = date?.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (presentation === 'web-library') {
+    const imported = !recorded && recording?.uri.startsWith('recorder-local:/recordings/Import-');
+    return [imported ? (label ? 'Imported ' + label : 'Imported') : label,
+      recorded && recordingTimeLabel(recorded, 'minute'), 'On this device'].filter(Boolean).join(' · ');
+  }
   return [label, date && recordingTimeLabel(date, 'minute'), 'On this device'].filter(Boolean).join(' · ');
 }
 
@@ -87,8 +121,8 @@ export function RecordingActionButton({ title, variant, onPress }: {
   );
 }
 
-export function RecordingEmptyState({ kind, onAction, children }: {
-  kind: RecordingPane; onAction?: () => void; children?: ReactNode;
+export function RecordingEmptyState({ kind, onAction, children, webLibrary }: {
+  kind: RecordingPane; onAction?: () => void; children?: ReactNode; webLibrary?: boolean;
 }) {
   const { palette, spacing, typography } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
@@ -97,16 +131,16 @@ export function RecordingEmptyState({ kind, onAction, children }: {
     ? require('../assets/recording-detail/listening.png')
     : require('../assets/recording-detail/summary.png');
   const tight = width <= 340 || height < 660 || fontScale >= 1.3;
-  return <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: spacing.xl }}>
+  return <View style={{ flexGrow: 1, justifyContent: webLibrary ? 'flex-start' : 'center', alignItems: 'center', paddingVertical: webLibrary ? spacing.sm : spacing.xl }}>
     <Image testID={`recording-${kind}-artwork`} source={artwork} resizeMode="contain" accessible={false} accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants" aria-hidden style={{ width: tight ? 77 : 96, height: tight ? 64 : 80 }} />
     <Text accessibilityRole="header" style={[typography.recordingEmptyHeading, {
       color: palette.onSurface, textAlign: 'center', marginTop: 14,
     }]}>
-      {isTranscript ? 'Read along with your recording' : 'Get the key points'}
+      {isTranscript ? webLibrary ? 'No transcript yet' : 'Read along with your recording' : 'Get the key points'}
     </Text>
-    {!isTranscript || onAction ? <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: 332 }]}>
-      {isTranscript ? 'Audio is sent to InnoSage when you start transcription.' : 'Create a transcript first. Then turn it into a short summary.'}
+    {!isTranscript || onAction ? <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: webLibrary ? 430 : 332 }]}>
+      {isTranscript ? webLibrary ? 'Your audio stays here until you choose to send it.' : 'Audio is sent to InnoSage when you start transcription.' : 'Create a transcript first. Then turn it into a short summary.'}
     </Text> : null}
     {onAction ? children : children ? <View style={{ width: '100%', maxWidth: 332, marginTop: spacing.md, gap: spacing.xl }}>
       {children}

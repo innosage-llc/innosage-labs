@@ -777,6 +777,24 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     } else goBack();
   }
 
+  // Web can switch an inspector or handle browser Back without bypassing the existing
+  // transcription and unsaved-revision guards. Native keeps its modal/navigation.
+  const webBackLabel = showInfo ? 'Back to recording' : showSummaryTools && pane === 'summary' ? 'Back to summary'
+    : showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel;
+  const webBackDisabled = !canGoBack || !!workspace?.disabled || editingDraft;
+  useEffect(() => workspace?.web?.registerNavigation({
+    back: () => {
+      // Draft's editor owns a separate unsaved document and its own guarded close.
+      if (editingDraft) return;
+      if (showSavedSummary) setShowSavedSummary(false);
+      else requestClose();
+    },
+    backLabel: webBackLabel,
+    backDisabled: webBackDisabled,
+    canSwitch: () => !webBackDisabled && !dirty && !submission.current
+      && !copying.current && !exportPending.current && !showSavedSummary,
+  }));
+
   function selectPane(next: RecordingPane) {
     if (next === pane || (next === 'summary' && publicStore) || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
     if (pane === 'transcript') workspace?.pause();
@@ -920,7 +938,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     const narrow = width <= 340 || (width < 390 && fontScale >= 1.3);
     const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
     const info = { label: 'Recording info', disabled: !canGoBack, onPress: () => { workspace.pause(); setShowInfo(true); } };
-    readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: narrow ? undefined : audio };
+    readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: workspace.web || narrow ? undefined : audio };
     const browserShare = pane === 'transcript' && existing?.share && existing.readShareMarkdown;
     if (browserShare && existing?.share) {
       if (narrow) readerControls.overflowShare = { label: existing.share.label, disabled: existing.share.disabled, readMarkdown: browserShare };
@@ -929,7 +947,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         readerControls.readShareMarkdown = browserShare;
       }
     }
-    if (narrow || browserShare) readerControls.more.push(audio);
+    if (!workspace.web && (narrow || browserShare)) readerControls.more.push(audio);
     if (pane === 'transcript' && existing) {
       const edit = existing.bottom.find(command => command.accessibilityLabel?.startsWith('Edit'));
       if (edit) readerControls.more.push({ ...edit, label: edit.accessibilityLabel ?? edit.label });
@@ -1046,6 +1064,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             supportsPro={supportsPro}
             publicMode={publicStore}
             showEmptyState={emptyWorkspace}
+            webLibrary={!!workspace?.web}
             usePro={usePro}
             canChoosePro={canChangeInnoSagePlan}
             proDenied={proDenied}
@@ -1094,6 +1113,37 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       disabled={!canGoBack || !!workspace.disabled || !!workspace.share.disabled} onDelete={workspace.remove} /> : null}
     {workspace?.message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onErrorContainer, backgroundColor: palette.errorContainer }}>{workspace.message}</Text> : null}
   </ScrollView>;
+  if (workspace?.web) {
+    return <>
+      {workspace.web.renderDetail({
+        title: workspaceVisible ? recordingTitle : showInfo ? 'Recording info' : screenTitle,
+        onBack: requestClose, backLabel: webBackLabel, backDisabled: webBackDisabled,
+        readerControls: showInfo ? undefined : readerControls,
+        workspaceHeader: workspaceVisible ? {
+          metadata: recordingProvenance(recordingSummary, 'web-library'),
+          player: pane === 'transcript' ? workspace.player : null,
+          share: { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled },
+        } : undefined,
+        children: workspaceVisible ? <>
+          {workspace.web.renderTabs({ pane, summary: !publicStore, disabled: !canGoBack || !!workspace.disabled, onSelect: selectPane })}
+          {workspace.message ? <Text accessibilityLiveRegion="polite" style={[typography.body, {
+            color: palette.onErrorContainer, backgroundColor: palette.errorContainer, marginHorizontal: spacing.xl, padding: spacing.sm,
+          }]}>{workspace.message}</Text> : null}
+          <View nativeID="recorder-document-panel" accessibilityRole="tabpanel" aria-labelledby={'recorder-tab-' + pane}
+            style={{ flex: 1, minHeight: 0 }}>
+            {pane === 'transcript' ? content : summaryContent}
+          </View>
+        </> : showInfo ? infoContent : content,
+      })}
+      {showDraftEditor && editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}
+        initial={draft} onClose={() => setEditingDraft(false)} onCommitted={snapshot => {
+          setDraftRevision(snapshot.revision);
+          setDraft(draftText(snapshot));
+        }} /> : null}
+      {!publicStore && showSavedSummary ? <SavedSummaryReader load={summaryLoad} recordingTitle={recordingTitle} backLabel="Back to transcript"
+        onClose={() => setShowSavedSummary(false)} /> : null}
+    </>;
+  }
   return (
     <Modal onRequestClose={requestClose}>
       {iosEditing ? <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
