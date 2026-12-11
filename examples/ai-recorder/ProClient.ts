@@ -373,8 +373,14 @@ export class ProClient {
       if (status.state === "CANCELLED" && (!this.allowHandoffStop || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
     } catch (error) {
-      if (error instanceof ProServiceError && error.code === "authorization")
-        throw new ProServiceError("The service no longer accepts permission for this original transcription. Your recording stays on this device.", "recovery_authorization");
+      if (error instanceof ProServiceError) {
+        if (error.code === "authorization")
+          throw new ProServiceError("The service no longer accepts permission for this original transcription. Your recording stays on this device.", "recovery_authorization");
+        // An admission denial during a *read* is never evidence that the
+        // saved attempt ended. Only the original status can unlock it.
+        if (error.code === "speaker_unavailable")
+          throw new ProServiceError("The service could not check this original transcription. Your audio was not sent again.", "recovery_unavailable");
+      }
       throw error;
     }
   }

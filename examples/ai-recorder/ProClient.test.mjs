@@ -57,6 +57,7 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
     if (url.endsWith('/transcript')) return new Response('[00:00.000 - 00:01.000] Synthetic original.');
     if (url.endsWith('/cleanup')) { state.cleanup++; return Response.json({ state: 'CLEANED' }); }
     if (state.rejectStatusOnce) { state.rejectStatusOnce = false; return Response.json({ error: 'capability_denied' }, { status: 401 }); }
+    if (state.speakerDeniedWhileReading) return Response.json({error:'speaker_unavailable'},{status:422});
     return Response.json({ state: state.phase, failureCode: state.failureCode, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
   }
   const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice, allowHandoffStop);
@@ -389,4 +390,13 @@ test('a saved ordinary Pro operation can recover after a transient status failur
   assert.equal(recovered.state,'COMPLETED');assert.match(recovered.transcript,/Synthetic original/);
   assert.deepEqual(f.calls.slice(before).map(c=>new URL(c.url).pathname), ['/v1/sessions/tx_synthetic','/v1/sessions/tx_synthetic/transcript']);
   assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+});
+
+test('an admission-shaped 422 cannot make the original recoverable session terminal', async () => {
+  const f=await legacyUnconfirmed(), client=f.restart();
+  f.state.speakerDeniedWhileReading=true;
+  await assert.rejects(client.readExistingOperation(f.operation,'synthetic.m4a'),{code:'recovery_unavailable'});
+  assert.equal(f.state.phase,'QUEUED');assert.equal(f.state.reservations,1);assert.equal(f.state.uploads,1);
+  f.state.speakerDeniedWhileReading=false;
+  assert.deepEqual(await client.readExistingOperation(f.operation,'synthetic.m4a'),{state:'QUEUED',handoffUnconfirmed:true});
 });
