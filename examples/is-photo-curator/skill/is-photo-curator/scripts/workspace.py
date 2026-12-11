@@ -19,9 +19,9 @@ RUNTIME = '.photo-curator'
 MODULES = (
     'app_v2.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
-    'video_previews.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
+    'video_previews.py', 'video_analysis.py', 'video_review.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('review_v2.html', 'live.js')
+ASSETS = ('review_v2.html', 'live.js', 'video-review.js', 'video-review.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
 
 
@@ -167,6 +167,9 @@ def main():
     open_command.add_argument('--no-open', action='store_true')
     for action in ('scan', 'grids', 'scene-check', 'group-check', 'status', 'finish'):
         sub.add_parser(action)
+    videos = sub.add_parser('video-review')
+    videos.add_argument('--analysis-batch', type=Path)
+    videos.add_argument('--no-open', action='store_true')
     batch = sub.add_parser('apply-review')
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
     args = parser.parse_args()
@@ -176,6 +179,14 @@ def main():
         runtime = runtime_for(args.root)
         if args.command == 'start':
             start(runtime, not args.no_open)
+        elif args.command == 'video-review':
+            start(runtime, False)
+            extra = [str(args.analysis_batch.resolve())] if args.analysis_batch else []
+            result = subprocess.call([sys.executable, os.fspath(runtime / 'video_review.py'), *extra], cwd=runtime)
+            url = service_url(runtime)
+            if result == 0 and not args.no_open:
+                webbrowser.open(url + '?video=1')
+            return result
         else:
             workflow = runtime / 'workflow.py'
             if not workflow.is_file():

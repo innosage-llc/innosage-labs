@@ -1,0 +1,277 @@
+"""Persist choices and organize an isolated, preclassified video directory."""
+import hashlib
+import math
+import os
+import subprocess
+import sys
+import uuid
+
+import journal
+import operations
+import reconcile
+import scan
+import video_analysis
+from platform_io import DISCARD_VIDEOS, Path, is_link
+
+HERE = Path(__file__).resolve().parent
+STATE = HERE / 'video-review.json'
+CACHE = HERE / 'video-preview'
+
+
+def guard_scope():
+    root = HERE.parent
+    if root.name != '独立视频':
+        raise ValueError('请选择已分类的「独立视频」文件夹')
+    for parent in (root, *root.parents):
+        for dirname in ('.photo-curator', '.照片整理系统'):
+            runtime = parent / dirname
+            if any((runtime / name).exists() for name in ('scan-v4.json', 'scan-v3.json', 'scan.json')):
+                raise ValueError('已有照片整理记录关联此目录。当前预览请使用独立测试副本。')
+
+
+def read():
+    if not STATE.is_file():
+        return {'status': 'unavailable', 'items': [], 'groups': [], 'revision': 0}
+    state = journal.load(STATE)
+    if state.get('round'):
+        log = journal.load(round_file(state))
+        state['locations'] = {op['source']: {
+            'state': op['state'], 'current': op['destination'] if Path(op['destination']).is_file() else op['source'],
+            'source_exists': Path(op['source']).is_file(), 'destination_exists': Path(op['destination']).is_file()
+        } for op in log['operations']}
+    return state
+
+
+def round_file(state):
+    identifier = uuid.UUID(hex=state['round']).hex
+    path = HERE / 'rounds' / (identifier + '.json')
+    journal.check_parents(path)
+    if is_link(path):
+        raise ValueError('整理记录不能是链接')
+    return path
+
+
+def prepare():
+    with operations.exclusive(HERE):
+        guard_scope()
+        previous = read()
+        if previous.get('round'):
+            raise ValueError('请先还原本轮视频整理，再重新分析')
+        old = {item['path']: item for item in previous.get('items', [])}
+        items = []
+        for path in sorted(HERE.parent.iterdir(), key=lambda entry: entry.name.casefold()):
+            if path.suffix.lower() not in scan.VIDEOS or is_link(path) or not path.is_file():
+                continue
+            identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
+            item = {'id': identifier, 'name': path.name, 'path': str(path), 'recommendation': 'review',
+                    'reason': '建议先看胶片条和动态速览，再决定是否保留。'}
+            try:
+                info = path.stat()
+                item['size'] = info.st_size
+                prior = old.get(str(path), {})
+                if prior.get('sha256') and (prior.get('size'), prior.get('mtime_ns')) == (info.st_size, info.st_mtime_ns):
+                    digest = prior['sha256']
+                else:
+                    digest = journal.digest(path)
+                item.update(sha256=digest, mtime_ns=info.st_mtime_ns)
+                item['analysis'] = video_analysis.analyze(path, CACHE / digest)
+                after = path.stat()
+                if (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                    item.pop('analysis', None)
+                    raise ValueError('扫描时源文件发生变化')
+                if prior.get('sha256') == digest:
+                    for key in ('selection', 'visual_review'):
+                        if key in prior:
+                            item[key] = prior[key]
+                attach_review_frames(item)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                item['reason'] = f'视频待复核：{error.stderr.decode(errors="replace")[-200:] if isinstance(error, subprocess.CalledProcessError) else error}'
+                item.pop('selection', None)
+            items.append(item)
+            print(f'{len(items)} {path.name}', flush=True)
+        groups = video_analysis.comparison_groups(items)
+        state = {'status': 'review', 'revision': previous['revision'] + 1, 'items': items, 'groups': groups,
+                 'folder': HERE.parent.name, 'parent': HERE.parent.parent.name,
+                 'event_candidates': video_analysis.event_candidates(items, groups)}
+        attach_visual_groups(state, previous.get('visual_groups', []))
+        journal.save(STATE, state)
+        return state
+
+
+def attach_review_frames(item):
+    if not item.get('analysis'):
+        return
+    analysis = item['analysis']
+    frames = [frame for frame in analysis['frames'] if not frame.get('label')]
+    review = item.get('visual_review', {})
+    frames.extend(review.get('keyframes', []))
+    analysis['frames'] = sorted(frames, key=lambda frame: frame['at'])
+
+
+def effective(item):
+    return item.get('selection', item.get('visual_review', {}).get('recommendation', item['recommendation']))
+
+
+def asset(identifier, name):
+    item = next((v for v in read()['items'] if v['id'] == identifier and v.get('analysis')), None)
+    if not item:
+        return None
+    names = {'skim.mp4', 'play.mp4', *(f['file'] for f in item['analysis']['frames'])}
+    if name in names:
+        path = CACHE / item['sha256'] / name
+        journal.check_parents(path)
+        if path.is_file() and not is_link(path):
+            return path
+    return None
+
+
+def attach_visual_groups(state, entries):
+    current = {item['id']: item.get('sha256') for item in state['items'] if item.get('analysis')}
+    exact_ids = {identifier for group in state['groups'] if group['kind'] == 'exact' for identifier in group['ids']}
+    assigned = set()
+    accepted = []
+    for entry in entries:
+        expected = entry['members']
+        label = entry['label'].strip()[:85]
+        event_reason = entry.get('event_reason', '').strip()[:280]
+        identifiers = list(expected)
+        if (not label or not event_reason or len(identifiers) < 2 or set(identifiers) & (exact_ids | assigned)
+                or any(current.get(identifier) != digest for identifier, digest in expected.items())):
+            continue
+        accepted.append({'members': expected, 'label': label, 'event_reason': event_reason})
+        assigned.update(identifiers)
+    state['groups'] = [{'kind': 'similar', 'ids': list(entry['members']), 'label': entry['label'],
+                        'event_reason': entry['event_reason']} for entry in accepted] + [
+        group for group in state['groups'] if group['kind'] == 'exact']
+    state['visual_groups'] = accepted
+
+
+def apply_visual_review(batch):
+    with operations.exclusive(HERE):
+        state = read()
+        if state['status'] != 'review':
+            raise ValueError('视频不在可复核状态')
+        items = {item['id']: item for item in state['items']}
+        for entry in batch['decisions']:
+            item = items[entry['id']]
+            decision, reason = entry['recommendation'], entry['reason'].strip()
+            if not item.get('analysis') or item['sha256'] != entry['sha256'] or decision not in ('keep', 'review') or not reason:
+                raise ValueError('视觉复核条目必须与当前视频匹配，并包含可核查理由')
+            if any(group['kind'] == 'exact' and item['id'] in group['ids'] for group in state['groups']):
+                continue
+            duration = item['analysis']['duration']
+            moments = []
+            for moment in entry.get('moments', [])[:3]:
+                at, label = moment['at'], moment['label'].strip()
+                if not isinstance(at, (int, float)) or not math.isfinite(at) or not 0 <= at < duration or not label:
+                    raise ValueError('关键时刻必须有在视频范围内的时间和可见内容')
+                verified = {'at': at, 'label': label[:70]}
+                if 'end' in moment:
+                    end = moment['end']
+                    if not isinstance(end, (int, float)) or not math.isfinite(end) or not at < end <= duration:
+                        raise ValueError('高光片段结束时间必须在视频范围内')
+                    kind = moment.get('kind', 'highlight')
+                    if kind not in ('highlight', 'representative'):
+                        raise ValueError('片段类型必须是高光或代表片段')
+                    verified.update(end=end, kind=kind)
+                moments.append(verified)
+            keyframes = []
+            directory = CACHE / item['sha256']
+            source = directory / 'play.mp4'
+            for frame in entry.get('keyframes', [])[:6]:
+                at, label = frame['at'], frame['label'].strip()
+                if not isinstance(at, (int, float)) or not math.isfinite(at) or not 0 <= at < duration or not label:
+                    raise ValueError('关键帧必须有在视频范围内的时间和可见内容')
+                filename = f'review-{round(at * 1000):09d}.jpg'
+                output = directory / filename
+                staging = directory / (output.stem + '.partial.jpg')
+                try:
+                    video_analysis.extract_frame(source, staging, at)
+                    os.replace(staging, output)
+                finally:
+                    staging.unlink(missing_ok=True)
+                keyframes.append({'at': at, 'file': filename, 'label': label[:50]})
+            item['visual_review'] = {
+                'recommendation': decision, 'reason': reason[:280],
+                'event': entry.get('event', '').strip()[:85],
+                'moments': sorted(moments, key=lambda moment: moment['at']),
+                'keyframes': keyframes,
+            }
+            attach_review_frames(item)
+        attach_visual_groups(state, batch.get('groups', state.get('visual_groups', [])))
+        save(state)
+
+
+def save(state):
+    state.pop('locations', None)
+    state['revision'] += 1
+    journal.save(STATE, state)
+
+
+def organize(state, action):
+    if action == 'confirm':
+        guard_scope()
+        rejected = [item for item in state['items'] if item.get('analysis') and effective(item) == 'discard']
+        if not rejected:
+            raise ValueError('当前没有待删除的视频')
+        log_id = uuid.uuid4().hex
+        state['round'] = log_id
+        log = round_file(state)
+        log.parent.mkdir(exist_ok=True)
+        sources = {item['path']: item['sha256'] for item in rejected}
+        journal.new_round(log, [HERE.parent], [(item['path'], DISCARD_VIDEOS) for item in rejected], expected=sources,
+                          only_sources=sources)
+        state['status'] = 'moving'
+        save(state)
+    try:
+        log = round_file(state)
+        if action in ('confirm', 'resume'):
+            if action == 'resume':
+                reconcile.recover_interrupted_steps(log)
+            journal.apply(log)
+            state['status'] = 'organized'
+        else:
+            errors = journal.restore(log)
+            if errors:
+                raise RuntimeError('\n'.join(errors))
+            state.pop('round')
+            state['status'] = 'review'
+        state.pop('error', None)
+    except (RuntimeError, ValueError, OSError) as error:
+        state['status'] = 'operation_failed'
+        state['error'] = str(error)
+    save(state)
+
+
+def update(action, payload):
+    with operations.exclusive(HERE):
+        state = read()
+        if state['revision'] != payload.get('revision'):
+            raise ValueError('选片记录已有更新，请刷新后重试')
+        if state['status'] == 'review' and action in ('choose', 'reset'):
+            if action == 'choose':
+                item = next((v for v in state['items'] if v['id'] == payload.get('id')), None)
+                value = payload.get('selection')
+                if not item or not item.get('analysis') or value not in ('keep', 'discard', 'review'):
+                    raise ValueError('该视频需要先完成预览')
+                item['selection'] = value
+            else:
+                for item in state['items']:
+                    item.pop('selection', None)
+            save(state)
+        elif ((action == 'confirm' and state['status'] == 'review')
+              or (action == 'restore' and state['status'] in ('organized', 'operation_failed', 'moving'))
+              or (action == 'resume' and state['status'] in ('operation_failed', 'moving'))):
+            organize(state, action)
+        else:
+            raise ValueError('当前状态下不可操作')
+        return read()
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 1:
+        prepare()
+    elif len(sys.argv) == 2:
+        apply_visual_review(journal.load(sys.argv[1]))
+    else:
+        sys.exit('video_review.py [review.json]')

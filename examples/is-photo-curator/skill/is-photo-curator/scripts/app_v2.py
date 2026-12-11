@@ -12,6 +12,7 @@ import uuid
 from urllib.parse import urlparse
 from urllib.request import urlopen
 import journal
+import video_review
 import operations
 import reconcile
 import scan
@@ -151,7 +152,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif op and op['state'] not in ('planned','restored'): return self.send_error(409)
         path=Path(location); journal.check_parents(path)
         if path.is_symlink() or not path.is_file(): return self.send_error(404)
-        path=live_preview.preview(path,video['id'],expected)
+        return self.stream_mp4(live_preview.preview(path,video['id'],expected))
+
+    def stream_mp4(self, path):
         with open(path,'rb') as f:
             total=path.stat().st_size
             if total<=0: return self.send_error(404)
@@ -182,8 +185,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlparse(self.path).path; base='/'+TOKEN+'/'
         if path==base:
-            page=(ASSETS/'review_v2.html').read_bytes().replace(b'</body>',b'<script src="live.js"></script></body>')
+            page=(ASSETS/'review_v2.html').read_bytes().replace(
+                b'</body>', b'<script src="live.js"></script><script src="video-review.js"></script></body>')
             return self.send_bytes(200,page,'text/html; charset=utf-8')
+        if path == base + 'video-review.js':
+            return self.send_bytes(200, (ASSETS / 'video-review.js').read_bytes(), 'text/javascript; charset=utf-8')
+        if path == base + 'video-review.css':
+            return self.send_bytes(200, (ASSETS / 'video-review.css').read_bytes(), 'text/css; charset=utf-8')
+        if path == base + 'video-state':
+            return self.respond(200, video_review.read())
+        if path.startswith(base + 'video-asset/'):
+            segments = path[len(base + 'video-asset/'):].split('/')
+            if len(segments) == 2:
+                asset = video_review.asset(*segments)
+                if asset:
+                    if asset.suffix == '.mp4':
+                        return self.stream_mp4(asset)
+                    return self.send_bytes(200, asset.read_bytes(), 'image/jpeg')
+            return self.send_error(404)
         if path==base+'health': return self.respond(200, {'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL})
         if path==base+'live.js': return self.send_bytes(200,(ASSETS/'live.js').read_bytes(),'text/javascript; charset=utf-8')
         if path.startswith(base+'burst-gif/'):
@@ -249,12 +268,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
-        if action not in ('selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
+        video_action = action.removeprefix('video/') if action.startswith('video/') else None
+        if video_action is None and action not in ('selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<100000: return self.send_error(400)
             payload=json.loads(self.rfile.read(size)); launch=None
             if not isinstance(payload, dict): return self.send_error(400)
+            if video_action is not None:
+                try:
+                    return self.respond(200, video_review.update(video_action, payload))
+                except (RuntimeError, ValueError, OSError) as error:
+                    return self.respond(409, {'error': str(error)})
             if action == 'burst_export':
                 with operations.exclusive(STATE.parent):
                     data = journal.load(STATE)

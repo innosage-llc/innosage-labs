@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
-    [Parameter(Mandatory = $true)][ValidateSet('start','scan','grids','scene-check','group-check','status','finish','apply-review')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('start','scan','grids','scene-check','group-check','status','finish','apply-review','video-review')][string]$Action,
     [string]$Batch,
     [switch]$NoOpen,
     [string]$Tools = (Join-Path $env:LOCALAPPDATA 'PhotoCurator\v2')
@@ -87,7 +87,8 @@ if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath (Join
 }
 $env:PATH = "$media;$env:PATH"
 $params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
-if ($Action -eq 'start' -and $NoOpen) { $params += '--no-open' }
+if ($Action -in ('start','video-review') -and $NoOpen) { $params += '--no-open' }
+if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
 if ($Action -eq 'apply-review') {
     if (-not $Batch) { throw 'apply-review requires a review batch path.' }
     $params += $Batch
