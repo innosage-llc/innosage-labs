@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <application>
+    <provider
+      android:name="co.innosage.recorderinterview.InterviewFileProvider"
+      android:authorities="${applicationId}.recorder.interview"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/recorder_interview_paths"/>
+    </provider>
+  </application>
+</manifest>

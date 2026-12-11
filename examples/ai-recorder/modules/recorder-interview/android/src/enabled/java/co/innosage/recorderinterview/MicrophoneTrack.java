@@ -1,0 +1,188 @@
+package co.innosage.recorderinterview;
+
+import android.annotation.SuppressLint;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.os.Handler;
+import android.os.SystemClock;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.util.Arrays;
+
+/** A bounded mono WAV, with silence (not microphone input) when disabled. */
+final class MicrophoneTrack {
+    interface Listener {
+        void micState(String state);
+        void finished(File wave, String error);
+    }
+
+    private static final int RATE = 48_000;
+    private static final int CHUNK = RATE / 50;
+    private final long startMs;
+    private final File file;
+    private final Handler main;
+    private final Listener listener;
+    private volatile long finishMs = Long.MAX_VALUE;
+    private static final class Request {
+        final boolean enabled;
+        Request(boolean enabled) { this.enabled = enabled; }
+    }
+    private volatile Request request;
+
+    MicrophoneTrack(long startMs, File file, boolean enabled, Handler main, Listener listener) {
+        this.startMs = startMs;
+        this.file = file;
+        this.request = new Request(enabled);
+        this.main = main;
+        this.listener = listener;
+        new Thread(this::write, "demo-microphone").start();
+    }
+
+    boolean wanted() { return request.enabled; }
+
+    void set(boolean on) {
+        if (request.enabled != on) request = new Request(on);
+    }
+
+    void finish(long durationMs) {
+        set(false);
+        finishMs = Math.max(1, durationMs);
+    }
+
+    private void state(Request associated, String value) {
+        main.post(() -> { if (associated == request) listener.micState(value); });
+    }
+
+    @SuppressLint("MissingPermission") // The activity only requests the microphone via a user action.
+    private void write() {
+        AudioRecord recorder = null;
+        Request active = null, denied = null, previous = null;
+        String terminalError = null;
+        var pcm = new short[CHUNK];
+        var bytes = new byte[CHUNK * 2];
+        long samples = 0L;
+        try (RandomAccessFile wave = new RandomAccessFile(file, "rw")) {
+            wave.setLength(0);
+            wave.write(new byte[44]);
+            while (true) {
+                long end = finishMs;
+                if (end != Long.MAX_VALUE && samples >= end * RATE / 1000) break;
+                Request snapshot = request;
+                boolean live = end == Long.MAX_VALUE && snapshot.enabled;
+                if (recorder != null && (!live || snapshot != active)) {
+                    close(recorder);
+                    recorder = null;
+                }
+                if (snapshot != previous && !live) state(snapshot, "Off");
+                previous = snapshot;
+                if (recorder == null && live && snapshot != denied) {
+                    state(snapshot, "Starting");
+                    try {
+                        int min = AudioRecord.getMinBufferSize(RATE,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                        if (min < 0) throw new IllegalStateException("Audio configuration unavailable");
+                        recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, RATE,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                                Math.max(min * 2, CHUNK * 4));
+                        if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                            throw new IllegalStateException("Microphone unavailable");
+                        }
+                        if (snapshot != request || finishMs != Long.MAX_VALUE) {
+                            close(recorder);
+                            recorder = null;
+                            continue;
+                        }
+                        recorder.startRecording();
+                        if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                            throw new IllegalStateException("Microphone did not start");
+                        }
+                        active = snapshot;
+                        // Time spent arming the device is silence, not shifted speech.
+                        long startedSamples = Math.max(samples, (SystemClock.elapsedRealtime() - startMs) * RATE / 1000);
+                        if (startedSamples > samples) {
+                            wave.setLength(44 + startedSamples * 2);
+                            wave.seek(44 + startedSamples * 2);
+                            samples = startedSamples;
+                        }
+                        state(snapshot, "On");
+                    } catch (RuntimeException failure) {
+                        if (recorder != null) close(recorder);
+                        recorder = null;
+                        denied = snapshot;
+                        state(snapshot, "Unavailable");
+                    }
+                }
+
+                int count;
+                if (recorder != null) {
+                    count = recorder.read(pcm, 0, CHUNK, AudioRecord.READ_BLOCKING);
+                    if (count <= 0) {
+                        close(recorder);
+                        recorder = null;
+                        denied = snapshot;
+                        state(snapshot, "Unavailable");
+                        continue;
+                    }
+                    if (request == active && snapshot.enabled && finishMs == Long.MAX_VALUE) {
+                        for (int i = 0; i < count; ++i) {
+                            bytes[2 * i] = (byte) pcm[i];
+                            bytes[2 * i + 1] = (byte) (pcm[i] >>> 8);
+                        }
+                    } else {
+                        Arrays.fill(bytes, 0, count * 2, (byte) 0);
+                    }
+                    Arrays.fill(pcm, 0, count, (short) 0);
+                } else {
+                    long elapsed = finishMs == Long.MAX_VALUE ? SystemClock.elapsedRealtime() - startMs : finishMs;
+                    count = (int) Math.max(0, Math.min(CHUNK, elapsed * RATE / 1000 - samples));
+                    if (count == 0) { SystemClock.sleep(8); continue; }
+                    Arrays.fill(bytes, 0, count * 2, (byte) 0);
+                }
+                wave.write(bytes, 0, count * 2);
+                Arrays.fill(bytes, 0, count * 2, (byte) 0);
+                samples += count;
+            }
+            long byteCount = finishMs * RATE / 1000 * 2;
+            wave.setLength(44 + byteCount);
+            wave.seek(0);
+            writeHeader(wave, (int) byteCount);
+        } catch (RuntimeException | IOException failure) {
+            terminalError = "Could not finish the local audio timeline.";
+        } finally {
+            if (recorder != null) close(recorder);
+            Arrays.fill(pcm, (short) 0);
+            Arrays.fill(bytes, (byte) 0);
+            state(request, "Off");
+            String error = terminalError;
+            main.post(() -> listener.finished(file, error));
+        }
+    }
+
+    private static void close(AudioRecord recorder) {
+        try {
+            if (recorder.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) recorder.stop();
+        } catch (RuntimeException ignored) {
+            // Still force release.
+        } finally {
+            recorder.release();
+        }
+    }
+
+    private static void writeHeader(RandomAccessFile output, int byteCount) throws IOException {
+        output.writeBytes("RIFF"); le32(output, byteCount + 36);
+        output.writeBytes("WAVEfmt "); le32(output, 16);
+        le16(output, 1); le16(output, 1);
+        le32(output, RATE); le32(output, RATE * 2);
+        le16(output, 2); le16(output, 16);
+        output.writeBytes("data"); le32(output, byteCount);
+    }
+
+    private static void le16(RandomAccessFile file, int n) throws IOException {
+        file.writeByte(n); file.writeByte(n >>> 8);
+    }
+    private static void le32(RandomAccessFile file, int n) throws IOException {
+        le16(file, n); le16(file, n >>> 16);
+    }
+}

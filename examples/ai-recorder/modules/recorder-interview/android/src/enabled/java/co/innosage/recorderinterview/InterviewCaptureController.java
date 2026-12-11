@@ -1,0 +1,530 @@
+package co.innosage.recorderinterview;
+
+import android.Manifest;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.StatFs;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Surface;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import androidx.activity.ComponentActivity;
+import androidx.camera.core.Camera;
+import androidx.camera.core.CameraSelector;
+import androidx.camera.core.CameraState;
+import androidx.camera.core.Preview;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.camera.video.FallbackStrategy;
+import androidx.camera.video.FileOutputOptions;
+import androidx.camera.video.Quality;
+import androidx.camera.video.QualitySelector;
+import androidx.camera.video.Recorder;
+import androidx.camera.video.Recording;
+import androidx.camera.video.VideoCapture;
+import androidx.camera.video.VideoRecordEvent;
+import androidx.camera.view.PreviewView;
+import androidx.core.content.FileProvider;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.Observer;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.transformer.Transformer;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/** Main-thread controller. The Android lifecycle, not the JS wall clock, owns sensor closure. */
+@UnstableApi
+final class InterviewCaptureController {
+    private static final long SESSION_LIMIT_MS = 5 * 60_000L;
+    private static final String TAG = "RecorderInterview";
+    private enum Phase { READY, CAPTURING, SAVING }
+
+    private final ComponentActivity host;
+    private final Consumer<Map<String, Object>> onChange;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final CameraGate gate = new CameraGate();
+    private final ArrayList<SessionTimeline.Segment> clips = new ArrayList<>();
+    private final File exports;
+    private Phase phase = Phase.READY;
+    private boolean foreground, destroyed, previewPlaying, micArmed, canRetry;
+    private long startMs, stoppedMs, latestDuration;
+    private File sessionDir, audioFile, latest;
+    private String cameraText = "Off", micText = "Off", note = "";
+    private String missingSource = "";
+    private MicrophoneTrack microphone;
+    private Transformer exporter;
+    private ProcessCameraProvider provider;
+    private Camera bound;
+    private Preview preview;
+    private PreviewView previewSurface;
+    private VideoCapture<Recorder> capture;
+    private Observer<CameraState> hardwareObserver;
+    private FrameLayout viewport;
+
+    private int attempts;
+    private static final class Take {
+        final File file;
+        Recording recording;
+        long start = -1, cut = Long.MAX_VALUE;
+        Take(File file) { this.file = file; }
+    }
+    private Take take;
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (destroyed || phase != Phase.CAPTURING) return;
+            if (elapsed() >= SESSION_LIMIT_MS) {
+                finishRecording();
+                note = "Five-minute limit reached. Saving the local MP4…";
+            }
+            redraw();
+            if (phase == Phase.CAPTURING) handler.postDelayed(this, 250);
+        }
+    };
+
+    InterviewCaptureController(ComponentActivity host, Consumer<Map<String, Object>> onChange) {
+        this.host = host;
+        this.onChange = onChange;
+        foreground = host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+        exports = new File(host.getFilesDir(), "recorder-interviews");
+        // Only finalized exports can be shared. Pending files and sources live in private cache,
+        // which the provider does not expose.
+        File[] saved = exports.listFiles((folder, name) -> name.startsWith("interview-") && name.endsWith(".mp4"));
+        if (saved != null) latest = Arrays.stream(saved)
+                .max((a,b) -> Long.compare(a.lastModified(), b.lastModified())).orElse(null);
+        if (latest != null) latestDuration = SessionExport.duration(latest);
+    }
+
+    ComponentActivity activity() { return host; }
+    void onForeground() {
+        foreground = true;
+        redraw(); // Resuming the host never implies resuming either input.
+    }
+    void onBackground() {
+        foreground = false;
+        boolean wasTaking = phase == Phase.CAPTURING;
+        if (gate.wanted() || gate.closing()) disableCamera();
+        if (micArmed || (microphone != null && microphone.wanted())) micOff();
+        if (wasTaking) note = "Returned from background. Turn each input on only when ready.";
+        redraw();
+    }
+    void dispose() {
+        destroyed = true;
+        foreground = false;
+        handler.removeCallbacks(tick);
+        if (phase == Phase.CAPTURING && microphone != null) microphone.finish(elapsed());
+        if (gate.wanted() || gate.closing()) disableCamera();
+        if (exporter != null) exporter.cancel();
+        detachHardwareObserver();
+        viewport = null;
+        host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    Map<String, Object> snapshot() {
+        Map<String, Object> result = new HashMap<>();
+        result.put("phase", phase == Phase.READY ? "idle" : phase == Phase.CAPTURING ? "recording" : "saving");
+        result.put("elapsedMs", phase == Phase.CAPTURING ? elapsed() : phase == Phase.SAVING ? stoppedMs : 0L);
+        result.put("camera", cameraText);
+        result.put("mic", micText);
+        result.put("preview", previewPlaying);
+        result.put("cameraBusy", gate.closing() || (take != null && !gate.wanted()) ||
+                ("Opening".equals(cameraText) && !previewPlaying));
+        result.put("note", note);
+        result.put("canRetry", canRetry);
+        result.put("latestName", latest == null ? null : latest.getName());
+        result.put("latestDurationMs", latestDuration);
+        return result;
+    }
+
+    private void redraw() { if (!destroyed) onChange.accept(snapshot()); }
+    private boolean has(String permission) { return host.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
+
+    void setMicrophone(boolean enabled) {
+        if (!foreground || phase != Phase.CAPTURING || "Closing".equals(micText)) return;
+        if (!enabled) micOff();
+        else if (!micArmed && has(Manifest.permission.RECORD_AUDIO)) {
+            micArmed = true;
+            micText = "Starting";
+            microphone.set(true);
+        } else if (!has(Manifest.permission.RECORD_AUDIO)) note = "Microphone permission was not granted.";
+        redraw();
+    }
+
+    private void micOff() {
+        micArmed = false;
+        if (microphone != null) {
+            microphone.set(false);
+            if (!micText.equals("Off")) micText = "Closing";
+        } else { micText = "Off"; }
+    }
+
+    void openCamera(FrameLayout target) {
+        if (target == null || !target.isAttachedToWindow()) return;
+        if (viewport != null && viewport != target && gate.wanted()) disableCamera();
+        viewport = target;
+        if (!foreground || phase == Phase.SAVING) return;
+        if (gate.wanted()) return;
+        if (take != null) return; // Never start a new preview while its predecessor is finalizing.
+        if (!has(Manifest.permission.CAMERA)) {
+            note = "Camera permission was not granted.";
+            redraw();
+            return;
+        }
+        int revision = gate.open(foreground);
+        if (revision < 0) return;
+        cameraText = "Opening";
+        note = "Frame only what participants have agreed to record.";
+        redraw();
+        var future = ProcessCameraProvider.getInstance(host);
+        future.addListener(() -> {
+            if (!gate.accepts(revision) || !foreground || destroyed) return;
+            try {
+                provider = future.get();
+                var view = new PreviewView(host);
+                previewSurface = view;
+                view.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
+                view.setScaleType(PreviewView.ScaleType.FIT_CENTER);
+                viewport.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
+                preview = new Preview.Builder().build();
+                preview.setSurfaceProvider(view.getSurfaceProvider());
+                capture = VideoCapture.withOutput(new Recorder.Builder().setQualitySelector(
+                        QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))).build());
+                int rotation = target.getDisplay() == null ? Surface.ROTATION_0 : target.getDisplay().getRotation();
+                preview.setTargetRotation(rotation);
+                capture.setTargetRotation(rotation);
+                bound = provider.bindToLifecycle(host, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture);
+                hardwareObserver = cameraState -> hardwareChanged(cameraState);
+                bound.getCameraInfo().getCameraState().observeForever(hardwareObserver);
+                view.getPreviewStreamState().observe(host, stream -> {
+                    if (!foreground || !gate.accepts(revision)) return;
+                    previewPlaying = stream == PreviewView.StreamState.STREAMING;
+                    if (previewPlaying && take == null) {
+                        cameraText = "Preview";
+                        if (phase == Phase.CAPTURING) startSegment();
+                    }
+                    redraw();
+                });
+            } catch (Exception failure) {
+                Log.w(TAG, "Could not open a new camera session", failure);
+                disableCamera();
+                note = "Camera did not open. You can record without it.";
+                redraw();
+            }
+        }, host.getMainExecutor());
+    }
+
+    private void hardwareChanged(CameraState state) {
+        if (state == null) return;
+        if (gate.closing() && state.getType() == CameraState.Type.CLOSED) {
+            confirmCameraOff();
+        } else if (gate.wanted() && state.getError() != null) {
+            note = "Camera interrupted. Resume only after checking the scene.";
+            if (phase == Phase.CAPTURING) missingSource = "Camera interrupted; unavailable time is black.";
+            disableCamera();
+        }
+    }
+
+    void detachViewport(FrameLayout target) {
+        if (viewport != target) return;
+        disableCamera();
+        viewport = null;
+        if (phase == Phase.CAPTURING) {
+            micOff();
+            note = "Capture view changed. Turn each input on only when ready.";
+            redraw();
+        }
+    }
+
+    void leaveVideoMode() {
+        if (phase != Phase.READY) return;
+        disableCamera();
+        note = "";
+        redraw();
+    }
+
+    void disableCamera() {
+        if (!gate.wanted() && !gate.closing()) return;
+        if (gate.closing()) return;
+        gate.stop(); // reject pending preview/open/start callbacks before any UI or driver shutdown.
+        previewPlaying = false;
+        cameraText = "Closing…";
+        if (phase == Phase.CAPTURING) note = "Wait for Camera: Off before showing sensitive material.";
+        if (previewSurface != null) {
+            PreviewView removed = previewSurface;
+            removed.getPreviewStreamState().removeObservers(host);
+            if (removed.getParent() instanceof FrameLayout parent) parent.removeView(removed);
+            previewSurface = null;
+        }
+        if (preview != null) preview.setSurfaceProvider(null);
+        cutSegment();
+        if (provider != null && preview != null && capture != null) provider.unbind(preview, capture);
+        preview = null;
+        capture = null;
+        if (bound == null) {
+            confirmCameraOff();
+        } else {
+            // If unbind happened before the camera ever opened, CameraX may already be CLOSED
+            // and emit no new value. Read the state after a turn of its lifecycle executor.
+            Camera previous = bound;
+            handler.postDelayed(() -> {
+                if (destroyed || !gate.closing() || bound != previous) return;
+                CameraState snapshot = previous.getCameraInfo().getCameraState().getValue();
+                if (snapshot != null && snapshot.getType() == CameraState.Type.CLOSED) confirmCameraOff();
+            }, 160);
+        }
+        redraw();
+    }
+
+    private void confirmCameraOff() {
+        if (!gate.closing()) return;
+        detachHardwareObserver();
+        gate.closed();
+        cameraText = "Off";
+        if (phase == Phase.CAPTURING) {
+            note = micArmed ? "Camera stopped. The microphone can still hear you."
+                            : "Camera stopped. Resume only when the scene is safe.";
+        }
+        Log.i(TAG, "camera_closed elapsed_ms=" + elapsed());
+        redraw();
+        maybeExport();
+    }
+
+    private void detachHardwareObserver() {
+        if (bound != null && hardwareObserver != null) {
+            bound.getCameraInfo().getCameraState().removeObserver(hardwareObserver);
+        }
+        hardwareObserver = null;
+        bound = null;
+    }
+
+    private long elapsed() { return startMs == 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - startMs); }
+
+    void begin(boolean enableMic) {
+        if (!foreground || phase != Phase.READY || gate.closing() || !gate.wanted() || !previewPlaying) return;
+        if (enableMic && !has(Manifest.permission.RECORD_AUDIO)) {
+            note = "Microphone permission was not granted. Mute it to start a video without audio.";
+            redraw();
+            return;
+        }
+        if (new StatFs(host.getFilesDir().getAbsolutePath()).getAvailableBytes() < 512L * 1024 * 1024) {
+            note = "Need 512 MB of free storage for an interview video.";
+            redraw(); return;
+        }
+        File nextDir;
+        try {
+            if (!exports.isDirectory() && !exports.mkdirs()) throw new IOException("Cannot create export folder");
+            nextDir = Files.createTempDirectory(host.getCacheDir().toPath(), "recorder-interview-").toFile();
+        } catch (IOException failure) {
+            note = "Could not start a private local session."; redraw(); return;
+        }
+        if (sessionDir != null) clearPrivateDraft(sessionDir);
+        sessionDir = nextDir;
+        canRetry = false;
+        micArmed = enableMic;
+        micText = micArmed ? "Starting" : "Off";
+        clips.clear();
+        attempts = 0;
+        missingSource = "";
+        phase = Phase.CAPTURING;
+        startMs = SystemClock.elapsedRealtime();
+        audioFile = null;
+        host.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        final File run = sessionDir;
+        microphone = new MicrophoneTrack(startMs, new File(run, "speech.wav"),
+                micArmed && has(Manifest.permission.RECORD_AUDIO), handler, new MicrophoneTrack.Listener() {
+            @Override public void micState(String now) {
+                if (sessionDir != run || destroyed) return;
+                if ((now.equals("On") || now.equals("Starting")) && !micArmed) return;
+                if (now.equals("Unavailable")) {
+                    micArmed = false;
+                    microphone.set(false);
+                    missingSource = "Mic unavailable for part of this take.";
+                    note = missingSource;
+                }
+                micText = now;
+                Log.i(TAG, "mic_state=" + now + " elapsed_ms=" + elapsed());
+                redraw();
+            }
+            @Override public void finished(File file, String error) {
+                if (sessionDir != run || destroyed) return;
+                if (error != null) {
+                    if (phase == Phase.CAPTURING) {
+                        phase = Phase.SAVING;
+                        stoppedMs = Math.max(1, elapsed());
+                        disableCamera();
+                        cutSegment();
+                    }
+                    fail(error);
+                    return;
+                }
+                audioFile = file;
+                maybeExport();
+            }
+        });
+        if (previewPlaying && gate.wanted()) startSegment();
+        note = "";
+        handler.removeCallbacks(tick);
+        handler.postDelayed(tick, 250);
+        redraw();
+    }
+
+    private void startSegment() {
+        if (phase != Phase.CAPTURING || !gate.wanted() || !foreground || !previewPlaying || take != null || capture == null) return;
+        final Take next = new Take(new File(sessionDir, String.format(Locale.ROOT, "part-%03d.mp4", ++attempts)));
+        take = next;
+        cameraText = "Starting";
+        try {
+            next.recording = capture.getOutput()
+                    .prepareRecording(host, new FileOutputOptions.Builder(next.file).build())
+                    .start(host.getMainExecutor(), event -> cameraEvent(next, event));
+        } catch (RuntimeException broken) {
+            Log.w(TAG, "Could not start local segment", broken);
+            take = null;
+            missingSource = "A video segment could not start.";
+            disableCamera();
+        }
+        redraw();
+    }
+
+    private void cameraEvent(Take candidate, VideoRecordEvent event) {
+        if (take != candidate) return;
+        if (event instanceof VideoRecordEvent.Start && candidate.cut == Long.MAX_VALUE && gate.wanted() && foreground) {
+            // CameraX Start callback gives an elapsed-time anchor, not the sensor's first-frame
+            // timestamp. A real clap/flash check is required before claiming accurate field sync.
+            candidate.start = elapsed();
+            cameraText = "Recording";
+            Log.i(TAG, "video_start elapsed_ms=" + candidate.start);
+            redraw();
+        }
+        if (!(event instanceof VideoRecordEvent.Finalize)) return;
+        var finalized = (VideoRecordEvent.Finalize) event;
+        long millis = finalized.getRecordingStats().getRecordedDurationNanos() / 1_000_000L;
+        if (candidate.start >= 0 && millis > 0 && candidate.file.length() > 0
+                && (!finalized.hasError() || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)) {
+            long end = Math.min(candidate.cut, candidate.start + millis);
+            if (end > candidate.start) clips.add(new SessionTimeline.Segment(candidate.file, candidate.start, end));
+        }
+        if (finalized.hasError()) {
+            Log.w(TAG, "local camera finalize status=" + finalized.getError());
+            if (candidate.cut == Long.MAX_VALUE || finalized.getError() != VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE) {
+                missingSource = "Video was interrupted; missing time is shown in black.";
+            }
+        }
+        take = null;
+        if (gate.wanted() && phase == Phase.CAPTURING) {
+            note = "Camera recording stopped. Open the camera again only when ready.";
+            disableCamera(); // explicit restart only, including resource or encoder failures
+        }
+        redraw();
+        maybeExport();
+    }
+
+    private void cutSegment() {
+        if (take != null && take.cut == Long.MAX_VALUE) {
+            take.cut = phase == Phase.SAVING ? stoppedMs : elapsed();
+            Log.i(TAG, "video_cut elapsed_ms=" + take.cut);
+            if (take.recording != null) take.recording.stop();
+        }
+    }
+
+    void finishRecording() {
+        if (phase != Phase.CAPTURING) return;
+        stoppedMs = Math.max(100, elapsed());
+        phase = Phase.SAVING;
+        microphone.finish(stoppedMs);
+        micArmed = false;
+        if (!micText.equals("Off")) micText = "Closing";
+        disableCamera();
+        cutSegment();
+        note = "Finishing and checking one local MP4…";
+        redraw();
+        maybeExport();
+    }
+
+    private void maybeExport() {
+        if (destroyed || phase != Phase.SAVING || take != null || gate.closing() || audioFile == null || exporter != null) return;
+        Log.i(TAG, "session_timeline_ms=" + stoppedMs);
+        for (SessionTimeline.Part part : SessionTimeline.plan(stoppedMs, clips)) {
+            Log.i(TAG, (part.black() ? "black " : "video ") + part.startMs + " " + part.endMs);
+        }
+        String date = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        File result = new File(exports, "interview-" + date + "-" + UUID.randomUUID().toString().substring(0, 8) + ".mp4");
+        try {
+            exporter = SessionExport.start(host, sessionDir, audioFile, stoppedMs, clips, result, (mp4, error) -> {
+                if (destroyed) return;
+                if (error != null) { fail(error); return; }
+                latest = mp4;
+                latestDuration = stoppedMs;
+                clearPrivateDraft(sessionDir);
+                sessionDir = null;
+                ready(missingSource);
+            });
+        } catch (IOException | RuntimeException failure) {
+            Log.e(TAG, "Error preparing MP4", failure);
+            fail("Could not prepare the local MP4.");
+        }
+    }
+
+    private void fail(String error) {
+        // Never show half-written output. A verified set of private sources can be retried.
+        canRetry = audioFile != null && audioFile.isFile() && sessionDir != null && sessionDir.isDirectory();
+        ready(error + " No new MP4 saved.");
+    }
+
+    void retrySave() {
+        if (phase != Phase.READY || !foreground || !canRetry || gate.closing() || sessionDir == null) return;
+        canRetry = false;
+        phase = Phase.SAVING;
+        note = "Saving one local MP4…";
+        redraw();
+        maybeExport();
+    }
+
+    private void ready(String result) {
+        exporter = null;
+        microphone = null;
+        phase = Phase.READY;
+        micText = "Off";
+        note = result;
+        host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        redraw();
+    }
+
+    private static void clearPrivateDraft(File owned) {
+        if (owned == null) return;
+        File[] children = owned.listFiles();
+        if (children != null) for (File f : children) if (f.isFile()) f.delete();
+        owned.delete();
+    }
+
+
+    void handoff(boolean share) {
+        if (!foreground || phase != Phase.READY || latest == null || !latest.isFile()) return;
+        var uri = FileProvider.getUriForFile(host, host.getPackageName() + ".recorder.interview", latest);
+        var target = share
+                ? new Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
+                : new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4");
+        target.setClipData(ClipData.newRawUri("Interview MP4", uri));
+        target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            host.startActivity(Intent.createChooser(target, share ? "Share this local MP4" : "Open this local MP4"));
+        } catch (ActivityNotFoundException | SecurityException absent) {
+            note = "No compatible app is available to open this MP4.";
+            redraw();
+        }
+    }
+}

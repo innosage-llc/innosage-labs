@@ -19,6 +19,8 @@ import { DetailShell } from './ui/DetailShell';
 import { LibraryView, type LibraryViewHandle } from './ui/library-view';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { RecordView } from './ui/record-view';
+import { useInterviewVideo } from './ui/interview-video';
+import { createCaptureInterlock } from './ui/interviewCaptureGuard';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
 import { timestampM4AFilename } from './audioShareFilename';
@@ -142,6 +144,14 @@ function RecorderScreen() {
     return () => { current = false; };
   }, [session]);
   const { phase, message } = capture;
+  const [captureInterlock] = useState(createCaptureInterlock);
+  const audioClaim = useRef<symbol | null>(null);
+  const interview = useInterviewVideo(destination === 'record' && phase === 'idle', parkPlayback, captureInterlock);
+  useEffect(() => {
+    if (phase === 'idle' && session.getSnapshot().phase === 'idle') releaseAudioClaim();
+  }, [phase]);
+  const interviewBusy = interview?.selected === true && interview.phase !== 'idle';
+  const canNavigate = !interviewBusy && canSwitchDestination(phase);
   const setCapturePhase = session.setPhase;
   const setMessage = session.setMessage;
   const playRequest = useRef(0);
@@ -226,7 +236,8 @@ function RecorderScreen() {
     : serviceState === 'loading' ? 'Loading…' : 'Unavailable';
 
   function navigate(next: RootDestination) {
-    if (!canSwitchDestination(session.getSnapshot().phase) || next === destination) return;
+    if (interviewBusy || !canSwitchDestination(session.getSnapshot().phase) || next === destination) return;
+    interview?.leave();
     dispatchHandoff({ type: 'leave' });
     setDetailUri(undefined);
     setDestination(next);
@@ -401,16 +412,27 @@ function RecorderScreen() {
     }
   }
 
+  function releaseAudioClaim() {
+    if (audioClaim.current === null) return;
+    captureInterlock.release(audioClaim.current);
+    audioClaim.current = null;
+  }
+
   async function start() {
     if (session.getSnapshot().phase !== 'idle') return;
+    const acquired = captureInterlock.tryClaim();
+    if (acquired === null) return;
+    audioClaim.current = acquired;
     dispatchHandoff({ type: 'reset' });
     ++playRequest.current;
     cancelAndroidPlayRequest();
-    await session.start();
+    try { await session.start(); }
+    finally { if (session.getSnapshot().phase === 'idle') releaseAudioClaim(); }
   }
 
   async function stop() {
-    await session.stop();
+    try { await session.stop(); }
+    finally { if (session.getSnapshot().phase === 'idle') releaseAudioClaim(); }
   }
 
   function cancelAndroidPlayRequest() {
@@ -487,13 +509,16 @@ function RecorderScreen() {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!canSwitchDestination(phase)) return true;
+      if (!canNavigate || interview?.selected) {
+        if (canNavigate && interview?.selected) interview.leave();
+        return true;
+      }
       if (destination === 'record') return false;
       navigate('record');
       return true;
     });
     return () => subscription.remove();
-  }, [destination, phase]);
+  }, [destination, phase, canNavigate, interview]);
 
   const showSavedFeedback = hasSavedFeedback(phase, handoff.savedUri, message);
   const positiveNotice = showSavedFeedback
@@ -520,7 +545,7 @@ function RecorderScreen() {
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };
 
   return (
-    <RootShell selected={destination} onSelect={navigate} enabled={canSwitchDestination(phase)}
+    <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
       libraryImport={emptyLibraryImport ? undefined : libraryImport}>
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
         <Modal onRequestClose={closeDeletionRecovery}>
@@ -569,12 +594,16 @@ function RecorderScreen() {
           fullWidth={false} onPress={viewSavedRecording} /> : null}
       </View> : null}
       {destination === 'record' ? <RecordView
-        phase={phase}
-        message={message}
-        durationMillis={durationMillis}
-        savedUri={handoff.savedUri}
-        savedRecording={summaries.find(item => item.uri === handoff.savedUri)}
-        onPressRecord={phase === 'recording' ? stop : start}
+        phase={interview?.selected ? interview.phase : phase}
+        message={interview?.selected ? '' : message}
+        durationMillis={interview?.selected ? interview.durationMillis : durationMillis}
+        savedUri={interview?.selected ? undefined : handoff.savedUri}
+        savedRecording={interview?.selected ? undefined : summaries.find(item => item.uri === handoff.savedUri)}
+        captureOptions={interview?.options}
+        readyAccessory={interview?.readyAccessory}
+        savedAccessory={interview?.savedAccessory}
+        recordDisabled={interview?.recordDisabled}
+        onPressRecord={interview?.selected ? interview.pressRecord : phase === 'recording' ? stop : start}
         onViewInLibrary={viewSavedRecording}
       /> : destination === 'settings' ? Platform.OS !== 'web' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>

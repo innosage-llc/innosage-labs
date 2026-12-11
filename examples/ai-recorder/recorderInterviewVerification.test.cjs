@@ -1,0 +1,56 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const appConfig = require('./app.config');
+const base = require('./app.json').expo;
+
+function checkConfig(env, action) {
+  const keys = [
+    'RECORDER_ANDROID_INTERVIEW_VERIFICATION', 'RECORDER_STAGING_ANDROID_RELEASE',
+    'RECORDER_PARITY_ANDROID_RELEASE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE',
+    'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
+    'RECORDER_IOS_VOICE_ENVIRONMENT', 'RECORDER_IOS_INTERNAL_TESTFLIGHT',
+    'EXPO_PUBLIC_RECORDER_GATEWAY_URL', 'EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL',
+  ];
+  const snapshot = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  for (const key of keys) delete process.env[key];
+  Object.assign(process.env, env);
+  try { return action(); }
+  finally {
+    for (const key of keys) {
+      if (snapshot[key] === undefined) delete process.env[key];
+      else process.env[key] = snapshot[key];
+    }
+  }
+}
+
+test('ordinary builds keep the Recorder identity, platforms and Android permissions unchanged', () => {
+  checkConfig({}, () => assert.deepEqual(appConfig({ config: base }), base));
+});
+
+test('explicit camera verification is Android-only and cannot replace normal Recorder', () => {
+  checkConfig({ RECORDER_ANDROID_INTERVIEW_VERIFICATION: '1' }, () => {
+    const config = appConfig({ config: base });
+    assert.deepEqual(config.platforms, ['android']);
+    assert.notEqual(config.android.package, base.android.package);
+    assert.equal(config.android.allowBackup, false);
+    assert.match(config.name, /Camera Preview/);
+    assert.deepEqual(base.platforms, ['android', 'ios', 'web']);
+  });
+});
+
+test('camera verification rejects public-store, staged or service-configured builds', () => {
+  for (const [key, value] of [
+    ['RECORDER_STAGING_ANDROID_RELEASE', '1'],
+    ['RECORDER_PARITY_ANDROID_RELEASE', '1'],
+    ['EXPO_PUBLIC_RECORDER_ANDROID_STORE', '1'],
+    ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', '1'],
+    ['EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES', '1'],
+    ['RECORDER_IOS_VOICE_ENVIRONMENT', 'staging'],
+    ['RECORDER_IOS_INTERNAL_TESTFLIGHT', '1'],
+    ['EXPO_PUBLIC_RECORDER_GATEWAY_URL', 'https://example.invalid'],
+    ['EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL', 'https://example.invalid'],
+  ]) {
+    checkConfig({ RECORDER_ANDROID_INTERVIEW_VERIFICATION: '1', [key]: value }, () =>
+      assert.throws(() => appConfig({ config: base }), /isolated local Android verification/));
+  }
+});
