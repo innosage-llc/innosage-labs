@@ -1,6 +1,9 @@
 const { staging, production } = require('./recorder-free-targets.json');
+const { packagedAndroidPreview } = require('./android-packaging.cjs');
 
 module.exports = ({ config }) => {
+  const packagedPreview = packagedAndroidPreview(config, process.env);
+  if (packagedPreview) return packagedPreview;
   const parityRelease = process.env.RECORDER_PARITY_ANDROID_RELEASE === '1';
   const stagingRelease = process.env.RECORDER_STAGING_ANDROID_RELEASE === '1';
   const iosVoice = process.env.RECORDER_IOS_VOICE_ENVIRONMENT;
@@ -21,7 +24,16 @@ module.exports = ({ config }) => {
         process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production) {
       throw new Error('A public store build requires Production Free only and a single platform.');
     }
-    if (androidStore) return { ...config, platforms: ['android'] };
+    if (androidStore) {
+      const commit = process.env.EAS_BUILD_GIT_COMMIT_HASH;
+      return {
+        ...config,
+        platforms: ['android'],
+        ...(process.env.EAS_BUILD_PROFILE === 'playstore' && commit
+          ? { plugins: [...(config.plugins ?? []), ['./plugins/withRecorderAndroidReleaseStamp', { commit }]] }
+          : {}),
+      };
+    }
   }
   if (iosStore || internalTestFlight) {
     return {

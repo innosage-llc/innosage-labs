@@ -17,6 +17,9 @@ The `testflight` iOS and `playstore` Android build profiles use Production Free 
 
 Existing Android development and service-selection builds keep their configured services.
 
+Use the [Android packaging guide](docs/android-packaging.md) for Staging PR/main APKs
+and the existing Play release with an exact-artifact handoff.
+
 ## Share a saved recording
 
 In the Android or iOS Library, find a saved or imported recording and tap
