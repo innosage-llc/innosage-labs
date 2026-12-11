@@ -1,7 +1,12 @@
 import type { RecordingSummary } from './recording-display';
 
 export type InterviewVideo = { id: string; createdAt: number; durationMs: number };
-const videoId = /^interview-\d{8}-\d{6}-[0-9a-f]{8}\.mp4$/;
+const videoId = /^interview-\d{8}-\d{6}-[0-9a-f]{8}\.mp4(?![\s\S])/;
+
+export function interviewAudioFilename(id: string) {
+  if (!videoId.test(id)) throw new Error('Choose a saved video first.');
+  return id.slice(0, -4) + '.m4a';
+}
 
 export function isInterviewVideo(value: InterviewVideo) {
   return videoId.test(value.id) && Number.isFinite(value.createdAt)

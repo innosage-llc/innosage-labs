@@ -8,7 +8,7 @@ Both completed audio and video take you to the new item in the on-device Library
 
 ## Build boundary
 
-Camera implementation and permission are enabled only with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app and rejects staging, store, and configured Recorder gateway inputs. The camera feature requires Android 10+ and the verification build caps takes at five minutes. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
+Camera implementation and permission are enabled only with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app, and it is local-only by default. The temporary Staging-only recovery bridge is documented below. The camera feature requires Android 10+ and the verification build caps takes at five minutes. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
 
 From a fresh worktree with a compatible JDK and Android SDK:
 
@@ -42,3 +42,29 @@ python3 modules/recorder-interview/host-tests/verify_export.py fixture.mp4 10.17
 ## Device acceptance
 
 Use synthetic material. Test audio-only capture and its automatic Library handoff before selecting the camera. Check portrait and landscape, then save a second take; cold-open the Library and play the earlier item. Film a dummy A card, pause and wait for Camera off, change to B, resume, then save. Check that playback and seeking show A, a truly black elapsed interval, and B. Check that muting while the camera is off adds silence without shrinking the timeline, and that background/return does not reopen either input. Use a hand clap or simultaneous visual/audio cue on both sides of the gap to gauge A/V alignment, and verify small text at arm's length. Emulators exercise app wiring and decoded output, not physical sensor-release latency or microphone fidelity.
+
+### Temporary Staging subtitle bridge for a v68 installation
+
+The local-only preview does not have a Free transcription gateway. For the
+same-package verification upgrade only, add these two variables to the camera
+verification recipe (keep them through both Expo prebuild and the JS bundle):
+
+```sh
+export EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE=1
+export EXPO_PUBLIC_RECORDER_GATEWAY_URL="$(node -p "require('./recorder-free-targets.json').staging")"
+```
+
+This selects Android version code 69 for the existing preview ID. Verify
+the existing signer certificate before distributing an in-place update; do not
+uninstall or clear app data. The approved Staging Free URL is mandatory, and
+production, store, and profile flags are incompatible with this bridge.
+Other previews remain local-only.
+
+In **Library**, open the saved interview and tap **Transcribe audio**. This
+locally extracts one stable AAC copy with its original MP4 timing offset;
+it doesn't upload or change the original video. Tap **Send audio and transcribe**
+to explicitly submit that audio to Staging Free. Once the timed transcript is
+saved, use **More recording actions → Save subtitles (.srt)** and choose a
+location. Reopening the interview reuses the same prepared audio and its saved
+transcription status. A recording without an audio track cannot produce
+subtitles. Use synthetic speech for staging tests, not a confidential interview.

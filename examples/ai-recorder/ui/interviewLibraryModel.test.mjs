@@ -25,3 +25,15 @@ test('only an explicit successful commit opens Library at the newly saved item',
   assert.equal(ignored, saved);
   assert.equal(handoffReducer(saved, { type: 'located', id: saved.request.id }).request.located, true);
 });
+
+
+test('audio derivation has one permanent name per saved video; paths and drafts are invalid', async () => {
+  const { interviewAudioFilename } = await import('./interviewLibraryModel.ts');
+  assert.equal(interviewAudioFilename('interview-20261211-173000-c6800001.mp4'),
+    'interview-20261211-173000-c6800001.m4a');
+  assert.notEqual(interviewAudioFilename('interview-20261211-173000-c6800001.mp4'),
+    interviewAudioFilename('interview-20261211-173000-c6800002.mp4'));
+  for (const id of ['../interview-20261211-173000-c6800001.mp4', 'part-001.mp4', 'interview-20261211-173000-c6800001.mp4\n']) {
+    assert.throws(() => interviewAudioFilename(id), /saved video/i);
+  }
+});

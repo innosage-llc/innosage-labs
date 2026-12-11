@@ -2,10 +2,12 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const appConfig = require('./app.config');
 const base = require('./app.json').expo;
+const { staging, production } = require('./recorder-free-targets.json');
+const stageFlag = 'EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE';
 
 function checkConfig(env, action) {
   const keys = [
-    'RECORDER_ANDROID_INTERVIEW_VERIFICATION', 'RECORDER_STAGING_ANDROID_RELEASE',
+    stageFlag, 'RECORDER_ANDROID_INTERVIEW_VERIFICATION', 'RECORDER_STAGING_ANDROID_RELEASE',
     'RECORDER_PARITY_ANDROID_RELEASE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE',
     'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
     'RECORDER_IOS_VOICE_ENVIRONMENT', 'RECORDER_IOS_INTERNAL_TESTFLIGHT',
@@ -52,5 +54,36 @@ test('camera verification rejects public-store, staged or service-configured bui
   ]) {
     checkConfig({ RECORDER_ANDROID_INTERVIEW_VERIFICATION: '1', [key]: value }, () =>
       assert.throws(() => appConfig({ config: base }), /isolated local Android verification/));
+  }
+});
+
+
+test('temporary Stage bridge upgrades v68 in-place with exact Staging only', () => {
+  const bridge = {
+    RECORDER_ANDROID_INTERVIEW_VERIFICATION: '1',
+    [stageFlag]: '1',
+    EXPO_PUBLIC_RECORDER_GATEWAY_URL: staging,
+  };
+  checkConfig(bridge, () => {
+    const result = appConfig({ config: base });
+    assert.equal(result.android.package, 'co.innosage.labs.airecorder.cameraverify');
+    assert.equal(result.android.versionCode, 69);
+    assert.equal(result.android.allowBackup, false);
+    assert.deepEqual(result.platforms, ['android']);
+  });
+  for (const [key, value] of [
+    ['RECORDER_ANDROID_INTERVIEW_VERIFICATION', '0'],
+    ['EXPO_PUBLIC_RECORDER_GATEWAY_URL', ''],
+    ['EXPO_PUBLIC_RECORDER_GATEWAY_URL', staging.replace(':8443', '')],
+    ['EXPO_PUBLIC_RECORDER_GATEWAY_URL', staging + '/'],
+    ['EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL', production],
+    ['EXPO_PUBLIC_RECORDER_ANDROID_STORE', '1'],
+    ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', '1'],
+    ['RECORDER_STAGING_ANDROID_RELEASE', '1'],
+    ['RECORDER_PARITY_ANDROID_RELEASE', '1'],
+    ['EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES', '1'],
+  ]) {
+    checkConfig({ ...bridge, [key]: value }, () =>
+      assert.throws(() => appConfig({ config: base }), /camera|Camera|Staging|Production/));
   }
 });

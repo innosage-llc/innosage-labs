@@ -20,7 +20,7 @@ import { LibraryView, type LibraryViewHandle } from './ui/library-view';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { RecordView } from './ui/record-view';
 import { useInterviewVideo } from './ui/interview-video';
-import { interviewKey, interviewSummary, type InterviewVideo } from './ui/interviewLibraryModel';
+import { interviewAudioFilename, interviewKey, interviewSummary, type InterviewVideo } from './ui/interviewLibraryModel';
 import { createCaptureInterlock } from './ui/interviewCaptureGuard';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
@@ -39,12 +39,13 @@ import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
 import { getCaptureSession, readCaptureMetadata } from './captureOwner';
 import { gatewayAvailable } from './GatewayConnection';
-import { publicStore } from './ReleaseMode';
+import { publicStore, stagingInterviewBridge } from './ReleaseMode';
 import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletions } from './recordingDeletion';
 
 // Web launch/navigation is supported; native filesystem capture/import is not.
 // Never construct the native Directory at Web module initialization.
 const recordings = Platform.OS === 'web' ? undefined : new Directory(Paths.document, 'recordings');
+const interviewAudio = stagingInterviewBridge ? new Directory(Paths.document, 'recorder-interview-audio') : undefined;
 
 function listRecordings() {
   if (!recordings?.exists) return [];
@@ -172,10 +173,16 @@ function RecorderScreen() {
   const [detailUri, setDetailUri] = useState<string>();
   const [videoDetailId, setVideoDetailId] = useState<string>();
   const videoDetail = videos?.find(item => item.id === videoDetailId);
+  const [videoAudioDetail, setVideoAudioDetail] = useState<{ clip: InterviewVideo; file: File }>();
+  const activeVideoAudio = videoAudioDetail?.file.uri === detailUri ? videoAudioDetail : undefined;
   const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [, refreshDetail] = useReducer((revision: number) => revision + 1, 0);
-  const detailRecording = summaries.find(recording => recording.uri === detailUri);
-  const detailFile = files.find(file => file.uri === detailUri);
+  const detailRecording = activeVideoAudio ? {
+    ...interviewSummary(activeVideoAudio.clip),
+    uri: activeVideoAudio.file.uri,
+    label: activeVideoAudio.clip.id.slice(0, -4),
+  } : summaries.find(recording => recording.uri === detailUri);
+  const detailFile = activeVideoAudio?.file ?? files.find(file => file.uri === detailUri);
   const detailDeletePending = !!detailFile && recordingDeletionPending(detailFile);
   const [playingFile, setPlayingFile] = useState<string>();
   const androidPlayRequested = useRef<{ status: typeof playback; deadline: number } | undefined>(undefined);
@@ -238,7 +245,7 @@ function RecorderScreen() {
 
   useEffect(() => {
     let current = true;
-    void selectedService()
+    void (stagingInterviewBridge ? Promise.resolve('staging' as const) : selectedService())
       .then(id => {
         if (!current) return;
         setServiceLabel(services[id].label);
@@ -270,12 +277,14 @@ function RecorderScreen() {
     dispatchHandoff({ type: 'leave' });
     setDetailUri(undefined);
     setVideoDetailId(undefined);
+    setVideoAudioDetail(undefined);
     setDestination(next);
     setMessage('');
   }
 
   function openRecording(uri: string, existingFile?: File) {
     if (session.getSnapshot().phase !== 'idle') return;
+    setVideoAudioDetail(undefined);
     const clip = videos?.find(item => interviewKey(item.id) === uri);
     if (clip) {
       parkPlayback();
@@ -312,6 +321,8 @@ function RecorderScreen() {
     pendingSeek.current = undefined;
     setSeekPosition(undefined);
     setDetailUri(undefined);
+    setVideoAudioDetail(undefined);
+    if (activeVideoAudio) setVideoDetailId(activeVideoAudio.clip.id);
     setMessage('');
   }
 
@@ -415,6 +426,36 @@ function RecorderScreen() {
       importAttempt.current = null;
       setCapturePhase('idle');
     }
+  }
+
+  async function prepareInterviewAudio(clip: InterviewVideo, source: string) {
+    if (!interviewAudio || !gatewayAvailable('staging')) {
+      throw new Error('Staging transcription is not available in this build.');
+    }
+    if (session.getSnapshot().phase !== 'idle' || importAttempt.current) return;
+    const name = interviewAudioFilename(clip.id);
+    const file = new File(interviewAudio, name);
+    const controller = new AbortController();
+    importAttempt.current = controller;
+    setCapturePhase('importing');
+    try {
+      const video = new File(source);
+      if (video.name !== clip.id || !video.exists) throw new Error('This local video is not available.');
+      // Reuse one derivative and speech operation on reopening. The MP4 branch only reads
+      // the original and commits the AAC plus its movie-time offset before opening Transcript.
+      if (!file.exists) await importNativeSubtitleMedia(video, clip.id, interviewAudio, name, controller.signal);
+      controller.signal.throwIfAborted();
+      if (!file.size) throw new Error('The audio track is empty.');
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      throw new Error(error instanceof Error && error.message === 'This local video is not available.'
+        ? error.message : subtitleMediaMessage(error));
+    } finally {
+      importAttempt.current = null;
+      setCapturePhase('idle');
+    }
+    openRecording(file.uri, file);
+    setVideoAudioDetail({ clip, file });
   }
 
   async function shareAudio(file: File, label: string) {
@@ -596,7 +637,8 @@ function RecorderScreen() {
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
       libraryImport={emptyLibraryImport ? undefined : libraryImport}>
-      {videoDetail && interview ? interview.detail(videoDetail, () => setVideoDetailId(undefined)) : null}
+      {videoDetail && interview ? interview.detail(videoDetail, () => setVideoDetailId(undefined),
+        stagingInterviewBridge ? prepareInterviewAudio : undefined) : null}
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
         <Modal onRequestClose={closeDeletionRecovery}>
           <DetailShell title={detailRecording.label} compactBack compactRecording backLabel="Back to Library"
@@ -617,10 +659,10 @@ function RecorderScreen() {
         recordingTitle={detailRecording.label}
         recordingSummary={detailRecording}
         editCopy={editDetailCopy}
-        backLabel="Back to Library"
+        backLabel={activeVideoAudio ? 'Back to video' : 'Back to Library'}
         onClose={closeRecording}
         onDeletionPending={refreshDetail}
-        onCopyRecording={text => copyForTranscript(detailFile, text)}
+        onCopyRecording={activeVideoAudio ? undefined : text => copyForTranscript(detailFile, text)}
         workspace={{
           player: <CompactRecordingPlayer title={detailRecording.label} seek={seek}
             duration={detailRecording.durationSeconds} playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
@@ -628,10 +670,10 @@ function RecorderScreen() {
           duration: seek?.max, seekTo: seek ? seekToTime : undefined, pause: parkPlayback,
           disabled: phase !== 'idle', message,
           share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(detailFile, detailRecording.label); } },
-          remove: () => { void removeRecording(detailFile, detailRecording.label); },
+          remove: activeVideoAudio ? undefined : () => { void removeRecording(detailFile, detailRecording.label); },
         }}
       /> : null}
-      {!publicStore && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
+      {!publicStore && !stagingInterviewBridge && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
       {phase === 'recording' && destination !== 'record' ? <View style={[styles.recordingBanner, { backgroundColor: palette.liveContainer, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.outlineVariant }]}>
         <View style={{ flex: 1 }}>
           <Text accessibilityLiveRegion="polite" style={{ color: palette.onLiveContainer, fontWeight: '700', fontVariant: ['tabular-nums'] }}>Recording · {formatRecordingTime(durationMillis / 1000)}</Text>
@@ -658,7 +700,7 @@ function RecorderScreen() {
       /> : destination === 'settings' ? Platform.OS !== 'web' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>
           <View style={[styles.iosGroup, { backgroundColor: palette.surfaceContainerLow, borderColor: palette.outlineVariant }]}>
-            {publicStore ? (
+            {publicStore || stagingInterviewBridge ? (
               <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs }}>
                 <Text accessibilityRole="header" style={[typography.body, { color: palette.text, fontWeight: '600' }]}>Transcription service</Text>
                 <Text style={[typography.body, { color: palette.muted }]}>{currentServiceText}</Text>

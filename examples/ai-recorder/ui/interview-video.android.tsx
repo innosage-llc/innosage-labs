@@ -43,6 +43,7 @@ type InterviewModule = {
   videoPoster(id: string): Promise<string | null>;
   playVideo(id: string): Promise<boolean>;
   shareVideo(id: string): Promise<boolean>;
+  savedVideoUri(id: string): Promise<string | null>;
 };
 
 type PreviewHandle = { openCamera(epoch: number): Promise<void> };
@@ -419,7 +420,8 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
 
   return {
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
-    detail: (clip, closeDetail) => <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} />,
+    detail: (clip, closeDetail, prepareAudio) =>
+      <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio} />,
   };
 }
 
@@ -439,7 +441,10 @@ function Floating({ label, status, icon, disabled, slashed, id, onPress }: {
   </Pressable>;
 }
 
-function InterviewDetail({ clip, close, service }: { clip: InterviewVideo; close: () => void; service: InterviewModule }) {
+function InterviewDetail({ clip, close, service, prepareAudio }: {
+  clip: InterviewVideo; close: () => void; service: InterviewModule;
+  prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>;
+}) {
   const [image, setImage] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -452,6 +457,22 @@ function InterviewDetail({ clip, close, service }: { clip: InterviewVideo; close
     return () => { mounted.current = false; };
   }, [clip.id, service]);
   const when = new Date(clip.createdAt);
+  async function openAudio() {
+    if (!prepareAudio || action.current) return;
+    action.current = true;
+    setBusy(true);
+    setNote('');
+    try {
+      const source = await service.savedVideoUri(clip.id);
+      if (!source) throw new Error('This local video is not available.');
+      if (mounted.current) await prepareAudio(clip, source);
+    } catch (error) {
+      if (mounted.current) setNote(error instanceof Error ? error.message : 'Could not prepare audio. Try again.');
+    } finally {
+      action.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   function run(share: boolean) {
     if (action.current) return;
     action.current = true;
@@ -464,8 +485,9 @@ function InterviewDetail({ clip, close, service }: { clip: InterviewVideo; close
       if (mounted.current) setNote('This local video is not available.');
     }).finally(() => { action.current = false; if (mounted.current) setBusy(false); });
   }
-  return <Modal onRequestClose={close}>
-    <DetailShell title="Interview video" backLabel="Back to Library" compactBack onBack={close}>
+  const closeDetail = () => { if (!action.current) close(); };
+  return <Modal onRequestClose={closeDetail}>
+    <DetailShell title="Interview video" backLabel="Back to Library" compactBack onBack={closeDetail} backDisabled={busy}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Pressable style={styles.poster} accessibilityRole="button" accessibilityLabel="Play video" disabled={busy}
           testID="interview-play" onPress={() => run(false)}>
@@ -477,6 +499,12 @@ function InterviewDetail({ clip, close, service }: { clip: InterviewVideo; close
         </Text>
         <Text style={[typography.dayLabel, { color: palette.muted }]}>{when.toLocaleDateString()} · {recordingTimeLabel(when, 'second')}</Text>
         {note ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onErrorContainer }]}>{note}</Text> : null}
+        {prepareAudio ? <>
+          <ActionButton title="Transcribe audio" variant="primary" disabled={busy} onPress={() => { void openAudio(); }} />
+          <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>
+            Prepare audio on this device. Only audio goes to Staging when you confirm. The original MP4 stays here.
+          </Text>
+        </> : null}
         <ActionButton title="Share" icon="share" variant="tonal" disabled={busy} onPress={() => run(true)} />
       </ScrollView>
     </DetailShell>

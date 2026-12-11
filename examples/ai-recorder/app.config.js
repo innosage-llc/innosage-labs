@@ -8,16 +8,23 @@ module.exports = ({ config }) => {
   const internalTestFlight = process.env.RECORDER_IOS_INTERNAL_TESTFLIGHT === '1';
   const iosStore = process.env.EXPO_PUBLIC_RECORDER_IOS_APP_STORE === '1';
   const androidStore = process.env.EXPO_PUBLIC_RECORDER_ANDROID_STORE === '1';
-  if (process.env.RECORDER_ANDROID_INTERVIEW_VERIFICATION === '1') {
+  const cameraPreview = process.env.RECORDER_ANDROID_INTERVIEW_VERIFICATION === '1';
+  const cameraBridge = process.env.EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE === '1';
+  if (cameraBridge && !cameraPreview) throw new Error('The Staging bridge requires the camera preview package.');
+  if (cameraPreview) {
     if (parityRelease || stagingRelease || iosVoice || localVoiceProfiles || internalTestFlight ||
-        iosStore || androidStore || process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL ||
-        process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL) {
+        iosStore || androidStore || process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL) {
       throw new Error('Camera preview requires an isolated local Android verification build.');
+    }
+    const gateway = process.env.EXPO_PUBLIC_RECORDER_GATEWAY_URL;
+    if (cameraBridge ? gateway !== staging : !!gateway) {
+      throw new Error(cameraBridge ? 'The camera bridge requires the exact Staging Free gateway.'
+        : 'Camera preview requires an isolated local Android verification build.');
     }
     return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'], android: {
       ...config.android, package: 'co.innosage.labs.airecorder.cameraverify', allowBackup: false,
       // The separately installed preview must upgrade its previous verification build without touching Recorder.
-      versionCode: 68,
+      versionCode: cameraBridge ? 69 : 68,
     } };
   }
   if (internalTestFlight && (iosStore || androidStore || parityRelease || stagingRelease ||

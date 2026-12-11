@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import androidx.activity.ComponentActivity
@@ -88,6 +89,12 @@ class RecorderInterviewModule : Module() {
           } finally { image.recycle() }
         }
       }.getOrNull()
+    }
+    // Resolve a validated, finalized app-private MP4 only. Draft chunks and external paths are never exposed.
+    AsyncFunction("savedVideoUri") { id: String ->
+      if (!enabled()) return@AsyncFunction null
+      val files = appContext.reactContext?.filesDir ?: return@AsyncFunction null
+      InterviewStore(files).findSaved(id)?.let { Uri.fromFile(it).toString() }
     }
     AsyncFunction("playVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false
