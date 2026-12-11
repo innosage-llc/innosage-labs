@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.activityresult.AppContextActivityResultContract
@@ -125,7 +126,19 @@ class TranscriptExportModule : Module() {
     }
     AsyncFunction("readSidecar") { name: String ->
       require(File(name).name == name && listOf(".m4a.original.txt", ".m4a.revision.txt", ".m4a.speakers.json").any { name.endsWith(it) })
-      val file = File(File(appContext.persistentFilesDirectory, "recordings"), name)
+      val root = appContext.persistentFilesDirectory
+      val context = appContext.reactContext
+      val isolated = context != null && (context.packageName == "co.innosage.labs.airecorder.cameraverify" ||
+        (Regex("""co\.innosage\.labs\.airecorder\.main\.c[a-f0-9]{12}""").matches(context.packageName) &&
+          (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0))
+      val interview = isolated &&
+        Regex("""interview-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\.m4a\.(?:original\.txt|revision\.txt|speakers\.json)""").matches(name)
+      val file = File(File(root, if (interview) "recorder-interview-audio" else "recordings"), name)
+      if (interview) {
+        // The bridge's one hidden audio derivative has a fixed local owner. Do not
+        // accept a caller-supplied directory or follow a path outside that owner.
+        require(file.canonicalFile == File(File(root.canonicalFile, "recorder-interview-audio"), name))
+      }
       if (file.isMissing()) null else file.inputStream().use { InputStreamReader(it, Charsets.UTF_8.newDecoder()).readText() }
     }
     AsyncFunction("pruneSnapshots") Coroutine { ->

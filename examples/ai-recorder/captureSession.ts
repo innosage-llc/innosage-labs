@@ -18,6 +18,7 @@ type Dependencies = {
   beforeStop?: () => void;
   didStart?: (recordedAt: number) => void;
   save: (url: string) => Promise<string>;
+  retrySave?: (url: string) => Promise<string>;
   permissionMessage: (canAskAgain: boolean) => string;
   savedMessage: string;
 };
@@ -38,6 +39,7 @@ export class CaptureSession {
   private activeCapture = false;
   private enrollment?: EnrollmentCapture;
   private finishedUrls = new Set<string>();
+  private pendingSave?: string;
   // Keep the completion subscription with the owner, including between screen mounts.
   private completionSubscription;
 
@@ -88,6 +90,7 @@ export class CaptureSession {
 
   async start(clip?: EnrollmentCapture) {
     if (this.snapshot.phase !== 'idle') return;
+    this.pendingSave = undefined;
     this.update({ phase: 'starting', message: '', savedUri: undefined });
     try {
       const permission = await this.dependencies.microphone();
@@ -142,6 +145,24 @@ export class CaptureSession {
     }
   }
 
+  canRetrySave() { return this.snapshot.phase === 'idle' && this.pendingSave !== undefined; }
+
+  async retryLastSave() {
+    const url = this.pendingSave;
+    const retry = this.dependencies.retrySave;
+    if (!url || !retry || this.snapshot.phase !== 'idle') return;
+    this.update({ phase: 'saving', message: '' });
+    try {
+      const savedUri = await retry(url);
+      this.pendingSave = undefined;
+      this.update({ savedUri, saveVersion: this.snapshot.saveVersion + 1, message: this.dependencies.savedMessage });
+    } catch {
+      this.update({ savedUri: undefined, message: 'Could not save the recording.' });
+    } finally {
+      this.setPhase('idle');
+    }
+  }
+
   private async complete(status: RecordingStatus) {
     if (!status.isFinished || !this.activeCapture || (status.url && this.finishedUrls.has(status.url))) return;
     this.activeCapture = false;
@@ -156,7 +177,9 @@ export class CaptureSession {
         enrollment.finished(status.url);
         return;
       }
+      if (this.dependencies.retrySave) this.pendingSave = status.url;
       const savedUri = await this.dependencies.save(status.url);
+      this.pendingSave = undefined;
       this.update({ savedUri, saveVersion: this.snapshot.saveVersion + 1, message: this.dependencies.savedMessage });
     } catch {
       this.update({ savedUri: undefined, message: 'Could not save the recording.' });
