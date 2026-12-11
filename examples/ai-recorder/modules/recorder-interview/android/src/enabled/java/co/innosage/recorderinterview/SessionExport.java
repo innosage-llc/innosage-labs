@@ -8,8 +8,10 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -19,19 +21,23 @@ import androidx.media3.transformer.Composition;
 import androidx.media3.transformer.DefaultEncoderFactory;
 import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.EditedMediaItemSequence;
+import androidx.media3.transformer.EncoderSelector;
 import androidx.media3.transformer.Effects;
 import androidx.media3.transformer.ExportException;
 import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.Transformer;
 import androidx.media3.transformer.VideoEncoderSettings;
+import com.google.common.collect.ImmutableList;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 @UnstableApi
 final class SessionExport {
+    private static final String TAG = "RecorderInterview";
     private static final int LONG_EDGE = 1280, SHORT_EDGE = 720;
     // A solid-black image does not need a 30 Hz picture cadence. Separate timestamps
     // preserve elapsed time and a normal, seekable video track through every gap.
@@ -48,19 +54,17 @@ final class SessionExport {
         var video = new EditedMediaItemSequence.Builder(Collections.singleton(C.TRACK_TYPE_VIDEO));
         var timeline = SessionTimeline.plan(durationMs, recordings);
         for (SessionTimeline.Part part : timeline) {
-            MediaItem media;
             if (part.black()) {
-                media = new MediaItem.Builder().setUri(Uri.fromFile(black)).setMimeType(MimeTypes.IMAGE_PNG)
-                        .setImageDurationMs(part.durationMs()).build();
-            } else {
-                media = new MediaItem.Builder().setUri(Uri.fromFile(part.file)).setClippingConfiguration(
-                        new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(part.sourceOffsetMs)
-                                .setEndPositionMs(part.sourceOffsetMs + part.durationMs()).build()).build();
+                video.addItem(blackItem(black, part.durationMs()));
+                continue;
             }
-            var item = new EditedMediaItem.Builder(media).setRemoveAudio(true);
-            if (part.black()) item.setFrameRate(BLACK_FRAME_RATE);
-            video.addItem(item.build());
+            var media = new MediaItem.Builder().setUri(Uri.fromFile(part.file)).setClippingConfiguration(
+                    new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(part.sourceOffsetMs)
+                            .setEndPositionMs(part.sourceOffsetMs + part.durationMs()).build()).build();
+            video.addItem(new EditedMediaItem.Builder(media).setRemoveAudio(true).build());
         }
+        var seed = BlackoutSeed.plan(durationMs, timeline);
+        if (seed != null) video.addItem(blackItem(black, BlackoutSeed.LENGTH_MS));
         var speech = new EditedMediaItemSequence.Builder(Collections.singleton(C.TRACK_TYPE_AUDIO))
                 .addItem(new EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).build())
                 .build();
@@ -68,6 +72,12 @@ final class SessionExport {
                 .setEffects(new Effects(Collections.emptyList(), Collections.singletonList(
                         Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))))
                 .build();
+        return startAttempt(context, sessionDirectory, durationMs, timeline, seed, composition, result, outcome, false);
+    }
+
+    private static Transformer startAttempt(Context context, File sessionDirectory, long durationMs,
+                                            List<SessionTimeline.Part> timeline, BlackoutSeed seed, Composition composition,
+                                            File result, Outcome outcome, boolean software) throws IOException {
         File pending = new File(sessionDirectory, "composing.mp4");
         File finished = new File(sessionDirectory, "blackout-verified.mp4");
         if ((pending.exists() && !pending.delete()) || (finished.exists() && !finished.delete())) {
@@ -79,51 +89,93 @@ final class SessionExport {
                 .setRequestedVideoEncoderSettings(new VideoEncoderSettings.Builder()
                         .setBitrate(5_000_000)
                         .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-                        // Inter-frame prediction can leave quantization specks from the camera
-                        // in an otherwise black image until the next key frame. The isolated
-                        // verification build chooses independent samples over maximum compression.
+                        // Black may replace entire access units; camera samples must not
+                        // refer across those boundaries to a frame that has been replaced.
                         .setiFrameIntervalSeconds(0f)
                         .setMaxBFrames(0)
-                        .build())
-                .build();
+                        .build());
+        if (software) encoder.setVideoEncoderSelector(SessionExport::softwareEncoders);
+        long takeEndUs = durationMs * 1000L;
         var transformer = new Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .setMuxerFactory(new RecorderCompatibleMuxer(durationMs * 1000L))
-                .setEncoderFactory(encoder)
+                .setMuxerFactory(new RecorderCompatibleMuxer(seed == null ? takeEndUs : seed.endUs()))
+                .setEncoderFactory(encoder.build())
                 .addListener(new Transformer.Listener() {
                     @Override public void onCompleted(Composition c, ExportResult r) {
                         new Thread(() -> {
                             String invalid;
+                            boolean retryWithSoftware = false;
                             try {
-                                invalid = verify(pending, durationMs, timeline);
-                                if (invalid == null && timeline.stream().anyMatch(SessionTimeline.Part::black)) {
-                                    BlackoutMuxer.finish(pending, finished, timeline, durationMs * 1000L);
-                                    invalid = verify(finished, durationMs, timeline);
+                                File complete = pending;
+                                if (seed != null) {
+                                    // The composition is scratch only. The remux discards the
+                                    // whole seed and ends both tracks on the original take clock.
+                                    BlackoutMuxer.finish(pending, finished, timeline, takeEndUs, seed);
+                                    complete = finished;
                                 }
-                                File complete = finished.isFile() ? finished : pending;
+                                invalid = verify(complete, durationMs, timeline);
                                 if (invalid == null && (result.exists() || !complete.renameTo(result))) {
-                                    invalid = "Could not commit the MP4.";
+                                    invalid = "Could not commit the MP4. Check available space and try again.";
+                                } else if (invalid == null && seed != null) {
+                                    Log.i(TAG, "mp4_black_seed_verified source=" + (software ? "software" : "default"));
                                 }
+                            } catch (BlackoutMuxer.CodecCompatibilityException incompatible) {
+                                Log.w(TAG, "MP4 encoder verification failed: " + incompatible.getMessage() +
+                                        " source=" + (software ? "software" : "default"));
+                                invalid = "Could not safely encode the black intervals (" + incompatible.getMessage() + ").";
+                                retryWithSoftware = !software;
                             } catch (IOException | RuntimeException error) {
-                                android.util.Log.w("RecorderInterview", "Blackout validation/remux failed", error);
-                                invalid = "Could not verify the black intervals in the local MP4.";
+                                Log.w(TAG, "MP4 validation/remux failed: " + error.getClass().getSimpleName());
+                                invalid = "Could not verify the local MP4 (AR-MP4-VERIFY).";
                             } finally {
                                 pending.delete();
                                 finished.delete();
                             }
                             final String failure = invalid;
-                            main.post(() -> outcome.complete(failure == null ? result : null, failure));
+                            final boolean tryFallback = retryWithSoftware;
+                            main.post(() -> {
+                                if (tryFallback && !softwareEncoders(MimeTypes.VIDEO_H264).isEmpty()) {
+                                    try {
+                                        // At most one compatibility retry, still on the same
+                                        // private stopped sources; no second writer/sensor session.
+                                        startAttempt(context, sessionDirectory, durationMs, timeline, seed, composition,
+                                                result, outcome, true);
+                                        return;
+                                    } catch (IOException | RuntimeException unavailable) {
+                                        Log.w(TAG, "MP4 software encoder could not start: " +
+                                                unavailable.getClass().getSimpleName());
+                                    }
+                                }
+                                outcome.complete(failure == null ? result : null, failure);
+                            });
                         }, "recorder-blackout-remux").start();
                     }
                     @Override public void onError(Composition c, ExportResult r, ExportException error) {
                         pending.delete();
-                        android.util.Log.w("RecorderInterview", "MP4 composition failed, code=" + error.errorCode);
-                        outcome.complete(null, "Could not create the local MP4.");
+                        Log.w(TAG, "MP4 composition failed, code=" + error.errorCode);
+                        outcome.complete(null, "Could not create the local MP4 (AR-MP4-ENCODE).");
                     }
                 }).build();
         transformer.start(composition, pending.getAbsolutePath());
         return transformer;
+    }
+
+    private static EditedMediaItem blackItem(File black, long durationMs) {
+        var media = new MediaItem.Builder().setUri(Uri.fromFile(black)).setMimeType(MimeTypes.IMAGE_PNG)
+                .setImageDurationMs(durationMs).build();
+        return new EditedMediaItem.Builder(media).setRemoveAudio(true).setFrameRate(BLACK_FRAME_RATE).build();
+    }
+
+    private static ImmutableList<MediaCodecInfo> softwareEncoders(String mime) {
+        var list = ImmutableList.<MediaCodecInfo>builder();
+        for (var codec : EncoderSelector.DEFAULT.selectEncoderInfos(mime)) {
+            if (Build.VERSION.SDK_INT >= 29 ? codec.isSoftwareOnly() :
+                    codec.getName().toLowerCase(Locale.ROOT).startsWith("omx.google.")) {
+                list.add(codec);
+            }
+        }
+        return list.build();
     }
 
     private static File blackSource(File directory, int width, int height) throws IOException {

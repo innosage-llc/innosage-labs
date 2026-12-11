@@ -15,9 +15,12 @@ import java.util.List;
 final class BlackoutMuxer {
     private static final long BLACK_SAMPLE_STEP_US = 500_000L;
     private static final int MAX_BLACK_PROBES = 16;
-    private static final long TIMESTAMP_TOLERANCE_US = 999L;
+    static final class CodecCompatibilityException extends IOException {
+        CodecCompatibilityException(String code) { super(code); }
+    }
 
-    static void finish(File source, File destination, List<SessionTimeline.Part> timeline, long endUs) throws IOException {
+    static void finish(File source, File destination, List<SessionTimeline.Part> timeline, long endUs,
+                       BlackoutSeed seed) throws IOException {
         var video = new MediaExtractor();
         var audio = new MediaExtractor();
         MediaMuxer muxer = null;
@@ -29,7 +32,7 @@ final class BlackoutMuxer {
             MediaFormat videoFormat = video.getTrackFormat(videoIndex);
             video.selectTrack(videoIndex);
             audio.selectTrack(audioIndex);
-            ByteBuffer black = verifiedBlack(source, video, timeline);
+            ByteBuffer black = verifiedBlack(source, video, seed);
             video.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
 
             muxer = new MediaMuxer(destination.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
@@ -55,8 +58,9 @@ final class BlackoutMuxer {
                 long time;
                 while ((time = video.getSampleTime()) >= 0 && time < to) {
                     if (!part.black()) {
-                        if (time < from || (video.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) == 0) {
-                            throw new IOException("Camera segment has a dependent or out-of-bounds frame");
+                        if (time < from) throw new IOException("Camera sample falls outside the planned span");
+                        if ((video.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) == 0) {
+                            throw new CodecCompatibilityException("AR-VIDEO-KEYFRAME");
                         }
                         audioThrough(audio, muxer, outputAudio, speech, time);
                         copy(video, muxer, outputVideo, buffer, MediaCodec.BUFFER_FLAG_KEY_FRAME);
@@ -84,38 +88,35 @@ final class BlackoutMuxer {
         throw new IOException("Missing required track: " + mime);
     }
 
-    private static ByteBuffer verifiedBlack(File source, MediaExtractor video, List<SessionTimeline.Part> timeline)
+    private static ByteBuffer verifiedBlack(File source, MediaExtractor video, BlackoutSeed seed)
             throws IOException {
         int checked = 0;
         ByteBuffer best = null;
         try (var reader = new MediaMetadataRetriever()) {
             reader.setDataSource(source.getAbsolutePath());
-            for (SessionTimeline.Part part : timeline) {
-                if (!part.black()) continue;
-                long start = part.startMs * 1000L, end = part.endMs * 1000L;
-                video.seekTo(Math.max(0L, start - TIMESTAMP_TOLERANCE_US), MediaExtractor.SEEK_TO_NEXT_SYNC);
-                while (video.getSampleTime() >= start && video.getSampleTime() < end && checked < MAX_BLACK_PROBES) {
-                    long pts = video.getSampleTime();
-                    long size = video.getSampleSize();
-                    if ((video.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0 &&
-                            size > 0 && size < 128 * 1024 && (best == null || size < best.capacity())) {
-                        checked++;
-                        Bitmap frame = reader.getFrameAtTime(pts, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                        if (frame != null) {
-                            boolean black;
-                            try { black = isBlack(frame); } finally { frame.recycle(); }
-                            if (black) {
-                                var sample = ByteBuffer.allocateDirect(Math.toIntExact(size));
-                                if (video.readSampleData(sample, 0) != size) throw new IOException("Truncated black frame");
-                                best = sample;
-                            }
-                        }
-                    }
-                    video.advance();
+            // The original video may only have a 5ms head or 153ms tail, with no reliably
+            // decodable black access unit inside either interval. The encoder-only runway uses
+            // the very same AVC track/SPS/PPS, and never takes pixels from any camera span.
+            video.seekTo(seed.startUs(), MediaExtractor.SEEK_TO_NEXT_SYNC);
+            for (long pts = video.getSampleTime();
+                 pts >= 0 && pts < seed.endUs() && checked < MAX_BLACK_PROBES;
+                 video.advance(), pts = video.getSampleTime()) {
+                long size = video.getSampleSize();
+                if (!seed.contains(pts) || (video.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) == 0 ||
+                        size <= 0 || size >= 128 * 1024 || (best != null && size >= best.capacity())) continue;
+                checked++;
+                Bitmap frame = reader.getFrameAtTime(pts, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (frame == null) continue;
+                boolean black;
+                try { black = isBlack(frame); } finally { frame.recycle(); }
+                if (black) {
+                    var sample = ByteBuffer.allocateDirect(Math.toIntExact(size));
+                    if (video.readSampleData(sample, 0) != size) throw new IOException("Truncated black frame");
+                    best = sample;
                 }
             }
         }
-        if (best == null) throw new IOException("No clean independent blackout sample was available");
+        if (best == null) throw new CodecCompatibilityException("AR-BLACK-SEED");
         return best;
     }
 
