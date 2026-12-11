@@ -1,5 +1,10 @@
 type ReadRange = (start: number, end: number) => Promise<Uint8Array>;
 type Box = { type: string; start: number; end: number };
+type MovieTimeline = {
+  durationMs?: number;
+  fragmented: boolean;
+  audioBounds?: { start: number; end: number };
+};
 
 const unsupported = 'This video uses an unsupported audio edit timeline.';
 
@@ -46,11 +51,29 @@ async function mediaDuration(read: ReadRange, box: Box): Promise<{start: number;
   return { start, end: duration };
 }
 
+async function movieClock(read: ReadRange, header?: Box) {
+  if (!header || header.end - header.start < 20) return;
+  const raw = await read(header.start, Math.min(header.start + 32, header.end));
+  const clock = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const version = clock.getUint8(0);
+  if (version > 1 || (version === 1 && raw.byteLength < 32)) return;
+  const scale = clock.getUint32(version === 1 ? 20 : 12);
+  if (!scale) return;
+  const ticks = version === 1 ? Number(clock.getBigUint64(24)) : clock.getUint32(16);
+  const durationMs = Math.round(ticks / scale * 1000);
+  return { scale, durationMs: Number.isSafeInteger(ticks) && !(version === 0 && ticks === 0xffffffff) &&
+    Number.isSafeInteger(durationMs) && durationMs > 0 ? durationMs : undefined };
+}
+
 /** The demuxer handles one forward edit with optional initial silence. Refuse timelines it approximates. */
-export async function movieAudioBounds(read: ReadRange, size: number) {
+export async function readMovieTimeline(read: ReadRange, size: number): Promise<MovieTimeline> {
   const root = await boxes(read, 0, size);
   const movie = await children(read, root.find(box => box.type === 'moov'));
-  const header = movie.find(box => box.type === 'mvhd');
+  const clock = await movieClock(read, movie.find(box => box.type === 'mvhd'));
+  const timing = {
+    durationMs: clock?.durationMs,
+    fragmented: root.some(box => box.type === 'moof') || movie.some(box => box.type === 'mvex'),
+  };
   for (const track of movie.filter(box => box.type === 'trak')) {
     const nodes = await children(read, track);
     const media = await children(read, nodes.find(box => box.type === 'mdia'));
@@ -60,13 +83,10 @@ export async function movieAudioBounds(read: ReadRange, size: number) {
     if (String.fromCharCode(...kind) !== 'soun') continue;
     const edits = await children(read, nodes.find(box => box.type === 'edts'));
     const list = edits.find(box => box.type === 'elst');
-    if (!list) return;
-    if (!header || header.end - header.start < 24) throw new Error(unsupported);
-    const raw = await read(header.start, header.start + 24);
-    const clock = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-    const scale = clock.getUint32(clock.getUint8(0) === 1 ? 20 : 12);
-    if (!scale) throw new Error(unsupported);
+    if (!list) break;
+    if (!clock) throw new Error(unsupported);
     const { start, end } = await mediaDuration(read, list);
-    return { start: start / scale, end: end / scale };
+    return { ...timing, audioBounds: { start: start / clock.scale, end: end / clock.scale } };
   }
+  return timing;
 }

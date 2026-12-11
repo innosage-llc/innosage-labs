@@ -42,7 +42,7 @@ export async function importNativeSubtitleMedia(cached: File, label: string, dir
         },
       }, signal);
       await pending.write(new Uint8Array(result.buffer));
-      await offset.write(String(result.offsetMs));
+      await offset.write(JSON.stringify({ offsetMs: result.offsetMs, durationMs: result.durationMs }));
     }
     signal?.throwIfAborted();
     await title.write(label);

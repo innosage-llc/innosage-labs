@@ -1,4 +1,4 @@
-import { movieAudioBounds } from './subtitleMovieTimeline.ts';
+import { readMovieTimeline } from './subtitleMovieTimeline.ts';
 
 export type SubtitleMedia = { size: number; read(start: number, end: number): Promise<Uint8Array> };
 export function subtitleBlobMedia(blob: Blob): SubtitleMedia {
@@ -8,7 +8,7 @@ export function subtitleBlobMedia(blob: Blob): SubtitleMedia {
 export const maxVideoBytes = 256 * 1024 * 1024;
 const maxAudioBytes = 48 * 1024 * 1024;
 
-/** Remux compressed AAC only. Return the movie time corresponding to the new audio's zero. */
+/** Remux AAC and retain the movie's timing for subtitle export. */
 export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortSignal) {
   const { Input, CustomSource, MP4, QTFF, Output, Mp4OutputFormat, BufferTarget,
     EncodedAudioPacketSource, EncodedPacketSink } = await import('mediabunny');
@@ -18,7 +18,7 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
     signal?.throwIfAborted();
     return media.read(start, end);
   };
-  const bounds = await movieAudioBounds(read, size);
+  const { audioBounds: bounds, durationMs, fragmented } = await readMovieTimeline(read, size);
   const endTime = bounds?.end;
   const source = new CustomSource({ getSize: () => size, read });
   const input = new Input({ formats: [MP4, QTFF], source });
@@ -31,6 +31,15 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
     const audio = tracks[0];
     const config = await audio.getDecoderConfig();
     if (!config) throw new Error('The AAC track could not be read.');
+    // A fragmented MP4's header can cover only its initial segment. Use the
+    // last packet timestamps too, without decoding the video.
+    let movieDurationMs = durationMs;
+    if (fragmented || durationMs === undefined) {
+      const packetEndMs = Math.round(await input.computeDuration(undefined, {
+        metadataOnly: true, skipLiveWait: true,
+      }) * 1000);
+      if (Number.isSafeInteger(packetEndMs) && packetEndMs > (durationMs ?? 0)) movieDurationMs = packetEndMs;
+    }
     const sink = new EncodedPacketSink(audio);
     const first = await sink.getFirstPacket();
     if (!first) throw new Error('The audio track is empty.');
@@ -62,7 +71,7 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
       if (!count) throw new Error('The audio track is empty.');
       packets.close();
       await output.finalize();
-      return { buffer: target.buffer!, offsetMs: Math.round(first.timestamp * 1000) };
+      return { buffer: target.buffer!, offsetMs: Math.round(first.timestamp * 1000), durationMs: movieDurationMs };
     } catch (error) {
       if (output.state === 'started') await output.cancel();
       throw error;

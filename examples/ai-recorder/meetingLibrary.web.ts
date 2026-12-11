@@ -2,7 +2,7 @@ import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
-type AudioEntry = { name: string; content: Blob; durationMillis?: number; subtitleOffsetMs?: number; label?: string; recordedAt?: number | null };
+type AudioEntry = { name: string; content: Blob; durationMillis?: number; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
 export const recordingPrefix = 'recorder-local:/recordings/';
 // The original release uses timestamp and UUID names. Imported display names never become keys.
 const audioName = /^(?:Recording|Import)-\d+-[a-zA-Z0-9-]+\.(?:m4a|webm|ogg)(?=\.|$)/;
@@ -47,12 +47,14 @@ export async function readMeetingAudio(uri: string) { return (await readMeetingE
 export async function importMeeting(file: globalThis.File, signal?: AbortSignal) {
   const sourceName = file.name;
   let subtitleOffsetMs: number | undefined;
+  let subtitleVideoDurationMs: number | undefined;
   if (/\.(mov|mp4)$/i.test(sourceName)) {
     const { extractSubtitleAudio, subtitleBlobMedia } = await import('./subtitleVideo');
     const { subtitleMediaMessage } = await import('./subtitleMediaErrors');
     try {
       const audio = await extractSubtitleAudio(subtitleBlobMedia(file), signal);
       subtitleOffsetMs = audio.offsetMs;
+      subtitleVideoDurationMs = audio.durationMs;
       file = new File([audio.buffer], sourceName.replace(/\.[^.]+$/, '.m4a'), { type: 'audio/mp4' });
     } catch (error) { throw new Error(subtitleMediaMessage(error)); }
   }
@@ -85,7 +87,8 @@ export async function importMeeting(file: globalThis.File, signal?: AbortSignal)
     signal?.throwIfAborted();
     const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
     const entry: AudioEntry = {
-      name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: sourceName, subtitleOffsetMs, recordedAt: null,
+      name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: sourceName,
+      subtitleOffsetMs, subtitleVideoDurationMs, recordedAt: null,
     };
     await transaction('files', 'readwrite', files => files.add(entry, name));
     return recordingPrefix + name;
