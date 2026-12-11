@@ -100,7 +100,19 @@ final class SessionExport {
                                     if(sessionDirectory.getUsableSpace()<2L*1024*1024)throw new IOException("Insufficient free space");
                                     try{
                                         PortableAvc.write(pending,finished,timeline,takeEndUs,attempt!=0);
-                                        BlackoutVerifier.check(finished,timeline);
+                                        try {
+                                            BlackoutVerifier.check(finished, timeline);
+                                        } catch (BlackoutVerifier.NonUniform noisy) {
+                                            if (attempt == 0) throw noisy;
+                                            // We are now on the independent-frame attempt, not the ordinary encode.
+                                            // Reuse the normalization scratch name only after that input is finished.
+                                            if (!pending.delete()) throw new IOException("Could not clear temporary input");
+                                            IndependentBlackRemux.repair(finished, pending, timeline, takeEndUs);
+                                            BlackoutVerifier.check(pending, timeline);
+                                            if (!finished.delete() || !pending.renameTo(finished))
+                                                throw new IOException("Could not finalize verified privacy frames");
+                                            Log.i(TAG,"Verified independent privacy pictures on the original clock");
+                                        }
                                         break;
                                     }catch(IOException|RuntimeException rejected){
                                         // A codec may ignore a sync request or emit a different profile.

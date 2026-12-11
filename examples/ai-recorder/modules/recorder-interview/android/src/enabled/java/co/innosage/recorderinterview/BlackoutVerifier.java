@@ -14,6 +14,9 @@ import java.util.List;
 /** Verify the actual final file before publishing it. Seek from the nearest sync point,
  * drain sequentially through each privacy window, and check every displayed YUV picture. */
 final class BlackoutVerifier {
+    static final class NonUniform extends IOException {
+        NonUniform() { super("Nonblack encoded privacy interval"); }
+    }
     static void check(File file,List<SessionTimeline.Part> timeline)throws IOException {
         var input=new MediaExtractor();
         try {
@@ -55,7 +58,7 @@ final class BlackoutVerifier {
                                 boolean full=PortableAvc.integer(df,MediaFormat.KEY_COLOR_RANGE,0)==MediaFormat.COLOR_RANGE_FULL;
                                 if(!BlackPixels.isBlack(full?BlackPixels.Range.FULL:BlackPixels.Range.LIMITED,plane(p[0]),plane(p[1]),plane(p[2]),
                                         r.left,r.top,r.right,r.bottom)){
-                                    throw new IOException("Nonblack encoded privacy interval");}
+                                    throw new NonUniform();}
                             }
                             prev=t;count++;
                         }
