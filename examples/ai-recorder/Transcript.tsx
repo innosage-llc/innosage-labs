@@ -344,17 +344,27 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     };
   }, [operationKey, restoreAttempt]);
 
+  async function assertSavedProBinding(paid: ProOperation, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const raw = await SecureStore.getItemAsync(operationKey);
+    const saved: StoredProOperation | undefined = raw?.startsWith('{') ? JSON.parse(raw) : undefined;
+    signal?.throwIfAborted();
+    if (saved?.lane !== 'pro' || saved.id !== paid.id || saved.workerURL !== paid.workerURL ||
+        saved.accountScope !== paid.accountScope || saved.identifySpeakers !== paid.identifySpeakers ||
+        saved.sourceBytes !== paid.sourceBytes)
+      throw new ProServiceError('Reopen this recording to check its latest saved transcription. Your audio wasn’t sent again.', 'recovery_unavailable');
+  }
+
   async function fetchJob(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void): Promise<Job> {
     signal?.throwIfAborted();
     assertRecordingAvailable();
     if (paid) {
       if (publicStore || (upload && !supportsPro)) throw new Error('Pro uploads are unavailable on this device.');
       const operationClient = clientForOperation(paid);
-      return upload
-        ? await operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer)
-        : requireOriginalProSession(paid)
-          ? await operationClient.readExistingOperation(paid, recording.name, signal)
-          : await operationClient.read(paid, recording.name, signal);
+      if (upload) return operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer);
+      if (!requireOriginalProSession(paid)) return operationClient.read(paid, recording.name, signal);
+      await assertSavedProBinding(paid, signal);
+      return operationClient.readExistingOperation(paid, recording.name, signal);
     }
     if (!free) throw new KnownServiceFailure('Could not recover this recording’s Free operation.');
     const guest = await restoreGateway(free).catch(() => {
@@ -408,6 +418,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     signal?.throwIfAborted();
     assertRecordingAvailable();
     const lifetime = restoreLifetime.current?.signal;
+    if (paid && requireOriginalProSession(paid)) await assertSavedProBinding(paid, signal);
     if (result.state === 'COMPLETED') {
       result = { ...result, speakerLabeling: completedSpeakerOutcome((paid ?? free)?.identifySpeakers === true, result.speakerLabeling) };
     }
@@ -455,7 +466,17 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     const controller = new AbortController();
     const result = readOperationWithDeadline(
       signal => fetchJob(freeOperation, false, signal, paidOperation), controller.signal,
-    ).then(observation => finishObservation(observation, freeOperation, paidOperation, controller.signal)).finally(() => {
+    ).then(async observation => {
+      const signal = controller.signal;
+      if (!paidOperation || !requireOriginalProSession(paidOperation))
+        return finishObservation(observation, freeOperation, paidOperation, signal);
+      let local: Job | undefined;
+      const held = await runRecordingSubmit(operationKey, paidOperation.id, async () => {
+        local = await finishObservation(observation, undefined, paidOperation, signal);
+      });
+      if (!held || !local) throw new KnownServiceFailure('Another tab is checking or changing this recording. Reopen it to see its latest transcription.');
+      return local;
+    }).finally(() => {
       if (statusRead.current?.controller === controller) statusRead.current = null;
     });
     const read = { controller, result };
@@ -723,24 +744,29 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     setRetryingHandoff(true);
     setMessage('');
     try {
-      const result = await readOperationWithDeadline(async signal => {
-        await previousRead?.result.catch(() => {});
-        signal.throwIfAborted();
-        const local = await committedResult();
-        signal.throwIfAborted();
-        if (local) {
-          await showCompletion(local);
-          return;
-        }
-        return retrySavedHandoff(attempt => fetchJob(undefined, false, attempt, paidOperation), signal);
-      }, lifetime, 24_000);
-      if (!result || lifetime.aborted) return;
-      const observed = await finishObservation(result, undefined, paidOperation, lifetime);
-      if (lifetime.aborted) return;
-      setStatusUnknown(false);
-      if (observed.handoffUnconfirmed) setMessage(
-        'We still couldn’t confirm the original upload. Your audio wasn’t sent again. Try recovery later.',
-        'info', observed);
+      const held = await runRecordingSubmit(operationKey, paidOperation.id, async () => {
+        const result = await readOperationWithDeadline(async signal => {
+          await previousRead?.result.catch(() => {});
+          await assertSavedProBinding(paidOperation, signal);
+          const local = await committedResult();
+          signal.throwIfAborted();
+          if (local) {
+            await showCompletion(local);
+            return;
+          }
+          return retrySavedHandoff(attempt => fetchJob(undefined, false, attempt, paidOperation), signal);
+        }, lifetime, 24_000);
+        if (!result || lifetime.aborted) return;
+        const observed = await finishObservation(result, undefined, paidOperation, lifetime);
+        if (lifetime.aborted) return;
+        setStatusUnknown(false);
+        if (observed.handoffUnconfirmed) setMessage(
+          'We still couldn’t confirm the original upload. Your audio wasn’t sent again. Try recovery later.',
+          'info', observed);
+      });
+      if (!held && !lifetime.aborted) throw new ProServiceError(
+        'Another tab is checking or changing this recording. Reopen it to see its latest transcription.', 'recovery_unavailable',
+      );
     } catch (error) {
       if (!lifetime.aborted) {
         const permanent = error instanceof ProServiceError && ['control_expired', 'recovery_authorization', 'recovery_unavailable', 'speaker_unavailable'].includes(error.code);
@@ -1179,7 +1205,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             retryingRecovery={retryingHandoff}
             onRetryRecovery={sameOperationRecovery && paidOperation && !retryBlocked
               ? retryHandoff : undefined}
-            confirmRestart={sameOperationRecovery && job?.state === 'CANCELLED'}
+            confirmRestart={sameOperationRecovery && !!paidOperation && operationEnded}
             handoffUnconfirmed={job?.handoffUnconfirmed === true}
             checkedMessage={checkedMessage}
             onUsePro={value => { setUsePro(value); setProDenied(false); setMessage(''); }}

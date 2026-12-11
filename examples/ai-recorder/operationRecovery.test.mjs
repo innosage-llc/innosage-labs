@@ -580,6 +580,8 @@ test('the UI retry button coalesces double taps, ignores a closing screen and ne
       canAccessRecording:()=>true,statusRead:{current:{controller:stale,result:Promise.resolve()}},
       setRetryingHandoff:value=>{state.retrying=value;},setMessage:()=>{},setRetryBlocked:()=>{},setStatusUnknown:()=>{},
       readOperationWithDeadline,retrySavedHandoff,committedResult:async()=>undefined,
+      operationKey:'synthetic',runRecordingSubmit:async(_key,id,action)=>{assert.equal(id,paid.id);await action();return true;},
+      assertSavedProBinding:async(op,signal)=>{assert.equal(op,paid);signal.throwIfAborted();},
       fetchJob:async(free,upload,signal,operation)=>{state.reads++;assert.equal(upload,false);assert.equal(operation,paid);return result.promise;},
       finishObservation:async job=>{state.finished++;return job;},
     };
@@ -592,5 +594,19 @@ test('the UI retry button coalesces double taps, ignores a closing screen and ne
     await Promise.all([first,second]);
     assert.equal(state.finished,closing?0:1);
     assert.equal(deps.manualStatusCheck.current,false);
+  }
+});
+
+test('a stale saved operation binding is rejected before a staging read or commit', async () => {
+  const component=await readFile(new URL('./Transcript.tsx',import.meta.url),'utf8');
+  const body=component.slice(component.indexOf('async function assertSavedProBinding('),component.indexOf('\n  async function fetchJob('));
+  const original={lane:'pro',id:'original',workerURL:'https://staging.test',accountScope:'scope',identifySpeakers:true,sourceBytes:81};
+  let current=original;
+  const store={getItemAsync:async()=>JSON.stringify(current)};
+  const assertBinding=new Function('SecureStore','operationKey','ProServiceError','return ('+stripTypeScriptTypes(body)+')')(store,'test-operation',ProServiceError);
+  await assertBinding(original);
+  for (const changed of [{id:'next'},{workerURL:'https://prod.test'},{accountScope:'other'},{lane:'free'},{sourceBytes:80},{identifySpeakers:false}]) {
+    current={...original,...changed};
+    await assert.rejects(assertBinding(original),{code:'recovery_unavailable'});
   }
 });

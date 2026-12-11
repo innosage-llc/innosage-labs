@@ -400,3 +400,12 @@ test('an admission-shaped 422 cannot make the original recoverable session termi
   f.state.speakerDeniedWhileReading=false;
   assert.deepEqual(await client.readExistingOperation(f.operation,'synthetic.m4a'),{state:'QUEUED',handoffUnconfirmed:true});
 });
+
+test('a cleaned or expired status does not license replacement of the saved original', async () => {
+  const f=await legacyUnconfirmed(), client=f.restart();
+  for(const state of ['EXPIRED','CLEANED']) {
+    f.state.phase=state;
+    await assert.rejects(client.readExistingOperation(f.operation,'synthetic.m4a'),{code:'recovery_unavailable'});
+  }
+  assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+});

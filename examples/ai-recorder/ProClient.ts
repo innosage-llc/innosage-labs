@@ -370,6 +370,7 @@ export class ProClient {
     signal?.throwIfAborted();
     try {
       const status = await this.status(session, signal);
+      this.assertNotExpiredReceipt(status.state);
       if (status.state === "CANCELLED" && (!this.allowHandoffStop || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
     } catch (error) {
@@ -482,6 +483,11 @@ export class ProClient {
     return this.read(operation, recording, signal);
   }
 
+  private assertNotExpiredReceipt(state: string) {
+    if (state === "EXPIRED" || state === "CLEANED")
+      throw new ProServiceError("The service no longer has a recoverable result for the original transcription. Your recording stays on this device.", "recovery_unavailable");
+  }
+
   private async rememberStopped(operation: ProOperation, recording: string) {
     // A server-confirmed terminal state remains usable once the original capability expires.
     await this.store.setItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop", operation.accountScope);
@@ -497,6 +503,7 @@ export class ProClient {
         !Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now() + 5000)
       throw new ProServiceError("Check the original operation’s status again before stopping it.", "stop_unavailable");
     const current = await this.status(session, signal);
+    this.assertNotExpiredReceipt(current.state);
     // The screen may have been open at the confirmation dialog while work advanced.
     // A completed result follows the ordinary read/persist-before-cleanup path.
     if (current.state !== "QUEUED" || current.failureCode !== "edge_submit_uncertain")

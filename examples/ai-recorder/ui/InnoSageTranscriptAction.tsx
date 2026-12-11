@@ -220,7 +220,7 @@ export function InnoSageTranscriptAction({
       ) : canUpload ? (
         <PrimaryAction title={uploadTitle} variant="primary" onPress={confirmRestart ? () => confirmRecorderAction(
           'Start a new transcription?',
-          'The original attempt was cancelled. This starts a new transcription and sends a new copy of this audio. Your original stays on this device.',
+          'This starts a separate transcription and sends a new copy of this audio. Your original stays on this device.',
           'Send audio and transcribe', onTranscribe, 'Keep recording',
         ) : onTranscribe} />
       ) : null}
