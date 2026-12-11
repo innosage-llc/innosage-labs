@@ -68,6 +68,18 @@ test('recover the presentation end when the movie header has no duration', async
   assert.equal(result.durationMs, 6000);
 });
 
+test('retain speech in fragments beyond the initial header duration', async () => {
+  const bytes = await readFile(new URL('./test-fixtures/subtitles/fragmented-short-header.mp4', import.meta.url));
+  // This synthetic MP4 has a 533 ms movie header and a 2.021 s packet timeline.
+  const { offsetMs, durationMs } = await extractSubtitleAudio({
+    size: bytes.length, read: async (start, end) => bytes.subarray(start, end),
+  });
+  assert.equal(durationMs, 2021);
+  assert.deepEqual(recordingSubtitles('[00:00.700 - 00:00.800] Speech', { offsetMs, durationMs }).match(/^.* --> .*$/gm), [
+    '00:00:00,000 --> 00:00:00,700', '00:00:00,700 --> 00:00:00,800', '00:00:00,800 --> 00:00:02,021',
+  ]);
+});
+
 test('reject video without audio, oversized video, and cancellation', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/no-audio.mp4', import.meta.url));
   await assert.rejects(extractSubtitleAudio({ size: bytes.length, read: async (start, end) => bytes.subarray(start, end) }), /no audio track/);

@@ -65,7 +65,10 @@ export async function readMovieTimeline(read: ReadRange, size: number) {
   const root = await boxes(read, 0, size);
   const movie = await children(read, root.find(box => box.type === 'moov'));
   const clock = await movieClock(read, movie.find(box => box.type === 'mvhd'));
-  const durationMs = clock?.durationMs;
+  const timing = {
+    durationMs: clock?.durationMs,
+    fragmented: root.some(box => box.type === 'moof') || movie.some(box => box.type === 'mvex'),
+  };
   for (const track of movie.filter(box => box.type === 'trak')) {
     const nodes = await children(read, track);
     const media = await children(read, nodes.find(box => box.type === 'mdia'));
@@ -78,7 +81,7 @@ export async function readMovieTimeline(read: ReadRange, size: number) {
     if (!list) break;
     if (!clock) throw new Error(unsupported);
     const { start, end } = await mediaDuration(read, list);
-    return { durationMs, audioBounds: { start: start / clock.scale, end: end / clock.scale } };
+    return { ...timing, audioBounds: { start: start / clock.scale, end: end / clock.scale } };
   }
-  return { durationMs };
+  return timing;
 }

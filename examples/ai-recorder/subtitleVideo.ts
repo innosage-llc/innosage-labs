@@ -18,7 +18,7 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
     signal?.throwIfAborted();
     return media.read(start, end);
   };
-  const { audioBounds: bounds, durationMs } = await readMovieTimeline(read, size);
+  const { audioBounds: bounds, durationMs, fragmented } = await readMovieTimeline(read, size);
   const endTime = bounds?.end;
   const source = new CustomSource({ getSize: () => size, read });
   const input = new Input({ formats: [MP4, QTFF], source });
@@ -31,13 +31,15 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
     const audio = tracks[0];
     const config = await audio.getDecoderConfig();
     if (!config) throw new Error('The AAC track could not be read.');
-    // Fragmented MP4s can have a zero duration in the movie header. The last
-    // packet timestamps provide the presentation end without decoding video.
-    const presentationEndMs = durationMs ?? Math.round(await input.computeDuration(undefined, {
-      metadataOnly: true, skipLiveWait: true,
-    }) * 1000);
-    const movieDurationMs = Number.isSafeInteger(presentationEndMs) && presentationEndMs > 0
-      ? presentationEndMs : undefined;
+    // A fragmented MP4's header can cover only its initial segment. Use the
+    // last packet timestamps too, without decoding the video.
+    let movieDurationMs = durationMs;
+    if (fragmented || durationMs === undefined) {
+      const packetEndMs = Math.round(await input.computeDuration(undefined, {
+        metadataOnly: true, skipLiveWait: true,
+      }) * 1000);
+      if (Number.isSafeInteger(packetEndMs) && packetEndMs > (durationMs ?? 0)) movieDurationMs = packetEndMs;
+    }
     const sink = new EncodedPacketSink(audio);
     const first = await sink.getFirstPacket();
     if (!first) throw new Error('The audio track is empty.');
