@@ -350,6 +350,42 @@ export class ProClient {
     return this.readResult(operation, recording, observation, signal);
   }
 
+  /** Recover only the saved Router session; never acquire upload authority. */
+  async readExistingOperation(
+    operation: ProOperation, recording: string, signal?: AbortSignal,
+  ): Promise<TranscriptionResult> {
+    if (operation.workerURL !== this.workerURL)
+      throw new ProServiceError("This transcription is not available for recovery here.", "recovery_unavailable");
+    const key = this.sessionKey(recording, operation);
+    if (await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope)
+      return { state: "CANCELLED" };
+    const raw = await this.store.getItemAsync(key);
+    const session: Session | null = raw ? JSON.parse(raw) : null;
+    if (!session || session.operation !== operation.id || session.scope !== operation.accountScope ||
+        session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
+        typeof session.controlCapability !== "string" || session.controlCapability.length < 16)
+      throw new ProServiceError("The original session could not be verified. Your audio was not sent again.", "recovery_unavailable");
+    if (!Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now())
+      throw new ProServiceError("Permission to check the original transcription has expired. Your recording stays on this device.", "control_expired");
+    signal?.throwIfAborted();
+    try {
+      const status = await this.status(session, signal);
+      this.assertNotExpiredReceipt(status.state);
+      if (status.state === "CANCELLED" && (!this.allowHandoffStop || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
+      return await this.readResult(operation, recording, { session, status }, signal);
+    } catch (error) {
+      if (error instanceof ProServiceError) {
+        if (error.code === "authorization")
+          throw new ProServiceError("The service no longer accepts permission for this original transcription. Your recording stays on this device.", "recovery_authorization");
+        // An admission denial during a *read* is never evidence that the
+        // saved attempt ended. Only the original status can unlock it.
+        if (error.code === "speaker_unavailable")
+          throw new ProServiceError("The service could not check this original transcription. Your audio was not sent again.", "recovery_unavailable");
+      }
+      throw error;
+    }
+  }
+
   private async readResult(operation: ProOperation, recording: string,
     { session, status }: { session: Session; status: Awaited<ReturnType<ProClient["status"]>> },
     signal?: AbortSignal): Promise<TranscriptionResult> {
@@ -447,6 +483,11 @@ export class ProClient {
     return this.read(operation, recording, signal);
   }
 
+  private assertNotExpiredReceipt(state: string) {
+    if (state === "EXPIRED" || state === "CLEANED")
+      throw new ProServiceError("The service no longer has a recoverable result for the original transcription. Your recording stays on this device.", "recovery_unavailable");
+  }
+
   private async rememberStopped(operation: ProOperation, recording: string) {
     // A server-confirmed terminal state remains usable once the original capability expires.
     await this.store.setItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop", operation.accountScope);
@@ -462,6 +503,7 @@ export class ProClient {
         !Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now() + 5000)
       throw new ProServiceError("Check the original operation’s status again before stopping it.", "stop_unavailable");
     const current = await this.status(session, signal);
+    this.assertNotExpiredReceipt(current.state);
     // The screen may have been open at the confirmation dialog while work advanced.
     // A completed result follows the ordinary read/persist-before-cleanup path.
     if (current.state !== "QUEUED" || current.failureCode !== "edge_submit_uncertain")
@@ -476,7 +518,7 @@ export class ProClient {
     return { state: "CANCELLED" };
   }
 
-  async cleanup(operation: ProOperation, recording: string) {
+  async cleanup(operation: ProOperation, recording: string, existingOnly = false) {
     const key = this.sessionKey(recording, operation);
     const saved = await this.store.getItemAsync(key);
     if (!saved) return;
@@ -488,8 +530,10 @@ export class ProClient {
       operation.workerURL !== this.workerURL
     )
       throw new Error("Invalid cleanup binding.");
-    if (session.controlExpiresAt * 1000 <= Date.now() + 5000)
+    if (session.controlExpiresAt * 1000 <= Date.now() + 5000) {
+      if (existingOnly) throw new ProServiceError("Verified original remains saved; remote cleanup could not be confirmed.", "control_expired");
       session = await this.session(operation, recording, undefined, true);
+    }
     if (session.state !== "CLEANED") {
       try {
         await this.request(this.path(session) + "/cleanup", {
@@ -498,7 +542,7 @@ export class ProClient {
         });
       } catch (error) {
         if (
-          !(error instanceof ProServiceError) ||
+          existingOnly || !(error instanceof ProServiceError) ||
           error.code !== "authorization"
         )
           throw error;
