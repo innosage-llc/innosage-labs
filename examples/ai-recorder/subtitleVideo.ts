@@ -31,6 +31,13 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
     const audio = tracks[0];
     const config = await audio.getDecoderConfig();
     if (!config) throw new Error('The AAC track could not be read.');
+    // Fragmented MP4s can have a zero duration in the movie header. The last
+    // packet timestamps provide the presentation end without decoding video.
+    const presentationEndMs = durationMs ?? Math.round(await input.computeDuration(undefined, {
+      metadataOnly: true, skipLiveWait: true,
+    }) * 1000);
+    const movieDurationMs = Number.isSafeInteger(presentationEndMs) && presentationEndMs > 0
+      ? presentationEndMs : undefined;
     const sink = new EncodedPacketSink(audio);
     const first = await sink.getFirstPacket();
     if (!first) throw new Error('The audio track is empty.');
@@ -62,7 +69,7 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
       if (!count) throw new Error('The audio track is empty.');
       packets.close();
       await output.finalize();
-      return { buffer: target.buffer!, offsetMs: Math.round(first.timestamp * 1000), durationMs };
+      return { buffer: target.buffer!, offsetMs: Math.round(first.timestamp * 1000), durationMs: movieDurationMs };
     } catch (error) {
       if (output.state === 'started') await output.cancel();
       throw error;

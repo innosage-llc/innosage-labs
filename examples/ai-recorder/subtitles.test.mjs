@@ -28,6 +28,12 @@ test('video SRT spans the movie while speech stays on the original timeline', ()
   assert.doesNotMatch(recordingSubtitles(original), /\u200B/);
 });
 
+test('clamp timed speech to the movie end and discard cues outside it', () => {
+  const original = '[00:00.100 - 00:01.300] Closing\n[00:01.400 - 00:01.500] Outside';
+  assert.equal(recordingSubtitles(original, { offsetMs: 1000, durationMs: 2000 }),
+    '1\n00:00:00,000 --> 00:00:01,100\n\u200B\n\n2\n00:00:01,100 --> 00:00:02,000\nClosing\n');
+});
+
 import { readFile } from 'node:fs/promises';
 import { BufferSource, Input, MP4 } from 'mediabunny';
 import { extractSubtitleAudio, maxVideoBytes } from './subtitleVideo.ts';
@@ -50,6 +56,16 @@ test('extract AAC only and retain the MOV presentation offset measured by ffprob
     '00:00:00,000 --> 00:00:02,250', '00:00:02,250 --> 00:00:02,400', '00:00:03,250 --> 00:00:03,400',
     '00:00:04,250 --> 00:00:04,400', '00:00:04,400 --> 00:00:06,000',
   ]);
+});
+
+test('recover the presentation end when the movie header has no duration', async () => {
+  const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
+  const header = bytes.indexOf('mvhd') + 4;
+  assert.ok(header > 4 && bytes[header] === 0);
+  bytes.writeUInt32BE(0, header + 16);
+  const result = await extractSubtitleAudio({ size: bytes.length, read: async (start, end) => bytes.subarray(start, end) });
+  assert.equal(result.offsetMs, 1936);
+  assert.equal(result.durationMs, 6000);
 });
 
 test('reject video without audio, oversized video, and cancellation', async () => {

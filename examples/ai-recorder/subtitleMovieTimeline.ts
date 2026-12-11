@@ -56,7 +56,7 @@ async function movieClock(read: ReadRange, header?: Box) {
   if (!scale) return;
   const ticks = version === 1 ? Number(clock.getBigUint64(24)) : clock.getUint32(16);
   const durationMs = Math.round(ticks / scale * 1000);
-  return { scale, durationMs: Number.isSafeInteger(ticks) && ticks !== 0xffffffff &&
+  return { scale, durationMs: Number.isSafeInteger(ticks) && !(version === 0 && ticks === 0xffffffff) &&
     Number.isSafeInteger(durationMs) && durationMs > 0 ? durationMs : undefined };
 }
 
