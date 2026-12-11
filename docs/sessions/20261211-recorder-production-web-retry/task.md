@@ -1,0 +1,5 @@
+# Recovery on the matching Recorder Web Production origin
+
+The shared Router handoff repair and existing bounded Retry recovery are independent. Use the same saved-operation contract on the exact HTTPS Recorder Web Production origin only (not alternate ports or schemes) when the saved Pro operation is bound to the Production service. An old Pro operation remains on its original route. Selecting Production from Staging does not opt into this recovery behavior; likewise Staging selection on the Production website is not silently changed. Free, OpenAI, iOS, Android Production and store builds are out of scope. No new service calls, upload dispatch, UI layout work, deployment, or inference are part of this source change.
+
+Release preflight: require actual positive production Router validation, an exact accepted and reviewed frontend, confirmed correct Worker/account and rollback pin. When the active production frontend is older than the verified Staging layout, do not assume this PR authorizes promoting unrelated main changes.

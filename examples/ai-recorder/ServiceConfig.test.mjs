@@ -69,3 +69,28 @@ test('Settings names the installed route and limits without inferring provisioni
   assert.match(status('production', true, false), /Production Free is unavailable.*verified key.*4 hours and 512 MiB/);
   assert.match(status('openai', false, false), /project key.*under 25 MB/);
 });
+
+test('same-operation recovery requires the exact hosted origin or a sanctioned local dev origin', async () => {
+  const { permitsSavedProRecovery } = await import('./ServiceConfig.ts');
+  for (const [platform, origin, service, store, expected] of [
+    ['web','https://recorder.innosage.co','production',false,true],
+    ['web','http://recorder.innosage.co','production',false,false],
+    ['web','https://recorder.innosage.co:8443','production',false,false],
+    ['web','https://recorder.innosage.co.example.com','production',false,false],
+    ['web','https://recorder-staging.innosage.co','production',false,false],
+    ['web','https://recorder.innosage.co','staging',false,false],
+    ['web','https://recorder-staging.innosage.co','staging',false,true],
+    ['web','http://recorder-staging.innosage.co','staging',false,false],
+    ['web','http://127.0.0.1:8090','staging',false,true],
+    ['web','https://localhost:8081','staging',false,true],
+    ['web','http://[::1]:8081','staging',false,true],
+    ['web','http://127.0.0.1:8090','production',false,false],
+    ['web','https://127.0.0.1.example.com','staging',false,false],
+    ['web','https://recorder.innosage.co','openai',false,false],
+    ['web','https://recorder.innosage.co','production',true,false],
+    ['android',undefined,'staging',false,true],
+    ['android',undefined,'production',false,false],
+    ['android',undefined,'staging',true,false],
+    ['ios',undefined,'production',false,false],
+  ]) assert.equal(permitsSavedProRecovery(platform, origin, service, store),expected,[platform,origin,service,store].join('/'));
+});

@@ -29,7 +29,7 @@ import { RecorderDraftHost } from './RecorderDraftHost';
 import { initialService, clientForService, clientForOperation, selectedService, hashRecording } from './ProAccess';
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
-import { serviceForWorker, services, type ServiceId } from './ServiceConfig';
+import { permitsSavedProRecovery, serviceForWorker, type ServiceId } from './ServiceConfig';
 import { forgetProNoSpeech, proNoSpeechKey, ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
 import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
@@ -48,9 +48,12 @@ import { publicStore } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
 
 const supportsPro = supportsProUpload && !publicStore;
-const internalRecoveryPlatform = !publicStore && (Platform.OS === 'android' || Platform.OS === 'web');
+function allowSavedProRecovery(service: ServiceId) {
+  const origin = Platform.OS === 'web' ? globalThis.location?.origin : undefined;
+  return permitsSavedProRecovery(Platform.OS, origin, service, publicStore);
+}
 function requireOriginalProSession(operation: ProOperation) {
-  return internalRecoveryPlatform && operation.workerURL === services.staging.workerURL;
+  return allowSavedProRecovery(serviceForWorker(operation.workerURL));
 }
 type Job = { state: string; handoffUnconfirmed?: true; transcript?: string; speakerLabeling?: SpeakerResult };
 type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
@@ -174,7 +177,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const needsPlainCopy = draftRevision > 0 && !hasDraftEditor;
   const exportPending = useRef(false);
   const android = Platform.OS === 'android';
-  const sameOperationRecovery = internalRecoveryPlatform && service === 'staging';
+  const sameOperationRecovery = allowSavedProRecovery(service);
   const ios = Platform.OS === 'ios';
   const readingPosition = useRef(0);
   const freshPosition = useRef(0);
