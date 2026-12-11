@@ -7,7 +7,8 @@ const stageFlag = 'EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE';
 
 function checkConfig(env, action) {
   const keys = [
-    stageFlag, 'RECORDER_ANDROID_INTERVIEW_VERIFICATION', 'RECORDER_STAGING_ANDROID_RELEASE',
+    stageFlag, 'RECORDER_ANDROID_INTERVIEW_VERIFICATION',
+    'RECORDER_ANDROID_MAIN_CAMERA_STAGING', 'RECORDER_ANDROID_MAIN_COMMIT', 'RECORDER_STAGING_ANDROID_RELEASE',
     'RECORDER_PARITY_ANDROID_RELEASE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE',
     'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
     'RECORDER_IOS_VOICE_ENVIRONMENT', 'RECORDER_IOS_INTERNAL_TESTFLIGHT',
@@ -86,4 +87,44 @@ test('temporary Stage bridge upgrades v68 in-place with exact Staging only', () 
     checkConfig({ ...bridge, [key]: value }, () =>
       assert.throws(() => appConfig({ config: base }), /camera|Camera|Staging|Production/));
   }
+});
+
+
+test('only an explicit, commit-bound internal main Android build can enable the Staging camera lane', () => {
+  const sha = '1234567890abcdef1234567890abcdef12345678';
+  const env = {
+    RECORDER_ANDROID_MAIN_CAMERA_STAGING: '1',
+    RECORDER_ANDROID_MAIN_COMMIT: sha,
+    [stageFlag]: '1',
+    EXPO_PUBLIC_RECORDER_GATEWAY_URL: staging,
+  };
+  checkConfig(env, () => {
+    const cfg = appConfig({ config: base });
+    assert.deepEqual(cfg.platforms, ['android']);
+    assert.equal(cfg.android.package, 'co.innosage.labs.airecorder.main.c1234567890ab');
+    assert.equal(cfg.android.allowBackup, false);
+    assert.equal(cfg.version, '0.1.9-main-1234567890ab');
+  });
+  for (const [key, value] of [
+    ['RECORDER_ANDROID_MAIN_CAMERA_STAGING', '0'],
+    ['RECORDER_ANDROID_MAIN_COMMIT', sha.slice(0, 12)],
+    ['RECORDER_ANDROID_MAIN_COMMIT', sha.toUpperCase()],
+    ['RECORDER_ANDROID_MAIN_COMMIT', sha + '\n'],
+    ['RECORDER_ANDROID_MAIN_COMMIT', 'refs/heads/main'],
+    ['RECORDER_ANDROID_INTERVIEW_VERIFICATION', '1'],
+    [stageFlag, '0'],
+    ['EXPO_PUBLIC_RECORDER_GATEWAY_URL', ''],
+    ['EXPO_PUBLIC_RECORDER_GATEWAY_URL', staging.replace(':8443', '')],
+    ['EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL', production],
+    ['EXPO_PUBLIC_RECORDER_ANDROID_STORE', '1'],
+    ['EXPO_PUBLIC_RECORDER_IOS_APP_STORE', '1'],
+    ['RECORDER_STAGING_ANDROID_RELEASE', '1'],
+    ['RECORDER_PARITY_ANDROID_RELEASE', '1'],
+    ['EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES', '1'],
+  ]) {
+    checkConfig({ ...env, [key]: value }, () =>
+      assert.throws(() => appConfig({ config: base }), /camera|Camera|Staging/));
+  }
+  checkConfig({ RECORDER_ANDROID_MAIN_COMMIT: sha }, () =>
+    assert.throws(() => appConfig({ config: base }), /camera|Camera/));
 });

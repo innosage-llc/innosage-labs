@@ -3,6 +3,7 @@ package co.innosage.recorderinterview
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -25,8 +26,14 @@ class RecorderInterviewModule : Module() {
 
   private fun withEpoch(state: Map<String, Any>) = state + ("sensorEpoch" to sensorEpoch)
 
-  private fun enabled() = Build.VERSION.SDK_INT >= 29 &&
-    appContext.reactContext?.packageName == "co.innosage.labs.airecorder.cameraverify"
+  private fun enabled(): Boolean {
+    val context = appContext.reactContext ?: return false
+    if (Build.VERSION.SDK_INT < 29) return false
+    val mainPackage = BuildConfig.RECORDER_MAIN_CAMERA_PACKAGE
+    if (mainPackage.isEmpty()) return context.packageName == "co.innosage.labs.airecorder.cameraverify"
+    return context.packageName == mainPackage &&
+      ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+  }
 
   private fun current(): InterviewCaptureController? {
     if (!enabled()) return null

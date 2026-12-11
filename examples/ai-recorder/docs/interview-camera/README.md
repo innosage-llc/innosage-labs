@@ -8,7 +8,7 @@ Both completed audio and video take you to the new item in the on-device Library
 
 ## Build boundary
 
-Camera implementation and permission are enabled only with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app, and it is local-only by default. The temporary Staging-only recovery bridge is documented below. The camera feature requires Android 10+ and the verification build caps takes at five minutes. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
+The isolated preview camera implementation and permission are enabled with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app, and it is local-only by default. The temporary Staging-only recovery bridge is documented below. The camera feature requires Android 10+ and the verification build caps takes at five minutes. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
 
 From a fresh worktree with a compatible JDK and Android SDK:
 
@@ -68,3 +68,17 @@ saved, use **More recording actions → Save subtitles (.srt)** and choose a
 location. Reopening the interview reuses the same prepared audio and its saved
 transcription status. A recording without an audio track cannot produce
 subtitles. Use synthetic speech for staging tests, not a confidential interview.
+
+
+### Internal main APK (Staging only)
+
+From the exact selected source commit, pass `RECORDER_ANDROID_MAIN_CAMERA_STAGING=1`,
+`RECORDER_ANDROID_MAIN_COMMIT=<40 lowercase hex digits>`, and the two Staging
+bridge inputs above through Expo prebuild and the Android/JS build. Do not set
+the legacy preview flag. Build an actual Android debug APK with embedded JS;
+the camera additionally checks its compiled per-commit identity and the running
+app's debuggable flag. The package is `co.innosage.labs.airecorder.main.c<first 12>`;
+use the artifact name `main-<first 12>.apk`. The commit-specific APK has a separate
+private Library and cannot upgrade or read the old preview's private data.
+These switches never apply to official/store builds. Do not attach production
+credentials or change the allowlisted Staging URL.

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.activityresult.AppContextActivityResultContract
@@ -126,7 +127,11 @@ class TranscriptExportModule : Module() {
     AsyncFunction("readSidecar") { name: String ->
       require(File(name).name == name && listOf(".m4a.original.txt", ".m4a.revision.txt", ".m4a.speakers.json").any { name.endsWith(it) })
       val root = appContext.persistentFilesDirectory
-      val interview = appContext.reactContext?.packageName == "co.innosage.labs.airecorder.cameraverify" &&
+      val context = appContext.reactContext
+      val isolated = context != null && (context.packageName == "co.innosage.labs.airecorder.cameraverify" ||
+        (Regex("""co\.innosage\.labs\.airecorder\.main\.c[a-f0-9]{12}""").matches(context.packageName) &&
+          (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0))
+      val interview = isolated &&
         Regex("""interview-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\.m4a\.(?:original\.txt|revision\.txt|speakers\.json)""").matches(name)
       val file = File(File(root, if (interview) "recorder-interview-audio" else "recordings"), name)
       if (interview) {

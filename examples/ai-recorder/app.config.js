@@ -9,9 +9,15 @@ module.exports = ({ config }) => {
   const iosStore = process.env.EXPO_PUBLIC_RECORDER_IOS_APP_STORE === '1';
   const androidStore = process.env.EXPO_PUBLIC_RECORDER_ANDROID_STORE === '1';
   const cameraPreview = process.env.RECORDER_ANDROID_INTERVIEW_VERIFICATION === '1';
+  const mainCamera = process.env.RECORDER_ANDROID_MAIN_CAMERA_STAGING === '1';
+  const mainCommit = process.env.RECORDER_ANDROID_MAIN_COMMIT;
   const cameraBridge = process.env.EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE === '1';
-  if (cameraBridge && !cameraPreview) throw new Error('The Staging bridge requires the camera preview package.');
-  if (cameraPreview) {
+  if ((!mainCamera && mainCommit) || (mainCamera && (cameraPreview || !cameraBridge ||
+      mainCommit?.length !== 40 || !/^[a-f0-9]{40}$/.test(mainCommit)))) {
+    throw new Error('The internal main camera build requires a full commit and the Staging-only camera bridge.');
+  }
+  if (cameraBridge && !cameraPreview && !mainCamera) throw new Error('The Staging bridge requires an internal camera build.');
+  if (cameraPreview || mainCamera) {
     if (parityRelease || stagingRelease || iosVoice || localVoiceProfiles || internalTestFlight ||
         iosStore || androidStore || process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL) {
       throw new Error('Camera preview requires an isolated local Android verification build.');
@@ -20,6 +26,14 @@ module.exports = ({ config }) => {
     if (cameraBridge ? gateway !== staging : !!gateway) {
       throw new Error(cameraBridge ? 'The camera bridge requires the exact Staging Free gateway.'
         : 'Camera preview requires an isolated local Android verification build.');
+    }
+    if (mainCamera) {
+      const short = mainCommit.slice(0, 12);
+      return { ...config, name: 'AI Recorder Main ' + short, version: config.version + '-main-' + short,
+        platforms: ['android'], android: {
+          ...config.android, package: 'co.innosage.labs.airecorder.main.c' + short,
+          allowBackup: false, versionCode: 1,
+        } };
     }
     return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'], android: {
       ...config.android, package: 'co.innosage.labs.airecorder.cameraverify', allowBackup: false,
