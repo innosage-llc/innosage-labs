@@ -1,0 +1,7 @@
+# Android staging: recover an unconfirmed speaker handoff
+
+An Android Staging Pro recording with speaker identification showed “Upload handoff unconfirmed”. Checking status is intentionally read-only. When a Router accepts the audio but does not learn an Edge job ID, it fences replay; indefinitely checking that operation cannot guarantee a transcript. A missing acknowledgment is reproduced synthetically, not asserted as the cause of any particular live operation.
+
+Retain Check status and expose a separate, confirmed *Stop this transcription* action for that saved uncertain operation only. Refresh the original status first, preserve a completed result if available, and use only its Router control capability for cancellation. Do not upload or reserve a replacement during recovery. An unconfirmed stop keeps the operation locked; a confirmed cancellation lets the user decide whether to start a separate transcription. Never erase local audio, bypass expired controls, or claim an abandoned result can be recovered. No server deployment or production UI changes.
+
+Qualification: synthetic older stored operation, one audio transfer, completed-while-confirming, ongoing work, lost/pending/rejected cancel, stale scope/environment, double press and local receipt. Use the existing paired Router/Edge synthetic tests for retirement without redispatch. Android internal APK uses increasing version code 63; test update over code 62 separately.

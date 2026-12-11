@@ -136,6 +136,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }, []);
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [cleanupRetryNeeded, setCleanupRetryNeeded] = useState(false);
   const restoreLifetime = useRef<AbortController | null>(null);
   const statusRead = useRef<{ controller: AbortController; result: Promise<Job> } | null>(null);
@@ -507,6 +508,46 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     } finally {
       manualStatusCheck.current = false;
       if (!controller.signal.aborted) setCheckingStatus(false);
+    }
+  }
+
+  async function stopUnconfirmedHandoff() {
+    const lifetime = restoreLifetime.current?.signal;
+    if (!android || service !== 'staging' || publicStore || !paidOperation?.identifySpeakers ||
+        !job?.handoffUnconfirmed || job.state !== 'QUEUED' || !lifetime || lifetime.aborted ||
+        submission.current || manualStatusCheck.current || !canAccessRecording()) return;
+    const controller = new AbortController();
+    submission.current = controller;
+    statusRead.current?.controller.abort();
+    setStopping(true);
+    setBusy(true);
+    setMessage('');
+    try {
+      const saved = await SecureStore.getItemAsync(operationKey);
+      const bound = saved && JSON.parse(saved);
+      if (bound?.id !== paidOperation.id || bound.workerURL !== paidOperation.workerURL ||
+          bound.accountScope !== paidOperation.accountScope || bound.lane !== 'pro') return;
+      assertRecordingAvailable();
+      controller.signal.throwIfAborted();
+      const local = await committedResult();
+      controller.signal.throwIfAborted();
+      if (local) { await showCompletion(local); return; }
+      const result = await readOperationWithDeadline(signal =>
+        clientForOperation(paidOperation).stopUnconfirmedSpeakerHandoff(paidOperation, recording.name, signal),
+        controller.signal);
+      const observed = await finishObservation(result, undefined, paidOperation, controller.signal);
+      setStatusUnknown(false);
+      if (observed.state === 'CANCELLED') setMessage(
+        'The service confirmed cancellation. Your recording is still here. Start a new transcription only if you want to upload it again.',
+        'info', observed);
+    } catch {
+      if (!controller.signal.aborted) {
+        setStatusUnknown(true);
+        setMessage('Cancellation was not confirmed. Check this same operation before starting again. Your recording stays on this device.');
+      }
+    } finally {
+      if (submission.current === controller) submission.current = null;
+      if (!lifetime.aborted) { setBusy(false); setStopping(false); }
     }
   }
 
@@ -1078,12 +1119,15 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             canChooseSpeakers={canChooseSpeakers}
             busy={busy}
             checkingStatus={checkingStatus}
+            stopping={stopping}
             handoffUnconfirmed={job?.handoffUnconfirmed === true}
             checkedMessage={checkedMessage}
             onUsePro={value => { setUsePro(value); setProDenied(false); setMessage(''); }}
             onIdentifySpeakers={setIdentifySpeakers}
             onRetryService={retryService}
             onCheckStatus={checkOperationStatus}
+            onConfirmStop={android && !publicStore && service === 'staging' && paidOperation?.identifySpeakers
+              ? stopUnconfirmedHandoff : undefined}
             onTranscribe={submit}
           />
         )}

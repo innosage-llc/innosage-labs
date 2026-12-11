@@ -79,20 +79,22 @@ type Props = {
   canChooseSpeakers: boolean;
   busy: boolean;
   checkingStatus: boolean;
+  stopping?: boolean;
   handoffUnconfirmed: boolean;
   checkedMessage?: string;
   onUsePro(value: boolean): void;
   onIdentifySpeakers(value: boolean): void;
   onRetryService(): void;
   onCheckStatus(): void;
+  onConfirmStop?: () => void;
   onTranscribe(): void;
 };
 
 export function InnoSageTranscriptAction({
   loading, serviceReady, canUseFree, supportsPro, publicMode = false, showEmptyState, webLibrary, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
-  operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
-  handoffUnconfirmed, checkedMessage, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
+  operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
+  handoffUnconfirmed, checkedMessage, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
   const body = { ...typography.body, color: palette.text };
@@ -198,7 +200,7 @@ export function InnoSageTranscriptAction({
         <View style={row}>
           <ActivityIndicator color={palette.accent} />
           <Text accessibilityLiveRegion="polite" style={[muted, rowText]}>
-            Submitting recording…
+            {stopping ? 'Stopping transcription…' : 'Submitting recording…'}
           </Text>
         </View>
       ) : checkOnly ? (
@@ -206,6 +208,12 @@ export function InnoSageTranscriptAction({
       ) : canUpload ? (
         <PrimaryAction title={uploadTitle} variant="primary" onPress={onTranscribe} />
       ) : null}
+      {onConfirmStop && serviceReady && handoffUnconfirmed && !statusUnknown && !busy ? <ActionButton
+        title="Stop this transcription" variant="text" disabled={checkingStatus} onPress={() => confirmRecorderAction(
+          'Stop this transcription?',
+          'The service may already be processing this audio. Stopping discards any remote result for this attempt. Your recording stays on this device. Nothing is uploaded again unless you start a new transcription.',
+          'Stop transcription', onConfirmStop, 'Keep waiting', true,
+        )} /> : null}
       {showUseFree ? <ActionButton title="Use Free" variant="outlined" onPress={() => onUsePro(false)} /> : null}
     </View>
   );

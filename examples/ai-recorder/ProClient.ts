@@ -72,6 +72,7 @@ export async function forgetProNoSpeech(store: Pick<Store, "deleteItemAsync">, r
 export async function forgetLocalProSession(store: Pick<Store, "deleteItemAsync">, recording: string, operationId: string) {
   const key = proSessionKey(recording, operationId);
   await forgetProNoSpeech(store, recording, operationId);
+  await store.deleteItemAsync(key + ".confirmed-stop");
   await store.deleteItemAsync(key + ".voice-source");
   await store.deleteItemAsync(key);
 }
@@ -87,6 +88,7 @@ export class ProClient {
     private readonly store: Store,
     private readonly uploadFile: Upload,
     private readonly deviceVoice = false,
+    private readonly allowHandoffStop = false,
   ) {
     for (const url of [workerURL, routerURL]) {
       const parsed = new URL(url);
@@ -271,11 +273,18 @@ export class ProClient {
     if (
       !forceRecovery &&
       (!deadline || Number(deadline[1]) * 1000 <= Date.now())
-    )
+    ) {
+      // A client deadline is not proof an already-reserved service operation
+      // finished, particularly if a previous speaker handoff was ambiguous.
+      if (this.allowHandoffStop && saved && operation.identifySpeakers) throw new ProServiceError(
+        "The saved operation can no longer be checked with this permission. No audio was sent again.",
+        "control_expired",
+      );
       throw new ProServiceError(
         "This operation has expired.",
         "operation_expired",
       );
+    }
     const recoveryKey = this.sessionKey(recording, operation);
     let recovery = this.recoveries.get(recoveryKey);
     if (!recovery) {
@@ -323,6 +332,10 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
   ): Promise<TranscriptionResult> {
+    if (this.allowHandoffStop && operation.identifySpeakers && operation.workerURL === this.workerURL) {
+      const confirmed = await this.store.getItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop");
+      if (confirmed === operation.accountScope) return { state: "CANCELLED" };
+    }
     let observation;
     try {
       observation = await this.observed(operation, recording, signal);
@@ -334,7 +347,15 @@ export class ProClient {
         return { state: "EXPIRED" };
       throw error;
     }
-    const { session, status } = observation;
+    return this.readResult(operation, recording, observation, signal);
+  }
+
+  private async readResult(operation: ProOperation, recording: string,
+    { session, status }: { session: Session; status: Awaited<ReturnType<ProClient["status"]>> },
+    signal?: AbortSignal): Promise<TranscriptionResult> {
+    if (this.allowHandoffStop && operation.identifySpeakers && status.state === "CANCELLED") {
+      await this.rememberStopped(operation, recording);
+    }
     if (status.state !== "COMPLETED") {
       return status.state === "QUEUED" && status.failureCode === "edge_submit_uncertain"
         ? { state: status.state, handoffUnconfirmed: true }
@@ -424,6 +445,35 @@ export class ProClient {
       );
     }
     return this.read(operation, recording, signal);
+  }
+
+  private async rememberStopped(operation: ProOperation, recording: string) {
+    // A server-confirmed terminal state remains usable once the original capability expires.
+    await this.store.setItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop", operation.accountScope);
+  }
+
+  /** User-confirmed abandonment, not a retry. Never reserve, upload or replay here. */
+  async stopUnconfirmedSpeakerHandoff(operation: ProOperation, recording: string, signal: AbortSignal): Promise<TranscriptionResult> {
+    const saved = await this.store.getItemAsync(this.sessionKey(recording, operation));
+    const session: Session | null = saved ? JSON.parse(saved) : null;
+    if (!this.allowHandoffStop || !operation.identifySpeakers || operation.workerURL !== this.workerURL || !session ||
+        session.operation !== operation.id || session.scope !== operation.accountScope ||
+        session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
+        !Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now() + 5000)
+      throw new ProServiceError("Check the original operation’s status again before stopping it.", "stop_unavailable");
+    const current = await this.status(session, signal);
+    // The screen may have been open at the confirmation dialog while work advanced.
+    // A completed result follows the ordinary read/persist-before-cleanup path.
+    if (current.state !== "QUEUED" || current.failureCode !== "edge_submit_uncertain")
+      return this.readResult(operation, recording, {session, status: current}, signal);
+    signal.throwIfAborted();
+    const response = await this.request(this.path(session) + "/cancel", {
+      method: "POST", headers: { Authorization: `Bearer ${session.controlCapability}` }, signal,
+    });
+    if ((await response.json()).state !== "CANCELLED")
+      throw new ProServiceError("The service has not confirmed cancellation. Check status before starting again.", "stop_unconfirmed");
+    await this.rememberStopped(operation, recording);
+    return { state: "CANCELLED" };
   }
 
   async cleanup(operation: ProOperation, recording: string) {
