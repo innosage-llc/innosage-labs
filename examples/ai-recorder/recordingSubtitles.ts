@@ -1,4 +1,5 @@
 import { serializeSubtitles, type SubtitleCue } from './subtitles.ts';
+import type { SubtitleVideoTiming } from './subtitleVideoTiming.ts';
 
 const range = /^\[((?:\d+:)?\d\d:[0-5]\d(?:\.\d{1,3})?) - ((?:\d+:)?\d\d:[0-5]\d(?:\.\d{1,3})?)\]\s*(.*)$/;
 
@@ -9,7 +10,7 @@ function milliseconds(stamp: string) {
 }
 
 /** Read the immutable, locally committed service transcript. Edited prose has no timing authority. */
-export function recordingSubtitles(original: string, offsetMs = 0) {
+export function recordingSubtitles(original: string, video?: SubtitleVideoTiming) {
   const cues: SubtitleCue[] = [];
   for (const line of original.split(/\r?\n/)) {
     const match = range.exec(line);
@@ -21,7 +22,7 @@ export function recordingSubtitles(original: string, offsetMs = 0) {
       last.text += '\n' + line;
     }
   }
-  return serializeSubtitles(cues, offsetMs);
+  return serializeSubtitles(cues, video);
 }
 
 export function canExportRecordingSubtitles(original: string) {
