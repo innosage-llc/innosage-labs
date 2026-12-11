@@ -97,10 +97,10 @@ class SaveTranscriptActivity : Activity() {
     if (::snapshot.isInitialized) jobDirectory.deleteRecursively()
     if (result != RESULT_CANCELED) {
       val message = when (result) {
-        RESULT_OK -> "Markdown file saved."
+        RESULT_OK -> if (snapshot.name.endsWith(".srt")) "Subtitle file saved." else "Markdown file saved."
         OCCUPIED -> "That document already contains data. Save again with a new filename."
         INCOMPLETE -> "The destination may contain an incomplete file. Save again with a new filename, then check the last line."
-        else -> "Could not finish saving the Markdown file. Retry from Recorder."
+        else -> "Could not finish saving the file. Retry from Recorder."
       }
       Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
