@@ -69,3 +69,20 @@ test('Settings names the installed route and limits without inferring provisioni
   assert.match(status('production', true, false), /Production Free is unavailable.*verified key.*4 hours and 512 MiB/);
   assert.match(status('openai', false, false), /project key.*under 25 MB/);
 });
+
+test('same-operation recovery is confined to matching Web origins and internal Android Staging', async () => {
+  const { permitsSavedProRecovery } = await import('./ServiceConfig.ts');
+  for (const [platform, host, service, store, expected] of [
+    ['web','production','production',false,true],
+    ['web','staging','staging',false,true],
+    ['web','production','staging',false,false],
+    ['web','staging','production',false,false],
+    ['web','openai','production',false,false],
+    ['web','production','openai',false,false],
+    ['web','production','production',true,false],
+    ['android','production','staging',false,true],
+    ['android','staging','production',false,false],
+    ['android','staging','staging',true,false],
+    ['ios','production','production',false,false],
+  ]) assert.equal(permitsSavedProRecovery(platform, host, service, store),expected,[platform,host,service,store].join('/'));
+});

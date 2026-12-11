@@ -25,3 +25,9 @@ export function serviceForWorker(workerURL: string): InnoSageServiceId {
   }
   throw new Error('This transcription belongs to an unsupported service.');
 }
+
+export function permitsSavedProRecovery(platform: string, hostDefault: ServiceId | undefined, service: ServiceId, publicStore: boolean) {
+  if (publicStore) return false;
+  if (platform === 'android') return service === 'staging';
+  return platform === 'web' && service !== 'openai' && hostDefault === service;
+}
