@@ -1,17 +1,26 @@
 package co.innosage.recorderinterview
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
+import androidx.core.content.FileProvider
 import androidx.media3.common.util.UnstableApi
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 
 @OptIn(UnstableApi::class)
 class RecorderInterviewModule : Module() {
   private var controller: InterviewCaptureController? = null
   private var sensorEpoch = 0
+  private var playback: InterviewPlayback? = null
 
   private fun withEpoch(state: Map<String, Any>) = state + ("sensorEpoch" to sensorEpoch)
 
@@ -29,6 +38,8 @@ class RecorderInterviewModule : Module() {
   }
 
   private fun dispose() {
+    playback?.close()
+    playback = null
     controller?.dispose()
     controller = null
   }
@@ -51,10 +62,63 @@ class RecorderInterviewModule : Module() {
     AsyncFunction("stop") { controller?.finishRecording(); Unit }.runOnQueue(Queues.MAIN)
     AsyncFunction("leaveVideoMode") { controller?.leaveVideoMode(); Unit }.runOnQueue(Queues.MAIN)
     AsyncFunction("retrySave") { controller?.retrySave(); Unit }.runOnQueue(Queues.MAIN)
-    AsyncFunction("handoff") { share: Boolean -> current()?.handoff(share); Unit }.runOnQueue(Queues.MAIN)
+    // Library callers use a validated basename; no filesystem paths or URI grants cross this API.
+    AsyncFunction("listVideos") {
+      if (!enabled()) return@AsyncFunction emptyList<Map<String, Any>>()
+      val files = appContext.reactContext?.filesDir ?: return@AsyncFunction emptyList<Map<String, Any>>()
+      InterviewStore(files).savedFiles().mapNotNull { file ->
+        val duration = SessionExport.duration(file)
+        if (duration <= 0) null else mapOf("id" to file.name, "createdAt" to file.lastModified(), "durationMs" to duration)
+      }
+    }
+    AsyncFunction("videoPoster") { id: String ->
+      if (!enabled()) return@AsyncFunction null
+      val files = appContext.reactContext?.filesDir ?: return@AsyncFunction null
+      val file = InterviewStore(files).findSaved(id) ?: return@AsyncFunction null
+      runCatching {
+        MediaMetadataRetriever().use { retriever ->
+          retriever.setDataSource(file.absolutePath)
+          val image = retriever.getScaledFrameAtTime(500_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 360)
+            ?: return@use null
+          try {
+            val data = ByteArrayOutputStream()
+            if (image.compress(Bitmap.CompressFormat.JPEG, 82, data)) {
+              "data:image/jpeg;base64," + Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP)
+            } else null
+          } finally { image.recycle() }
+        }
+      }.getOrNull()
+    }
+    AsyncFunction("playVideo") { id: String ->
+      if (!enabled()) return@AsyncFunction false
+      val host = appContext.currentActivity as? ComponentActivity ?: return@AsyncFunction false
+      val file = InterviewStore(host.filesDir).findSaved(id) ?: return@AsyncFunction false
+      if (host.isFinishing || host.isDestroyed) return@AsyncFunction false
+      playback?.close()
+      runCatching {
+        playback = InterviewPlayback(host, file).also { it.show() }
+      }.isSuccess
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("shareVideo") { id: String ->
+      if (!enabled()) return@AsyncFunction false
+      val host = appContext.currentActivity as? ComponentActivity ?: return@AsyncFunction false
+      val file = InterviewStore(host.filesDir).findSaved(id) ?: return@AsyncFunction false
+      if (host.isFinishing || host.isDestroyed) return@AsyncFunction false
+      try {
+        val uri = FileProvider.getUriForFile(host, host.packageName + ".recorder.interview", file)
+        val target = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
+        target.clipData = ClipData.newRawUri("Interview MP4", uri)
+        target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        host.startActivity(Intent.createChooser(target, "Share this local MP4"))
+        true
+      } catch (_: ActivityNotFoundException) { false }
+        catch (_: SecurityException) { false }
+    }.runOnQueue(Queues.MAIN)
 
     OnActivityEntersForeground { controller?.onForeground() }
     OnActivityEntersBackground {
+      playback?.close()
+      playback = null
       sensorEpoch++
       controller?.onBackground()
     }

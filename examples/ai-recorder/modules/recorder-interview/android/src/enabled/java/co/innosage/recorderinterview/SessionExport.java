@@ -40,9 +40,8 @@ final class SessionExport {
     interface Outcome { void complete(File mp4, String error); }
 
     static Transformer start(Context context, File sessionDirectory, File audio, long durationMs,
-                             List<SessionTimeline.Segment> recordings, File result, Outcome outcome)
+                             List<SessionTimeline.Segment> recordings, boolean portrait, File result, Outcome outcome)
             throws IOException {
-        boolean portrait = isPortrait(recordings);
         int width = portrait ? SHORT_EDGE : LONG_EDGE;
         int height = portrait ? LONG_EDGE : SHORT_EDGE;
         File black = blackSource(sessionDirectory, width, height);
@@ -138,20 +137,6 @@ final class SessionExport {
             }
         } finally { black.recycle(); }
         return file;
-    }
-
-    private static boolean isPortrait(List<SessionTimeline.Segment> recordings) {
-        if (recordings.isEmpty()) return false;
-        try (var metadata = new MediaMetadataRetriever()) {
-            metadata.setDataSource(recordings.get(0).file.getAbsolutePath());
-            int w = Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
-            int h = Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-            String angle = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
-            boolean rotated = angle != null && Integer.parseInt(angle) % 180 != 0;
-            return (h > w) != rotated;
-        } catch (RuntimeException | IOException invalid) {
-            return false;
-        }
     }
 
     static long duration(File file) {

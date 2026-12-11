@@ -67,6 +67,9 @@ export function getCaptureSession() {
       audioMode: () => setAudioModeAsync({ allowsRecording: true, allowsBackgroundRecording: true, playsInSilentMode: true }),
       permissionMessage: canAskAgain => microphonePermissionMessage(canAskAgain, Platform.OS),
       savedMessage: recordingSavedMessage,
+      // Android's finalized commit is idempotent for this exact source URI.
+      // Only the camera-verification UI exposes this action.
+      retrySave: Platform.OS === 'android' && recovery ? recovery.save : undefined,
       save: async url => {
         const metadata = captureMetadata;
         captureMetadata = undefined;

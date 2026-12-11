@@ -16,6 +16,8 @@ module.exports = ({ config }) => {
     }
     return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'], android: {
       ...config.android, package: 'co.innosage.labs.airecorder.cameraverify', allowBackup: false,
+      // The separately installed preview must upgrade its previous verification build without touching Recorder.
+      versionCode: 64,
     } };
   }
   if (internalTestFlight && (iosStore || androidStore || parityRelease || stagingRelease ||

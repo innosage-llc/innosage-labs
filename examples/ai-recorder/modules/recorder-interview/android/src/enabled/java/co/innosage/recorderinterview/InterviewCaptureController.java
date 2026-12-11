@@ -1,15 +1,14 @@
 package co.innosage.recorderinterview;
 
 import android.Manifest;
-import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
 import android.os.SystemClock;
 import android.util.Log;
+import android.util.Rational;
 import android.view.Surface;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -18,6 +17,8 @@ import androidx.camera.core.Camera;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraState;
 import androidx.camera.core.Preview;
+import androidx.camera.core.UseCaseGroup;
+import androidx.camera.core.ViewPort;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.video.FallbackStrategy;
 import androidx.camera.video.FileOutputOptions;
@@ -28,19 +29,17 @@ import androidx.camera.video.Recording;
 import androidx.camera.video.VideoCapture;
 import androidx.camera.video.VideoRecordEvent;
 import androidx.camera.view.PreviewView;
-import androidx.core.content.FileProvider;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.Observer;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.transformer.Transformer;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -52,17 +51,25 @@ final class InterviewCaptureController {
     private static final long SESSION_LIMIT_MS = 5 * 60_000L;
     private static final String TAG = "RecorderInterview";
     private enum Phase { READY, CAPTURING, SAVING }
+    // Only touched by the main-thread controller. An Activity replacement cannot
+    // race the verify/remux worker for the same durable draft.
+    private static final HashSet<String> exportsInFlight = new HashSet<>();
+    private static boolean scannedInterrupted;
 
     private final ComponentActivity host;
     private final Consumer<Map<String, Object>> onChange;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final CameraGate gate = new CameraGate();
     private final ArrayList<SessionTimeline.Segment> clips = new ArrayList<>();
-    private final File exports;
+    private final InterviewStore store;
+    private final DisplayManager displays;
     private Phase phase = Phase.READY;
     private boolean foreground, destroyed, previewPlaying, micArmed, canRetry;
-    private long startMs, stoppedMs, latestDuration;
-    private File sessionDir, audioFile, latest;
+    private long startMs, stoppedMs, lastCommittedDuration;
+    private File sessionDir, audioFile;
+    private String outputId, lastCommittedId;
+    private boolean journaled, portrait;
+    private int takeRotation = -1;
     private String cameraText = "Off", micText = "Off", note = "";
     private String missingSource = "";
     private MicrophoneTrack microphone;
@@ -74,6 +81,30 @@ final class InterviewCaptureController {
     private VideoCapture<Recorder> capture;
     private Observer<CameraState> hardwareObserver;
     private FrameLayout viewport;
+
+    private final DisplayManager.DisplayListener displayChanges = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { }
+        @Override public void onDisplayRemoved(int id) { }
+        @Override public void onDisplayChanged(int id) {
+            if (viewport == null || viewport.getDisplay() == null || viewport.getDisplay().getDisplayId() != id) return;
+            final int rotation = currentRotation();
+            if (preview != null) preview.setTargetRotation(rotation);
+            if (phase == Phase.READY && capture != null && !canRetry) capture.setTargetRotation(rotation);
+        }
+    };
+    private int currentRotation() {
+        return viewport != null && viewport.getDisplay() != null ? viewport.getDisplay().getRotation() : Surface.ROTATION_0;
+    }
+    private static boolean portraitRotation(int rotation) {
+        // CameraX's supported phones use portrait as the natural Android orientation.
+        return rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180;
+    }
+    private boolean isPortrait(int rotation) {
+        // Also support naturally landscape devices: configuration is already updated for display changes.
+        return host.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                || (host.getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_UNDEFINED
+                    && portraitRotation(rotation));
+    }
 
     private int attempts;
     private static final class Take {
@@ -100,13 +131,31 @@ final class InterviewCaptureController {
         this.host = host;
         this.onChange = onChange;
         foreground = host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
-        exports = new File(host.getFilesDir(), "recorder-interviews");
-        // Only finalized exports can be shared. Pending files and sources live in private cache,
-        // which the provider does not expose.
-        File[] saved = exports.listFiles((folder, name) -> name.startsWith("interview-") && name.endsWith(".mp4"));
-        if (saved != null) latest = Arrays.stream(saved)
-                .max((a,b) -> Long.compare(a.lastModified(), b.lastModified())).orElse(null);
-        if (latest != null) latestDuration = SessionExport.duration(latest);
+        store = new InterviewStore(host.getFilesDir());
+        if (!scannedInterrupted) {
+            scannedInterrupted = true;
+            store.pruneInterruptedCaptures();
+        }
+        displays = host.getSystemService(DisplayManager.class);
+        if (displays != null) displays.registerDisplayListener(displayChanges, handler);
+        var retained = store.recover();
+        if (retained != null) {
+            if (store.findSaved(retained.id) != null) {
+                // The app stopped after the atomic commit but before scratch cleanup. The Library
+                // already sees the file; a second commit or duplicate row would be wrong.
+                store.clearDraft(retained.directory);
+            } else {
+                sessionDir = retained.directory;
+                audioFile = retained.audio;
+                clips.addAll(retained.clips);
+                stoppedMs = retained.durationMillis;
+                outputId = retained.id;
+                portrait = retained.portrait;
+                journaled = true;
+                canRetry = true;
+                note = "This take is still on this device and has not been added to Library.";
+            }
+        }
     }
 
     ComponentActivity activity() { return host; }
@@ -126,9 +175,15 @@ final class InterviewCaptureController {
         destroyed = true;
         foreground = false;
         handler.removeCallbacks(tick);
+        if (displays != null) displays.unregisterDisplayListener(displayChanges);
         if (phase == Phase.CAPTURING && microphone != null) microphone.finish(elapsed());
         if (gate.wanted() || gate.closing()) disableCamera();
-        if (exporter != null) exporter.cancel();
+        // An explicitly stopped, durably journaled export may safely finish without the
+        // old Activity. It uses no sensors; its output ID stays locked until verification ends.
+        if (phase != Phase.SAVING && !canRetry && sessionDir != null) {
+            store.clearDraft(sessionDir);
+            sessionDir = null;
+        }
         detachHardwareObserver();
         viewport = null;
         host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -145,8 +200,8 @@ final class InterviewCaptureController {
                 ("Opening".equals(cameraText) && !previewPlaying));
         result.put("note", note);
         result.put("canRetry", canRetry);
-        result.put("latestName", latest == null ? null : latest.getName());
-        result.put("latestDurationMs", latestDuration);
+        result.put("committedId", lastCommittedId);
+        result.put("committedDurationMs", lastCommittedDuration);
         return result;
     }
 
@@ -176,7 +231,7 @@ final class InterviewCaptureController {
         if (target == null || !target.isAttachedToWindow()) return;
         if (viewport != null && viewport != target && gate.wanted()) disableCamera();
         viewport = target;
-        if (!foreground || phase == Phase.SAVING) return;
+        if (!foreground || phase == Phase.SAVING || canRetry) return;
         if (gate.wanted()) return;
         if (take != null) return; // Never start a new preview while its predecessor is finalizing.
         if (!has(Manifest.permission.CAMERA)) {
@@ -203,10 +258,18 @@ final class InterviewCaptureController {
                 preview.setSurfaceProvider(view.getSurfaceProvider());
                 capture = VideoCapture.withOutput(new Recorder.Builder().setQualitySelector(
                         QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))).build());
-                int rotation = target.getDisplay() == null ? Surface.ROTATION_0 : target.getDisplay().getRotation();
+                int rotation = currentRotation();
+                int outputRotation = phase == Phase.CAPTURING && takeRotation >= 0 ? takeRotation : rotation;
+                boolean outputPortrait = phase == Phase.CAPTURING ? portrait : isPortrait(rotation);
                 preview.setTargetRotation(rotation);
-                capture.setTargetRotation(rotation);
-                bound = provider.bindToLifecycle(host, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture);
+                capture.setTargetRotation(outputRotation);
+                // Preview and video use the same sensor crop. The surface fits that whole
+                // frame (letterboxes if needed), rather than hiding edges behind the preview.
+                ViewPort crop = new ViewPort.Builder(outputPortrait ? new Rational(9, 16) : new Rational(16, 9),
+                        outputRotation).setScaleType(ViewPort.FILL_CENTER).build();
+                UseCaseGroup group = new UseCaseGroup.Builder().setViewPort(crop)
+                        .addUseCase(preview).addUseCase(capture).build();
+                bound = provider.bindToLifecycle(host, CameraSelector.DEFAULT_BACK_CAMERA, group);
                 hardwareObserver = cameraState -> hardwareChanged(cameraState);
                 bound.getCameraInfo().getCameraState().observeForever(hardwareObserver);
                 view.getPreviewStreamState().observe(host, stream -> {
@@ -250,8 +313,12 @@ final class InterviewCaptureController {
     }
 
     void leaveVideoMode() {
-        if (phase != Phase.READY) return;
+        if (phase != Phase.READY || canRetry) return;
         disableCamera();
+        if (!canRetry && sessionDir != null) {
+            store.clearDraft(sessionDir);
+            sessionDir = null;
+        }
         note = "";
         redraw();
     }
@@ -314,7 +381,7 @@ final class InterviewCaptureController {
     private long elapsed() { return startMs == 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - startMs); }
 
     void begin(boolean enableMic) {
-        if (!foreground || phase != Phase.READY || gate.closing() || !gate.wanted() || !previewPlaying) return;
+        if (!foreground || phase != Phase.READY || canRetry || gate.closing() || !gate.wanted() || !previewPlaying) return;
         if (enableMic && !has(Manifest.permission.RECORD_AUDIO)) {
             note = "Microphone permission was not granted. Mute it to start a video without audio.";
             redraw();
@@ -326,14 +393,20 @@ final class InterviewCaptureController {
         }
         File nextDir;
         try {
-            if (!exports.isDirectory() && !exports.mkdirs()) throw new IOException("Cannot create export folder");
-            nextDir = Files.createTempDirectory(host.getCacheDir().toPath(), "recorder-interview-").toFile();
+            store.prepare();
+            nextDir = store.newDraftDirectory();
         } catch (IOException failure) {
             note = "Could not start a private local session."; redraw(); return;
         }
-        if (sessionDir != null) clearPrivateDraft(sessionDir);
+        if (sessionDir != null) store.clearDraft(sessionDir);
         sessionDir = nextDir;
+        outputId = "interview-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date())
+                + "-" + UUID.randomUUID().toString().substring(0, 8) + ".mp4";
+        journaled = false;
         canRetry = false;
+        takeRotation = currentRotation();
+        portrait = isPortrait(takeRotation);
+        if (capture != null) capture.setTargetRotation(takeRotation);
         micArmed = enableMic;
         micText = micArmed ? "Starting" : "Off";
         clips.clear();
@@ -461,28 +534,59 @@ final class InterviewCaptureController {
         for (SessionTimeline.Part part : SessionTimeline.plan(stoppedMs, clips)) {
             Log.i(TAG, (part.black() ? "black " : "video ") + part.startMs + " " + part.endMs);
         }
-        String date = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-        File result = new File(exports, "interview-" + date + "-" + UUID.randomUUID().toString().substring(0, 8) + ".mp4");
+        boolean acquired = false;
+        String id = outputId;
         try {
-            exporter = SessionExport.start(host, sessionDir, audioFile, stoppedMs, clips, result, (mp4, error) -> {
-                if (destroyed) return;
+            // Persist the stopped take before encoding. If a write fails, the raw sources
+            // remain in private storage and this same attempt can be retried.
+            if (!journaled) {
+                store.writeReady(sessionDir, audioFile, stoppedMs, clips, outputId, portrait);
+                journaled = true;
+            }
+            if (!exportsInFlight.add(id)) {
+                fail("This take is still finishing. Try again shortly.");
+                return;
+            }
+            acquired = true;
+            File alreadyCommitted = store.findSaved(id);
+            if (alreadyCommitted != null) {
+                exportsInFlight.remove(id);
+                committed(alreadyCommitted);
+                return;
+            }
+            File result = store.outputFor(id);
+            exporter = SessionExport.start(host.getApplicationContext(), sessionDir, audioFile, stoppedMs, clips, portrait, result, (mp4, error) -> {
+                exportsInFlight.remove(id);
+                if (destroyed) {
+                    if (error == null) store.clearDraft(sessionDir);
+                    return;
+                }
                 if (error != null) { fail(error); return; }
-                latest = mp4;
-                latestDuration = stoppedMs;
-                clearPrivateDraft(sessionDir);
-                sessionDir = null;
-                ready(missingSource);
+                committed(mp4);
             });
         } catch (IOException | RuntimeException failure) {
-            Log.e(TAG, "Error preparing MP4", failure);
-            fail("Could not prepare the local MP4.");
+            if (acquired) exportsInFlight.remove(id);
+            Log.w(TAG, "Local MP4 could not be prepared", failure);
+            fail("Could not save the local MP4. Check available space and try again.");
         }
+    }
+
+    private void committed(File mp4) {
+        lastCommittedId = mp4.getName();
+        lastCommittedDuration = stoppedMs;
+        store.clearDraft(sessionDir);
+        sessionDir = null;
+        audioFile = null;
+        outputId = null;
+        canRetry = false;
+        journaled = false;
+        ready(missingSource);
     }
 
     private void fail(String error) {
         // Never show half-written output. A verified set of private sources can be retried.
         canRetry = audioFile != null && audioFile.isFile() && sessionDir != null && sessionDir.isDirectory();
-        ready(error + " No new MP4 saved.");
+        ready(error + " No new MP4 saved." + (canRetry && !journaled ? " Keep the app open to retry." : ""));
     }
 
     void retrySave() {
@@ -499,32 +603,10 @@ final class InterviewCaptureController {
         microphone = null;
         phase = Phase.READY;
         micText = "Off";
+        takeRotation = -1;
         note = result;
         host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         redraw();
     }
 
-    private static void clearPrivateDraft(File owned) {
-        if (owned == null) return;
-        File[] children = owned.listFiles();
-        if (children != null) for (File f : children) if (f.isFile()) f.delete();
-        owned.delete();
-    }
-
-
-    void handoff(boolean share) {
-        if (!foreground || phase != Phase.READY || latest == null || !latest.isFile()) return;
-        var uri = FileProvider.getUriForFile(host, host.getPackageName() + ".recorder.interview", latest);
-        var target = share
-                ? new Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
-                : new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4");
-        target.setClipData(ClipData.newRawUri("Interview MP4", uri));
-        target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            host.startActivity(Intent.createChooser(target, share ? "Share this local MP4" : "Open this local MP4"));
-        } catch (ActivityNotFoundException | SecurityException absent) {
-            note = "No compatible app is available to open this MP4.";
-            redraw();
-        }
-    }
 }

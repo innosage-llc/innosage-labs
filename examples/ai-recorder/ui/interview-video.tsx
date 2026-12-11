@@ -1,20 +1,21 @@
 import type { ReactNode } from 'react';
 import type { CapturePhase } from './navigation';
 import type { CaptureInterlock } from './interviewCaptureGuard';
+import type { InterviewVideo } from './interviewLibraryModel';
 
 export type InterviewVideoControls = {
   selected: boolean;
   phase: CapturePhase;
-  durationMillis: number;
-  recordDisabled: boolean;
-  options: ReactNode;
+  videos: InterviewVideo[];
+  immersive: ReactNode;
   readyAccessory: ReactNode;
-  savedAccessory: ReactNode;
-  pressRecord: () => void;
+  detail: (clip: InterviewVideo, close: () => void) => ReactNode;
+  back: () => void;
   leave: () => void;
 };
 
 // The option is only shipped in the gated local Android verification build.
-export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, _interlock: CaptureInterlock): InterviewVideoControls | undefined {
+export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, _interlock: CaptureInterlock,
+  _onCommitted: (video: InterviewVideo) => void): InterviewVideoControls | undefined {
   return undefined;
 }

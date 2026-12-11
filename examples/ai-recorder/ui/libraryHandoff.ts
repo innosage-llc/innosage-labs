@@ -5,7 +5,7 @@ export type HandoffState = {
   request?: { id: number; uri: string; located: boolean };
 };
 export type HandoffEvent =
-  | { type: 'saved'; uri: string }
+  | { type: 'saved' | 'committed'; uri: string }
   | { type: 'reset' }
   | { type: 'view' }
   | { type: 'leave' }
@@ -16,6 +16,9 @@ export const initialHandoff: HandoffState = { sequence: 0 };
 export function handoffReducer(state: HandoffState, event: HandoffEvent): HandoffState {
   switch (event.type) {
     case 'saved': return { savedUri: event.uri, sequence: state.sequence + 1 };
+    case 'committed':
+      return { savedUri: event.uri, sequence: state.sequence + 1,
+        request: { id: state.sequence + 1, uri: event.uri, located: false } };
     case 'reset': return { sequence: state.sequence + 1 };
     case 'leave': return { ...state, request: undefined };
     case 'view':

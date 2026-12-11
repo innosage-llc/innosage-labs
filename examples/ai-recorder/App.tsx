@@ -20,6 +20,7 @@ import { LibraryView, type LibraryViewHandle } from './ui/library-view';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { RecordView } from './ui/record-view';
 import { useInterviewVideo } from './ui/interview-video';
+import { interviewKey, interviewSummary, type InterviewVideo } from './ui/interviewLibraryModel';
 import { createCaptureInterlock } from './ui/interviewCaptureGuard';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
@@ -146,7 +147,10 @@ function RecorderScreen() {
   const { phase, message } = capture;
   const [captureInterlock] = useState(createCaptureInterlock);
   const audioClaim = useRef<symbol | null>(null);
-  const interview = useInterviewVideo(destination === 'record' && phase === 'idle', parkPlayback, captureInterlock);
+  const interview = useInterviewVideo(destination === 'record' && phase === 'idle', parkPlayback, captureInterlock, videoCommitted);
+  const verificationHandoff = interview !== undefined;
+  const videos = interview?.videos;
+  const librarySummaries = useMemo(() => videos?.length ? [...summaries, ...videos.map(interviewSummary)] : summaries, [summaries, videos]);
   useEffect(() => {
     if (phase === 'idle' && session.getSnapshot().phase === 'idle') releaseAudioClaim();
   }, [phase]);
@@ -166,6 +170,8 @@ function RecorderScreen() {
   // Clear before the old player's deferred release; old cleanup cannot clear a newer binding.
   useLayoutEffect(() => session.bindPlayback(() => player.pause()), [session, player]);
   const [detailUri, setDetailUri] = useState<string>();
+  const [videoDetailId, setVideoDetailId] = useState<string>();
+  const videoDetail = videos?.find(item => item.id === videoDetailId);
   const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [, refreshDetail] = useReducer((revision: number) => revision + 1, 0);
   const detailRecording = summaries.find(recording => recording.uri === detailUri);
@@ -208,11 +214,26 @@ function RecorderScreen() {
     return () => clearTimeout(timeout);
   }, [androidPlayPending, detailUri, player, playingFile, playback, playbackError, setMessage]);
   const recorder = session.recorder;
+  const lastHandedOffAudio = useRef(0);
   useEffect(() => {
-    if (!capture.savedUri) return;
-    setFiles(listRecordings());
-    dispatchHandoff({ type: 'saved', uri: capture.savedUri });
-  }, [capture.savedUri, capture.saveVersion]);
+    if (!capture.savedUri || capture.phase !== 'idle' || capture.saveVersion <= lastHandedOffAudio.current) return;
+    lastHandedOffAudio.current = capture.saveVersion;
+    const committed = listRecordings();
+    setFiles(committed);
+    if (verificationHandoff) {
+      if (committed.some(file => file.uri === capture.savedUri && file.exists)) {
+        dispatchHandoff({ type: 'committed', uri: capture.savedUri });
+        setDetailUri(undefined);
+        setVideoDetailId(undefined);
+        setDestination('library');
+        setMessage('Audio saved to Library.');
+      } else {
+        setMessage('Could not find the saved audio on this device.');
+      }
+    } else {
+      dispatchHandoff({ type: 'saved', uri: capture.savedUri });
+    }
+  }, [capture.savedUri, capture.saveVersion, capture.phase, verificationHandoff, setMessage]);
   const { durationMillis } = useAudioRecorderState(recorder, 500);
 
   useEffect(() => {
@@ -235,17 +256,36 @@ function RecorderScreen() {
     ? serviceLabel
     : serviceState === 'loading' ? 'Loading…' : 'Unavailable';
 
+  function videoCommitted(clip: InterviewVideo) {
+    dispatchHandoff({ type: 'committed', uri: interviewKey(clip.id) });
+    setDetailUri(undefined);
+    setVideoDetailId(undefined);
+    setMessage('Video saved to Library.');
+    setDestination('library');
+  }
+
   function navigate(next: RootDestination) {
     if (interviewBusy || !canSwitchDestination(session.getSnapshot().phase) || next === destination) return;
     interview?.leave();
     dispatchHandoff({ type: 'leave' });
     setDetailUri(undefined);
+    setVideoDetailId(undefined);
     setDestination(next);
     setMessage('');
   }
 
   function openRecording(uri: string, existingFile?: File) {
     if (session.getSnapshot().phase !== 'idle') return;
+    const clip = videos?.find(item => interviewKey(item.id) === uri);
+    if (clip) {
+      parkPlayback();
+      dispatchHandoff({ type: 'leave' });
+      setDetailUri(undefined);
+      setMessage('');
+      setVideoDetailId(clip.id);
+      return;
+    }
+    setVideoDetailId(undefined);
     const file = existingFile ?? files.find(file => file.uri === uri && file.exists);
     if (!file) {
       setFiles(listRecordings());
@@ -298,7 +338,7 @@ function RecorderScreen() {
       dispatchHandoff({ type: 'expire', id: request.id });
       setMessage('Find your saved recording by its date and time in Library.');
     });
-  }, [destination, summaries, handoff.request]);
+  }, [destination, librarySummaries, handoff.request]);
 
   useEffect(() => {
     const request = handoff.request;
@@ -435,6 +475,14 @@ function RecorderScreen() {
     finally { if (session.getSnapshot().phase === 'idle') releaseAudioClaim(); }
   }
 
+  async function retryAudioSave() {
+    const owned = captureInterlock.tryClaim();
+    if (owned === null) return;
+    audioClaim.current = owned;
+    try { await session.retryLastSave(); }
+    finally { if (session.getSnapshot().phase === 'idle') releaseAudioClaim(); }
+  }
+
   function cancelAndroidPlayRequest() {
     androidPlayRequested.current = undefined;
     setAndroidPlayPending(false);
@@ -509,10 +557,8 @@ function RecorderScreen() {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!canNavigate || interview?.selected) {
-        if (canNavigate && interview?.selected) interview.leave();
-        return true;
-      }
+      if (interview?.selected) { interview.back(); return true; }
+      if (!canNavigate) return true;
       if (destination === 'record') return false;
       navigate('record');
       return true;
@@ -520,8 +566,8 @@ function RecorderScreen() {
     return () => subscription.remove();
   }, [destination, phase, canNavigate, interview]);
 
-  const showSavedFeedback = hasSavedFeedback(phase, handoff.savedUri, message);
-  const positiveNotice = showSavedFeedback
+  const showSavedFeedback = !verificationHandoff && hasSavedFeedback(phase, handoff.savedUri, message);
+  const positiveNotice = showSavedFeedback || message === 'Audio saved to Library.' || message === 'Video saved to Library.'
     || message === 'Audio imported to this device.'
     || message === 'Recording deleted from this device.';
   const detailOwnsPlayer = detailUri !== undefined && playingFile === detailUri;
@@ -544,9 +590,13 @@ function RecorderScreen() {
   const deletingDetail = phase === 'deleting';
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };
 
+  // Keep the camera surface in the activity window, not behind app chrome or inside a scroll view.
+  if (interview?.selected) return interview.immersive;
+
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
       libraryImport={emptyLibraryImport ? undefined : libraryImport}>
+      {videoDetail && interview ? interview.detail(videoDetail, () => setVideoDetailId(undefined)) : null}
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
         <Modal onRequestClose={closeDeletionRecovery}>
           <DetailShell title={detailRecording.label} compactBack compactRecording backLabel="Back to Library"
@@ -594,16 +644,16 @@ function RecorderScreen() {
           fullWidth={false} onPress={viewSavedRecording} /> : null}
       </View> : null}
       {destination === 'record' ? <RecordView
-        phase={interview?.selected ? interview.phase : phase}
-        message={interview?.selected ? '' : message}
-        durationMillis={interview?.selected ? interview.durationMillis : durationMillis}
-        savedUri={interview?.selected ? undefined : handoff.savedUri}
-        savedRecording={interview?.selected ? undefined : summaries.find(item => item.uri === handoff.savedUri)}
-        captureOptions={interview?.options}
-        readyAccessory={interview?.readyAccessory}
-        savedAccessory={interview?.savedAccessory}
-        recordDisabled={interview?.recordDisabled}
-        onPressRecord={interview?.selected ? interview.pressRecord : phase === 'recording' ? stop : start}
+        phase={phase}
+        message={message}
+        durationMillis={durationMillis}
+        savedUri={verificationHandoff ? undefined : handoff.savedUri}
+        savedRecording={verificationHandoff ? undefined : summaries.find(item => item.uri === handoff.savedUri)}
+        readyAccessory={verificationHandoff && session.canRetrySave()
+          ? <ActionButton title="Retry save" onPress={retryAudioSave} />
+          : interview?.readyAccessory}
+        recordDisabled={verificationHandoff && session.canRetrySave()}
+        onPressRecord={phase === 'recording' ? stop : start}
         onViewInLibrary={viewSavedRecording}
       /> : destination === 'settings' ? Platform.OS !== 'web' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>
@@ -639,7 +689,7 @@ function RecorderScreen() {
         </View>
       </ScrollView> : <LibraryView
         ref={library}
-        recordings={summaries}
+        recordings={librarySummaries}
         importAction={emptyLibraryImport ? libraryImport : undefined}
         phase={phase}
         highlightedUri={handoff.request?.located ? handoff.request.uri : undefined}
