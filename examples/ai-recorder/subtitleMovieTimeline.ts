@@ -1,5 +1,10 @@
 type ReadRange = (start: number, end: number) => Promise<Uint8Array>;
 type Box = { type: string; start: number; end: number };
+type MovieTimeline = {
+  durationMs?: number;
+  fragmented: boolean;
+  audioBounds?: { start: number; end: number };
+};
 
 const unsupported = 'This video uses an unsupported audio edit timeline.';
 
@@ -61,7 +66,7 @@ async function movieClock(read: ReadRange, header?: Box) {
 }
 
 /** The demuxer handles one forward edit with optional initial silence. Refuse timelines it approximates. */
-export async function readMovieTimeline(read: ReadRange, size: number) {
+export async function readMovieTimeline(read: ReadRange, size: number): Promise<MovieTimeline> {
   const root = await boxes(read, 0, size);
   const movie = await children(read, root.find(box => box.type === 'moov'));
   const clock = await movieClock(read, movie.find(box => box.type === 'mvhd'));
