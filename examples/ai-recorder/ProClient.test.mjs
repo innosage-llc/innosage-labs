@@ -40,6 +40,15 @@ function fixture(deviceVoice = false) {
       return Response.json({ state: state.phase });
     }
     assert.equal(init.headers.Authorization, 'Bearer ' + 'c'.repeat(32));
+    if (url.endsWith('/cancel')) {
+      assert.equal(init.method, 'POST');
+      state.stops = (state.stops ?? 0) + 1;
+      if (state.stopFailure) return Response.json({ error: 'cancel_unavailable' }, { status: 503 });
+      if (state.stopPending) return Response.json({ state: 'QUEUED' });
+      state.phase = 'CANCELLED';
+      if (state.lostStopResponse) throw new Error('Synthetic lost stop reply');
+      return Response.json({ state: 'CANCELLED' });
+    }
     if (url.endsWith('/speakers')) {
       if (state.speakerError) return Response.json({ error: state.speakerError.code }, { status: state.speakerError.http });
       if (state.loseSpeakers) throw new TypeError('Temporary transfer failure');
@@ -266,4 +275,66 @@ test('unfinished or contradictory speaker results retain ASR without assigning a
   f.state.loseSpeakers = true;
   await assert.rejects(f.client.read(f.operation, 'test.m4a'), /Temporary transfer failure/);
   assert.equal(f.state.cleanup, 0);
+});
+
+async function legacyUnconfirmed() {
+  const f = fixture();
+  f.operation.identifySpeakers = true;
+  await f.client.configure('synthetic-pro-key');
+  await f.client.upload(f.operation, 'synthetic.m4a', f.file, async () => 'b'.repeat(64));
+  f.state.phase = 'QUEUED'; f.state.failureCode = 'edge_submit_uncertain';
+  const restart = () => new ProClient(f.client.workerURL, 'https://router.test', f.client.http, f.store,
+    async () => { throw new Error('Recovery must never send the file'); });
+  return { ...f, restart };
+}
+
+test('legacy pending speaker upload: explicit cancellation uses only control, keeps original and unlocks only on confirmed cancellation', async () => {
+  const f = await legacyUnconfirmed(), signal = new AbortController().signal;
+  const client = f.restart(), before = f.calls.length, file = f.file;
+  assert.equal((await client.read(f.operation, 'synthetic.m4a')).handoffUnconfirmed, true);
+  assert.equal(f.state.stops, undefined);
+  assert.deepEqual(await client.stopUnconfirmedSpeakerHandoff(f.operation, 'synthetic.m4a', signal), {state:'CANCELLED'});
+  assert.deepEqual(f.calls.slice(before).map(c=>new URL(c.url).pathname), [
+    '/v1/sessions/tx_synthetic', '/v1/sessions/tx_synthetic', '/v1/sessions/tx_synthetic/cancel']);
+  const after = f.calls.length;
+  assert.deepEqual(await f.restart().read(f.operation,'synthetic.m4a'), {state:'CANCELLED'});
+  assert.equal(f.calls.length, after); assert.equal(f.state.reservations, 1); assert.equal(f.state.uploads, 1);
+  assert.equal(f.state.stops, 1); assert.equal(f.state.cleanup, 0); assert.equal(f.file, file);
+});
+
+test('unconfirmed or lost cancellation cannot fabricate a terminal state or send again; later status observes the original', async () => {
+  for (const mode of ['stopPending','stopFailure','lostStopResponse']) {
+    const f = await legacyUnconfirmed(), client=f.restart(); f.state[mode]=true;
+    await assert.rejects(client.stopUnconfirmedSpeakerHandoff(f.operation,'synthetic.m4a',new AbortController().signal));
+    assert.ok(![...f.values.keys()].some(k=>k.endsWith('.confirmed-stop')));
+    const result=await f.restart().read(f.operation, 'synthetic.m4a');
+    assert.equal(result.state, mode === 'lostStopResponse' ? 'CANCELLED' : 'QUEUED');
+    assert.equal(f.state.uploads,1);assert.equal(f.state.stops,1);assert.equal(f.state.reservations,1);
+  }
+});
+
+test('status advancement at confirmation preserves results and never cancels normal work', async () => {
+  for (const phase of ['PROCESSING','COMPLETED','CANCELLED']) {
+    const f=await legacyUnconfirmed(); f.state.phase=phase;
+    const result=await f.client.stopUnconfirmedSpeakerHandoff(f.operation,'synthetic.m4a',new AbortController().signal);
+    assert.equal(result.state,phase); if (phase==='COMPLETED') assert.match(result.transcript,/Synthetic original/);
+    assert.equal(f.state.stops,undefined); assert.equal(f.state.uploads,1); assert.equal(f.state.reservations,1);
+  }
+});
+
+test('wrong mode, missing session, different environment/scope and expired controls never cancel or reserve', async () => {
+  const f=await legacyUnconfirmed(), signal=new AbortController().signal, before=f.calls.length;
+  for (const [operation,recording] of [[{...f.operation,identifySpeakers:false},'synthetic.m4a'],
+      [f.operation,'other.m4a'], [{...f.operation,workerURL:'https://other.test'},'synthetic.m4a'],
+      [{...f.operation,accountScope:'c'.repeat(64)},'synthetic.m4a']]) {
+    await assert.rejects(f.client.stopUnconfirmedSpeakerHandoff(operation,recording,signal));
+  }
+  const sessionKey=[...f.values.keys()].find(k=>k.startsWith('pro.session.'));
+  const saved=JSON.parse(f.values.get(sessionKey));saved.controlExpiresAt=1;f.values.set(sessionKey,JSON.stringify(saved));
+  await assert.rejects(f.client.stopUnconfirmedSpeakerHandoff(f.operation,'synthetic.m4a',signal));
+  assert.equal(f.calls.length,before);
+  const expired={...f.operation,id:'recorder-transcription-v2-1700000000-'+randomUUID()};
+  f.values.set('pro.session.synthetic.m4a.'+expired.id,JSON.stringify({...saved,operation:expired.id}));
+  await assert.rejects(f.client.read(expired,'synthetic.m4a'),{code:'control_expired'});
+  assert.equal(f.calls.length,before);
 });
