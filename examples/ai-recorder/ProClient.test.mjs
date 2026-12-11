@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { ProClient } from './ProClient.ts';
 
-function fixture(deviceVoice = false) {
+function fixture(deviceVoice = false, allowHandoffStop = false) {
   const values = new Map();
   const store = { getItemAsync: async key => values.get(key) ?? null,
     setItemAsync: async (key, value) => { values.set(key, value); },
@@ -59,7 +59,7 @@ function fixture(deviceVoice = false) {
     if (state.rejectStatusOnce) { state.rejectStatusOnce = false; return Response.json({ error: 'capability_denied' }, { status: 401 }); }
     return Response.json({ state: state.phase, failureCode: state.failureCode, speakerLabeling: state.summary ?? (state.speakerData ? { requested: true, status: 'completed' } : undefined) });
   }
-  const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice);
+  const client = new ProClient(worker, router, http, store, async (url, file, headers, signal) => { await http(url, { headers, signal, body: file }); }, deviceVoice, allowHandoffStop);
   const operation = { id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`, lane: 'pro',
     workerURL: worker, accountScope: state.scope, sourceBytes: 60_000_000, identifySpeakers: false };
   const file = { size: operation.sourceBytes };
@@ -278,13 +278,13 @@ test('unfinished or contradictory speaker results retain ASR without assigning a
 });
 
 async function legacyUnconfirmed() {
-  const f = fixture();
+  const f = fixture(false, true);
   f.operation.identifySpeakers = true;
   await f.client.configure('synthetic-pro-key');
   await f.client.upload(f.operation, 'synthetic.m4a', f.file, async () => 'b'.repeat(64));
   f.state.phase = 'QUEUED'; f.state.failureCode = 'edge_submit_uncertain';
   const restart = () => new ProClient(f.client.workerURL, 'https://router.test', f.client.http, f.store,
-    async () => { throw new Error('Recovery must never send the file'); });
+    async () => { throw new Error('Recovery must never send the file'); }, false, true);
   return { ...f, restart };
 }
 
@@ -336,5 +336,28 @@ test('wrong mode, missing session, different environment/scope and expired contr
   const expired={...f.operation,id:'recorder-transcription-v2-1700000000-'+randomUUID()};
   f.values.set('pro.session.synthetic.m4a.'+expired.id,JSON.stringify({...saved,operation:expired.id}));
   await assert.rejects(f.client.read(expired,'synthetic.m4a'),{code:'control_expired'});
+  assert.equal(f.calls.length,before);
+});
+
+test('failed local cancellation receipt is uncertain until the same session can be checked again', async () => {
+  const f = await legacyUnconfirmed(), client=f.restart(), write=f.store.setItemAsync;
+  f.store.setItemAsync=async(key,value)=>{if(key.endsWith('.confirmed-stop'))throw Error('storage unavailable');return write(key,value)};
+  await assert.rejects(client.stopUnconfirmedSpeakerHandoff(f.operation,'synthetic.m4a',new AbortController().signal));
+  assert.equal(f.state.phase, 'CANCELLED'); assert.equal(f.state.stops,1);
+  assert.ok(![...f.values.keys()].some(k=>k.endsWith('.confirmed-stop')));
+  f.store.setItemAsync=write;
+  assert.deepEqual(await f.restart().read(f.operation,'synthetic.m4a'),{state:'CANCELLED'});
+  assert.equal(f.state.uploads,1);assert.equal(f.state.reservations,1);assert.equal(f.state.stops,1);
+});
+
+test('non-opted-in clients preserve prior saved-speaker expiry and cannot stop an operation', async () => {
+  const f=await legacyUnconfirmed(), ordinary=new ProClient(f.client.workerURL,'https://router.test',f.client.http,f.store,async()=>assert.fail());
+  const before=f.calls.length;
+  await assert.rejects(ordinary.stopUnconfirmedSpeakerHandoff(f.operation,'synthetic.m4a',new AbortController().signal));
+  const expired={...f.operation,id:'recorder-transcription-v2-1700000000-'+randomUUID()};
+  const sessionKey=[...f.values.keys()].find(k=>k.startsWith('pro.session.'));
+  const saved=JSON.parse(f.values.get(sessionKey));
+  f.values.set('pro.session.synthetic.m4a.'+expired.id,JSON.stringify({...saved,operation:expired.id,controlExpiresAt:1}));
+  assert.deepEqual(await ordinary.read(expired,'synthetic.m4a'),{state:'EXPIRED'});
   assert.equal(f.calls.length,before);
 });

@@ -88,6 +88,7 @@ export class ProClient {
     private readonly store: Store,
     private readonly uploadFile: Upload,
     private readonly deviceVoice = false,
+    private readonly allowHandoffStop = false,
   ) {
     for (const url of [workerURL, routerURL]) {
       const parsed = new URL(url);
@@ -275,7 +276,7 @@ export class ProClient {
     ) {
       // A client deadline is not proof an already-reserved service operation
       // finished, particularly if a previous speaker handoff was ambiguous.
-      if (saved && operation.identifySpeakers) throw new ProServiceError(
+      if (this.allowHandoffStop && saved && operation.identifySpeakers) throw new ProServiceError(
         "The saved operation can no longer be checked with this permission. No audio was sent again.",
         "control_expired",
       );
@@ -331,7 +332,7 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
   ): Promise<TranscriptionResult> {
-    if (operation.identifySpeakers && operation.workerURL === this.workerURL) {
+    if (this.allowHandoffStop && operation.identifySpeakers && operation.workerURL === this.workerURL) {
       const confirmed = await this.store.getItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop");
       if (confirmed === operation.accountScope) return { state: "CANCELLED" };
     }
@@ -352,7 +353,7 @@ export class ProClient {
   private async readResult(operation: ProOperation, recording: string,
     { session, status }: { session: Session; status: Awaited<ReturnType<ProClient["status"]>> },
     signal?: AbortSignal): Promise<TranscriptionResult> {
-    if (operation.identifySpeakers && status.state === "CANCELLED") {
+    if (this.allowHandoffStop && operation.identifySpeakers && status.state === "CANCELLED") {
       await this.rememberStopped(operation, recording);
     }
     if (status.state !== "COMPLETED") {
@@ -455,7 +456,7 @@ export class ProClient {
   async stopUnconfirmedSpeakerHandoff(operation: ProOperation, recording: string, signal: AbortSignal): Promise<TranscriptionResult> {
     const saved = await this.store.getItemAsync(this.sessionKey(recording, operation));
     const session: Session | null = saved ? JSON.parse(saved) : null;
-    if (!operation.identifySpeakers || operation.workerURL !== this.workerURL || !session ||
+    if (!this.allowHandoffStop || !operation.identifySpeakers || operation.workerURL !== this.workerURL || !session ||
         session.operation !== operation.id || session.scope !== operation.accountScope ||
         session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
         !Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now() + 5000)
