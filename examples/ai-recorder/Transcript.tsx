@@ -1,5 +1,5 @@
 import { runRecordingSubmit } from './recordingSubmit';
-import { assertServiceAllowed, defaultRealm } from './serviceEnvironment';
+import { assertServiceAllowed } from './serviceEnvironment';
 import { useTranscriptUnloadGuard } from './recorderConfirm';
 import { confirmRecorderAction } from './recorderConfirm';
 import { DraftSummary } from './DraftSummary';
@@ -49,7 +49,8 @@ import { recordingDeletionPending } from './recordingDeletion';
 
 const supportsPro = supportsProUpload && !publicStore;
 function allowSavedProRecovery(service: ServiceId) {
-  return permitsSavedProRecovery(Platform.OS, defaultRealm(), service, publicStore);
+  const origin = Platform.OS === 'web' ? globalThis.location?.origin : undefined;
+  return permitsSavedProRecovery(Platform.OS, origin, service, publicStore);
 }
 function requireOriginalProSession(operation: ProOperation) {
   return allowSavedProRecovery(serviceForWorker(operation.workerURL));

@@ -26,8 +26,18 @@ export function serviceForWorker(workerURL: string): InnoSageServiceId {
   throw new Error('This transcription belongs to an unsupported service.');
 }
 
-export function permitsSavedProRecovery(platform: string, hostDefault: ServiceId | undefined, service: ServiceId, publicStore: boolean) {
+export function permitsSavedProRecovery(platform: string, origin: string | undefined, service: ServiceId, publicStore: boolean) {
   if (publicStore) return false;
   if (platform === 'android') return service === 'staging';
-  return platform === 'web' && service !== 'openai' && hostDefault === service;
+  if (platform !== 'web' || !origin) return false;
+  if (service === 'production') return origin === 'https://recorder.innosage.co';
+  if (service !== 'staging') return false;
+  if (origin === 'https://recorder-staging.innosage.co') return true;
+  try {
+    const url = new URL(origin);
+    return url.origin === origin && ['http:', 'https:'].includes(url.protocol) &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  } catch {
+    return false;
+  }
 }
