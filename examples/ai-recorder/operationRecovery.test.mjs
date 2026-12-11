@@ -70,7 +70,7 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     const dependencies = {
       freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
       busy: false, submission: { current: null }, manualStatusCheck: { current: false }, active: true,
-      readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(),
+      readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(), recoveryInProgress: { current: false },
       setCheckingStatus: value => { state.busy = value; },
       setMessage: value => { state.message = value; },
       setStatusUnknown: value => { state.unknown = value; },
@@ -123,7 +123,7 @@ test('remote cleanup neither delays completion nor replaces a saved-revision war
   let message;
   let cleanupRetryNeeded = false;
   const deps = {
-    canAccessRecording: () => true, assertRecordingAvailable() {},
+    requireOriginalProSession: () => false, canAccessRecording: () => true, assertRecordingAvailable() {},
     freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
     statusRead: { current: null }, restoreLifetime: { current: new AbortController() },
     fetchJob: async () => saved,
@@ -247,7 +247,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 
 test('Free submission checks known limits and binds access before upload', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function save() {'));
+  const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
   const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false }) => {
     const events = [];
     const operationId = 'original-operation';
@@ -297,7 +297,7 @@ test('Free submission checks known limits and binds access before upload', async
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function save() {')));
+  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {')));
   const denied = new ProServiceError('Pro authorization is unavailable.', 'authorization');
   const cases = [
     { stage: 'identity' },
@@ -533,5 +533,64 @@ test('Android saved recording stop handler keeps same operation on races and amb
     assert.equal(shown?.state,scenario==='local'?'COMPLETED':undefined);
     if(scenario==='failed') assert.equal(unknown,true);
     if(scenario!=='closed') {assert.equal(busy,false);assert.equal(stopping,false);}
+  }
+});
+
+test('retry recovery tolerates transient reads and recovers the original once', async () => {
+  const { retrySavedHandoff } = await import('./operationRecovery.ts');
+  const signal = new AbortController().signal;
+  const sequence = [new Error('offline'), {state:'QUEUED',handoffUnconfirmed:true}, {state:'COMPLETED',transcript:'original'}];
+  const pauses=[];
+  const result = await retrySavedHandoff(async () => {
+    const next = sequence.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  }, signal, async ms => { pauses.push(ms); });
+  assert.deepEqual(result,{state:'COMPLETED',transcript:'original'});
+  assert.equal(pauses.length,2);
+  assert.equal(sequence.length,0);
+});
+
+test('retry recovery is bounded; permanent denial stops immediately; abort prevents another read', async () => {
+  const { retrySavedHandoff } = await import('./operationRecovery.ts');
+  let calls=0; const signal = new AbortController().signal;
+  const unknown = {state:'QUEUED',handoffUnconfirmed:true};
+  assert.equal(await retrySavedHandoff(async()=>{calls++;return unknown},signal,async()=>{}),unknown);
+  assert.equal(calls,3);
+  calls=0;
+  await assert.rejects(retrySavedHandoff(async()=>{calls++;throw new ProServiceError('expired','control_expired')},signal,async()=>{}),{code:'control_expired'});
+  assert.equal(calls,1);
+  calls=0; const closed = new AbortController();
+  await assert.rejects(retrySavedHandoff(async()=>{calls++;return unknown},closed.signal,async()=>closed.abort()),{name:'AbortError'});
+  assert.equal(calls,1);
+});
+
+test('the UI retry button coalesces double taps, ignores a closing screen and never uploads', async () => {
+  const { retrySavedHandoff } = await import('./operationRecovery.ts');
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const handler = component.slice(component.indexOf('async function retryHandoff() {'),component.indexOf('\n  async function save() {'));
+  for (const [closing,identifySpeakers] of [[false,true],[true,true],[false,false]]) {
+    const lifetime = new AbortController(), stale = new AbortController(), result = Promise.withResolvers();
+    const paid = {identifySpeakers,id:'synthetic-original'};
+    const state = {reads:0, finished:0};
+    const deps = {
+      restoreLifetime:{current:lifetime}, sameOperationRecovery:true, paidOperation:paid,
+      job:identifySpeakers ? {state:'QUEUED',handoffUnconfirmed:true} : undefined, statusUnknown:!identifySpeakers, retryBlocked:false, busy:false,
+      submission:{current:null}, manualStatusCheck:{current:false}, recoveryInProgress:{current:false},
+      canAccessRecording:()=>true,statusRead:{current:{controller:stale,result:Promise.resolve()}},
+      setRetryingHandoff:value=>{state.retrying=value;},setMessage:()=>{},setRetryBlocked:()=>{},setStatusUnknown:()=>{},
+      readOperationWithDeadline,retrySavedHandoff,committedResult:async()=>undefined,
+      fetchJob:async(free,upload,signal,operation)=>{state.reads++;assert.equal(upload,false);assert.equal(operation,paid);return result.promise;},
+      finishObservation:async job=>{state.finished++;return job;},
+    };
+    const retry = new Function(...Object.keys(deps),'return ('+stripTypeScriptTypes(handler)+')')(...Object.values(deps));
+    const first=retry(), second=retry();
+    for (let i=0;i<12 && !state.reads;i++) await Promise.resolve();
+    assert.equal(state.reads,1);assert.equal(stale.signal.aborted,true);assert.equal(state.retrying,true);
+    if (closing) lifetime.abort();
+    result.resolve({state:'COMPLETED',transcript:'original'});
+    await Promise.all([first,second]);
+    assert.equal(state.finished,closing?0:1);
+    assert.equal(deps.manualStatusCheck.current,false);
   }
 });

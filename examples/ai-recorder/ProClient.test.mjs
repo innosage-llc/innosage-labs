@@ -361,3 +361,32 @@ test('non-opted-in clients preserve prior saved-speaker expiry and cannot stop a
   assert.deepEqual(await ordinary.read(expired,'synthetic.m4a'),{state:'EXPIRED'});
   assert.equal(f.calls.length,before);
 });
+
+test('original speaker status recovery reuses the saved Router, never reserves a replacement', async () => {
+  const f = await legacyUnconfirmed(), before=f.calls.length;
+  const client=f.restart(), signal=new AbortController().signal, recording='synthetic.m4a';
+  assert.deepEqual(await client.readExistingOperation(f.operation,recording,signal),{state:'QUEUED',handoffUnconfirmed:true});
+  f.state.rejectStatusOnce=true;
+  await assert.rejects(client.readExistingOperation(f.operation,recording,signal),{code:'recovery_authorization'});
+  const key=[...f.values.keys()].find(k=>k.startsWith('pro.session.'));
+  const saved=JSON.parse(f.values.get(key));
+  f.values.set(key,JSON.stringify({...saved,controlExpiresAt:1}));
+  await assert.rejects(client.readExistingOperation(f.operation,recording,signal),{code:'control_expired'});
+  f.values.set(key,JSON.stringify({...saved,scope:'different-scope'}));
+  await assert.rejects(client.readExistingOperation(f.operation,recording,signal),{code:'recovery_unavailable'});
+  await assert.rejects(client.readExistingOperation(f.operation,'different.m4a',signal),{code:'recovery_unavailable'});
+  assert.deepEqual(f.calls.slice(before).map(c=>new URL(c.url).pathname),['/v1/sessions/tx_synthetic','/v1/sessions/tx_synthetic']);
+  assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+});
+
+test('a saved ordinary Pro operation can recover after a transient status failure without new audio', async () => {
+  const f=fixture(), recording='synthetic.m4a';
+  await f.client.configure('synthetic-pro-key');
+  await f.client.upload(f.operation,recording,f.file,async()=>'b'.repeat(64));
+  const before=f.calls.length;
+  f.state.phase='COMPLETED';
+  const recovered=await f.client.readExistingOperation(f.operation,recording);
+  assert.equal(recovered.state,'COMPLETED');assert.match(recovered.transcript,/Synthetic original/);
+  assert.deepEqual(f.calls.slice(before).map(c=>new URL(c.url).pathname), ['/v1/sessions/tx_synthetic','/v1/sessions/tx_synthetic/transcript']);
+  assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+});

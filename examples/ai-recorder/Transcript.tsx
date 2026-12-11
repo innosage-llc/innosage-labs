@@ -29,14 +29,14 @@ import { RecorderDraftHost } from './RecorderDraftHost';
 import { initialService, clientForService, clientForOperation, selectedService, hashRecording } from './ProAccess';
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
-import { serviceForWorker, type ServiceId } from './ServiceConfig';
+import { serviceForWorker, services, type ServiceId } from './ServiceConfig';
 import { forgetProNoSpeech, proNoSpeechKey, ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
 import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
 import { freeRecordingLimit, readFreeOperation, type FreeOperation, type LegacyFreeOperation } from './GatewayGuest';
 import { confirmRetranscription, InnoSageTranscriptAction, RetranscribeAction, SpeakerIdentificationNotice } from './ui/InnoSageTranscriptAction';
-import { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } from './operationRecovery';
+import { KnownServiceFailure, readOperationWithDeadline, retrySavedHandoff, statusRecoveryMessage } from './operationRecovery';
 import { readSavedTranscriptEdit, type RecordingDocumentDestination } from './savedRecordingDocuments';
 import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
 import { DeviceVoiceReader } from './DeviceVoiceScreens';
@@ -48,6 +48,10 @@ import { publicStore } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
 
 const supportsPro = supportsProUpload && !publicStore;
+const internalRecoveryPlatform = !publicStore && (Platform.OS === 'android' || Platform.OS === 'web');
+function requireOriginalProSession(operation: ProOperation) {
+  return internalRecoveryPlatform && operation.workerURL === services.staging.workerURL;
+}
 type Job = { state: string; handoffUnconfirmed?: true; transcript?: string; speakerLabeling?: SpeakerResult };
 type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
 type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
@@ -136,6 +140,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }, []);
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [retryingHandoff, setRetryingHandoff] = useState(false);
+  const recoveryInProgress = useRef(false);
+  const [retryBlocked, setRetryBlocked] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [cleanupRetryNeeded, setCleanupRetryNeeded] = useState(false);
   const restoreLifetime = useRef<AbortController | null>(null);
@@ -167,6 +174,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const needsPlainCopy = draftRevision > 0 && !hasDraftEditor;
   const exportPending = useRef(false);
   const android = Platform.OS === 'android';
+  const sameOperationRecovery = internalRecoveryPlatform && service === 'staging';
   const ios = Platform.OS === 'ios';
   const readingPosition = useRef(0);
   const freshPosition = useRef(0);
@@ -344,7 +352,9 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       const operationClient = clientForOperation(paid);
       return upload
         ? await operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer)
-        : await operationClient.read(paid, recording.name, signal);
+        : requireOriginalProSession(paid)
+          ? await operationClient.readExistingOperation(paid, recording.name, signal)
+          : await operationClient.read(paid, recording.name, signal);
     }
     if (!free) throw new KnownServiceFailure('Could not recover this recording’s Free operation.');
     const guest = await restoreGateway(free).catch(() => {
@@ -357,7 +367,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
 
   function cleanupCompleted(paid: ProOperation, lifetime: AbortSignal | undefined) {
     if (lifetime?.aborted || !canAccessRecording()) return;
-    void clientForOperation(paid).cleanup(paid, recording.name).catch(() => {
+    void clientForOperation(paid).cleanup(paid, recording.name, requireOriginalProSession(paid)).catch(() => {
       if (!lifetime?.aborted) setCleanupRetryNeeded(true);
     });
   }
@@ -386,7 +396,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (lifetime?.aborted || !canAccessRecording()) return;
     setCleanupRetryNeeded(true);
     try {
-      await clientForOperation(paid).cleanup(paid, recording.name);
+      await clientForOperation(paid).cleanup(paid, recording.name, requireOriginalProSession(paid));
       await saveNoSpeech(paid, 'cleaned');
       if (!lifetime?.aborted) setCleanupRetryNeeded(false);
     } catch {
@@ -454,10 +464,11 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   useEffect(() => {
-    if ((!freeOperation && !paidOperation) || connecting || !serviceReady || busy || complete || statusUnknown || operationEnded) return;
+    if ((!freeOperation && !paidOperation) || connecting || !serviceReady || busy || retryingHandoff || complete || statusUnknown || operationEnded) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      if (recoveryInProgress.current) return;
       const { controller, result } = readStatus();
       try {
         const observation = await result;
@@ -473,7 +484,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     }
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [freeOperation, connecting, serviceReady, busy, complete, paidOperation, statusUnknown, operationEnded]);
+  }, [freeOperation, connecting, serviceReady, busy, retryingHandoff, complete, paidOperation, statusUnknown, operationEnded]);
 
   async function checkOperationStatus() {
     if ((!freeOperation && !paidOperation) || busy || submission.current || manualStatusCheck.current) return;
@@ -697,6 +708,51 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     } finally {
       if (submission.current === controller) submission.current = null;
       setBusy(false);
+    }
+  }
+
+  async function retryHandoff() {
+    const lifetime = restoreLifetime.current?.signal;
+    if (!sameOperationRecovery || !paidOperation || (!job?.handoffUnconfirmed && !statusUnknown) ||
+        retryBlocked || !lifetime || lifetime.aborted || busy || submission.current || manualStatusCheck.current ||
+        !canAccessRecording()) return;
+    manualStatusCheck.current = true;
+    recoveryInProgress.current = true;
+    const previousRead = statusRead.current;
+    previousRead?.controller.abort();
+    setRetryingHandoff(true);
+    setMessage('');
+    try {
+      const result = await readOperationWithDeadline(async signal => {
+        await previousRead?.result.catch(() => {});
+        signal.throwIfAborted();
+        const local = await committedResult();
+        signal.throwIfAborted();
+        if (local) {
+          await showCompletion(local);
+          return;
+        }
+        return retrySavedHandoff(attempt => fetchJob(undefined, false, attempt, paidOperation), signal);
+      }, lifetime, 24_000);
+      if (!result || lifetime.aborted) return;
+      const observed = await finishObservation(result, undefined, paidOperation, lifetime);
+      if (lifetime.aborted) return;
+      setStatusUnknown(false);
+      if (observed.handoffUnconfirmed) setMessage(
+        'We still couldn’t confirm the original upload. Your audio wasn’t sent again. Try recovery later.',
+        'info', observed);
+    } catch (error) {
+      if (!lifetime.aborted) {
+        const permanent = error instanceof ProServiceError && ['control_expired', 'recovery_authorization', 'recovery_unavailable', 'speaker_unavailable'].includes(error.code);
+        setRetryBlocked(permanent);
+        setStatusUnknown(true);
+        setMessage(permanent ? statusRecoveryMessage(error)
+          : 'We couldn’t reconnect to the original transcription. Your audio wasn’t sent again. Try recovery when you’re back online.');
+      }
+    } finally {
+      recoveryInProgress.current = false;
+      manualStatusCheck.current = false;
+      if (!lifetime.aborted) setRetryingHandoff(false);
     }
   }
 
@@ -1120,6 +1176,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             busy={busy}
             checkingStatus={checkingStatus}
             stopping={stopping}
+            retryingRecovery={retryingHandoff}
+            onRetryRecovery={sameOperationRecovery && paidOperation && !retryBlocked
+              ? retryHandoff : undefined}
+            confirmRestart={sameOperationRecovery && job?.state === 'CANCELLED'}
             handoffUnconfirmed={job?.handoffUnconfirmed === true}
             checkedMessage={checkedMessage}
             onUsePro={value => { setUsePro(value); setProDenied(false); setMessage(''); }}
