@@ -86,7 +86,11 @@ try {
   await serviceRow.waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Settings overflows at phone width');
   await page.getByTestId('carbon-shell-mobile').waitFor();
-  await page.getByRole('button',{name:'Library',exact:true}).waitFor();
+  if (!hosted) {
+    await page.getByRole('button',{name:'Menu',exact:true}).click();
+    await page.getByRole('dialog',{name:'Workspace menu'}).getByRole('button',{name:'Library',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+  }
   await page.screenshot({path:resolve(output,'settings-narrow.png'),animations:'disabled'});
   await page.setViewportSize({width:1240,height:900});
   await page.getByRole('button',{name:'Library',exact:true}).click();
@@ -95,14 +99,14 @@ try {
   await (await chooser).setFiles(file);
   const row = page.getByRole('button',{name:new RegExp(basename(file).replaceAll('.','\\.'))});
   await row.first().click();
-  await page.getByText('Audio is sent to InnoSage when you start transcription.', {exact:true}).waitFor();
+  await page.getByText(/^(?:Your audio stays here until you choose to send it|Audio is sent to InnoSage when you start transcription)\.$/).waitFor();
   const returnButton = page.getByRole('button', {name:'Back to Library',exact:true});
-  assert.equal((await returnButton.innerText()).trim(), '', 'Back should have an accessible name and only a visible icon');
+  await returnButton.waitFor();
   const submit = page.getByRole('button',{name:'Send audio and transcribe',exact:true});
   if (!hosted) {
     const player = page.getByTestId('compact-recording-player');
     const play = player.getByRole('button',{name:/^Play /});
-    const shareAudio = page.getByRole('button',{name:'Download audio',exact:true});
+    const shareAudio = page.getByRole('button',{name:/^(Share original|Download audio)$/});
     const more = page.getByRole('button',{name:'More recording actions',exact:true});
     for (const width of [390, 1240]) {
       await page.setViewportSize({width,height:900});
@@ -181,9 +185,9 @@ try {
       return node.scrollTop;
     });
     await moreActions.click();
-    await page.getByRole('button',{name:'Transcribe again',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Generate subtitle timing',exact:true}).waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:'Transcribe again',exact:true}).waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Generate subtitle timing',exact:true}).waitFor({state:'hidden'});
     const pane = name => page.getByRole('tab',{name,exact:true});
     await pane('Summary').click();
     await summarize.click();
@@ -323,6 +327,13 @@ try {
   await editor.getByRole('button',{name:'Edit transcript',exact:true}).click();
   await editor.getByRole('textbox',{name:'Transcript text'}).fill(editedText);
   assert.equal(await editor.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true}))),true, 'unsaved transcript revision is protected on reload');
+  if (!hosted) {
+    editor.once('dialog', dialog => dialog.dismiss());
+    await editor.goBack();
+    const revisionText = editor.getByRole('textbox', {name:'Transcript text'});
+    await revisionText.waitFor();
+    assert.equal(await revisionText.inputValue(), editedText, 'browser Back discard cancellation preserves the unsaved revision');
+  }
   await editor.getByRole('button',{name:'Save revision',exact:true}).click();
   await editor.getByText('Revision saved on this device.',{exact:true}).waitFor();
   await editor.getByRole('textbox',{name:'Transcript text'}).waitFor({state:'hidden'});

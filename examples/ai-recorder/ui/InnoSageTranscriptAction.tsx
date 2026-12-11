@@ -65,6 +65,7 @@ type Props = {
   supportsPro: boolean;
   publicMode?: boolean;
   showEmptyState?: boolean;
+  webLibrary?: boolean;
   usePro: boolean;
   canChoosePro: boolean;
   proDenied: boolean;
@@ -88,7 +89,7 @@ type Props = {
 };
 
 export function InnoSageTranscriptAction({
-  loading, serviceReady, canUseFree, supportsPro, publicMode = false, showEmptyState, usePro,
+  loading, serviceReady, canUseFree, supportsPro, publicMode = false, showEmptyState, webLibrary, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus,
   handoffUnconfirmed, checkedMessage, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onTranscribe,
@@ -141,7 +142,7 @@ export function InnoSageTranscriptAction({
     </View>
   ) : null;
   if (showEmptyState && !hasOperation && !busy && !proDenied && canUpload) {
-    return <RecordingEmptyState kind="transcript" onAction={onTranscribe}>
+    return <RecordingEmptyState kind="transcript" webLibrary={webLibrary} onAction={onTranscribe}>
       {options ? <View style={{ width: '100%', maxWidth: 284, marginTop: spacing.md }}>
         <Text style={[typography.dayLabel, { color: palette.secondary }]}>
           {[environment, plan, limit].filter(Boolean).join(' · ')}
@@ -209,6 +210,6 @@ export function InnoSageTranscriptAction({
     </View>
   );
   return showEmptyState && !canUpload
-    ? <RecordingEmptyState kind="transcript">{controls}</RecordingEmptyState>
+    ? <RecordingEmptyState kind="transcript" webLibrary={webLibrary}>{controls}</RecordingEmptyState>
     : controls;
 }

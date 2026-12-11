@@ -14,6 +14,7 @@ export function useMeetingAudio() {
   const [captureLabel, setCaptureLabel] = useState('');
   const [savedUri, setSavedUri] = useState<string>();
   const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
+  const [libraryStatus, setLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [unsaved, setUnsaved] = useState<{ blob: Blob; filename: string }>();
   const pendingCopy = useRef(false);
   const mounted = useRef(false);
@@ -23,8 +24,17 @@ export function useMeetingAudio() {
 
   async function refresh() {
     const version = ++listVersion.current;
-    const rows = await listMeetings();
-    if (mounted.current && version === listVersion.current) setRecordings(rows);
+    setLibraryStatus(value => value === 'error' ? 'loading' : value);
+    try {
+      const rows = await listMeetings();
+      if (mounted.current && version === listVersion.current) {
+        setRecordings(rows);
+        setLibraryStatus('ready');
+      }
+    } catch (error) {
+      if (mounted.current && version === listVersion.current) setLibraryStatus('error');
+      throw error;
+    }
   }
   useEffect(() => {
     mounted.current = true;
@@ -107,6 +117,6 @@ export function useMeetingAudio() {
     setPhase('saving');
     running.current.stop();
   }
-  return { phase, message, durationMillis, savedUri, recordings, available: meetingCaptureSupported(),
+  return { phase, message, durationMillis, savedUri, recordings, libraryStatus, available: meetingCaptureSupported(),
     captureLabel, unsaved, acknowledgeDownloadedCopy, refresh, start, stop };
 }

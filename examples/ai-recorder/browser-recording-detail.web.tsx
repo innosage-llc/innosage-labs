@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { audioShareFilename } from './audioShareFilename';
 import { openBrowserRecording } from './browserRecording.web';
 import { readMeetingAudio } from './meetingLibrary.web';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
-import { DetailShell } from './ui/DetailShell';
+import { WebRecordingDetailShell, WebRecordingTabs } from './ui/web-recording-detail.web';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import type { RecordingSummary } from './ui/recording-display';
-import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
+import { CompactRecordingPlayer, recordingProvenance, type RecordingWorkspace, type WebRecordingPresentation } from './ui/recording-workspace';
 import { useTheme } from './ui/theme';
+
+type WebRecordingShare = RecordingWorkspace['share'];
 
 function usableDuration(seconds?: number) {
   return seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
@@ -25,9 +27,10 @@ export function downloadRecordingBlob(url: string, filename: string) {
   finally { link.remove(); }
 }
 
-export function BrowserRecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete }: {
+export function BrowserRecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, registerNavigation }: {
   recording: RecordingSummary; disabled: boolean; deleting: boolean; message: string; editCopy?: boolean;
   onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
+  registerNavigation: WebRecordingPresentation['registerNavigation'];
 }) {
   const { palette, spacing, typography } = useTheme();
   const [file, setFile] = useState<File>();
@@ -40,9 +43,15 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const [mediaReady, setMediaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string>();
+  const [shareError, setShareError] = useState('');
+  const original = useRef<Blob | null>(null);
   const audio = useRef<HTMLAudioElement | undefined>(undefined);
   const seekValue = useRef(0);
   const title = recording.label;
+  // A browser copy keeps the imported display name and no capture time,
+  // but its local URI starts with Recording- rather than Import-.
+  const extracted = /\.(mov|mp4|m4v)$/i.test(title) && /\.m4a$/i.test(recording.uri)
+    && (recording.recordedAt === undefined || recording.uri.startsWith('recorder-local:/recordings/Import-'));
 
   useEffect(() => {
     let current = true;
@@ -82,6 +91,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     };
     void readMeetingAudio(recording.uri).then(blob => {
       if (!current) return;
+      original.current = blob;
       url = URL.createObjectURL(blob);
       player.src = url;
       setDownloadUrl(url);
@@ -89,6 +99,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     return () => {
       current = false;
       audio.current = undefined;
+      original.current = null;
       player.ondurationchange = player.onloadedmetadata = player.oncanplay = player.ontimeupdate = null;
       player.onplay = player.onplaying = player.onpause = player.onended = player.onerror = null;
       player.pause();
@@ -106,6 +117,9 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     audio.current?.pause();
     onBack();
   }
+  useEffect(() => {
+    if (!file) return registerNavigation({ back: close, backLabel: 'Back to Library', backDisabled: deleting, canSwitch: () => !disabled && !deleting });
+  });
   function seekTo(value: number) {
     const player = audio.current;
     if (!player || seekDuration === undefined || pending || !Number.isFinite(value) || player.error ||
@@ -125,12 +139,30 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
       setMediaError('Could not play the recording. Try again or download it.');
     });
   }
-  function download() {
-    if (!downloadUrl) return;
+  function filename() {
     const stored = recording.uri.slice(recording.uri.lastIndexOf('/') + 1);
-    const filename = stored.endsWith('.m4a') && /\.m4a$/i.test(title) ? audioShareFilename(title) : stored;
-    downloadRecordingBlob(downloadUrl, filename);
+    if (extracted) return audioShareFilename(title.replace(/\.[^.]+$/, '.m4a'));
+    return stored.endsWith('.m4a') && /\.m4a$/i.test(title) ? audioShareFilename(title) : stored;
   }
+  function download() {
+    if (downloadUrl) downloadRecordingBlob(downloadUrl, filename());
+  }
+  function shareOriginal() {
+    if (!downloadUrl || pending || !original.current) return;
+    setShareError('');
+    const payload = { files: [new window.File([original.current], filename(), { type: original.current.type })] };
+    if (!navigator.share || !navigator.canShare?.(payload)) {
+      download();
+      return;
+    }
+    void navigator.share(payload).catch(error => {
+      if (error?.name !== 'AbortError') setShareError('Could not open sharing. Download the audio instead.');
+    });
+  }
+  const share: WebRecordingShare = shareError
+    ? { label: 'Download audio', icon: 'download', disabled: pending || !downloadUrl, onPress: download }
+    : { label: extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
+  const localMessage = message || mediaError || shareError;
   function remove() {
     audio.current?.pause();
     onDelete();
@@ -157,16 +189,13 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
           <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} />
         </View> : null}</>,
         duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
-        share: { label: 'Download audio', disabled: pending || !downloadUrl, onPress: download },
-        remove, disabled: pending, message: message || mediaError,
+        share,
+        remove, disabled: pending, message: localMessage,
+        web: { registerNavigation, renderDetail: props => <WebRecordingDetailShell {...props} />, renderTabs: props => <WebRecordingTabs {...props} /> },
       }} />;
   }
-  return <Modal onRequestClose={close}>
-    <DetailShell title={title} compactBack compactRecording backLabel="Back to Library" onBack={close} backDisabled={deleting}>
-      <Text style={[typography.dayLabel, { color: palette.secondary, marginHorizontal: spacing.xl, marginBottom: spacing.sm }]}>
-        {recordingProvenance(recording)}
-      </Text>
-      {player}
+  return <WebRecordingDetailShell title={title} backLabel="Back to Library" onBack={close} backDisabled={deleting}
+    workspaceHeader={{ metadata: recordingProvenance(recording, 'web-library'), player, share }}>
       <View style={{ padding: spacing.xl, gap: spacing.md }}>
         {fileError ? <>
           <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurface }]}>{fileError}</Text>
@@ -178,8 +207,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
           <ActionButton title="Download audio" variant="text" disabled={!downloadUrl} onPress={download} />
           <RecordingDeleteAction label={title} disabled={pending} onDelete={remove} />
         </> : <ActivityIndicator color={palette.primary} accessibilityLabel="Opening recording" />}
-        {message || mediaError ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onSurface }}>{message || mediaError}</Text> : null}
+        {localMessage ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onSurface }}>{localMessage}</Text> : null}
       </View>
-    </DetailShell>
-  </Modal>;
+  </WebRecordingDetailShell>;
 }

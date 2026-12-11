@@ -175,15 +175,22 @@ try {
   await context.close();
   context = await openBrowser();
   const reopened = await context.newPage();
+  await reopened.addInitScript(() => {
+    const OriginalAudio = window.Audio;
+    window.verifyPlayback = [];
+    window.Audio = class extends OriginalAudio {
+      constructor(...args) { super(...args); window.verifyPlayback.push(this); }
+    };
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false });
+  });
   await reopened.goto(target);
   await reopened.getByRole('button', { name: 'Library', exact: true }).click();
   const row = reopened.getByRole('button', { name: /[0-9]/ }).first();
   await row.click({ timeout: 10000 });
-  const player = reopened.locator('audio[controls]');
-  await player.waitFor();
-  await player.evaluate(async audio => { await audio.play(); });
-  await reopened.waitForFunction(() => document.querySelector('audio[controls]')?.currentTime > 0.25);
-  const downloadLink = reopened.getByRole('button', { name: 'Download audio', exact: true }).or(reopened.getByRole('link', { name: 'Download audio', exact: true }));
+  const player = reopened.getByTestId('compact-recording-player');
+  await player.getByRole('button', { name: /^Play / }).click();
+  await reopened.waitForFunction(() => window.verifyPlayback.some(audio => !audio.paused && audio.currentTime > 0.25));
+  const downloadLink = reopened.getByRole('button', { name: /^(Share original|Download audio)$/ });
   const downloadPromise = reopened.waitForEvent('download');
   await downloadLink.click();
   const download = await downloadPromise;
