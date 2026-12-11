@@ -33,7 +33,13 @@ Use **main** in place of **pr** for an eligible main commit. With dependencies a
    npm run android:package -- release-plan --commit "$APPROVED_MAIN_SHA"
    ~~~
 
-   This prints the existing **eas build --platform android --profile playstore** command without running it. Run that existing approved build flow from the same clean SHA only when the operator is authorized to create the candidate. Do not add **--auto-submit** or substitute another signer/profile. EAS stamps the build's Git commit in the signed manifest when it runs the **playstore** profile.
+   The plan runs nothing. Only the approved release operator should run the
+   printed command. It checks the exact clean main checkout again immediately
+   before invoking the existing configured **eas build --platform android
+   --profile playstore --non-interactive**. It does not set up credentials,
+   submit to Play, or replace the signer. EAS stamps its build Git commit in
+   the signed manifest. Keep the source worktree dedicated and unchanged
+   during packaging and retain the exact sealed artifact and receipt together.
 2. Retain the exact signed AAB downloaded from that EAS build, its matching **eas build:view <build-id> --json** output, and the approved upload certificate SHA-256 fingerprint from the existing release operator. Use the highest previously used Play version code across tracks. The fingerprint is public certificate metadata; never copy, export, or upload a private key. Set **BUNDLETOOL_JAR** to the absolute path of the official bundletool JAR. Use the existing JDK's **java**, **jarsigner** and **keytool**.
 
    ~~~sh
@@ -52,7 +58,7 @@ Use **main** in place of **pr** for an eligible main commit. With dependencies a
      --internal-version-code "$INTERNAL_VERSION_CODE" --internal-sha256 "$INTERNAL_AAB_SHA256"
    ~~~
 
-   This check verifies the named file against the sealed and recorded Internal Testing identities. It does not query Play or attest that the operator's track record is correct; confirm the app/track/version directly in Play before release. There is no command here that submits, rolls out, changes keys, or publishes.
+   This is a byte-for-byte custody check against the original trusted seal and recorded Internal Testing identity. It does not query Play or attest that the operator's track record is correct; confirm the app/track/version directly in Play before release. There is no command here that submits, rolls out, changes keys, or publishes.
 
 ## Local guard tests
 

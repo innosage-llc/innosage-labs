@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import policy from '../android-packaging.cjs';
@@ -141,9 +141,20 @@ test('promotion refuses different bytes, version or signer-lane receipt', () => 
   assert.throws(() => policy.verifyPromotion({ ...sealed, lane: 'pr' }, actual, tested), /exact sealed AAB/);
 });
 
+test('debug signer verification recognizes SDK 35/36 and SDK 37, but not mixed signers', () => {
+  const signed = (prefix, fingerprint, subject = 'CN=Android Debug, O=Android') =>
+    prefix + ' certificate DN: ' + subject + '\n' + prefix + ' certificate SHA-256 digest: ' + fingerprint + '\n';
+  assert.equal(policy.parsePreviewSigner(signed('Signer #1', apkSha)), apkSha);
+  assert.equal(policy.parsePreviewSigner(signed('V2 Signer:', apkSha) + signed('V3.1 Signer:', apkSha)), apkSha);
+  assert.throws(() => policy.parsePreviewSigner(signed('V2 Signer:', apkSha) + signed('V3 Signer:', uploadSigner)), /debug signer/);
+  assert.throws(() => policy.parsePreviewSigner(signed('V2 Signer:', uploadSigner, 'CN=Release')), /debug signer/);
+});
+
 test('actual CLI refuses dirty state and false main claims; release planning invokes no build or publish', t => {
   const repo = mkdtempSync(join(tmpdir(), 'recorder-packaging-cli-'));
+  const bin = mkdtempSync(join(tmpdir(), 'recorder-packaging-fake-eas-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
   const subdir = join(repo, 'examples/ai-recorder');
   mkdirSync(join(subdir, 'scripts'), { recursive: true });
   for (const name of ['scripts/package-android.mjs', 'android-packaging.cjs', 'eas.json', 'app.json', 'recorder-free-targets.json']) {
@@ -160,16 +171,30 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false',
     'commit', '-m', 'synthetic');
   const head = git('rev-parse', 'HEAD');
-  const cli = (...flags) => spawnSync(process.execPath, [join(subdir, 'scripts/package-android.mjs'), ...flags], { cwd: subdir, encoding: 'utf8' });
+  const fake = '#!/bin/sh\nprintf "FAKE_EAS %s\\n" "$*"\n' +
+    'test -z "$EXPO_PUBLIC_RECORDER_GATEWAY_URL$EAS_NO_VCS" && test "$EXPO_NO_DOTENV" = 1\n';
+  writeFileSync(join(bin, 'eas'), fake, { mode: 0o700 });
+  const cli = (...flags) => spawnSync(process.execPath, [join(subdir, 'scripts/package-android.mjs'), ...flags],
+    { cwd: subdir, encoding: 'utf8', env: { ...process.env, PATH: bin + delimiter + process.env.PATH,
+      EXPO_PUBLIC_RECORDER_GATEWAY_URL: targets.staging, EAS_NO_VCS: '1' } });
   assert.equal(cli('pr', '--commit', head, '--plan').status, 0);
   assert.notEqual(cli('main', '--commit', head, '--plan').status, 0);
   assert.notEqual(cli('release-plan', '--commit', head).status, 0);
   git('update-ref', 'refs/remotes/origin/main', head); // synthetic, no network
   const planned = cli('release-plan', '--commit', head);
   assert.equal(planned.status, 0, planned.stderr);
-  assert.equal(JSON.parse(planned.stdout).buildCommand, 'eas build --platform android --profile playstore');
+  assert.equal(JSON.parse(planned.stdout).buildCommand, 'npm run android:package -- release-build --commit ' + head + ' --execute-existing-eas');
+  assert.doesNotMatch(planned.stdout, /FAKE_EAS/);
+  assert.match(cli('release-build', '--commit', head).stderr, /authorized release operator/);
+  const run = cli('release-build', '--commit', head, '--execute-existing-eas');
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /FAKE_EAS build --platform android --profile playstore --non-interactive/);
+  assert.doesNotMatch(run.stdout, /--auto-submit/);
   assert.equal(JSON.parse(cli('main', '--commit', head, '--plan').stdout).lane, 'main');
   assert.match(cli('pr', '--commit', commit, '--plan').stderr, /exact approved full commit/);
   writeFileSync(join(subdir, 'unsafe-local-file'), 'uncommitted');
   assert.match(cli('release-plan', '--commit', head).stderr, /clean isolated worktree/);
+  const rejected = cli('release-build', '--commit', head, '--execute-existing-eas');
+  assert.match(rejected.stderr, /clean isolated worktree/);
+  assert.doesNotMatch(rejected.stdout, /FAKE_EAS/);
 });

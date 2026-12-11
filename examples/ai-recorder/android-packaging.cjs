@@ -29,16 +29,38 @@ function previewIdentity(lane, commit) {
   };
 }
 
+function clearRecorderEnvironment(original) {
+  return Object.fromEntries(Object.entries(original).filter(([key]) =>
+    !/^(?:EXPO_PUBLIC_RECORDER_|RECORDER_(?:ANDROID_|IOS_|PARITY_ANDROID_|STAGING_ANDROID_)|EAS_NO_VCS$|EAS_BUILD_|EXPO_NO_CLIENT_ENV_VARS$)/.test(key)));
+}
+
 function previewEnvironment(identity, original) {
-  const env = Object.fromEntries(Object.entries(original).filter(([key]) =>
-    key !== 'EXPO_NO_CLIENT_ENV_VARS' &&
-    !/^(?:EXPO_PUBLIC_RECORDER_|RECORDER_(?:ANDROID_|IOS_|PARITY_ANDROID_|STAGING_ANDROID_))/.test(key)));
   return {
-    ...env, CI: '1', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', EXPO_NO_DOTENV: '1',
+    ...clearRecorderEnvironment(original), CI: '1', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', EXPO_NO_DOTENV: '1',
     [laneVar]: identity.lane, [commitVar]: identity.commit, [publicLaneVar]: identity.lane,
     EXPO_PUBLIC_RECORDER_GATEWAY_URL: staging,
     EXPO_PUBLIC_RECORDER_DRAFT_SHARE_ENV: 'staging',
   };
+}
+
+function releaseEnvironment(original) {
+  return { ...clearRecorderEnvironment(original), CI: '1', EXPO_NO_DOTENV: '1' };
+}
+
+function parsePreviewSigner(output) {
+  // Build Tools 35/36 report "Signer #1"; 37 reports "V2 Signer:"
+  // and may repeat the same cert under multiple Android signing schemes.
+  const signers = output.split(/\r?\n/).flatMap(line => {
+    const match = line.match(/^(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: #\d+)?):?\s+certificate (DN|SHA-256 digest): (.+)$/);
+    return match ? [{ key: match[1], value: match[2] }] : [];
+  });
+  const dns = signers.filter(x => x.key === 'DN');
+  const shas = new Set(signers.filter(x => x.key === 'SHA-256 digest').map(x => x.value.toLowerCase()));
+  const [sha] = shas;
+  requireThat(shas.size === 1 && digest.test(sha ?? '') && dns.length > 0 &&
+    dns.every(x => /(?:^|,\s*)CN=Android Debug(?:,|$)/.test(x.value)),
+  'Preview must have one Android debug signer, never a production signer.');
+  return sha;
 }
 
 function packagedAndroidPreview(config, env) {
@@ -142,5 +164,5 @@ function verifyPromotion(receipt, current, tested) {
 module.exports = {
   productionId, fullCommit, previewIdentity, previewEnvironment, packagedAndroidPreview,
   verifyExistingReleaseProfile, parseBundleManifest, releaseReceipt, verifyPromotion,
-  releaseCommitMetadata, releaseServiceMetadata,
+  releaseCommitMetadata, releaseServiceMetadata, releaseEnvironment, parsePreviewSigner,
 };

@@ -16,6 +16,7 @@ const javaTool = name => process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bi
 const usage = [
   'pr|main --commit <full SHA> [--plan | --out <new directory> [--offline]]',
   'release-plan --commit <approved full main SHA>',
+  'release-build --commit <approved full main SHA> --execute-existing-eas',
   'seal-release --commit <approved full main SHA> --aab <file> --build-json <EAS metadata> --previous-version-code <number> --upload-signer <SHA256> --receipt <new JSON file>',
   'check-promotion --aab <file> --receipt <sealed JSON file> --internal-version-code <number> --internal-sha256 <SHA256>',
 ].join('\n');
@@ -91,13 +92,9 @@ async function buildPreview(identity, { out, offline }) {
   requireThat(manifest('application-id') === identity.applicationId && manifest('debuggable') === 'true' &&
     manifest('version-name') === identity.versionName, 'APK manifest does not match its preview lane.');
   run('unzip', ['-tqq', apk, 'assets/index.android.bundle']);
-  const cert = run(signer, ['verify', '--print-certs', apk]);
-  const fingerprints = [...cert.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$/gm)];
-  requireThat(fingerprints.length === 1 && /certificate DN: [^\n]*CN=Android Debug\b/.test(cert),
-    'Preview must have one Android debug signer, never a production signer.');
-
   const receipt = { schema: 1, ...identity, versionCode: Number(manifest('version-code')),
-    embeddedBundle: true, signerSha256: fingerprints[0][1], ...await fileIdentity(apk) };
+    embeddedBundle: true, signerSha256: policy.parsePreviewSigner(run(signer, ['verify', '--print-certs', apk])),
+    ...await fileIdentity(apk) };
   mkdirSync(target);
   const path = join(target, identity.filename);
   copyFileSync(apk, path, constants.COPYFILE_EXCL);
@@ -144,7 +141,7 @@ async function main() {
     commit: { type: 'string' }, out: { type: 'string' }, plan: { type: 'boolean' }, offline: { type: 'boolean' },
     aab: { type: 'string' }, 'build-json': { type: 'string' }, 'previous-version-code': { type: 'string' },
     'upload-signer': { type: 'string' }, receipt: { type: 'string' }, 'internal-version-code': { type: 'string' },
-    'internal-sha256': { type: 'string' },
+    'internal-sha256': { type: 'string' }, 'execute-existing-eas': { type: 'boolean' },
   } });
   if (lane === 'pr' || lane === 'main') {
     assertCheckout(flags.commit, lane === 'main');
@@ -154,8 +151,15 @@ async function main() {
   } else if (lane === 'release-plan') {
     const profile = existingRelease(flags.commit);
     output({ lane: 'release', commit: flags.commit, applicationId: policy.productionId, debuggable: false,
-      service: 'production-free', profile, buildCommand: 'eas build --platform android --profile ' + profile,
+      service: 'production-free', profile,
+      buildCommand: 'npm run android:package -- release-build --commit ' + flags.commit + ' --execute-existing-eas',
       note: 'Plan only. Use the approved EAS build flow on this SHA. No store upload or promotion is performed.' });
+  } else if (lane === 'release-build') {
+    requireThat(flags['execute-existing-eas'], 'The authorized release operator must pass --execute-existing-eas.');
+    requireThat(!existsSync(join(app, 'android')), 'Use a fresh managed worktree without generated android/ files.');
+    const profile = existingRelease(flags.commit); // Recheck clean HEAD at invocation, not only at planning.
+    run('eas', ['build', '--platform', 'android', '--profile', profile, '--non-interactive'],
+      { env: policy.releaseEnvironment(process.env), live: true });
   } else if (lane === 'seal-release') {
     await sealRelease(flags);
   } else if (lane === 'check-promotion') {
