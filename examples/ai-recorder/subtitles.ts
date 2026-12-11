@@ -1,3 +1,5 @@
+import type { SubtitleVideoTiming } from './subtitleVideoTiming.ts';
+
 export interface SubtitleCue {
   startMs: number;
   endMs: number;
@@ -12,10 +14,12 @@ function timestamp(ms: number): string {
 }
 
 /** Preserve measured intervals, including gaps. A blank line separates SRT records. */
-export function serializeSubtitles(cues: readonly SubtitleCue[], offsetMs = 0): string {
+export function serializeSubtitles(cues: readonly SubtitleCue[], video?: SubtitleVideoTiming): string {
+  const offsetMs = video?.offsetMs ?? 0;
   if (!cues.length || !Number.isSafeInteger(offsetMs)) throw new Error('No usable subtitle timing.');
   let previous = -1;
-  const records: string[] = [];
+  let latestEnd = 0;
+  const visibleCues: SubtitleCue[] = [];
   for (const { startMs, endMs, text } of cues) {
     const start = Math.max(0, startMs + offsetMs);
     const end = endMs + offsetMs;
@@ -26,8 +30,19 @@ export function serializeSubtitles(cues: readonly SubtitleCue[], offsetMs = 0): 
     previous = startMs;
     if (end <= start) continue;
     const body = text.trim().replace(/\r\n?/g, '\n').replace(/\n(?:[ \t]*\n)+/g, '\n');
-    records.push([records.length + 1, timestamp(start) + ' --> ' + timestamp(end), body, ''].join('\n'));
+    visibleCues.push({ startMs: start, endMs: end, text: body });
+    latestEnd = Math.max(latestEnd, end);
   }
-  if (!records.length) throw new Error('No usable subtitle timing.');
-  return records.join('\n');
+  if (!visibleCues.length) throw new Error('No usable subtitle timing.');
+
+  // An empty SRT cue is discarded by parsers. Retain the movie boundaries
+  // with a zero-width character so silent time is included in the cue span.
+  const firstStart = visibleCues[0].startMs;
+  if (video && firstStart > 0) visibleCues.unshift({ startMs: 0, endMs: firstStart, text: '\u200B' });
+  const durationMs = video?.durationMs;
+  if (durationMs !== undefined && Number.isSafeInteger(durationMs) && durationMs > latestEnd) {
+    visibleCues.push({ startMs: latestEnd, endMs: durationMs, text: '\u200B' });
+  }
+  return visibleCues.map(({ startMs, endMs, text }, index) =>
+    [index + 1, timestamp(startMs) + ' --> ' + timestamp(endMs), text, ''].join('\n')).join('\n');
 }

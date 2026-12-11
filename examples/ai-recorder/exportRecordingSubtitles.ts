@@ -1,6 +1,6 @@
 import type { File } from './recorderFiles';
 import { recordingSubtitles } from './recordingSubtitles';
-import { recordingSubtitleOffset } from './recordingSubtitleOffset';
+import { recordingSubtitleTiming } from './recordingSubtitleTiming';
 import { inCompletionLane } from './transcriptCompletion';
 import { File as RecordingFile } from './recorderFiles';
 import { recordingDeletionPending } from './recordingDeletion';
@@ -12,7 +12,7 @@ export async function exportRecordingSubtitles(recording: File, title: string, o
     if (!recording.exists || recordingDeletionPending(recording)) throw new Error('The recording is unavailable.');
     const committed = await readTranscriptSidecar(source);
     if (!committed || committed !== original) throw new Error('The original transcript is unavailable.');
-    return recordingSubtitles(committed, await recordingSubtitleOffset(recording));
+    return recordingSubtitles(committed, await recordingSubtitleTiming(recording));
   });
   const stem = Array.from(title.replace(/[\p{Cc}\p{Cf}/\\:*?"<>|]/gu, ' ').trim()).slice(0, 52).join('').replace(/[. ]+$/g, '');
   return transferTranscript((stem || 'Subtitles') + '.srt', srt, true, recording.name);
