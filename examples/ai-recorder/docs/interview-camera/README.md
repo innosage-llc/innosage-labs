@@ -23,7 +23,7 @@ cd android
   -Pandroid.enableShrinkResourcesInReleaseBuilds=false :app:assembleRelease
 ```
 
-The screen reuses Recorder's Android Material 3 actions, A4 Record control and existing light/dark theme. Android CameraX, native lifecycle callbacks, and a generation latch own camera closure. Android Media3 composes normalized A/V tracks and inserts generated black video when the camera is off; no model or speech service is involved. Partial files are app-private cache. Only verified complete MP4s are eligible for the share provider; the verification build does not recover an interrupted app process.
+The screen reuses Recorder's Android Material 3 actions, A4 Record control and existing light/dark theme. Android CameraX, native lifecycle callbacks, and a generation latch own camera closure. Android Media3 composes normalized A/V tracks and inserts generated black video when the camera is off. The verification build uses independently decodable video frames. Before exposing the file, it replaces the generated blackout intervals with a sparse sequence of a decoded and verified black sample, and preserves the original timeline and the AAC track. Active-scene compression is a trade-off of this verification build. An export that cannot verify the blackout samples remains unsaved. No model or speech service is involved. Partial files are app-private cache. Only verified complete MP4s are eligible for the share provider; the verification build does not recover an interrupted app process.
 
 ## Device acceptance
 
