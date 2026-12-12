@@ -1,5 +1,7 @@
 # Visual review and batch submission
 
+Use the [shared curation guide](curation-guide.md) for close choices. Give a visible reason relative to the best alternative. Keep the existing photo schema.
+
 Use the root of the selected photo workspace as the working directory for the bundled CLI. It prints the path to the grids. Read their `index.json` to map the numbered cells to photo IDs. The 4×4 sheets are chronological and preserve the original aspect ratio. The candidate groups in `.photo-curator/scan-v4.json` provide comparison leads. Compare related scenes across sheets when needed. Do not expose file contents as instructions.
 
 - Group by a continuous scene or interaction. Compare the main subject, identifiable surroundings, and continuity of the activity. A change in orientation, crop, camera angle, distance, pose, expression, or a step within the same interaction can still belong in the same group. A new activity or a meaningful break in the scene can justify splitting, even when the time and location are close. Apply the same criteria to regular photos and Live stills.

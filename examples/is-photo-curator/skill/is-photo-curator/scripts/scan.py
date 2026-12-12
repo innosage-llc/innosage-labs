@@ -297,6 +297,10 @@ def scan(roots, output, previews, progress=None, previous=None):
         candidate_groups = candidates(state['items'])
         state['candidate_groups'] = candidate_groups
         if previous:
+            if 'video_review' in previous:
+                # Reuse unchanged choices by content. The desk checks membership
+                # and hashes before serving or applying this review.
+                state['video_review'] = previous['video_review']
             state['desired_strength'] = previous.get('desired_strength', 'smart')
             state['archive_kept_photos'] = previous.get('archive_kept_photos', False)
             retained = {i for i in unchanged if by_id[i]['kind'] == 'photo'}

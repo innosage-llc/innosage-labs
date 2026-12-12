@@ -78,12 +78,23 @@ def check_source_digests(inventory_by_path, expected):
             raise RuntimeError('扫描后文件已改变：' + path)
 
 
-def new_round(journal_path, roots, moves, progress=None, expected=None):
+def new_round(journal_path, roots, moves, progress=None, expected=None, only_sources=None):
     """moves is a list of (absolute source path, archive directory name)."""
     journal_path = Path(journal_path)
     if journal_path.exists():
         raise FileExistsError(journal_path)
-    records = inventory(roots, progress)
+    if only_sources is None:
+        records = inventory(roots, progress)
+    else:
+        workspace = {Path(root).resolve(strict=True) for root in roots}
+        records = []
+        for name in only_sources:
+            path = Path(name)
+            check_parents(path)
+            if path.parent not in workspace or is_link(path) or not path.is_file():
+                raise RuntimeError('文件不在选定的视频目录：' + str(path))
+            records.append({'path': str(path), 'type': 'file',
+                            'size': path.stat().st_size, 'sha256': digest(path)})
     by_path = {r['path']: r for r in records}
     if expected:
         check_source_digests(by_path, expected)

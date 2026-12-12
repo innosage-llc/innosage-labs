@@ -26,3 +26,20 @@ Windows has since been tested according to founder feedback; no new platform tes
 This Labs example is based on the supplied Photo Curator V2 skill. The bundled workbench and journal format are shared across supported platforms.
 
 See the [agent setup guide](../llms.txt) and [platform reference](../skill/is-photo-curator/references/platforms.md).
+
+## Video review on disposable recordings
+
+Run `python3 -B -m unittest discover -s tests -v` from the example directory with FFmpeg and FFprobe on PATH. Two generators draw eleven small scenes locally. They require no private recordings. Check the long wait, the small light, the camera pan, an actual cut, a short portrait and a variable frame rate with nonzero initial timestamps. Exercise initial preparation, cached preparation, one changed file, failed reads, unavailable evidence, duplicate overrides and combined restore.
+
+For a browser check, prepare a disposable mixed workspace, open both tabs, click a labeled frame, then test overlapping representative and visually verified highlight controls at 1×. Check seek error within 0.5 seconds, stop, replay, full playback, persistence after refresh and restoration of original paths and hashes. Verify the user's existing photo choices separately.
+
+The planner reads the local playback copy's presentation timestamps. It samples approximately three frames per second, refines at most two changes more densely, and adds candidates for quieter changes. At most four candidate centers and two pairs of context frames are eligible per distinct recording. Cut and motion estimates are fallible. The automated timing checks are not a blind test of semantic accuracy. Record any untested device/browser combinations separately. Never publish private indexes, screenshots, recording names or workspace URLs.
+
+
+## Reproduce the teaching exercise
+
+From the example folder, run `python3 -B tests/quiet_fixtures.py /tmp/curation-exercise.png` with a new output path and open the [guide](../skill/is-photo-curator/references/curation-guide.md). These nine synthetic stills use fixed teaching times. The regression suite independently encodes the clips and measures candidate timing without a people detector. Verify that the smile is nominated, that the mutual glance can survive the earlier moving ball, and that a static face alone never earns a highlight. The tests supply example semantic labels to verify the evidence contract. A human still needs to judge the quality of a selection.
+
+## Release checks for optional video review
+
+Run the suite above on disposable files. In a mixed folder check the initial photo-only scope, explicit classic archive, and reviewed video scope. Check that opening the video tab or skipping it does not generate playback copies. Remove a synthetic playback copy after opening confirmation and verify rejection of obsolete choices. Restore the standalone round with the independent shortcut. Check incompatible running services remain untouched, then stop the fixture, update and reopen. These checks establish workflow behavior, not highlight recall or agreement with an individual viewer.

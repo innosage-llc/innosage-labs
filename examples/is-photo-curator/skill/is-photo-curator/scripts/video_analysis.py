@@ -1,0 +1,191 @@
+"""Build disposable video previews and conservative local comparison evidence."""
+import itertools
+import json
+import math
+import os
+import re
+import subprocess
+
+import journal
+
+CACHE_VERSION = 1
+
+
+def run_media(arguments, timeout=120):
+    return subprocess.run(arguments, capture_output=True, check=True, timeout=timeout)
+
+
+def probe(path):
+    result = run_media(['ffprobe', '-v', 'error', '-show_format', '-show_streams',
+                        '-of', 'json', os.fspath(path)], timeout=30)
+    data = json.loads(result.stdout)
+    streams = data.get('streams', [])
+    video = next((stream for stream in streams if stream['codec_type'] == 'video'
+                  and not stream.get('disposition', {}).get('attached_pic')), None)
+    if not video:
+        raise ValueError('未读到视频画面轨')
+    info = data.get('format', {})
+    # The container duration can include an initial PTS offset or a longer audio tail.
+    duration = float(video.get('duration') or info.get('duration') or 0)
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError('未读到有效时长')
+    tags = [info.get('tags', {}), *(stream.get('tags', {}) for stream in streams)]
+    live_id = any(value for group in tags for key, value in group.items()
+                  if key.casefold() == 'com.apple.quicktime.content.identifier')
+    return {'duration': duration, 'width': video['width'], 'height': video['height'],
+            'codec': video.get('codec_name'), 'capture_time': info.get('tags', {}).get('creation_time'),
+            'has_audio': any(s['codec_type'] == 'audio' for s in streams), 'live_id': live_id}
+
+
+def inspect_scene(path):
+    filters = ('scale=320:-2,scdet=t=11,blackdetect=d=0.5:pix_th=0.1,'
+               'freezedetect=n=-55dB:d=2,signalstats,'
+               'metadata=mode=print:key=lavfi.scd.time')
+    result = run_media(['ffmpeg', '-nostdin', '-hide_banner', '-v', 'info',
+                        '-i', os.fspath(path), '-an', '-vf', filters, '-f', 'null', '-'], timeout=90)
+    log = result.stderr.decode('utf-8', errors='replace')
+    cuts = [float(t) for t in re.findall(r'lavfi.scd.time=([\d.]+)', log)]
+    flags = []
+    for pattern, label in [(r'black_start:([\d.]+)', '疑似黑屏'),
+                           (r'lavfi.freezedetect.freeze_start:\s*([\d.]+)', '画面长时间近似静止')]:
+        flags.extend({'at': float(at), 'label': label} for at in re.findall(pattern, log)[:6])
+    return cuts, flags
+
+
+def frame_times(duration, cuts):
+    count = 3 if duration < 8 else 5 if duration < 45 else 7 if duration < 180 else 9
+    offsets = [duration * (i + .25) / (count - .5) for i in range(count)]
+    separation = min(2.0, duration / (count * 2))
+    for cut in sorted(cuts, key=lambda t: min(abs(t - v) for v in offsets), reverse=True):
+        candidate = cut + .3
+        if len(offsets) == 12:
+            break
+        if candidate < duration - .1 and all(abs(candidate - v) >= separation for v in offsets):
+            offsets.append(candidate)
+    return sorted({round(max(0, min(v, duration - min(.05, duration / 4))), 3) for v in offsets})
+
+
+def extract_frame(source, out, at):
+    run_media(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(at), '-i', os.fspath(source),
+               '-map', '0:V:0', '-frames:v', '1', '-vf',
+               'scale=960:960:force_original_aspect_ratio=decrease', '-threads', '1',
+               '-q:v', '3', '-y', os.fspath(out)], timeout=45)
+
+
+def frame_signature(path):
+    samples = run_media(['ffmpeg', '-nostdin', '-v', 'error', '-i', os.fspath(path),
+                         '-vf', 'scale=9:8,format=gray', '-frames:v', '1',
+                         '-threads', '1', '-f', 'rawvideo', '-']).stdout
+    if len(samples) != 72:
+        raise ValueError('关键帧无法读取')
+    signature = 0
+    for row in range(8):
+        for col in range(8):
+            signature = signature * 2 + (samples[row * 9 + col] > samples[row * 9 + col + 1])
+    return f'{signature:016x}'
+
+
+def encode(path, target, seek=None, span=None, width=1280, audio=True):
+    args = ['ffmpeg', '-nostdin', '-v', 'error']
+    if seek is not None:
+        args.extend(['-ss', str(seek)])
+    args.extend(['-i', os.fspath(path), '-map', '0:V:0'])
+    if span is not None:
+        args.extend(['-t', str(span)])
+    if audio:
+        args.extend(['-map', '0:a:0?', '-c:a', 'aac', '-ac', '2'])
+    else:
+        args.append('-an')
+    args.extend(['-vf', f'scale={width}:{width}:force_original_aspect_ratio=decrease:force_divisible_by=2',
+                 '-vsync', 'vfr', '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '24',
+                 '-pix_fmt', 'yuv420p', '-movflags', '+faststart'])
+    temporary = target.with_suffix('.partial.mp4')
+    try:
+        run_media([*args, '-y', os.fspath(temporary)], timeout=900)
+        if not temporary.is_file() or not temporary.stat().st_size:
+            raise ValueError('未生成可播放视频')
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def analyze(path, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    metadata = probe(path)
+    if metadata['live_id']:
+        raise ValueError('带有 Live Photo 标识，请在照片页核对配对')
+    cache_file = directory / 'analysis.json'
+    if cache_file.is_file():
+        cached = journal.load(cache_file)
+        if cached.get('version') == CACHE_VERSION and all(
+            (directory / name).is_file() and (directory / name).stat().st_size
+            for name in ['skim.mp4', 'play.mp4', *(frame['file'] for frame in cached['frames'])]
+        ):
+            return cached
+    notes = []
+    try:
+        cuts, flags = inspect_scene(path)
+    except subprocess.SubprocessError:
+        cuts, flags = [], []
+        notes.append('镜头与质量检测未完成，胶片条采用均匀采样')
+    frames = []
+    for index, at in enumerate(frame_times(metadata['duration'], cuts)):
+        out = directory / f'{index:02}.jpg'
+        try:
+            extract_frame(path, out, at)
+            frames.append({'at': at, 'file': out.name, 'signature': frame_signature(out)})
+        except (OSError, ValueError, subprocess.SubprocessError):
+            out.unlink(missing_ok=True)
+    if not frames:
+        raise ValueError('无法从影片读取关键帧')
+    duration = metadata['duration']
+    span = min(7.0, duration)
+    starts = [duration * ratio for ratio in (.12, .37, .62)]
+    start = max(0, min(duration - span, max(starts, key=lambda t: sum(t <= cut < t + span for cut in cuts))))
+    if not cuts:
+        start = max(0, (duration - span) * .35)
+    encode(path, directory / 'skim.mp4', seek=round(start, 3), span=span, width=540, audio=False)
+    encode(path, directory / 'play.mp4')
+    data = {**metadata, 'version': CACHE_VERSION, 'frames': frames, 'flags': flags,
+            'scene_notes': notes, 'skim_start': round(start, 3), 'skim_seconds': round(span, 2)}
+    journal.save(cache_file, data)
+    return data
+
+
+def matching_frames(left, right):
+    a = [int(frame['signature'], 16) for frame in left['analysis']['frames'] if 'signature' in frame]
+    b = [int(frame['signature'], 16) for frame in right['analysis']['frames'] if 'signature' in frame]
+    for shift in (-1, 0, 1):
+        pairs = [(i, i + shift) for i in range(len(a)) if 0 <= i + shift < len(b)]
+        matches = [(i, j) for i, j in pairs if bin(a[i] ^ b[j]).count('1') <= 10]
+        if len(matches) >= max(3, math.ceil(.6 * max(len(a), len(b)))):
+            return matches
+    return []
+
+
+def comparison_groups(items):
+    groups = []
+    valid = [item for item in items if item.get('analysis')]
+    for digest, members in itertools.groupby(sorted(valid, key=lambda item: item['sha256']),
+                                             key=lambda item: item['sha256']):
+        matches = list(members)
+        if len(matches) < 2:
+            continue
+        first, *copies = matches
+        groups.append({'kind': 'exact', 'ids': [item['id'] for item in matches]})
+        first.update(recommendation='keep', reason='保留这一份，组内其余文件内容完全一致')
+        for item in copies:
+            item.update(recommendation='discard', reason=f'与 {first["name"]} 的文件指纹完全一致')
+    return groups
+
+
+def event_candidates(items, exact_groups):
+    """Return visual leads for review, including candidates with shared backgrounds."""
+    exact_ids = {identifier for group in exact_groups for identifier in group['ids']}
+    remaining = [item for item in items if item.get('analysis') and item['id'] not in exact_ids]
+    candidates = []
+    for a, b in itertools.combinations(remaining, 2):
+        pairs = matching_frames(a, b)
+        if pairs:
+            candidates.append({'ids': [a['id'], b['id']], 'alignment': pairs})
+    return candidates
