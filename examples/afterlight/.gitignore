@@ -1,0 +1,15 @@
+node_modules/
+dist/
+private/
+*.mp4
+*.mov
+*.blend*
+*.csv
+*.local.*
+*.wav
+*.m4a
+*.ply
+*.npz
+__pycache__/
+Afterlight.html
+manifest.json
