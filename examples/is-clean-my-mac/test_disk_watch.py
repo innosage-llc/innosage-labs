@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -291,6 +292,135 @@ class DiskWatchTests(unittest.TestCase):
              patch.object(watch, "cleanup_candidates") as scan:
             watch.main()
             scan.assert_called_once_with(None, 60)
+
+    def test_ranked_installers_find_large_download_and_veto_recent_write(self):
+        now = datetime(2030, 1, 8, tzinfo=timezone.utc).timestamp()
+
+        def entry(name, days, megabytes):
+            info = SimpleNamespace(st_mode=stat.S_IFREG, st_mtime=now - days * 86400,
+                                   st_blocks=megabytes * 10**6 // 512)
+            return SimpleNamespace(path=f"/example/Downloads/{name}.dmg",
+                                   stat=lambda *, follow_symlinks: info)
+
+        entries = [entry(f"tiny-{i}", 300 + i, 110) for i in range(12)]
+        entries.extend([entry("large", 120, 8000), entry("recent", 2, 9000)])
+
+        def metadata(argv, timeout):
+            self.assertEqual(argv[0], "/usr/bin/mdls")
+            return "2028-01-01 00:00:00 +0000"
+
+        with patch.object(watch, "HOME_DIR", Path("/example")), \
+                patch.object(watch.os, "scandir") as scandir:
+            scandir.return_value.__iter__.return_value = entries
+            rows = watch.candidate_installers(monotonic() + 5, metadata, now, ranked=True)
+        names = {row[0].name for row in rows}
+        self.assertIn("large.dmg", names)
+        self.assertNotIn("recent.dmg", names)
+
+    def test_ranked_apps_require_old_use_and_bundle_write_and_measure_beyond_eight(self):
+        with TemporaryDirectory() as directory:
+            apps = Path(directory).resolve()
+            now = datetime.now(timezone.utc).timestamp()
+            old = now - 120 * 86400
+            for name in [f"App{i}" for i in range(9)] + ["Updated", "Used", "Unknown"]:
+                bundle = apps / f"{name}.app"
+                bundle.mkdir()
+                if name != "Updated":
+                    os.utime(bundle, (old, old))
+
+            def metadata(argv, timeout):
+                name = Path(argv[-1]).stem
+                if name == "Unknown":
+                    return "(null)"
+                value = now if name == "Used" else old
+                return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d %H:%M:%S %z")
+
+            size = {"bytes": watch.GB, "status": "complete"}
+            with patch.object(watch, "triage_folder", return_value=size) as measure:
+                rows = watch.candidate_apps(monotonic() + 5, metadata, now, [apps], ranked=True)
+            self.assertEqual({row.path.stem for row in rows}, {f"App{i}" for i in range(9)})
+            self.assertEqual(measure.call_count, 9)
+
+    def test_ranked_cache_and_docker_estimates_stay_in_verification(self):
+        row = watch.Candidate(Path("/example/.cache/uv"), 0, "Directory write", "8.0 GB",
+                              "Mole measured", watch.UV_CACHE_REVIEW, 8 * watch.GB, "complete")
+        report = "\n".join(watch.ranked_candidate_lines([row], ("5GB", "3GB"), True))
+        priority, verification = report.split("## Needs verification")
+        self.assertIn("No reliable recommendation", priority)
+        self.assertIn(".cache/uv", verification)
+        self.assertIn("downloads and rebuilds", verification)
+        self.assertIn("3GB reclaimable inside Docker", verification)
+
+    def ranked_report(self, installers, apps=(), open_paths=(), open_error=None):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(watch.sys, "platform", "darwin"))
+            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "candidates", "--ranked"]))
+            stack.enter_context(patch.object(watch.shutil, "which", return_value=None))
+            stack.enter_context(patch.object(watch, "startup_available", return_value=35 * watch.GB))
+            stack.enter_context(patch.object(watch, "candidate_usage_context", return_value=None))
+            stack.enter_context(patch.object(watch, "candidate_open_paths",
+                                             return_value=set(open_paths), side_effect=open_error))
+            stack.enter_context(patch.object(watch, "candidate_installers", return_value=list(installers)))
+            stack.enter_context(patch.object(watch, "candidate_apps", return_value=list(apps)))
+            stack.enter_context(patch.object(watch, "docker_cache", return_value=None))
+            output = stack.enter_context(redirect_stdout(StringIO()))
+            watch.main()
+        report = output.getvalue()
+        self.assertIn("## Priority review", report)
+        priority, _, verification = report.partition("## Needs verification")
+        return priority, verification
+
+    def test_ranked_review_limits_three_and_balances_size_against_age(self):
+        now = datetime.now(timezone.utc).timestamp()
+        rows = []
+        for name, days, size in (("Oldest", 365, 0.11), ("Large", 120, 8), ("Medium", 120, 4),
+                                 ("Small", 120, 2), ("Busy", 500, 20)):
+            path = Path(f"/example/Downloads/{name}.dmg")
+            rows.append((path, now - days * 86400, "Recorded use", f"{size:.1f} GB",
+                         "Installer file, allocated size", "Review installer", int(size * watch.GB), "complete"))
+        priority, _ = self.ranked_report(rows, open_paths=[rows[-1][0]])
+        self.assertEqual(priority.count(".dmg"), 3)
+        self.assertLess(priority.index("Large.dmg"), priority.index("Medium.dmg"))
+        self.assertLess(priority.index("Medium.dmg"), priority.index("Small.dmg"))
+        self.assertNotIn("Busy.dmg", priority)
+        self.assertNotIn("Oldest.dmg", priority)
+
+    def test_ranked_review_prioritizes_installers_and_breaks_size_ties_by_age(self):
+        now = datetime.now(timezone.utc).timestamp()
+        installers = [(Path(f"/example/Downloads/{name}.pkg"), now - days * 86400, "Recorded use",
+                       "1.0 GB", "Installer file, allocated size", "Review installer", watch.GB, "complete")
+                      for name, days in (("A", 120), ("Z", 240))]
+        app = (Path("/Applications/Huge.app"), now - 365 * 86400, "Recorded use", "10.0 GB",
+               "Measured app bundle", "Preview uninstall", 10 * watch.GB, "complete")
+        priority, _ = self.ranked_report(installers, [app])
+        self.assertLess(priority.index("Z.pkg"), priority.index("A.pkg"))
+        self.assertLess(priority.index("A.pkg"), priority.index("Huge.app"))
+
+    def test_ranked_review_withholds_partial_weak_and_open_candidates(self):
+        date = datetime.now(timezone.utc).timestamp() - 180 * 86400
+        partial = (Path("/Applications/Partial.app"), date, "Recorded use", "At least 9.0 GB",
+                   "Partial bundle measurement", "Preview uninstall", 9 * watch.GB, "partial")
+        busy = (Path("/Applications/Busy.app"), date, "Recorded use", "11.0 GB",
+                "Measured app bundle", "Preview uninstall", 11 * watch.GB, "complete")
+        weak = (Path("/example/Downloads/Weak.pkg"), date, "File write", "5.0 GB",
+                "Installer file, allocated size", "Review installer", 5 * watch.GB, "complete")
+        priority, verification = self.ranked_report([weak], [partial, busy], [busy[0] / "Contents/helper"])
+        self.assertIn("No reliable recommendation", priority)
+        for name in ("Partial.app", "Weak.pkg", "Busy.app"):
+            self.assertNotIn(name, priority)
+        self.assertIn("Partial.app", verification)
+        self.assertIn("Weak.pkg", verification)
+        self.assertNotIn("Busy.app", verification)
+
+    def test_ranked_review_fails_closed_when_open_file_probe_fails(self):
+        self.assertIsNone(watch.candidate_open_paths(lambda *_: ""))
+        date = datetime.now(timezone.utc).timestamp() - 180 * 86400
+        row = (Path("/example/Downloads/Installer.pkg"), date, "Recorded use", "8.0 GB",
+               "Installer file, allocated size", "Review installer", 8 * watch.GB, "complete")
+        priority, verification = self.ranked_report([row], open_error=PermissionError("lsof"))
+        self.assertIn("No reliable recommendation", priority)
+        self.assertNotIn("Installer.pkg", priority)
+        self.assertIn("open-file check was unavailable", priority + verification)
 
     def test_default_usage_shares_deadline_with_selective_mole_checks(self):
         root = Path("/example")
