@@ -27,11 +27,25 @@ This Labs example is based on the supplied Photo Curator V2 skill. The bundled w
 
 See the [agent setup guide](../llms.txt) and [platform reference](../skill/is-photo-curator/references/platforms.md).
 
+## Classic and unified workbench Beta
+
+Keep menu 1 as the default. Use 4 or the `next` launcher on the same folder.
+The [routing tests](test_next_workbench.py) check photo use without FFmpeg,
+unavailable video modules, shared choices, archive boundaries and opening a
+video-only folder without rendering playback copies. A mixed folder starts on
+photos and keeps the existing photos-only filing default.
+
+The browser checks below visit both desks on one disposable server. They verify
+that the photo side loads neither player, a Classic video visit keeps its own
+controls, and edited times survive a trip through Classic. Check the unchanged
+photo decisions, feedback and source digests after exporting. No personal
+workspace or real account is needed.
+
 ## Video review on disposable recordings
 
 Run `python3 -B -m unittest discover -s tests -v` from the example directory with FFmpeg and FFprobe on PATH. Two generators draw eleven small scenes locally. They require no private recordings. Check the long wait, the small light, the camera pan, an actual cut, a short portrait and a variable frame rate with nonzero initial timestamps. Exercise initial preparation, cached preparation, one changed file, failed reads, unavailable evidence, duplicate overrides and combined restore.
 
-For a browser check, prepare a disposable mixed workspace, open both tabs, click a labeled frame, then test overlapping representative and visually verified highlight controls at 1×. Check seek error within 0.5 seconds, stop, replay, full playback, persistence after refresh and restoration of original paths and hashes. Verify the user's existing photo choices separately.
+For a browser check, prepare a disposable mixed workspace, open both tabs, click a labeled frame, then open the cover and play an individual excerpt at 1×. Check that a highlight already covered by an excerpt has only one row in the player and one range on the ruler. Check seek error within 0.5 seconds, stop, replay, full playback, persistence after refresh and restoration of original paths and hashes. Verify the fixture's existing photo choices separately.
 
 The planner reads the local playback copy's presentation timestamps. It samples approximately three frames per second, refines at most two changes more densely, and adds candidates for quieter changes. At most four candidate centers and two pairs of context frames are eligible per distinct recording. Cut and motion estimates are fallible. The automated timing checks are not a blind test of semantic accuracy. Record any untested device/browser combinations separately. Never publish private indexes, screenshots, recording names or workspace URLs.
 
@@ -50,6 +64,43 @@ For a browser check use a disposable pair of stills and the synthetic 14-second 
 
 Run the suite above on disposable files. In a mixed folder check the initial photo-only scope, explicit classic archive, and reviewed video scope. Check that opening the video tab or skipping it does not generate playback copies. Remove a synthetic playback copy after opening confirmation and verify rejection of obsolete choices. Restore the standalone round with the independent shortcut. Check incompatible running services remain untouched, then stop the fixture, update and reopen. These checks establish workflow behavior, not highlight recall or agreement with an individual viewer.
 
-For the video controls, start with an idle card and click its representative once. Without another gesture, verify expanded 1× playback at the selected start and a pause at its end. Switch to the highlight within the same dialog. Close it and confirm playback stops. Repeat from a paused inline preview, including a second card. Compare the centered play and pause controls and check closing with Escape. In annotation mode, selecting a segment should still open the annotation form.
+Each idle card should have one play icon on its cover and no visible numbered picks. Check the recommendation (such as **精选保留**) and **查看详情** on the right. Click the cover or press Space to open the muted player at 1×. Check the playlist, a numbered pick, a highlight without suggestions and a fallback preview. Verify start, end pause, **重播精选**, **全片播放**, timeline seek and cleanup on Escape. In **C** mode, verify that selecting a numbered pick, representative, highlight or sound interval opens the correct annotation form without starting playback.
 
-With Node, Playwright and the corresponding browser already installed, run `python3 -B tests/check_video_playback.py chrome` and `python3 -B tests/check_video_playback.py webkit` from the example directory. Make the existing Playwright package resolvable through Node's module search path. These optional checks start their own temporary workbench, create synthetic clips, and close the browser and server afterward.
+With Node, Playwright and the corresponding browser already installed, run `python3 -B tests/check_video_playback.py chrome` and `python3 -B tests/check_video_playback.py webkit` from the example directory. Make the existing Playwright package resolvable through Node's module search path. These optional checks start a temporary workbench, create synthetic clips, and close the browser and server afterward. The last page load varies the generated review response in the browser to exercise a covered highlight and a fallback preview without modifying the stored review.
+
+## Everyday discovery on an existing review
+
+The discovery tests use temporary recordings and saved choices. They check
+evidence and interval limits, abstention, scoped feedback, explicit listening,
+copy isolation and opt-in level detection. The browser checks above also select
+**日常发现**, play two independent suggestions in the expanded player and
+check the single mute control. **声音亮点** should temporarily enable sound
+for the cue, then restore the previous mute state. The generated tone checks
+playback state. Audibility and personal relevance still need human judgment.
+Use the [discovery protocol](../skill/is-photo-curator/references/video-review.md#discover-useful-excerpts-without-changing-the-original-review-beta)
+for a new set of suggestions.
+
+## Retention advice on disposable clips
+
+Run `python3 -B -m unittest discover -s tests -v`. The retention tests cover
+overview reuse and focus ranges, cuts, duplicate safety, missing or changed
+sources, stale evidence, ordered action frames and isolated advice changes.
+Run both browser checks above for chronological playback, the jump over an
+unselected gap, one completed 220 ms dissolve, the reduced-motion cut,
+terminal stop, replay, per-pick override, file-choice
+independence, and the removal of duplicate advice when no copy is kept.
+Do not run the input-changing browser harness on an owner's library.
+
+## Range edits and MP4 export on synthetic clips
+
+Run both browser checks above. On the generated clip, they move the start by
+0.1 seconds with an arrow key, drag the end, check replay on release, reopen
+after refresh and click **保存精选**. They verify the MP4 duration, unchanged
+source hashes and **恢复推荐**. Record the host OS and browser for each run.
+These checks establish no native Windows, Safari or ChatGPT Web result.
+
+On disposable fixtures only, also verify the other copy and keep choices stay
+unchanged, and no MP4 appears before the explicit save. Check chronological
+cuts, a brief visual dissolve across a gap and the first audio track when
+present, even with a muted preview. Repeat the save and verify a new filename
+under **精选视频** without overwriting the first file.

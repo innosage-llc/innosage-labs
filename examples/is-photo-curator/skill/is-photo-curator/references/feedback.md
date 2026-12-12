@@ -51,6 +51,18 @@ This example uses fictitious times and IDs. Match the sheet's row-major `frames`
 | recommendation | Photo `keep` or `discard`, video `keep` or `review`. Leave the user's choices alone. |
 | representative | Object with at, end, evidence, one frame in frames and a label of up to 85 characters. |
 | highlight | Object as above. Three distinct chronological frames in the same shot must show a beginning, change and result. Use expression, interaction, memory, scenery or action. Reason up to 70 characters and each phase up to 40. Use null only to propose removing an existing highlight. |
+| discovery:D1, discovery:D2, … | Use the exact field from the thread. Send only the changed properties. Allowed fields are kind (visual, emotion, memory or narrative), reason (100 characters), use (50 characters) and a verified interval. After acceptance, any previous whole/excerpt advice asks for review. |
+
+For example, a note about the purpose of the first suggestion could use
+`{"field":"discovery:D1","value":{"use":"用作旅行日记的开场空镜"}}` as its change.
+To change timing, include at, end, frames and evidence from this thread's local
+sheet, plus focus if you selected a slice. Use one frame for a detail or
+three ordered frames for a narrative action or emotional change. Switching to either without new
+timing needs three distinct existing frame times. Keep the new interval
+separate from other suggestions on this recording. The owner can replay and
+accept it independently. The representative, highlights, file choices and
+other copies stay unchanged. In comment mode, use **批注原声** to mark the detected sound interval.
+Use the owner's description, never infer speech or private meaning from volume.
 
 Change only the named field. For a whole-media note choose one unambiguous field. For praise or agreement omit change and acknowledge via apply. If unclear, evidence is insufficient, or the preview cannot be judged, omit change and use block with a specific explanation. A stale or missing source requires the owner to locate it again. Never bypass a version conflict or replay an earlier write. Inspect the current status after any ambiguous outcome.
 

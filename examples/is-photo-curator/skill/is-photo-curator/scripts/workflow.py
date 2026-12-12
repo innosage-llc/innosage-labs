@@ -11,7 +11,6 @@ import live_covers
 import merge_review
 import operations
 import scan
-import video_previews
 import portable_images
 from platform_io import STATE_FILENAME, WINDOWS, is_link, replace_file, Path
 
@@ -42,7 +41,7 @@ def scan_workspace():
                 live_covers.repair(previous, STATE)
             print('已载入本轮存档。活动整理记录结束或安全还原后才能更新素材清单。')
             return
-        commands = ('ffmpeg', 'ffprobe') if WINDOWS else ('swiftc', 'ffmpeg', 'ffprobe')
+        commands = () if WINDOWS else ('swiftc',)
         missing = [name for name in commands if not shutil.which(name)]
         if missing:
             raise RuntimeError('缺少本机工具：' + ', '.join(missing))
@@ -62,7 +61,9 @@ def scan_workspace():
             replace_file(output, STATE)
             print('已更新素材清单，沿用未变化照片的已保存选择。')
         live_covers.repair(state, STATE)
-        video_previews.main()
+        if any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
+            import video_previews
+            video_previews.main()
 
 
 def make_grids():

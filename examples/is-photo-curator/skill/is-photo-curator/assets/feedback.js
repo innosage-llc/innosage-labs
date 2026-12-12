@@ -5,6 +5,7 @@
   const base = location.pathname;
   const videoView = new URLSearchParams(location.search).get('video') === '1';
   const fields = {media:'整份素材', reason:'AI 判断理由', recommendation:'去留建议', representative:'代表片段', highlight:'高光时刻'};
+  const fieldLabel = key => fields[key] || '值得留下 · ' + key.slice('discovery:'.length);
   const tags = {accurate:'判断准确', love:'特别喜欢', incorrect:'判断不准', missed:'漏选了', timing:'调整区间', prefer:'更喜欢这个', other:'自由评论'};
   const statuses = {open:'待处理', needs_review:'待我验证', blocked:'需补充', resolved:'已解决'};
   const node = (tag, cls = '', text = '') => {
@@ -33,7 +34,7 @@
   function caption(thread) {
     const {at, end, x} = thread.anchor;
     const interval = at == null ? '' : stamp(at) + (end == null ? '' : ' – ' + stamp(end));
-    return [fields[thread.field], interval, x != null && '画面标记'].filter(Boolean).join(' · ');
+    return [fieldLabel(thread.field), interval, x != null && '画面标记'].filter(Boolean).join(' · ');
   }
 
   const lockedText = '整理期间反馈暂时只读。还原文件后可继续处理。';
@@ -169,18 +170,22 @@
     if (active && e.target.closest('.fb-eligible .video-film')) e.stopPropagation();
   }, true);
   main.addEventListener('click', e => {
-    if (!active || e.target.closest('.fb-card')) return;
+    if (!active || e.target.closest('.fb-card, .video-pick-basis summary')) return;
     const card = e.target.closest('.fb-eligible');
     if (!card) return;
     e.stopPropagation();
     e.preventDefault();
     const target = targets.get(card.dataset.feedbackId);
-    const field = e.target.closest('.is-highlight, .video-evidence') ? 'highlight' :
+    const pick = e.target.closest('.video-discovery-pick[data-discovery-id]');
+    const sound = e.target.closest('.video-sound-pick');
+    const field = pick ? 'discovery:' + pick.dataset.discoveryId : sound ? 'media' :
+      e.target.closest('.is-highlight, .video-evidence') ? 'highlight' :
       e.target.closest('.is-representative') ? 'representative' :
       e.target.closest('.badge, label, .video-hold') ? 'recommendation' :
       e.target.closest('.meta p, .video-meta p') ? 'reason' : 'media';
     const frame = e.target.closest('[data-at]');
-    compose(target, card, field, frame ? Number(frame.dataset.at) : null, Number(frame?.dataset.end));
+    if (pick && !(field in target.fields)) return notify('片段已改变，请刷新后再批注。');
+    compose(target, card, field, frame ? Number(frame.dataset.at) : null, Number(frame?.dataset.end), !!sound);
   }, true);
 
   function stopPicker() {
@@ -216,7 +221,7 @@
     const src = base + (target.kind === 'photo' ? 'preview/' + target.id : 'video-asset/' + target.id + '/play.mp4');
     picker = window.mountFeedbackPicker(slot, {kind:target.kind, src, duration:target.duration, anchor, readOnly});
   }
-  function compose(target, card, initial = 'media', at = null, end = null) {
+  function compose(target, card, initial = 'media', at = null, end = null, sound = false) {
     const player = card.querySelector('video:not(.video-skim)');
     if (at == null && player) at = player.currentTime;
     const anchor = at != null && at >= 0 && at < target.duration ? {at} : {};
@@ -224,7 +229,7 @@
     const body = view('写批注');
     preview(body, target, anchor, false);
     const form = node('form', 'fb-side');
-    const field = select('反馈对象', Object.entries(fields).filter(([key]) => key === 'media' || key in target.fields));
+    const field = select('反馈对象', ['media', ...Object.keys(target.fields)].map(key => [key, fieldLabel(key)]));
     field.value = initial in target.fields ? initial : 'media';
     const prior = node('p', 'fb-prior');
     field.onchange = () => { prior.textContent = target.fields[field.value] || ''; };
@@ -242,8 +247,10 @@
         peer.hidden = key !== 'prefer';
         peer.required = !peer.hidden;
         note.required = key === 'other';
-        if (key === 'missed') field.value = target.kind === 'video' ? 'highlight' : 'recommendation';
-        if (key === 'timing' && !['highlight','representative'].includes(field.value)) field.value = 'highlight';
+        if (!field.value.startsWith('discovery:') && !sound) {
+          if (key === 'missed') field.value = target.kind === 'video' ? 'highlight' : 'recommendation';
+          if (key === 'timing' && !['highlight','representative'].includes(field.value)) field.value = 'highlight';
+        }
         field.onchange();
       });
       chip.setAttribute('aria-pressed', String(key === tag));
@@ -251,7 +258,7 @@
     }
     const note = node('textarea');
     note.setAttribute('aria-label','反馈内容');
-    note.placeholder = '说说哪里好，或者希望怎样调整…';
+    note.placeholder = sound ? '你听到了什么？想留下哪段原声？' : '说说哪里好，或者希望怎样调整…';
     note.maxLength = 1200;
     note.required = true;
     const submit = node('button', 'primary', '提交反馈');
@@ -333,7 +340,7 @@
       side.append(part);
     };
     if (thread.before || thread.after) compare(thread.proposed_field && thread.field === 'media' ?
-      '原判断 · ' + fields[thread.proposed_field] : '原判断', thread.before, 'fb-before');
+      '原判断 · ' + fieldLabel(thread.proposed_field) : '原判断', thread.before, 'fb-before');
     if (thread.after) compare('建议调整为', thread.after, 'fb-after');
     if (thread.reply) compare('处理说明', thread.reply, 'fb-reply');
     const effect = thread.effect;
@@ -411,7 +418,7 @@
     const card = sameTab && Array.from(cards()).find(c => c.dataset.feedbackId === target.id);
     if (card) focusCard(card);
     else {
-      const page = base + (target.kind === 'video' ? '?video=1' : '') + '#feedback-' + target.id;
+      const page = deskUrl(target.kind === 'video') + '#feedback-' + target.id;
       location.assign(page);
       if (sameTab) location.reload();
     }

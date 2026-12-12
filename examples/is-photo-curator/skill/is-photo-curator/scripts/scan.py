@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 
 from journal import save
@@ -15,6 +16,7 @@ from burst_gif import usable_bursts
 HERE = Path(__file__).resolve().parent
 IMAGES = {'.jpg', '.jpeg', '.heic', '.heif', '.png', '.webp', '.tif', '.tiff'}
 VIDEOS = {'.mp4', '.mov', '.m4v', '.avi'}
+EXPORT_MARKER = '.photo-curator-excerpts'
 LAUNCHERS = {'照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd'}
 
 
@@ -205,8 +207,12 @@ def scan(roots, output, previews, progress=None, previous=None):
     for root in roots:
         for parent, dirs, names in walk(root, followlinks=False, onerror=onerror):
             dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ARCHIVE_FOLDERS and not is_link(Path(parent, d)))
+            # Only omit our own renders, never an existing folder with a similar name.
+            exports = Path(parent) != root and EXPORT_MARKER in names
             for name in sorted(names):
                 p = Path(parent, name)
+                if exports and re.fullmatch(r'.+_精选(?: \(\d+\))?\.mp4', name):
+                    continue
                 if name.startswith('.'):
                     continue
                 if p.parent == root and name in LAUNCHERS:
@@ -214,6 +220,11 @@ def scan(roots, output, previews, progress=None, previous=None):
                 if p.is_symlink() or not p.is_file():
                     continue
                 paths.append((root, p))
+    # Classify Live Photo companions before allowing any filing decision.
+    if any(p.suffix.lower() in VIDEOS for _, p in paths):
+        missing = [name for name in ('ffprobe', 'ffmpeg') if not shutil.which(name)]
+        if missing:
+            raise RuntimeError('目录中有视频，核对配对需要本机工具：' + ', '.join(missing))
     state = {'version': 1, 'roots': list(map(str, roots)), 'status': 'scanning', 'total': len(paths), 'done': 0, 'items': [], 'groups': [], 'errors': errors, 'analysis_complete': False}
     if previous and 'feedback_threads' in previous:
         state['feedback_threads'] = previous['feedback_threads']

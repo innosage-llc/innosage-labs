@@ -377,3 +377,77 @@ def reviewed_segments(plan, answer, duration, shown):
     result['assessment'] = dict(rubric=RUBRIC, outcome=outcome, available=list(times),
                                 complete=complete, note=note.strip()[:120])
     return result
+
+
+def discoveries(plan, answer, duration, shown):
+    """A useful detail can be still. Only the existing continuous windows can be selected."""
+    def brief(value, limit):
+        if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
+            raise ValueError('请写明可核对的细节和具体用途')
+        return value.strip()
+
+    entries = answer.get('picks')
+    if answer.get('key') != plan['key'] or not shown or not isinstance(entries, list) or len(entries) > 3:
+        raise ValueError('发现需对应已复核的画面，每段最多三处')
+    result = dict(key=plan['key'], picks=[])
+    if not entries:
+        result['note'] = brief(answer.get('note'), 100)
+    windows = {w['id']: w for w in plan['representatives'] + plan['events']}
+    times = {f['id']: f['at'] for f in plan['evidence'] if f['id'] in shown}
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {'candidate', 'frames', 'kind', 'reason', 'use'}:
+            raise ValueError('仅引用本机候选与已查看的画面')
+        kind, frames = entry['kind'], entry['frames']
+        window = windows.get(entry['candidate']) if isinstance(entry['candidate'], str) else None
+        if (not window or kind not in ('visual', 'memory', 'emotion', 'narrative')
+                or not isinstance(frames, list) or not 1 <= len(frames) <= 3
+                or not all(isinstance(f, str) and f in times for f in frames)):
+            raise ValueError('未找到对应的候选、画面或用途类别')
+        a, b = window['at'], window['end']
+        marks = [times[f] for f in frames]
+        if (not 0 <= a < b <= duration or not all(a <= t < b for t in marks)
+                or marks != sorted(set(marks))
+                or (kind in ('narrative', 'emotion') and (len(marks) != 3 or frames != window.get('frames')))
+                or any(a < other['end'] and b > other['at'] for other in result['picks'])):
+            raise ValueError('片段越界、重叠，或动作与表情缺少同一镜头中的三帧对照')
+        result['picks'].append(dict(id='D' + str(len(result['picks']) + 1), at=a, end=b,
+                                    frames=frames, times=marks, kind=kind,
+                                    reason=brief(entry['reason'], 100), use=brief(entry['use'], 50)))
+    return result
+
+
+def retention_review(entry, duration, row):
+    """Reviewed viewing advice only. A duplicate is detected separately from file fingerprints."""
+    from feedback_evidence import validate
+
+    def brief(value, limit):
+        if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
+            raise ValueError('请简要说明画面内容和取舍理由')
+        return value.strip()
+
+    advice, picks = entry.get('retention'), entry.get('picks')
+    if (not isinstance(advice, dict) or set(advice) != {'mode', 'reason'}
+            or advice['mode'] not in ('whole', 'excerpts', 'review')
+            or not isinstance(picks, list) or len(picks) > 3 or not row['evidence']):
+        raise ValueError('请根据取样建议整段保留、精选保留或复核')
+    mode = advice['mode']
+    if mode != 'review' and len({frame['at'] for frame in row['evidence']}) < 3:
+        raise ValueError('缺少前后对照，请先复核')
+    proof = dict(frames=row['evidence'], windows=row['windows'])
+    result = dict(key=row['key'], picks=[], retention=dict(mode=mode, reason=brief(advice['reason'], 100)))
+    for pick in picks:
+        if not isinstance(pick, dict) or set(pick) != {'at', 'end', 'frames', 'kind', 'reason', 'use'}:
+            raise ValueError('请提交已核对的片段、画面和用途')
+        kind = pick['kind']
+        if kind not in ('visual', 'memory', 'narrative', 'emotion'):
+            raise ValueError('未识别的推荐依据')
+        # For a change or action, see the beginning, the action and the outcome.
+        times = validate(proof, pick['at'], pick['end'], pick['frames'],
+                         highlight=kind in ('narrative', 'emotion'))
+        if pick['end'] > duration or (result['picks'] and pick['at'] < result['picks'][-1]['end']):
+            raise ValueError('精选请按时间排列，不可越界或重叠')
+        result['picks'].append(dict(pick, id='D' + str(len(result['picks']) + 1), times=times,
+                                    reason=brief(pick['reason'], 100), use=brief(pick['use'], 50)))
+    if mode == 'excerpts' and (not picks or sum(p['end'] - p['at'] for p in picks) >= duration - .001):
+        raise ValueError('精选保留需要提供短于完整视频的片段')
+    return result

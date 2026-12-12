@@ -10,6 +10,20 @@
 .meta .live-zoom{padding:4px 8px;margin:5px 0 0}
 </style></head><body><header><strong>照片审核台</strong><span class="header-sub">本地运行 · 原始照片按你的选择整理</span></header><main id="app"><p>正在读取整理记录……</p></main><dialog id="zoom"><img alt="放大预览"><p class="muted">点击关闭</p></dialog><script>
 const base=location.pathname,main=document.querySelector('#app'),modal=document.querySelector('#zoom');let state=null,mode=0,busy=false,last='',timer=null;const modes=['全部分组','待复核','待删除照片','精选预览','截图与视频','用户已修改'];const make=(tag,cl,text)=>{let n=document.createElement(tag);if(cl)n.className=cl;if(text!==undefined)n.textContent=text;return n};const size=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GiB':(n/1048576).toFixed(1)+' MiB';const sortkey=x=>(x.display_time||'9999')+'|'+(x.path||'');const date=x=>(x.display_time||'时间未知')+' · '+(x.time_source||'时间来源未知');const btn=(label,action,primary=false)=>{let b=make('button',primary?'primary':'',label);b.disabled=busy;b.onclick=()=>perform(action);return b};const stat=(label,value)=>{let n=make('div','stat');n.append(make('b','',String(value)),make('span','',label));return n};
+const nextDesk = document.documentElement.hasAttribute('data-next');
+function deskUrl(video = false) {
+  const query = new URLSearchParams();
+  if (nextDesk) query.set('next', '1');
+  if (video) query.set('video', '1');
+  return base + (query.toString() ? '?' + query : '');
+}
+if (nextDesk) {
+  document.title = 'Photo Curator · 照片与视频工作台 Beta';
+  document.querySelector('body > header strong').textContent = '照片与视频 · Beta';
+}
+if (new URLSearchParams(location.search).get('video') !== '1') {
+  window.addEventListener('pageshow', event => { if (event.persisted) refresh(true); });
+}
 async function post(action,data={}){let r=await fetch(base+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||(j.errors||[]).join('\n')||'操作未完成');return j}
 async function perform(action,data={}){if(busy)return;busy=true;try{await post(action,data);last='';await refresh(true)}catch(e){alert(e.message)}finally{busy=false;last='';await refresh(true)}}
 async function choose(item,input){busy=true;try{await post('selection',{id:item.id,selection:input.checked});last=''}catch(e){input.checked=!input.checked;alert('保存失败：'+e.message)}finally{busy=false;await refresh(true)}}
@@ -47,7 +61,7 @@ function drawMedia(){
   group.append(make('h2','',`截图与视频 · ${items.length} 个`));
   if (state.mixed_video) {
     const link=make('a','','前往视频选片台 · Beta →');
-    link.href=base+'?video=1';
+    link.href=deskUrl(true);
     group.append(link);
   } else if (editable && items.some(x=>bucket(x)<2)) {
     group.append(make('p','','待归档和待确认的视频列在前面。点击“确认整理”才会移动文件。'));
