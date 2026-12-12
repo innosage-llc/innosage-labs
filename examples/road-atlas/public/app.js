@@ -554,6 +554,7 @@ function auth(mode) {
         : { key: $('access').value.trim() },
     )
     if (join) {
+      sequence++
       close()
       state = empty
       keyCard(data.key)
@@ -595,6 +596,8 @@ function profile() {
   )
   async function logout(action) {
     await api(action, {})
+    // Ignore authenticated snapshots that began before sign-out completed.
+    sequence++
     close()
     state = empty
     screen = 'map'
