@@ -39,7 +39,7 @@ def guard_parent(root):
 
 def mixed_sources(data):
     # A pre-existing archive keeps its old contract until restored.
-    if data.get('current_round') and 'video_review' not in data:
+    if data.get('current_round') and 'video_review' not in data and 'video_scope' not in data:
         return []
     return [item for item in data['items'] if item['kind'] == 'video' and not item.get('paired_id')]
 
@@ -48,45 +48,82 @@ def identities(items):
     return [(item['id'], item['path'], item.get('sha256')) for item in items]
 
 
-def mixed_view(data):
+def check_previews(view):
+    """Hold stale choices in the view only. A rebuilt preview can recover the user's choice."""
+    if view['status'] == 'review':
+        for item in view['items']:
+            if not item.get('analysis'):
+                continue
+            try:
+                digest = item['sha256']
+                directory = CACHE / digest
+                stamp = video_segments.fingerprint_for(directory, item['analysis']['duration'], digest)
+                plan = item.get('segment_plan')
+                if (directory / 'play.mp4').is_file() and stamp[2] and (
+                        not plan or video_segments.plan_key(plan, stamp) == plan.get('key')):
+                    continue
+            except (OSError, RuntimeError, KeyError, ValueError):
+                pass
+            item['preview_unavailable'] = True
+    return view
+
+
+def mixed_view(data, *, verify=True):
     sources = mixed_sources(data)
     review = data.get('video_review', {})
     stale = any(i.get('analysis') and not i.get('segment_plan') for i in review.get('items', []))
     if not sources or identities(sources) != identities(review.get('items', [])) or stale:
         return {'mixed': True, 'items': [], 'groups': [], 'revision': review.get('revision', 0),
                 'status': 'unprepared' if sources and data['status'] in EDITABLE else 'unavailable'}
-    return dict(review, mixed=True, status='review' if data['status'] in EDITABLE else 'locked')
+    view = dict(review, mixed=True, status='review' if data['status'] in EDITABLE else 'locked')
+    if verify:
+        view['items'] = [dict(item) for item in review['items']]
+        check_previews(view)
+    return view
 
 
-def confirmation(data):
-    """Bind the combined dialog to exactly the choices visible on both pages."""
+def confirmation(data, *, view=None):
+    """Bind the scope, choices and preview availability to what was shown."""
     sources = mixed_sources(data)
     if not sources:
         return None
-    view = mixed_view(data)
-    counts = {'keep': 0, 'discard': 0, 'review': 0}
-    for item in view['items']:
-        counts[effective(item)] += 1
+    if view is None:
+        view = mixed_view(data)
+    choices = [effective(item) for item in view['items']]
+    counts = {choice: choices.count(choice) for choice in ('keep', 'discard', 'review')}
+    snapshot = json.dumps([{k: v for k, v in data.items() if k != 'feedback_threads'}, choices],
+                          sort_keys=True).encode()
     return dict(counts, total=len(sources), ready=bool(view.get('reviewed')),
-                token=hashlib.sha256(json.dumps({k: v for k, v in data.items() if k != 'feedback_threads'},
-                                                sort_keys=True).encode()).hexdigest())
+                can_archive='video_review' not in data, token=hashlib.sha256(snapshot).hexdigest())
 
 
 def bind_choices(data, payload):
-    summary = confirmation(data)
+    view = mixed_view(data)
+    summary = confirmation(data, view=view)
+    scope = payload.get('scope')
     if not summary:
-        if payload.get('mixed_token'):
+        if payload.get('mixed_token') or scope is not None:
             raise ValueError('视频范围已改变，请刷新后重新确认。')
         return
-    if not summary['ready'] or payload.get('mixed_token') != summary['token']:
-        raise ValueError('请先完成视频复核，并核对最新的照片与视频选择。')
-    for source, item in zip(mixed_sources(data), data['video_review']['items']):
-        source['video_choice'] = effective(item)
+    if payload.get('mixed_token') != summary['token']:
+        raise ValueError('素材或选择已变化，请刷新后重新确认。')
+    sources = mixed_sources(data)
+    if scope == 'photos':
+        choices = ['review'] * len(sources)
+    elif scope == 'archive' and summary['can_archive']:
+        choices = ['keep'] * len(sources)
+    elif scope == 'reviewed' and summary['ready']:
+        choices = [effective(item) for item in view['items']]
+    else:
+        raise ValueError('请确认整理范围，或先完成视频复核。')
+    data['video_scope'] = scope
+    for source, choice in zip(sources, choices):
+        source['video_choice'] = choice
 
 
-def read():
+def read(*, verify=True):
     if PHOTO_STATE.is_file():
-        return mixed_view(journal.load(PHOTO_STATE))
+        return mixed_view(journal.load(PHOTO_STATE), verify=verify)
     if not STATE.is_file():
         return {'status': 'unavailable', 'items': [], 'groups': [], 'revision': 0}
     state = journal.load(STATE)
@@ -97,7 +134,7 @@ def read():
             'state': op['state'], 'current': op['destination'] if Path(op['destination']).is_file() else op['source'],
             'source_exists': Path(op['source']).is_file(), 'destination_exists': Path(op['destination']).is_file()
         } for op in log['operations']}
-    return state
+    return check_previews(state) if verify else state
 
 
 def round_file(state):
@@ -266,13 +303,13 @@ def attach_review_frames(item):
 
 
 def effective(item):
-    if not item.get('analysis'):
+    if not item.get('analysis') or item.get('preview_unavailable'):
         return 'review'
     return item.get('selection', item.get('visual_review', {}).get('recommendation', item['recommendation']))
 
 
 def asset(identifier, name):
-    item = next((v for v in read()['items'] if v['id'] == identifier and v.get('analysis')), None)
+    item = next((v for v in read(verify=False)['items'] if v['id'] == identifier and v.get('analysis')), None)
     if not item:
         return None
     names = {'skim.mp4', 'play.mp4', *(f['file'] for f in item['analysis']['frames'])}
@@ -415,6 +452,10 @@ def apply_visual_review(batch):
 
 def save(state, reviewed=False):
     state.pop('locations', None)
+    # Freeze the confirmed holds with a standalone journal until its restore.
+    if not state.get('round'):
+        for item in state['items']:
+            item.pop('preview_unavailable', None)
     state['revision'] += 1
     if state.get('mixed'):
         data = journal.load(PHOTO_STATE)
@@ -423,6 +464,22 @@ def save(state, reviewed=False):
         journal.save(PHOTO_STATE, data)
     else:
         save_standalone(state)
+
+
+def check_standalone_round(state, log):
+    # A sibling journal in rounds/ may belong to a photo workspace.
+    if state.get('mixed') or HERE.parent.name != '独立视频' or type(state['revision']) is not int:
+        raise ValueError('独立视频整理记录与当前工作区不符')
+    expected = {i['path']: i['sha256'] for i in state['items'] if i.get('analysis') and effective(i) == 'discard'}
+    records = journal.load(log)
+    inventory = {i['path']: i['sha256'] for i in records['inventory']}
+    moves = {op['source']: op['sha256'] for op in records['operations']}
+    if (not expected or inventory != expected or moves != expected
+            or len(records['operations']) != len(expected)
+            or any(Path(op['source']).parent != HERE.parent
+                   or Path(op['destination']).parent != HERE.parent / DISCARD_VIDEOS
+                   for op in records['operations'])):
+        raise ValueError('视频整理日志与本轮选择不符')
 
 
 def organize(state, action):
@@ -440,15 +497,17 @@ def organize(state, action):
                           only_sources=sources)
         state['status'] = 'moving'
         save(state)
-    try:
+    else:
         log = round_file(state)
+        check_standalone_round(state, log)
+    try:
         if action in ('confirm', 'resume'):
             if action == 'resume':
                 reconcile.recover_interrupted_steps(log)
             journal.apply(log)
             state['status'] = 'organized'
         else:
-            errors = journal.restore(log)
+            errors = operations.restore_and_verify(log)
             if errors:
                 raise RuntimeError('\n'.join(errors))
             state.pop('round')
@@ -475,7 +534,8 @@ def update(action, payload):
             if action == 'choose':
                 item = next((v for v in state['items'] if v['id'] == payload.get('id')), None)
                 value = payload.get('selection')
-                if not item or not item.get('analysis') or value not in ('keep', 'discard', 'review'):
+                if (not item or not item.get('analysis') or item.get('preview_unavailable')
+                        or value not in ('keep', 'discard', 'review')):
                     raise ValueError('该视频需要先完成预览')
                 item['selection'] = value
             else:
@@ -486,6 +546,9 @@ def update(action, payload):
         elif ((action == 'confirm' and state['status'] == 'review')
               or (action == 'restore' and state['status'] in ('organized', 'operation_failed', 'moving'))
               or (action == 'resume' and state['status'] in ('operation_failed', 'moving'))):
+            if action == 'confirm' and payload.get('discard_ids') != [
+                    item['id'] for item in state['items'] if effective(item) == 'discard']:
+                raise ValueError('视频选择或预览已改变，请核对后重新确认。')
             organize(state, action)
         else:
             raise ValueError('当前状态下不可操作')

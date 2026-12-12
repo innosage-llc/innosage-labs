@@ -69,7 +69,9 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
 5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
 
-## Choose videos alongside photos
+## Choose videos alongside photos (Beta)
+
+**Photos work on their own.** In a mixed folder **仅整理照片** is the default. Independent videos stay put. Screenshots and Live Photos keep their usual behavior. Before starting video review, **沿用原归档方式** can still file all classified recordings under **独立视频** without generating previews.
 
 Hover over a cover for a short silent skim or click to play at 4×. Choose **代表片段** for a natural-speed sample of about 3.5 seconds, or the available duration for short recordings. **高光时刻** appears only after the assistant sees a clear beginning, change and outcome in the same event. Filter by **有高光**, expand, replay a range, jump to an action phase or switch back to the full recording. Nothing is trimmed.
 
@@ -77,15 +79,17 @@ Learn the selection criteria with the [illustrated photo and video guide](skill/
 
 Try “Compare these videos by event and show me moments worth revisiting.” The local planner works without a model. The current assistant can review small contact sheets to refine the picks. Sparse samples may miss an event. A missing highlight never triggers rejection. Only extra byte-identical copies get automatic discard suggestions.
 
-Open the original folder once and select **视频**. The first visit builds local filmstrips and seekable previews for classified recordings. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. Only **确认整理** moves files. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
+Open the original folder once and select **视频 Beta**. Choose **生成本地预览** to build filmstrips and seekable previews. This takes time and disk space. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. To include reviewed videos, choose **按视频选片结果整理** and confirm. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
 
-## Review a specific decision
+If the old workbench is still running after an update, let any move or restore finish, exit the old local service and reopen with the updated skill. Closing the tab alone may leave it running. For a separate video-only archive, its own restore shortcut works even without the browser.
+
+## Review a specific decision (Feedback Beta)
 
 1. Click **批注** or press **C**. Click an item, the AI reason, a representative or a highlight. Mark a spot on a photo or pause a video and drag a range. **I** and **O** set the start and end. Replay the range to check it.
 2. Choose a quick reaction or write a comment. For a missed moment, use **漏选了** even if there is no highlight. You can select a second item to explain a preference.
-3. Save, then tell your agent **“Process the workbench feedback”**. It reviews just those items. Open **反馈 → 待我验证** to compare the original and suggested judgments, replay a proposed interval, accept it or send it back. Reopening preserves the last accepted decision.
+3. Save, then tell your agent **“Process the workbench feedback”**. It reviews just those items. Open **反馈 Beta → 待我验证** to compare the original and suggested judgments, replay a proposed interval, accept it or send it back. Reopening preserves the last accepted decision.
 
-Comments stay in the local workspace. The agent uses relevant notes and selected previews for review. Accepting a recommendation preserves manual choices and never moves the originals. See the [review protocol](skill/is-photo-curator/references/feedback.md).
+If a proposal conflicts with an automatic photo selection, compare both filing outcomes and choose whether to update the checkbox. Feedback becomes read-only during an archive round until restoration. Comments stay in the local workspace. The agent uses relevant notes and selected previews for review. Accepting a recommendation preserves manual choices and never moves the originals. See the [review protocol](skill/is-photo-curator/references/feedback.md).
 
 ## How large photo folders are handled
 

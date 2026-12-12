@@ -46,7 +46,7 @@ function drawMedia(){
   const group=make('section','group');
   group.append(make('h2','',`截图与视频 · ${items.length} 个`));
   if (state.mixed_video) {
-    const link=make('a','','前往视频选片台 →');
+    const link=make('a','','前往视频选片台 · Beta →');
     link.href=base+'?video=1';
     group.append(link);
   } else if (editable && items.some(x=>bucket(x)<2)) {

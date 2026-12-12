@@ -45,7 +45,11 @@ def runtime_for(root):
     return runtime
 
 
-def service_url(runtime):
+UPGRADE_WAIT = ('审核台服务仍在运行，版本不同或暂时无法核实。请先等整理或还原结束，'
+                '退出这个文件夹的旧审核台服务后再打开。仅关闭网页不会停止后台服务。')
+
+
+def service_url(runtime, expected_revision=None):
     try:
         url = (runtime / 'service.url').read_text().strip()
         if not url.startswith('http://127.0.0.1:') or not url.endswith('/'):
@@ -53,6 +57,9 @@ def service_url(runtime):
         with urllib.request.urlopen(url + 'health', timeout=0.5) as response:
             health = json.load(response)
             if health.get('workspace') == str(runtime.parent) and health.get('protocol') == APP_PROTOCOL:
+                expected = expected_revision or revision()
+                if health.get('revision') != expected or (runtime / 'package.revision').read_text() != expected:
+                    raise RuntimeError(UPGRADE_WAIT)
                 return url
     except (OSError, ValueError, urllib.error.URLError):
         pass
@@ -91,6 +98,7 @@ def deploy(runtime):
                 )
         if not WINDOWS:
             launcher.chmod(0o755)
+    (runtime / 'package.revision').write_text(revision())
 
 
 def revision():
@@ -133,14 +141,16 @@ def migrate_state(runtime):
 
 def start(runtime, open_browser):
     with file_lock(runtime / 'startup.lock', wait=True):
-        migrate_state(runtime)
-        url = service_url(runtime)
         version = revision()
-        marker = runtime / 'package.revision'
-        if not url or not marker.is_file() or marker.read_text() != version:
-            deploy(runtime)
-            marker.write_text(version)
+        url = service_url(runtime, version)
         if not url:
+            # A busy desk can time out on /health. Never replace its code or assets.
+            try:
+                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'):
+                    migrate_state(runtime)
+                    deploy(runtime)
+            except BlockingIOError as error:
+                raise RuntimeError(UPGRADE_WAIT) from error
             with (runtime / 'service.log').open('ab') as log:
                 subprocess.Popen(
                     [sys.executable, os.fspath(runtime / 'app_v2.py'), '--no-open'],
@@ -149,7 +159,7 @@ def start(runtime, open_browser):
                 )
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
-                url = service_url(runtime)
+                url = service_url(runtime, version)
                 if url:
                     break
                 time.sleep(0.15)

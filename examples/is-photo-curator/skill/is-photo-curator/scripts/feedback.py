@@ -10,6 +10,7 @@ import uuid
 import feedback_evidence
 import journal
 import operations
+import reconcile
 from platform_io import Path, is_link, STATE_FILENAME
 import video_review
 import video_segments
@@ -105,7 +106,8 @@ def load():
     items = {}
     if mixed and state.get('status') in video_review.EDITABLE and not state.get('current_round'):
         items = {i['id']: i for i in state['items'] if i['kind'] == 'photo' and i.get('sha256')}
-        videos = video_review.mixed_view(state)
+        # Use the actual writable records. The installed CLI has a different CACHE root.
+        videos = video_review.mixed_view(state, verify=False)
     else:
         videos = {} if mixed or state.get('round') else state
     if videos.get('status') == 'review':
@@ -116,6 +118,11 @@ def load():
             continue
         try:
             source(item)
+            if 'analysis' in item:
+                folder = HERE / 'video-preview' / item['sha256']
+                stamp = video_segments.fingerprint_for(folder, item['analysis']['duration'], item['sha256'])
+                plan = item['segment_plan']
+                check(video_segments.plan_key(plan, stamp) == plan['key'], STALE)
         except (ValueError, OSError, RuntimeError):
             continue
         is_video = 'analysis' in item
@@ -136,18 +143,47 @@ def current(thread, targets):
     return field == 'media' or targets[thread['media_id']]['keys'][field] == thread['basis'][field]
 
 
-def public(thread, targets):
+def locked(state):
+    return bool(state.get('current_round') or state.get('round'))
+
+
+def photo_effect(item, state, keep):
+    """Describe filing outcomes without changing any choices or starting a move."""
+    def outcome(selected):
+        if item.get('user_hold'):
+            return '待复核，原位保留'
+        photo = dict(item, selection=selected)
+        category = reconcile.photo_category(photo, state.get('archive_kept_photos'))
+        result = '移入「' + category + '」' if category else '原位保留'
+        if item.get('paired_id'):
+            motion = reconcile.live_category(photo, category)
+            result += '，实况附件' + ('移入「' + motion + '」' if motion else '原位保留')
+        return result
+
+    selected = item.get('selection', True)
+    protected = bool(item.get('user_modified') or item.get('user_hold'))
+    basis = [identity(item), selected, protected, item.get('user_hold'), item.get('live_mode'),
+             item.get('paired_id'), state.get('archive_kept_photos'), keep]
+    return dict(token=fingerprint(basis), current=outcome(selected), protected=protected,
+                alternative=outcome(keep) if selected != keep and not protected else None)
+
+
+def public(thread, targets, state, items):
     result = {k: v for k, v in thread.items() if k not in ('binding', 'basis', 'change')}
-    result['stale'] = not current(thread, targets)
-    if result['stale'] and result['status'] != 'resolved':
+    result['locked'] = locked(state)
+    result['stale'] = not result['locked'] and not current(thread, targets)
+    if (result['locked'] or result['stale']) and result['status'] != 'resolved':
         result['status'] = 'blocked'
+    if (result['status'] == 'needs_review' and thread['kind'] == 'photo'
+            and thread.get('proposed_field') == 'recommendation'):
+        result['effect'] = photo_effect(items[thread['media_id']], state, thread['change']['value'] == 'keep')
     return result
 
 
 def inbox():
-    _, state, _, targets = load()
-    return dict(targets=[{k: v for k, v in t.items() if k not in ('identity', 'keys')} for t in targets.values()],
-                items=[public(t, targets) for t in reversed(state.get('feedback_threads', []))])
+    _, state, items, targets = load()
+    return dict(locked=locked(state), targets=[{k: v for k, v in t.items() if k not in ('identity', 'keys')} for t in targets.values()],
+                items=[public(t, targets, state, items) for t in reversed(state.get('feedback_threads', []))])
 
 
 def require_current(thread, targets, items):
@@ -159,7 +195,7 @@ def require_current(thread, targets, items):
 def record(thread, action, status):
     thread['status'] = status
     thread['version'] += 1
-    entry = {k: thread[k] for k in ('reply', 'before', 'after', 'proposed_anchor') if thread.get(k)}
+    entry = {k: thread[k] for k in ('reply', 'before', 'after', 'proposed_anchor', 'outcome') if thread.get(k)}
     thread['history'].append(dict(entry, action=action, at=journal.stamp()))
 
 
@@ -197,6 +233,7 @@ def mutate(payload, *, agent=False):
     check(action in (('apply', 'block') if agent else ('create', 'accept', 'reject', 'reopen')))
     with operations.exclusive(HERE):
         path, state, items, targets = load()
+        check(not locked(state), '本轮整理期间批注暂时只读，还原文件后可继续处理')
         if action == 'create':
             thread = create(payload, targets)
             require_current(thread, targets, items)
@@ -220,13 +257,13 @@ def mutate(payload, *, agent=False):
             elif action == 'accept':
                 check(thread['status'] == 'needs_review')
                 if thread.get('change'):
-                    accept(thread, item, state)
+                    accept(thread, item, state, payload)
                     thread['basis'] = field_keys(item)
                 record(thread, action, 'resolved')
             else:
                 check(thread['status'] in (('blocked', 'resolved') if action == 'reopen' else ('needs_review',)))
                 record(thread, action, 'open')
-                for key in ('change', 'proposed_anchor', 'proposed_field'):
+                for key in ('change', 'proposed_anchor', 'proposed_field', 'outcome'):
                     thread.pop(key, None)
                 thread.update(reply='', after='', before=values(item).get(thread['field'], values(item)['reason']))
         journal.save(path, state)
@@ -334,11 +371,25 @@ def stage(thread, item, change):
     thread.update(after=after, change=change, proposed_field=field)
 
 
-def accept(thread, item, state):
+def accept(thread, item, state, payload):
     field, value = thread['change']['field'], thread['change']['value']
     if 'analysis' not in item:
         check(still_available(item) and not item.get('analysis_unavailable'), '原照片预览已不可用')
-        item[field] = value == 'keep' if field == 'recommendation' else text(value)
+        if field == 'recommendation':
+            keep = value == 'keep'
+            effect = photo_effect(item, state, keep)
+            check(payload.get('decision_token') == effect['token'], '勾选状态或整理设置已变化，请重新打开此条反馈')
+            choice = payload.get('choice')
+            if effect['alternative']:
+                check(choice in ('sync', 'preserve'), '请确认是否同步调整照片勾选')
+                item.update(selection=keep if choice == 'sync' else item['selection'], user_modified=True)
+            else:
+                check(choice is None, '请保留已有的勾选和待复核状态')
+            item[field] = keep
+            thread['outcome'] = effect['alternative'] if choice == 'sync' else effect['current']
+        else:
+            item[field] = text(value)
+        item['feedback_fields'] = sorted(set(item.get('feedback_fields', [])) | {field})
         return
     # Keep an independent per-file decision even for a duplicate of this clip.
     if field in ('reason', 'recommendation'):
@@ -364,16 +415,17 @@ def accept(thread, item, state):
 def query(args):
     _, state, items, targets = load()
     if args.operation == 'list':
-        rows = [public(t, targets) for t in state.get('feedback_threads', [])]
-        return [{k: r.get(k) for k in ('id', 'version', 'status', 'kind', 'field', 'tag', 'anchor', 'note', 'stale')}
+        rows = [public(t, targets, state, items) for t in state.get('feedback_threads', [])]
+        return [{k: r.get(k) for k in ('id', 'version', 'status', 'kind', 'field', 'tag', 'anchor', 'note', 'stale', 'locked')}
                 for r in rows if args.status == 'all' or r['status'] == args.status]
     thread = thread_for(state, args.id)
-    details = public(thread, targets)
+    details = public(thread, targets, state, items)
     if args.operation == 'inspect':
         details.pop('name', None)
-        if not details['stale']:
+        if not details['stale'] and not details['locked']:
             details['judgments'] = {uid: targets[uid]['fields'] for uid in thread['binding']}
         return details
+    check(not details['locked'], '本轮整理期间批注暂时只读，还原文件后可继续处理')
     require_current(thread, targets, items)
     check(thread['status'] == 'open', '只为待处理批注补看画面')
     uid = thread['peer_id'] if args.peer else thread['media_id']

@@ -1,4 +1,6 @@
-# Review recordings with the current assistant
+# Review recordings with the current assistant (Beta)
+
+Only enter this flow for a video request. On a mixed desk, opening the video tab shows a choice before generating previews. The CLI command below explicitly starts preparation and can use significant time and local disk. Users may skip it and still organize photos. A missing or changed playback copy puts the item on hold. Regenerate previews and check the selection before proceeding.
 
 Use the [platform launcher](platforms.md) and the [shared curation guide](curation-guide.md). Work at the selected mixed root after scanning or directly inside an independent **独立视频** folder. Use the original mixed workspace for a parent-owned directory. Never bypass an archive round or open a second journal.
 

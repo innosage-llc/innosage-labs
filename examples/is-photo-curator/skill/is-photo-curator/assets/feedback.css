@@ -64,3 +64,9 @@ body > header .video-links { margin-left:auto; }
   .fb-alert { width:max-content; }
 }
 .fb-alternate { margin-top:12px; width:100%; }
+
+.fb-lock-note, .fb-dialog .fb-lock-note { padding:8px 10px; margin:0; border-radius:8px; font-size:13px; background:#fff1d9; color:#794000; }
+.fb-options { margin:0; border:1px solid #d7e2dc; border-radius:9px; min-width:0; padding:8px 10px; }
+.fb-options legend { font-size:13px; font-weight:600; }
+.fb-options label { display:flex; gap:6px; padding:6px 0; align-items:baseline; font-size:13px; }
+.fb-options input { flex-shrink:0; }

@@ -36,7 +36,9 @@
     return [fields[thread.field], interval, x != null && '画面标记'].filter(Boolean).join(' · ');
   }
 
-  let items = [], targets = new Map(), active = false, picker, pending = false, requestId = 0;
+  const lockedText = '整理期间反馈暂时只读。还原文件后可继续处理。';
+  const statusText = t => t.locked ? '暂时只读' : t.stale ? '需重新定位' : statuses[t.status];
+  let items = [], targets = new Map(), active = false, picker, pending = false, requestId = 0, locked = false;
   const panel = node('dialog', 'fb-dialog');
   panel.setAttribute('aria-labelledby', 'fb-title');
   const toolbar = node('div', 'fb-toolbar');
@@ -46,7 +48,7 @@
   modeBtn.setAttribute('aria-keyshortcuts', 'C');
   modeBtn.title = '切换批注模式 (C)';
   modeBtn.append(node('kbd', '', 'C'));
-  const inboxBtn = button('反馈', () => inbox(), 'fb-inbox');
+  const inboxBtn = button('反馈 Beta', () => inbox(), 'fb-inbox');
   const hint = node('div', 'fb-hint', '点击素材或 AI 判断写批注');
   hint.append(button('退出批注', () => setMode(false)));
   toolbar.append(modeBtn, inboxBtn, hint);
@@ -78,6 +80,7 @@
           result.items.some(t => !t?.id || !t.media_id || !statuses[t.status] || !t.anchor)) {
         throw Error('反馈记录不完整，请刷新后重试。');
       }
+      locked = !!result.locked;
       items = result.items;
       targets = new Map(result.targets.map(target => [target.id, target]));
       decorate();
@@ -97,9 +100,26 @@
   }
 
   const cards = () => main.querySelectorAll('[data-feedback-id]');
+  function lockNote(parent, before = null) {
+    if (!parent) return;
+    const count = items.filter(t => t.status !== 'resolved').length;
+    parent.querySelector('.fb-lock-note')?.remove();
+    if (count) parent.insertBefore(node('p', 'fb-lock-note',
+      locked ? lockedText : '还有 ' + count + ' 条反馈未解决。确认整理后，反馈将只读，直到文件还原。'), before);
+  }
+  function warnMixed() {
+    const dialog = document.querySelector('dialog.mixed-confirm');
+    if (dialog) lockNote(dialog, dialog.querySelector('.bar'));
+  }
+  new MutationObserver(warnMixed).observe(document.body, {childList:true});
   function decorate() {
-    inboxBtn.textContent = '反馈 · ' + items.filter(t => t.status !== 'resolved').length;
-    modeBtn.disabled = !targets.size && !cards().length;
+    const count = items.filter(t => t.status !== 'resolved').length;
+    inboxBtn.textContent = '反馈 Beta · ' + count;
+    modeBtn.disabled = locked || (!targets.size && !cards().length);
+    if (locked && active) setMode(false);
+    const controls = main.querySelector('.actions button.primary, .video-controls button.primary')?.parentElement;
+    lockNote(controls);
+    warnMixed();
     const byId = new Map();
     for (const t of items) {
       if (t.stale) continue;
@@ -254,20 +274,22 @@
   }
 
   function inbox(mediaId, filter = 'all') {
-    const body = view('反馈箱', true);
+    const body = view('反馈箱 · Beta', true);
     const bar = node('div', 'fb-chips');
     const status = select('反馈状态', Object.entries({all:'全部状态', ...statuses}));
     status.value = filter;
     const list = node('div', 'fb-threads');
+    const help = node('p', 'fb-muted-text');
     function show() {
       const shown = items.filter(t => (!mediaId || t.media_id === mediaId) &&
         (status.value === 'all' || status.value === t.status));
       list.replaceChildren();
+      help.textContent = locked ? lockedText : '请在对话中说「处理工作台反馈」。处理后在这里查看并验证建议。';
       if (!shown.length) list.append(node('p', 'fb-empty', items.length ? '没有符合条件的反馈。' :
         '还没有反馈。按 C 进入批注模式，再点击素材或 AI 判断。'));
       for (const t of shown) {
         const row = button('', () => detail(t, () => inbox(mediaId, status.value)), 'fb-thread');
-        row.append(node('span', 'fb-status fb-' + t.status, t.stale ? '需重新定位' : statuses[t.status]),
+        row.append(node('span', 'fb-status fb-' + t.status, statusText(t)),
           node('strong', '', t.name), node('small', '', caption(t)),
           node('span', '', tags[t.tag] + (t.note ? ' · ' + t.note : '')));
         list.append(row);
@@ -278,15 +300,16 @@
     if (mediaId) bar.append(button('查看全部素材', () => inbox()));
     const update = async () => { if (await sync()) show(); };
     bar.append(button('刷新', update, 'fb-link fb-refresh'));
-    body.append(bar, list, node('p', 'fb-muted-text', '请在对话中说「处理工作台反馈」。处理后在这里查看并验证建议。'));
+    body.append(bar, list, help);
     show();
     update();
   }
 
   function detail(thread, back) {
     const body = view('反馈详情');
-    const target = !thread.stale && targets.get(thread.media_id);
-    preview(body, target, thread.anchor, true);
+    const target = !thread.stale && !thread.locked && targets.get(thread.media_id);
+    if (thread.locked) body.append(node('div', 'fb-preview', lockedText));
+    else preview(body, target, thread.anchor, true);
     if (target?.playable && thread.proposed_anchor && thread.status === 'needs_review') {
       const toggle = button('预览建议区间', () => {
         const suggested = toggle.getAttribute('aria-pressed') !== 'true';
@@ -301,9 +324,9 @@
     }
     const side = node('section', 'fb-side');
     side.append(node('strong', 'fb-name', thread.name), node('small', '', caption(thread)),
-      node('span', 'fb-status fb-' + thread.status, thread.stale ? '需重新定位' : statuses[thread.status]),
+      node('span', 'fb-status fb-' + thread.status, statusText(thread)),
       node('p', 'fb-quote', tags[thread.tag] + (thread.note ? ' · ' + thread.note : '')));
-    if (thread.peer_id) side.append(node('p', '', '比较对象 · ' + (targets.get(thread.peer_id)?.name || '素材已变化')));
+    if (!thread.locked && thread.peer_id) side.append(node('p', '', '比较对象 · ' + (targets.get(thread.peer_id)?.name || '素材已变化')));
     const compare = (title, value, cls) => {
       const part = node('div', cls);
       part.append(node('small','',title),node('p','',value || '暂无'));
@@ -313,22 +336,14 @@
       '原判断 · ' + fields[thread.proposed_field] : '原判断', thread.before, 'fb-before');
     if (thread.after) compare('建议调整为', thread.after, 'fb-after');
     if (thread.reply) compare('处理说明', thread.reply, 'fb-reply');
-    if (thread.history?.length) {
-      const log = node('details', 'fb-log');
-      log.append(node('summary', '', '处理记录 · ' + thread.history.length));
-      const verbs = {create:'已提交', propose:'建议修改', apply:'建议修改', block:'需补充', accept:'已采纳', reject:'已退回', reopen:'已重新打开'};
-      for (const step of thread.history) {
-        log.append(node('p', '', [verbs[step.action] || step.action, step.at, step.reply,
-          step.before, step.after].filter(Boolean).join(' · ')));
-      }
-      side.append(log);
-    }
-    const nav = node('div', 'fb-chips');
-    nav.append(button('返回列表', back, 'fb-link'));
-    if (target) nav.append(button('定位素材', () => locate(target), 'fb-link'));
-    side.append(nav);
+    const effect = thread.effect;
     const change = action => async () => {
-      if (!await sync({action, id:thread.id, version:thread.version})) return;
+      const payload = {action, id:thread.id, version:thread.version};
+      if (action === 'accept' && effect) {
+        payload.decision_token = effect.token;
+        payload.choice = side.querySelector('.fb-options input:checked')?.value;
+      }
+      if (!await sync(payload)) return;
       if (action === 'accept') {
         history.replaceState(null, '', '#feedback-box');
         location.reload();
@@ -336,9 +351,47 @@
         back();
       }
     };
+    const accept = button('采纳修改', change('accept'), 'primary');
+    if (effect) {
+      compare('按当前勾选确认整理后', effect.current, 'fb-before');
+      if (effect.alternative) {
+        accept.disabled = true;
+        const options = node('fieldset', 'fb-options');
+        options.append(node('legend', '', '采纳时如何处理这张照片？'));
+        for (const [value, label] of [['sync', '同步勾选：' + effect.alternative],
+          ['preserve', '只改建议，保持当前选择：' + effect.current]]) {
+          const option = node('label');
+          const input = node('input');
+          input.type = 'radio';
+          input.name = 'photo-choice';
+          input.value = value;
+          input.onchange = () => { accept.disabled = false; };
+          option.append(input, document.createTextNode(label));
+          options.append(option);
+        }
+        side.append(options);
+      } else if (effect.protected) {
+        side.append(node('p', 'fb-lock-note', '只修改建议，保留手动勾选或待复核状态。'));
+      }
+      side.append(node('p', 'fb-muted-text', '采纳不会立即移动文件。'));
+    }
+    if (thread.history?.length) {
+      const log = node('details', 'fb-log');
+      log.append(node('summary', '', '处理记录 · ' + thread.history.length));
+      const verbs = {create:'已提交', propose:'建议修改', apply:'建议修改', block:'需补充', accept:'已采纳', reject:'已退回', reopen:'已重新打开'};
+      for (const step of thread.history) {
+        log.append(node('p', '', [verbs[step.action] || step.action, step.at, step.reply,
+          step.before, step.after, step.outcome].filter(Boolean).join(' · ')));
+      }
+      side.append(log);
+    }
+    const nav = node('div', 'fb-chips');
+    nav.append(button('返回列表', back, 'fb-link'));
+    if (target) nav.append(button('定位素材', () => locate(target), 'fb-link'));
+    side.append(nav);
     const actions = node('div', 'fb-footer');
     if (target && thread.status === 'needs_review') {
-      actions.append(button('退回重审', change('reject')), button('采纳修改', change('accept'), 'primary'));
+      actions.append(button('退回重审', change('reject')), accept);
     } else if (target && ['resolved','blocked'].includes(thread.status)) {
       actions.append(button('重新打开', change('reopen')));
     }
@@ -363,7 +416,10 @@
       if (sameTab) location.reload();
     }
   }
-  new MutationObserver(decorate).observe(main, {childList:true});
+  new MutationObserver(() => {
+    if (!videoView && typeof state !== 'undefined' && state && Boolean(state.current_round) !== locked) sync();
+    decorate();
+  }).observe(main, {childList:true});
   window.addEventListener('focus', () => {
     if (!panel.open) sync();
     else if (panel.classList.contains('fb-list')) panel.querySelector('.fb-refresh')?.click();

@@ -134,6 +134,10 @@ def merge(batch):
                     raise ValueError('视觉判断须对应照片，包含布尔选择或 null，以及具体理由。')
                 previous = item.get('recommendation')
                 new = entry['keep']
+                protected = item.get('feedback_fields', ())
+                if (('recommendation' in protected and previous != new)
+                        or ('reason' in protected and item['reason'] != entry['reason'])):
+                    raise ValueError(f'照片 {number} 已有采纳的反馈，请移出本批或在反馈箱中复核。')
                 if new is not None and not item.get('user_modified') and not item.get('user_hold') and (previous is not None or item.get('selection') is True):
                     item['selection'] = new
                 elif new is None and not item.get('user_modified') and not item.get('user_hold'):
@@ -153,6 +157,8 @@ def merge(batch):
                 reviewed.add(item['id'])
         for entry in batch.get('unavailable', []):
             item = items[entry['id']]
+            if item.get('feedback_fields'):
+                raise ValueError('已采纳反馈的照片不能在批量复核时重置。')
             if item['kind'] != 'photo' or not entry['reason'].strip():
                 raise ValueError('必须为无法分析的照片说明原因。')
             item.update(recommendation=None, reason=entry['reason'], analysis_unavailable=True)
@@ -164,6 +170,8 @@ def merge(batch):
         screenshot_ids.extend(batch.get('verified_screenshot_ids', []))
         for screenshot_id in screenshot_ids:
             item = items[screenshot_id]
+            if item.get('feedback_fields'):
+                raise ValueError('已采纳反馈的照片不能在批量复核时改为截图。')
             if item['kind'] not in ('photo', 'screenshot'):
                 raise ValueError('截图确认仅可用于图像文件。')
             if item.get('paired_id'):
@@ -193,7 +201,8 @@ def merge(batch):
         groups = [[i for i in g if i not in reviewed] for g in candidate_groups]
         groups = [g for g in groups if len(g) > 1] + manual
         def key(i):
-            x = items[i]; return (x.get('display_time') or '9999', x['path'])
+            x = items[i]
+            return (x.get('display_time') or '9999', x['path'])
         state['groups'] = sorted([sorted(g, key=key) for g in groups], key=lambda g:key(g[0]))
         if batch.get('scene_separations') or 'scene_separations' in state:
             record_scene_separations(state, index, batch.get('scene_separations', []))
@@ -207,4 +216,5 @@ def merge(batch):
         journal.save(HERE / STATE_FILENAME, state)
 
 if __name__ == '__main__':
-    with open(sys.argv[1], encoding='utf-8') as f: merge(json.load(f))
+    with open(sys.argv[1], encoding='utf-8') as f:
+        merge(json.load(f))

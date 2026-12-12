@@ -13,7 +13,7 @@ import operations
 import scan
 import video_previews
 import portable_images
-from platform_io import STATE_FILENAME, WINDOWS, replace_file, Path
+from platform_io import STATE_FILENAME, WINDOWS, is_link, replace_file, Path
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
@@ -33,6 +33,9 @@ def build_helper(name, source):
 
 def scan_workspace():
     with operations.exclusive(HERE):
+        video_state = HERE / 'video-review.json'
+        if video_state.exists() or is_link(video_state):
+            raise RuntimeError('此文件夹已有独立视频选片记录，请从视频选片台继续，或使用一键还原。')
         previous = journal.load(STATE) if STATE.exists() else None
         if previous and (previous.get('current_round') or previous['status'] not in ('scanning', 'awaiting_visual_review', 'adjusting')):
             if previous['status'] in ('awaiting_visual_review', 'adjusting', 'organized'):
