@@ -76,6 +76,14 @@ Try “Compare these videos by event and show me moments worth revisiting.” Th
 
 Open the original folder once and select **视频**. The first visit builds local filmstrips and seekable previews for classified recordings. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. Only **确认整理** moves files. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
 
+## Review a specific decision
+
+1. Click **批注** or press **C**. Click an item, the AI reason, a representative or a highlight. Mark a spot on a photo or pause a video and drag a range. **I** and **O** set the start and end. Replay the range to check it.
+2. Choose a quick reaction or write a comment. For a missed moment, use **漏选了** even if there is no highlight. You can select a second item to explain a preference.
+3. Save, then tell your agent **“Process the workbench feedback”**. It reviews just those items. Open **反馈 → 待我验证** to compare the original and suggested judgments, replay a proposed interval, accept it or send it back. Reopening preserves the last accepted decision.
+
+Comments stay in the local workspace. The agent uses relevant notes and selected previews for review. Accepting a recommendation preserves manual choices and never moves the originals. See the [review protocol](skill/is-photo-curator/references/feedback.md).
+
 ## How large photo folders are handled
 
 - Scan folders and reuse unchanged file records and previews when eligible.

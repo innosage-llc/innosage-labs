@@ -12,6 +12,7 @@ import uuid
 from urllib.parse import urlparse
 from urllib.request import urlopen
 import journal
+import feedback
 import video_review
 import operations
 import reconcile
@@ -186,8 +187,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path=urlparse(self.path).path; base='/'+TOKEN+'/'
         if path==base:
             page=(ASSETS/'review_v2.html').read_bytes().replace(
-                b'</body>', b'<script src="live.js"></script><script src="video-review.js"></script></body>')
+                b'</body>', b'<link rel="stylesheet" href="feedback-picker.css"><link rel="stylesheet" href="feedback.css">'
+                b'<script src="live.js"></script><script src="video-review.js"></script>'
+                b'<script src="feedback-picker.js"></script><script src="feedback.js"></script></body>')
             return self.send_bytes(200,page,'text/html; charset=utf-8')
+        if path == base + 'feedback':
+            try:
+                return self.respond(200, feedback.inbox())
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                return self.respond(409, {'error': '暂时无法读取反馈，请刷新工作台。'})
+        if path in {base + f for f in ('feedback.css', 'feedback-picker.css', 'feedback.js', 'feedback-picker.js')}:
+            mime = 'text/css' if path.endswith('.css') else 'text/javascript'
+            return self.send_bytes(200, (ASSETS / path[len(base):]).read_bytes(), mime + '; charset=utf-8')
         if path == base + 'video-review.js':
             return self.send_bytes(200, (ASSETS / 'video-review.js').read_bytes(), 'text/javascript; charset=utf-8')
         if path == base + 'video-review.css':
@@ -221,6 +232,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not STATE.exists():
                     return self.respond(200, {'status':'not_started','items':[],'groups':[]})
                 with LOCK: data=journal.load(STATE)
+                data.pop('feedback_threads', None)
                 data['mixed_video'] = video_review.confirmation(data)
                 data.pop('video_review', None)  # filmstrips belong to /video-state only
                 log=data.get('current_round')
@@ -271,12 +283,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
-        if video_action is None and action not in ('selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
+        if video_action is None and action not in ('feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<100000: return self.send_error(400)
             payload=json.loads(self.rfile.read(size)); launch=None
             if not isinstance(payload, dict): return self.send_error(400)
+            if action == 'feedback':
+                try:
+                    with LOCK:
+                        feedback.mutate(payload)
+                        return self.respond(200, feedback.inbox())
+                except (KeyError, TypeError, OverflowError, OSError, subprocess.SubprocessError):
+                    return self.respond(409, {'error': '反馈无效或素材不可用，请刷新后再试。'})
+                except (RuntimeError, ValueError) as error:
+                    return self.respond(409, {'error': str(error)})
             if video_action is not None:
                 try:
                     return self.respond(200, video_review.update(video_action, payload))

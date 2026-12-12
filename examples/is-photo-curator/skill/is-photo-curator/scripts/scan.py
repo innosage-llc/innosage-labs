@@ -215,6 +215,8 @@ def scan(roots, output, previews, progress=None, previous=None):
                     continue
                 paths.append((root, p))
     state = {'version': 1, 'roots': list(map(str, roots)), 'status': 'scanning', 'total': len(paths), 'done': 0, 'items': [], 'groups': [], 'errors': errors, 'analysis_complete': False}
+    if previous and 'feedback_threads' in previous:
+        state['feedback_threads'] = previous['feedback_threads']
     previous_items = {item['path']: item for item in (previous or {}).get('items', [])}
     unchanged = set()
     save(output, state)

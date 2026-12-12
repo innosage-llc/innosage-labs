@@ -17,11 +17,12 @@ from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, de
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
 MODULES = (
-    'app_v2.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
+    'app_v2.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
     'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('review_v2.html', 'live.js', 'video-review.js', 'video-review.css')
+ASSETS = ('review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
+          'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
 
 
@@ -172,6 +173,8 @@ def main():
     videos = sub.add_parser('video-review')
     videos.add_argument('--analysis-batch', type=Path)
     videos.add_argument('--no-open', action='store_true')
+    feedback = sub.add_parser('feedback')
+    feedback.add_argument('args', nargs=argparse.REMAINDER)
     batch = sub.add_parser('apply-review')
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
     args = parser.parse_args()
@@ -179,6 +182,10 @@ def main():
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
         runtime = runtime_for(args.root)
+        if args.command == 'feedback':
+            # Execute trusted installed code against the existing local desk.
+            from feedback import main as review_feedback
+            return review_feedback(runtime, args.args)
         if args.command == 'start':
             start(runtime, not args.no_open)
         elif args.command == 'video-grids':

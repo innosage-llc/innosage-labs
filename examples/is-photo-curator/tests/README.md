@@ -39,3 +39,9 @@ The planner reads the local playback copy's presentation timestamps. It samples 
 ## Reproduce the teaching exercise
 
 From the example folder, run `python3 -B tests/quiet_fixtures.py /tmp/curation-exercise.png` with a new output path and open the [guide](../skill/is-photo-curator/references/curation-guide.md). These nine synthetic stills use fixed teaching times. The regression suite independently encodes the clips and measures candidate timing without a people detector. Verify that the smile is nominated, that the mutual glance can survive the earlier moving ball, and that a static face alone never earns a highlight. The tests supply example semantic labels to verify the evidence contract. A human still needs to judge the quality of a selection.
+
+## Feedback and owner verification
+
+The same unittest command includes [workspace feedback](test_feedback.py) and [targeted evidence](test_feedback_evidence.py). They start local disposable workspaces with generated media, exercise the HTTP and CLI boundary, and check conflicts, evidence reuse, timing, acceptance and copy isolation. They do not measure the quality of real-world taste.
+
+For a browser check use a disposable pair of stills and the synthetic 14-second glance clip from `quiet_fixtures.encode('glance', path)`. Use **C** to annotate a photo reason and mark a missed glance around 9.5–11.5 seconds. Submit each comment, refresh, and verify both are listed. Use the [feedback protocol](../skill/is-photo-curator/references/feedback.md) to inspect the second thread and propose a supported range. Check both intervals in the inbox, accept it, reload and confirm that only that highlight changed. Return a different proposal for revision and check that the original choice remains. Never exercise the write path on a user's own media as a test.

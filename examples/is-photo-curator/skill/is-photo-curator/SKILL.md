@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Review mixed photos and videos, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Process local workbench feedback (处理工作台反馈) and propose targeted corrections. Review mixed photos and videos, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
 # is-photo-curator
@@ -26,6 +26,10 @@ the current user's account. If the user asks how to install, or the local
 skill files are missing, show the copy-paste prompt from the
 [Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-photo-curator#install-or-update-with-your-agent). For a ChatGPT Web account upload, use the account
 update guidance in the same setup guide.
+
+## Process workbench feedback
+
+When asked to handle comments or “处理工作台反馈”, follow [the feedback protocol](references/feedback.md) directly. Use the installed `feedback list` command on the selected desk, inspect only the requested pending items and propose localized changes for owner verification. Keep notes private. Do not rescan, accept on behalf of the owner, organize files or change shared principles.
 
 ## Open the photo workbench
 

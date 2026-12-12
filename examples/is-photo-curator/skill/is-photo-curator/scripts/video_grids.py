@@ -55,7 +55,8 @@ def candidates(state, cache, extra_ids):
         plan, digest = item.get('segment_plan'), item.get('sha256')
         if not item.get('analysis') or not plan or digest in seen or not re.fullmatch('[0-9a-f]{64}', digest or ''):
             continue
-        if (item.get('segments') or {}).get('review_key') == plan['key']:
+        if item.get('feedback_text') or (item.get('segments') or {}).get('review_key') == plan['key']:
+            seen.add(digest)
             continue
         identifier = item['id']
         if extra_ids and identifier not in requested:

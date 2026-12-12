@@ -68,7 +68,8 @@ def confirmation(data):
     for item in view['items']:
         counts[effective(item)] += 1
     return dict(counts, total=len(sources), ready=bool(view.get('reviewed')),
-                token=hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest())
+                token=hashlib.sha256(json.dumps({k: v for k, v in data.items() if k != 'feedback_threads'},
+                                                sort_keys=True).encode()).hexdigest())
 
 
 def bind_choices(data, payload):
@@ -89,6 +90,7 @@ def read():
     if not STATE.is_file():
         return {'status': 'unavailable', 'items': [], 'groups': [], 'revision': 0}
     state = journal.load(STATE)
+    state.pop('feedback_threads', None)
     if state.get('round'):
         log = journal.load(round_file(state))
         state['locations'] = {op['source']: {
@@ -121,8 +123,13 @@ def prepare():
                 identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
                 sources.append({'id': identifier, 'path': str(path)})
         state = analyze_sources(sources, previous)
-        journal.save(STATE, state)
+        save_standalone(state)
         return state
+
+
+def save_standalone(state):
+    threads = journal.load(STATE).get('feedback_threads') if STATE.is_file() else None
+    journal.save(STATE, dict(state, feedback_threads=threads) if threads else state)
 
 
 def prepare_mixed():
@@ -160,7 +167,6 @@ def prepare_mixed():
 def analyze_sources(sources, previous, locations=None):
     old = {item['path']: item.get('pending_review', item) for item in previous.get('items', [])}
     items = []
-    prior_segments = {i['sha256']: i['segments'] for i in old.values() if i.get('segments', {}).get('review_key')}
     for source in sources:
         original = Path(source['path'])
         path = Path((locations or {}).get(str(original), str(original)))
@@ -190,14 +196,14 @@ def analyze_sources(sources, previous, locations=None):
             item['analysis'] = video_analysis.analyze(path, CACHE / digest)
             plan = video_segments.prepare(CACHE / digest, item['analysis']['duration'], digest)
             item['segment_plan'] = plan
-            saved = prior_segments.get(digest, {})
+            saved = prior.get('segments', {}) if prior.get('id') == item['id'] else {}
             item['segments'] = saved if saved.get('review_key') == plan['key'] else video_segments.local_segments(plan)
             poster(item)
             after = path.stat()
             if (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                 raise ValueError('扫描时源文件发生变化')
             if prior.get('id') == item['id'] and prior.get('sha256') == digest:
-                for key in ('selection', 'visual_review'):
+                for key in ('selection', 'visual_review', 'feedback_text'):
                     if key in prior:
                         if key == 'visual_review' and prior.get('segments', {}).get('review_key') not in (None, plan['key']):
                             continue
@@ -208,15 +214,16 @@ def analyze_sources(sources, previous, locations=None):
             for field in ('analysis', 'selection', 'visual_review', 'segments', 'segment_plan'):
                 item.pop(field, None)
             # Never apply a choice while unreadable. Recheck the content digest before recovering it.
-            if prior.get('id') == item['id'] and prior.get('sha256') and ('selection' in prior or 'visual_review' in prior):
-                item['pending_review'] = {k: prior[k] for k in ('id', 'sha256', 'selection', 'visual_review', 'segments')
+            if prior.get('id') == item['id'] and prior.get('sha256') and (
+                    'selection' in prior or 'visual_review' in prior or prior.get('segments', {}).get('feedback_override')):
+                item['pending_review'] = {k: prior[k] for k in ('id', 'sha256', 'selection', 'visual_review', 'segments', 'feedback_text')
                                           if k in prior}
         items.append(item)
         print(f'{len(items)} / {len(sources)}', flush=True)
     groups = video_analysis.comparison_groups(items)
     copies = {identifier for group in groups for identifier in group['ids'][1:]}
     for item in items:
-        if item['id'] in copies:
+        if item['id'] in copies and not item.get('feedback_text'):
             item.pop('visual_review', None)
             attach_review_frames(item)
     state = {'status': 'review', 'revision': previous['revision'] + 1, 'items': items, 'groups': groups,
@@ -231,7 +238,7 @@ def poster(item):
     segment = item['segments']['representative']
     center = (segment['at'] + segment['end']) / 2
     options = [f['at'] for f in item['segment_plan']['evidence'] if segment['at'] <= f['at'] < segment['end']]
-    at = min(options, key=lambda v: abs(v - center)) if options else center
+    at = segment.get('poster_at', min(options, key=lambda v: abs(v - center)) if options else center)
     directory = CACHE / item['sha256']
     path = directory / f"cover-{item['segment_plan']['key'][:16]}-{segment['id']}.jpg"
     if is_link(path):
@@ -346,6 +353,8 @@ def apply_visual_review(batch):
             if any(group['kind'] == 'exact' and item['id'] in group['ids'][1:] for group in state['groups']):
                 continue
             duration = item['analysis']['duration']
+            if item.get('feedback_text') or item.get('segments', {}).get('feedback_override'):
+                raise ValueError('请在反馈中复核已采纳的判断。')
             if 'key' in entry:
                 plan = item['segment_plan']
                 fingerprint = video_segments.fingerprint_for(CACHE / item['sha256'], duration, item['sha256'])
@@ -359,7 +368,8 @@ def apply_visual_review(batch):
                 item['segments'] = ranges
                 poster(item)
                 for copy in items.values():
-                    if copy.get('analysis') and copy['sha256'] == item['sha256']:
+                    if (copy.get('analysis') and copy['sha256'] == item['sha256']
+                            and not copy.get('segments', {}).get('feedback_override')):
                         copy['segments'] = ranges
             moments = []
             for moment in entry.get('moments', [])[:3]:
@@ -412,7 +422,7 @@ def save(state, reviewed=False):
         data['video_review'] = state
         journal.save(PHOTO_STATE, data)
     else:
-        journal.save(STATE, state)
+        save_standalone(state)
 
 
 def organize(state, action):

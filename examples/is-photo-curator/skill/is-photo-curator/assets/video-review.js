@@ -492,6 +492,8 @@
       const heading = category ? name + ' · ' + category : name;
       const reason = segment === highlight && segment.reason !== segment.label && segment.reason;
       const marker = button('', () => playSegment(item, preview, timeline, segment), 'video-highlight-marker ' + kind);
+      marker.dataset.at = segment.at;
+      marker.dataset.end = segment.end;
       marker.append(node('strong', '', '▶ ' + heading), node('time', '', stamp), node('span', '', evidence));
       if (reason) marker.append(node('span', 'video-highlight-reason', reason));
       marker.title = ['播放' + heading, stamp, evidence, reason].filter(Boolean).join(' · ');
@@ -594,6 +596,7 @@
   function card(item) {
     const decision = statusOf(item);
     const row = node('article', 'card video-row' + (decision === 'keep' ? ' kept' : ''));
+    row.dataset.feedbackId = item.id;
     const media = node('div', 'video-media');
     const meta = node('div', 'video-meta');
     const analysis = item.analysis;
@@ -636,9 +639,10 @@
         detail.append(node('p', '', assessment.note || fallback));
       }
       if (highlight && assessment.note) detail.append(node('p', '', assessment.note));
-      const times = item.segment_plan.evidence.filter(frame => assessment.available.includes(frame.id))
-        .map(frame => frame.at).sort((a, b) => a - b).map(detailedTime);
-      detail.append(node('p', 'muted', '抽样画面 · ' + times.join(' / ')));
+      const times = assessment.times || item.segment_plan.evidence
+        .filter(frame => assessment.available.includes(frame.id)).map(frame => frame.at);
+      if (times.length) detail.append(node('p', 'muted',
+        '抽样画面 · ' + [...times].sort((a, b) => a - b).map(detailedTime).join(' / ')));
       if (!highlight) detail.append(node('p', 'muted', '抽样可能遗漏瞬间，仍可保留整段。'));
       meta.append(detail);
     }
