@@ -26,3 +26,11 @@ Windows has since been tested according to founder feedback; no new platform tes
 This Labs example is based on the supplied Photo Curator V2 skill. The bundled workbench and journal format are shared across supported platforms.
 
 See the [agent setup guide](../llms.txt) and [platform reference](../skill/is-photo-curator/references/platforms.md).
+
+## Video review on disposable recordings
+
+Run `python3 -B -m unittest discover -s tests -v` from the example directory with FFmpeg and FFprobe on PATH. The fixture generator draws eight small scenes locally. It has no dependency on a private recording. Check the long wait, the small light, the camera pan, an actual cut, a short portrait and a variable frame rate with nonzero initial timestamps. Exercise initial preparation, cached preparation, one changed file, failed reads, unavailable evidence, duplicate overrides and combined restore.
+
+For a browser check, prepare a disposable mixed workspace, open both tabs, click a labeled frame, then test overlapping representative and visually verified highlight controls at 1×. Check seek error within 0.5 seconds, stop, replay, full playback, persistence after refresh and restoration of original paths and hashes. Verify the user's existing photo choices separately.
+
+The planner reads the local playback copy's presentation timestamps. It samples approximately three frames per second, refines at most two changes more densely, and exposes one event candidate for evidence checking. Cut and motion estimates are fallible. The automated timing checks are not a blind test of semantic accuracy. Record any untested device/browser combinations separately. Never publish private indexes, screenshots, recording names or workspace URLs.

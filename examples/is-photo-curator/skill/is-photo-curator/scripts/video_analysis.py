@@ -25,7 +25,8 @@ def probe(path):
     if not video:
         raise ValueError('未读到视频画面轨')
     info = data.get('format', {})
-    duration = float(info.get('duration') or video.get('duration') or 0)
+    # The container duration can include an initial PTS offset or a longer audio tail.
+    duration = float(video.get('duration') or info.get('duration') or 0)
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError('未读到有效时长')
     tags = [info.get('tags', {}), *(stream.get('tags', {}) for stream in streams)]
@@ -96,7 +97,7 @@ def encode(path, target, seek=None, span=None, width=1280, audio=True):
     else:
         args.append('-an')
     args.extend(['-vf', f'scale={width}:{width}:force_original_aspect_ratio=decrease:force_divisible_by=2',
-                 '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '24',
+                 '-vsync', 'vfr', '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '24',
                  '-pix_fmt', 'yuv420p', '-movflags', '+faststart'])
     temporary = target.with_suffix('.partial.mp4')
     try:

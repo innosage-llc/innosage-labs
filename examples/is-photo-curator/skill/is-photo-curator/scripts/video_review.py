@@ -12,6 +12,7 @@ import operations
 import reconcile
 import scan
 import video_analysis
+import video_segments
 from platform_io import ARCHIVE_FOLDERS, DISCARD_VIDEOS, STATE_FILENAME, Path, file_lock, is_link
 
 HERE = Path(__file__).resolve().parent
@@ -50,7 +51,8 @@ def identities(items):
 def mixed_view(data):
     sources = mixed_sources(data)
     review = data.get('video_review', {})
-    if not sources or identities(sources) != identities(review.get('items', [])):
+    stale = any(i.get('analysis') and not i.get('segment_plan') for i in review.get('items', []))
+    if not sources or identities(sources) != identities(review.get('items', [])) or stale:
         return {'mixed': True, 'items': [], 'groups': [], 'revision': review.get('revision', 0),
                 'status': 'unprepared' if sources and data['status'] in EDITABLE else 'unavailable'}
     return dict(review, mixed=True, status='review' if data['status'] in EDITABLE else 'locked')
@@ -156,8 +158,9 @@ def prepare_mixed():
 
 
 def analyze_sources(sources, previous, locations=None):
-    old = {item['path']: item for item in previous.get('items', [])}
+    old = {item['path']: item.get('pending_review', item) for item in previous.get('items', [])}
     items = []
+    prior_segments = {i['sha256']: i['segments'] for i in old.values() if i.get('segments', {}).get('review_key')}
     for source in sources:
         original = Path(source['path'])
         path = Path((locations or {}).get(str(original), str(original)))
@@ -165,6 +168,7 @@ def analyze_sources(sources, previous, locations=None):
                 'reason': '建议先看胶片条和动态速览，再决定是否保留。'}
         if locations is not None:
             item['sha256'] = source.get('sha256')
+        prior = old.get(str(original), {})
         try:
             journal.check_parents(path)
             if (not path.is_relative_to(HERE.parent) or '..' in path.parts or is_link(path) or not path.is_file()
@@ -174,7 +178,6 @@ def analyze_sources(sources, previous, locations=None):
                 raise ValueError('视频不在可复核目录内')
             info = path.stat()
             item['size'] = info.st_size
-            prior = old.get(str(original), {})
             if (prior.get('analysis') and prior.get('sha256') and
                     (prior.get('size'), prior.get('mtime_ns')) == (info.st_size, info.st_mtime_ns)):
                 digest = prior['sha256']
@@ -185,26 +188,64 @@ def analyze_sources(sources, previous, locations=None):
             item.update(sha256=digest, mtime_ns=info.st_mtime_ns)
             journal.check_parents(CACHE / digest / 'analysis.json')
             item['analysis'] = video_analysis.analyze(path, CACHE / digest)
+            plan = video_segments.prepare(CACHE / digest, item['analysis']['duration'], digest)
+            item['segment_plan'] = plan
+            saved = prior_segments.get(digest, {})
+            item['segments'] = saved if saved.get('review_key') == plan['key'] else video_segments.local_segments(plan)
+            poster(item)
             after = path.stat()
             if (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                 raise ValueError('扫描时源文件发生变化')
             if prior.get('id') == item['id'] and prior.get('sha256') == digest:
                 for key in ('selection', 'visual_review'):
                     if key in prior:
+                        if key == 'visual_review' and prior.get('segments', {}).get('review_key') not in (None, plan['key']):
+                            continue
                         item[key] = prior[key]
             attach_review_frames(item)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
             item['reason'] = f'视频待复核：{error.stderr.decode(errors="replace")[-200:] if isinstance(error, subprocess.CalledProcessError) else error}'
-            item.pop('analysis', None)
-            item.pop('selection', None)
+            for field in ('analysis', 'selection', 'visual_review', 'segments', 'segment_plan'):
+                item.pop(field, None)
+            # Never apply a choice while unreadable. Recheck the content digest before recovering it.
+            if prior.get('id') == item['id'] and prior.get('sha256') and ('selection' in prior or 'visual_review' in prior):
+                item['pending_review'] = {k: prior[k] for k in ('id', 'sha256', 'selection', 'visual_review', 'segments')
+                                          if k in prior}
         items.append(item)
         print(f'{len(items)} / {len(sources)}', flush=True)
     groups = video_analysis.comparison_groups(items)
+    copies = {identifier for group in groups for identifier in group['ids'][1:]}
+    for item in items:
+        if item['id'] in copies:
+            item.pop('visual_review', None)
+            attach_review_frames(item)
     state = {'status': 'review', 'revision': previous['revision'] + 1, 'items': items, 'groups': groups,
              'folder': HERE.parent.name, 'parent': HERE.parent.parent.name,
              'event_candidates': video_analysis.event_candidates(items, groups)}
     attach_visual_groups(state, previous.get('visual_groups', []))
     return state
+
+
+def poster(item):
+    # Extract only the selected preview's cover. Leave comparison frames unchanged.
+    segment = item['segments']['representative']
+    center = (segment['at'] + segment['end']) / 2
+    options = [f['at'] for f in item['segment_plan']['evidence'] if segment['at'] <= f['at'] < segment['end']]
+    at = min(options, key=lambda v: abs(v - center)) if options else center
+    directory = CACHE / item['sha256']
+    path = directory / f"cover-{item['segment_plan']['key'][:16]}-{segment['id']}.jpg"
+    if is_link(path):
+        return
+    tmp = directory / f'{uuid.uuid4().hex}.partial.jpg'
+    try:
+        if not path.is_file() or not path.stat().st_size:
+            video_analysis.extract_frame(directory / 'play.mp4', tmp, at)
+            os.replace(tmp, path)
+        segment['poster'] = path.name
+    except (OSError, subprocess.SubprocessError):
+        segment.pop('poster', None)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def attach_review_frames(item):
@@ -228,6 +269,9 @@ def asset(identifier, name):
     if not item:
         return None
     names = {'skim.mp4', 'play.mp4', *(f['file'] for f in item['analysis']['frames'])}
+    cover = item.get('segments', {}).get('representative', {}).get('poster')
+    if cover and Path(cover).name == cover:
+        names.add(cover)
     if name in names:
         path = CACHE / item['sha256'] / name
         journal.check_parents(path)
@@ -257,20 +301,66 @@ def attach_visual_groups(state, entries):
     state['visual_groups'] = accepted
 
 
+def grids(extra_ids):
+    import video_grids
+    state = read()
+    if state['status'] != 'review':
+        raise ValueError('请先准备视频选片')
+    folder = HERE / ('video-extra' if extra_ids else 'video-grids')
+    with file_lock(HERE / 'video-grids.lock'):
+        index = video_grids.build(state, CACHE, folder, extra_ids)
+    print(json.dumps({'sheets': len(index['sheets']), 'failed': len(index['failed'])}))
+
+
+def shown_evidence():
+    shown = {}
+    for directory in ('video-grids', 'video-extra'):
+        index = HERE / directory / 'index.json'
+        if index.is_file():
+            journal.check_parents(index)
+            if is_link(index):
+                raise ValueError('画面索引不能是链接')
+            for sheet in journal.load(index)['sheets']:
+                grid = index.parent / sheet['file']
+                if (grid.parent != index.parent or is_link(grid) or not grid.is_file()
+                        or journal.digest(grid) != sheet['digest']):
+                    continue
+                for row in sheet['rows']:
+                    key = (row['id'], row['sha256'], row['key'])
+                    shown.setdefault(key, {}).update({f['id']: f['at'] for f in row['evidence']})
+    return shown
+
+
 def apply_visual_review(batch):
     with operations.exclusive(HERE):
         state = read()
         if state['status'] != 'review':
             raise ValueError('视频不在可复核状态')
         items = {item['id']: item for item in state['items']}
+        shown = shown_evidence()
         for entry in batch['decisions']:
             item = items[entry['id']]
             decision, reason = entry['recommendation'], entry['reason'].strip()
             if not item.get('analysis') or item['sha256'] != entry['sha256'] or decision not in ('keep', 'review') or not reason:
                 raise ValueError('视觉复核条目必须与当前视频匹配，并包含可核查理由')
-            if any(group['kind'] == 'exact' and item['id'] in group['ids'] for group in state['groups']):
+            if any(group['kind'] == 'exact' and item['id'] in group['ids'][1:] for group in state['groups']):
                 continue
             duration = item['analysis']['duration']
+            if 'key' in entry:
+                plan = item['segment_plan']
+                fingerprint = video_segments.fingerprint_for(CACHE / item['sha256'], duration, item['sha256'])
+                if video_segments.plan_key(plan, fingerprint) != plan['key']:
+                    raise ValueError('视频预览已改变，请重新取样')
+                supplied = shown.get((item['id'], item['sha256'], entry['key']), {})
+                proof = {f['id'] for f in plan['evidence'] if supplied.get(f['id']) == f['at']}
+                if not proof:
+                    raise ValueError('当前视频没有对应的复核画面')
+                ranges = video_segments.reviewed_segments(plan, entry, duration, proof)
+                item['segments'] = ranges
+                poster(item)
+                for copy in items.values():
+                    if copy.get('analysis') and copy['sha256'] == item['sha256']:
+                        copy['segments'] = ranges
             moments = []
             for moment in entry.get('moments', [])[:3]:
                 at, label = moment['at'], moment['label'].strip()
@@ -381,6 +471,7 @@ def update(action, payload):
             else:
                 for item in state['items']:
                     item.pop('selection', None)
+                    item.get('pending_review', {}).pop('selection', None)
             save(state)
         elif ((action == 'confirm' and state['status'] == 'review')
               or (action == 'restore' and state['status'] in ('organized', 'operation_failed', 'moving'))
@@ -394,6 +485,8 @@ def update(action, payload):
 if __name__ == '__main__':
     if len(sys.argv) == 1:
         prepare()
+    elif sys.argv[1] == '--grids':
+        grids(sys.argv[2:])
     elif len(sys.argv) == 2:
         apply_visual_review(journal.load(sys.argv[1]))
     else:

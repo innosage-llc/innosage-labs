@@ -44,6 +44,7 @@
   const defaultPreviewRate = 4;
   const playbackSegments = new WeakMap();
   let activePreview;
+  let hoverSkim;
   let returnFromDialog;
   const dialog = node('dialog', 'video-dialog');
   document.body.append(dialog);
@@ -55,7 +56,7 @@
     dialog.replaceChildren();
   });
   const title = (name, explanation) => main.append(node('h1', '', name), node('p', 'muted', explanation));
-  const statusOf = item => item.selection || item.visual_review?.recommendation || item.recommendation;
+  const statusOf = item => item.selection || item.visual_review?.recommendation || item.recommendation || 'review';
   const explain = item => item.visual_review?.reason || item.reason;
   const time = seconds => {
     const elapsed = Math.max(0, Math.floor(seconds || 0));
@@ -63,7 +64,26 @@
     if (elapsed >= 3600) components.splice(0, 1, Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60);
     return components.map(value => String(value).padStart(2, '0')).join(':');
   };
-  const detailedTime = seconds => time(Math.round(seconds * 10) / 10) + '.' + Math.round(seconds * 10) % 10;
+  const detailedTime = seconds => {
+    const ms = Math.round(seconds * 1000);
+    return time(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0').replace(/0{1,2}$/, '');
+  };
+  const inBounds = (segment, duration) => Number.isFinite(segment?.at) && Number.isFinite(segment.end)
+    && segment.at >= 0 && segment.at < segment.end && segment.end <= duration;
+  const confirmedHighlight = item => {
+    const segment = item.segments?.highlight;
+    return segment?.source === 'visual' && inBounds(segment, item.analysis?.duration) ? segment : null;
+  };
+  function representative(item) {
+    const {duration, skim_start, skim_seconds} = item.analysis;
+    const segment = item.segments?.representative;
+    if (inBounds(segment, duration)) return segment;
+    // Older workspaces have a skim window and optional moments, without verified highlights.
+    const legacy = item.visual_review?.moments?.find(moment => moment.kind === 'representative' && inBounds(moment, duration));
+    if (legacy) return {...legacy, source: 'fallback'};
+    const skim = {at: skim_start, end: Math.min(duration, skim_start + skim_seconds), source: 'fallback'};
+    return inBounds(skim, duration) ? skim : null;
+  }
   const asset = (item, name) => base + 'video-asset/' + item.id + '/' + name;
   const size = bytes => (bytes / 1048576).toFixed(1) + ' MiB';
   const button = (label, handler, className = '') => {
@@ -102,10 +122,25 @@
     }
   }
 
+  function stopSkim() {
+    if (!hoverSkim) return;
+    const {timer, video} = hoverSkim;
+    hoverSkim = null;
+    clearTimeout(timer);
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      video.remove();
+    }
+  }
+
   function stopPreview() {
+    stopSkim();
     if (!activePreview) return;
-    const {video, panel, preview, poster} = activePreview;
+    const {video, panel, preview, poster, timeline} = activePreview;
     activePreview = null;
+    timeline.selectSegment(null);
     video.pause();
     video.removeAttribute('src');
     video.load();
@@ -124,7 +159,7 @@
     dialog.showModal();
   }
 
-  function createPlayer(item, {at = 0, rate = 1, muted = false, end, label, phases} = {}) {
+  function createPlayer(item, {at = 0, rate = 1, muted = false, segment} = {}) {
     const video = node('video');
     video.controls = true;
     video.playsInline = true;
@@ -132,14 +167,22 @@
     video.muted = muted;
     video.defaultPlaybackRate = rate;
     video.playbackRate = rate;
+    if (segment) playbackSegments.set(video, segment);
     const start = () => {
       if (video.isConnected) video.play().catch(() => {});
     };
     video.addEventListener('loadedmetadata', () => {
       video.playbackRate = video.defaultPlaybackRate;
-      if (at > .02) {
-        const target = Math.max(0, Math.min(at, video.duration - .02));
+      // The user can switch segments while the preview is still loading.
+      const initial = playbackSegments.get(video);
+      const offset = initial?.at ?? at;
+      if (offset > .02) {
+        const target = Math.max(0, Math.min(offset, video.duration - .02));
         const playAtTarget = () => {
+          if (playbackSegments.get(video) !== initial) {
+            video.removeEventListener('seeked', playAtTarget);
+            return;
+          }
           if (!video.seeking && Math.abs(video.currentTime - target) < .12) {
             video.removeEventListener('seeked', playAtTarget);
             start();
@@ -147,6 +190,7 @@
         };
         video.addEventListener('seeked', playAtTarget);
         video.addEventListener('canplay', () => {
+          if (playbackSegments.get(video) !== initial) return;
           if (!video.seeking && Math.abs(video.currentTime - target) >= .12) video.currentTime = target;
           else playAtTarget();
         }, {once: true});
@@ -156,7 +200,6 @@
         start();
       }
     }, {once: true});
-    if (end !== undefined) playbackSegments.set(video, {at, end, label, phases});
     let pendingFrame;
     const stopAtEnd = () => {
       const limit = playbackSegments.get(video);
@@ -220,6 +263,8 @@
     });
     panel.append(toggle, error);
     timeline.updatePosition(options.at || 0);
+    timeline.selectSegment(options.segment);
+    video.addEventListener('reviewsegmentchange', () => timeline.selectSegment(playbackSegments.get(video)));
     video.addEventListener('timeupdate', () => {
       if (activePreview?.video === video && !timeline.dragging && !video.seeking) {
         timeline.updatePosition(video.currentTime);
@@ -228,7 +273,7 @@
     preview.screen.replaceChildren(video);
     preview.screen.setAttribute('aria-label', '放大播放 ' + item.name);
     preview.canvas.append(panel);
-    activePreview = {video, panel, preview, poster, timeline, inlineRate: currentRate};
+    activePreview = {video, panel, preview, poster, timeline, inlineRate: options.segment ? defaultPreviewRate : currentRate};
   }
 
   function seekPreview(item, preview, timeline, at, resume) {
@@ -249,25 +294,22 @@
     showPreview(item, preview, timeline, {at, rate: 2});
   }
 
-  function playSegment(item, preview, timeline, options) {
-    if (activePreview?.preview === preview && dialog.open) {
-      const {video} = activePreview;
-      const play = () => {
-        if (!dialog.open || activePreview?.video !== video) return;
-        video.pause();
-        playbackSegments.set(video, options);
-        video.dispatchEvent(new Event('reviewsegmentchange'));
-        video.defaultPlaybackRate = 1;
-        video.playbackRate = 1;
-        video.currentTime = options.at;
-        timeline.updatePosition(options.at);
-        video.play().catch(() => {});
-      };
-      if (video.readyState >= 1) play();
-      else video.addEventListener('loadedmetadata', play, {once: true});
+  function playSegment(item, preview, timeline, segment) {
+    if (activePreview?.preview !== preview) {
+      showPreview(item, preview, timeline, {at: segment.at, rate: 1, segment});
       return;
     }
-    if (!dialog.open) showPreview(item, preview, timeline, options);
+    const {video} = activePreview;
+    video.pause();
+    playbackSegments.set(video, segment);
+    video.defaultPlaybackRate = 1;
+    video.playbackRate = 1;
+    timeline.updatePosition(segment.at);
+    video.dispatchEvent(new Event('reviewsegmentchange'));
+    if (video.readyState >= 1) {
+      video.currentTime = segment.at;
+      video.play().catch(() => {});
+    }
   }
 
   function expandPreview() {
@@ -295,13 +337,14 @@
     };
     const full = button('切到全片', () => {
       playbackSegments.delete(video);
+      video.dispatchEvent(new Event('reviewsegmentchange'));
       video.play().catch(() => {});
-      sync();
     });
     const replay = button('重播片段', () => {
       const segment = playbackSegments.get(video);
       if (!segment || video.readyState < 1) return;
       video.currentTime = segment.at;
+      timeline.updatePosition(segment.at);
       video.play().catch(() => {});
     });
     const phases = node('div', 'video-phase-actions');
@@ -321,6 +364,7 @@
           phases.append(button(detailedTime(frame.at) + ' ' + frame.label, () => {
             if (video.readyState < 1) return;
             video.currentTime = frame.at;
+            timeline.updatePosition(frame.at);
             video.play().catch(() => {});
           }, 'video-phase'));
         }
@@ -347,6 +391,15 @@
     if (wasPlaying && video.paused) video.play().catch(() => {});
   }
 
+  function previewCover(frames, segment) {
+    if (segment?.poster) return segment.poster;
+    const middle = frames[Math.floor(frames.length / 2)];
+    if (!segment) return middle.file;
+    const center = (segment.at + segment.end) / 2;
+    return frames.reduce((closest, frame) =>
+      Math.abs(frame.at - center) < Math.abs(closest.at - center) ? frame : closest, middle).file;
+  }
+
   function makePreview(item, cover, timeline, setOrientation) {
     const element = node('div', 'video-preview');
     const canvas = node('div', 'video-preview-canvas');
@@ -361,11 +414,30 @@
     image.alt = '';
     image.loading = 'lazy';
     image.addEventListener('load', () => fitPreview(preview, image.naturalWidth, image.naturalHeight), {once: true});
-    image.src = asset(item, cover.file);
+    image.src = asset(item, cover);
     const icon = node('span', 'video-preview-play', '▶ 播放');
     icon.setAttribute('aria-hidden', 'true');
     poster.append(image, icon);
     screen.append(poster);
+    // Hover is a separate silent peek. It never steals an active playhead.
+    screen.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse' || activePreview || dialog.open ||
+          matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      stopSkim();
+      hoverSkim = {timer: setTimeout(() => {
+        if (!screen.isConnected || !screen.matches(':hover') || activePreview || dialog.open) return;
+        const skim = node('video', 'video-skim');
+        hoverSkim.video = skim;
+        skim.playsInline = skim.muted = true;
+        skim.setAttribute('aria-hidden', 'true');
+        skim.src = asset(item, 'skim.mp4');
+        poster.insertBefore(skim, icon);
+        const release = () => { if (hoverSkim?.video === skim) stopSkim(); };
+        skim.addEventListener('ended', release, {once: true});
+        skim.play().catch(release);
+      }, 320)};
+    });
+    screen.addEventListener('pointerleave', stopSkim);
     const expand = button('⤢ 放大', () => {
       if (activePreview?.preview !== preview) showPreview(item, preview, timeline);
       expandPreview();
@@ -378,17 +450,11 @@
 
   function addMedia(item, media, setOrientation) {
     const {frames, duration} = item.analysis;
-    const moments = item.visual_review?.moments || [];
-    const bounded = moments.filter(moment => moment.end > moment.at);
-    const segment = bounded.find(moment => moment.kind !== 'representative') || bounded[0];
-    const representative = segment?.kind === 'representative';
-    const segmentStyle = representative ? ' is-representative' : '';
-    const segmentName = representative ? '代表片段' : '高光';
-    const actionFrames = segment && !representative
-      ? frames.filter(frame => frame.label && frame.at >= segment.at && frame.at < segment.end) : [];
-    const middle = frames[Math.floor(frames.length / 2)];
+    const regularFrames = frames.filter(frame => !frame.label);
+    const stripFrames = regularFrames.length ? regularFrames : frames;
+    const sample = representative(item);
     const timeline = node('div', 'video-timeline');
-    const cover = frames.find(frame => frame.label === '腾空') || frames.find(frame => frame.label) || middle;
+    const cover = previewCover(stripFrames, sample);
     const preview = makePreview(item, cover, timeline, setOrientation);
     const axis = node('div', 'video-axis');
     const ruler = node('div', 'video-ruler');
@@ -401,13 +467,32 @@
       marks.append(mark);
     }
     const track = node('div', 'video-ruler-track');
-    if (segment) {
-      const range = node('span', 'video-highlight-range' + segmentStyle);
+    const picks = node('div', 'video-segments');
+    picks.setAttribute('role', 'group');
+    picks.setAttribute('aria-label', '原速播放片段');
+    const markers = new Map();
+    for (const [segment, kind, name] of [
+      [sample, 'is-representative', '代表片段'],
+      [confirmedHighlight(item), 'is-highlight', '高光时刻'],
+    ]) {
+      if (!segment) continue;
+      const range = node('span', 'video-highlight-range ' + kind);
       range.style.left = segment.at / duration * 100 + '%';
       range.style.width = (segment.end - segment.at) / duration * 100 + '%';
-      range.title = time(segment.at) + '–' + time(segment.end) + ' · ' + segment.label;
       track.append(range);
+      const stamp = detailedTime(segment.at) + '–' + detailedTime(segment.end);
+      const basis = {local: '本地选取', visual: '画面复核', fallback: '兜底预览'}[segment.source];
+      const evidence = [basis, segment.label].filter(Boolean).join(' · ');
+      const marker = button('', () => playSegment(item, preview, timeline, segment), 'video-highlight-marker ' + kind);
+      marker.append(node('strong', '', '▶ ' + name), node('time', '', stamp), node('span', '', evidence));
+      marker.title = '播放' + name + ' · ' + stamp + ' · ' + evidence;
+      marker.setAttribute('aria-label', marker.title);
+      picks.append(marker);
+      markers.set(segment, marker);
     }
+    timeline.selectSegment = current => {
+      for (const [segment, marker] of markers) marker.setAttribute('aria-current', String(segment === current));
+    };
     const scrub = node('input');
     scrub.type = 'range';
     scrub.min = 0;
@@ -430,8 +515,6 @@
     ruler.append(marks, track);
 
     const film = node('div', 'video-film');
-    const regularFrames = frames.filter(frame => !frame.label);
-    const stripFrames = regularFrames.length ? regularFrames : frames;
     for (const [index, frame] of stripFrames.entries()) {
       const start = index === 0 ? 0 : (stripFrames[index - 1].at + frame.at) / 2;
       const end = index === stripFrames.length - 1 ? duration : (frame.at + stripFrames[index + 1].at) / 2;
@@ -491,16 +574,8 @@
       resume = false;
     });
     axis.append(ruler, film, node('div', 'video-playhead'));
-    if (segment) {
-      const marker = button('▶ 播放' + segmentName, () => playSegment(item, preview, timeline, {
-        at: segment.at, end: segment.end, rate: 1, label: segment.label, phases: actionFrames,
-      }), 'video-highlight-marker' + segmentStyle);
-      marker.style.setProperty('--highlight-at', segment.at / duration * 100 + '%');
-      marker.title = time(segment.at) + '–' + time(segment.end) + ' · ' + segment.label;
-      marker.setAttribute('aria-label', '播放' + segmentName + ' · ' + marker.title);
-      axis.append(marker);
-    }
     timeline.append(axis, position);
+    if (markers.size) timeline.append(picks);
     timeline.updatePosition(0);
     const lane = node('div', 'video-lane');
     lane.append(preview.element, timeline);
@@ -604,7 +679,7 @@
     const locked = state.status === 'locked';
     title(locked ? '查看视频' : organized ? '视频整理完成' : '筛选独立视频',
       locked ? '请返回照片页查看整理状态、继续调整或还原。' :
-      state.mixed ? '点击关键帧跳播，放大后可调速。选择会自动保存。完成复核后，在照片页统一确认整理。' :
+      state.mixed ? '悬停封面静音速览，点击代表片段或高光原速播放。选择自动保存，最后回照片页统一确认整理。' :
       organized ? '查看文件的当前位置，或还原这次视频整理。' : '点关键帧跳播。放大后可用时间轴查看片段、调速和开关声音。');
     for (const [label, value] of [
       ['视频总数', items.length], ['已选保留', items.length - held - rejected.length],
@@ -619,7 +694,10 @@
     if (message || state.error) main.append(node('p', 'notice' + (state.error ? ' error' : ''), state.error || message));
     const controls = node('div', 'video-controls');
     const filters = node('div', 'bar');
-    for (const [key, label] of [['all', '全部'], ['review', '待确认'], ['discard', '待删除']]) {
+    const choices = [['all', '全部'], ['review', '待确认'], ['discard', '待删除']];
+    const highlights = items.filter(confirmedHighlight).length;
+    if (highlights) choices.push(['highlight', '有高光 · ' + highlights]);
+    for (const [key, label] of choices) {
       filters.append(button(label, () => { filter = key; draw(); }, filter === key ? 'active' : ''));
     }
     const actions = node('div', 'bar');
@@ -646,12 +724,13 @@
       {kind: 'other', ids: items.filter(item => !used.has(item.id)).map(item => item.id)}];
     let shown = 0;
     for (const group of groups) {
-      const visible = group.ids.map(id => byId.get(id)).filter(item => filter === 'all' || statusOf(item) === filter);
+      const visible = group.ids.map(id => byId.get(id)).filter(item =>
+        filter === 'highlight' ? confirmedHighlight(item) : filter === 'all' || statusOf(item) === filter);
       if (visible.length === 0) continue;
       const wrapper = node('section', 'group');
       const heading = node('div', 'grouphead');
       heading.append(node('h2', '', group.label || {exact: '完全重复', similar: '相同事件 · 可比较', other: '独立事件'}[group.kind]),
-                     node('small', '', group.ids.length + ' 段'));
+                     node('small', '', visible.length + ' 段'));
       wrapper.append(heading, ...visible.map(card));
       main.append(wrapper);
       shown += visible.length;

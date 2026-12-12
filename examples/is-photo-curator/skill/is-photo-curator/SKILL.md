@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Review mixed photos and videos, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
 # is-photo-curator
@@ -41,6 +41,8 @@ Use the bundled HTML and programs on the device holding the photos. In Codex, us
 ## Mixed photo and video folders
 
 After scanning, use **视频** in the same workbench to review only classified standalone videos. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
+
+For recording curation, follow the [video review protocol](references/video-review.md) to compare small local contact sheets, choose representative windows and confirm only supported highlights. If the user selected a standalone **独立视频** folder, use `video-review` directly. Do not scan its parent. A request to open an existing desk alone does not require rejudging saved choices.
 
 Leave manual choices intact. Only the user completes video review and confirms the combined summary on the photo page. A held clip or a failed preview stays in place. The shared journal restores the original locations and any supported Diffusion manifest changes.
 
