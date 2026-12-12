@@ -53,6 +53,10 @@ let map
 let tourRequested = false
 // Fragments stay in the browser. A link alone grants no access to a pilot place.
 let requestedPlace = /^#place=([a-f0-9-]{36})$/.exec(location.hash)?.[1]
+const approved = () => [...state.live, ...(state.neighbors || [])]
+const queued = () => [...state.queue, ...(state.neighborQueue || [])]
+const titleOf = (v) =>
+  escape(v.place?.title || (v.source === 'neighbor' ? 'Simulated neighbor' : 'Unplaced visit'))
 const reviewer = () => state.me?.role === 'reviewer'
 const sample = () => !state.me || focusDemo
 const on = (id, fn) => {
@@ -164,13 +168,13 @@ function go(target) {
 }
 function render() {
   const me = state.me
-  $('edition').textContent = (hosted ? 'Shared pilot' : 'Local practice') + ' · v0.2'
+  $('edition').textContent = (hosted ? 'Shared pilot' : 'Local practice') + ' · v0.3'
   $('tabs').innerHTML =
     '<button id="map">Explore</button>' +
     (me
       ? '<button id="drives">My drives</button>' +
         (reviewer()
-          ? '<button id="review">Review <b>' + (state.queue.length + sceneQueue().length) + '</b></button>'
+          ? '<button id="review">Review <b>' + (queued().length + sceneQueue().length) + '</b></button>'
           : '')
       : '<button id="learn">How to contribute</button>')
   $(screen)?.setAttribute('aria-current', 'page')
@@ -226,6 +230,9 @@ function showMap() {
     focusDemo = !focusDemo
     select(null)
   })
+  $('routes').title = state.neighbors?.length
+    ? many(state.neighbors.length, 'reviewed neighbor')
+    : 'Explore two simulated routes or open local videos'
   $('browse').textContent = '☷  ' + many(group.length, 'place')
   $('count').textContent =
     many(
@@ -238,7 +245,7 @@ function showMap() {
   $('next').disabled = $('prev').disabled = group.length < 2
   if (!p) {
     $('story').innerHTML =
-      '<div class="vacant"><span class="eyebrow">Field pilot · 02</span><h1>Start a place history</h1><p>Choose a moment on a drive. Add a location now or later. Once another reviewer approves it, the first pin will appear here.</p><button class="primary" id="first">Add a drive</button> <button id="examples">See examples</button></div>'
+      '<div class="vacant"><span class="eyebrow">Field pilot · 03</span><h1>Start a place history</h1><p>Choose a moment on a drive. Add a location now or later. Once another reviewer approves it, the first pin will appear here.</p><button class="primary" id="first">Add a drive</button> <button id="examples">See examples</button></div>'
     on('examples', () => {
       focusDemo = true
       select(null)
@@ -600,7 +607,7 @@ async function exportPlace(p) {
   )
 }
 
-function auth(mode) {
+function auth(mode, afterSignIn) {
   const join = mode === 'join'
   dialog(
     '<div class="eyebrow">' +
@@ -623,7 +630,7 @@ function auth(mode) {
       '</button>' +
       (join && hosted ? inviteHelp : ''),
   )
-  on('toggle', () => auth(join ? 'login' : 'join'))
+  on('toggle', () => auth(join ? 'login' : 'join', afterSignIn))
   $('auth').onsubmit = fence(async () => {
     const data = await api(
       mode,
@@ -635,15 +642,16 @@ function auth(mode) {
       sequence++
       close()
       state = empty
-      keyCard(data.key)
+      keyCard(data.key, afterSignIn)
     } else {
       close()
       await sync(true)
-      if (location.hash === '#review' && reviewer()) go('review')
+      if (afterSignIn && state.me) afterSignIn()
+      else if (location.hash === '#review' && reviewer()) go('review')
     }
   })
 }
-function keyCard(key) {
+function keyCard(key, afterSignIn) {
   dialog(
     '<div class="eyebrow">Shown once</div><h2>Keep your access key</h2>' +
       '<p>Save this in a password manager. You need it to sign in on other devices. Anyone with this key controls your account.</p>' +
@@ -659,6 +667,7 @@ function keyCard(key) {
   const finish = async () => {
     close()
     await refresh()
+    if (state.me) afterSignIn?.()
   }
   on('saved', finish)
 }
@@ -749,7 +758,7 @@ function shapeDialog(v, adding = false, example = false) {
   const reviewing = !example && !adding && pending && reviewer() && !owner
   const remove = !example && !adding && (owner || reviewer()) && !reviewing
   const ref = adding || example ? null : { id: v.id, base: v.scene.revision, offer: v.scene.offer }
-  const place = example ? 'Fictional crossing' : escape(v.place.title)
+  const place = example ? 'Fictional crossing' : titleOf(v)
   const title = example
     ? 'Fictional example · generated grid'
     : adding
@@ -895,7 +904,7 @@ function library() {
   const mine = state.mine
   const find = (id) => mine.find((v) => v.id === id)
   $('desk').innerHTML =
-    '<div class="eyebrow">Only you</div><h1>My drives</h1>' +
+    '<div class="eyebrow">Only you</div><h1>My drives</h1><button id="myRoutes">⇄ Explore neighbor drives</button>' +
     '<p>Reopen a visit for GPS or corrections. Approval of a replacement removes any attached 3D. After visit approval, optionally add a <a class="atlas-link" href="' +
     docs +
     '/MODEL.md" target="_blank" rel="noopener noreferrer">coarse 3D scene ↗</a> for separate review.</p>' +
@@ -919,9 +928,9 @@ function library() {
                 '<section class="record"><div><span class="eyebrow">' +
                 escape(v.status) +
                 (v.reason ? ' · ' + escape(v.reason) : '') +
-                (v.publishedRevision ? ' · v' + v.publishedRevision + ' on map' : '') +
+                (v.publishedRevision ? ' · v' + v.publishedRevision + ' shared' : '') +
                 '</span><h2>' +
-                escape(v.place?.title || 'Unplaced visit') +
+                titleOf(v) +
                 '</h2>' +
                 '<strong>' +
                 date(v.day) +
@@ -953,9 +962,10 @@ function library() {
       })
       .join('') ||
       '<div class="card"><h2>Keep a moment from your next drive</h2><p>Choose up to four clips from the same trip. GPS can come later.</p><button id="start" class="primary">Choose a drive</button></div>')
+  on('myRoutes', routes)
   on('start', () => edit())
   each('addshape', (id) => shapeDialog(find(id), true))
-  each('ownshape', (id) => shapeDialog(state.live.find((r) => r.id === id)))
+  each('ownshape', (id) => shapeDialog(approved().find((r) => r.id === id)))
   each('another', (id) => edit({ drive: state.drives.find((d) => d.id === id) }))
   each('edit', (id) => edit({ visit: find(id) }))
   each('withdraw', (id) =>
@@ -985,12 +995,12 @@ function library() {
               v.revision +
               ' · ' +
               escape(v.status) +
-              (v.publishedRevision === v.revision ? ' · On map' : '') +
+              (v.publishedRevision === v.revision ? ' · Shared' : '') +
               '</h3>' +
               '<p>' +
               date(v.day) +
               ' · ' +
-              escape(v.place?.title || 'Unplaced') +
+              titleOf(v) +
               ' · ' +
               v.moment +
               ' s</p>' +
@@ -1019,42 +1029,46 @@ function progress() {
 }
 
 function sceneQueue() {
-  return state.live.filter((v) => v.scene?.status === 'pending' && !state.mine.some((m) => m.id === v.id))
+  return approved().filter((v) => v.scene?.status === 'pending' && !state.mine.some((m) => m.id === v.id))
 }
 function review() {
   const card = (v, pending) => {
-    const match = state.live.filter((r) => r.place.id === v.place.id)
-    const nearby = state.live.filter(
-      (r) =>
-        r.place.id !== v.place.id &&
-        r.feature === v.feature &&
-        Math.abs(r.place.lat - v.place.lat) < 0.011 &&
-        Math.abs(r.place.lon - v.place.lon) < 0.011,
-    )
+    const match = !v.place ? [] : state.live.filter((r) => r.place.id === v.place.id)
+    const nearby = !v.place
+      ? []
+      : state.live.filter(
+          (r) =>
+            r.place.id !== v.place.id &&
+            r.feature === v.feature &&
+            Math.abs(r.place.lat - v.place.lat) < 0.011 &&
+            Math.abs(r.place.lon - v.place.lon) < 0.011,
+        )
     return (
       '<article class="card record"><div><span class="eyebrow">' +
       escape(v.alias) +
       ' · ' +
       date(v.day) +
       '</span><h2>' +
-      escape(v.place.title) +
+      titleOf(v) +
       '</h2>' +
       details(v) +
-      (pending
-        ? '<small>' +
-          many(match.length, 'visit') +
-          ' here' +
-          (nearby.length
-            ? ' · Nearby, separate places include ' +
-              escape(
-                nearby
-                  .slice(0, 3)
-                  .map((r) => r.place.title)
-                  .join(', '),
-              )
-            : '') +
-          '</small>'
-        : '') +
+      (!v.place
+        ? '<small>Simulated pairing only · no location, revisit credit or map export.</small>'
+        : pending
+          ? '<small>' +
+            many(match.length, 'visit') +
+            ' here' +
+            (nearby.length
+              ? ' · Nearby, separate places include ' +
+                escape(
+                  nearby
+                    .slice(0, 3)
+                    .map((r) => r.place.title)
+                    .join(', '),
+                )
+              : '') +
+            '</small>'
+          : '') +
       '</div><div class="row">' +
       (pending
         ? '<button data-approve="' +
@@ -1065,7 +1079,9 @@ function review() {
         : (v.scene?.status === 'approved' ? '<button data-checkshape="' + v.id + '">View 3D</button>' : '') +
           '<button class="danger" data-remove="' +
           v.id +
-          '">Remove from map</button>') +
+          '">' +
+          (v.place ? 'Remove from map' : 'Remove from neighbors') +
+          '</button>') +
       '</div></article>'
     )
   }
@@ -1076,11 +1092,13 @@ function review() {
     handoff +
     '<div class="row"><button id="makeInvite">Invite contributor</button><button id="makeReviewer">Invite reviewer</button><button id="members">Manage access</button></div>' +
     progress() +
-    '<p>Check the place, feature, privacy and possible duplicates. Confirm ambiguous matches with the contributor. Approval shares a report with the pilot and allows attributed exports. It does not verify road conditions.</p>' +
+    '<p>Check the place, feature, privacy and possible duplicates. Confirm ambiguous matches with the contributor. Approval shares a report with the pilot. Only placed reports can be exported. It does not verify road conditions.</p>' +
     '<h3>Awaiting review · ' +
-    state.queue.length +
+    queued().length +
     '</h3>' +
-    (state.queue.map((v) => card(v, true)).join('') || '<p>No submissions from other drivers.</p>') +
+    (queued()
+      .map((v) => card(v, true))
+      .join('') || '<p>No submissions from other drivers.</p>') +
     (sceneQueue().length
       ? '<h3>3D for separate review · ' +
         sceneQueue().length +
@@ -1091,7 +1109,7 @@ function review() {
               '<button data-checkshape="' +
               v.id +
               '">Review 3D · ' +
-              escape(v.place.title) +
+              titleOf(v) +
               ' · @' +
               escape(v.alias) +
               '</button>',
@@ -1101,8 +1119,14 @@ function review() {
     '<h3>On the map · ' +
     state.live.length +
     '</h3>' +
-    state.live.map((v) => card(v, false)).join('')
-  each('checkshape', (id) => shapeDialog(state.live.find((v) => v.id === id)))
+    state.live.map((v) => card(v, false)).join('') +
+    (state.neighbors?.length
+      ? '<h3>Simulated neighbors · ' +
+        state.neighbors.length +
+        '</h3>' +
+        state.neighbors.map((v) => card(v, false)).join('')
+      : '')
+  each('checkshape', (id) => shapeDialog(approved().find((v) => v.id === id)))
   async function invite(role) {
     const { invite, id } = await api('invite', { role })
     dialog(
@@ -1152,26 +1176,34 @@ function review() {
     await sync(true)
     notify(
       decision === 'approve'
-        ? 'Visit added to the map.'
+        ? v.place
+          ? 'Visit added to the map.'
+          : 'Drive added to simulated neighbors.'
         : decision === 'return'
           ? 'Sent back to the contributor.'
-          : 'Visit removed from the map.',
+          : v.place
+            ? 'Visit removed from the map.'
+            : 'Drive removed from simulated neighbors.',
     )
   }
   each('approve', (id) =>
     decide(
-      state.queue.find((v) => v.id === id),
+      queued().find((v) => v.id === id),
       'approve',
     ),
   )
   for (const action of ['return', 'remove'])
     each(action, (id) => {
-      const v = (action === 'return' ? state.queue : state.live).find((x) => x.id === id)
+      const v = (action === 'return' ? queued() : approved()).find((x) => x.id === id)
       dialog(
         '<h2>' +
-          (action === 'return' ? 'Return to contributor' : 'Remove from map') +
+          (action === 'return'
+            ? 'Return to contributor'
+            : v.place
+              ? 'Remove from map'
+              : 'Remove from neighbors') +
           '</h2><p>' +
-          escape(v.place.title) +
+          titleOf(v) +
           ' · v' +
           v.revision +
           (action === 'remove' ? '. This also cancels any newer pending review.' : '') +
@@ -1257,6 +1289,7 @@ function about() {
     '<div class="eyebrow">Road Atlas · Pilot</div><h2>What changed on your route?</h2>' +
       '<p><strong>Explore.</strong> Rotate the globe or open the place list. Compare visits from different days. The illustrations interpret the light in each clip. They are artwork, never evidence of street geometry.</p>' +
       '<p><strong>Join.</strong> Ask a pilot reviewer for a single-use code. Save your access key. After parking, select one to four simultaneous videos and mark a moment.</p>' +
+      '<p><strong>Neighbor drives.</strong> Switch at matching progress on a clearly marked simulation. When you supply GPS, only recorded tracks appear. Simulations never count as a revisit.</p>' +
       '<p><strong>Add context later.</strong> Save a private visit now, then add a GPX, CSV or JSON track in My drives. You can also place a pin by hand or revisit an existing place.</p>' +
       '<p><strong>Share with care.</strong> Your drive fingerprint, duration and structured records are stored on the server. Precise tracks, source clips and audio stay with you. Use an alias and avoid sensitive locations. Dates and coarse pins can still identify you.</p>' +
       '<p>Another reviewer must approve each contribution. Participants can download the shared record under CC BY 4.0. Withdrawal stops future distribution here. Prior copies remain. Never use these observations to guide driving.</p>' +
@@ -1276,9 +1309,25 @@ function cinema(kind) {
 function replay() {
   release = mountReplay(cinema('local-screen'), { close })
 }
+async function routes() {
+  const [{ mountRoutes }] = await Promise.all([import('./routes.js'), state.me ? sync() : null])
+  if (modal.open) return
+  release = mountRoutes(cinema('routes-screen'), {
+    visits: state.neighbors || [],
+    placedDrives: state.drives.filter((d) => d.hasPlacement).map((d) => d.fingerprint),
+    close: () => {
+      close()
+      if (location.hash === '#routes') history.replaceState(null, '', location.pathname)
+    },
+    contribute: (options) => (state.me ? edit(options) : auth('join', () => edit(options))),
+    openShape: (v) => shapeDialog(v),
+  })
+}
+on('routes', routes)
 on('replay', replay)
 on('about', about)
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#routes' && !modal.open) return routes()
   const id = /^#place=([a-f0-9-]{36})$/.exec(location.hash)?.[1]
   if (!id || modal.open) return
   requestedPlace = id
@@ -1299,6 +1348,7 @@ refresh().then(() => {
     showMap()
   } else if (location.hash === '#shape') shapeDialog(null, false, true)
   else if (location.hash === '#open') replay()
+  else if (location.hash === '#routes') routes()
   else if (location.hash === '#join' && !state.me) auth('join')
   else if (location.hash === '#review') {
     if (reviewer()) go('review')

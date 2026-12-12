@@ -56,7 +56,7 @@ const choices = {
   weather: ['unknown', 'dry', 'rain', 'snow', 'fog'],
   light: ['unknown', 'day', 'dusk', 'night'],
   approach: ['unknown', 'N', 'E', 'S', 'W'],
-  source: ['manual', 'gps', 'revisit', 'unplaced'],
+  source: ['manual', 'gps', 'revisit', 'unplaced', 'neighbor'],
 }
 
 function fieldsForDrive(input, duration) {
@@ -75,7 +75,10 @@ function fieldsForDrive(input, duration) {
     check(allowed.includes(input[field]), 'Invalid ' + field + '.')
     fields[field] = input[field]
   }
-  check((place === null) === (fields.source === 'unplaced'), 'The place must match the location source.')
+  check(
+    (place === null) === ['unplaced', 'neighbor'].includes(fields.source),
+    'The place must match the location source.',
+  )
   if (place === null) return fields
   shape(place, ['id', 'title', 'lat', 'lon'])
   const { id, title, lat, lon } = place
@@ -150,8 +153,13 @@ const visitQuery = `SELECT v.id, v.drive_id, v.published, d.owner, a.alias,
   JOIN atlas_members a ON a.id=d.owner
   JOIN atlas_versions r ON r.visit_id=v.id`
 const current = 'r.revision=v.revision'
-const published =
-  "r.revision=v.published AND r.status='approved' AND r.license='CC-BY-4.0' AND r.place_id IS NOT NULL"
+const neighbor = "r.place_id IS NULL AND json_extract(r.snapshot,'$.source')='neighbor'"
+const activeNeighbors = `SELECT v.id, r.revision FROM atlas_visits v
+  JOIN atlas_versions r ON r.visit_id=v.id
+  WHERE v.drive_id=? AND ${neighbor}
+  AND (r.revision=v.published OR (r.revision=v.revision AND r.status='pending'))`
+const published = `r.revision=v.published AND r.status='approved' AND r.license='CC-BY-4.0'
+  AND (r.place_id IS NOT NULL OR (${neighbor}))`
 
 function visit(row) {
   return {
@@ -353,6 +361,24 @@ export class Atlas {
     return {}
   }
 
+  // A GPS track applies to the drive. A pin or revisit describes just that
+  // observation. Keep the distinction even if the latest draft is unplaced.
+  placementHistory(owner) {
+    const drives = new Set()
+    const visits = new Set()
+    for (const row of this.sql(
+      `SELECT v.id, v.drive_id, MAX(json_extract(r.snapshot,'$.source')='gps') AS gps
+       FROM atlas_drives d JOIN atlas_visits v ON v.drive_id=d.id
+       JOIN atlas_versions r ON r.visit_id=v.id
+       WHERE d.owner=? AND r.place_id IS NOT NULL GROUP BY v.id, v.drive_id`,
+      owner,
+    )) {
+      if (row.gps) drives.add(row.drive_id)
+      visits.add(row.id)
+    }
+    return { drives, visits }
+  }
+
   state(actor) {
     if (!actor) return { me: null, drives: [], mine: [], queue: [], live: [] }
     const drives = this.sql(
@@ -363,14 +389,17 @@ export class Atlas {
       visitQuery + ' WHERE ' + current + ' AND d.owner=? ORDER BY v.rowid DESC',
       actor.id,
     ).map(visit)
-    const queue =
+    const placed = this.placementHistory(actor.id)
+    for (const drive of drives) if (placed.drives.has(drive.id)) drive.hasPlacement = true
+    for (const item of mine) if (placed.visits.has(item.id)) item.hasPlacement = true
+    const pending =
       actor.role === 'reviewer'
         ? this.sql(
             visitQuery + ' WHERE ' + current + " AND d.owner<>? AND r.status='pending' ORDER BY v.rowid",
             actor.id,
           ).map(publicVisit)
         : []
-    const live = this.sql(visitQuery + ' WHERE ' + published + ' ORDER BY v.rowid').map(publicVisit)
+    const approved = this.sql(visitQuery + ' WHERE ' + published + ' ORDER BY v.rowid').map(publicVisit)
     const scenes = new Map(
       this.sql(
         `SELECT s.visit_id, s.revision,s.offer,s.status
@@ -381,11 +410,18 @@ export class Atlas {
         actor.role,
       ).map((row) => [row.visit_id, row]),
     )
-    for (const row of [...mine, ...live]) {
+    for (const row of [...mine, ...approved]) {
       const item = scenes.get(row.id)
       if (item) row.scene = { offer: item.offer, revision: item.revision, status: item.status }
     }
-    return { me: identity(actor), drives, mine, queue, live }
+    const queue = pending.filter((row) => row.place)
+    const live = approved.filter((row) => row.place)
+    const neighborQueue = pending.filter((row) => !row.place && row.source === 'neighbor')
+    const neighbors = approved.filter((row) => !row.place && row.source === 'neighbor')
+    const result = { me: identity(actor), drives, mine, queue, live }
+    if (neighborQueue.length) result.neighborQueue = neighborQueue
+    if (neighbors.length) result.neighbors = neighbors
+    return result
   }
 
   drive(body, actor) {
@@ -460,6 +496,31 @@ export class Atlas {
     }
   }
 
+  checkNeighbor(owner, driveId, id, sharing) {
+    const placed = this.placementHistory(owner)
+    if (placed.drives.has(driveId) || placed.visits.has(id))
+      conflict('Keep the recorded location. This observation cannot use simulated adjacency.')
+    // A neighbor represents a recording, not each of its moments. No drive
+    // identifier needs to leave its owner's account to enforce this.
+    if (sharing && this.one(activeNeighbors + ' AND v.id<>? LIMIT 1', driveId, id))
+      conflict('This drive already has a shared or pending neighbor. Edit that visit instead.')
+  }
+
+  retireNeighbors(driveId, id, wholeDrive) {
+    // Revoke the old scene and invalidate outstanding reviews in the same
+    // transaction as the location edit, including private corrections.
+    for (const row of this.sql(activeNeighbors, driveId)) {
+      if (!wholeDrive && row.id !== id) continue
+      this.sql('DELETE FROM atlas_scenes WHERE visit_id=? AND revision=?', row.id, row.revision)
+      this.sql('UPDATE atlas_visits SET published=NULL WHERE id=? AND published=?', row.id, row.revision)
+      this.sql(
+        "UPDATE atlas_versions SET status='removed',reason='location',reviewer=NULL WHERE visit_id=? AND revision=?",
+        row.id,
+        row.revision,
+      )
+    }
+  }
+
   save(body, actor) {
     shape(body, ['id', 'driveId', 'base', 'submit', 'consent', 'fields'])
     const { driveId, base, submit, consent } = body
@@ -479,17 +540,21 @@ export class Atlas {
       if (prior.revision !== base) stale()
     }
     const fields = fieldsForDrive(body.fields, drive.duration)
-    if (submit) check(consent && fields.place, 'Confirm a place and sharing rights under CC BY 4.0.')
+    const simulated = fields.source === 'neighbor'
+    if (submit)
+      check(consent && (fields.place || simulated), 'Confirm a place or simulation and CC BY 4.0 sharing.')
     this.resolvePlace(fields, actor)
     this.uniquePlace(fields, driveId, id)
+    if (simulated) this.checkNeighbor(actor.id, driveId, id, submit)
+    else this.retireNeighbors(driveId, id, fields.source === 'gps')
     const next = base + 1
     if (creating) {
       this.sql('INSERT INTO atlas_visits(id,drive_id,revision) VALUES (?,?,?)', id, driveId, next)
     } else {
       this.sql('UPDATE atlas_visits SET revision=? WHERE id=? AND revision=?', next, id, base)
     }
-    // Only the exact submitted version can be approved. Edits never replace
-    // or conceal an existing public snapshot without a separate decision.
+    // Only the exact submitted version can be approved. Placed snapshots
+    // stay visible while a correction awaits its own review.
     this.sql(
       `INSERT INTO atlas_versions(visit_id,revision,place_id,snapshot,status,license)
       VALUES (?,?,?,?,?,?)`,
@@ -607,7 +672,9 @@ export class Atlas {
     if (row.owner === actor.id) fail(403, 'Another reviewer must review your work.')
     if (row.revision !== base || row.status !== 'pending' || row.license !== CC_BY) stale()
     if (decision === 'approve') {
-      this.uniquePlace(JSON.parse(row.snapshot), row.drive_id, id)
+      const fields = JSON.parse(row.snapshot)
+      if (fields.source === 'neighbor') this.checkNeighbor(row.owner, row.drive_id, id, true)
+      else this.uniquePlace(fields, row.drive_id, id)
       this.sql('DELETE FROM atlas_scenes WHERE visit_id=?', id)
       this.sql('UPDATE atlas_visits SET published=? WHERE id=? AND revision=?', base, id, base)
     }

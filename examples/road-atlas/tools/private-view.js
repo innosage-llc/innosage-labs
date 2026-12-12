@@ -12,6 +12,7 @@ function sources() {
   return [
     'identity',
     'locate',
+    'route-gps',
     'journey-data',
     'journey-renderer',
     'journey-track',

@@ -1,5 +1,7 @@
 import { readBookmark } from './bookmark.js'
-import { parseTrack, locate } from './locate.js'
+import { parseTrack } from './locate.js'
+import { gpsHint } from './gps-hints.js'
+import { gpsLayout } from './route-gps.js'
 import { offerPanorama } from './panorama.js'
 import { driveFingerprint } from './identity.js'
 export { driveFingerprint }
@@ -43,6 +45,7 @@ const choices = {
   light: { unknown: 'Unknown', day: 'Day', dusk: 'Dusk', night: 'Night' },
   source: {
     unplaced: 'Place later',
+    neighbor: 'Simulated neighbor',
     manual: 'Approximate coordinates',
     gps: 'GPS file',
     revisit: 'Existing place',
@@ -71,8 +74,22 @@ function abstractFrame(videos) {
   return bars.map((v) => Math.round(v / (4 * 48 * videos.length * 17)))
 }
 
-export function mountEditor(element, { api, state, drive, visit, place, restore, done, cancel }) {
+export function mountEditor(
+  element,
+  { api, state, drive, visit, place, restore, neighbor, fromRoute, done, cancel },
+) {
   const seed = restore || visit
+  const prior = state.mine.find((v) => v.id === visit?.id) || visit
+  const publishedNeighbors = new Set(state.neighbors?.map((v) => v.id))
+  const neighboringDrives = new Set(
+    state.mine
+      .filter(
+        (v) =>
+          v.id !== visit?.id &&
+          (publishedNeighbors.has(v.id) || (v.source === 'neighbor' && v.status === 'pending')),
+      )
+      .map((v) => v.driveId),
+  )
   let identity = drive || state.drives.find((d) => d.id === visit?.driveId)
   let moment = seed?.moment ?? 0,
     profile = seed?.profile ?? null
@@ -88,6 +105,7 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
     seekTimer,
     trackToken = 0,
     trackFile = null
+  let embedded = false
   let track = null,
     trackError = '',
     fileLoading = false,
@@ -155,11 +173,18 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
       </div>
     </section>
     <section aria-label="Location">
-      <div class="ra-row"><h3>Where was it?</h3><span class="ra-chip">0.01° precision</span></div>
+      <div class="ra-row"><h3>Where was it?</h3><span class="ra-chip" data-role="precision"></span></div>
       <div class="ra-pair">
         <label>Location source<select id="ra-source"></select></label>
         <label data-role="titlebox" hidden>Place name<input id="ra-title" placeholder="Public crossing or landmark" maxlength="48" autocomplete="off"></label>
         <label data-role="existingbox" hidden>Join this place<select id="ra-existing"></select></label>
+      </div>
+      <div class="ra-neighbor" data-role="neighbor" hidden>
+        <div>
+          <strong>No GPS? Ride beside another drive</strong>
+          <small id="ra-neighbor-info">After independent review, members can explore your observation beside another drive. This simulated route stays off the geographic map and never counts as a revisit. You can add GPS later.</small>
+        </div>
+        <button type="button" id="ra-neighbor" aria-describedby="ra-neighbor-info">Use simulated route</button>
       </div>
       <div class="ra-pair" data-role="manual" hidden>
         <label>Latitude<input id="ra-lat" type="number" step="any" min="-90" max="90" placeholder="−90 to 90"></label>
@@ -175,9 +200,10 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
           <span><strong>Choose a GPS track</strong><small>GPX, CSV or JSON · Up to 8 MiB</small></span>
           <input id="ra-track" type="file" accept=".gpx,.csv,.json">
         </label>
-        <small>GPX and other absolute times need a zoned start. For relative seconds use t, lat, lon. A positive correction moves fixes later in the video.</small>
+        <small>GPX and other absolute times need a zoned start. For relative seconds use t, lat, lon. A positive correction moves fixes later in the video. We use the last recorded fix within the current segment and round it to 0.01° before sharing.</small>
       </div>
       <p class="ra-status" data-role="placement" aria-live="polite"></p>
+      <p class="ra-warning" data-role="removal" aria-live="polite"></p>
     </section>
     <section class="ra-preview" aria-label="Contribution preview">
       <h3>Record preview</h3>
@@ -223,11 +249,13 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
         : identity
           ? 'Add another moment'
           : 'Add a drive'
-  part('intro').textContent = visit?.publishedRevision
-    ? 'The approved version stays public until a reviewer accepts your changes or you withdraw it.'
-    : visit
-      ? 'Correct the details or attach a track. The saved brightness profile stays with this moment.'
-      : 'Review after parking. Choose a moment and save privately, even if the location comes later.'
+  part('intro').textContent = publishedNeighbors.has(visit?.id)
+    ? 'Your approved simulation stays visible during review. Saving with any other location source removes it immediately.'
+    : visit?.publishedRevision
+      ? 'The approved version stays public until a reviewer accepts your changes or you withdraw it.'
+      : visit
+        ? 'Correct the details or attach a track. The saved brightness profile stays with this moment.'
+        : 'Review after parking. Choose a moment and save privately, even if the location comes later.'
   part('cliplabel').textContent = visit
     ? 'Reopen the same clips to change the moment'
     : identity
@@ -243,16 +271,36 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
   }
   $('day').value = seed?.day || ''
   $('day').max = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
-  $('source').value = place ? 'revisit' : seed?.source || 'unplaced'
+  $('source').value = place
+    ? 'revisit'
+    : seed?.source || (fromRoute?.gps ? 'gps' : neighbor ? 'neighbor' : 'unplaced')
   $('existing').value = place?.id || seed?.place?.id || ''
   $('title').value = seed?.place?.title || ''
   $('lat').value = seed?.place?.lat ?? ''
   $('lon').value = seed?.place?.lon ?? ''
   const bars = Array.from({ length: 32 }, () => part('bars').appendChild(document.createElement('i')))
 
+  function neighborBlock() {
+    if (trackFile || fileLoading || trackError || track)
+      return 'A GPS track is attached. Check its timing and fixes before sharing.'
+    if (embedded) return 'Possible location or telemetry tags. Export a timed GPS track to place this drive.'
+    if (identity?.hasPlacement || drive?.hasPlacement)
+      return 'This drive already has GPS history. Simulated routes are unavailable.'
+    if (prior?.hasPlacement || prior?.place || seed?.place)
+      return 'This observation has a location history. Simulated routes are unavailable.'
+    if (neighboringDrives.has(identity?.id))
+      return 'This drive already has a simulated neighbor in review or on display. Edit that observation in My drives.'
+    return ''
+  }
+
   function location() {
     const source = $('source').value
     if (source === 'unplaced') return null
+    if (source === 'neighbor') {
+      const blocked = neighborBlock()
+      assert(!blocked, blocked)
+      return null
+    }
     if (source === 'revisit') {
       const existing = places.get($('existing').value)
       assert(existing, 'Select an existing place to revisit.')
@@ -264,7 +312,7 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
       assert(!fileLoading, 'Reading your track…')
       assert(!trackError, trackError)
       if (track) {
-        const fix = locate(track, moment)
+        const fix = track.at(moment)
         assert(fix, 'No supported GPS fix here. Check timing, gaps or a different moment.')
         coords = coarse(fix.lat, fix.lon)
       } else {
@@ -302,39 +350,59 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
   }
 
   function sync() {
+    const blocked = neighborBlock()
+    $('source').querySelector('option[value="neighbor"]').disabled = !!blocked
+    // A clip fingerprint may resolve to a known drive after the editor opens.
+    if (blocked && $('source').value === 'neighbor') {
+      $('source').value = 'unplaced'
+      $('consent').checked = false
+    }
     const source = $('source').value
+    const simulated = source === 'neighbor'
+    const unplaced = source === 'unplaced'
     const existing = source === 'revisit' && places.get($('existing').value)
     $('feature').disabled = !!existing
     if (existing) $('feature').value = existing.feature
     part('existingbox').hidden = source !== 'revisit'
     part('manual').hidden = source !== 'manual'
     part('gps').hidden = source !== 'gps'
-    part('titlebox').hidden = source === 'unplaced' || source === 'revisit'
+    part('titlebox').hidden = source !== 'manual' && source !== 'gps'
+    part('precision').textContent = simulated ? 'Simulation only' : unplaced ? 'No pin' : '0.01° precision'
+    part('neighbor').hidden = !!blocked || !(unplaced || simulated)
+    $('neighbor').disabled = !!blocked
+    $('neighbor').setAttribute('aria-pressed', String(simulated))
+    part('removal').textContent =
+      (!simulated && publishedNeighbors.has(visit?.id)) ||
+      (source === 'gps' && neighboringDrives.has(identity?.id))
+        ? 'Saving now removes this drive’s simulated neighbor and any attached 3D, even if you save privately.'
+        : ''
     let p,
       message,
       problem = false
     try {
       p = location()
-      message = !p
-        ? 'Private until you add a place and submit for review.'
-        : (p.id ? 'Existing place · ' : 'New place · ') +
+      if (simulated) message = 'Submit for separate review or keep a private draft. No coordinates are sent.'
+      else if (!p) message = blocked || 'Private until you choose a location source and submit for review.'
+      else
+        message =
+          (p.id ? 'Existing place · ' : 'New place · ') +
           position(p) +
           (source === 'gps'
             ? track
-              ? ' · Check this fix against the video.'
+              ? ' · Recorded fix at ' + clock(track.at(moment).t) + ' · Check against the video.'
               : ' · Saved GPS placement'
             : '')
     } catch (e) {
       problem = true
       message = e.message
       // Let the user inspect a newly loaded fix before naming the crossing.
-      const fix = source === 'gps' && track && locate(track, moment)
+      const fix = source === 'gps' && track?.at(moment)
       if (fix) message = position(coarse(fix.lat, fix.lon)) + ' · ' + message
     }
     status('placement', message, problem)
     const ready = !busy && !pending && !playing && !seeking && !!identity && !!profile
     $('private').disabled = !ready || problem
-    $('submit').disabled = !ready || !p || !$('consent').checked
+    $('submit').disabled = !ready || problem || (!p && !simulated) || !$('consent').checked
     $('cancel').disabled = busy
     part('scrub').hidden = !videos.length || pending
     part('pointer').hidden = !videos.length || pending || !!seed
@@ -348,7 +416,7 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
     part('bars').hidden = !profile
     const labels = ['feature', 'condition', 'approach', 'weather', 'light'].map((k) => choices[k][$(k).value])
     part('summary').textContent = [
-      p?.title || (problem ? 'Check location' : 'Unplaced'),
+      p?.title || (problem ? 'Check location' : simulated ? choices.source.neighbor : 'Unplaced'),
       $('day').value || 'Choose a day',
       ...labels.filter((x) => x !== 'Unknown'),
     ].join(' · ')
@@ -372,10 +440,12 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
     trackError = ''
     if (trackText) {
       try {
-        track = parseTrack(trackText, {
+        const points = parseTrack(trackText, {
           videoStartUtc: $('start').value.trim() || null,
           offsetS: $('offset').value,
         })
+        assert(identity, 'Choose clips to check GPS alignment.')
+        track = gpsLayout([{ points, duration: seconds }])[0]
       } catch (e) {
         trackError = e.message
       }
@@ -383,9 +453,10 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
     revise()
   }
 
-  $('track').onchange = async () => {
+  $('track').onchange = () => attachTrack($('track').files[0])
+  async function attachTrack(file) {
     const token = ++trackToken
-    trackFile = $('track').files[0]
+    trackFile = file
     fileLoading = !!trackFile
     trackText = ''
     align()
@@ -420,6 +491,10 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
   ])
     $(id).oninput = revise
   $('consent').onchange = sync
+  $('neighbor').onclick = () => {
+    $('source').value = $('source').value === 'neighbor' ? 'unplaced' : 'neighbor'
+    revise()
+  }
 
   function pause() {
     playing = false
@@ -494,13 +569,25 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
   }
 
   const requested = identity
-  async function load(files) {
+  let opened = false
+  async function load(files, initialMoment = 0) {
     if (closed || busy || !files.length) return
     release()
+    if (opened && !requested && trackFile) {
+      trackToken++
+      trackFile = track = null
+      fileLoading = false
+      trackText = trackError = ''
+      $('track').value = ''
+      $('start').value = ''
+      $('offset').value = '0'
+    }
+    opened = true
     media = new AbortController()
     const { signal } = media
     profile = null
     identity = null
+    track = null
     pending = true
     revise()
     status('bookmark-status', '')
@@ -511,12 +598,16 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
         files.every((f) => /^video\//.test(f.type) || /\.(?:mov|mp4|m4v|webm)$/i.test(f.name)),
         'Use local MP4, MOV or WebM clips.',
       )
-      const fingerprint = await driveFingerprint(files)
+      const [fingerprint, hints] = await Promise.all([
+        driveFingerprint(files),
+        Promise.all(files.map(gpsHint)),
+      ])
       if (signal.aborted) return
       assert(
         !requested || requested.fingerprint === fingerprint,
         'These clips differ from the saved drive. Choose its original views.',
       )
+      embedded = hints.some(Boolean)
       const known = state.drives.find((d) => d.fingerprint === fingerprint)
       await Promise.all(
         files.map(async (file, i) => {
@@ -559,16 +650,19 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
           if (!signal.aborted && playing) scrub(seconds)
         }
       pending = false
-      scrub(seed?.moment ?? 0)
+      if (trackText) align()
+      scrub(seed?.moment ?? initialMoment)
     } catch (e) {
       if (signal.aborted) return
       release()
       identity = requested
+      seconds = identity?.duration || 0
       profile = seed?.profile ?? null
       moment = seed?.moment ?? 0
       pending = false
       status('media', e instanceof DOMException ? 'Cannot decode the selected clips.' : e.message, true)
-      sync()
+      if (trackText) align()
+      else sync()
     }
   }
   let reading = 0
@@ -658,7 +752,10 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
         place: location(),
       }
       const consent = submit && $('consent').checked
-      assert(!submit || (consent && fields.place), 'Confirm a place and rights before submitting.')
+      assert(
+        !submit || (consent && (fields.place || fields.source === 'neighbor')),
+        'Choose a location source and confirm sharing rights before submitting.',
+      )
       busy = true
       root.inert = true
       sync()
@@ -691,6 +788,12 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
   $('private').onclick = () => save(false)
   $('submit').onclick = () => save(true)
   sync()
+  if (fromRoute) {
+    $('start').value = fromRoute.start || ''
+    $('offset').value = fromRoute.offset || '0'
+    if (fromRoute.track) attachTrack(fromRoute.track)
+    load([fromRoute.file], fromRoute.seconds)
+  }
 
   return () => {
     closed = true
