@@ -1,9 +1,11 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
-    [Parameter(Mandatory = $true)][ValidateSet('start','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','feedback')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('start','next','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','feedback')][string]$Action,
     [string]$Batch,
     [string[]]$Extra,
     [switch]$NoOpen,
+    [switch]$Discover,
+    [switch]$Retention,
     [string]$Tools = (Join-Path $env:LOCALAPPDATA 'PhotoCurator\v2')
 )
 
@@ -59,22 +61,28 @@ if (-not (Test-Path -LiteralPath $ready)) {
                 # A wheel installer normally merges .data/platlib into site-packages.
                 $heifDlls = Join-Path $site 'pillow_heif-1.4.0.data\platlib'
                 Get-ChildItem -LiteralPath $heifDlls -File | Move-Item -Destination $site
-                $ffzip = Join-Path $stage 'ffmpeg.zip'
-                $ffdir = Join-Path $stage 'media'
-                New-Item -ItemType Directory -Path $ffdir | Out-Null
-                Get-CheckedArchive 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip' '60F467265B1E312373DBCD92200C2618A74850F98D3D078E94296BB3FA2047BA' $ffzip
-                $archive = [IO.Compression.ZipFile]::OpenRead($ffzip)
+                # Keep the verified photo decoder usable if the optional video tools cannot be installed.
                 try {
-                    foreach ($name in @('ffmpeg.exe', 'ffprobe.exe')) {
-                        $entry = $archive.Entries | Where-Object { $_.FullName.EndsWith('/bin/' + $name) } | Select-Object -First 1
-                        if (-not $entry) { throw 'A media executable is missing from the archive.' }
-                        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $ffdir $name))
-                    }
-                } finally { $archive.Dispose() }
+                    $ffzip = Join-Path $stage 'ffmpeg.zip'
+                    $ffdir = Join-Path $stage 'media'
+                    New-Item -ItemType Directory -Path $ffdir | Out-Null
+                    Get-CheckedArchive 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip' '60F467265B1E312373DBCD92200C2618A74850F98D3D078E94296BB3FA2047BA' $ffzip
+                    $archive = [IO.Compression.ZipFile]::OpenRead($ffzip)
+                    try {
+                        foreach ($name in @('ffmpeg.exe', 'ffprobe.exe')) {
+                            $entry = $archive.Entries | Where-Object { $_.FullName.EndsWith('/bin/' + $name) } | Select-Object -First 1
+                            if (-not $entry) { throw 'A media executable is missing from the archive.' }
+                            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $ffdir $name))
+                        }
+                    } finally { $archive.Dispose() }
+                } catch {
+                    if (Test-Path -LiteralPath $ffdir) { Remove-Item -LiteralPath $ffdir -Recurse -Force }
+                    Write-Warning 'Video tools unavailable. Photos still work. For video, install FFmpeg and ffprobe on PATH.'
+                }
                 & (Join-Path $pythonDir 'python.exe') -c 'from PIL import Image; from pillow_heif import register_heif_opener; register_heif_opener()'
                 if ($LASTEXITCODE -ne 0) { throw 'Photo Curator could not load the Windows image decoder.' }
                 if (-not (Test-Path (Join-Path $Tools 'python'))) { Move-Item -LiteralPath $pythonDir -Destination $Tools }
-                if (-not (Test-Path $media)) { Move-Item -LiteralPath $ffdir -Destination $Tools }
+                if ((Test-Path $ffdir) -and -not (Test-Path $media)) { Move-Item -LiteralPath $ffdir -Destination $Tools }
                 Set-Content -LiteralPath $ready -Value '1' -Encoding ASCII
             } finally {
                 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -83,14 +91,16 @@ if (-not (Test-Path -LiteralPath $ready)) {
     } finally { $lock.Dispose() }
 }
 
-if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath (Join-Path $media 'ffprobe.exe'))) {
+if (-not (Test-Path -LiteralPath $python)) {
     throw 'Photo Curator runtime files are missing from its private tools folder.'
 }
 $env:PATH = "$media;$env:PATH"
 $params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
-if ($Action -in ('start','video-review') -and $NoOpen) { $params += '--no-open' }
+if ($Action -in ('start','next','video-review') -and $NoOpen) { $params += '--no-open' }
 if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
 if ($Action -eq 'feedback') { $params += $Extra }
+if ($Action -eq 'video-grids' -and $Retention) { $params += '--retention' }
+if ($Action -eq 'video-grids' -and $Discover) { $params += '--discover' }
 if ($Action -eq 'video-grids' -and $Extra) { $params += '--extra'; $params += $Extra }
 if ($Action -eq 'apply-review') {
     if (-not $Batch) { throw 'apply-review requires a review batch path.' }

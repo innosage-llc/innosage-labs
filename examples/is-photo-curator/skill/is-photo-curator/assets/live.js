@@ -169,7 +169,7 @@ drawGallery=function(){
       ? `视频复核完成 · 保留 ${batch.keep} · 待删除 ${batch.discard} · 待确认 ${batch.review}`
       : `有 ${batch.total} 段独立视频，可直接整理照片。`;
     const link = make('a', '', batch.ready ? '查看视频选择 · Beta' : '视频选片 · Beta →');
-    link.href = base + '?video=1';
+    link.href = deskUrl(true);
     bar.append(make('span', '', message), link);
     info.after(bar);
   }
@@ -274,16 +274,17 @@ drawError=function(){
 draw=function(){
   const header = document.querySelector('body > header');
   const nav = header.querySelector('.mixed-links');
-  if (state?.mixed_video && !nav) {
+  const showVideo = state?.mixed_video || state?.standalone_video;
+  if (showVideo && !nav) {
     const links = make('nav', 'video-links mixed-links');
     const photos = make('a', '', '照片');
     const videos = make('a', '', '视频 Beta');
-    photos.href = base;
+    photos.href = deskUrl();
     photos.setAttribute('aria-current', 'page');
-    videos.href = base + '?video=1';
+    videos.href = deskUrl(true);
     links.append(photos, videos);
     header.append(links);
-  } else if (!state?.mixed_video) {
+  } else if (!showVideo) {
     nav?.remove();
   }
   if(state?.status==='scanning'){
