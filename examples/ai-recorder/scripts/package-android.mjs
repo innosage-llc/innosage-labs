@@ -9,8 +9,6 @@ import policy from '../android-packaging.cjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = resolve(app, '../..');
-const canonical = /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)innosage-llc\/innosage-labs(?:\.git)?$/;
-const mainRef = 'refs/remotes/origin/main';
 const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
 const javaTool = name => process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', name) : name;
 const usage = [
@@ -34,21 +32,8 @@ function run(command, args, { cwd = app, env = process.env, live = false } = {})
   }
   return result.stdout?.trim() ?? '';
 }
-function git(...args) { return run('git', args, { cwd: repo }); }
 const readJSON = path => JSON.parse(readFileSync(path, 'utf8'));
 const output = object => console.log(JSON.stringify(object, null, 2));
-
-function assertCheckout(commit, requireMain) {
-  requireThat(policy.fullCommit.test(commit ?? '') && git('rev-parse', 'HEAD') === commit,
-    'Check out the exact approved full commit SHA before packaging.');
-  requireThat(git('status', '--porcelain=v1', '--untracked-files=all') === '',
-    'Use a clean isolated worktree; packaging does not include uncommitted changes.');
-  if (requireMain) {
-    requireThat(canonical.test(git('remote', 'get-url', 'origin')),
-      'The main/release lane requires the canonical InnoSage Labs origin.');
-    git('merge-base', '--is-ancestor', commit, mainRef);
-  }
-}
 
 function apkTools() {
   requireThat(sdk, 'Set ANDROID_HOME or ANDROID_SDK_ROOT to the installed Android SDK.');
@@ -85,14 +70,18 @@ async function buildPreview(identity, { out, offline }) {
   run('./gradlew', [':app:assembleDebug', '--console=plain', '--no-daemon', '--max-workers=2',
     ...(offline ? ['--offline', '-Porg.gradle.java.installations.auto-download=false'] : [])],
   { cwd: join(app, 'android'), env, live: true });
-  assertCheckout(identity.commit, identity.lane === 'main');
+  requireThat(policy.assertCheckout(identity.commit, identity.lane) === identity.branch,
+    'The source branch changed during packaging.');
 
   const apk = join(app, 'android/app/build/outputs/apk/debug/app-debug.apk');
   const manifest = field => run(analyzer, ['manifest', field, apk]);
   requireThat(manifest('application-id') === identity.applicationId && manifest('debuggable') === 'true' &&
-    manifest('version-name') === identity.versionName, 'APK manifest does not match its preview lane.');
+    manifest('version-name') === identity.versionName && Number(manifest('version-code')) === identity.versionCode,
+  'APK manifest does not match its preview lane.');
+  const hasCamera = run(analyzer, ['manifest', 'permissions', apk]).split(/\r?\n/).includes('android.permission.CAMERA');
+  requireThat(hasCamera === (identity.lane === 'main'), 'Camera permission must match the main debug lane.');
   run('unzip', ['-tqq', apk, 'assets/index.android.bundle']);
-  const receipt = { schema: 1, ...identity, versionCode: Number(manifest('version-code')),
+  const receipt = { schema: 1, ...identity, hasCamera,
     embeddedBundle: true, signerSha256: policy.parsePreviewSigner(run(signer, ['verify', '--print-certs', apk])),
     ...await fileIdentity(apk) };
   mkdirSync(target);
@@ -105,7 +94,7 @@ async function buildPreview(identity, { out, offline }) {
 }
 
 function existingRelease(commit) {
-  assertCheckout(commit, true);
+  policy.assertCheckout(commit, 'release');
   return policy.verifyExistingReleaseProfile(readJSON(join(app, 'eas.json')));
 }
 
@@ -144,13 +133,13 @@ async function main() {
     'internal-sha256': { type: 'string' }, 'execute-existing-eas': { type: 'boolean' },
   } });
   if (lane === 'pr' || lane === 'main') {
-    assertCheckout(flags.commit, lane === 'main');
-    const identity = policy.previewIdentity(lane, flags.commit);
+    const branch = policy.assertCheckout(flags.commit, lane);
+    const identity = policy.previewIdentity(lane, flags.commit, branch);
     if (flags.plan) output(identity);
     else await buildPreview(identity, flags);
   } else if (lane === 'release-plan') {
     const profile = existingRelease(flags.commit);
-    output({ lane: 'release', commit: flags.commit, applicationId: policy.productionId, debuggable: false,
+    output({ lane: 'release', branch: 'release', commit: flags.commit, applicationId: policy.productionId, debuggable: false,
       service: 'production-free', profile,
       buildCommand: 'npm run android:package -- release-build --commit ' + flags.commit + ' --execute-existing-eas',
       note: 'Plan only. Use the approved EAS build flow on this SHA. No store upload or promotion is performed.' });

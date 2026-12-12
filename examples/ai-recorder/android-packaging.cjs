@@ -1,3 +1,5 @@
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { expo } = require('./app.json');
 const { staging, production } = require('./recorder-free-targets.json');
 
@@ -7,6 +9,7 @@ const fullCommit = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
 const laneVar = 'RECORDER_ANDROID_PACKAGING_LANE';
 const commitVar = 'RECORDER_ANDROID_PACKAGING_COMMIT';
+const branchVar = 'RECORDER_ANDROID_PACKAGING_BRANCH';
 const publicLaneVar = 'EXPO_PUBLIC_RECORDER_ANDROID_PACKAGING_LANE';
 const releaseCommitMetadata = productionId + '.packaging.SOURCE_COMMIT';
 const releaseServiceMetadata = productionId + '.packaging.SERVICE';
@@ -15,13 +18,59 @@ function requireThat(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function previewIdentity(lane, commit) {
+const canonical = /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)innosage-llc\/innosage-labs(?:\.git)?$/;
+const mainRef = 'refs/remotes/origin/main';
+
+function git(...args) {
+  return execFileSync('git', args, { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function assertCheckout(commit, lane) {
+  requireThat(fullCommit.test(commit ?? '') && git('rev-parse', 'HEAD') === commit,
+    'Check out the exact approved full commit SHA before packaging.');
+  requireThat(git('status', '--porcelain=v1', '--untracked-files=all') === '',
+    'Use a clean isolated worktree; packaging does not include uncommitted changes.');
+  const branch = git('branch', '--show-current');
+  if (lane !== 'pr') {
+    requireThat(canonical.test(git('remote', 'get-url', 'origin')),
+      'The main/release lane requires the canonical InnoSage Labs origin.');
+    git('merge-base', '--is-ancestor', commit, mainRef);
+  }
+  if (lane === 'release') {
+    requireThat(branch === 'release' && git('rev-parse', '--verify', 'refs/remotes/origin/release') === commit,
+      'Only the release branch at the fetched origin/release tip can use the store profile.');
+  }
+  return branch;
+}
+
+function storeCommit(env) {
+  // EAS unpacks a source archive without Git. Verify the real checkout both at
+  // local Expo config resolution and immediately before starting EAS.
+  if (env.EAS_BUILD !== 'true') {
+    assertCheckout(git('rev-parse', 'HEAD'), 'release');
+    return null;
+  }
+  requireThat(env.EAS_BUILD_PLATFORM === 'android' && env.EAS_BUILD_PROFILE === 'playstore' &&
+    fullCommit.test(env.EAS_BUILD_GIT_COMMIT_HASH ?? ''), 'Expected an Android playstore build with its full source SHA.');
+  return env.EAS_BUILD_GIT_COMMIT_HASH;
+}
+
+function previewIdentity(lane, commit, branch) {
   requireThat(lanes.includes(lane), 'Expected pr or main Android preview lane.');
   requireThat(fullCommit.test(commit ?? ''), 'Use the exact full, lowercase Git commit SHA.');
+  requireThat(typeof branch === 'string' && branch.length > 0 && branch !== 'release' &&
+    ((lane === 'main') === (branch === 'main')), 'Preview lane must match the checked-out branch.');
+  // Git permits slashes, punctuation, Unicode and case differences. Preserve the
+  // exact ref in the digest even when its Android-safe label is identical.
+  const label = branch.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 26);
+  const key = createHash('sha256').update(branch).digest('hex').slice(0, 16);
   const short = commit.slice(0, 12);
   return {
-    lane, commit, short,
-    applicationId: productionId + '.' + lane + '.c' + short,
+    lane, branch, commit, short,
+    applicationId: productionId + (lane === 'main' ? '.main' : '.pr.b_' + label + '_' + key),
+    // Equal version codes allow local reinstalls even after rebases. Store
+    // versioning remains separate and strictly increasing.
+    versionCode: 1,
     filename: lane + '-' + short + '.apk',
     versionName: expo.version + '-' + lane + '-' + short,
     debuggable: true,
@@ -37,7 +86,13 @@ function clearRecorderEnvironment(original) {
 function previewEnvironment(identity, original) {
   return {
     ...clearRecorderEnvironment(original), CI: '1', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', EXPO_NO_DOTENV: '1',
-    [laneVar]: identity.lane, [commitVar]: identity.commit, [publicLaneVar]: identity.lane,
+    [laneVar]: identity.lane, [commitVar]: identity.commit, [branchVar]: identity.branch,
+    [publicLaneVar]: identity.lane,
+    ...(identity.lane === 'main' ? {
+      RECORDER_ANDROID_MAIN_CAMERA_STAGING: '1',
+      RECORDER_ANDROID_MAIN_COMMIT: identity.commit,
+      EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE: '1',
+    } : {}),
     EXPO_PUBLIC_RECORDER_GATEWAY_URL: staging,
     EXPO_PUBLIC_RECORDER_DRAFT_SHARE_ENV: 'staging',
   };
@@ -64,29 +119,34 @@ function parsePreviewSigner(output) {
 }
 
 function packagedAndroidPreview(config, env) {
-  if (![laneVar, commitVar, publicLaneVar].some(key => env[key] !== undefined)) return null;
-  const identity = previewIdentity(env[laneVar], env[commitVar]);
+  if (![laneVar, commitVar, branchVar, publicLaneVar].some(key => env[key] !== undefined)) return null;
+  const identity = previewIdentity(env[laneVar], env[commitVar], env[branchVar]);
   requireThat(config.android?.package === productionId, 'The canonical Recorder Android app ID changed.');
   requireThat(env[publicLaneVar] === identity.lane &&
     env.EXPO_PUBLIC_RECORDER_GATEWAY_URL === staging &&
     env.EXPO_PUBLIC_RECORDER_DRAFT_SHARE_ENV === 'staging',
   'Packaged Android previews require the exact Staging-only inputs.');
+  const camera = identity.lane === 'main';
+  requireThat(env.RECORDER_ANDROID_MAIN_CAMERA_STAGING === (camera ? '1' : undefined) &&
+    env.RECORDER_ANDROID_MAIN_COMMIT === (camera ? identity.commit : undefined) &&
+    env.EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE === (camera ? '1' : undefined),
+  'Only main previews can enable the commit-bound Staging camera.');
   const forbidden = [
     'RECORDER_IOS_INTERNAL_TESTFLIGHT', 'RECORDER_IOS_VOICE_ENVIRONMENT',
     'RECORDER_PARITY_ANDROID_RELEASE', 'RECORDER_STAGING_ANDROID_RELEASE',
-    'RECORDER_ANDROID_INTERVIEW_VERIFY', 'RECORDER_ANDROID_INTERVIEW_STAGING_BRIDGE',
+    'RECORDER_ANDROID_INTERVIEW_VERIFICATION', 'EAS_BUILD_PROFILE',
     'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE',
     'EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
     'EXPO_NO_CLIENT_ENV_VARS',
   ];
   requireThat(!forbidden.some(key => env[key]),
-    'Packaged Android previews cannot mix with store, legacy, production, or voice overrides.');
+    'Packaged Android previews require Staging and cannot mix with store, legacy, production, or voice overrides.');
   return {
     ...config,
     name: 'AI Recorder ' + identity.lane.toUpperCase() + ' ' + identity.short,
     version: identity.versionName,
     platforms: ['android'],
-    android: { ...config.android, package: identity.applicationId },
+    android: { ...config.android, package: identity.applicationId, versionCode: identity.versionCode, allowBackup: false },
     plugins: [...(config.plugins ?? []), './plugins/withRecorderPackagedAndroidDebug'],
   };
 }
@@ -162,7 +222,7 @@ function verifyPromotion(receipt, current, tested) {
 }
 
 module.exports = {
-  productionId, fullCommit, previewIdentity, previewEnvironment, packagedAndroidPreview,
+  productionId, fullCommit, assertCheckout, storeCommit, previewIdentity, previewEnvironment, packagedAndroidPreview,
   verifyExistingReleaseProfile, parseBundleManifest, releaseReceipt, verifyPromotion,
   releaseCommitMetadata, releaseServiceMetadata, releaseEnvironment, parsePreviewSigner,
 };

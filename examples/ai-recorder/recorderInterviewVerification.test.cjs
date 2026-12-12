@@ -7,6 +7,8 @@ const stageFlag = 'EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE';
 
 function checkConfig(env, action) {
   const keys = [
+    'RECORDER_ANDROID_PACKAGING_LANE', 'RECORDER_ANDROID_PACKAGING_BRANCH', 'RECORDER_ANDROID_PACKAGING_COMMIT',
+    'EXPO_PUBLIC_RECORDER_ANDROID_PACKAGING_LANE', 'EXPO_PUBLIC_RECORDER_DRAFT_SHARE_ENV',
     stageFlag, 'RECORDER_ANDROID_INTERVIEW_VERIFICATION',
     'RECORDER_ANDROID_MAIN_CAMERA_STAGING', 'RECORDER_ANDROID_MAIN_COMMIT', 'RECORDER_STAGING_ANDROID_RELEASE',
     'RECORDER_PARITY_ANDROID_RELEASE', 'EXPO_PUBLIC_RECORDER_ANDROID_STORE',
@@ -85,7 +87,7 @@ test('temporary Stage bridge upgrades v68 in-place with exact Staging only', () 
     ['EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES', '1'],
   ]) {
     checkConfig({ ...bridge, [key]: value }, () =>
-      assert.throws(() => appConfig({ config: base }), /camera|Camera|Staging|Production/));
+      assert.throws(() => appConfig({ config: base }), /camera|Camera|Staging|Production|previews/));
   }
 });
 
@@ -98,10 +100,13 @@ test('only an explicit, commit-bound internal main Android build can enable the 
     [stageFlag]: '1',
     EXPO_PUBLIC_RECORDER_GATEWAY_URL: staging,
   };
+  checkConfig(env, () => assert.throws(() => appConfig({ config: base }), /main packaging command/));
+  Object.assign(env, require('./android-packaging.cjs').previewEnvironment(
+    require('./android-packaging.cjs').previewIdentity('main', sha, 'main'), {}));
   checkConfig(env, () => {
     const cfg = appConfig({ config: base });
     assert.deepEqual(cfg.platforms, ['android']);
-    assert.equal(cfg.android.package, 'co.innosage.labs.airecorder.main.c1234567890ab');
+    assert.equal(cfg.android.package, 'co.innosage.labs.airecorder.main');
     assert.equal(cfg.android.allowBackup, false);
     assert.equal(cfg.version, '0.1.9-main-1234567890ab');
   });

@@ -15,6 +15,7 @@ const config = json(app).expo;
 const eas = json(join(appDir, 'eas.json'));
 const targets = json(join(appDir, 'recorder-free-targets.json'));
 const commit = '034567890abc1234'.padEnd(40, 'a');
+const branchFor = lane => lane === 'main' ? 'main' : 'dot/recorder-test';
 const storeFlags = {
   EXPO_PUBLIC_RECORDER_ANDROID_STORE: '1',
   EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL: targets.production,
@@ -29,14 +30,20 @@ function evaluate(env) {
 test('launcher/file/version identity is deterministic; preview packages coexist with the existing store app', () => {
   const names = new Set();
   for (const lane of ['pr', 'main']) {
-    const id = policy.previewIdentity(lane, commit);
+    const id = policy.previewIdentity(lane, commit, branchFor(lane));
     assert.equal(id.short, '034567890abc');
-    assert.equal(id.applicationId, config.android.package + '.' + lane + '.c034567890abc');
+    if (lane === 'main') assert.equal(id.applicationId, config.android.package + '.main');
+    else assert.match(id.applicationId, /\.pr\.b_dot_recorder_test_[a-f0-9]{16}$/);
+    assert.equal(id.versionCode, 1);
     assert.match(id.applicationId, /^(?:[A-Za-z][A-Za-z0-9_]*\.)+[A-Za-z][A-Za-z0-9_]*$/);
     assert.equal(id.filename, lane + '-034567890abc.apk');
     assert.equal(id.versionName, config.version + '-' + lane + '-034567890abc');
     assert.equal(id.service, 'staging');
-    assert.notEqual(id.applicationId, policy.previewIdentity(lane, 'abcd'.padEnd(40, '0')).applicationId);
+    const update = policy.previewIdentity(lane, 'abcd'.padEnd(40, '0'), branchFor(lane));
+    assert.equal(id.applicationId, update.applicationId);
+    assert.equal(id.versionCode, update.versionCode);
+    assert.notEqual(id.filename, update.filename);
+    assert.notEqual(id.versionName, update.versionName);
     names.add(id.applicationId);
   }
   assert.equal(names.size, 2);
@@ -47,6 +54,16 @@ test('launcher/file/version identity is deterministic; preview packages coexist 
   assert.throws(() => policy.previewIdentity('release', commit), /pr or main/);
 });
 
+test('branch identity prevents collisions from punctuation, case, length or invalid Android characters', () => {
+  const branches = ['abc/x', 'ABC/x', 'abc-x', 'abc_x', '测试', '123', 'a'.repeat(90), 'a'.repeat(91)];
+  const ids = branches.map(branch => policy.previewIdentity('pr', commit, branch).applicationId);
+  assert.equal(new Set(ids).size, branches.length);
+  for (const id of ids) assert.match(id, /^co\.innosage\.labs\.airecorder\.pr\.b_[a-z0-9_]{1,26}_[0-9a-f]{16}$/);
+  for (const [lane, branch] of [['pr', ''], ['pr', 'main'], ['pr', 'release'], ['main', 'release'], ['main', 'test']]) {
+    assert.throws(() => policy.previewIdentity(lane, commit, branch), /branch/);
+  }
+});
+
 test('only the packaged PR/main lane gets Android-only config, Staging inputs and the embedded Debug plugin', () => {
   const overrides = {
     ...storeFlags, RECORDER_IOS_VOICE_ENVIRONMENT: 'production', RECORDER_STAGING_ANDROID_RELEASE: '1',
@@ -54,7 +71,7 @@ test('only the packaged PR/main lane gets Android-only config, Staging inputs an
     EXPO_NO_CLIENT_ENV_VARS: '1',
   };
   for (const lane of ['pr', 'main']) {
-    const id = policy.previewIdentity(lane, commit);
+    const id = policy.previewIdentity(lane, commit, branchFor(lane));
     const env = policy.previewEnvironment(id, overrides);
     assert.equal(env.EXPO_NO_DOTENV, '1');
     assert.equal(env.EXPO_NO_CLIENT_ENV_VARS, undefined);
@@ -69,12 +86,18 @@ test('only the packaged PR/main lane gets Android-only config, Staging inputs an
     assert.deepEqual(got.platforms, ['android']);
     assert.equal(got.android.package, id.applicationId);
     assert.equal(got.version, id.versionName);
+    assert.equal(got.android.versionCode, id.versionCode);
+    assert.equal(got.android.allowBackup, false);
+    assert.equal(env.RECORDER_ANDROID_MAIN_COMMIT, lane === 'main' ? commit : undefined);
+    assert.equal(env.EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE, lane === 'main' ? '1' : undefined);
     assert.ok(got.plugins.includes('./plugins/withRecorderPackagedAndroidDebug'));
     for (const bad of [
       { EXPO_PUBLIC_RECORDER_GATEWAY_URL: targets.production },
       { EXPO_PUBLIC_RECORDER_DRAFT_SHARE_ENV: 'production' },
       { EXPO_PUBLIC_RECORDER_ANDROID_PACKAGING_LANE: 'oops' },
       storeFlags, { EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES: '1' },
+      { RECORDER_ANDROID_MAIN_COMMIT: 'f'.repeat(40) }, { RECORDER_ANDROID_INTERVIEW_VERIFICATION: '1' },
+      { EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE: lane === 'pr' ? '1' : '0' },
     ]) assert.throws(() => evaluate({ ...env, ...bad }), /previews/);
   }
   assert.equal(evaluate({}), config);
@@ -82,11 +105,14 @@ test('only the packaged PR/main lane gets Android-only config, Staging inputs an
 
 test('existing storefront profile stays Production Free; only Playstore EAS builds get the release stamp', () => {
   assert.equal(policy.verifyExistingReleaseProfile(eas), 'playstore');
-  const localRelease = evaluate(storeFlags);
-  assert.equal(localRelease.android.package, policy.productionId);
-  assert.deepEqual(localRelease.platforms, ['android']);
-  assert.deepEqual(localRelease.plugins, config.plugins);
-  const cloudRelease = evaluate({ ...storeFlags, EAS_BUILD_PROFILE: 'playstore', EAS_BUILD_GIT_COMMIT_HASH: commit });
+  const cloud = { ...storeFlags, EAS_BUILD: 'true', EAS_BUILD_PLATFORM: 'android',
+    EAS_BUILD_PROFILE: 'playstore', EAS_BUILD_GIT_COMMIT_HASH: commit };
+  for (const bad of [{ EAS_BUILD_PROFILE: 'dev' }, { EAS_BUILD_PLATFORM: 'ios' }, { EAS_BUILD_GIT_COMMIT_HASH: 'short' }]) {
+    assert.throws(() => evaluate({ ...cloud, ...bad }), /playstore build/);
+  }
+  const cloudRelease = evaluate(cloud);
+  assert.equal(cloudRelease.android.package, policy.productionId);
+  assert.deepEqual(cloudRelease.platforms, ['android']);
   assert.deepEqual(cloudRelease.plugins.at(-1), ['./plugins/withRecorderAndroidReleaseStamp', { commit }]);
   for (const change of [
     { developmentClient: true }, { distribution: 'internal' }, { credentialsSource: 'local' }, { android: { buildType: 'apk' } },
@@ -181,6 +207,25 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   assert.notEqual(cli('main', '--commit', head, '--plan').status, 0);
   assert.notEqual(cli('release-plan', '--commit', head).status, 0);
   git('update-ref', 'refs/remotes/origin/main', head); // synthetic, no network
+  const plan = lane => cli(lane, '--commit', head, '--plan');
+  assert.equal(JSON.parse(plan('pr').stdout).branch, 'working');
+  assert.notEqual(plan('main').status, 0); // A PR can point to the same commit as main.
+  git('switch', '-c', 'main');
+  assert.equal(JSON.parse(plan('main').stdout).applicationId, policy.productionId + '.main');
+  assert.notEqual(plan('pr').status, 0);
+  assert.notEqual(plan('release-plan').status, 0);
+  git('switch', '-c', 'release');
+  assert.notEqual(plan('release-plan').status, 0);
+  git('update-ref', 'refs/remotes/origin/release', head);
+  assert.notEqual(plan('pr').status, 0);
+  assert.notEqual(plan('main').status, 0);
+  git('switch', '--detach', head);
+  for (const lane of ['pr', 'main', 'release-plan']) assert.notEqual(plan(lane).status, 0);
+  git('switch', 'working');
+  const outside = cli('release-build', '--commit', head, '--execute-existing-eas');
+  assert.notEqual(outside.status, 0);
+  assert.doesNotMatch(outside.stdout, /FAKE_EAS/);
+  git('switch', 'release');
   const planned = cli('release-plan', '--commit', head);
   assert.equal(planned.status, 0, planned.stderr);
   assert.equal(JSON.parse(planned.stdout).buildCommand, 'npm run android:package -- release-build --commit ' + head + ' --execute-existing-eas');
@@ -190,7 +235,9 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /FAKE_EAS build --platform android --profile playstore --non-interactive/);
   assert.doesNotMatch(run.stdout, /--auto-submit/);
-  assert.equal(JSON.parse(cli('main', '--commit', head, '--plan').stdout).lane, 'main');
+  git('remote', 'set-url', 'origin', 'https://example.invalid/fork');
+  assert.notEqual(plan('release-plan').status, 0);
+  git('remote', 'set-url', 'origin', 'https://github.com/innosage-llc/innosage-labs.git');
   assert.match(cli('pr', '--commit', commit, '--plan').stderr, /exact approved full commit/);
   writeFileSync(join(subdir, 'unsafe-local-file'), 'uncommitted');
   assert.match(cli('release-plan', '--commit', head).stderr, /clean isolated worktree/);

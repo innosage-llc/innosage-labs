@@ -16,6 +16,9 @@ module.exports = function withRecorderPackagedAndroidDebug(config) {
       throw new Error('Recorder packaged debug: unexpected React Gradle configuration.');
     }
     results.contents = replaceOne(results.contents, /^react \{/m, 'react {\n    debuggableVariants = []');
+    // Never emit a release variant from this generated preview project.
+    results.contents += '\nandroidComponents { beforeVariants(selector().all()) { variant ->\n' +
+      '    if (variant.buildType != "debug") variant.enable = false\n} }\n';
     return config;
   });
   return withMainApplication(config, config => {

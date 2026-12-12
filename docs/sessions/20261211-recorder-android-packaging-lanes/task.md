@@ -16,3 +16,7 @@ Keep the camera and packaging tests together. Support in-place debug updates
 per branch and an independent main install. Preserve the store identity and
 only accept release builds on the dedicated release branch at an approved
 main commit. Keep the legacy camera preview and its private Library intact.
+
+The packaging CLI derives the update ID from the attached branch. Main uses
+its existing opt-in Staging camera with the stable main package. Check release
+provenance at planning, invocation and local Android store configuration.

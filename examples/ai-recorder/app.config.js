@@ -1,5 +1,5 @@
 const { staging, production } = require('./recorder-free-targets.json');
-const { packagedAndroidPreview } = require('./android-packaging.cjs');
+const { packagedAndroidPreview, storeCommit } = require('./android-packaging.cjs');
 
 module.exports = ({ config }) => {
   const packagedPreview = packagedAndroidPreview(config, process.env);
@@ -15,12 +15,11 @@ module.exports = ({ config }) => {
   const mainCamera = process.env.RECORDER_ANDROID_MAIN_CAMERA_STAGING === '1';
   const mainCommit = process.env.RECORDER_ANDROID_MAIN_COMMIT;
   const cameraBridge = process.env.EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE === '1';
-  if ((!mainCamera && mainCommit) || (mainCamera && (cameraPreview || !cameraBridge ||
-      mainCommit?.length !== 40 || !/^[a-f0-9]{40}$/.test(mainCommit)))) {
-    throw new Error('The internal main camera build requires a full commit and the Staging-only camera bridge.');
+  if (mainCamera || mainCommit !== undefined) {
+    throw new Error('Use the commit-bound main packaging command for the Staging camera.');
   }
-  if (cameraBridge && !cameraPreview && !mainCamera) throw new Error('The Staging bridge requires an internal camera build.');
-  if (cameraPreview || mainCamera) {
+  if (cameraBridge && !cameraPreview) throw new Error('The Staging bridge requires an internal camera build.');
+  if (cameraPreview) {
     if (parityRelease || stagingRelease || iosVoice || localVoiceProfiles || internalTestFlight ||
         iosStore || androidStore || process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL) {
       throw new Error('Camera preview requires an isolated local Android verification build.');
@@ -29,14 +28,6 @@ module.exports = ({ config }) => {
     if (cameraBridge ? gateway !== staging : !!gateway) {
       throw new Error(cameraBridge ? 'The camera bridge requires the exact Staging Free gateway.'
         : 'Camera preview requires an isolated local Android verification build.');
-    }
-    if (mainCamera) {
-      const short = mainCommit.slice(0, 12);
-      return { ...config, name: 'AI Recorder Main ' + short, version: config.version + '-main-' + short,
-        platforms: ['android'], android: {
-          ...config.android, package: 'co.innosage.labs.airecorder.main.c' + short,
-          allowBackup: false, versionCode: 1,
-        } };
     }
     return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'], android: {
       ...config.android, package: 'co.innosage.labs.airecorder.cameraverify', allowBackup: false,
@@ -58,11 +49,11 @@ module.exports = ({ config }) => {
       throw new Error('A public store build requires Production Free only and a single platform.');
     }
     if (androidStore) {
-      const commit = process.env.EAS_BUILD_GIT_COMMIT_HASH;
+      const commit = storeCommit(process.env);
       return {
         ...config,
         platforms: ['android'],
-        ...(process.env.EAS_BUILD_PROFILE === 'playstore' && commit
+        ...(commit
           ? { plugins: [...(config.plugins ?? []), ['./plugins/withRecorderAndroidReleaseStamp', { commit }]] }
           : {}),
       };
