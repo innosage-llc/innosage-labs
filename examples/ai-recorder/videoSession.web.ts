@@ -164,8 +164,13 @@ export class VideoSession {
     this.changed();
   }
 
+  canToggle(kind: Input) {
+    // A pending permission prompt must never prevent turning off a live input.
+    return this.stage === 'live' ? !!this[kind] || !this.busy : this.stage === 'preview' && !this.busy;
+  }
+
   async input(kind: Input, deviceId?: string) {
-    if (this.busy || !['preview', 'live'].includes(this.stage)) return;
+    if (!this.canToggle(kind) || (this.busy && deviceId !== undefined)) return;
     this.error = '';
     const old = this[kind];
     if (old && deviceId === undefined) {

@@ -91,7 +91,10 @@ await page.addInitScript(() => {
       if (method === 'getDisplayMedia') {
         audit.screen = stream.getVideoTracks()[0];
         if (audit.silent) stream.getAudioTracks().forEach(t => { t.stop(); stream.removeTrack(t); });
-      } else if (options.video) audit.camera = stream.getVideoTracks()[0];
+      } else {
+        if (options.video) audit.camera = stream.getVideoTracks()[0];
+        if (options.audio) audit.mic = stream.getAudioTracks()[0];
+      }
       if (method === 'getUserMedia' && audit.waitInput) await new Promise(resolve => { audit.release = resolve; });
       return stream;
     };
@@ -309,6 +312,23 @@ try {
   await click('Screen + camera');
   await click('Choose screen');
   await click('Start recording');
+  // Hold one permission request open while turning off the other live input.
+  await click('Pause camera');
+  await page.evaluate(() => { window.audit.release = null; window.audit.waitInput = true; });
+  await click('Resume camera');
+  await page.waitForFunction(() => !!window.audit.release);
+  await click('Mute mic');
+  assert.equal(await page.evaluate(() => window.audit.mic.readyState), 'ended');
+  await page.evaluate(() => { window.audit.release(); window.audit.release = null; });
+  await button('Pause camera').waitFor();
+  await click('Unmute mic');
+  await page.waitForFunction(() => !!window.audit.release);
+  await click('Pause camera');
+  assert.equal(await page.evaluate(() => window.audit.camera.readyState), 'ended');
+  await page.evaluate(() => { window.audit.waitInput = false; window.audit.release(); });
+  await button('Mute mic').waitFor();
+  await click('Resume camera');
+  await button('Pause camera').waitFor();
   await page.waitForTimeout(1250);
   await click('Stop and save recording');
   await heading('Recording interrupted');

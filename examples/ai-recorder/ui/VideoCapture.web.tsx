@@ -145,7 +145,7 @@ function InputAction({ s, kind }: { s: VideoSession; kind: 'mic' | 'camera' }) {
   const camera = kind === 'camera';
   const on = !!s[kind];
   const text = camera ? on ? 'Pause camera' : 'Resume camera' : on ? 'Mute mic' : 'Unmute mic';
-  return <button className="capture-input" aria-label={text} disabled={s.busy} onClick={() => void s.input(kind)}>
+  return <button className="capture-input" aria-label={text} disabled={!s.canToggle(kind)} onClick={() => void s.input(kind)}>
     {s.mobile && <Glyph icon={kind} off={camera ? on : !on} />}{text}
     {s.mobile && <small>{camera ? 'Camera' : 'Mic'} {on ? 'on' : 'off'}</small>}
   </button>;
