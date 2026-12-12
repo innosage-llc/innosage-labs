@@ -75,6 +75,21 @@ public final class RecorderInterviewModule: Module {
                            "durationMs": $0.durationMs, "hasAudio": $0.hasAudio] }
     }
 
+    // A finished, unpublished take needs disk access only. Neither query nor
+    // explicit recovery opens the capture controller or requests permissions.
+    AsyncFunction("pendingVideo") { () throws -> String? in
+      guard Self.enabled else { return nil }
+      return try InterviewStorage().pendingFile()?.lastPathComponent
+    }
+
+    AsyncFunction("retrySaveVideo") { (id: String) throws -> Bool in
+      guard Self.enabled else { return false }
+      let storage = try InterviewStorage()
+      guard let recovered = try storage.pending(), recovered.file.lastPathComponent == id else { return false }
+      try storage.commit(recovered.file, silent: recovered.silent)
+      return true
+    }
+
     AsyncFunction("videoPoster") { (id: String) async -> String? in
       await Self.savedVideo(id)?.poster()
     }

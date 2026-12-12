@@ -4,7 +4,7 @@ import type { File } from 'expo-file-system';
 import { audioShareFilename } from './audioShareFilename';
 import { openBrowserRecording } from './browserRecording.web';
 import { downloadVideos } from './videoDownload.web';
-import { readMeetingEntry, type VideoSources } from './meetingLibrary.web';
+import { canTranscribeVideoAudio, readMeetingEntry, type VideoSources } from './meetingLibrary.web';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
 import { WebRecordingDetailShell, WebRecordingTabs, WebVideoPreview } from './ui/web-recording-detail.web';
@@ -43,6 +43,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const [mediaDuration, setMediaDuration] = useState<number>();
   const [mediaReady, setMediaReady] = useState(false);
   const [audioUnavailable, setAudioUnavailable] = useState(false);
+  const [audioVerified, setAudioVerified] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string>();
   const [video, setVideo] = useState<{ name: string; sources: VideoSources; audio: HTMLAudioElement }>();
@@ -72,6 +73,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     let url: string | undefined;
     let embeddedUrl: string | undefined;
     let standaloneFailed = false;
+    const verification = new AbortController();
     const mixes: Blob[] = [];
     const player = new Audio();
     audio.current = player;
@@ -142,6 +144,15 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
       url = URL.createObjectURL(blob);
       player.src = url;
       setDownloadUrl(url);
+      if (videos) {
+        void canTranscribeVideoAudio(blob, verification.signal).catch(() => false).then(verified => {
+          if (!current) return;
+          if (verified) { setAudioVerified(true); return; }
+          standaloneFailed = true;
+          setAudioUnavailable(true);
+          if (!embeddedUrl && player.paused && !player.currentTime) nextMix();
+        });
+      }
     }, () => {
       if (!current) return;
       setMediaError('Could not load the recording from browser storage.');
@@ -149,6 +160,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     });
     return () => {
       current = false;
+      verification.abort();
       audio.current = undefined;
       original.current = null;
       player.ondurationchange = player.onloadedmetadata = player.oncanplay = player.ontimeupdate = null;
@@ -164,8 +176,9 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const duration = mediaDuration ?? (mediaReady ? usableDuration(recording.durationSeconds) : undefined);
   const pending = disabled || deleting;
   const failedAudio = audioUnavailable || (!!recording.videoKind && file?.size === 0);
-  const blockAudioSubmission = !!recording.videoKind && (!mediaReady || failedAudio);
-  const audioNotice = failedAudio ? 'Transcription is unavailable because the separate audio track could not be opened.' : '';
+  const blockAudioSubmission = !!recording.videoKind && (!audioVerified || !mediaReady || failedAudio);
+  const audioNotice = failedAudio ? 'Transcription is unavailable because the separate audio track could not be opened.'
+    : recording.videoKind && !audioVerified ? 'Checking audio for transcription…' : '';
   const seekDuration = mediaReady && !mediaError ? duration : undefined;
 
   function close() {
@@ -234,6 +247,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   }
   function retryAudio() {
     setAudioUnavailable(false);
+    setAudioVerified(false);
     setMediaError('');
     setDownloadUrl(undefined);
     setPosition(0);

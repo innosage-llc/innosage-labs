@@ -99,6 +99,27 @@ async function probeAudio(file: Blob, signal: AbortSignal) {
   }
 }
 
+// A valid MP4 header does not guarantee that its AAC samples can be decoded.
+// Read the standalone mix incrementally and release each frame immediately.
+export async function canTranscribeVideoAudio(file: Blob, signal: AbortSignal) {
+  if (!file.size || signal.aborted) return false;
+  const { Input, BlobSource, MP4, WEBM, OGG, AudioSampleSink } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(file), formats: [MP4, WEBM, OGG] });
+  try {
+    const tracks = await input.getAudioTracks();
+    if (tracks.length !== 1 || (await input.getVideoTracks()).length) return false;
+    // Some browsers support media playback but don't expose WebCodecs.
+    if (!await tracks[0].canDecode()) return (await probeAudio(file, signal)).decoded;
+    let decoded = false;
+    for await (const sample of new AudioSampleSink(tracks[0]).samples()) {
+      if (sample.numberOfFrames > 0) decoded = true;
+      sample.close();
+      if (signal.aborted) return false;
+    }
+    return decoded;
+  } finally { input.dispose(); }
+}
+
 function selectedMedia(file: globalThis.File): ImportSelection {
   let content = file.slice(0, file.size, 'audio/mp4');
   return {

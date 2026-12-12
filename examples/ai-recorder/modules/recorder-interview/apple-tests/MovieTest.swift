@@ -43,6 +43,14 @@ struct MovieTest {
       precondition(done.wait(timeout: .now() + 15) == .success)
       let block = root.appendingPathComponent("Saved")
       precondition(movie.receivedAudio == audio)
+      // A restart before the marker write must recover an audible movie,
+      // a no-track movie and a muted movie containing a silent AAC track.
+      let reopened = try InterviewStorage(root: root)
+      let candidate = try reopened.pendingFile()
+      precondition(candidate?.lastPathComponent == file.lastPathComponent)
+      let recovered = try reopened.pending()!
+      precondition(SavedInterview.capturedAudio(recovered.file) == nil)
+      precondition(recovered.silent == !audio)
       if files.isEmpty {
         try Data().write(to: block)
         do { try storage.commit(file, silent: false); fatalError("false success") } catch {}
@@ -50,17 +58,7 @@ struct MovieTest {
         precondition(recovered?.file.lastPathComponent == file.lastPathComponent && recovered?.silent == false)
         try FileManager.default.removeItem(at: block)
       }
-      var silent = !movie.receivedAudio
-      if allowAudio && !audio {
-        // Simulate failure before the first metadata write, then a process restart.
-        let reopened = try InterviewStorage(root: root)
-        let recovered = try reopened.pending()!
-        precondition(recovered.file.lastPathComponent == file.lastPathComponent)
-        precondition(SavedInterview.capturedAudio(recovered.file) == nil)
-        silent = recovered.silent
-        precondition(silent)
-      }
-      let saved = try storage.commit(file, silent: silent)
+      let saved = try reopened.commit(recovered.file, silent: recovered.silent)
       let pending = try storage.pending()
       precondition(pending == nil)
       files.append(saved)
@@ -80,6 +78,10 @@ struct MovieTest {
     try manager.copyItem(at: files[0], to: pending)
     try manager.copyItem(at: files[0], to: other)
     try Data("partial".utf8).write(to: invalid)
+    do {
+      _ = try SavedInterview.recoveredAudio(invalid)
+      fatalError("unreadable media classified as silence")
+    } catch {}
     try manager.createSymbolicLink(at: link, withDestinationURL: pending)
     let videos = try await storage.savedVideos()
     precondition(videos.map(\.id) == files.reversed().map(\.lastPathComponent))

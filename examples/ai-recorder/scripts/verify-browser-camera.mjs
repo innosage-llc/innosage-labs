@@ -425,7 +425,27 @@ try {
   // Use a three-second audio fixture with the longer original take to
   // reproduce older recordings whose sidecar stopped when the mic muted.
   const shortMix = await readFile(new URL('./fixtures/recorder-test-tone.m4a', import.meta.url));
-  await page.evaluate(async ([name, bytes]) => {
+  // Keep the container, duration and initial AAC samples intact. A metadata
+  // check (or just decoding the first frame) cannot catch this corruption.
+  const damaged = Buffer.from(uploads[0]);
+  const packets = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'packet=pos,size,pts_time',
+    '-of', 'json', uploadedAudio]).toString()).packets;
+  for (const packet of packets) {
+    if (Number(packet.pts_time) > 1) damaged.fill(0, Number(packet.pos), Number(packet.pos) + Number(packet.size));
+  }
+  assert(!damaged.equals(uploads[0]));
+  await page.evaluate(async ([name, bytes, damaged]) => {
+    const brokenAudio = new Blob([new Uint8Array(damaged)], { type: 'audio/mp4' });
+    const player = new Audio();
+    player.preload = 'metadata';
+    const url = URL.createObjectURL(brokenAudio);
+    await new Promise((resolve, reject) => {
+      player.onloadedmetadata = resolve;
+      player.onerror = reject;
+      player.src = url;
+    });
+    if (!(player.duration > 4)) throw new Error('Expected intact AAC metadata.');
+    URL.revokeObjectURL(url);
     const db = await new Promise(resolve => {
       const open = indexedDB.open('innosage.audio-recorder');
       open.onsuccess = () => resolve(open.result);
@@ -453,6 +473,8 @@ try {
       document(phone, '.revision.txt', 'Only the edit survives.');
       const untranscribed = 'Recording-1060000000000-untranscribed.m4a';
       files.add({ ...entry, name: untranscribed, content: corrupt }, untranscribed);
+      const damagedAAC = 'Recording-1050000000000-damaged.m4a';
+      files.add({ ...entry, name: damagedAAC, content: brokenAudio }, damagedAAC);
       entry.videos.camera = new Blob(['corrupt'], { type: 'video/webm' });
       const screenOnly = 'Recording-1070000000000-screen.webm';
       files.add({ ...entry, name: screenOnly, content: new Blob(['damaged'], { type: 'audio/webm' }) }, screenOnly);
@@ -461,7 +483,7 @@ try {
     };
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
     db.close();
-  }, [entries[0].name, [...shortMix]]);
+  }, [entries[0].name, [...shortMix], [...damaged]]);
   await page.reload();
   await click('Library');
   await page.getByTestId('recorder-library-row').nth(1).click();
@@ -474,6 +496,7 @@ try {
   await click('Back to Library');
   await page.waitForFunction(() => !window.audit.videos.size && window.audit.audio.paused);
   await page.getByTestId('recorder-library-row').nth(2).click();
+  await button('Send audio and transcribe').waitFor();
   await slider.waitFor();
   await click('Play Screen + camera');
   await inSync('Camera', true, 3.25);
@@ -510,11 +533,15 @@ try {
     await click('Back to Library');
     await page.waitForFunction(() => !window.audit.videos.size && window.audit.audio.paused);
   }
-  await page.getByTestId('recorder-library-row').nth(6).click();
-  await page.getByText(/Transcription is unavailable/).waitFor();
-  await slider.waitFor();
-  assert.equal(await button('Send audio and transcribe').count(), 0);
-  await click('Back to Library');
+  for (const index of [6, 7]) {
+    await page.getByTestId('recorder-library-row').nth(index).click();
+    await page.getByText(/Transcription is unavailable/).waitFor();
+    await slider.waitFor();
+    assert.equal(await button('Send audio and transcribe').count(), 0);
+    await click('Play Screen + camera');
+    await inSync('Camera', true, index === 7 ? 1.5 : 0.25);
+    await click('Back to Library');
+  }
   assert.equal(requests.length, beforeDamaged);
   await page.getByRole('button', { name: /^Legacy audio,/ }).click();
   await button('Share original').waitFor();

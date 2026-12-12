@@ -6,27 +6,54 @@ import { mergeInterviews, type InterviewVideo } from './interviewLibraryModel';
 import type { CaptureInterlock } from './interviewCaptureGuard';
 
 // The disabled module exposes access() only. Listing never requests capture permissions.
-const bridge = requireOptionalNativeModule<SavedVideoService & { prepareAudio(id: string): Promise<string | null>; access(): object | null }>('RecorderInterview');
+const bridge = requireOptionalNativeModule<SavedVideoService & {
+  prepareAudio(id: string): Promise<string | null>;
+  pendingVideo(): Promise<string | null>;
+  retrySaveVideo(id: string): Promise<boolean>;
+  access(): object | null;
+}>('RecorderInterview');
 const saved = bridge?.access() && typeof bridge.listVideos === 'function' ? bridge : undefined;
 
-export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, _interlock: CaptureInterlock,
+export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, interlock: CaptureInterlock,
   _onCommitted: (clip: InterviewVideo) => void, inLibrary: boolean): InterviewVideoControls | undefined {
   const [videos, setVideos] = useState<InterviewVideo[]>([]);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!saved || !inLibrary) return;
     let active = true;
     setError('');
+    setPending(null);
+    void saved.pendingVideo().then(id => { if (active) setPending(id); }).catch(() => {
+      if (active) setError('Could not check for unsaved video. Reopen Library to try again.');
+    });
     void saved.listVideos().then(entries => {
       if (active) setVideos(mergeInterviews([], entries));
     }).catch(() => {
       if (active) setError('Could not load camera videos. Reopen Library to try again.');
     });
     return () => { active = false; };
-  }, [inLibrary]);
+  }, [inLibrary, revision]);
 
   if (!saved) return undefined;
   return {
+    retrySave: pending ? {
+      busy: saving,
+      run() {
+        const claim = interlock.tryClaim();
+        if (!claim) return;
+        setSaving(true);
+        setError('');
+        void saved.retrySaveVideo(pending).then(ok => {
+          if (!ok) throw new Error();
+          setPending(null);
+          setRevision(value => value + 1);
+        }).catch(() => setError('Could not save this video. Free some space and try again.'))
+          .finally(() => { setSaving(false); interlock.release(claim); });
+      },
+    } : undefined,
     prepareSavedAudio: id => saved.prepareAudio(id),
     selected: false, phase: 'idle', videos, error, immersive: null, readyAccessory: null,
     back: () => {}, leave: () => {},

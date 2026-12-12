@@ -25,8 +25,52 @@ struct SavedInterview {
   static func capturedAudio(_ url: URL) -> Bool? {
     var flag: UInt8 = 0
     let size = getxattr(url.path, microphoneKey, &flag, 1, 0, XATTR_NOFOLLOW)
-    if size < 0 && errno == ENOATTR { return nil }
-    return size == 1 && flag == 1
+    guard size == 1, flag <= 1 else { return nil }
+    return flag == 1
+  }
+
+  // Only needed when a restart interrupted the microphone marker write. Decode
+  // the audio track alone in bounded chunks. Never turn an I/O failure into silence.
+  static func recoveredAudio(_ file: URL) throws -> Bool {
+    if let captured = capturedAudio(file) { return captured }
+    let source = asset(file)
+    let tracks = source.tracks
+    guard tracks.contains(where: { $0.mediaType == .video }) else { throw InterviewFailure.storage }
+    let audio = tracks.filter { $0.mediaType == .audio }
+    guard let track = audio.first else { return false }
+    guard audio.count == 1 else { throw InterviewFailure.storage }
+    let reader = try AVAssetReader(asset: source)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+      AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16,
+      AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+    ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw InterviewFailure.storage }
+    reader.add(output)
+    guard reader.startReading() else { throw InterviewFailure.storage }
+    defer { if reader.status == .reading { reader.cancelReading() } }
+    var samples = [Int16](repeating: 0, count: 4096)
+    var readSamples = false
+    while let sample = output.copyNextSampleBuffer() {
+      guard CMSampleBufferDataIsReady(sample), let block = CMSampleBufferGetDataBuffer(sample)
+      else { throw InterviewFailure.storage }
+      let length = CMBlockBufferGetDataLength(block)
+      guard length > 0, length.isMultiple(of: 2) else { throw InterviewFailure.storage }
+      var offset = 0
+      while offset < length {
+        let bytes = min(samples.count * 2, length - offset)
+        let result = samples.withUnsafeMutableBytes {
+          CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: bytes, destination: $0.baseAddress!)
+        }
+        guard result == kCMBlockBufferNoErr else { throw InterviewFailure.storage }
+        // Allow up to two 16-bit quantization levels of AAC rounding noise.
+        if samples.prefix(bytes / 2).contains(where: { $0 < -2 || $0 > 2 }) { return true }
+        readSamples = true
+        offset += bytes
+      }
+    }
+    guard readSamples, reader.status == .completed else { throw InterviewFailure.storage }
+    return false
   }
 
   // Captured MP4s are self-contained. Never load external references for Library.
@@ -170,13 +214,17 @@ struct InterviewStorage {
 
   // A writer terminated before finishWriting may have left an incomplete file.
   // Promote only a readable, finalized video. Never show success just for a path.
-  func pending() throws -> (file: URL, silent: Bool)? {
+  func pendingFile() throws -> URL? {
+    guard Self.isDirectory(root), Self.isDirectory(staging) else { throw InterviewFailure.storage }
     let files = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
     guard let file = files.first(where: { recording($0.lastPathComponent, in: staging) != nil && valid($0) })
     else { return nil }
-    // Missing metadata here may mean that the microphone flag could not be
-    // written before a restart. A zero-filled AAC track does not prove capture.
-    return (staging.appendingPathComponent(file.lastPathComponent), SavedInterview.capturedAudio(file) != true)
+    return staging.appendingPathComponent(file.lastPathComponent)
+  }
+
+  func pending() throws -> (file: URL, silent: Bool)? {
+    guard let file = try pendingFile() else { return nil }
+    return (file, try !SavedInterview.recoveredAudio(file))
   }
 
   private func valid(_ file: URL) -> Bool {

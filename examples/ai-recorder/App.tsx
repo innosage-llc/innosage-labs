@@ -157,7 +157,7 @@ function RecorderScreen() {
   useEffect(() => {
     if (phase === 'idle' && session.getSnapshot().phase === 'idle') releaseAudioClaim();
   }, [phase]);
-  const interviewBusy = interview?.selected === true && interview.phase !== 'idle';
+  const interviewBusy = interview?.retrySave?.busy || (interview?.selected === true && interview.phase !== 'idle');
   const setCapturePhase = session.setPhase;
   const setMessage = session.setMessage;
   const playRequest = useRef(0);
@@ -658,6 +658,12 @@ function RecorderScreen() {
         <Text accessibilityRole="alert" style={[typography.body, { color: palette.onErrorContainer, padding: spacing.md }]}>
           {interview.error}
         </Text> : null}
+      {destination === 'library' && interview?.retrySave ?
+        <View style={{ padding: spacing.md, gap: spacing.sm }}>
+          <Text style={[typography.body, { color: palette.onSurface }]}>A camera recording is waiting to be saved.</Text>
+          <ActionButton title={interview.retrySave.busy ? 'Saving video…' : 'Retry saving video'} variant="tonal"
+            disabled={phase !== 'idle' || interview.retrySave.busy} onPress={interview.retrySave.run} />
+        </View> : null}
       {videoDetail && interview ? interview.detail(videoDetail, () => setVideoDetailId(undefined),
         interviewAudio ? prepareInterviewAudio : undefined) : null}
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (

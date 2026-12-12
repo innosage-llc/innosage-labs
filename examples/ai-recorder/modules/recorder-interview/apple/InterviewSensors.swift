@@ -25,7 +25,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
   private var timer: DispatchSourceTimer?
   private var movie: InterviewMovie?
   private var pending: URL?
-  private var silentTake = false
+  private var silentTake: Bool?
   private var origin = 0.0
   private var pictureAfter = 0.0
   private var lastPicture = 0.0
@@ -75,9 +75,9 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
       do {
         switch action {
         case .preview:
-          if let recovered = try storage.pending() {
-            pending = recovered.file
-            silentTake = recovered.silent
+          if let file = try storage.pendingFile() {
+            pending = file
+            silentTake = nil
             state.retry = true
           } else {
             try startCamera()
@@ -312,6 +312,11 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
   private func commit() {
     guard let pending else { return }
     do {
+      if silentTake == nil {
+        guard let recovered = try storage.pending(), recovered.file == pending else { throw InterviewFailure.storage }
+        silentTake = recovered.silent
+      }
+      guard let silentTake else { throw InterviewFailure.storage }
       try storage.commit(pending, silent: silentTake)
       self.pending = nil
       close(silentTake ? "silent" : "saved")
