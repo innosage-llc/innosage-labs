@@ -273,7 +273,7 @@ function Result({ s }: { s: VideoSession }) {
     if (!take) return;
     setDownload('working');
     void downloadVideos(s.name, take.videos, broken ? take.audio : undefined)
-      .then(() => setDownload('started'), () => setDownload('failed'));
+      .then(started => setDownload(started ? 'started' : 'idle'), () => setDownload('failed'));
   }
   const status = saved ? 'Saved' : 'Pending';
   return <div className="capture-result">

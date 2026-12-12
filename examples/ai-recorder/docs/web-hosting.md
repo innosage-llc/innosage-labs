@@ -23,7 +23,8 @@ desktop Web feature. The native apps keep their existing camera behavior.
 Stop and save creates one Library entry. Its audio follows the existing
 playback and opt-in transcription path. The original videos stay local.
 **Download both** returns a ZIP with separate screen and camera files with
-the same audio mix. Mobile downloads one video. A failed write keeps the
+the same audio mix. When ZIP32 cannot safely contain the recording, download
+each file separately. Mobile downloads one video. A failed write keeps the
 take in memory for retry or backup until you leave the page. Keep the tab
 open. This version buffers media locally and has no crash recovery or
 guarantee for long sessions, sleeping devices or throttled background tabs.

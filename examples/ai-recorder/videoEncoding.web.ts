@@ -69,10 +69,17 @@ function encode(stream: MediaStream, mimeType: string, onFault: () => void) {
   } };
 }
 
-export type Take = { audio: Blob; videos: VideoSources; recordedAt: number; duration: number };
+export type Take = { incomplete: boolean; audio: Blob; videos: VideoSources; recordedAt: number; duration: number };
 
 export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | undefined,
-  display: MediaStream | undefined, onFault: () => void) {
+  display: MediaStream | undefined, notifyFault: () => void) {
+  // The session releases its encoder handle before the stop events arrive.
+  // Keep any error through the final dataavailable + stop events of all tracks.
+  let incomplete = false;
+  function onFault() {
+    incomplete = true;
+    notifyFault();
+  }
   const context = new AudioContext();
   const audio = context.createMediaStreamDestination();
   const feeds: ReturnType<typeof videoFeed>[] = [];
@@ -133,7 +140,7 @@ export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | 
         const length = duration();
         try {
           const [sound, video, screen] = await Promise.all(encoders.map(e => e.finish()));
-          return { recordedAt, duration: length, audio: sound, videos: { camera: video, screen } };
+          return { incomplete, recordedAt, duration: length, audio: sound, videos: { camera: video, screen } };
         } finally { cleanup(); }
       },
     };

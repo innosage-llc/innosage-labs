@@ -250,7 +250,7 @@ export class VideoSession {
       this.take = await result;
       const { audio, videos, recordedAt } = this.take;
       this.name = meetingFilename(audio, recordedAt);
-      if (fault || !audio.size || !videos.camera.size || (!this.mobile && !videos.screen?.size)) throw new Error();
+      if (fault || this.take.incomplete || !audio.size || !videos.camera.size || (!this.mobile && !videos.screen?.size)) throw new Error();
     } catch {
       this.stage = 'incomplete';
       this.changed();

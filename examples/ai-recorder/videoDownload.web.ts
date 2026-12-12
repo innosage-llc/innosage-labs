@@ -37,7 +37,55 @@ export async function downloadVideos(name: string, videos: VideoSources, backupA
   }
   if (backupAudio?.size) files.push([name, backupAudio]);
   if (!files.length) throw new Error('No playable data.');
-  const [filename, blob] = files.length === 1 ? files[0] : [base + '.zip', await archive(files)];
+  if (files.length === 1) {
+    downloadFile(...files[0]);
+    return true;
+  }
+  // fflate writes ZIP32. Include local headers, data descriptors, central
+  // directory, UTF-8 file names and the end record in the bound.
+  const utf8 = new TextEncoder();
+  const bytes = files.reduce((sum, [filename, blob]) =>
+    sum + blob.size + 30 + 16 + 46 + 2 * utf8.encode(filename).length, 22);
+  if (bytes >= 0xffffffff) return downloadSeparately(files);
+  downloadFile(base + '.zip', await archive(files));
+  return true;
+}
+
+// Each large file needs its own gesture. Closing early must not enable the
+// acknowledgement that releases an unsaved copy.
+function downloadSeparately(files: [string, Blob][]) {
+  return new Promise<boolean>((resolve, reject) => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'capture-downloads';
+    dialog.setAttribute('aria-label', 'Download files separately');
+    const message = document.createElement('p');
+    message.textContent = 'This recording is too large for one ZIP. Download each file and check it before leaving.';
+    dialog.appendChild(message);
+    const started = new Set<string>();
+    for (const [filename, blob] of files) {
+      const button = document.createElement('button');
+      button.textContent = 'Download ' + filename;
+      button.onclick = () => {
+        try {
+          downloadFile(filename, blob);
+          started.add(filename);
+          if (started.size === files.length) close.textContent = 'Done';
+        } catch (error) { reject(error); dialog.close(); }
+      };
+      dialog.appendChild(button);
+    }
+    const close = document.createElement('button');
+    close.textContent = 'Close';
+    close.onclick = () => dialog.close();
+    dialog.appendChild(close);
+    dialog.onclose = () => { dialog.remove(); resolve(started.size === files.length); };
+    document.body.appendChild(dialog);
+    try { dialog.showModal(); }
+    catch (error) { dialog.remove(); reject(error); }
+  });
+}
+
+function downloadFile(filename: string, blob: Blob) {
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
   link.href = url;

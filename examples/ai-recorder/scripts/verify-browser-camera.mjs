@@ -249,7 +249,30 @@ try {
   await click('Stop and save recording');
   await heading('Storage is full');
   assert.equal((await snapshot()).length, 1);
+  // Exercise combined ZIP32 overflow without allocating gigabytes.
+  await page.evaluate(() => {
+    const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size');
+    Object.defineProperty(Blob.prototype, 'size', { ...size, get() {
+      return this.type.startsWith('video/') ? 2 ** 31 : size.get.call(this);
+    } });
+    window.audit.restoreSize = () => Object.defineProperty(Blob.prototype, 'size', size);
+  });
+  await click('Download backup');
+  await page.getByRole('dialog', { name: 'Download files separately' }).waitFor();
+  await click('Close');
+  await button('Download backup').waitFor();
+  assert.equal(await button('I saved my copy').count(), 0);
+  await click('Download backup');
+  const singles = {};
+  for (const kind of ['camera', 'screen']) {
+    const name = await page.getByRole('dialog').getByRole('button', { name: new RegExp('-' + kind + '[.]webm$') }).innerText();
+    singles[name.slice('Download '.length)] = await download(name);
+  }
+  await click('Done');
+  await button('I saved my copy').waitFor();
+  await page.evaluate(() => window.audit.restoreSize());
   const backup = unzipSync(await download('Download backup'));
+  for (const [name, bytes] of Object.entries(singles)) assert(bytes.equals(backup[name]));
   assert.equal(Object.keys(backup).length, 2);
   await page.evaluate(() => { window.audit.full = false; });
   await click('Retry save');
@@ -274,6 +297,25 @@ try {
   await click('Meeting audio');
   await page.evaluate(() => window.audit.release());
   await noLiveTracks();
+  await page.evaluate(() => {
+    window.audit.waitInput = false;
+    const original = MediaRecorder.prototype.stop;
+    MediaRecorder.prototype.stop = function () {
+      original.call(this);
+      // Inject after the session has relinquished ownership but before onstop.
+      if (this.mimeType.startsWith('video/')) this.dispatchEvent(new Event('error'));
+    };
+  });
+  await click('Screen + camera');
+  await click('Choose screen');
+  await click('Start recording');
+  await page.waitForTimeout(1250);
+  await click('Stop and save recording');
+  await heading('Recording interrupted');
+  await noLiveTracks();
+  assert.equal((await snapshot()).length, 2);
+  assert.equal(Object.keys(unzipSync(await download('Download backup'))).length, 3);
+  await click('Discard incomplete take');
   const mobile = await browser.newPage({ userAgent: 'Android Mobile', viewport: { width: 390, height: 844 }, isMobile: true });
   await mobile.addInitScript(() => {
     window.requests = 0;
