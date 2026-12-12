@@ -269,7 +269,7 @@ footer .quiet {
   gap: 6px;
 }
 .zooms button,
-.mapbar button:not(#browse),
+.mapbar button:not(#browse, #routes),
 #postcard,
 .close {
   width: 39px;
@@ -286,6 +286,27 @@ footer .quiet {
   left: 3.4vw;
   right: 2vw;
   justify-content: space-between;
+}
+#routes {
+  white-space: nowrap;
+  color: var(--mint);
+  background: #112b32;
+}
+@media (max-width: 1210px) {
+  .mapbar #count {
+    display: none;
+  }
+}
+@media (max-width: 970px) {
+  #routes {
+    font-size: 0.8rem;
+    padding: 0.54rem 0.6rem;
+  }
+}
+@media (max-width: 356px) {
+  #routes span {
+    display: none;
+  }
 }
 #browse {
   white-space: pre;
@@ -642,7 +663,7 @@ label {
     right: 3vw;
     bottom: 5rem;
   }
-  .mapbar button:not(#browse),
+  .mapbar button:not(#browse, #routes),
   .zooms button {
     width: 33px;
     height: 33px;

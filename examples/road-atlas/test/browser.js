@@ -325,6 +325,89 @@ try {
 
   await showPlace(owner)
   assert.equal((await downloadVisits()).length, 1)
+
+  // Two unrelated drives can meet in a simulation without creating map evidence.
+  for (const [page, file] of [
+    [owner, clip('unique-d', 'rgbtestsrc')],
+    [second, clip('unique-e', 'smptehdbars')],
+  ]) {
+    await click(page, '#add')
+    await selectClips(page, [file], '2024-04-08')
+    assert.equal(await page.inputValue('#ra-source'), 'unplaced')
+    await click(page, '#ra-neighbor')
+    assert.ok(await page.isDisabled('#ra-submit'))
+    const submitted = await save(page, true)
+    assert.equal(submitted.source, 'neighbor')
+    assert.equal(submitted.place, null)
+    const pending = await state(reviewer)
+    assert.equal(pending.queue.length, 0)
+    assert.equal(pending.neighborQueue[0].id, submitted.id)
+    assert.ok(!pending.neighbors?.some((v) => v.id === submitted.id))
+    await approve(reviewer)
+  }
+  const paired = await state(reviewer)
+  assert.deepEqual(paired.live, remaining)
+  assert.deepEqual(paired.neighbors.map((v) => v.alias).sort(), ['Northwind', 'Southwind'])
+  for (const v of paired.neighbors) {
+    assert.equal(v.place, null)
+    for (const key of ['driveId', 'fingerprint', 'moment', 'track']) assert.ok(!(key in v))
+  }
+  await showPlace(owner)
+  assert.equal((await downloadVisits()).length, 1)
+  await click(owner, '#routes')
+  await owner.locator('#rd-b').waitFor()
+  assert.match(await owner.innerText('#rd-mode'), /simulated/i)
+  const aliases = await owner.locator('#rd-a strong, #rd-b strong').allTextContents()
+  assert.deepEqual([...aliases].sort(), ['@Northwind', '@Southwind'])
+  await click(owner, '#rd-b')
+  assert.ok((await owner.textContent('#rd-credit')).endsWith(aliases[1]))
+  // Import from a paused, local player. Never send the other slot, the
+  // source clip or a full-resolution fix. Cancel before saving this draft.
+  await owner.setInputFiles('#rd-files', [a, b])
+  await owner.locator('#rd-gps:enabled').waitFor()
+  await click(owner, '#rd-gps')
+  await owner.setInputFiles('#rd-track', {
+    name: 'trial.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('t,lat,lon\n0,1.2349555,2.3498765\n5,1.2356677,2.3498766'),
+  })
+  await owner.locator('#rd-guide').filter({ hasText: '2.349877°' }).waitFor()
+  await owner.fill('#rd-seek', '2500')
+  await click(owner, '#rd-add')
+  await owner.locator('[data-role=placement]').filter({ hasText: '1.23°' }).waitFor()
+  assert.equal(await owner.inputValue('#ra-source'), 'gps')
+  assert.equal(await owner.inputValue('#ra-moment'), '2.5')
+  assert.equal(await owner.locator('.ra-videos video').count(), 1)
+  assert.ok(!(await owner.isChecked('#ra-consent')))
+  await click(owner, '#ra-cancel')
+
+  // Only the recorded 0s fix rounds to 1.23°. Interpolating to 2.5s would yield 1.24°.
+  await click(owner, '#drives')
+  await click(owner, '[data-edit]')
+  assert.equal(await owner.inputValue('#ra-source'), 'neighbor')
+  await owner.selectOption('#ra-source', 'gps')
+  await owner.fill('#ra-title', 'Fictional Creek')
+  await attach('late.csv', 't,lat,lon\n0,1.2349555,2.3498765\n5,1.2356677,2.3498766')
+  await owner.locator('#ra-private:enabled').waitFor()
+  assert.ok(await owner.isDisabled('#ra-source option[value="neighbor"]'))
+  const enriched = await save(owner, true)
+  assert.equal(enriched.id, paired.neighbors.find((v) => v.alias === 'Northwind').id)
+  assert.equal(enriched.place.lat, 1.23)
+  const beforeReview = await state(second)
+  assert.deepEqual(beforeReview.live, remaining)
+  assert.deepEqual(
+    beforeReview.neighbors.map((v) => v.alias),
+    ['Southwind'],
+  )
+  await approve(reviewer)
+  const updated = await state(second)
+  assert.deepEqual(
+    updated.neighbors.map((v) => v.alias),
+    ['Southwind'],
+  )
+  assert.deepEqual(updated.live.map((v) => v.source).sort(), ['gps', 'revisit'])
+  console.log('Explored two reviewed neighbors and moved one to the map using a recorded GPS fix.')
+
   await click(reviewer, '#review')
   await action(reviewer, '#makeInvite', 'invite')
   await reviewer.locator('#inviteCode').waitFor()
@@ -349,12 +432,16 @@ try {
 
   // Check the actual browser wire format. Do not log credentials or the payloads.
   const bodies = JSON.stringify(sent)
-  assert.ok(!/unique-[abc]\.mp4|private\.gpx|trial\.csv|1\.2312|2\.3498|T08:00:00|T00:00:00/.test(bodies))
+  assert.ok(
+    !/unique-[abcde]\.mp4|private\.gpx|trial\.csv|late\.csv|1\.23[145]|2\.3498|T08:00:00|T00:00:00/.test(
+      bodies,
+    ),
+  )
   for (const row of sent) {
     if (row.fingerprint) assert.deepEqual(Object.keys(row).sort(), ['cameras', 'duration', 'fingerprint'])
     if (row.fields) assert.ok(!('track' in row.fields) && !('offsetS' in row.fields))
   }
-  assert.equal(sent.filter((body) => body.fields).length, 4)
+  assert.equal(sent.filter((body) => body.fields).length, 7)
   assert.deepEqual(faults, [])
   console.log('Restored a private revision, verified withdrawal and checked the browser payloads.')
 } finally {

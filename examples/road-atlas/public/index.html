@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/replay.css" />
     <link rel="stylesheet" href="/journey.css" />
     <link rel="stylesheet" href="/street.css" />
+    <link rel="stylesheet" href="/routes.css" />
   </head>
   <body>
     <header class="mast">
@@ -47,6 +48,7 @@
           </div>
           <div class="mapbar">
             <button id="browse"></button>
+            <button id="routes" aria-label="Neighbor drives">⇄ <span>Neighbor </span>drives</button>
             <div id="count"></div>
             <div class="row">
               <button id="prev" aria-label="Previous place">←</button>
@@ -59,7 +61,7 @@
       <section id="desk" hidden></section>
     </main>
     <footer>
-      <span id="edition">Road Atlas · v0.2</span>
+      <span id="edition">Road Atlas · v0.3</span>
       <span id="metrics"></span>
       <button id="about" class="quiet">How it works</button>
     </footer>

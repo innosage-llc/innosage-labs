@@ -8,6 +8,8 @@
 2. Pick a crossing, sign, marking or road surface. Pause, choose **Bookmark**, select the feature and save the small private file. Keep the same originals. A bookmark identifies the input set and time. It stays on your computer.
 3. To request an invitation, send the person who shared this link a private note such as “I have an exported 360° drive. Please invite me as a contributor.” A reviewer opens [Review](https://road-atlas-pilot.innosage-draft.workers.dev/#review) and chooses **Invite contributor → Copy invitation**. Each code lasts up to seven days and works once. Never post a code, key, recording, track or bookmark on GitHub. If you do not have a host, [compatibility feedback](FIRST-DRIVE.md#help-without-an-invitation) is welcome without joining.
 
+[**Try switching drives**](https://road-atlas-pilot.innosage-draft.workers.dev/#routes) before joining. With no GPS, choose **Use simulated route** in the drive editor to submit a separate illustrated neighbor. After approval this appears only in the paired viewer. [What changes when GPS arrives](FIELD-GUIDE.md#simulated-neighbors).
+
 ## Add a real observation
 
 Use the invitation on the same shared site it came from. The local practice copy has a different database. Pick an alias and store the new access key in a password manager. The code cannot be reused to sign in.
@@ -22,6 +24,8 @@ Use the invitation on the same shared site it came from. The local practice copy
 [Inspect a fictional 3D grid](https://road-atlas-pilot.innosage-draft.workers.dev/#shape) or [build a private color model](MODEL.md) from a ten-second stretch. On an approved report, **My drives → Add 3D** previews the grid. A separate grant and another reviewer are required. Members can view the grid on the map. Structured reports can be reused with attribution. The grid has no redistribution grant. Records do not expire automatically. Ask your inviter privately for help removing a record.
 
 ## 中文操作
+
+[先玩两条相邻路线](https://road-atlas-pilot.innosage-draft.workers.dev/#routes)。没有定位也能通过 **Use simulated route** 授权提交，审核后会出现在相邻路线里。模拟关系不计入真实复访。[补录 GPS 和隐私说明](README.zh-CN.md#两个人的路线怎么连起来)。
 
 1. [打开示例](https://road-atlas-pilot.innosage-draft.workers.dev/#tour)，拖动分隔线看晴天和雨夜。点 **Try my footage**，选择已拼接的 2:1 全景，或同一时刻开始的 1 至 4 路独立录像。按 **Bookmark** 存一个书签。此时原片和书签留在本机。
 2. 私下向邀请你的人索取贡献者邀请码。在[共享站点](https://road-atlas-pilot.innosage-draft.workers.dev/#join)填昵称和一次性邀请码，保存新生成的个人密钥。邀请码最多七天有效。不要在 GitHub 发密钥、录像、书签或轨迹。

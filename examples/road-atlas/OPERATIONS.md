@@ -45,6 +45,10 @@ See [SQLite-backed Durable Object storage](https://developers.cloudflare.com/dur
 - Reviewers can suspend contributors. Only the first reviewer can suspend or reinstate another reviewer. Suspending revokes their sessions and unused invitations. Audit submissions and remove inappropriate records separately. Reinstating enables the same account key, so avoid reinstating a compromised key. Anyone with reviewer rights can invite reviewers. Grant that role sparingly.
 - The server checks role, ownership, allowed fields, placement precision, explicit consent and current version. Requests use same-origin JSON, an 8 KiB body cap, secure HttpOnly cookies on HTTPS and best-effort minute windows per network address. Counters reset when the service instance restarts and may affect shared networks. They are insufficient as an open-enrollment abuse control.
 
+## Neighbor drives
+
+The API exposes approved unlocated reports in `neighbors` and reviewer-only pending reports in `neighborQueue`. Empty arrays may be absent. Keep both separate from `live` and `queue` in clients, metrics and exports. Independent review and the same report license apply. Scene bytes require their own grant. A GPS save retires all active simulated reports on its drive and revokes their grids in the same transaction. The browser can flag common telemetry formats locally. The server only sees the chosen location source and saved coarse placement. It cannot authenticate a track or tell whether an owner withheld one.
+
 ## Optional 3D review
 
 The app stores at most one 4,096-byte occupancy grid per approved visit as canonical Base64 in the same protected SQLite database. The existing 8 KiB request cap applies. `pilot-view-v1` allows pilot storage, independent review and member viewing after approval. It is separate from the report license. Only the owner and reviewers can retrieve pending bytes. Ordinary snapshots and report exports never include grid bytes.
