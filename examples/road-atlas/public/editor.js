@@ -1,38 +1,11 @@
+import { readBookmark } from './bookmark.js'
 import { parseTrack, locate } from './locate.js'
 import { offerPanorama } from './panorama.js'
+import { driveFingerprint } from './identity.js'
+export { driveFingerprint }
 
-const encoder = new TextEncoder()
 const assert = (condition, message) => {
   if (!condition) throw new Error(message)
-}
-
-async function digest(bytes) {
-  assert(globalThis.crypto?.subtle, 'Drive matching requires HTTPS or localhost.')
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-// The sampled digest is a duplicate hint, not authentication or proof of origin.
-// File names, selection order, filesystem dates and annotation edits play no role.
-export async function driveFingerprint(files) {
-  assert(files.length >= 1 && files.length <= 4, 'Choose one to four clips.')
-  const ids = await Promise.all(
-    Array.from(files, async (file) => {
-      assert(Number.isSafeInteger(file.size) && file.size > 0, 'Choose a nonempty video file.')
-      const stride = 65536,
-        samples = 5
-      const parts = [encoder.encode('road-atlas/clip/v1/' + file.size + '/')]
-      if (file.size <= stride * samples) parts.push(file)
-      else
-        for (let i = 0; i < samples; i++) {
-          const offset = Math.floor(((file.size - stride) * i) / (samples - 1))
-          parts.push(file.slice(offset, offset + stride))
-        }
-      return digest(await new Blob(parts).arrayBuffer())
-    }),
-  )
-  assert(new Set(ids).size === ids.length, 'The same clip was selected twice. Choose each view once.')
-  return digest(encoder.encode('road-atlas/drive/v1/' + ids.sort().join('/')))
 }
 
 function clock(seconds) {
@@ -158,6 +131,12 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
         <button type="button" id="ra-play">Play</button>
         <input aria-label="Scrub all views" id="ra-moment" type="range" min="0" max="1" step="0.1" value="0">
         <label class="ra-time"><input id="ra-seconds" aria-label="Moment in seconds" type="number" step="0.1" min="0" value="0"> s</label>
+      </div>
+      <div data-role="pointer" hidden>
+        <label>Load a local bookmark (optional)
+          <input type="file" id="ra-bookmark" accept=".json">
+        </label>
+        <small role="status" data-role="bookmark-status"></small>
       </div>
       <div class="ra-beat" data-role="beat" hidden>
         <div><strong data-role="clock"></strong><small data-role="length"></small></div>
@@ -358,6 +337,8 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
     $('submit').disabled = !ready || !p || !$('consent').checked
     $('cancel').disabled = busy
     part('scrub').hidden = !videos.length || pending
+    part('pointer').hidden = !videos.length || pending || !!seed
+    $('bookmark').disabled = busy || playing || pending
     part('beat').hidden = !identity
     part('length').textContent = identity
       ? identity.cameras + ' view' + (identity.cameras === 1 ? '' : 's') + ' · ' + clock(identity.duration)
@@ -522,6 +503,7 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
     identity = null
     pending = true
     revise()
+    status('bookmark-status', '')
     status('media', 'Checking clips on this device…')
     try {
       assert(files.length <= 4, 'Choose no more than four co-starting views.')
@@ -587,6 +569,32 @@ export function mountEditor(element, { api, state, drive, visit, place, restore,
       pending = false
       status('media', e instanceof DOMException ? 'Cannot decode the selected clips.' : e.message, true)
       sync()
+    }
+  }
+  let reading = 0
+  $('bookmark').onchange = async () => {
+    const file = $('bookmark').files[0]
+    $('bookmark').value = ''
+    if (!file || !identity || !videos.length || seed || busy || pending || closed) return
+    const { signal } = media
+    const order = ++reading
+    try {
+      assert(file.size <= 1024, 'Choose a bookmark under 1 KiB.')
+      const text = await file.text()
+      if (signal.aborted || order !== reading || closed || busy || pending) return
+      const mark = readBookmark(text, identity.fingerprint, seconds)
+      const target = places.get($('existing').value)
+      if ($('source').value === 'revisit' && target?.feature && mark.feature !== target.feature)
+        throw new Error('This feature differs from the selected place. Check your bookmark.')
+      $('feature').value = mark.feature
+      $('condition').value = 'uncertain'
+      scrub(mark.moment)
+      status(
+        'bookmark-status',
+        'Loaded ' + clock(mark.moment) + '. Verify the feature, visibility, capture day and location.',
+      )
+    } catch (e) {
+      if (!signal.aborted && order === reading && !closed) status('bookmark-status', e.message, true)
     }
   }
   $('clips').onchange = () => {

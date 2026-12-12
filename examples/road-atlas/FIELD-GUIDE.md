@@ -4,8 +4,10 @@ Start with a corridor people already travel. Pick ten distinct crossings and ass
 
 ## For a contributor
 
+Before enrollment, [try the downloadable crossing or prepare a private bookmark](FIRST-DRIVE.md). To find a useful revisit, open the places list and filter **What could my recording add?**. Choose a place you can actually identify from footage you already have. The sample atlas and live pilot stay separate.
+
 1. **Join once.** Use the private code from a reviewer, choose an alias and store the access key. Use **Sign in** with that key on subsequent devices. Never send it to a reviewer.
-2. **After the trip**, open **Add drive**. Select one stitched panorama or up to four co-starting clips from the same recording. Keep the same set of files for later visits on that drive. Scrub to where you can judge the feature. If you cannot see enough to judge, choose *Uncertain*.
+2. **After the trip**, open **Add drive**. Select one stitched panorama or up to four co-starting clips from the same recording. Keep the same set of files for later visits on that drive. Load a local bookmark for this clip set or scrub to where you can judge the feature. If you cannot see enough to judge, choose *Uncertain*.
 3. **Save privately** with *Place later* if the location is missing. You can safely close the tab once your visit appears under **My drives**. The service stores your structured record. Retain your originals separately.
 4. **Enrich later.** Open **My drives → Edit / add GPS**. You only need to reselect the original clips to change the moment or add another moment. A location can come from an existing place, a GPS track or manual coordinates. A GPS fix locates the camera. Confirm the target crossing separately.
 5. **Preview and submit.** Use an existing place when you can identify it. A new label or coordinates can create a separate place. Check dates, direction and coarse coordinates. Only agree if you have the rights to share the record and abstract profile. Existing private versions stay in your own history.

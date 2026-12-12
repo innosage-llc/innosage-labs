@@ -728,3 +728,43 @@
     display: none;
   }
 }
+
+.rp #rp-pin {
+  padding-inline: 15px;
+  color: var(--mint);
+}
+.rp .rp-save {
+  color: var(--text);
+  background: #0d1c29;
+  border: 1px solid var(--rule);
+  padding: 22px;
+  border-radius: 20px;
+  width: min(455px, 94vw);
+  line-height: 1.5;
+}
+.rp-save::backdrop { background: #030910bf; }
+.rp-save h2 { margin: 0; font-size: 1.6rem; }
+.rp-save p { font-size: 0.94rem; color: var(--muted); }
+.rp-save .rp-point { color: var(--mint); }
+.rp-save select {
+  padding: 11px; border-radius: 10px; display: block; margin-top: 6px; width: 100%;
+  background: #132638; border: 1px solid #577584; color: inherit; font: inherit;
+}
+.rp-save button { padding: 0 15px; border: 1px solid var(--rule); }
+.rp-save #rp-download { background: var(--mint); color: #10241f; }
+.rp-save button:disabled { opacity: 0.5; }
+@media (max-width: 950px) {
+  .rp:has(#rp-pin:not([hidden])) .rp-title {display:none}
+  .rp:has(#rp-pin:not([hidden])) .rp-top {justify-content:flex-end}
+}
+@media (max-width: 720px) {
+  .rp #rp-pin {padding:0}
+  .rp #rp-pin span {display:none}
+}
+@media (max-width: 415px) {
+  .rp .rp-tools {gap:4px}
+  .rp .rp-tools button {min-width:38px}
+  .rp .rp-tools #rp-around span, .rp .rp-tools #rp-journey span {display:none}
+  .rp .rp-tools #rp-around svg, .rp .rp-tools #rp-journey svg {display:inline}
+  .rp .rp-tools #rp-around, .rp .rp-tools #rp-journey {padding:0}
+}

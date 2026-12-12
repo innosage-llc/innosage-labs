@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self' file:; media-src 'self' file: blob:; img-src 'self' file:; style-src 'self' file:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  />
+  <title>Road Atlas · First drive</title>
+  <link rel="stylesheet" href="index.css" />
+  <body>
+    <header>
+      <strong><i>◈</i> Road Atlas</strong>
+      <div class="actions">
+        <b id="tag">Local only</b>
+        <button id="restore" hidden>Back to sample</button>
+        <button id="bring">Open my footage</button>
+        <input type="file" hidden id="choose" multiple accept="video/*,.mov,.mp4,.m4v,.webm" />
+      </div>
+    </header>
+    <p id="loadStatus" role="status"></p>
+    <main>
+      <section class="row">
+        <div>
+          <small id="lens"></small>
+          <h1>Find one detail worth revisiting.</h1>
+        </div>
+        <div class="actions">
+          <button id="reveal" hidden>Reveal the crossing →</button
+          ><button id="sync" aria-pressed="true">Same time</button
+          ><button id="match" aria-pressed="false">Follow a detail</button>
+        </div>
+      </section>
+      <p id="guide">
+        Pick a moment, then look for the same marking from another angle. Everything on this page stays local.
+      </p>
+      <div id="sphere" class="actions" hidden>
+        <button id="ra-panorama">360° view</button><button id="ra-recenter" hidden>Recenter</button
+        ><small></small>
+      </div>
+      <div class="stage" aria-label="Private views">
+        <div class="hero">
+          <video id="film" playsinline muted preload="auto"></video><b id="location"></b>
+        </div>
+        <div id="angles"></div>
+      </div>
+      <section class="transport">
+        <button id="play" type="button" aria-label="Play or pause">▶ Play</button>
+        <button id="minus" aria-label="Back one tenth of a second">−</button>
+        <input type="range" min="0" max="1" value="0" step=".1" id="seek" aria-label="Video time" />
+        <button id="plus" aria-label="Ahead one tenth of a second">+</button
+        ><output id="now" for="seek"></output>
+      </section>
+      <div id="strip" aria-label="Nine sampled moments"></div>
+      <small id="note" role="status"></small>
+      <section class="row align">
+        <div>
+          <h2>Keep this moment</h2>
+          <p id="selection"></p>
+          <p id="hint"></p>
+        </div>
+        <div class="actions">
+          <select title="Choose what you found" aria-label="Observation type" id="feature">
+            <option value="">Choose a feature</option>
+            <option value="crosswalk">Crosswalk</option>
+            <option value="lane">Lane markings</option>
+            <option value="surface">Road surface</option>
+            <option value="sign">Road sign</option>
+          </select>
+          <button id="keep" disabled>Save private bookmark</button>
+        </div>
+      </section>
+      <details id="handoff" open>
+        <summary>How can someone else use my work?</summary>
+        <div class="split">
+          <article>
+            <h3>Help the next camera owner</h3>
+            <p>
+              Check the preview and the camera alignment first. This draft only describes the import. It never
+              includes your images, names, GPS, time or drive fingerprint. Hardware details can still be
+              distinctive.
+            </p>
+            <label
+              >My result
+              <select id="result">
+                <option value="">Choose after checking</option>
+                <option value="usable">Preview looks right</option>
+                <option value="timing">Timing looks wrong</option>
+                <option value="projection">Wrong projection or orientation</option>
+                <option value="other">Other preview issue</option>
+              </select></label
+            >
+            <pre id="feedback"></pre>
+            <button id="report" disabled>Save feedback draft</button>
+          </article>
+          <article>
+            <h3>Contribute to a place</h3>
+            <p id="how"></p>
+            <p>
+              The bookmark holds a private fingerprint, one elapsed time and your chosen feature. Keep it with
+              the original files. Independent camera offsets stay in this page.
+            </p>
+            <p>
+              Never post this folder, its images or its bookmarks. Nothing here joins the atlas automatically.
+            </p>
+          </article>
+        </div>
+      </details>
+      <footer>
+        Road Atlas &nbsp; / &nbsp; Private first drive &nbsp; · &nbsp; No network connection required
+      </footer>
+    </main>
+    <script src="recording.js"></script>
+    <script src="local-media.js"></script>
+    <script src="index.js"></script>
+  </body>
+</html>

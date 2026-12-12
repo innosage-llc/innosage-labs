@@ -1,9 +1,11 @@
+import { driveFingerprint } from './identity.js'
 import { decodeJourney, MAX_JOURNEY_BYTES } from './journey-data.js'
 import { surround } from './surround.js'
 import { mountJourney } from './journey.js'
 import { offerPanorama } from './panorama.js'
 
 const glyphs = {
+  pin: '<path d="M6 3h12v18l-6-4-6 4z"/>',
   replay: '<rect x="2" y="4" width="20" height="16" rx="4"/><path d="M6 8v8m12-8v8m-8-7 4 3-4 3z"/>',
   open: '<path d="M3 18v-6m18 6v-6M3 12l2-5h5l2 2h7l2 3M3 12h5l2 3h4l2-3h5M3 18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/>',
@@ -103,11 +105,27 @@ export function mountReplay(element, { close, localPreview }) {
       <div class="rp-tools">
         ${button('around', 'replay', 'Look around four cameras (L)', 'Look around')}
         ${button('journey', 'sphere', 'Toggle route (R)', 'Route')}
+        ${button('pin', 'pin', 'Save a private bookmark', 'Bookmark')}
         ${button('open', 'open', 'Open other videos', 'Open')}
         ${button('hide', 'hide', 'Hide controls (H)')}
         ${button('close', 'close', 'Close replay')}
       </div>
     </div>
+    <dialog class="rp-save" aria-label="Private bookmark">
+      <h2>Remember this moment</h2>
+      <p class="rp-point"></p>
+      <label>What did you see?
+        <select id="rp-feature">
+          <option value="">Choose a feature</option><option value="crosswalk">Crosswalk</option>
+          <option value="lane">Lane markings</option><option value="surface">Road surface</option><option value="sign">Road sign</option>
+        </select>
+      </label>
+      <p>The file contains a private clip fingerprint, elapsed time and feature. Keep it with the originals. No images, GPS or account required.</p>
+      <p>In an invited pilot, choose Add drive or Revisit this place. Select these same videos and load your bookmark.</p>
+      <p class="rp-error" role="alert"></p>
+      <button type="button" id="rp-cancel">Cancel</button>
+      <button type="button" id="rp-download" disabled>Save bookmark</button>
+    </dialog>
     <div class="rp-dock" hidden>
       <div class="rp-notice" role="status"></div>
       <div class="rp-pan" hidden>
@@ -177,6 +195,7 @@ export function mountReplay(element, { close, localPreview }) {
     root.classList.toggle('rp-quiet', value)
     dock.hidden = !ready || value
     for (const clip of clips) clip.label.hidden = value || !grid
+    $('#rp-pin').hidden = !ready || value || !!localPreview
     $('#rp-open').hidden = !ready || value || !!localPreview
     $('#rp-hide').hidden = !ready
     control('hide', value ? 'show' : 'hide', value ? 'Show controls (H)' : 'Hide controls (H)')
@@ -187,6 +206,7 @@ export function mountReplay(element, { close, localPreview }) {
     action++
     cancelAnimationFrame(frame)
     session?.abort()
+    if ($('.rp-save').open) $('.rp-save').close()
     journey = around = undefined
     $('#rp-around').hidden = true
     $('#rp-journey').hidden = true
@@ -407,7 +427,7 @@ export function mountReplay(element, { close, localPreview }) {
         // the top of those frames in both the thumbnail and the stage.
         const horizon = name === 'Rear' ? 0.14 : name.startsWith('View ') ? 0.4 : 0
         tile.style.setProperty('--rp-horizon', horizon * 100 + '%')
-        const clip = { video, tile, label, name, horizon }
+        const clip = { video, tile, label, name, horizon, file }
         if (files.length > 1) {
           const tab = document.createElement('button')
           tab.type = 'button'
@@ -530,6 +550,50 @@ export function mountReplay(element, { close, localPreview }) {
     }
   }
   const skip = (d) => seek(Number(range.value) + d)
+  const save = $('.rp-save')
+  const feature = $('#rp-feature')
+  const download = $('#rp-download')
+  let markTime = 0
+  listen($('#rp-pin'), 'click', () => {
+    if (!ready || localPreview || save.open) return
+    paused()
+    markTime = Math.min(Math.floor(duration * 10), Math.round(range.valueAsNumber * 10)) / 10
+    $('.rp-point').textContent = markTime.toFixed(1) + ' seconds into the source recording.'
+    $('.rp-error').textContent = ''
+    feature.value = ''
+    download.disabled = true
+    save.showModal()
+  })
+  listen($('#rp-cancel'), 'click', () => save.close())
+  listen(feature, 'change', () => {
+    download.disabled = !feature.value
+  })
+  listen(download, 'click', async () => {
+    if (!ready || localPreview || !feature.value || !save.open || download.disabled) return
+    const { signal } = session
+    const moment = markTime
+    const choice = feature.value
+    download.disabled = true
+    try {
+      const fingerprint = await driveFingerprint(clips.map((c) => c.file))
+      if (signal.aborted || !save.open || choice !== feature.value || moment !== markTime) return
+      const data = { schema: 'road-atlas/bookmark/1', fingerprint, moment, feature: choice }
+      const link = document.createElement('a')
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+      link.href = url
+      link.download = 'road-atlas-' + moment.toFixed(1) + 's.bookmark.json'
+      save.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 30000)
+      save.close()
+    } catch (e) {
+      if (!signal.aborted && save.open) {
+        $('.rp-error').textContent = e.message
+        download.disabled = false
+      }
+    }
+  })
   listen($('#rp-choose'), 'click', () => input.click())
   listen($('#rp-open'), 'click', () => input.click())
   listen(input, 'change', () => {
@@ -555,7 +619,7 @@ export function mountReplay(element, { close, localPreview }) {
     if (document.hidden && playing) paused()
   })
   listen(document, 'keydown', (e) => {
-    if (root.querySelector('.j-gps[open]')) return
+    if (save.open || root.querySelector('.j-gps[open]')) return
     if (e.target.id === 'rp-seek' && e.key.startsWith('Arrow')) return
     if (!ready || e.defaultPrevented || e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || !root.isConnected)
       return

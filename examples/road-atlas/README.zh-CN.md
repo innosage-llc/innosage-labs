@@ -1,0 +1,54 @@
+# Road Atlas · 从一段行车记录开始
+
+同一处斑马线在前摄、侧摄和后摄里分别长什么样？先看一趟车怎么经过它。再找一位经过同一地点的人，补上另一种光线、天气或方向下的观察。
+
+[下载离线体验包](sample/first-drive.zip) · [English](README.md) · [试点指南](FIELD-GUIDE.md) · [竞品与 P0 用户故事](PRODUCT.md)
+
+[![上排三路同一秒，下排将右摄与后摄时刻错开后可见同一组白条](sample/crossing.jpg)](sample/first-drive.zip)
+
+## 先体验一次
+
+在 GitHub 上打开 [first-drive.zip](sample/first-drive.zip)，选 **Download raw file**，完整解压后用桌面浏览器打开 **index.html**。不需要账号、GPS、终端或自己的视频。
+
+看前摄的白条，再看后摄。点击 **Reveal the crossing**。前摄停在第 3.3 秒，右侧切到第 4.1 秒，后摄切到第 4.7 秒。这三个数字只适用于样例。同一个地点经过一次，能留下几个互相补充的视角。点 **Same time** 回到同一时刻。
+
+选 **Crosswalk → Save private bookmark**。书签只记这组视频的指纹、一个相对时间和标线类别。保留在自己手里。这个练习街区由程序生成，仅可用于本机演练。
+
+**想直接换成自己的视频？** 点 **Open my footage**，选择同一趟中同时开始的 1 至 4 个文件。只要浏览器能解码，就可以直接查看完整的共同时间段。单个已拼接的 2:1 视频可试 **360° view**。点 **Back to sample** 返回练习。当前页面不上传素材。需要生成可反复打开的短预览，或浏览器打不开编码时，再走下方助手流程。
+
+## 发给自己的本地 AI 助手
+
+```text
+帮我体验 Road Atlas。优先使用当前工作区的项目，否则先读 https://github.com/innosage-llc/innosage-labs/pull/272 ，在新目录获取 InnoSage Labs 的对应分支。阅读 examples/road-atlas/README.zh-CN.md 和 FIRST-DRIVE.md。先解压自带的虚构样例，给我可打开的本地页面，说明 Reveal the crossing 能看到什么。检查 Node、FFmpeg 和 ffprobe。只处理我明确选的一趟录像。单个已拼接 2:1 全景按全景模式处理，独立镜头分别保留。生成本机回看页并验证书签对应原片时间。不要把原片、画面、文件路径或元数据发给模型或外部服务，不要上传、注册、提交、推送或替我同意授权。最后给我本机页面入口，以及无需邀请和加入试点两种贡献方式。分享前停下。
+```
+
+使用云端模型的助手可能会把命令和输出传给服务商。如果路径敏感，请自己用下面的本地命令，或在本地应用里选择视频。
+
+## 生成可反复使用的本地预览
+
+进入 `examples/road-atlas`。使用 Node 24 和带有 ffprobe、libx264、v360 的 FFmpeg。不用安装项目依赖。原片保存在仓库之外。
+
+```sh
+node tools/first-drive.js --check
+node tools/first-drive.js --demo
+```
+
+根据实际来源选一条命令，路径替换为本地路径。
+
+| 录像 | 命令 |
+| --- | --- |
+| 同时开始的 1 至 4 路独立视频 | `node tools/first-drive.js "/路径/单次录像"` |
+| 已拼接的 2:1 等距柱状全景 | `node tools/first-drive.js --panorama "/路径/全景.mp4"` |
+| 从原片第 42.5 秒附近开始查看 | `node tools/first-drive.js --at 42.5 "/路径/前方.mp4" "/路径/后方.mp4"` |
+
+打开终端给出的 **.local/field-…/index.html**。默认截取中间最多 30 秒，按 **Follow a detail** 可逐个调镜头。选一个标线或路牌，保存自己认可的时刻。网页显示相对原片起点的时间。检查画面后再决定是否贡献。工具不会自动判断路况或制作精确三维地图。
+
+## 怎么让别人受益
+
+- **暂时没有邀请**。选 **My result**，预览兼容性反馈。点 **Save feedback draft** 只会生成本地文件。可按[反馈模板](FIRST-DRIVE.md#help-without-an-invitation)手动提交经检查的字段或合成测试。不要附上视频、路径、GPS、截图、日志或书签。
+- **已获试点邀请**。在地点列表里按 **What could my recording add?** 找出缺夜景、雨景、第二位贡献者或存在分歧的地点。能确定地点时选 **Revisit this place**。选原始录像，点 **Load a local bookmark**，重新确认现场画面、日期、方向及可见性。
+- **还缺定位**。选择 **Place later → Save privately** 会在试点服务器上保存结构化草稿，运营方能够读取。之后用 **My drives** 补 GPS、人工选点或关联已有地点。分享需要明确授权并由其他审核者通过。已批准的记录可供参与者按 CC BY 4.0 署名复用。
+
+本机演练和共享试点各有数据库。自动生成的预览仍可能有人脸、车牌及画面水印，请留在本机。私有书签可关联同一组素材。没有 GPS 时保留空值。仅在停车后操作。
+
+[更多命令与故障排查](FIRST-DRIVE.md) · [运行本地地图](README.md#try-the-atlas) · [项目路线图](https://github.com/innosage-llc/innosage-labs/issues/267)

@@ -21,6 +21,8 @@ export const assets = new Map(
     'surround.js',
     'replay.css',
     'editor.js',
+    'bookmark.js',
+    'identity.js',
     'editor.css',
     'panorama.js',
     'locate.js',

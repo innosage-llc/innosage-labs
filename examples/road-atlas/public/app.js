@@ -1,5 +1,5 @@
 import { createGlobe } from './globe.js'
-import { demo, places, label, paint, metrics } from './visits.js'
+import { demo, places, label, paint, metrics, missingViews } from './visits.js'
 import { mountEditor } from './editor.js'
 import { mountReplay } from './replay.js'
 
@@ -333,7 +333,23 @@ function showMap() {
     if (state.me) {
       focusDemo = false
       select(null)
-    } else auth('join')
+    } else {
+      dialog(
+        '<div class="eyebrow">First drive</div><h2>Start with your own recording</h2>' +
+          '<p>Open a video and save a private bookmark. Your recordings stay on this device. No account or GPS is needed to try it.</p>' +
+          '<button id="guestDrive" class="primary full">Open footage</button>' +
+          '<p>Have a pilot invitation? Join to propose an observation for review. The illustrated places are fictional.</p>' +
+          '<button id="joinPilot">Join pilot</button>',
+      )
+      on('guestDrive', () => {
+        close()
+        replay()
+      })
+      on('joinPilot', () => {
+        close()
+        auth('join')
+      })
+    }
   })
   on('compare', () => compare(p, row))
   on('revisit', () => edit({ place: p }))
@@ -366,13 +382,25 @@ on('browse', () => {
       (sample() ? 'Fictional atlas' : 'Pilot atlas') +
       '</div><h2>Find a place</h2>' +
       '<input type="search" id="find" aria-label="Search places" placeholder="Name or feature">' +
-      '<div id="results" class="stack"></div>',
+      '<label class="request-filter">What could my recording add?' +
+      '<select id="needed"><option value="">All places</option><option value="second">Another contributor</option>' +
+      '<option value="night">A missing night view</option><option value="rain">A missing rainy view</option>' +
+      '<option value="conflict">Another look at a disagreement</option></select></label>' +
+      '<small id="matches" role="status"></small><div id="results" class="stack"></div>',
   )
   const filter = () => {
-    const q = $('find').value.toLowerCase()
+    const q = $('find').value.trim().toLowerCase()
+    const needed = $('needed').value
+    const matches = group.filter(
+      (p) =>
+        (!needed || missingViews(p, sample() ? null : state.me.alias).includes(needed)) &&
+        [p.title, p.region, label[p.feature]].join(' ').toLowerCase().includes(q),
+    )
+    $('matches').textContent =
+      many(matches.length, 'place') +
+      (sample() ? ' · Fictional examples only' : ' · Based on approved reports. Check past recordings.')
     $('results').innerHTML =
-      group
-        .filter((p) => [p.title, p.region, label[p.feature]].join(' ').toLowerCase().includes(q))
+      matches
         .map(
           (p) =>
             '<button data-place="' +
@@ -395,6 +423,7 @@ on('browse', () => {
       select(id)
     })
   }
+  $('needed').onchange = filter
   $('find').oninput = filter
   filter()
 })
