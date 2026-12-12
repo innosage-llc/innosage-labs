@@ -103,6 +103,20 @@ test('only the packaged PR/main lane gets Android-only config, Staging inputs an
   assert.equal(evaluate({}), config);
 });
 
+test('detached QA tools use isolated bundled debug apps with no store or camera inputs', () => {
+  for (const qa of ['startup', 'interruption']) {
+    const flags = { RECORDER_ANDROID_QA_DEBUG: qa };
+    const cfg = evaluate(flags);
+    assert.equal(cfg.android.package, policy.productionId + '.qa.' + qa);
+    assert.ok(cfg.plugins.includes('./plugins/withRecorderPackagedAndroidDebug'));
+    for (const other of [storeFlags, { RECORDER_ANDROID_INTERVIEW_VERIFICATION: '1' },
+      { RECORDER_ANDROID_PACKAGING_BRANCH: 'main' }, { EAS_BUILD_PROFILE: 'playstore' }]) {
+      assert.throws(() => evaluate({ ...flags, ...other }), /isolated Android QA/);
+    }
+  }
+  assert.throws(() => evaluate({ RECORDER_ANDROID_QA_DEBUG: 'release' }), /isolated Android QA/);
+});
+
 test('existing storefront profile stays Production Free; only Playstore EAS builds get the release stamp', () => {
   assert.equal(policy.verifyExistingReleaseProfile(eas), 'playstore');
   const cloud = { ...storeFlags, EAS_BUILD: 'true', EAS_BUILD_PLATFORM: 'android',
@@ -183,7 +197,7 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const subdir = join(repo, 'examples/ai-recorder');
   mkdirSync(join(subdir, 'scripts'), { recursive: true });
-  for (const name of ['scripts/package-android.mjs', 'android-packaging.cjs', 'eas.json', 'app.json', 'recorder-free-targets.json']) {
+  for (const name of ['scripts/package-android.mjs', 'android-packaging.cjs', 'app.config.js', 'eas.json', 'app.json', 'recorder-free-targets.json']) {
     copyFileSync(join(appDir, name), join(subdir, name));
   }
   const git = (...args) => {
@@ -208,6 +222,11 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   assert.notEqual(cli('release-plan', '--commit', head).status, 0);
   git('update-ref', 'refs/remotes/origin/main', head); // synthetic, no network
   const plan = lane => cli(lane, '--commit', head, '--plan');
+  const configResult = () => spawnSync(process.execPath, ['-e',
+    "require('./app.config.js')({config: require('./app.json').expo})"], {
+    cwd: subdir, encoding: 'utf8', env: { PATH: process.env.PATH, ...storeFlags },
+  });
+  assert.notEqual(configResult().status, 0);
   assert.equal(JSON.parse(plan('pr').stdout).branch, 'working');
   assert.notEqual(plan('main').status, 0); // A PR can point to the same commit as main.
   git('switch', '-c', 'main');
@@ -226,6 +245,7 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   assert.notEqual(outside.status, 0);
   assert.doesNotMatch(outside.stdout, /FAKE_EAS/);
   git('switch', 'release');
+  assert.equal(configResult().status, 0);
   const planned = cli('release-plan', '--commit', head);
   assert.equal(planned.status, 0, planned.stderr);
   assert.equal(JSON.parse(planned.stdout).buildCommand, 'npm run android:package -- release-build --commit ' + head + ' --execute-existing-eas');
@@ -239,6 +259,16 @@ test('actual CLI refuses dirty state and false main claims; release planning inv
   assert.notEqual(plan('release-plan').status, 0);
   git('remote', 'set-url', 'origin', 'https://github.com/innosage-llc/innosage-labs.git');
   assert.match(cli('pr', '--commit', commit, '--plan').stderr, /exact approved full commit/);
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false',
+    'commit', '--allow-empty', '-m', 'not an accepted main commit');
+  const next = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/release', next);
+  assert.notEqual(cli('release-plan', '--commit', next).status, 0);
+  git('update-ref', 'refs/remotes/origin/main', next);
+  git('update-ref', 'refs/remotes/origin/release', head);
+  assert.notEqual(cli('release-plan', '--commit', next).status, 0);
+  git('switch', '--detach', head);
+  git('switch', '-C', 'release', head);
   writeFileSync(join(subdir, 'unsafe-local-file'), 'uncommitted');
   assert.match(cli('release-plan', '--commit', head).stderr, /clean isolated worktree/);
   const rejected = cli('release-build', '--commit', head, '--execute-existing-eas');

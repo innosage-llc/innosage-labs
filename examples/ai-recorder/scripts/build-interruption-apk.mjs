@@ -14,15 +14,12 @@ const original=readFileSync(source,'utf8');
 const boundary='const savedUri = await this.dependencies.save(status.url);';
 if(existsSync(helper)||original.split(boundary).length!==2)throw Error('Unexpected source or existing QA helper.');
 const run=(command,args)=>{
-  const r=spawnSync(command,args,{cwd:app,stdio:'inherit',env:{...process.env,CI:'1',EXPO_OFFLINE:'1',EXPO_NO_TELEMETRY:'1',EXPO_NO_DOTENV:'1'}});
+  const r=spawnSync(command,args,{cwd:app,stdio:'inherit',env:{...process.env,CI:'1',EXPO_OFFLINE:'1',EXPO_NO_TELEMETRY:'1',EXPO_NO_DOTENV:'1',RECORDER_ANDROID_QA_DEBUG:'interruption'}});
   if(r.error||r.status!==0)throw r.error??Error(`${command} exited ${r.status}`);
 };
-let gradle,normalGradle;
+if(existsSync(join(app,'android')))throw Error('Use a fresh QA checkout without a generated Android project.');
 try {
   run('./node_modules/.bin/expo',['prebuild','--platform','android','--no-install']);
-  gradle=join(app,'android/app/build.gradle');normalGradle=readFileSync(gradle,'utf8');
-  if(!normalGradle.includes('release {')||/debuggable true/.test(normalGradle))throw Error('Expected ordinary generated Release configuration.');
-  writeFileSync(gradle,normalGradle.replace('release {','release {\n            debuggable true'));
   writeFileSync(helper,`import { File, Paths } from 'expo-file-system';
 export async function saveBoundary(point: string, uri: string) {
   const config = new File(Paths.document, 'labs95-test.json');
@@ -37,10 +34,9 @@ export async function saveBoundary(point: string, uri: string) {
 }
 `);
   writeFileSync(source,"import { saveBoundary } from './saveBoundary.test-only';\n"+original.replace(boundary,"await saveBoundary('A', status.url);\n      "+boundary+"\n      await saveBoundary('B', savedUri);"));
-  run('./android/gradlew',['-p','android','app:assembleRelease','--offline','--no-daemon','--max-workers=2','-PreactNativeArchitectures=arm64-v8a','-Porg.gradle.java.installations.auto-download=false',...(process.env.LABS85_JAVA_TOOLCHAINS?[`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`]:[])]);
-  mkdirSync(dirname(output),{recursive:true});copyFileSync(join(app,'android/app/build/outputs/apk/release/app-release.apk'),output);
+  run('./android/gradlew',['-p','android','app:assembleDebug','--offline','--no-daemon','--max-workers=2','-PreactNativeArchitectures=arm64-v8a','-Porg.gradle.java.installations.auto-download=false',...(process.env.LABS85_JAVA_TOOLCHAINS?[`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`]:[])]);
+  mkdirSync(dirname(output),{recursive:true});copyFileSync(join(app,'android/app/build/outputs/apk/debug/app-debug.apk'),output);
   console.log(JSON.stringify({kind:'TEST_ONLY_INTERRUPTION_APK',sha256:createHash('sha256').update(readFileSync(output)).digest('hex')}));
 }finally{
   writeFileSync(source,original);if(existsSync(helper))unlinkSync(helper);
-  if(normalGradle!==undefined)writeFileSync(gradle,normalGradle);
 }

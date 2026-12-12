@@ -29,7 +29,9 @@ module.exports = ({ config }) => {
       throw new Error(cameraBridge ? 'The camera bridge requires the exact Staging Free gateway.'
         : 'Camera preview requires an isolated local Android verification build.');
     }
-    return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'], android: {
+    return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'],
+      plugins: [...(config.plugins ?? []), './plugins/withRecorderPackagedAndroidDebug'],
+      android: {
       ...config.android, package: 'co.innosage.labs.airecorder.cameraverify', allowBackup: false,
       // The separately installed preview must upgrade its previous verification build without touching Recorder.
       versionCode: cameraBridge ? 69 : 68,

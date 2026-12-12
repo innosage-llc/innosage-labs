@@ -80,7 +80,7 @@ function previewIdentity(lane, commit, branch) {
 
 function clearRecorderEnvironment(original) {
   return Object.fromEntries(Object.entries(original).filter(([key]) =>
-    !/^(?:EXPO_PUBLIC_RECORDER_|RECORDER_(?:ANDROID_|IOS_|PARITY_ANDROID_|STAGING_ANDROID_)|EAS_NO_VCS$|EAS_BUILD_|EXPO_NO_CLIENT_ENV_VARS$)/.test(key)));
+    !/^(?:EXPO_PUBLIC_RECORDER_|RECORDER_(?:ANDROID_|IOS_|PARITY_ANDROID_|STAGING_ANDROID_)|EAS_NO_VCS$|EAS_BUILD(?:_|$)|EXPO_NO_CLIENT_ENV_VARS$)/.test(key)));
 }
 
 function previewEnvironment(identity, original) {
@@ -119,6 +119,20 @@ function parsePreviewSigner(output) {
 }
 
 function packagedAndroidPreview(config, env) {
+  // The two internal, non-distributable test harnesses also run on detached
+  // source snapshots. Neither should install over the store app or a preview.
+  const qa = env.RECORDER_ANDROID_QA_DEBUG;
+  if (qa !== undefined) {
+    requireThat(['startup', 'interruption'].includes(qa) && config.android?.package === productionId &&
+      !Object.keys(env).some(key => key !== 'RECORDER_ANDROID_QA_DEBUG' &&
+        /^(EXPO_PUBLIC_RECORDER_|RECORDER_(ANDROID_|STAGING_ANDROID_|PARITY_ANDROID_|IOS_)|EAS_BUILD)/.test(key) && env[key]),
+    'Use an isolated Android QA build without service, store or preview inputs.');
+    return {
+      ...config, platforms: ['android'], name: 'AI Recorder QA ' + qa,
+      android: { ...config.android, package: productionId + '.qa.' + qa, allowBackup: false },
+      plugins: [...(config.plugins ?? []), './plugins/withRecorderPackagedAndroidDebug'],
+    };
+  }
   if (![laneVar, commitVar, branchVar, publicLaneVar].some(key => env[key] !== undefined)) return null;
   const identity = previewIdentity(env[laneVar], env[commitVar], env[branchVar]);
   requireThat(config.android?.package === productionId, 'The canonical Recorder Android app ID changed.');

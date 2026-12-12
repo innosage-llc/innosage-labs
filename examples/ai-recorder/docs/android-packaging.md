@@ -1,21 +1,24 @@
-# Recorder Android build lanes
+# Recorder Android packaging
 
-These are build and verification commands, not deployment commands. Use a fresh Mac Studio Git worktree with the Recorder lockfile installed. The commands do not touch the temporary camera-verification package or its recordings.
+Run the packaging command in a clean, **named** branch worktree. Each debug build embeds JS, uses Staging only and has a separate private Library from the Play app. Packaging neither installs the app nor publishes it.
 
-| Lane | Source and artifact | Android package and runtime |
-| --- | --- | --- |
-| PR | Exact PR commit; **pr-{short}.apk** | **co.innosage.labs.airecorder.pr.c{short}**, Android Debug with bundled JS, Staging only |
-| Main | Exact commit on canonical **origin/main**; **main-{short}.apk** | **co.innosage.labs.airecorder.main.c{short}**, Android Debug with bundled JS, Staging only |
-| Release | Exact approved commit on canonical **origin/main**; existing EAS **playstore** AAB | **co.innosage.labs.airecorder**, non-debuggable, Production Free only |
+| Branch | Output | Application ID | Configuration |
+| --- | --- | --- | --- |
+| A feature branch | `pr-<short>.apk` | `co.innosage.labs.airecorder.pr.b_<label>_<key>` | Debug, Staging |
+| `main` | `main-<short>.apk` | `co.innosage.labs.airecorder.main` | Debug, Staging with interview camera |
+| `release` | Existing EAS `playstore` AAB | `co.innosage.labs.airecorder` | Release, Production Free |
 
-**short** means the first 12 lowercase hex characters of the full commit. The commit-specific preview APKs are deliberately separate apps. They can coexist with the store app and with each other, but they do not upgrade each other or carry recordings or credentials forward. Keep the older app installed until its local data is no longer needed. The stable store ID and existing Play app signing identity are not changed.
+**What updates in place.** Each feature branch has one install. The first 26 characters of the lowercased branch name after replacing runs outside `[a-z0-9]` with underscores form the label. The first 16 hex characters of SHA-256 of the exact UTF-8 branch name distinguish names such as `a/b` and `a-b`. Renaming a branch starts another install. Reusing a name reuses its private data, so use trusted sources and synthetic data only. Different branches, main and the store app can coexist.
+
+The first 12 lowercase hex characters of the commit identify the APK, launcher label and version name. Both debug lanes use version code 1. [Android accepts in-place updates](https://developer.android.com/google/play/app-updates) with the same app ID, compatible signing certificate and a version code at least as high as the installed one. Keep the same debug signer and compare receipt fingerprints across machines. A debug certificate is no proof of a trusted publisher. The Play flow keeps its existing signing identity and increasing version codes.
+
+The first branch-based APK installs separately from older per-commit packages and the v69 camera preview. It cannot read or migrate their recordings. Leave those apps and their data in place.
 
 ## Build and verify a preview APK
 
-From **examples/ai-recorder** in the isolated, clean worktree:
-
-1. Install the lockfile with **npm ci** and set **JAVA_HOME** and **ANDROID_HOME** (or **ANDROID_SDK_ROOT**) to the installed JDK and Android SDK. The SDK needs **apkanalyzer** and **apksigner**, and the machine needs **unzip**. Fetch **origin/main** before checking out a main commit.
-2. Pass the exact full SHA; the command refuses dirty inputs and does not reuse an existing generated **android/** directory or overwrite an output directory.
+1. Start with a fresh Git worktree on the actual branch. Fetch canonical `origin/main` before a main build. Detached checkouts and lane mismatches are rejected.
+2. From `examples/ai-recorder`, run `npm ci`. Set `JAVA_HOME` and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`). Install `apkanalyzer`, `apksigner` and `unzip`.
+3. Use the full SHA and a new output directory outside the worktree. The command refuses any pre-existing generated `android/` tree. Use `main` in place of `pr` on main. Add `--offline` if dependencies are cached.
 
 ~~~sh
 sha=$(git rev-parse HEAD)
@@ -23,18 +26,20 @@ npm run android:package -- pr --commit "$sha" --plan
 npm run android:package -- pr --commit "$sha" --out "/tmp/recorder-pr-$sha"
 ~~~
 
-Use **main** in place of **pr** for an eligible main commit. With dependencies and Gradle cached, add **--offline**. These builds use the actual Android **:app:assembleDebug** variant but explicitly embed the JS bundle and disable React Native developer-server support. The packaging command installs nothing. It emits an APK and JSON receipt only after verifying ID, version, Android debuggability, bundle integrity, debug certificate, and copied bytes. Do not attach production API keys or data to these debug lanes. To smoke-test a package, use a consented test device or own emulator and open Record and Library with Metro stopped; no live transcription is required.
+The command runs `:app:assembleDebug`, disables developer-server support and excludes release variants from the generated project. The APK receipt records the source branch and commit, app ID, version, camera permission, embedded JS, signer, size and SHA-256. To test an update, verify the previous ID and signing fingerprint, save a synthetic Library item, then use `adb -s "$DEVICE" install -r "$APK"`. Stop the app and cold-open Record and Library with Metro unavailable. Verify that the item still opens. On a signature conflict or downgrade, stop and check the signer and version. Never uninstall or clear data to force an update.
 
-## Stage a store candidate without changing the release workflow
+The startup gate and interruption harness run their own embedded Debug builds in isolated test checkouts. Their test-only IDs end in `.qa.startup` and `.qa.interruption`. Keep the camera preview, these test tools and the branch APKs separate.
 
-1. Get explicit release approval for the full main SHA. Fetch the canonical **origin/main**, check out that SHA cleanly, then run:
+## Prepare an approved store candidate
+
+1. Get explicit release approval for the full main SHA. The designated operator must point the canonical `release` branch at that exact accepted main commit. Fetch both remote refs with pruning. On a clean local `release` branch at the fetched `origin/release` tip, run the plan below. A missing release ref, a different commit or a checkout outside the fetched `origin/main` history blocks the command. No branch is created automatically.
 
    ~~~sh
    npm run android:package -- release-plan --commit "$APPROVED_MAIN_SHA"
    ~~~
 
    The plan runs nothing. Only the approved release operator should run the
-   printed command. It checks the exact clean main checkout again immediately
+   printed command. It rechecks the release branch, clean checkout and main ancestry immediately
    before invoking the existing configured **eas build --platform android
    --profile playstore --non-interactive**. It does not set up credentials,
    submit to Play, or replace the signer. EAS stamps its build Git commit in
@@ -62,4 +67,4 @@ Use **main** in place of **pr** for an eligible main commit. With dependencies a
 
 ## Local guard tests
 
-Run **npm run test:android-packaging** without an Android SDK or store credentials. The tests cover both lane identities, staging configuration, the existing release profile, safe Git checkout rules, manifest/signer/version validation, and exact-artifact promotion.
+Run **npm run test:android-packaging** without an Android SDK or store credentials. The CLI test substitutes a local stub for EAS and uses synthetic Git refs. The tests cover both lane identities, staging configuration, the existing release profile, safe Git checkout rules, manifest/signer/version validation, and exact-artifact promotion.

@@ -17,8 +17,9 @@ The `testflight` iOS and `playstore` Android build profiles use Production Free 
 
 Existing Android development and service-selection builds keep their configured services.
 
-Use the [Android packaging guide](docs/android-packaging.md) for Staging PR/main APKs
-and the existing Play release with an exact-artifact handoff.
+Use the [Android packaging guide](docs/android-packaging.md) for in-place
+Staging debug updates per feature branch and on main. Only the dedicated
+release branch can package an accepted main commit for Play.
 
 ## Share a saved recording
 

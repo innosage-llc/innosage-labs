@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const appConfig = require('./app.config');
+const { previewEnvironment, previewIdentity } = require('./android-packaging.cjs');
 const base = require('./app.json').expo;
 const { staging, production } = require('./recorder-free-targets.json');
 const stageFlag = 'EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE';
@@ -39,6 +40,7 @@ test('explicit camera verification is Android-only and cannot replace normal Rec
     assert.notEqual(config.android.package, base.android.package);
     assert.equal(config.android.allowBackup, false);
     assert.match(config.name, /Camera Preview/);
+    assert.ok(config.plugins.includes('./plugins/withRecorderPackagedAndroidDebug'));
     assert.deepEqual(base.platforms, ['android', 'ios', 'web']);
   });
 });
@@ -101,8 +103,7 @@ test('only an explicit, commit-bound internal main Android build can enable the 
     EXPO_PUBLIC_RECORDER_GATEWAY_URL: staging,
   };
   checkConfig(env, () => assert.throws(() => appConfig({ config: base }), /main packaging command/));
-  Object.assign(env, require('./android-packaging.cjs').previewEnvironment(
-    require('./android-packaging.cjs').previewIdentity('main', sha, 'main'), {}));
+  Object.assign(env, previewEnvironment(previewIdentity('main', sha, 'main'), {}));
   checkConfig(env, () => {
     const cfg = appConfig({ config: base });
     assert.deepEqual(cfg.platforms, ['android']);
