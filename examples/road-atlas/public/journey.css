@@ -77,6 +77,13 @@
   gap: 7px;
   margin: 12px 0 8px;
 }
+/* Speed and distance are local estimates from the reconstruction. */
+.j-chart .j-values {
+  display: none;
+}
+.j-chart .j-label {
+  margin-bottom: 8px;
+}
 .j-values b,
 .j-values strong {
   font:
@@ -225,7 +232,7 @@
 @media (max-height: 550px) {
   .rp-spatial .rp-thumbs,
   .rp-spatial .j-hint,
-  .j-caption {
+  #journeyView:not(.j-chart) .j-caption {
     display: none;
   }
   .j-space {

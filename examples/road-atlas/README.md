@@ -6,6 +6,8 @@ Start on a desktop and drag the divider. **Try my footage** opens local playback
 
 **Build a 3D scene from your video.** [Rotate an example grid](https://road-atlas-pilot.innosage-draft.workers.dev/#shape) or [try the local ten-second solver](MODEL.md). Keep the full-color result on your computer. If you choose, let another driver explore a coarse, texture-free version attached to an approved visit. The report and grid each need separate consent and review.
 
+[**Switch between two drives ↗**](https://road-atlas-pilot.innosage-draft.workers.dev/#routes) · Follow the mint line, tap the amber line or press **S** to change perspectives at the same percentage. The three links are fictional. Use **Open local videos** to try two of your own clips without signing in. [How the GPS rules work](#two-drives-one-player).
+
 ### Run your own copy
 
 Use Node 24. No build or package install is needed to explore. Use a new folder.
@@ -25,6 +27,26 @@ Open [the local tour](http://127.0.0.1:8788/#tour). This is a separate practice 
 [**Download the offline exercise**](sample/first-drive.zip) · [Use your own agent](#try-it-with-your-own-agent) · [中文上手](README.zh-CN.md) · [Contributor stories and research](PRODUCT.md)
 
 [![Two rows of fictional road imagery. At 3.3 seconds only the front camera shows a crosswalk. Comparing the right view at 4.1 and the rear at 4.7 reveals the same stripes.](sample/crossing.jpg)](sample/first-drive.zip)
+
+## Two drives, one player
+
+Open [Neighbor drives locally](http://127.0.0.1:8788/#routes) after startup or [try the shared player](https://road-atlas-pilot.innosage-draft.workers.dev/#routes). Click **Next link** to move to another drive, drag the scene to look around and scrub to replay. **Open local videos** replaces the selected card with one clip, or both cards with two clips. Use one camera or stitched panorama per drive. Pairing matches playback progress. It says nothing about physical proximity, simultaneous capture or driving speed.
+
+| What you have | What appears |
+| --- | --- |
+| No supplied positions | Two illustrative routes and three switches. The layout has no coordinates. Guests see labeled examples. Members see reviewed contributions with fictional stand-ins for missing slots. |
+| One timed track | Select the corresponding card, choose **+ GPS** and load a [GPX, CSV or JSON file](FIELD-GUIDE.md#attaching-gps). Only that route appears on the north-up plot. The other clip remains playable off the plot. |
+| Two timed tracks | Both share one projection at their recorded positions, even across long distances. Tap a sample to jump to its time. Coincident tracks stay coincident. Use A or B to change the foreground. |
+| Bad timing, missing coverage or telemetry markers | Correct the file or alignment. No simulated fallback. The player checks common MP4 and MOV markers locally. Some devices use proprietary tags. Export timed GPS separately if available. A location tag alone cannot define a route. |
+
+Local playback never submits footage, tracks or playback positions. **Contribute A** or **Contribute B** opens the selected video and timing in the editor. Check the selected moment before saving. Reopen all simultaneous cameras together via **Add drive** if this clip belongs to a multi-camera set. To build the shared collection, use **Add drive → Use simulated route** only for an unlocated drive. Review the fields and consent before submitting. An independent reviewer can approve one neighbor per drive. Other members see an illustration informed by the report and brightness profile. They can open a separately approved 3D grid. No simulated report enters the globe, place exports or revisit counts. **My drives → Edit / add GPS** replaces the simulation with a separately reviewed location. See the [field guide](FIELD-GUIDE.md#simulated-neighbors) for withdrawal rules.
+
+For an optional private, single-file replay, use two MP4s up to 64 MiB each. Append `--same-drive` for excerpts of one trip. The HTML contains both clips, including sound and metadata if present. Keep it private.
+
+```sh
+mkdir -p .local
+node tools/route-view.js --a first.mp4 --b second.mp4 --output .local/pair.private.html
+```
 
 ## Start without an account
 
@@ -101,11 +123,12 @@ Restart with `npm start` in the same directory to keep the records. Localhost is
 | --- | --- | --- |
 | Inspect | Preview 1–4 simultaneous views. A stitched 2:1 video can use interactive perspective mode. Scrub to the moment of interest. | No video, frames, audio or file names |
 | Save privately | Select the day, visibility, approach and conditions. Location may be unknown. | Account, private drive fingerprint, duration, view count, elapsed moment and a versioned record with a 32-value brightness profile |
+| Simulated neighbor | Opt into a fictional pairing when location is unknown. | One reviewed report per drive, with a null place and no coordinates. |
 | Place | Read GPS locally or choose a manual location. Confirm a place before sending it. | Day and a label with coordinates rounded to 0.01°, or an explicit existing place ID |
 | Submit | Confirm rights to share the structured data and profile under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). | Another reviewer sees the proposed shared fields. Neither the queue nor the shared map exposes drive IDs, elapsed times, raw GPS or access keys. |
 | Revisit | Copy a place link for other members. Choose **Revisit this place** on a different drive. | One history per explicit place. Each drive has at most one current observation per place. |
 | Offer a 3D scene | Build and inspect a private clip. After report approval, choose **My drives → Add 3D**. | Only an approved coarse grid is available for member viewing. Exports exclude the grid. [Review and removal](MODEL.md#offer-only-a-coarse-grid) |
-| Correct or leave | Edit metadata without reopening clips. Use **History** to start from a prior version. | The previous approved version stays live through edits. Approval replaces it. Owner withdrawal deletes revisions and removes the visit from future exports. |
+| Correct or leave | Edit metadata without reopening clips. Use **History** to start from a prior version. | Previously approved pins stay live through edits. Saving GPS retires simulations immediately. Approval replaces it. Owner withdrawal deletes revisions and removes the visit from future exports. |
 
 ## Reproduce the checks
 
@@ -126,7 +149,7 @@ The sample check uses `unzip` to verify the included template files and the book
 
 The test suite uses generated fixtures, throwaway SQLite files and an isolated Worker emulator. The browser test uses two contributors, a reviewer and a mobile viewport. It creates its own silent videos, verifies private save and late GPX, rejects a duplicate across accounts, compares two reports, downloads JSON, restores an earlier record, withdraws a visit and checks the resulting export and access controls.
 
-The immersion check opens generated clips and a matching 3D route as a guest. It exercises four-lens dragging, the rear camera comparison and flight, GPS gaps and removal, malformed input recovery, seeking, camera switching and object URL cleanup. It blocks writes and external requests. It exercises street controls and re-entry with desktop WebGL and the illustrated fallback in an emulated phone viewport with reduced motion.
+The immersion check covers switching paired videos, one or two GPS feeds, invalid tracks, gaps, exact fix selection and local media cleanup. It opens generated clips and a matching 3D route as a guest. It exercises four-lens dragging, the rear camera comparison and flight, GPS gaps and removal, malformed input recovery, seeking, camera switching and object URL cleanup. It blocks writes and external requests. It exercises street controls and re-entry with desktop WebGL and the illustrated fallback in an emulated phone viewport with reduced motion.
 
 The original pilot and immersion checks ran on macOS ARM64 with Node 24. The scene checks cover a separate author and reviewer, a member in a mobile viewport, clip mismatch, model flight and an offline viewer using synthetic media. A separate manual check exercised a generated 2:1 video, touch rotation, seeking and flat fallback without WebGL. The remote smoke test used a temporary synthetic private record. No real field revisit or other browser engine has been validated.
 

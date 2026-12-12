@@ -26,5 +26,7 @@ compatibility.json
 recording.js
 *.atlas-shape.json
 Private model.html
+Neighbor drives.html
+*.private.html
 quality.json
 __pycache__/

@@ -279,9 +279,8 @@ export function mountJourney(root, { route, segments, points, relative }, seek, 
     gps.textContent = track ? 'Edit GPS' : 'Add GPS'
     local.textContent = chart ? 'Local route' : 'GPS chart'
     label.textContent = chart ? 'GPS · North up' : 'Local route'
-    caption.textContent = chart
-      ? 'Time aligned · Unverified'
-      : relative
+    if (!chart)
+      caption.textContent = relative
         ? 'Relative scale · Local estimate'
         : track
           ? 'Estimated position'
@@ -310,7 +309,7 @@ export function mountJourney(root, { route, segments, points, relative }, seek, 
     cloud.dataset.renderer = gpu ? 'webgl' : 'map'
     el.classList.toggle('j-map', state.overview)
     hint.textContent = chart
-      ? 'North up  ·  Select a fix to seek  ·  Gaps stay blank'
+      ? 'Select a recorded fix to seek  ·  Gaps stay blank'
       : comparing
         ? 'Drag the divider to compare the camera view and the estimated geometry'
         : state.overview
@@ -324,8 +323,9 @@ export function mountJourney(root, { route, segments, points, relative }, seek, 
     if (usingTrack && state.overview) {
       const fix = track.fix(pose.t)
       section.textContent = fix
-        ? fix.lat.toFixed(4) + '°, ' + fix.lon.toFixed(4) + '°'
+        ? fix.lat.toFixed(6) + '°, ' + fix.lon.toFixed(6) + '°'
         : 'No GPS at this time'
+      caption.textContent = fix ? 'Fix at ' + fix.t.toFixed(3) + ' s · Unverified' : 'Recorded fixes only'
     } else {
       const n = segments.findIndex((s) => s.start <= pose.t && pose.t <= s.end)
       section.textContent =

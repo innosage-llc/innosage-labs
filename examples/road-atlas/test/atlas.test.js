@@ -79,6 +79,7 @@ const feature = (patch = {}) => ({
   ...patch,
 })
 const privateFields = () => feature({ source: 'unplaced', place: null })
+const neighborFields = (moment = 7.25) => feature({ source: 'neighbor', place: null, moment })
 const denied = (code, fn) =>
   assert.throws(fn, (err) => err.status === code && typeof err.message === 'string')
 
@@ -388,6 +389,156 @@ test('private unplaced visit gets GPS later, then requires a different reviewer 
   review(secondReviewer, own)
   review(reviewer, own, 'remove', 'privacy')
   assert.deepEqual(state(other).live, [publicRow])
+})
+
+test('simulated drives require opt-in, consent and independent review, isolated from the map', (t) => {
+  const { enroll, drive, act, save, review, state, reopen } = setup(t, true)
+  const author = enroll('Author')
+  const checker = enroll('Checker', author, 'reviewer')
+  const member = enroll('Member', author)
+  const d = drive(author)
+  denied(400, () => save(author, d, privateFields()))
+  denied(400, () => save(author, d, feature({ source: 'neighbor' })))
+  denied(400, () =>
+    act(author, 'save', {
+      id: null,
+      driveId: d.id,
+      base: 0,
+      fields: neighborFields(),
+      submit: true,
+      consent: false,
+    }),
+  )
+  const draft = save(author, d, neighborFields(), null, false)
+  assert.equal(state(checker).neighborQueue, undefined)
+  const pending = save(author, d, neighborFields(), draft)
+  assert.equal(state(member).neighborQueue, undefined)
+  assert.equal(state(author).neighborQueue, undefined)
+  assert.equal(state(author).neighbors, undefined)
+  assert.deepEqual(state(checker).queue, [])
+  denied(403, () => review(author, pending))
+  denied(403, () => review(member, pending))
+  review(checker, pending, 'return', 'quality')
+  denied(409, () => review(checker, pending))
+  assert.equal(state(checker).neighborQueue, undefined)
+  const revised = save(author, d, neighborFields(12), pending)
+  const { moment, ...shared } = neighborFields(12)
+  const expected = [{ ...shared, alias: 'Author', id: revised.id, revision: 3 }]
+  assert.deepEqual(state(checker).neighborQueue, expected)
+  review(checker, revised)
+  reopen()
+  assert.equal(state().neighbors, undefined)
+  assert.equal(state(checker).neighborQueue, undefined)
+  assert.deepEqual(state(member).live, [])
+  assert.deepEqual(state(member).neighbors, expected)
+  assert.ok(!JSON.stringify(state(member)).includes(d.id))
+  assert.ok(!JSON.stringify(state(member)).includes(d.fingerprint))
+  const next = save(author, d, neighborFields(20), revised)
+  assert.deepEqual(state(member).neighbors, expected)
+  review(checker, revised, 'remove', 'privacy')
+  denied(409, () => review(checker, next))
+  assert.equal(state(member).neighbors, undefined)
+  assert.equal(state(checker).neighborQueue, undefined)
+})
+
+test('only independent drives can be neighbors and withdrawing or opting out releases the slot', (t) => {
+  const { enroll, drive, act, save, review, state } = setup(t)
+  const checker = enroll('Checker')
+  const owner = enroll('Owner', checker)
+  const d = drive(owner)
+  const first = save(owner, d, neighborFields())
+  const draft = save(owner, d, neighborFields(20), null, false)
+  denied(409, () => save(owner, d, neighborFields(20), draft))
+  review(checker, first)
+  denied(409, () => save(owner, d, neighborFields(20), draft))
+  const other = save(owner, drive(owner), neighborFields(20))
+  review(checker, other)
+  assert.deepEqual(
+    state(checker).neighbors.map((row) => row.id),
+    [first.id, other.id],
+  )
+  act(owner, 'withdraw', { id: other.id, base: other.revision })
+  denied(404, () => review(checker, other))
+  assert.deepEqual(
+    state(checker).neighbors.map((row) => row.id),
+    [first.id],
+  )
+  save(owner, d, privateFields(), first, false)
+  assert.equal(state(checker).neighbors, undefined)
+  review(checker, save(owner, d, neighborFields(20), draft))
+  assert.equal(state(checker).neighbors[0].id, draft.id)
+})
+
+test('GPS immediately retires approved and pending simulations and revokes 3D on the whole drive', (t) => {
+  const { enroll, drive, act, save, review, state, exec, reopen } = setup(t, true)
+  const checker = enroll('Checker')
+  const owner = enroll('Owner', checker)
+  const member = enroll('Member', checker)
+  for (const sibling of [false, true]) {
+    const d = drive(owner)
+    const report = save(owner, d, neighborFields())
+    review(checker, report)
+    const ref = { id: report.id, base: report.revision }
+    const payload = { ...ref, bits: exampleScene(), consent: true, license: 'pilot-view-v1' }
+    denied(400, () => act(owner, 'offerScene', { ...payload, consent: false }))
+    act(owner, 'offerScene', payload)
+    const grant = { ...ref, offer: state(checker).neighbors[0].scene.offer }
+    assert.equal(state(member).neighbors[0].scene, undefined)
+    denied(404, () => act(member, 'readScene', grant))
+    act(checker, 'reviewScene', { ...grant, decision: 'approve' })
+    const update = save(owner, d, neighborFields(13), report)
+    const gps = feature({ source: 'gps' })
+    denied(409, () => save(owner, d, gps, report))
+    assert.equal(act(member, 'readScene', grant).bits, payload.bits)
+    // Test both a pending correction in place and a GPS fix saved privately elsewhere.
+    const correction = save(owner, d, gps, sibling ? null : update, !sibling)
+    reopen()
+    assert.equal(state(owner).drives.find((row) => row.id === d.id).hasPlacement, true)
+    assert.equal(state(owner).mine.find((row) => row.id === report.id).publishedRevision, null)
+    assert.equal(state(checker).neighborQueue, undefined)
+    assert.equal(state(member).neighbors, undefined)
+    assert.equal(exec('SELECT * FROM atlas_scenes').length, 0)
+    denied(404, () => act(member, 'readScene', grant))
+    denied(404, () => act(checker, 'reviewScene', { ...grant, decision: 'approve' }))
+    denied(409, () => review(checker, update))
+    denied(409, () => save(owner, d, neighborFields()))
+    denied(409, () => save(owner, d, neighborFields(), correction))
+    assert.equal(state(checker).queue.length, sibling ? 0 : 1)
+    if (!sibling) {
+      assert.deepEqual(state(member).live, [])
+      review(checker, correction)
+      assert.deepEqual(state(member).live[0].place, correction.place)
+      assert.equal(state(member).live[0].source, 'gps')
+      assert.equal(state(member).live[0].scene, undefined)
+    }
+  }
+})
+
+test('manual and revisit pins replace simulation only for the corrected observation', (t) => {
+  const { enroll, drive, save, review, state } = setup(t)
+  const checker = enroll('Checker')
+  const owner = enroll('Owner', checker)
+  const pin = save(checker, drive(checker), feature())
+  const second = enroll('Second', checker, 'reviewer')
+  review(second, pin)
+  for (const fields of [feature(), feature({ source: 'revisit', place: pin.place })]) {
+    const d = drive(owner)
+    const report = save(owner, d, neighborFields())
+    review(checker, report)
+    const correction = save(owner, d, fields, report)
+    assert.equal(state(checker).neighbors, undefined)
+    review(checker, correction)
+    denied(409, () => save(owner, d, neighborFields(), correction))
+    const draft = save(owner, d, privateFields(), correction, false)
+    denied(409, () => save(owner, d, neighborFields(), draft))
+    assert.equal(state(owner).mine[0].hasPlacement, true)
+    assert.equal(state(owner).drives[0].hasPlacement, undefined)
+    const separate = save(owner, d, neighborFields(20))
+    review(checker, separate)
+    assert.equal(state(checker).neighbors[0].id, separate.id)
+    assert.equal(state(checker).live.at(-1).id, correction.id)
+    review(checker, separate, 'remove')
+  }
 })
 
 test('return, restore and stale submissions never change the approved snapshot without reapproval', (t) => {

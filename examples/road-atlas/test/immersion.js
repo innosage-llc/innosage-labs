@@ -279,6 +279,67 @@ async function street(page, mobile) {
   await page.click('#leave')
 }
 
+async function neighbors(page, files, mobile) {
+  await page.click('#routes')
+  await page.locator('.rd[data-mode=simulated]').waitFor()
+  const fits = () => page.locator('.rd').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+  assert.ok(await fits())
+  if (!mobile) await page.click('#rd-play[aria-label=Pause]')
+  await page.click('#rd-next')
+  await page.locator('#rd-b[aria-pressed=true]').waitFor()
+  const progress = await page.inputValue('#rd-seek')
+  await page.click('#rd-switch')
+  assert.equal(await page.inputValue('#rd-seek'), progress)
+  // Tapping empty city blocks must not jump to a distant time. Aim at
+  // the actual left endpoint of the mint path for a deliberate seek.
+  const diagram = page.locator('#rd-map')
+  const { width, height } = await diagram.boundingBox()
+  await diagram.click({ position: { x: 4, y: 5 } })
+  assert.equal(await page.inputValue('#rd-seek'), progress)
+  await diagram.click({ position: { x: width * 0.095, y: 32 + (height - 40) * 0.528 } })
+  assert.ok(+(await page.inputValue('#rd-seek')) < 200)
+  assert.equal(await page.getAttribute('#rd-a', 'aria-pressed'), 'true')
+  // A clip with a location hint alone is ineligible for a made-up path.
+  await page.setInputFiles('#rd-files', {
+    name: 'tagged.mp4',
+    mimeType: 'video/mp4',
+    buffer: Buffer.concat([readFileSync(files[0]), Buffer.from([0, 0, 0, 8, 169, 120, 121, 122])]),
+  })
+  await page.locator('#rd-message').filter({ hasText: 'telemetry tags' }).waitFor()
+  assert.ok(await page.isHidden('#rd-next'))
+  await page.setInputFiles('#rd-files', files.slice(0, 2))
+  await page.locator('#rd-b small').filter({ hasText: 'Private' }).waitFor()
+  await page.locator('#rd-gps:enabled').waitFor()
+  const urls = await page.locator('#rd-media video').evaluateAll((nodes) => nodes.map((el) => el.src))
+  assert.equal(urls.length, 2)
+  const track = (text) =>
+    page.setInputFiles('#rd-track', { name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(text) })
+  await page.click('#rd-gps')
+  await track('t,lat,lon,simulated\n0,1,2,true\n2,1,2,true')
+  await page
+    .locator('#rd-message')
+    .filter({ hasText: /simulated/i })
+    .waitFor()
+  assert.ok(await page.isVisible('#rd-empty'))
+  assert.ok(await page.isHidden('#rd-next'))
+  await track('t,lat,lon,segment\n0,1,2,1\n1,1.0001,2,1\n2,1.0002,2,2')
+  await page.locator('#rd-guide').filter({ hasText: '1.000000°' }).waitFor()
+  await page.fill('#rd-seek', '2000')
+  assert.match(await page.innerText('#rd-guide'), /1\.000000°.*fix at 0\.00s/)
+  await page.fill('#rd-seek', '5000')
+  assert.match(await page.innerText('#rd-guide'), /No recorded fix/)
+  await page.click('#rd-switch')
+  assert.match(await page.innerText('#rd-guide'), /off map/)
+  await page.click('#rd-gps')
+  await track('t,lat,lon\n0,-40,120\n3,-40,120.0001')
+  await page.locator('#rd-guide').filter({ hasText: '-40.000000°' }).waitFor()
+  assert.ok(await page.isHidden('#rd-next'))
+  assert.match(await page.innerText('#rd-a'), /GPS samples/)
+  assert.ok(await fits())
+  await page.click('#rd-close')
+  assert.ok(await page.evaluate((list) => list.every((url) => window.revoked.has(url)), urls))
+}
+
 async function guest(origin, files, journeys, mobile) {
   const browser = await chromium.launch({
     ...(process.env.BROWSER_EXECUTABLE
@@ -310,6 +371,7 @@ async function guest(origin, files, journeys, mobile) {
       }
     })
     await page.goto(origin)
+    await neighbors(page, files, mobile)
     await replay(page, files)
     await street(page, mobile)
     await journeyReplay(page, journeys.files, journeys, mobile)

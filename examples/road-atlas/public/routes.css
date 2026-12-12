@@ -1,0 +1,433 @@
+.rd {
+  --a: #66f3d0;
+  --b: #ffbb72;
+  --accent: var(--a);
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(375px, 34vw, 540px);
+  background: #091521;
+  color: #f5f6ee;
+}
+.rd[data-drive='b'] {
+  --accent: var(--b);
+}
+.rd [hidden] {
+  display: none !important;
+}
+.rd button {
+  font-size: 14px;
+  letter-spacing: 0;
+  white-space: nowrap;
+  line-height: 1.35;
+  min-height: 42px;
+  padding: 0.58rem 0.82rem;
+}
+.rd .rd-stage {
+  position: relative;
+  overflow: hidden;
+  background: #030912;
+  isolation: isolate;
+  min-height: 0;
+  --inset: clamp(16px, 3vw, 54px);
+}
+.rd #rd-lens,
+.rd #rd-view,
+.rd #rd-media,
+.rd #rd-media canvas,
+.rd video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.rd #rd-view {
+  object-fit: cover;
+}
+.rd #rd-lens {
+  touch-action: none;
+  cursor: grab;
+}
+.rd #rd-lens:active {
+  cursor: grabbing;
+}
+.rd #rd-media:empty {
+  pointer-events: none;
+}
+.rd #rd-media.ra-immersive video {
+  opacity: 0;
+}
+.rd #rd-media canvas {
+  touch-action: none;
+}
+.rd .rd-stage::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #0207129e, transparent 21%, transparent 55%, #03091877 73%, #030915f7);
+}
+.rd-bar,
+.rd-caption,
+.rd-player {
+  position: absolute;
+  left: var(--inset);
+  right: var(--inset);
+  z-index: 1;
+}
+.rd-bar,
+.rd-player,
+.rd-heading,
+.rd-actions,
+.rd-files,
+#rd-pano,
+#rd-published {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rd-bar {
+  top: clamp(14px, 3.5vh, 36px);
+  justify-content: space-between;
+  pointer-events: none;
+}
+.rd #rd-close,
+.rd #rd-pano button {
+  pointer-events: auto;
+  background: #091521c9;
+  border: 1px solid #dce8ff55;
+  border-radius: 99px;
+}
+.rd #rd-source,
+.rd #rd-mode,
+.rd #rd-credit,
+.rd #rd-clock {
+  font: 600 11px/1.35 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.rd #rd-source {
+  margin-left: auto;
+  color: white;
+  background: #06121dcd;
+  border: 1px solid #fff2;
+  border-radius: 5px;
+  padding: 7px 10px;
+  text-align: center;
+}
+.rd-caption {
+  bottom: clamp(96px, 13%, 135px);
+  pointer-events: none;
+  text-shadow: 0 2px 12px #060c1d;
+}
+.rd #rd-credit {
+  color: var(--accent);
+  letter-spacing: 0.19em;
+}
+.rd #rd-title {
+  font:
+    normal clamp(38px, 5.2vw, 90px)/1.04 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+  margin: 0.12em 0;
+}
+.rd #rd-detail {
+  font-size: clamp(13px, 1.18vw, 19px);
+  font-weight: 500;
+}
+.rd #rd-pano {
+  position: absolute;
+  bottom: calc(100% + 1rem);
+}
+.rd #rd-pano small {
+  color: white;
+}
+.rd-player {
+  bottom: max(24px, 4vh);
+  gap: 16px;
+}
+.rd #rd-play {
+  font-size: 17px;
+  min-width: 46px;
+  min-height: 46px;
+  color: #0c1924;
+  background: var(--accent);
+  border-radius: 50%;
+  padding: 0;
+}
+.rd #rd-seek {
+  background: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  flex: 1;
+}
+.rd #rd-clock {
+  font-size: 12px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.rd-panel {
+  padding: clamp(16px, 2.25vw, 36px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(11px, 1.6vh, 19px);
+  height: 100%;
+  overflow-y: auto;
+  min-width: 0;
+  border-left: 1px solid #233644;
+}
+.rd-panel > * {
+  flex: none;
+}
+.rd-heading {
+  justify-content: space-between;
+}
+.rd h2 {
+  font:
+    normal clamp(25px, 2.2vw, 40px)/1.1 Georgia,
+    serif;
+  letter-spacing: -0.045em;
+  margin: 0;
+}
+.rd #rd-add {
+  font-size: 13px;
+  background: transparent;
+  color: var(--mint);
+  padding: 0;
+  border: 0;
+}
+.rd .rd-map {
+  flex: 1 0 195px;
+  position: relative;
+  min-height: 0;
+  border: 1px solid #273e4c;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.rd #rd-map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.rd #rd-mode {
+  position: absolute;
+  pointer-events: none;
+  top: 10px;
+  right: 10px;
+  font-size: 10px;
+  background: #04101adc;
+  color: #ffda95;
+  border-radius: 5px;
+  padding: 5px 8px;
+  letter-spacing: 0.09em;
+}
+.rd[data-mode='gps'] #rd-mode {
+  color: var(--mint);
+}
+.rd #rd-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+.rd #rd-guide,
+.rd #rd-help,
+.rd #rd-message {
+  color: #aabfcf;
+  font-size: 13px;
+  line-height: 1.45;
+  min-height: 1.3em;
+}
+.rd #rd-message {
+  color: var(--gold);
+}
+.rd #rd-message:empty {
+  display: none;
+}
+.rd #rd-guide {
+  margin-top: -4px;
+}
+.rd-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.rd-pair button {
+  --drive: var(--a);
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  background: #101e2a;
+  min-width: 0;
+  padding: 13px 10px;
+}
+.rd-pair button#rd-b {
+  --drive: var(--b);
+}
+.rd-pair b {
+  display: grid;
+  place-items: center;
+  background: var(--drive);
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  font: 700 13px var(--mono);
+  color: #071821;
+}
+.rd-pair button[aria-pressed='true'] {
+  border-color: var(--drive);
+  background: color-mix(in srgb, var(--drive) 10%, #0c1a26);
+}
+.rd-pair span,
+.rd-pair strong {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rd-pair small {
+  font-size: 11px;
+  white-space: normal;
+  margin-top: 2px;
+}
+.rd .rd-actions button,
+.rd .rd-files button {
+  flex: 1;
+}
+.rd #rd-switch {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #08221d;
+  font-weight: 700;
+}
+.rd .rd-files {
+  padding-top: clamp(10px, 2vh, 24px);
+  border-top: 1px solid var(--line);
+}
+.rd .rd-files button {
+  background: transparent;
+}
+.rd #rd-open {
+  flex: 1.65;
+}
+.rd #rd-align {
+  display: grid;
+  gap: 8px;
+}
+.rd #rd-align input,
+.rd #rd-list {
+  font-size: 13px;
+  padding: 8px;
+}
+@media (max-width: 860px) and (orientation: portrait) {
+  .rd {
+    display: flex;
+    flex-direction: column;
+  }
+  .rd .rd-stage {
+    flex: 0 0 clamp(256px, 42%, 590px);
+  }
+  .rd .rd-panel {
+    height: auto;
+    overflow: visible;
+    padding: 14px 18px 24px;
+    gap: 10px;
+    border: 0;
+  }
+  .rd .rd-map {
+    flex-basis: clamp(150px, 22vh, 280px);
+  }
+  .rd .rd-player {
+    bottom: 10px;
+    gap: 10px;
+  }
+  .rd #rd-play {
+    min-width: 36px;
+    min-height: 36px;
+    font-size: 14px;
+  }
+  .rd .rd-caption {
+    bottom: 56px;
+  }
+  .rd #rd-title {
+    font-size: 34px;
+  }
+  .rd #rd-credit,
+  .rd #rd-source {
+    font-size: 9px;
+  }
+  .rd .rd-bar {
+    top: 10px;
+  }
+  .rd button {
+    font-size: 13px;
+    min-height: 36px;
+    padding: 0.45rem 0.6rem;
+  }
+  .rd #rd-guide,
+  .rd #rd-help {
+    font-size: 12px;
+  }
+  .rd-pair button {
+    gap: 6px;
+  }
+  .rd-pair b {
+    width: 19px;
+    height: 19px;
+    font-size: 11px;
+  }
+  .rd #rd-pano small {
+    display: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 570px) {
+  .rd {
+    grid-template-columns: minmax(0, 1fr) min(42vw, 350px);
+  }
+  .rd-panel {
+    gap: 9px;
+    padding: 12px;
+  }
+  .rd h2 {
+    font-size: 21px;
+  }
+  .rd button {
+    font-size: 12px;
+    min-height: 34px;
+    padding: 6px;
+  }
+  .rd #rd-source,
+  .rd #rd-credit {
+    font-size: 9px;
+  }
+  .rd #rd-title {
+    font-size: 31px;
+  }
+  .rd .rd-map {
+    flex-basis: 150px;
+  }
+  .rd-caption {
+    bottom: 75px;
+  }
+  .rd-player {
+    bottom: 15px;
+    gap: 9px;
+  }
+  .rd .rd-pair button {
+    gap: 4px;
+  }
+  .rd #rd-pano small {
+    display: none;
+  }
+}

@@ -68,18 +68,72 @@ test('a delivered film camera retains its eye, roll and off-center crop before o
   near(view.f, 1600 * shot.f)
 })
 
-test('a north-up chart keeps gaps blank and discards intervals outside the replay', () => {
-  const segment = [
-    { lat: 0, lon: 179.9999, t: 0 },
-    { lat: 0, lon: -179.9999, t: 2 },
-    { lat: 0, lon: -179.9999, t: 14 },
+test('the GPS chart holds the recorded fix and never invents replay endpoints', () => {
+  const points = [
+    { lat: 0, lon: 179.9998, t: -1 },
+    { lat: 0, lon: 179.9999, t: 1 },
+    { lat: 0, lon: -179.9999, t: 3 },
+    { lat: 0, lon: -179.9998, t: 5 },
   ]
-  const chart = trackChart(segment, 14)
-  near(Math.abs(chart.fix(1).lon), 180)
-  assert.equal(chart.fix(8), null)
-  assert.throws(() => trackChart(segment.slice(1), 14), /connected/)
-  assert.throws(() => trackChart(segment.slice(1), 1), /overlaps/)
+  const chart = trackChart(points, 4)
+  assert.equal(chart.fix(0), null)
+  assert.equal(chart.fix(2).lon, points[1].lon)
+  assert.equal(chart.fix(2).t, 1)
+  assert.equal(chart.fix(3).lon, points[2].lon)
+  assert.equal(chart.fix(4), null)
+  const single = trackChart(points, 2)
+  assert.equal(single.fix(1).lon, points[1].lon)
+  assert.equal(single.fix(1.1), null)
+  assert.throws(() => trackChart(points, 0.5), /No recorded GPS fixes/)
 })
+
+test('GPS drawing and seek targets honor gaps, segments and recorded sample times', () => {
+  const chart = trackChart(
+    [
+      { lat: 0, lon: 0, t: 1, segment: 'a' },
+      { lat: 0, lon: 0.0001, t: 2, segment: 'a' },
+      { lat: 0, lon: 0.0002, t: 3, segment: 'b' },
+      { lat: 0, lon: 0.0003, t: 15, segment: 'b' },
+    ],
+    16,
+  )
+  const path = [],
+    marker = []
+  const ctx = {
+    canvas: { width: 800, height: 300 },
+    clearRect() {
+      path.length = marker.length = 0
+    },
+    beginPath() {},
+    moveTo() {
+      path.push('start')
+    },
+    lineTo() {
+      path.push('line')
+    },
+    stroke() {},
+    fill() {},
+    fillRect() {},
+    arc(x, y) {
+      marker.push([x, y])
+    },
+  }
+  const hits = chart.draw(ctx, 1.5, 1)
+  assert.deepEqual(path, ['start', 'line', 'start', 'start'])
+  assert.deepEqual(
+    hits.map((p) => p[2]),
+    [1, 2, 3, 15],
+  )
+  assert.deepEqual(marker[0], hits[0].slice(0, 2))
+  for (const t of [0, 2.5, 9, 16]) {
+    assert.equal(chart.fix(t), null)
+    chart.draw(ctx, t, 1)
+    assert.deepEqual(marker, [])
+  }
+  chart.draw(ctx, 15, 1)
+  assert.deepEqual(marker[0], hits.at(-1).slice(0, 2))
+})
+
 test('packing validates the metadata and point bytes before writing', () => {
   const metadata = { route, segments: [{ start: 1, end: 2, ...lens }] }
   const result = packJourney(metadata, Buffer.alloc(16))

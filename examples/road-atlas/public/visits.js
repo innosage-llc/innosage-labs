@@ -106,7 +106,7 @@ export const demo = data.flatMap(([title, region, lat, lon, feature, rows], i) =
 export function places(rows) {
   const groups = new Map()
   for (const row of rows) {
-    if (!row.place) continue
+    if (!row.place || row.source === 'neighbor') continue
     const id = row.place.id
     if (!groups.has(id)) groups.set(id, { ...row.place, feature: row.feature, visits: [] })
     groups.get(id).visits.push(row)
@@ -155,9 +155,10 @@ export const label = {
   E: 'Eastbound',
   W: 'Westbound',
   manual: 'Manual location',
-  gps: 'GPS estimate',
+  gps: 'GPS · rounded',
   revisit: 'Matched by driver',
   unplaced: 'Unplaced',
+  neighbor: 'Simulated neighbor',
 }
 
 // Generative postcard, never a reconstruction. The profile modulates the skyline.
@@ -302,7 +303,7 @@ export function metrics(rows) {
   const daysByAlias = new Map(),
     delays = []
   for (const v of rows) {
-    if (!v.place) continue
+    if (!v.place || v.source === 'neighbor') continue
     if (!daysByAlias.has(v.alias)) daysByAlias.set(v.alias, new Set())
     daysByAlias.get(v.alias).add(v.day)
   }
