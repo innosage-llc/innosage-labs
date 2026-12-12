@@ -50,7 +50,7 @@ Ask an agent with the installed skill for the **user manual**.
 | Option | What it does |
 | --- | --- |
 | **What's taking up space?** | Shows startup disk capacity and ranks folders by size. Ask for a longer scan to get more detail. |
-| **What can I clean up?** | Finds candidates in a read-only pass and shows the oldest recorded use first. |
+| **What can I clean up?** | Recommends up to three items to review and explains what to check before removal. |
 | **Update is-clean-my-mac** | Updates the installed skill and runtime. |
 
 A direct question such as “what's taking up space?” runs the
@@ -65,14 +65,15 @@ and coverage estimates are labeled. [Apple's APFS storage guide](https://support
 
 ## Find cleanup candidates
 
-Ask **“What can I clean up?”** or **“Find old data I can remove. Show oldest use
-first.”** From this directory, you can also run:
+Ask **“What can I clean up?”** to start with a shortlist. For a chronological
+view, ask **“Show oldest use first.”** Run either command from this directory:
 
 ```sh
+python3 disk_watch.py candidates --ranked
 python3 disk_watch.py candidates
 ```
 
-The report shows **Last activity | Candidate | Size | Evidence | How to free
+Both views use **Last activity | Candidate | Size | Evidence | How to free
 it**. A shared 60-second pass checks large rebuildable caches with old
 directory writes using Mole, old installer files in Downloads, large apps with a recorded last-use
 date, and reclaimable Docker Desktop build cache when available. It skips
@@ -80,6 +81,21 @@ paths with observed open files and uses recent startup Usage capacity as
 context when available. Dates from Spotlight appear first, followed by
 filesystem writes and unknown dates. A missing date or an old write alone
 cannot tell you whether something is still needed.
+
+In the ranked view, review installers first, then apps. An installer can be
+checked independently of its installed app. An app needs an uninstall
+preview and a separate review of its data. Within each group, larger items
+come first, with older recorded use breaking ties. The shortlist requires
+a complete measurement, a successful open-file check, and both recorded use
+and modification outside the recent window. Installers start at 100 MB and
+30 days, apps at 500 MB and 90 days. There can be fewer than three results.
+
+For example, a 1.4 GB installer last opened six months ago and rewritten
+yesterday stays off the priority list. A cache can contain a recent build
+even if its parent directory has an old timestamp. Check the owning project
+and the cost of rebuilding or downloading dependencies before acting.
+Review uncertain entries under **Needs verification**. A move to Trash is
+recoverable until emptied and can leave available disk space unchanged.
 
 For a deeper look, name one folder, app, or simulator. The agent uses the
 Mole skill for focused analysis and a preview where supported. File, folder,

@@ -17,7 +17,9 @@ import stat
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryFile
+from threading import Event
 from time import monotonic, sleep
+from typing import NamedTuple, Optional
 from uuid import UUID
 
 LABEL = "co.innosage.labs.disk-watch"
@@ -38,7 +40,7 @@ end run
 """
 USER_MANUAL = """is-clean-my-mac user manual
   usage [FOLDER]       What's taking up space? Rank folders with focused Mole checks (60 seconds by default).
-  candidates           What can I clean up? Find cleanup candidates, oldest recorded activity first (60 seconds by default).
+  candidates           What can I clean up? Oldest activity first. Use --ranked for up to three priorities.
   update               Update the installed skill from the Labs example.
 
 For a deeper scan, try usage --timeout 180 or usage ~/Library --timeout 180.
@@ -706,13 +708,26 @@ def usage(mole, folder, limit, timeout=None):
     print(text, end="")
 
 
+UV_CACHE_REVIEW = "Check active uv jobs and offline environments. Pruning may require downloads and rebuilds."
 CANDIDATE_CACHES = (
-    (".gradle/caches", "Use Gradle cache cleanup after builds finish. Dependencies may need another download."),
-    (".npm/_cacache", "Use npm's cache cleanup after installs finish. Packages may need another download."),
-    ("Library/Developer/Xcode/DerivedData", "Preview generated build output for the affected projects. Xcode rebuilds it."),
-    ("Library/Caches/uv", "Use uv cache cleanup after jobs finish. Packages may need another download."),
+    (".gradle/caches", "Check active builds and offline dependencies. Gradle may need to download them again."),
+    (".npm/_cacache", "Check ongoing installs and offline package needs. npm may need to download packages again."),
+    ("Library/Developer/Xcode/DerivedData", "Check which projects are idle. Xcode must rebuild removed output."),
+    ("Library/Caches/uv", UV_CACHE_REVIEW),
+    (".cache/uv", UV_CACHE_REVIEW),
 )
 CANDIDATE_TABLE = "| Last activity | Candidate | Size | Evidence | How to free it |"
+
+
+class Candidate(NamedTuple):
+    path: Path
+    date: Optional[float]
+    source: str
+    shown: str
+    evidence: str
+    action: str
+    allocated: int = 0
+    status: str = "unknown"
 
 
 def candidate_date(path, runner, written=None):
@@ -736,9 +751,10 @@ def candidate_probe(operation, *args, **kwargs):
 def candidate_open_paths(runner):
     argv = ["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), "-F0n"]
     output = runner(argv, 5)
-    return {Path("/" + field.removeprefix("n/System/Volumes/Data/")
-                 if field.startswith("n/System/Volumes/Data/") else field[1:])
-            for item in output.split("\0") if (field := item.lstrip("\n")).startswith("n/")}
+    paths = {Path("/" + field.removeprefix("n/System/Volumes/Data/")
+                  if field.startswith("n/System/Volumes/Data/") else field[1:])
+             for item in output.split("\0") if (field := item.lstrip("\n")).startswith("n/")}
+    return paths or None
 
 
 def candidate_cache(mole, path, deadline, action, now):
@@ -757,10 +773,10 @@ def candidate_cache(mole, path, deadline, action, now):
     status = {"complete": "Mole measured", "partial": "Mole partial reading",
               "unmarked": "Mole coverage unreported"}[size["status"]]
     shown = ("At least " if size["status"] == "partial" else "") + gb(amount)
-    return path, info.st_mtime, "Directory write", shown, status, action
+    return Candidate(path, info.st_mtime, "Directory write", shown, status, action, amount, size["status"])
 
 
-def candidate_installers(deadline, runner, now):
+def candidate_installers(deadline, runner, now, ranked=False):
     directory = HOME_DIR / "Downloads"
     if directory.resolve() != directory:
         return []
@@ -777,20 +793,31 @@ def candidate_installers(deadline, runner, now):
             if path.suffix.lower() not in {".dmg", ".pkg", ".xip"}:
                 continue
             info = candidate_probe(entry.stat, follow_symlinks=False)
-            if info and stat.S_ISREG(info.st_mode) and info.st_blocks * 512 >= GB // 10:
-                files.append((path, info))
+            if not info or not stat.S_ISREG(info.st_mode) or info.st_blocks * 512 < GB // 10:
+                continue
+            if ranked and info.st_mtime > now - 30 * 86400:
+                continue
+            files.append((path, info))
+    selected = sorted(files, key=lambda item: (item[1].st_mtime, str(item[0])))[:12]
+    if ranked:
+        # Alternate the two shortlists so even a short deadline can reach large downloads.
+        largest = sorted(files, key=lambda item: (-item[1].st_blocks, item[1].st_mtime, str(item[0])))[:12]
+        mixed = {path: info for pair in zip(largest, selected) for path, info in pair}
+        selected = list(mixed.items())[:12]
     rows = []
-    for path, info in sorted(files, key=lambda item: (item[1].st_mtime, str(item[0])))[:12]:
+    for path, info in selected:
         if monotonic() >= deadline:
             break
         date, source = candidate_date(path, runner, info.st_mtime)
         if date is not None and date <= now - 30 * 86400:
-            rows.append((path, date, source, gb(info.st_blocks * 512), "Installer file, allocated size",
-                         "Verify you can download it again and eject any mounted image before moving it to Trash."))
+            amount = info.st_blocks * 512
+            rows.append(Candidate(path, date, source, gb(amount), "Installer file, allocated size",
+                                  "Check re-download access and eject any mounted image before moving to Trash.",
+                                  amount, "complete"))
     return rows
 
 
-def candidate_apps(deadline, runner, now, directories):
+def candidate_apps(deadline, runner, now, directories, ranked=False, timed_out=None):
     dated = []
     metadata_deadline = min(deadline, monotonic() + 12)
     for directory in directories:
@@ -799,25 +826,35 @@ def candidate_apps(deadline, runner, now, directories):
         with os.scandir(directory) as entries:
             for entry in entries:
                 if monotonic() >= metadata_deadline:
+                    if timed_out is not None:
+                        timed_out.set()
                     break
                 path = Path(entry.path)
                 if path.suffix != ".app" or not entry.is_dir(follow_symlinks=False):
                     continue
+                if ranked:
+                    info = candidate_probe(entry.stat, follow_symlinks=False)
+                    if not info or info.st_mtime > now - 90 * 86400:
+                        continue
                 date, _ = candidate_date(path, runner)
                 if date is not None and date <= now - 90 * 86400:
                     dated.append((date, path))
     rows = []
-    for date, path in sorted(dated)[:8]:
+    # A bundle directory's own block count cannot predict its contents. Measure
+    # eligible bundles within the shared deadline before selecting the largest.
+    for date, path in (dated if ranked else sorted(dated)[:8]):
         if monotonic() >= deadline:
             break
         size = candidate_probe(triage_folder, path, lambda argv: runner(argv, 3))
-        if not size or size["bytes"] < GB // 2:
+        if not size or (size["bytes"] or 0) < GB // 2:
             continue
         partial = size["status"] == "partial"
         shown = ("At least " if partial else "") + gb(size["bytes"])
-        evidence = "Partial bundle measurement" if partial else "Measured app bundle"
-        rows.append((path, date, "Recorded use", shown, evidence,
-                     "Preview uninstall for this app and review its data separately."))
+        evidence = {"partial": "Partial bundle measurement", "complete": "Measured app bundle"}.get(
+            size["status"], "Bundle coverage unreported")
+        rows.append(Candidate(path, date, "Recorded use", shown, evidence,
+                              "Preview uninstall and check data, license and reinstall access.",
+                              size["bytes"], size["status"]))
     return rows
 
 
@@ -846,12 +883,65 @@ def candidate_table_path(path):
     return f"`{shown}`"
 
 
-def cleanup_candidates(mole, timeout):
+def candidate_activity(row):
+    if row.date is None:
+        return "Unknown"
+    return f"{datetime.fromtimestamp(row.date).date()} · {row.source.lower()}"
+
+
+def candidate_line(row):
+    return (f"| {candidate_activity(row)} | {candidate_table_path(row.path)} | {row.shown} | "
+            f"{row.evidence} | {row.action} |")
+
+
+def ranked_candidate_lines(rows, docker, open_check):
+    priority, verify = [], []
+    for row in rows:
+        if (open_check and row.source == "Recorded use" and row.date is not None
+                and row.status == "complete" and row.allocated > 0):
+            priority.append(row)
+        else:
+            verify.append(row)
+    priority.sort(key=lambda row: (row.path.suffix == ".app", -row.allocated, row.date, str(row.path)))
+    lines = ["", "## Priority review", "",
+             "Installers first (30+ days), then apps (90+ days). Largest measured items first within each group.",
+             "", CANDIDATE_TABLE, "| --- | --- | ---: | --- | --- |"]
+    lines.extend(candidate_line(row) for row in priority[:3])
+    if not priority:
+        lines.append("| — | No reliable recommendation | — | Insufficient evidence | Check a specific folder. |")
+    if verify or docker:
+        lines += ["", "## Needs verification", ""]
+        verify.sort(key=lambda row: (-row.allocated, str(row.path)))
+        for row in verify[:2 if docker else 3]:
+            if not open_check:
+                reason = "Check whether it is in use. "
+            elif row.status != "complete":
+                reason = "Verify the full size. "
+            elif row.source == "File write":
+                reason = "Check recent use. "
+            else:
+                reason = ""
+            lines.append(f"- {candidate_table_path(row.path)} · {row.shown} · {candidate_activity(row)} · "
+                         f"{row.evidence}. {reason}{row.action}")
+        if docker:
+            lines.append(f"- Docker Desktop build cache · Docker estimates {docker[1]} reclaimable inside Docker. "
+                         "Check individual layers for recent use and sharing. Future builds may need downloads.")
+    lines += ["", "The scan samples up to 12 installers by size and age. Recorded use can be incomplete. "
+              "Write dates alone do not establish use. Measured sizes are not guaranteed savings."]
+    return lines
+
+
+def cleanup_candidates(mole, timeout, ranked=False):
     now = datetime.now(timezone.utc).timestamp()
     deadline = monotonic() + timeout - min(0.5, timeout / 10)
+    timed_out = Event()
 
     def runner(argv, limit):
-        return probe_command(argv, deadline, limit)
+        try:
+            return probe_command(argv, deadline, limit)
+        except subprocess.TimeoutExpired:
+            timed_out.set()
+            raise
 
     def docker_runner(argv, env):
         return probe_command(argv, deadline, 5, env)
@@ -860,10 +950,10 @@ def cleanup_candidates(mole, timeout):
     with ThreadPoolExecutor(max_workers=8) as pool:
         jobs = {
             "Open files": pool.submit(candidate_probe, candidate_open_paths, runner),
-            "Installers": pool.submit(candidate_probe, candidate_installers, deadline, runner, now),
+            "Installers": pool.submit(candidate_probe, candidate_installers, deadline, runner, now, ranked),
             "Docker": pool.submit(candidate_probe, docker_cache, docker_runner),
             "Apps": pool.submit(candidate_probe, candidate_apps, deadline, runner, now,
-                                (Path("/Applications"), HOME_DIR / "Applications")),
+                                (Path("/Applications"), HOME_DIR / "Applications"), ranked, timed_out),
         }
         if mole:
             for location, action in CANDIDATE_CACHES:
@@ -879,31 +969,31 @@ def cleanup_candidates(mole, timeout):
     context = candidate_probe(candidate_usage_context, now)
     if context:
         lines.append(context)
-    lines += ["", CANDIDATE_TABLE, "| --- | --- | ---: | --- | --- |"]
     open_paths = results["Open files"]
     rows = (results["Installers"] or []) + (results.get("Apps") or [])
     rows += [results[location] for location, _ in CANDIDATE_CACHES if results.get(location)]
-    count = 0
-    for path, date, source, size, evidence, action in sorted(
-            rows, key=lambda row: (row[2] != "Recorded use", row[1] is None, row[1] or 0, str(row[0]))):
-        if open_paths and any(path == item or path in item.parents for item in open_paths):
-            continue
-        activity = f"{datetime.fromtimestamp(date).date()} · {source.lower()}" if date is not None else "Unknown"
-        lines.append(f"| {activity} | {candidate_table_path(path)} | {size} | {evidence} | {action} |")
-        count += 1
-        if count == 10:
-            break
+    busy = set(open_paths or ())
+    for item in open_paths or ():
+        busy.update(item.parents)
+    rows = [Candidate(*row) for row in rows if row[0] not in busy]
     docker = results["Docker"]
-    if docker and estimate_rank(docker[1]) == 0:
-        lines.append(f"| Unknown | Docker Desktop build cache | {docker[1]} | Docker estimates reclaimable · {docker[0]} total | "
-                     "Review unused build cache in Docker after builds finish. |")
-        count += 1
-    if not count:
-        lines.append("| — | No candidates surfaced in this pass | — | Limited to supported checks | "
-                     "Ask about a specific folder, app, or simulator. |")
-    lines += ["", "Recorded use comes first, followed by filesystem writes and unknown dates. "
-              "A write date or missing date cannot establish last use.",
-              "Measured sizes and bundle estimates describe what is present. Reclaimable space is labeled separately."]
+    if docker and estimate_rank(docker[1]) != 0:
+        docker = None
+    if ranked:
+        lines += ranked_candidate_lines(rows, docker, open_paths is not None)
+    else:
+        lines += ["", CANDIDATE_TABLE, "| --- | --- | ---: | --- | --- |"]
+        rows.sort(key=lambda row: (row.source != "Recorded use", row.date is None, row.date or 0, str(row.path)))
+        lines.extend(candidate_line(row) for row in rows[:10])
+        if docker:
+            lines.append(f"| Unknown | Docker Desktop build cache | {docker[1]} | Docker estimates reclaimable · {docker[0]} total | "
+                         "Review unused build cache in Docker after builds finish. |")
+        if not rows and not docker:
+            lines.append("| — | No candidates surfaced in this pass | — | Limited to supported checks | "
+                         "Ask about a specific folder, app, or simulator. |")
+        lines += ["", "Recorded use comes first, followed by filesystem writes and unknown dates. "
+                  "A write date or missing date cannot establish last use.",
+                  "Measured sizes and bundle estimates describe what is present. Reclaimable space is labeled separately."]
     if open_paths is None:
         lines.append("The open-file check was unavailable. Verify a target is idle before any cleanup.")
     incomplete = [key for key in jobs if key not in {"Open files", "Docker"} and results[key] is None]
@@ -911,10 +1001,12 @@ def cleanup_candidates(mole, timeout):
         lines.append("Unavailable checks · " + ", ".join(incomplete) + ".")
     if not mole:
         lines.append("Mole was unavailable for cache scans.")
-    if docker is None and shutil.which("docker"):
+    if results["Docker"] is None and shutil.which("docker"):
         lines.append("Docker Desktop did not return a build-cache estimate.")
     if monotonic() >= deadline:
         lines.append("The shared scan budget was reached. Ask about a named target for more detail.")
+    elif ranked and timed_out.is_set():
+        lines.append("Some probes timed out. The shortlist may be incomplete.")
     print("\n".join(lines))
 
 
@@ -1256,6 +1348,8 @@ def main():
     ranker.add_argument("--timeout", type=int, choices=range(1, 301), metavar="SECONDS",
                         help="Shared scan budget (default 60, maximum 300)")
     candidates = commands.add_parser("candidates", help="List cleanup candidates by recorded activity")
+    candidates.add_argument("--ranked", action="store_true",
+                            help="Prioritize up to three large, idle installers and apps for review")
     candidates.add_argument("--timeout", type=int, default=60, choices=range(1, 301),
                             metavar="SECONDS", help="Shared scan budget (default 60, maximum 300)")
     reviewer = commands.add_parser("review", description="Make an on-demand, read-only cleanup preview")
@@ -1297,7 +1391,11 @@ def main():
         elif args.command == "usage" and args.folder is None:
             usage(shutil.which(args.mole), None, args.limit, args.timeout)
         elif args.command == "candidates":
-            cleanup_candidates(shutil.which(args.mole), args.timeout)
+            mole = shutil.which(args.mole)
+            if args.ranked:
+                cleanup_candidates(mole, args.timeout, ranked=True)
+            else:
+                cleanup_candidates(mole, args.timeout)
         elif args.command == "triage":
             deadline = monotonic() + args.timeout
             preview, _ = urgent_report(shutil.which(args.mole), startup_available(), deadline)
