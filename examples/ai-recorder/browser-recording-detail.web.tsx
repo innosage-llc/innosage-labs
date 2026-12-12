@@ -3,7 +3,8 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { audioShareFilename } from './audioShareFilename';
 import { openBrowserRecording } from './browserRecording.web';
-import { readMeetingAudio } from './meetingLibrary.web';
+import { downloadVideos } from './videoDownload.web';
+import { readMeetingEntry, type VideoSources } from './meetingLibrary.web';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
 import { WebRecordingDetailShell, WebRecordingTabs } from './ui/web-recording-detail.web';
@@ -43,6 +44,8 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const [mediaReady, setMediaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string>();
+  const [video, setVideo] = useState<{ name: string; sources: VideoSources }>();
+  const [downloading, setDownloading] = useState(false);
   const [shareError, setShareError] = useState('');
   const original = useRef<Blob | null>(null);
   const audio = useRef<HTMLAudioElement | undefined>(undefined);
@@ -89,8 +92,10 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
       setPlaying(false);
       setMediaError('This browser could not play the audio. Download it to play in another app.');
     };
-    void readMeetingAudio(recording.uri).then(blob => {
+    setVideo(undefined);
+    void readMeetingEntry(recording.uri).then(({ content: blob, videos, name }) => {
       if (!current) return;
+      if (videos) setVideo({ sources: videos, name });
       original.current = blob;
       url = URL.createObjectURL(blob);
       player.src = url;
@@ -159,7 +164,16 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
       if (error?.name !== 'AbortError') setShareError('Could not open sharing. Download the audio instead.');
     });
   }
-  const share: WebRecordingShare = shareError
+  const share: WebRecordingShare = video ? {
+    label: video.sources.screen ? 'Download both' : 'Download video', icon: 'download',
+    disabled: pending || downloading, onPress: () => {
+      setDownloading(true);
+      setShareError('');
+      void downloadVideos(video.name, video.sources)
+        .catch(() => setShareError('Could not download video. Check free space and try again.'))
+        .finally(() => setDownloading(false));
+    },
+  } : shareError
     ? { label: 'Download audio', icon: 'download', disabled: pending || !downloadUrl, onPress: download }
     : { label: extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
   const localMessage = message || mediaError || shareError;

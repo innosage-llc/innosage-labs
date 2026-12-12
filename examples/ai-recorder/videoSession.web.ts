@@ -1,0 +1,292 @@
+import { meetingFilename, saveMeeting } from './meetingLibrary.web';
+import { startEncoding, type Take } from './videoEncoding.web';
+
+type Stage = 'setup' | 'preview' | 'silent' | 'live' | 'lost' | 'ready' | 'saving' | 'saved' | 'failed' | 'incomplete';
+type Input = 'camera' | 'mic';
+const close = (stream?: MediaStream) => stream?.getTracks().forEach(t => t.stop());
+const alive = (track?: MediaStreamTrack) => track?.readyState === 'live';
+
+export function mobileCamera() {
+  if (typeof navigator === 'undefined') return false;
+  return (navigator as Navigator & { userAgentData?: { mobile: boolean } }).userAgentData?.mobile ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+// One owner above both responsive layouts. Late permissions cannot reopen an
+// input after cancel, interruption, stop, or leaving Record.
+export class VideoSession {
+  stage: Stage = 'setup';
+  busy = false;
+  error = '';
+  systemAudio: boolean;
+  devices: MediaDeviceInfo[] = [];
+  camera?: MediaStreamTrack;
+  mic?: MediaStreamTrack;
+  display?: MediaStream;
+  take?: Take;
+  name = '';
+  private selected: Partial<Record<Input, string>> = {};
+  private generation = 0;
+  private encoding?: ReturnType<typeof startEncoding>;
+
+  constructor(readonly mobile: boolean, private changed: () => void, private saved: () => void) {
+    this.systemAudio = !mobile;
+  }
+  get screen() { return this.display?.getVideoTracks()[0]; }
+  get sound() { return this.display?.getAudioTracks()[0]; }
+  get active() { return !!this.encoding; }
+  get locked() { return this.active || ['saving', 'failed', 'incomplete'].includes(this.stage); }
+  get elapsed() { return this.encoding?.duration() ?? 0; }
+
+  private release() {
+    ++this.generation;
+    this.busy = false;
+    this.camera?.stop();
+    this.mic?.stop();
+    close(this.display);
+    this.camera = this.mic = this.display = undefined;
+  }
+
+  reset() {
+    if (this.locked) return;
+    this.release();
+    this.stage = 'setup';
+    this.take = undefined;
+    this.error = this.name = '';
+    this.systemAudio = !this.mobile;
+    this.selected = {};
+    this.devices = [];
+    this.changed();
+  }
+
+  leave() {
+    if (this.active) void this.stop();
+    else if (!this.locked) this.reset();
+  }
+
+  private watch(input: Input, track: MediaStreamTrack) {
+    this[input]?.stop();
+    this[input] = track;
+    this.selected[input] = track.getSettings().deviceId;
+    this.connect(input);
+    track.onended = () => {
+      if (this[input] !== track) return;
+      this[input] = undefined;
+      this.selected[input] = undefined;
+      this.connect(input);
+      this.error = (input === 'mic' ? 'Microphone' : 'Camera') + ' disconnected. Choose or reconnect a device.';
+      this.changed();
+    };
+  }
+
+  private connect(input: Input) {
+    if (input === 'camera') this.encoding?.camera(this.camera);
+    else this.encoding?.mix(this.mic, this.sound);
+  }
+
+  async listDevices() {
+    const token = this.generation;
+    if (typeof navigator.mediaDevices?.enumerateDevices !== 'function') return;
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    if (token === this.generation) { this.devices = devices; this.changed(); }
+  }
+
+  async choose(audio = this.systemAudio) {
+    if (this.busy || !['setup', 'preview', 'silent', 'lost'].includes(this.stage)) return;
+    const token = ++this.generation;
+    this.busy = true;
+    this.error = '';
+    this.changed();
+    let requestingInput = this.mobile;
+    try {
+      if (!this.mobile) {
+        // Invoke the native picker in the same user gesture, including when
+        // enabling audio again. Never infer consent from the previous share.
+        const options = {
+          video: true, audio: audio ? { echoCancellation: false, suppressLocalAudioPlayback: false } : false,
+          systemAudio: audio ? 'include' : 'exclude', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
+        };
+        const display = await navigator.mediaDevices.getDisplayMedia(options);
+        if (token !== this.generation) return close(display);
+        if (!audio) display.getAudioTracks().forEach(t => { t.stop(); display.removeTrack(t); });
+        if (!alive(display.getVideoTracks()[0])) { close(display); throw new Error(); }
+        close(this.display);
+        this.display = display;
+        this.systemAudio = audio;
+        display.getTracks().forEach(t => {
+          t.onended = () => { if (display === this.display) this.interrupt(); };
+        });
+      }
+      if (!this.active && (!this.camera || !this.mic)) {
+        requestingInput = true;
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: { echoCancellation: true },
+        });
+        if (token !== this.generation) return close(stream);
+        if (!alive(stream.getVideoTracks()[0]) || !alive(stream.getAudioTracks()[0])) {
+          close(stream);
+          throw new Error();
+        }
+        this.watch('camera', stream.getVideoTracks()[0]);
+        this.watch('mic', stream.getAudioTracks()[0]);
+        await this.listDevices();
+        if (token !== this.generation) return;
+      }
+      this.stage = audio && !alive(this.sound) ? 'silent' : this.active ? 'ready' : 'preview';
+    } catch {
+      if (token !== this.generation) return;
+      if (!this.active && (!this.camera || !this.mic)) {
+        this.release();
+        this.stage = 'setup';
+      }
+      this.error = requestingInput
+        ? 'Allow camera and microphone access, then try again.'
+        : this.active ? 'Sharing did not start. Your recording is still paused.'
+          : this.screen ? 'Sharing did not change. The previous source is still selected.'
+            : 'Screen sharing did not start. Allow sharing and choose a screen, window or tab.';
+    } finally {
+      if (token === this.generation) this.busy = false;
+      this.changed();
+    }
+  }
+
+  toggleAudio() {
+    if (this.mobile || this.busy || !['setup', 'preview', 'silent'].includes(this.stage)) return;
+    if (!this.systemAudio && this.screen) return void this.choose(true);
+    this.systemAudio = !this.systemAudio;
+    if (!this.systemAudio && this.sound) {
+      const track = this.sound;
+      track.stop();
+      this.display?.removeTrack(track);
+    }
+    if (this.stage === 'silent') this.stage = this.active ? 'ready' : 'preview';
+    this.changed();
+  }
+
+  canToggle(kind: Input) {
+    // A pending permission prompt must never prevent turning off a live input.
+    return this.stage === 'live' ? !!this[kind] || !this.busy : this.stage === 'preview' && !this.busy;
+  }
+
+  async input(kind: Input, deviceId?: string) {
+    if (!this.canToggle(kind) || (this.busy && deviceId !== undefined)) return;
+    this.error = '';
+    const old = this[kind];
+    if (old && deviceId === undefined) {
+      this[kind] = undefined;
+      this.connect(kind);
+      old.stop();
+      this.changed();
+      return;
+    }
+    const token = ++this.generation;
+    const id = deviceId ?? this.selected[kind];
+    const constraint = id ? { deviceId: { exact: id } } : {};
+    this.busy = true;
+    this.changed();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(kind === 'camera'
+        ? { video: { ...constraint, width: { ideal: 1280 }, height: { ideal: 720 } } }
+        : { audio: { ...constraint, echoCancellation: true } });
+      if (token !== this.generation) return close(stream);
+      const track = kind === 'camera' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0];
+      if (!alive(track)) { close(stream); throw new Error(); }
+      this.watch(kind, track);
+      await this.listDevices();
+    } catch {
+      if (token === this.generation) {
+        this.selected[kind] = undefined;
+        this.error = (kind === 'mic' ? 'Microphone' : 'Camera') + ' unavailable. Check permissions and try again.';
+      }
+    } finally {
+      if (token === this.generation) { this.busy = false; this.changed(); }
+    }
+  }
+
+  get ready() {
+    return !this.busy && this.stage === 'preview' && alive(this.camera) && (this.mobile ||
+      (alive(this.mic) && alive(this.screen) && (!this.systemAudio || alive(this.sound))));
+  }
+
+  start() {
+    if (!this.ready) return;
+    this.error = '';
+    try {
+      const encoder = startEncoding(this.camera!, this.mic, this.display, () => {
+        if (this.encoding === encoder) void this.stop(true);
+      });
+      this.encoding = encoder;
+      this.stage = 'live';
+    } catch {
+      this.error = 'Could not start recording. Check available memory or try a different browser.';
+    }
+    this.changed();
+  }
+
+  interrupt() {
+    if (this.stage === 'live') {
+      try { this.encoding!.pause(); } catch { void this.stop(true); return; }
+    }
+    this.release();
+    this.stage = this.active ? 'lost' : 'setup';
+    this.error = this.active ? '' : 'Sharing ended. Choose a screen again to preview.';
+    this.changed();
+  }
+
+  resume() {
+    if (this.stage !== 'ready' || !this.encoding || !this.display) return;
+    if (!alive(this.screen) || (this.systemAudio && !alive(this.sound))) return this.interrupt();
+    try { this.encoding.resume(this.display); } catch { void this.stop(true); return; }
+    this.stage = 'live';
+    this.changed();
+  }
+
+  async stop(fault = false) {
+    if (!this.encoding) return;
+    const encoder = this.encoding;
+    this.encoding = undefined;
+    this.stage = 'saving';
+    this.error = '';
+    const result = encoder.finish();
+    this.release();
+    this.changed();
+    try {
+      this.take = await result;
+      const { audio, videos, recordedAt } = this.take;
+      this.name = meetingFilename(audio, recordedAt);
+      if (fault || this.take.incomplete || !audio.size || !videos.camera.size || (!this.mobile && !videos.screen?.size)) throw new Error();
+    } catch {
+      this.stage = 'incomplete';
+      this.changed();
+      return;
+    }
+    await this.save();
+  }
+
+  async save() {
+    if (!this.take || this.busy || !['failed', 'saving'].includes(this.stage)) return;
+    this.stage = 'saving';
+    this.busy = true;
+    this.changed();
+    const { audio, duration, recordedAt, videos } = this.take;
+    try {
+      await saveMeeting(this.name, audio, duration, recordedAt, videos);
+      this.stage = 'saved';
+    } catch (error) {
+      this.stage = 'failed';
+      this.error = error instanceof DOMException && error.name === 'QuotaExceededError'
+        ? 'Storage is full' : 'Recording not saved';
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
+    if (this.stage === 'saved') this.saved();
+  }
+
+  acknowledgeBackup() {
+    if (this.stage !== 'failed' && this.stage !== 'incomplete') return;
+    this.stage = 'setup';
+    this.reset();
+  }
+}

@@ -77,6 +77,7 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
       </button>
       {compactDetailBack ? <ActionButton title={compactDetailBack.label} icon="arrow_back" variant="text" fullWidth={false}
         onPress={compactDetailBack.onPress} disabled={compactDetailBack.disabled} />
+        : selected === 'record' ? <span className="recorder-compact-title">Record</span>
         : selected === 'library' ? <span className="recorder-compact-title" aria-hidden="true">Library</span>
           : <h1 className="recorder-compact-title">{titles[selected]}</h1>}
       {activeImport ? <ActionButton title={activeImport.label} icon="download"
@@ -97,7 +98,8 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
       {railContent(choose)}
     </dialog>
     <main ref={main} tabIndex={-1} className="recorder-web-main" aria-label={titles[selected]}>
-      {selected === 'library' ? children : <>
+      {selected === 'library' ? children : selected === 'record'
+        ? <div className="recorder-existing-content recorder-record">{children}</div> : <>
         <div className="recorder-wide-root-header"><AppHeader title={titles[selected]} /></div>
         <div className="recorder-existing-content">{children}</div>
       </>}

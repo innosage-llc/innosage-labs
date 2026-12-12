@@ -4,7 +4,8 @@ import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
-type AudioEntry = { name: string; content: Blob; durationMillis?: number; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
+export type VideoSources = { camera: Blob; screen?: Blob };
+type AudioEntry = { videos?: VideoSources; name: string; content: Blob; durationMillis?: number; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
 export const recordingPrefix = 'recorder-local:/recordings/';
 // The original release uses timestamp and UUID names. Imported display names never become keys.
 const audioName = /^(?:Recording|Import)-\d+-[a-zA-Z0-9-]+\.(?:m4a|webm|ogg)(?=\.|$)/;
@@ -18,9 +19,11 @@ export function meetingFilename(blob: Blob, createdAt: number) {
   const extension = blob.type.startsWith('audio/mp4') ? 'm4a' : blob.type.startsWith('audio/ogg') ? 'ogg' : 'webm';
   return 'Recording-' + createdAt + '-' + crypto.randomUUID() + '.' + extension;
 }
-export async function saveMeeting(name: string, content: Blob, durationMillis: number, recordedAt: number) {
+export async function saveMeeting(name: string, content: Blob, durationMillis: number, recordedAt: number, videos?: VideoSources) {
   if (!content.size) throw new Error('The browser returned empty audio.');
-  const entry: AudioEntry = { name, content, durationMillis, recordedAt, label: defaultM4AFilename(name) };
+  // The entire take commits under one key. Only content is exposed as the transcription input.
+  if (videos && (!videos.camera.size || videos.screen?.size === 0)) throw new Error('Empty video.');
+  const entry: AudioEntry = { name, content, videos, durationMillis, recordedAt, label: defaultM4AFilename(name) };
   await transaction('files', 'readwrite', files => files.add(entry, name));
   return recordingPrefix + name;
 }
@@ -142,7 +145,7 @@ export async function copyMeetingForTranscription(uri: string, plainRevision?: s
   const name = 'Recording-' + Date.now() + '-' + crypto.randomUUID() + source.name.slice(source.name.lastIndexOf('.'));
   await transaction('files', 'readwrite', files => {
     const added = files.add({
-      ...source, name, recordedAt: source.recordedAt ?? null,
+      ...source, videos: undefined, name, recordedAt: source.recordedAt ?? null,
       label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
     }, name);
     if (plainRevision !== undefined) {

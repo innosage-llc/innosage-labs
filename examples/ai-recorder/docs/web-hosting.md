@@ -1,8 +1,42 @@
 # Recorder Web releases
 
-Anyone can open the [experimental Staging workspace](https://recorder-staging.innosage.co/) or its [About page](https://recorder-staging.innosage.co/about/). Changes arrive here first. Production uses a separate static-assets Worker at `recorder.innosage.co` when the Founder authorizes a release. Both serve the same browser features and use ordinary anonymous HTTPS. The browser workspace stores meeting audio locally in its own origin. In Library, select a saved recording or choose Import audio for an M4A. Open Transcribe, review the selected service and submit. On either Recorder website, Settings offers InnoSage Staging, InnoSage Production and OpenAI. A fresh browser defaults to the InnoSage service that matches the site. New jobs use the selected service and existing jobs keep their original service. The shared transcript reader stores the completed original and subsequent edits on this browser. Staging and Production keep separate libraries and service credentials.
+Anyone can open the [experimental Staging workspace](https://recorder-staging.innosage.co/) or its [About page](https://recorder-staging.innosage.co/about/). Changes arrive here first. Production uses a separate static-assets Worker at `recorder.innosage.co` when the Founder authorizes a release. Both serve the same browser features and use ordinary anonymous HTTPS. The browser workspace stores meeting audio and camera recordings locally in its own origin. In Library, select a saved recording or choose Import audio for an M4A. Open Transcribe, review the selected service and submit. On either Recorder website, Settings offers InnoSage Staging, InnoSage Production and OpenAI. A fresh browser defaults to the InnoSage service that matches the site. New jobs use the selected service and existing jobs keep their original service. The shared transcript reader stores the completed original and subsequent edits on this browser. Staging and Production keep separate libraries and service credentials.
 
 For a headset meeting, choose the headset as both the input and output in system or browser sound settings. Click Record in desktop Chrome. Recorder asks Chrome to open on **Entire Screen** and prefer **Share with system audio** when supported. Select the screen and confirm sharing. For audio from one browser tab, choose **Chrome Tab**, select the meeting tab and enable its audio option. If the picker offers window audio, you can also choose a single desktop app. Allow the microphone. Stop and open Library to play or download the audio. The sharing picker authorizes the source. Recorder immediately releases its picture track and encodes only shared sound and the microphone. Keep the Recorder tab open until the save finishes.
+
+## Record a video
+
+On desktop, select **Screen + camera**. Share system audio defaults to on.
+You can turn it off before choosing a source or in preview. Turning it back
+on needs a new share. Browser and operating system support varies. If no
+sound track arrives, choose another source or explicitly continue without
+system audio. Allow camera and microphone access, review both pictures,
+choose devices and start. The picker and preview do not record.
+
+Pause camera closes the camera and records black in its place. Screen and
+enabled audio continue. Mute mic acts independently. Ending the share
+pauses the entire take. Choose another source and select **Resume screen**.
+The camera and microphone stay off until individually restored. On mobile
+Web only the camera and microphone are available. Screen recording is a
+desktop Web feature. The native apps keep their existing camera behavior.
+
+Stop and save creates one Library entry. Its audio follows the existing
+playback and opt-in transcription path. The original videos stay local.
+**Download both** returns a ZIP with separate screen and camera files with
+the same audio mix. When ZIP32 cannot safely contain the recording, download
+each file separately. Mobile downloads one video. A failed write keeps the
+take in memory for retry or backup until you leave the page. Keep the tab
+open. This version buffers media locally and has no crash recovery or
+guarantee for long sessions, sleeping devices or throttled background tabs.
+
+To verify a local export, serve it on loopback and run
+`node scripts/verify-browser-camera.mjs http://127.0.0.1:PORT/ /tmp/new-camera-run`.
+The script uses Playwright, Chrome, FFmpeg and ffprobe. It opens its own
+synthetic tab, fake devices and disposable browser context. Inspect the
+two decoded tracks, permission failures, storage retry, offline download
+and mobile layout. A simulated phone layout still needs physical-device QA.
+
+## Release build
 
 Build a clean merged Labs commit on Mac Studio with the locked dependencies, the Recorder tests, the TypeScript check and the production Expo web export. Save the exported files in a new release-specific `site/` directory. Use `artifact(site)` from `scripts/recorder-gate/core.mjs` to create `manifest.json` beside it with the full source `commit`, aggregate `sha256` and ordered `files`. Preserve the archived site, manifest and successful browser check for every reviewed build. Only the contents of `site/` are public.
 
