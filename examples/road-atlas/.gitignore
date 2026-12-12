@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.cloudflare/
+.cf/
+.env*
+.dev.vars*
+.local/
+*.sqlite*
+.DS_Store

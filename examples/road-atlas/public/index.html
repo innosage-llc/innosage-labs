@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#090f19" />
+    <title>Road Atlas · Shared field notes</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/atlas.css" />
+    <link rel="stylesheet" href="/editor.css" />
+  </head>
+  <body>
+    <header class="mast">
+      <a class="brand" href="#map"><img src="/icon.svg" width="39" height="39" alt="" />Road Atlas</a>
+      <nav id="tabs" aria-label="Sections"></nav>
+      <div id="account" class="row"></div>
+    </header>
+    <div role="alert" id="offline" hidden>Connection interrupted. Reconnect to see current reports.</div>
+    <main>
+      <section id="atlas" aria-label="Explore the map">
+        <div class="space">
+          <div id="globe"></div>
+          <div id="mode"></div>
+          <div class="zooms">
+            <button title="Zoom in" aria-label="Zoom in" id="plus">+</button>
+            <button title="Zoom out" aria-label="Zoom out" id="minus">−</button>
+            <button title="Recenter" aria-label="Recenter" id="home">◎</button>
+          </div>
+          <div class="mapbar">
+            <button id="browse"></button>
+            <div id="count"></div>
+            <div class="row">
+              <button id="prev" aria-label="Previous place">←</button>
+              <button id="next" aria-label="Next place">→</button>
+            </div>
+          </div>
+        </div>
+        <aside id="story" aria-label="Selected place"></aside>
+      </section>
+      <section id="desk" hidden></section>
+    </main>
+    <footer>
+      <span>Road Atlas &nbsp; / &nbsp; InnoSage Labs</span>
+      <span id="metrics"></span>
+      <button id="about" class="quiet">How it works</button>
+    </footer>
+    <dialog id="modal" aria-label="Road Atlas">
+      <button class="close" aria-label="Close dialog">×</button>
+      <div id="inside"></div>
+      <p id="error" role="alert"></p>
+    </dialog>
+    <div id="notice" role="status"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
