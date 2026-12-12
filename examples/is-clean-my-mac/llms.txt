@@ -11,7 +11,7 @@ set up the current tool. Select the installed skill as `$is-clean-my-mac`.
 
 1. Check that commands run on the intended Mac under the user's account.
    This setup requires macOS, Git, and Python 3.9 or newer. A local GUI session
-   is required only for registering daily checks. Homebrew is needed only to
+   is required only for registering scheduled checks. Homebrew is needed only to
    install or upgrade the Mole CLI. Report a missing prerequisite if it blocks
    setup. Keep package installation scoped to Mole and its formula dependencies.
 
@@ -25,7 +25,11 @@ set up the current tool. Select the installed skill as `$is-clean-my-mac`.
 3. Run `python3 -B disk_watch.py install --plan --revision "$REV"` and read
    the plan. Pass `--schedule` only if the user requests daily checks. Pass
    `--hour H` only if the user asks for that local hour. The default for a newly
-   requested schedule is 09:00. A fresh setup without scheduling is on demand.
+   requested daily schedule is 09:00. For an explicit request for 15-minute
+   monitoring, pass `--monitor` instead, optionally with requested whole-GB
+   `--reserve-gb N --urgent-gb M` thresholds (defaults 50 and 40). Explain any
+   change of mode. A plain update preserves an existing monitor or daily job.
+   A fresh setup without scheduling is on demand.
    The plan checks the CLI, official Mole skill, wrapper files, and schedule.
    It reuses a compatible CLI and skill, installs missing components, and
    upgrades an incompatible CLI only when Homebrew owns it. A missing Mole
@@ -39,14 +43,16 @@ set up the current tool. Select the installed skill as `$is-clean-my-mac`.
    `--expect-plan TOKEN` using the fingerprint printed after `PLAN`. If the
    plan changed, inspect the new plan and apply it only if the user's request
    still covers the changes. Follow any host approval requirements. Setup runs
-   no disk scans, cleanup previews, or removals. Leave reports and measurements
+   no removals. A newly enabled monitor takes a capacity sample on load and
+   prepares a local review only if an alert is due. Leave reports and measurements
    local to the Mac.
 
 5. Use the installer's verification output to report which components were
-   installed, updated, or reused, and whether daily checks are configured.
+   installed, updated, or reused, and which schedule is configured.
    If scheduling was explicitly requested, verify the service with
    `launchctl print "gui/$(id -u)/co.innosage.labs.disk-watch"`. Show the
-   installed user manual printed by the installer. In a fresh local Codex
-   chat, select `$is-clean-my-mac` and ask “what's taking up space?” as the
+   installed user manual printed by the installer. For 15-minute monitoring,
+   verify the installed script with `monitor status` and check its first reading.
+   In a fresh local Codex chat, select `$is-clean-my-mac` and ask “what's taking up space?” as the
    first separate prompt. If setup fails, name the failing
    step and report any changes already applied.
