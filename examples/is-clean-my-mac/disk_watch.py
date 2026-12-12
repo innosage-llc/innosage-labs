@@ -38,9 +38,12 @@ NOTIFICATION_SCRIPT = """on run argv
     display notification (item 2 of argv) with title (item 1 of argv)
 end run
 """
+
+
 USER_MANUAL = """is-clean-my-mac user manual
+  quick                Free space quickly. Preview low-impact options first (20 seconds by default).
   usage [FOLDER]       What's taking up space? Rank folders with focused Mole checks (60 seconds by default).
-  candidates           What can I clean up? Oldest activity first. Use --ranked for up to three priorities.
+  candidates           Find old apps and installers. Oldest use first, or --ranked for three priorities.
   update               Update the installed skill from the Labs example.
 
 For a deeper scan, try usage --timeout 180 or usage ~/Library --timeout 180.
@@ -858,6 +861,89 @@ def candidate_apps(deadline, runner, now, directories, ranked=False, timed_out=N
     return rows
 
 
+def quick_build_measure(path, cutoff, deadline):
+    """Count allocated blocks and newest write in one pass. Writes cannot establish last read."""
+    seen = set()
+    device = HOME_DIR.stat().st_dev
+
+    def visit(name, parent=None, depth=0):
+        if monotonic() >= deadline or depth > 64:
+            raise TimeoutError
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            if info.st_dev != device:
+                raise OSError("Different volume")
+            amount, newest = info.st_blocks * 512, info.st_mtime
+            if newest > cutoff:
+                return None
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    if monotonic() >= deadline:
+                        raise TimeoutError
+                    child = entry.stat(follow_symlinks=False)
+                    if child.st_mtime > cutoff:
+                        return None
+                    if stat.S_ISDIR(child.st_mode):
+                        result = visit(entry.name, fd, depth + 1)
+                        if result is None:
+                            return None
+                        size, written = result
+                        amount += size
+                        newest = max(newest, written)
+                    else:
+                        newest = max(newest, child.st_mtime)
+                        if child.st_nlink == 1 or child.st_ino not in seen:
+                            amount += child.st_blocks * 512
+                            if child.st_nlink > 1:
+                                seen.add(child.st_ino)
+            return (amount, newest) if os.fstat(fd).st_mtime == info.st_mtime else None
+        finally:
+            os.close(fd)
+
+    return visit(path)
+
+
+def quick_build_outputs(deadline, now):
+    """Only local build outputs qualify. Preserve downloaded packages and device state."""
+    rows, incomplete = [], False
+    targets = [("Gradle", HOME_DIR / ".gradle/caches/build-cache-1")]
+    derived = HOME_DIR / "Library/Developer/Xcode/DerivedData"
+    try:
+        if derived.resolve(strict=True) == derived:
+            with os.scandir(derived) as projects:
+                for project in projects:
+                    if monotonic() >= deadline or len(targets) > 24:
+                        incomplete = True
+                        break
+                    if project.is_dir(follow_symlinks=False):
+                        targets.append(("Xcode", Path(project.path) / "Build"))
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError):
+        incomplete = True
+    for kind, path in targets:
+        if monotonic() >= deadline:
+            return rows, True
+        try:
+            if path.resolve(strict=True) != path or not stat.S_ISDIR(path.lstat().st_mode):
+                continue
+        except FileNotFoundError:
+            continue
+        except (OSError, RuntimeError):
+            incomplete = True
+            continue
+        try:
+            result = quick_build_measure(path, now - 14 * 86400, min(deadline, monotonic() + 2))
+        except OSError:
+            incomplete = True
+            continue
+        if result and result[0] > GB // 10:
+            rows.append({"path": path, "bytes": result[0], "last_write": result[1],
+                         "kind": kind, "status": "complete"})
+    return rows, incomplete
+
+
 def candidate_usage_context(now):
     path = DATA_DIR / "latest-usage.md"
     info = path.lstat()
@@ -929,6 +1015,150 @@ def ranked_candidate_lines(rows, docker, open_check):
     lines += ["", "The scan samples up to 12 installers by size and age. Recorded use can be incomplete. "
               "Write dates alone do not establish use. Measured sizes are not guaranteed savings."]
     return lines
+
+
+def quick_brew(runner):
+    """Return only the Homebrew dry-run estimate and number of preview rows."""
+    brew = shutil.which("brew")
+    if not brew:
+        return {"status": "unavailable", "bytes": None, "count": 0, "note": "Homebrew was not found."}
+    env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1", HOMEBREW_NO_COLOR="1")
+    try:
+        output = runner([brew, "cleanup", "--dry-run"], 15, env)
+    except (OSError, subprocess.SubprocessError):
+        return {"status": "unavailable", "bytes": None, "count": 0, "note": "Homebrew preview failed or timed out."}
+
+    # Homebrew omits the total for an empty preview. Never add up the
+    # individual rows, which can include file counts and overlapping paths.
+    if not output.strip():
+        return {"status": "complete", "bytes": 0, "count": 0, "note": "Homebrew listed no cleanup items."}
+    lines = output.strip().splitlines()
+    count = sum(line.startswith(("Would remove:", "Would remove (", "Would prune ")) for line in lines)
+    summary = re.fullmatch(
+        r"(?:==> )?This operation would free approximately ([0-9]{1,12}(?:\.[0-9]+)?) *([KMGT]?B) of disk space\.",
+        lines[-1])
+    if not summary or any("would free approximately" in line for line in lines[:-1]):
+        return {"status": "partial", "bytes": None, "count": count, "note": "Verify the Homebrew dry-run total."}
+    scale = {"B": 1, "KB": 1000, "MB": 10**6, "GB": GB, "TB": 10**12}
+    return {"status": "complete", "bytes": round(float(summary[1]) * scale[summary[2]]), "count": count,
+            "note": "Review outdated downloads and old versions. Keep anything needed for rollback or offline use."}
+
+
+def quick_runtimes(runner, now):
+    """Only flag a superseded iOS image with an explicit empty device inventory."""
+    tool = ["/usr/bin/xcrun", "simctl"]
+    try:
+        output = runner(tool + ["runtime", "list", "-j"], 5)
+    except (OSError, subprocess.CalledProcessError):
+        # xcode-select can point to CommandLineTools even when Xcode is installed.
+        fallback = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl"
+        runner(["/usr/bin/codesign", "-v", "-R=anchor apple", fallback], 3)
+        tool = [fallback]
+        output = runner(tool + ["runtime", "list", "-j"], 5)
+    images = json.loads(output)
+    devices = json.loads(runner(tool + ["list", "devices", "-j"], 5))["devices"]
+    if not isinstance(images, dict) or not isinstance(devices, dict):
+        raise ValueError("Incomplete simulator inventory")
+    ready = []
+    for identifier, image in images.items():
+        if image.get("platformIdentifier") != "com.apple.platform.iphonesimulator" or image.get("state") != "Ready":
+            continue
+        if (not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}", image["version"])
+                or not re.fullmatch(r"[a-zA-Z0-9]+", image["build"])
+                or not re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+", image["runtimeIdentifier"])
+                or image["identifier"] != identifier or str(UUID(identifier)) != identifier.lower()):
+            raise ValueError("Invalid runtime metadata")
+        version = tuple(map(int, image["version"].split(".")))
+        ready.append((version + (0,) * (3 - len(version)), image))
+    rows = []
+    for version, image in ready:
+        key = image["runtimeIdentifier"]
+        if (image.get("deletable") is not True or devices.get(key) != [] or not image.get("lastUsedAt")
+                or not any(other > version and newer["runtimeIdentifier"] != key for other, newer in ready)):
+            continue
+        last = datetime.fromisoformat(image["lastUsedAt"].replace("Z", "+00:00"))
+        size = image.get("sizeBytes")
+        if (last.tzinfo is not None and last.timestamp() <= now - 90 * 86400
+                and type(size) is int and size > 0):
+            rows.append((size, last.date(), image["version"], image["build"], image["identifier"]))
+    return sorted(rows, reverse=True)
+
+
+def quick_size(amount):
+    for unit, scale in (("GB", GB), ("MB", 10**6), ("KB", 1000)):
+        if amount >= scale:
+            return f"{amount / scale:.2f}".rstrip("0").rstrip(".") + " " + unit
+    return f"{amount} B"
+
+
+def quick_space(timeout):
+    """Run independent, read-only checks. Keep estimates and measurements separate."""
+    deadline = monotonic() + timeout - min(0.5, timeout / 10)
+    now = datetime.now(timezone.utc).timestamp()
+
+    def runner(argv, limit, env=None):
+        return probe_command(argv, deadline, limit, env)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        jobs = {
+            "Homebrew": pool.submit(candidate_probe, quick_brew, runner),
+            "Build outputs": pool.submit(candidate_probe, quick_build_outputs, deadline, now),
+            "Installers": pool.submit(candidate_probe, candidate_installers, deadline, runner, now, True),
+            "Open files": pool.submit(candidate_probe, candidate_open_paths, runner),
+            "iOS runtimes": pool.submit(candidate_probe, quick_runtimes, runner, now),
+        }
+        results = {key: job.result() for key, job in jobs.items()}
+    free = candidate_probe(startup_available)
+    lines = ["# Free space quickly", "", f"**{gb(free)} available** on the startup disk."
+             if free is not None else "Startup disk free space is unavailable.", "",
+             "Read-only preview. No files were removed.", ""]
+    brew = results["Homebrew"]
+    if brew:
+        if brew["status"] == "complete":
+            lines.append(f"**Homebrew estimate · {quick_size(brew['bytes'])}** · {brew['count']} preview rows. "
+                         + brew["note"])
+        else:
+            lines.append("Homebrew estimate unknown. " + brew["note"])
+    builds, incomplete = results["Build outputs"] or ([], False)
+    opened = results["Open files"]
+    rows = []
+    if opened:
+        busy = set(opened)
+        for path in opened:
+            busy.update(path.parents)
+        for item in builds:
+            if item["path"] not in busy and item["status"] == "complete":
+                rows.append(Candidate(item["path"], item["last_write"], "Newest write", quick_size(item["bytes"]),
+                                      item["kind"] + " local output", "Verify the project is idle. Next build may be slower.",
+                                      item["bytes"], "complete"))
+        rows.extend(row for row in results["Installers"] or [] if row.path not in busy
+                    and row.source == "Recorded use" and row.status == "complete" and row.date is not None)
+    if rows:
+        lines += ["", "## Check first · measured sizes", "", CANDIDATE_TABLE, "| --- | --- | ---: | --- | --- |"]
+        rows.sort(key=lambda item: (-item.allocated, item.date, str(item.path)))
+        lines.extend(candidate_line(item) for item in rows[:3])
+    elif not opened:
+        lines.append("Open-file checks unavailable. Withholding build and installer suggestions.")
+    else:
+        lines.append("No qualifying idle build output or installer was confirmed in this pass.")
+    runtimes = results["iOS runtimes"]
+    if runtimes:
+        lines += ["", "## Check separately · older iOS runtimes"]
+        for size, date, version, build, identifier in runtimes[:2]:
+            lines.append(f"- iOS {version} ({build}) · {quick_size(size)} image · last used {date} · "
+                         f"no devices in this account · newer version ready · {identifier}")
+        lines.append("Check all users, test targets and running jobs. Preview the exact image in Xcode. "
+                     "Reinstalling may need a download or be unavailable.")
+    lines += ["", "A write date cannot establish last use. Sizes are not guaranteed savings. "
+              "Check exact targets before approving removal."]
+    missing = [key for key, value in results.items() if value is None]
+    if missing:
+        lines.append("Unavailable checks · " + ", ".join(missing) + ".")
+    if "Installers" in missing:
+        lines.append("Check access to Downloads. Other checks ran independently.")
+    if incomplete or monotonic() >= deadline:
+        lines.append("Some checks were incomplete. Try a named target or a longer timeout.")
+    print("\n".join(lines))
 
 
 def cleanup_candidates(mole, timeout, ranked=False):
@@ -1341,6 +1571,9 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("help", help="Show the user manual")
+    quick = commands.add_parser("quick", help="Preview quick ways to free space without removing files")
+    quick.add_argument("--timeout", type=int, default=20, choices=range(1, 61), metavar="SECONDS",
+                       help="Shared scan budget (default 20, maximum 60)")
     ranker = commands.add_parser("usage", help="Show startup disk totals and rank folders by size")
     ranker.add_argument("folder", nargs="?", metavar="FOLDER", help="Focus on a specific folder")
     ranker.add_argument("--limit", type=int, default=10, choices=range(1, 31),
@@ -1390,6 +1623,8 @@ def main():
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
         elif args.command == "usage" and args.folder is None:
             usage(shutil.which(args.mole), None, args.limit, args.timeout)
+        elif args.command == "quick":
+            quick_space(args.timeout)
         elif args.command == "candidates":
             mole = shutil.which(args.mole)
             if args.ranked:

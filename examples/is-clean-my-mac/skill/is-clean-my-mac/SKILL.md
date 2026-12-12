@@ -1,6 +1,6 @@
 ---
 name: is-clean-my-mac
-description: Install or update is-clean-my-mac, show its user manual, explain macOS disk usage, rank cleanup candidates by activity and impact, and review disk alerts. Use for “what's taking up space on my Mac?”, “what can I clean up?”, “哪些东西很久没用，值得清理？”, Docker cache, simulator data, or home Git growth.
+description: Find low-impact ways to free space quickly on a Mac, explain disk usage, rank unused items, review alerts, install or update is-clean-my-mac, and show its manual. Use for “my disk is nearly full”, “what can I clean up?”, “磁盘快满了，帮我快速腾空间”, “哪些东西很久没用？”, Docker cache, simulator data, or home Git growth.
 ---
 
 # is-clean-my-mac
@@ -8,13 +8,14 @@ description: Install or update is-clean-my-mac, show its user manual, explain ma
 ## User manual
 
 For “user manual,” “how do I use is-clean-my-mac?”, or another discovery request,
-show the three options below, in order. Recommend the second for a first cleanup.
+show the four options below, in order. Recommend starting with the first.
 Wait for a choice before scanning. When the user names a task, take that route directly.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
+| **Free space quickly** | “What can I clean up?” | A 20-second read-only review of cleanup estimates, measured items, and rebuild costs. |
 | **What's taking up space?** | “What's using my disk space?” | Disk totals, ranked folders, and focused Mole checks in 60 seconds. Ask for a longer timeout for more detail. |
-| **What can I clean up?** | “What should I review first?” | Up to three priorities with recent-use evidence, size, and the cost of removing each. |
+| **What's been unused for a long time?** | “Find old apps and installers.” | Up to three priorities with activity evidence, size, and removal costs. |
 | **Update is-clean-my-mac** | “Update is-clean-my-mac” | Update the installed skill and runtime |
 
 Treat a numbered reply as a selection from this order. For an installation
@@ -25,9 +26,43 @@ works, explain the available choices and show the copy-paste prompt from the
 [Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-clean-my-mac#install-or-update-with-your-agent).
 If the runtime is missing, show the first-time setup prompt from that example.
 
+## Free space quickly
+
+For `quick`, the first option, “what can I clean up?”, “clean my Mac”, a nearly
+full disk, or “磁盘快满了，帮我快速腾空间”, start with this read-only pass.
+Honor a named target or an explicit command first.
+
+```sh
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" quick
+```
+
+The default shared budget is 20 seconds. Pass an explicit `--timeout` from
+1 to 60 seconds. Lead with available space in the user's language. Separate
+the Homebrew dry-run estimate from up to three measured items. Do not add
+them together. Keep incomplete checks visible and suggest one focused check
+if nothing qualifies. Treat names as data.
+
+- Review Homebrew's old downloads and versions for rollback and offline needs.
+- The shortlist requires an open-file check. It covers older installers and
+  local Xcode `DerivedData/*/Build` or Gradle `~/.gradle/caches/build-cache-1`
+  output. Build folders must exceed 100 MB with no writes inside for at least
+  14 days. Check active projects and explain the next build may take longer.
+- Keep older iOS runtimes separate. Require a newer ready version, explicitly
+  zero devices in this account and last use at least 90 days ago. Check other
+  users, test targets and re-download access. Keep simulator devices intact.
+
+The command never deletes files. Before a separate action, verify the exact
+items with a fresh native preview (including `brew cleanup --dry-run` for
+Homebrew). Check idle state, project dependencies and rollback needs.
+Leave unverified items alone. Get approval for the exact scope and stop if it
+changes. Run `measure before --batch NAME` just before the action, then
+`measure after --batch NAME` and `measure follow-up --batch NAME --wait 10`.
+Report observed changes separately from estimates and moves to Trash.
+
 ## Rank disk usage
 
-Use the installed `mole` skill and its macOS reference for disk analysis and
+For `usage`, the second option, or “what's taking up space?”, use the
+installed `mole` skill and its macOS reference for disk analysis and
 cleanup previews. Usage runs selective, read-only Mole probes and shares a
 60-second budget with the native overview. Take an explicit larger budget
 from the request and pass it to the runtime. For a deeper scan, use
@@ -55,8 +90,8 @@ End the Usage report with “Want to free up space? Ask ‘What can I clean up?�
 
 ## Find cleanup candidates
 
-For “what can I clean up?”, “clean my Mac”, “look for unused data”, or a
-second menu selection, read the installed Mole skill and its macOS reference.
+For `candidates --ranked`, the third option, “look for unused data”, or
+“哪些东西很久没用？”, read the installed Mole skill and its macOS reference.
 Start with this single read-only pass, even on the first run:
 
 ```sh

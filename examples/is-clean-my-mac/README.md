@@ -1,9 +1,9 @@
 # is-clean-my-mac
 
-**See what’s taking up space on your Mac.** See startup disk capacity, rank
-folders by size, find cleanup candidates, and get optional daily alerts.
-Cleanup requires a separate request and approval for the specific files or
-data involved.
+**Find space you can reclaim with minimal disruption.** Ask “What can I
+clean up?” for a quick, read-only review of old downloads and build output.
+See what a rebuild or rollback would cost before deciding. The tool never
+deletes cleanup candidates.
 
 Xcode simulator devices can accumulate during routine development. A Git
 database at the root of your home directory can grow quietly, too. This
@@ -29,7 +29,7 @@ The installer places the skill at `~/.agents/skills/is-clean-my-mac/SKILL.md`.
 The retired prototype's installer and exact-cache deletion workflow are
 available in [Git history](https://github.com/innosage-llc/innosage-labs/tree/9392290ea356ec2773f5ac2f6d64eddedfe78446/examples/is-clean-my-mac).
 
-## Start with what's taking up space
+## Start with a quick review
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support
 for `analyze` and `status`. Xcode enables the simulator inventory and Git
@@ -40,18 +40,45 @@ From this directory:
 
 ```sh
 python3 disk_watch.py help
-python3 disk_watch.py usage
-python3 disk_watch.py usage --timeout 180 --limit 24
-python3 disk_watch.py usage "$HOME/Library" --timeout 180
+python3 disk_watch.py quick
 ```
 
 Ask an agent with the installed skill for the **user manual**.
 
 | Option | What it does |
 | --- | --- |
+| **Free space quickly** | Checks Homebrew's estimate and shortlists up to three items to review in a shared 20-second budget. |
 | **What's taking up space?** | Shows startup disk capacity and ranks folders by size. Ask for a longer scan to get more detail. |
-| **What can I clean up?** | Recommends up to three items to review and explains what to check before removal. |
+| **What's been unused for a long time?** | Ranks older installers and apps by evidence and size. |
 | **Update is-clean-my-mac** | Updates the installed skill and runtime. |
+
+Use `quick --timeout 40` for a longer pass (1–60 seconds). The report separates
+three kinds of evidence.
+
+- **Homebrew estimate.** `brew cleanup --dry-run` previews old downloads and
+  versions. Check whether you still need a version for rollback or offline use.
+- **Measured items.** The shortlist ranks by size. It checks older installers and local Xcode
+  `DerivedData/*/Build` or Gradle `~/.gradle/caches/build-cache-1` output.
+  Build folders must exceed 100 MB with no writes anywhere inside for at
+  least 14 days. A successful open-file check is required. Rebuilding takes time.
+- **Optional runtime review.** Older iOS runtimes require a newer ready
+  version, an explicit zero device count for this account and recorded last use
+  at least 90 days ago. Check other users, test targets and re-download access.
+
+Keep measured sizes separate from reclaimable estimates. Before any removal,
+review a fresh preview from the owning tool, verify the exact scope is idle,
+and confirm project and rollback needs. Obtain approval for that scope.
+Record `measure before --batch NAME` and `measure after --batch NAME` around
+the separate action, then `measure follow-up --batch NAME --wait 10` to
+check the actual change in available space.
+
+## What's taking up space?
+
+```sh
+python3 disk_watch.py usage
+python3 disk_watch.py usage --timeout 180 --limit 24
+python3 disk_watch.py usage "$HOME/Library" --timeout 180
+```
 
 A direct question such as “what's taking up space?” runs the
 usage report immediately and saves `latest-usage.md` in Application Support.
@@ -65,7 +92,7 @@ and coverage estimates are labeled. [Apple's APFS storage guide](https://support
 
 ## Find cleanup candidates
 
-Ask **“What can I clean up?”** to start with a shortlist. For a chronological
+Ask **“What's been unused for a long time?”** for a shortlist. For a chronological
 view, ask **“Show oldest use first.”** Run either command from this directory:
 
 ```sh
@@ -204,8 +231,8 @@ Home Git review
 python3 -B -m unittest -v
 ```
 
-The tests cover alert thresholds, weekly comparison, simulator filtering,
-Git object accounting, cleanup previews, before/after receipts, and the
+The tests cover quick reviews, alert thresholds, weekly comparison, simulator
+filtering, Git object accounting, cleanup previews, before/after receipts, and the
 installer's fresh setup and update paths using synthetic inputs. The
 example reads metadata and sizes locally and includes no telemetry or
 cleanup execution.
