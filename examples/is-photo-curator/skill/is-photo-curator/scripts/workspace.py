@@ -19,7 +19,7 @@ RUNTIME = '.photo-curator'
 MODULES = (
     'app_v2.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
-    'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_grids.py', 'video_review.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
+    'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
 ASSETS = ('review_v2.html', 'live.js', 'video-review.js', 'video-review.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}

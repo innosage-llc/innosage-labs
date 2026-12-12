@@ -74,6 +74,10 @@
     const segment = item.segments?.highlight;
     return segment?.source === 'visual' && inBounds(segment, item.analysis?.duration) ? segment : null;
   };
+  const highlightKinds = new Map([
+    ['expression', '表情'], ['interaction', '互动'], ['memory', '纪念'], ['scenery', '光影与风景'], ['action', '动作'],
+  ]);
+  const personalHighlight = item => ['expression', 'interaction', 'memory'].includes(confirmedHighlight(item)?.kind);
   function representative(item) {
     const {duration, skim_start, skim_seconds} = item.analysis;
     const segment = item.segments?.representative;
@@ -349,7 +353,7 @@
     });
     const phases = node('div', 'video-phase-actions');
     phases.setAttribute('role', 'group');
-    phases.setAttribute('aria-label', '高光动作节点');
+    phases.setAttribute('aria-label', '高光关键画面');
     let previousSegment;
     const sync = () => {
       const segment = playbackSegments.get(video);
@@ -453,6 +457,7 @@
     const regularFrames = frames.filter(frame => !frame.label);
     const stripFrames = regularFrames.length ? regularFrames : frames;
     const sample = representative(item);
+    const highlight = confirmedHighlight(item);
     const timeline = node('div', 'video-timeline');
     const cover = previewCover(stripFrames, sample);
     const preview = makePreview(item, cover, timeline, setOrientation);
@@ -473,7 +478,7 @@
     const markers = new Map();
     for (const [segment, kind, name] of [
       [sample, 'is-representative', '代表片段'],
-      [confirmedHighlight(item), 'is-highlight', '高光时刻'],
+      [highlight, 'is-highlight', '高光时刻'],
     ]) {
       if (!segment) continue;
       const range = node('span', 'video-highlight-range ' + kind);
@@ -483,9 +488,13 @@
       const stamp = detailedTime(segment.at) + '–' + detailedTime(segment.end);
       const basis = {local: '本地选取', visual: '画面复核', fallback: '兜底预览'}[segment.source];
       const evidence = [basis, segment.label].filter(Boolean).join(' · ');
+      const category = segment === highlight && highlightKinds.get(segment.kind);
+      const heading = category ? name + ' · ' + category : name;
+      const reason = segment === highlight && segment.reason !== segment.label && segment.reason;
       const marker = button('', () => playSegment(item, preview, timeline, segment), 'video-highlight-marker ' + kind);
-      marker.append(node('strong', '', '▶ ' + name), node('time', '', stamp), node('span', '', evidence));
-      marker.title = '播放' + name + ' · ' + stamp + ' · ' + evidence;
+      marker.append(node('strong', '', '▶ ' + heading), node('time', '', stamp), node('span', '', evidence));
+      if (reason) marker.append(node('span', 'video-highlight-reason', reason));
+      marker.title = ['播放' + heading, stamp, evidence, reason].filter(Boolean).join(' · ');
       marker.setAttribute('aria-label', marker.title);
       picks.append(marker);
       markers.set(segment, marker);
@@ -612,6 +621,27 @@
     } else {
       meta.append(node('p', '', explain(item)));
     }
+    const assessment = item.segments?.assessment;
+    if (assessment && item.segment_plan && item.segments.review_key === item.segment_plan.key) {
+      const highlight = confirmedHighlight(item);
+      const detail = node('details', 'video-evidence');
+      detail.append(node('summary', '', highlight ? '看高光依据' : '为什么没标高光？'));
+      if (highlight) {
+        for (const phase of highlight.phases) {
+          detail.append(node('p', '', detailedTime(phase.at) + ' · ' + phase.label));
+        }
+      } else {
+        const fallback = assessment.outcome === 'no_candidate' ? '没有找到可连续比较的片段。'
+          : assessment.outcome === 'insufficient_context' ? '缺少同一时刻的前后对照。' : '现有画面不足以确认独特变化。';
+        detail.append(node('p', '', assessment.note || fallback));
+      }
+      if (highlight && assessment.note) detail.append(node('p', '', assessment.note));
+      const times = item.segment_plan.evidence.filter(frame => assessment.available.includes(frame.id))
+        .map(frame => frame.at).sort((a, b) => a - b).map(detailedTime);
+      detail.append(node('p', 'muted', '抽样画面 · ' + times.join(' / ')));
+      if (!highlight) detail.append(node('p', 'muted', '抽样可能遗漏瞬间，仍可保留整段。'));
+      meta.append(detail);
+    }
     if (analysis?.flags?.length) {
       const flag = analysis.flags[0];
       meta.append(node('p', 'muted', time(flag.at) + ' · ' + flag.label));
@@ -695,8 +725,11 @@
     const controls = node('div', 'video-controls');
     const filters = node('div', 'bar');
     const choices = [['all', '全部'], ['review', '待确认'], ['discard', '待删除']];
-    const highlights = items.filter(confirmedHighlight).length;
-    if (highlights) choices.push(['highlight', '有高光 · ' + highlights]);
+    const highlights = items.filter(confirmedHighlight);
+    if (highlights.length) choices.push(['highlight', '有高光 · ' + highlights.length]);
+    const personalCount = highlights.filter(personalHighlight).length;
+    if (personalCount && personalCount < highlights.length) choices.push(['personal', '人物与回忆']);
+    if (!choices.some(([key]) => key === filter)) filter = 'all';
     for (const [key, label] of choices) {
       filters.append(button(label, () => { filter = key; draw(); }, filter === key ? 'active' : ''));
     }
@@ -724,8 +757,11 @@
       {kind: 'other', ids: items.filter(item => !used.has(item.id)).map(item => item.id)}];
     let shown = 0;
     for (const group of groups) {
-      const visible = group.ids.map(id => byId.get(id)).filter(item =>
-        filter === 'highlight' ? confirmedHighlight(item) : filter === 'all' || statusOf(item) === filter);
+      const visible = group.ids.map(id => byId.get(id)).filter(item => {
+        if (filter === 'highlight') return confirmedHighlight(item);
+        if (filter === 'personal') return personalHighlight(item);
+        return filter === 'all' || statusOf(item) === filter;
+      });
       if (visible.length === 0) continue;
       const wrapper = node('section', 'group');
       const heading = node('div', 'grouphead');

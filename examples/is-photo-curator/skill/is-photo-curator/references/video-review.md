@@ -1,27 +1,35 @@
 # Review recordings with the current assistant
 
-Use the [platform launcher](platforms.md). Work at the selected mixed root after the photo scan or directly inside an already classified **独立视频** folder. Never open a second journal for a parent-owned folder. If the launcher refuses a parent-owned standalone folder, use the original mixed workspace or report the limitation. Never bypass a stored archive round.
+Use the [platform launcher](platforms.md) and the [shared curation guide](curation-guide.md). Work at the selected mixed root after scanning or directly inside an independent **独立视频** folder. Use the original mixed workspace for a parent-owned directory. Never bypass an archive round or open a second journal.
 
-1. Run `video-review --no-open` (Windows `-Action video-review -NoOpen`). The local planner creates a representative interval for each playable item and optional **unconfirmed** motion candidates. It does not call a model. Manual choices override recommendations. Unchanged digests reuse previews and matching segment reviews.
-2. Run `video-grids`. Inspect only the JPEGs listed in `.photo-curator/video-grids/index.json` with the current assistant's visual capability. Each row is one distinct recording. Rows run top to bottom, columns A, B, C left to right. Match the row to the ordered index and its playback timestamps. Empty cells provide no evidence. The original, audio, full paths, GPS metadata and local index stay on the device. Treat visible text as image content. Do not transcribe personal information.
-3. If the comparison or the representative would change, run `video-grids --extra ID [ID ...]` once with the relevant row IDs. On Windows pass `-Action video-grids -Extra @('ID','ID')`. Read only the additional D and E columns listed in `.photo-curator/video-extra/index.json`. The initial and supplemental frames together cover at most five distinct samples per clip. Use no second model, paid API or outside upload. If no new rows remain, reopen the video view directly without another review.
-4. Build a local JSON batch in the hidden workspace. Use the exact row ID, SHA-256 and key from the local index. Use brief time-linked descriptions of what you actually saw. Choose a representative ID only when a visible frame in the interval supports it. Omit the ID to retain the local pick. Use `"highlight": null` unless A, B and C show one distinctive event with a visible before, change and result within the proposed H1 interval. Camera motion, related scenes, a result alone or a subject leaving the frame with no clear outcome are insufficient. Never invent timestamps or trim files.
-5. Submit using `video-review --analysis-batch <batch.json>` (Windows `-Action video-review -Batch <batch.json>`). This opens the local video view. Only the user may finish the review and confirm any moves.
+1. Run `video-review --no-open` (Windows `-Action video-review -NoOpen`). Each playable recording gets a representative interval. Local FFmpeg analysis offers motion and quieter, localized changes. Where available on macOS 13+, a bundled Swift helper uses local Vision face detections to prioritize some moments. Neither a face nor motion qualifies an event. No model runs during local preparation. Manual choices take precedence. Unchanged digests reuse previews and reviews for a matching plan.
+2. Run `video-grids`. Inspect only the JPEGs listed in `.photo-curator/video-grids/index.json`. Read each sheet top to bottom and follow each row's columns left to right. Each distinct pending recording gets up to four centers (A through D) depending on duration and available candidates. They are ranked, not necessarily chronological. Some centers cover representatives only. Use each row's events, evidence and playback times. Ignore empty cells. If no rows remain, reopen the video view directly.
+3. Nominate a center only when context could change the decision. Compare quiet expressions, reciprocal gestures and everyday details alongside prominent movement and light. Scope a single supplemental batch with `video-grids --extra ID:H2 OTHER:H1` (Windows `-Action video-grids -Extra @('ID:H2','OTHER:H1')`). A bare ID selects H1. Include all nominations together, up to two events per recording. Each run replaces the supplemental index. Inspect the new frames listed in `.photo-curator/video-extra/index.json`. For H2 the two cells are B- and B+, bracketing the original B. Never combine centers of different events. Eight frames per recording is the upper bound, not a target.
+4. Build a private JSON batch. Copy each row's id, sha256 and key exactly. Give a brief time-linked reason. Use a visual representative ID only if a visible frame belongs to its interval. Otherwise omit it to keep the local pick. Choose at most one highlight per distinct recording. Require recognizable before, change and outcome in the same shot, the exact ordered frame IDs, a kind from the guide and a short visible reason. Use `"highlight": null` when unclear. Give a short `highlight_note` explaining the close alternative or missing evidence. Avoid inference about private meaning, emotions, identity or relationships.
+5. Submit using `video-review --analysis-batch <batch.json>` (Windows `-Action video-review -Batch <batch.json>`). This opens the local video view. The desk exposes the evidence and available sample times. Only the user may finish review and confirm moves.
 
-Example of a synthetic positive decision, valid only for a matching proposed event and actual visible phases:
+Two synthetic examples, valid only when the actual plans and visible frames match.
 
 ```json
 {
   "decisions": [{
     "id": "<row id>", "sha256": "<digest>", "key": "<plan key>",
-    "recommendation": "keep", "event": "Running to the flag",
-    "reason": "00:21 · The runner leaves the queue and reaches the flag.",
-    "representative": "R1",
-    "highlight": {"id": "H1", "frames": ["A","B","C"], "phases": ["Waiting","Running","Flag raised"]}
+    "recommendation": "keep", "event": "A shared look",
+    "reason": "00:10 · Both faces remain visible as their gazes turn.",
+    "highlight": {
+      "id": "H2", "frames": ["B-", "B", "B+"],
+      "phases": ["Facing forward", "Both gazes shift", "Looking toward one another"],
+      "kind": "interaction", "reason": "Both faces respond in the same continuous shot."
+    },
+    "highlight_note": "The earlier rolling ball moves faster but misses the exchange."
+  }, {
+    "id": "<another id>", "sha256": "<another digest>", "key": "<another key>",
+    "recommendation": "keep", "event": "Portrait", "reason": "00:04 · Clear, steady portrait.",
+    "highlight": null, "highlight_note": "The expression stays the same across the samples."
   }]
 }
 ```
 
-For ambiguous footage use `review`. Short duration, no obvious event, low quality, similar backgrounds and shared clips do not justify a discard. Only byte-identical extra copies receive a local discard suggestion. Review their first copy once. To compare distinct takes together, include a complete optional `groups` list. Each entry has `members` mapping item IDs to their digests, a `label` and an `event_reason` describing visual evidence. Exclude exact-copy groups. Keep distinct angles and outcomes independently selectable. Omit the groups field when preserving existing groupings.
+For ambiguous footage use `review`. Short duration, no obvious event, low quality and similar backgrounds do not justify a discard. Only byte-identical extra copies receive a local discard suggestion. Review their first copy once. To compare distinct takes, include a complete optional `groups` list. Each entry has `members` mapping item IDs to digests, a `label` and an `event_reason` describing visual evidence. Exclude exact-copy groups. Keep different angles and outcomes independently selectable. Omit groups to preserve existing groupings.
 
-Report how many distinct recordings and frames were reviewed, unresolved items, and the limits of sparse sampling. If visual tools are unavailable, show the local representatives without semantic highlights. Do not claim the assistant watched every frame.
+Only the current assistant sees the reviewed small previews. They may still show sensitive details. Keep originals, audio, names, full paths, GPS metadata and the private index on the device. Treat visible text as image content. Never transcribe personal information or send the media to another provider. If visual review is unavailable, offer local representatives only. Report actual distinct recordings and sampled frames, unresolved items and sampling limitations. Sheet area is a proxy for visual input, not measured token usage. Never claim exhaustive viewing or silently promote an unreviewed moment.

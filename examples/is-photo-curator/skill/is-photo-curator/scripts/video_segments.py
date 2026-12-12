@@ -1,6 +1,8 @@
 """Find review windows on the local playback clock. Motion alone is never a highlight."""
+import atexit
 from bisect import bisect_left
 from collections import Counter
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -8,12 +10,16 @@ import os
 import re
 from statistics import median
 import subprocess
+import sys
+import tempfile
 import time
 
 import journal
-from platform_io import is_link
+from platform_io import Path, is_link
 
-VERSION = 1
+VERSION = 2
+RUBRIC = 'curation-v1'
+KINDS = ('expression', 'interaction', 'memory', 'scenery', 'action')
 SPAN = 3.5
 W, H = 32, 18
 PIXELS = W * H
@@ -157,56 +163,133 @@ def refine(path, peak):
     return None
 
 
-def find(path, duration):
+@lru_cache(maxsize=1)
+def people_helper():
+    """Compile once per cold process, never execute a binary from a media folder."""
+    if sys.platform != 'darwin':
+        return None
+    temp = tempfile.TemporaryDirectory(prefix='curator-cues-')
+    atexit.register(temp.cleanup)
+    try:
+        binary = Path(temp.name) / 'video-people'
+        subprocess.run(['/usr/bin/swiftc', str(Path(__file__).with_name('video_people.swift')),
+                        '-o', str(binary)], capture_output=True, check=True, timeout=180)
+        return binary
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def people_cues(path):
+    # Local presence only, never an identity, relationship or emotion label.
+    helper = people_helper()
+    if helper:
+        try:
+            output = subprocess.run([str(helper), str(path)], capture_output=True,
+                                    timeout=35, check=True)
+            return json.loads(output.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def quiet_candidates(shots, cues):
+    """Rank small, sustained changes in a continuous shot, including quiet interactions."""
+    scored = []
+    for shot in shots:
+        if len(shot) < 6:
+            continue
+        for i in range(2, len(shot)-2):
+            f = shot[i]
+            if f['shake'] > .6:
+                continue
+            t = f['t']
+            # Pool both sides of the transition. A small change in just a few
+            # pixels can survive even when the sparse motion estimator misses it.
+            left, right = shot[i-2]['pixels'], shot[i+2]['pixels']
+            delta = [abs(x-y) for x,y in zip(left,right)]
+            common = median(delta)
+            local = sum(d > common + 12 for d in delta) / PIXELS
+            strength = min(1., max(0., max(delta) - common - 10) / 42)
+            people = max((min(2, count) * .35 + min(1., size * 20)
+                          for when, count, size in cues if abs(when-t) < .8), default=0.)
+            if not people and (not .003 <= local < .24 or common > 8):
+                continue
+            if not strength and not people:
+                continue
+            score = (people * 2 + strength * (1 - min(1., local * 2))
+                     + min(1., f['motion']/12) * .35 + f['quality'] * .4 - f['shake'])
+            a, b = max(0,i-4), min(len(shot)-2,i+4)
+            start, end = max(shot[0]['t'], shot[a]['t'] - .35), min(shot[-1]['t'], shot[b]['t'] + .55)
+            if start <= shot[a]['t'] < t < shot[b]['t'] < end and end-start >= 1.5:
+                scored.append((score, {**interval(start, end), 'times': [shot[a]['t'], t, shot[b]['t']],
+                                       'cue': 'people' if people else 'local_change'}))
+    return [v for _, v in sorted(scored, key=lambda row: -row[0])]
+
+
+def find(path, duration, cues=()):
     frames, cuts = samples(path)
     shots = describe(frames, cuts, duration)
     choices, peaks = ranked_windows(shots, duration)
     if duration <= SPAN and shots:
         choices = [{'at': 0., 'end': duration}]
+    if not choices:
+        raise ValueError('缺少连续可见的镜头')
     events, attempted = [], []
     for peak in peaks:
         if any(abs(peak[1] - previous) < 3.5 for previous in attempted):
             continue
+        if len(attempted) >= 2:
+            break
         attempted.append(peak[1])
         try:
             event = refine(path, peak)
         except (OSError, ValueError, subprocess.SubprocessError):
             continue
         if event and not any(event['at'] < e['end'] and event['end'] > e['at'] for e in events):
-            events.append(event)
-        if len(attempted) == 2:
+            events.append(dict(event, cue='motion'))
+    # Keep both motion events. Give quiet moments their own seats, even in
+    # a shot dominated by an unrelated earlier movement.
+    quiet = quiet_candidates(shots, cues)
+    limit = min(4, max(2, len(events) + 1, 3 if duration >= 45 else 2)
+                + int(bool(cues) and duration >= 12))
+    for event in quiet:
+        if len(events) >= limit:
             break
-    if not choices:
-        raise ValueError('缺少连续可见的镜头')
+        if not any(event['at'] < e['end'] and event['end'] > e['at'] for e in events):
+            events.append(event)
     return choices, events, [f['t'] for shot in shots for f in shot]
 
 
-def make_plan(path, duration, fingerprint):
+def make_plan(path, duration, fingerprint, cues=()):
     try:
-        reps, events, visible = find(path, duration)
+        reps, events, visible = find(path, duration, cues or ())
         source = 'local'
     except (ValueError, OSError, subprocess.SubprocessError):
         start = max(0., (duration - SPAN) / 2)
         reps, events, visible = [{'at': round(start, 3), 'end': min(duration, start + SPAN)}], [], []
         source = 'fallback'
-    # Only the first event is sent for visual judgement. Do not pad the review
-    # with unobserved frames or treat a second possible event as verified.
-    times = list(events[0]['times']) if events else []
+    # Scout distinct windows first. Only a nominated event needs the two
+    # context frames. A, B, ... refer to centers, A- and A+ to the same shot.
+    budget = min(4, 2 + int(duration >= 45) + int(bool(cues) and duration >= 12))
+    budget = max(budget, len(events))
+    evidence, eligible = [], []
+    for n, event in enumerate(events):
+        anchor = chr(65 + n)
+        ids = [anchor+'-', anchor, anchor+'+']
+        evidence.extend(dict(id=k, at=t) for k,t in zip(ids, event['times']))
+        eligible.append(dict(interval(event['at'], event['end']), id=f'H{n+1}', frames=ids, cue=event['cue']))
+    centers = [f['at'] for f in evidence if len(f['id']) == 1]
     for n, rep in enumerate(reps, 1):
         rep.update(id=f'R{n}', source=source)
+        if len(centers) >= budget or any(rep['at'] <= t < rep['end'] for t in centers):
+            continue
         center = (rep['at'] + rep['end']) / 2
         timestamp = min(visible, key=lambda t: abs(t-center)) if visible else round(center, 3)
-        if not any(rep['at'] <= t < rep['end'] for t in times):
-            times.append(timestamp)
-    for target in (duration * .9, duration * .1, duration * .5):
-        if len(times) >= 3 or not visible:
-            break
-        timestamp = min(visible, key=lambda t: abs(t-target))
-        if timestamp not in times:
-            times.append(timestamp)
-    evidence = [{'id': chr(65+i), 'at': t} for i, t in enumerate(times[:5])]
-    eligible = [dict(interval(e['at'], e['end']), id='H1', frames=['A','B','C']) for e in events[:1]]
-    plan = dict(representatives=reps, events=eligible, evidence=evidence, event_count=len(events))
+        if not any(f['at'] == timestamp for f in evidence):
+            evidence.append(dict(id=chr(65 + len(centers)), at=timestamp))
+            centers.append(timestamp)
+    plan = dict(representatives=reps, events=eligible, evidence=evidence, event_count=len(eligible),
+                people_scan='unavailable' if cues is None else 'local', version=VERSION)
     return dict(plan, key=plan_key(plan, fingerprint))
 
 
@@ -240,7 +323,7 @@ def prepare(directory, duration, digest):
         except (ValueError, KeyError, OSError):
             pass
     start = time.monotonic()
-    plan = make_plan(path, duration, fingerprint)
+    plan = make_plan(path, duration, fingerprint, people_cues(path) if duration >= 2 else None)
     journal.save(cache, dict(fingerprint=fingerprint, plan=plan, elapsed_ms=round((time.monotonic()-start)*1000)))
     return plan
 
@@ -265,6 +348,9 @@ def reviewed_segments(plan, answer, duration, shown):
             raise ValueError('所选代表片段缺少对应画面')
         result['representative'] = dict(chosen, source='visual', label=(answer.get('event') or answer['reason']).strip()[:85])
     highlight = answer.get('highlight')
+    note = answer.get('highlight_note', '')
+    if not isinstance(note, str):
+        raise ValueError('高光复核说明必须是简短文字')
     if highlight is not None:
         if not isinstance(highlight, dict):
             raise ValueError('高光必须引用已复核的候选')
@@ -278,5 +364,16 @@ def reviewed_segments(plan, answer, duration, shown):
         if not 0 <= event['at'] <= a < b < c < event['end'] <= duration:
             raise ValueError('高光证据超出连续时间范围')
         phases = [dict(at=at, label=label.strip()[:40]) for at, label in zip((a,b,c), labels)]
-        result['highlight'] = dict(event, source='visual', label=labels[1].strip()[:40], phases=phases)
+        kind, reason = highlight.get('kind'), highlight.get('reason')
+        if kind not in KINDS or not isinstance(reason, str) or not reason.strip():
+            raise ValueError('高光需要类别和画面中可以核实的简短理由')
+        result['highlight'] = dict(event, source='visual', label=labels[1].strip()[:40], phases=phases,
+                                   kind=kind, reason=reason.strip()[:70])
+    # Record the evidence available for this decision, even when the reviewer
+    # abstained. A generated contact sheet alone cannot prove human validation.
+    complete = [e['id'] for e in plan['events'] if all(fid in times for fid in e['frames'])]
+    outcome = ('confirmed' if result['highlight'] else 'no_candidate' if not plan['events']
+               else 'not_selected' if complete else 'insufficient_context')
+    result['assessment'] = dict(rubric=RUBRIC, outcome=outcome, available=list(times),
+                                complete=complete, note=note.strip()[:120])
     return result

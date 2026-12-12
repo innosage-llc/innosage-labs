@@ -25,6 +25,9 @@
 .video-frame:focus-visible { outline:2px solid #fff; outline-offset:-2px; z-index:1; }
 .video-meta { border-left:1px solid #e3ece4; padding-left:13px; min-width:0; overflow-wrap:anywhere; }
 .video-meta p { margin:4px 0; line-height:1.5; }
+.video-evidence { font-size:12px; line-height:1.55; margin:8px 0; }
+.video-evidence summary { color:#29593f; cursor:pointer; font-weight:600; }
+.video-evidence[open] { padding:8px 10px; border-radius:7px; background:#f2f7f2; }
 .video-meta label { cursor:pointer; color:#335844; font-size:13px; }
 .video-meta input { accent-color:#235d3e; }
 .video-meta .discard { color:#953c32; background:#fcece9; }
@@ -49,12 +52,13 @@
 .video-ruler-track:has(.is-highlight):has(.is-representative) .video-highlight-range { height:5px; }
 .video-highlight-range.is-representative + .is-highlight { top:6px; }
 .video-segments { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:7px; margin-top:5px; }
-.video-highlight-marker { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:3px 7px; min-width:0; text-align:left; padding:7px 10px; border:1px solid #efd7b7; border-radius:8px; background:#fff8ec; color:#87470c; line-height:1.4; }
+.video-highlight-marker { display:flex; align-items:baseline; align-content:flex-start; justify-content:space-between; flex-wrap:wrap; gap:3px 7px; min-width:0; text-align:left; padding:7px 10px; border:1px solid #efd7b7; border-radius:8px; background:#fff8ec; color:#87470c; line-height:1.4; }
 .video-highlight-marker.is-representative { color:#235d3e; background:#f1f8f3; border-color:#c6dfcc; }
 .video-highlight-marker strong { font-size:13px; }
 .video-highlight-marker time { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .video-highlight-marker span { flex:1 0 100%; overflow-wrap:anywhere; }
-.video-lane .video-highlight-marker span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.video-lane .video-highlight-marker.is-representative span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.video-highlight-reason { color:#5e4026; }
 .video-highlight-marker:hover,.video-highlight-marker:focus-visible,.video-highlight-marker[aria-current=true] { border-color:currentColor; }
 .video-highlight-marker[aria-current=true] { box-shadow:inset 3px 0 currentColor; }
 .video-ruler-track input { appearance:none; position:relative; width:100%; margin:0; cursor:ew-resize; background:transparent; }

@@ -38,6 +38,10 @@ Use the bundled HTML and programs on the device holding the photos. In Codex, us
 3. When visual review is needed, run `grids` and follow [the shared review protocol](references/review.md). Inspect the previews and publish actual recommendations with `apply-review`. Review both the boundaries between groups (`scene-check`) and the members within each group (`group-check`). Subject changes, independent portraits, and a new activity matter more than similar backgrounds. Preserve distinct valuable frames within a continuous scene. Then run `finish` and `status`. Report actual review coverage, unavailable images and unresolved pairs. If no image-capable tool is available on the authorized device, explain the limitation and leave those items unassessed.
 4. If asked only to correct an existing grouping, reuse the saved recommendations, preview grids and selections. Publish only scene corrections and their evidence. Recheck affected groups and boundaries, then finish the review.
 
+## Shared photo and video judgment
+
+For visual selection and coaching, consult the [shared curation guide](references/curation-guide.md). Compare an alternative, point to a visible difference and keep personal meaning separate from evidence. Use the illustrated exercise for teaching on demand only. Opening a saved workbench requires no new visual input.
+
 ## Mixed photo and video folders
 
 After scanning, use **视频** in the same workbench to review only classified standalone videos. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
