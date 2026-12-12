@@ -48,7 +48,7 @@ Ask an agent with the installed skill for the **user manual**.
 | Option | What it does |
 | --- | --- |
 | **Free space quickly** | Checks Homebrew's estimate and shortlists up to three items to review in a shared 20-second budget. |
-| **What's taking up space?** | Shows startup disk capacity and ranks folders by size. Ask for a longer scan to get more detail. |
+| **What's taking up space?** | Shows disk capacity, Trash, older iOS simulator runtimes and ranked folders. |
 | **What's been unused for a long time?** | Ranks older installers and apps by evidence and size. |
 | **Update is-clean-my-mac** | Updates the installed skill and runtime. |
 
@@ -83,6 +83,18 @@ python3 disk_watch.py usage "$HOME/Library" --timeout 180
 A direct question such as “what's taking up space?” runs the
 usage report immediately and saves `latest-usage.md` in Application Support.
 It starts with macOS's startup disk capacity, used and available space.
+**Review first** always shows Trash and older iOS simulator runtimes above
+the folder ranking, even with `--limit 1`. The sizes are already part of
+disk usage. Neither check removes data.
+
+- Trash uses the home folder scan. An incomplete reading is a lower bound.
+  If macOS blocks the scan, the CLI shows an unknown size. An agent with
+  Mac UI access checks Finder's Get Info or macOS Storage in the same reply.
+  Finder can include other volumes.
+- The runtime inventory uses the same eligibility checks as `quick`.
+  A runtime image can remain installed even when simulator device data is
+  empty. Missing inventory and an inventory with no matches are distinct.
+
 One table ranks the largest measured locations, explains common folders,
 and includes other APFS storage and space the scan could not attribute.
 Usage defaults to a shared 60-second scan budget. The native overview stays on
