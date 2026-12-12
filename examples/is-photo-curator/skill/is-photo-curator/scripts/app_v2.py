@@ -9,9 +9,10 @@ import subprocess
 import threading
 import time
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 import journal
+import feedback
 import operations
 import reconcile
 import scan
@@ -22,8 +23,23 @@ from platform_io import APP_PROTOCOL, KEEP_PHOTOS, SHARED_ASSETS, STATE_FILENAME
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
 ASSETS = HERE / SHARED_ASSETS
+# Pin the build loaded by this process, independently of later installer writes.
+REVISION_FILE = HERE / 'package.revision'
+LOADED_REVISION = REVISION_FILE.read_text() if REVISION_FILE.is_file() else None
 LOCK = threading.RLock()
 TOKEN = secrets.token_urlsafe(32)
+
+
+def video_api():
+    try:
+        import video_review
+    except (ImportError, SyntaxError) as error:
+        raise RuntimeError('视频选片模块不可用，请检查安装。') from error
+    return video_review
+
+
+def has_videos(data):
+    return 'video_review' in data or any(i['kind'] == 'video' for i in data['items'])
 
 
 def set_selection(item, selection, edited):
@@ -133,7 +149,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_bytes(self,status,body,content_type='application/json; charset=utf-8'):
         self.send_response(status); self.send_header('Content-Type',content_type)
         self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.send_header('Content-Length',str(len(body)))
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Changing desks cancels any outstanding thumbnail requests.
+            self.close_connection = True
     def respond(self,status,obj): return self.send_bytes(status,json.dumps(obj,ensure_ascii=False).encode())
     def stream_live(self, photo_id):
         if len(photo_id)!=20 or any(c not in '0123456789abcdef' for c in photo_id): return self.send_error(404)
@@ -151,7 +173,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif op and op['state'] not in ('planned','restored'): return self.send_error(409)
         path=Path(location); journal.check_parents(path)
         if path.is_symlink() or not path.is_file(): return self.send_error(404)
-        path=live_preview.preview(path,video['id'],expected)
+        return self.stream_mp4(live_preview.preview(path,video['id'],expected))
+
+    def stream_mp4(self, path):
         with open(path,'rb') as f:
             total=path.stat().st_size
             if total<=0: return self.send_error(404)
@@ -180,11 +204,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(block); remaining-=len(block)
             except (BrokenPipeError,ConnectionResetError): pass
     def do_GET(self):
-        path=urlparse(self.path).path; base='/'+TOKEN+'/'
+        parts=urlparse(self.path)
+        path=parts.path; base='/'+TOKEN+'/'
         if path==base:
-            page=(ASSETS/'review_v2.html').read_bytes().replace(b'</body>',b'<script src="live.js"></script></body>')
+            query = parse_qs(parts.query, keep_blank_values=True)
+            player = b''
+            if query.get('video') == ['1']:
+                player = b'<script src="video-review.js"></script>'
+            page=(ASSETS/'review_v2.html').read_bytes().replace(
+                b'</body>', b'<link rel="stylesheet" href="feedback-picker.css"><link rel="stylesheet" href="feedback.css">'
+                b'<script src="live.js"></script>' + player +
+                b'<script src="feedback-picker.js"></script><script src="feedback.js"></script></body>')
+            if query.get('next') == ['1']:
+                page = page.replace(b'<html ', b'<html data-next ', 1)
+                if player:
+                    page = page.replace(b'video-review.js', b'next-video.js').replace(b'video-review.css', b'next-video.css')
             return self.send_bytes(200,page,'text/html; charset=utf-8')
-        if path==base+'health': return self.respond(200, {'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL})
+        if path == base + 'feedback':
+            try:
+                return self.respond(200, feedback.inbox())
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                return self.respond(409, {'error': '暂时无法读取反馈，请刷新工作台。'})
+        if path in {base + f for f in ('feedback.css', 'feedback-picker.css', 'feedback.js', 'feedback-picker.js',
+                                       'video-review.js', 'video-review.css', 'next-video.js', 'next-video.css')}:
+            mime = 'text/css' if path.endswith('.css') else 'text/javascript'
+            return self.send_bytes(200, (ASSETS / path[len(base):]).read_bytes(), mime + '; charset=utf-8')
+        if path == base + 'video-state':
+            try:
+                return self.respond(200, video_api().read())
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                return self.respond(409, {'error': '暂时无法读取视频审核记录。'})
+        if path.startswith(base + 'video-asset/'):
+            segments = path[len(base + 'video-asset/'):].split('/')
+            if len(segments) == 2:
+                try:
+                    asset = video_api().asset(*segments)
+                except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                    return self.send_error(404)
+                if asset:
+                    if asset.suffix == '.mp4':
+                        return self.stream_mp4(asset)
+                    return self.send_bytes(200, asset.read_bytes(), 'image/jpeg')
+            return self.send_error(404)
+        if path == base + 'health':
+            return self.respond(200, {'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL,
+                                      'revision': LOADED_REVISION})
         if path==base+'live.js': return self.send_bytes(200,(ASSETS/'live.js').read_bytes(),'text/javascript; charset=utf-8')
         if path.startswith(base+'burst-gif/'):
             try:
@@ -200,8 +264,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path==base+'state':
             try:
                 if not STATE.exists():
-                    return self.respond(200, {'status':'not_started','items':[],'groups':[]})
+                    return self.respond(200, {'status':'not_started','items':[],'groups':[],
+                                              'standalone_video':(HERE/'video-review.json').is_file()})
                 with LOCK: data=journal.load(STATE)
+                data.pop('feedback_threads', None)
+                data['mixed_video'] = video_api().confirmation(data) if has_videos(data) else None
+                data.pop('video_review', None)  # filmstrips belong to /video-state only
                 log=data.get('current_round')
                 if log and Path(log).parent==STATE.parent/'rounds' and Path(log).is_file():
                     data['current_summary']=reconcile.summary(data,log)
@@ -238,7 +306,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if not photo or photo.get('kind')!='photo' or photo.get('paired_id')!=item.get('id'):
                             item['kind']='video_unverified'; item['reason']='配对信息不完整，不会自动移动。'
                 return self.respond(200,data)
-            except (OSError,ValueError,KeyError) as e: return self.respond(500,{'error':str(e)})
+            except (OSError,ValueError,KeyError,RuntimeError) as e: return self.respond(500,{'error':str(e)})
         prefix=base+'preview/'
         if path.startswith(prefix):
             name=path[len(prefix):]
@@ -249,12 +317,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
-        if action not in ('selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
+        video_action = action.removeprefix('video/') if action.startswith('video/') else None
+        if video_action is None and action not in ('feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<100000: return self.send_error(400)
             payload=json.loads(self.rfile.read(size)); launch=None
             if not isinstance(payload, dict): return self.send_error(400)
+            if action == 'feedback':
+                try:
+                    with LOCK:
+                        feedback.mutate(payload)
+                        return self.respond(200, feedback.inbox())
+                except (KeyError, TypeError, OverflowError, OSError, subprocess.SubprocessError):
+                    return self.respond(409, {'error': '反馈无效或素材不可用，请刷新后再试。'})
+                except (RuntimeError, ValueError) as error:
+                    return self.respond(409, {'error': str(error)})
+            if video_action is not None:
+                try:
+                    return self.respond(200, video_api().update(video_action, payload))
+                except BlockingIOError:
+                    return self.respond(409, {'error': '视频预览正在生成，请稍后刷新。'})
+                except (RuntimeError, ValueError, OSError) as error:
+                    return self.respond(409, {'error': str(error)})
             if action == 'burst_export':
                 with operations.exclusive(STATE.parent):
                     data = journal.load(STATE)
@@ -294,10 +379,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        for op in journal.load(log)['operations']):
                             return self.respond(409, {'error':'此视频已归档，可通过一键还原恢复。'})
                         item.pop('manual_independent_video')
+                        item.pop('video_choice', None)
                         item['kind'] = 'video_unverified'
                         scan.classify_unverified_videos(data['items'])
                     else:
                         return self.respond(409, {'error':'请选择类型待确认、且带有可读视频轨的文件。'})
+                    if 'video_review' in data:
+                        data['video_review']['revision'] += 1
+                        data['video_review']['reviewed'] = False
                     journal.save(STATE, data)
                     return self.respond(200, {'saved': True})
                 if action=='strength' and status in ('awaiting_visual_review','adjusting') and payload.get('value') in ('light','smart','strict'):
@@ -340,6 +429,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action=='confirm' and status in ('awaiting_visual_review','adjusting'):
                     if not data.get('analysis_complete') or data.get('desired_strength', 'smart') != data.get('review_strength', 'smart'):
                         return self.respond(409, {'error':'请等待 Codex 发布当前筛选标准的画面判断。'})
+                    if has_videos(data) or payload.get('scope') is not None or payload.get('mixed_token'):
+                        video_api().bind_choices(data, payload)
                     snapshot=copy.deepcopy(data)
                     if not data.get('current_round'):
                         rounds=STATE.parent/'rounds'; rounds.mkdir(exist_ok=True)
@@ -425,8 +516,11 @@ def main():
                 try:
                     with urlopen(url + 'health', timeout=1) as response:
                         health = json.load(response)
-                        if health.get('workspace') == str(HERE.parent) and health.get('protocol') == APP_PROTOCOL:
+                        if (health.get('workspace') == str(HERE.parent) and health.get('protocol') == APP_PROTOCOL
+                                and LOADED_REVISION and health.get('revision') == LOADED_REVISION):
                             webbrowser.open(url)
+                        else:
+                            print('请在整理或还原结束后退出旧审核台服务，再重新打开。')
                 except (OSError, ValueError):
                     print('审核台尚未就绪，请稍后重试。')
         return

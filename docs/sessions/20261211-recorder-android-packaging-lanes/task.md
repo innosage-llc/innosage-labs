@@ -9,3 +9,10 @@ store identity or the existing release signing flow.
 - Keep store publication and the temporary camera verification build out of scope.
 
 See the [user workflow](../../../examples/ai-recorder/docs/android-packaging.md).
+
+## Update after the camera merge
+
+Keep the camera and packaging tests together. Support in-place debug updates
+per branch and an independent main install. Preserve the store identity and
+only accept release builds on the dedicated release branch at an approved
+main commit. Keep the legacy camera preview and its private Library intact.

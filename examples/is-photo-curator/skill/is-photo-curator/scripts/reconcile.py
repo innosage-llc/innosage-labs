@@ -2,7 +2,7 @@
 import os
 import uuid
 import journal
-from platform_io import DISCARD_PHOTOS, KEEP_PHOTOS, is_link, move_verified, Path
+from platform_io import DISCARD_PHOTOS, DISCARD_VIDEOS, KEEP_PHOTOS, is_link, move_verified, Path
 
 CATEGORIES = {'screenshot':'截图', 'video':'独立视频', 'live_attachment':'Live动态附件'}
 
@@ -93,6 +93,12 @@ def plan(state, log, progress=lambda *args: None):
             if photo.get('live_mode','complete') not in ('complete','static'):
                 raise RuntimeError('实况保留方式无效：' + photo['path'])
             category = live_category(photo, photo_category(photo, archive_kept))
+        elif kind == 'video':
+            # Mixed decisions are frozen only by the shared confirmation.
+            # Never move a held clip, including one already archived.
+            if item.get('paired_id') or item.get('video_choice', 'keep') not in ('keep', 'discard'):
+                continue
+            category = DISCARD_VIDEOS if item.get('video_choice') == 'discard' else CATEGORIES['video']
         elif kind == 'photo':
             if item.get('user_hold'): continue
             category = photo_category(item, archive_kept)
@@ -284,5 +290,9 @@ def summary(state, log):
     pending = sum(photo['size'] for photo in discarded)
     pending += sum(x['size'] for x in items if x['kind']=='live_attachment' and categories.get(x['path']) == DISCARD_PHOTOS)
     unknown=sum(x['kind']=='video_unverified' or (x['kind']=='live_attachment' and x.get('id') not in confirmed_videos) for x in items)
-    videos_pending = sum(x['kind']=='video' and x['path'] not in moved for x in items)
-    return {'before_photos':len(photos),'kept_photos':kept_originals,'held_photos':sum(bool(x.get('user_hold')) for x in photos),'archived_photos':len(discarded),'kept_archived_photos':kept_archived,'kept_photos_pending':kept_pending,'screenshots':counts['screenshot'],'videos':counts['video'],'videos_pending':videos_pending,'live':live_static,'live_total':live_total,'live_complete':live_complete,'live_discarded':live_discarded,'live_mismatch':live_mismatch,'live_pending':live_pending,'unknown_videos':unknown,'pending_bytes':pending}
+    videos = [x for x in items if x['kind'] == 'video']
+    videos_held = sum(x.get('video_choice') == 'review' for x in videos)
+    videos_pending = sum(x['path'] not in moved and x.get('video_choice') != 'review' for x in videos)
+    discarded_videos = [x for x in videos if categories.get(x['path']) == DISCARD_VIDEOS]
+    pending += sum(x['size'] for x in discarded_videos)
+    return {'before_photos':len(photos),'kept_photos':kept_originals,'held_photos':sum(bool(x.get('user_hold')) for x in photos),'archived_photos':len(discarded),'kept_archived_photos':kept_archived,'kept_photos_pending':kept_pending,'screenshots':counts['screenshot'],'videos':counts['video']-len(discarded_videos),'videos_discarded':len(discarded_videos),'videos_held':videos_held,'videos_pending':videos_pending,'live':live_static,'live_total':live_total,'live_complete':live_complete,'live_discarded':live_discarded,'live_mismatch':live_mismatch,'live_pending':live_pending,'unknown_videos':unknown,'pending_bytes':pending}

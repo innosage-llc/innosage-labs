@@ -44,10 +44,10 @@ import { deviceProfilesEnabled } from './DeviceVoice';
 import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-content';
 import { RecordingActionButton, RecordingDetailTabs, RecordingEmptyState, recordingProvenance, type RecordingPane, type RecordingWorkspace } from './ui/recording-workspace';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
-import { publicStore } from './ReleaseMode';
+import { publicStore, stagingInterviewBridge } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
 
-const supportsPro = supportsProUpload && !publicStore;
+const supportsPro = supportsProUpload && !publicStore && !stagingInterviewBridge;
 function allowSavedProRecovery(service: ServiceId) {
   const origin = Platform.OS === 'web' ? globalThis.location?.origin : undefined;
   return permitsSavedProRecovery(Platform.OS, origin, service, publicStore);
@@ -74,7 +74,7 @@ import { saveRecordingText as saveText } from './saveRecordingText';
 type TranscriptProps = {
   recording: File;
   recordingTitle: string;
-  onCopyRecording: (plainRevision?: string) => Promise<void>;
+  onCopyRecording?: (plainRevision?: string) => Promise<void>;
   editCopy?: boolean;
   recordingSummary?: RecordingSummary;
   backLabel?: string;
@@ -117,7 +117,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const [freeOperation, setFreeOperation] = useState<FreeOperation | LegacyFreeOperation>();
   const [operation, setOperation] = useState<string>();
   const [paidOperation, setPaidOperation] = useState<ProOperation>();
-  const [service, setService] = useState<ServiceId>(initialService);
+  const [service, setService] = useState<ServiceId>(() => stagingInterviewBridge ? 'staging' : initialService());
   const [serviceReady, setServiceReady] = useState(false);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [earlierServiceJob, setEarlierServiceJob] = useState(false);
@@ -284,6 +284,10 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
       const saved = savedOperation?.startsWith('{') ? JSON.parse(savedOperation) : savedOperation;
       const paid: StoredProOperation | undefined = saved?.lane === 'pro' ? saved : undefined;
       const free = saved && saved.lane !== 'openai' && !paid ? readFreeOperation(saved) : undefined;
+      if (stagingInterviewBridge && saved && (free?.service !== 'staging' || free.identifySpeakers)) {
+        if (active) setMessage('This older transcription belongs to another service. No audio was sent.');
+        return;
+      }
       if (publicStore && saved && (free?.service !== 'production' || free.identifySpeakers)) {
         if (!active) return;
         setEarlierServiceJob(true);
@@ -291,7 +295,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
         return;
       }
       const restoredService = paid ? serviceForWorker(paid.workerURL) : free ? free.service
-        : saved?.lane === 'openai' ? 'openai' : await selectedService();
+        : stagingInterviewBridge ? 'staging' : saved?.lane === 'openai' ? 'openai' : await selectedService();
       if (!active || !canAccessRecording()) return;
       if (saved) {
         setIdentifySpeakers(free?.identifySpeakers ?? saved.identifySpeakers);
@@ -457,7 +461,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   const complete = job?.state === 'COMPLETED';
-  const canGenerateSummary = !publicStore && complete && original.exists;
+  const canGenerateSummary = !publicStore && !stagingInterviewBridge && complete && original.exists;
   const operationEnded = terminal.has(job?.state ?? '');
   async function readCommittedRevision() {
     if (revisionReadFailed) throw new Error('The saved transcript is not ready.');
@@ -605,6 +609,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (connecting || !serviceReady || submission.current || busy) return;
     if (!canAccessRecording()) return;
     if (publicStore && (service !== 'production' || usePro || identifySpeakers)) return;
+    if (stagingInterviewBridge && (service !== 'staging' || usePro || identifySpeakers)) return;
     if (!supportsPro && (usePro || (service === 'production' && !gatewayAvailable('production')))) return;
     const terminalJob = !!job && terminal.has(job.state);
     if (isOpenAI ? !openAIConfigured && !unsavedOpenAI
@@ -863,7 +868,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   async function prepareCopy(plainRevision?: string) {
-    if (copying.current || exportPending.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools || workspace?.disabled) return;
+    if (!onCopyRecording || copying.current || exportPending.current || busy || summaryLocked || dirty || editingReader || showOriginal || showSummaryTools || workspace?.disabled) return;
     copying.current = true;
     setPreparingCopy(true);
     setMessage('');
@@ -922,12 +927,12 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }));
 
   function selectPane(next: RecordingPane) {
-    if (next === pane || (next === 'summary' && publicStore) || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
+    if (next === pane || (next === 'summary' && (publicStore || stagingInterviewBridge)) || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
     if (pane === 'transcript') workspace?.pause();
     setPane(next);
   }
 
-  const canChooseSpeakers = !busy && (!operation || terminal.has(job?.state ?? ''));
+  const canChooseSpeakers = !stagingInterviewBridge && !busy && (!operation || terminal.has(job?.state ?? ''));
   const canUseFree = !isOpenAI && gatewayAvailable(service);
   const canChangeInnoSagePlan = canUseFree && canChooseSpeakers && (proAvailable || proDenied);
   const retryService = () => {
@@ -1005,7 +1010,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   const messageInk = tone === 'success' ? palette.inverseOnSurface
     : tone === 'error' ? palette.onErrorContainer : palette.onSurface;
   const readerOpen = complete && !editingReader && !showOriginal && !showSummaryTools;
-  const canGenerateSubtitleTiming = (readerOpen || (revisionOnly && !revisionReadFailed))
+  const canGenerateSubtitleTiming = !!onCopyRecording && (readerOpen || (revisionOnly && !revisionReadFailed))
     && !canExportSubtitles && recording.exists && recording.size > 0;
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
   const checkedMessage = observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
@@ -1020,7 +1025,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
     if (readerOpen) {
       readerControls.bottom.push({
         label: needsPlainCopy ? 'Edit a copy' : 'Edit', accessibilityLabel: needsPlainCopy ? 'Edit a plain-text copy' : 'Edit transcript',
-        disabled: busy || preparingCopy || summaryLocked || revisionReadFailed || (showDraftEditor && !draftDocument), onPress: openEditor,
+        disabled: busy || preparingCopy || summaryLocked || revisionReadFailed || (showDraftEditor && !draftDocument)
+          || (needsPlainCopy && !onCopyRecording), onPress: openEditor,
       });
       if (originalAvailable) {
         readerControls.more.push({ label: 'View original', disabled: busy || preparingCopy, onPress: () => {
@@ -1053,7 +1059,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             : 'Choose InnoSage in Settings under Transcription service before transcribing the copy.'),
           'Make copy', () => { void prepareCopy(); }) });
     }
-    if (readerOpen && !canGenerateSubtitleTiming && !publicStore) {
+    if (readerOpen && onCopyRecording && !canGenerateSubtitleTiming && !publicStore) {
       readerControls.more.push({ label: 'Transcribe again', disabled: busy || summaryLocked || preparingCopy,
         onPress: () => confirmRetranscription(() => { void prepareCopy(); }) });
     }
@@ -1189,6 +1195,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             canUseFree={canUseFree}
             supportsPro={supportsPro}
             publicMode={publicStore}
+            stagingAudioOnly={stagingInterviewBridge}
             showEmptyState={emptyWorkspace}
             webLibrary={!!workspace?.web}
             usePro={usePro}
@@ -1208,7 +1215,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
             retryingRecovery={retryingHandoff}
             onRetryRecovery={sameOperationRecovery && paidOperation && !retryBlocked
               ? retryHandoff : undefined}
-            confirmRestart={sameOperationRecovery && !!paidOperation && operationEnded}
+            confirmRestart={operationEnded && (stagingInterviewBridge || (sameOperationRecovery && !!paidOperation))}
             handoffUnconfirmed={job?.handoffUnconfirmed === true}
             checkedMessage={checkedMessage}
             onUsePro={value => { setUsePro(value); setProDenied(false); setMessage(''); }}
@@ -1292,7 +1299,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
           : showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel}>
         {workspaceVisible && workspace ? <>
           <Text style={[typography.dayLabel, { color: palette.secondary, marginHorizontal: spacing.xl }]}>{recordingProvenance(recordingSummary)}</Text>
-          <RecordingDetailTabs pane={pane} summary={!publicStore} disabled={!canGoBack || !!workspace.disabled} onSelect={selectPane} />
+          <RecordingDetailTabs pane={pane} summary={!publicStore && !stagingInterviewBridge} disabled={!canGoBack || !!workspace.disabled} onSelect={selectPane} />
           {pane === 'transcript' ? workspace.player : null}
           {workspace.message ? <Text accessibilityLiveRegion="polite" style={[typography.body, {
             color: palette.onErrorContainer, backgroundColor: palette.errorContainer, marginHorizontal: spacing.xl, padding: spacing.sm,

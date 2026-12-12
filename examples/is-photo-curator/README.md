@@ -4,6 +4,8 @@
 
 Let AI handle the first pass of photo selection, while you decide what to keep. Photo Curator is a local-first skill that opens a photo workbench on your computer.
 
+**Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **3**. Explore examples and test results before choosing a folder.
+
 ## Product demo
 
 Chinese · 66 seconds
@@ -59,12 +61,46 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | --- | --- |
 | **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
 | **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
+| **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
+| **4. Open the photo and video workbench · Beta** | Review photos, videos or a mixed folder. Adjust suggested moments and save a new MP4. |
+
+Option **1** remains the default, including basic video review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. Opening either view alone does not run AI, render playable previews or export. Check suggested moments against the original.
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
 3. **Review screenshots and videos.** Use **截图与视频** (Screenshots and videos). If an ambiguous clip is actually a standalone video, choose **标为独立视频** (Mark as standalone video).
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
 5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
+
+## Choose videos alongside photos (Beta)
+
+**Photos work on their own.** In a mixed folder **仅整理照片** is the default. Independent videos stay put. Screenshots and Live Photos keep their usual behavior. Before starting video review, **沿用原归档方式** can still file all classified recordings under **独立视频** without generating previews.
+
+**Watch the picks.** Hover over a cover for a silent skim. Click its play icon to open the expanded player. It starts muted and plays the picks in order at normal speed. A brief dissolve bridges gaps unless reduced motion is enabled. With no picks, it plays a confirmed highlight or a short sample. In the player, click a numbered pick to watch it alone, **重播精选** to replay the sequence or **全片播放** to watch the whole recording. Click the timeline to start there. Use the speaker icon to toggle sound. Closing the player stops playback.
+
+A star marks a confirmed highlight in the player. The assistant looks for a beginning, a change and an outcome in the same shot. Filter by **有高光**, then open **查看详情** on the right to check the sample times and reasons. Learn the criteria with the [illustrated photo and video guide](skill/is-photo-curator/references/curation-guide.md) (Chinese). Filter personal moments when other kinds of highlights are also present. Optional local Vision face cues on macOS 13+ help choose where to look without identifying people or inferring emotions. Localized change detection also works without Vision.
+
+Try “Compare these videos by event and show me moments worth revisiting.” The local planner works without a model. The current assistant can review small contact sheets to refine the picks. Sparse samples may miss an event. A missing highlight never triggers rejection. Only extra byte-identical copies get automatic discard suggestions.
+
+**What should I keep from ordinary clips?** Ask the assistant for an everyday discovery pass. **日常发现** shows useful details in recordings without a confirmed highlight. Press **C** and click a numbered pick to comment on that suggestion. If the device detects a rise in volume, **声音亮点** briefly plays that interval with sound. You decide whether the sound matters.
+
+**Keep the whole recording or just a few seconds?** Ask for a retention review. Look for **精选保留** on the right or filter by that label. **建议复核** asks for your judgment. **可考虑舍弃** is limited to exact duplicates with a retained copy. Estimated savings assume keeping only the shorter version at the original average bitrate.
+
+**Adjust a pick.** In the player, select a numbered pick and drag either edge of its range on the original timeline. Release to replay it. With an edge focused, use the arrow keys for 0.1-second steps. Adjustments persist for this copy only. Choose **恢复推荐** to reset the edited range.
+
+**Save a highlights video.** Export starts only when you click **保存精选**. The workbench re-encodes all current picks from one original in time order, with a brief dissolve across gaps. Even with the player muted, the MP4 includes the first audio track if present. Each save adds a uniquely named file in the local **精选视频** subfolder (numbered if needed) and uses extra space. Adjusting and saving run locally without AI and leave originals and keep choices unchanged. There is no batch export.
+
+Open the original folder once and select **视频 Beta**. Choose **生成本地预览** to build filmstrips and seekable previews. This takes time and disk space. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. To include reviewed videos, choose **按视频选片结果整理** and confirm. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
+
+If the old workbench is still running after an update, let any move or restore finish, exit the old local service and reopen with the updated skill. Closing the tab alone may leave it running. For a separate video-only archive, its own restore shortcut works even without the browser.
+
+## Review a specific decision (Feedback Beta)
+
+1. Click **批注** or press **C**. Click an item, the AI reason or a numbered excerpt row. Mark a spot on a photo or pause a video and drag a range. **I** and **O** set the start and end. Replay the range to check it.
+2. Choose a quick reaction or write a comment. For a missed moment, use **漏选了** even if there is no highlight. You can select a second item to explain a preference.
+3. Save, then tell your agent **“Process the workbench feedback”**. It reviews just those items. Open **反馈 Beta → 待我验证** to compare the original and suggested judgments, replay a proposed interval, accept it or send it back. Reopening preserves the last accepted decision.
+
+If a proposal conflicts with an automatic photo selection, compare both filing outcomes and choose whether to update the checkbox. Feedback becomes read-only during an archive round until restoration. Comments stay in the local workspace. The agent uses relevant notes and selected previews for review. Accepting a recommendation preserves manual choices and never moves the originals. See the [review protocol](skill/is-photo-curator/references/feedback.md).
 
 ## How large photo folders are handled
 
@@ -105,7 +141,7 @@ For the detailed explanation and measurement limits, see [Token usage, caching, 
 ## System requirements
 
 - Local skill setup requires Git and Bash. The managed skill and bundled runtime are installed under **~/.agents/skills/is-photo-curator/**.
-- **macOS:** Python 3.9 or newer, Swift command-line tools, FFmpeg and ffprobe.
+- **macOS:** Python 3.9 or newer, Swift command-line tools. Folders with video or Live Photo motion files also need FFmpeg and ffprobe.
 - **Windows (64-bit):** use Git Bash for setup and PowerShell for the launcher. On first use the launcher downloads and verifies a private Python/media runtime; it does not require an administrator install or global PATH changes.
 - **ChatGPT Web:** the authorized photo device needs the corresponding platform runtime and an image-capable tool for AI review.
 

@@ -1,0 +1,45 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'co.innosage'
+version = '1.0.0'
+
+def legacyPreview = System.getenv('RECORDER_ANDROID_INTERVIEW_VERIFICATION') == '1'
+def mainCamera = System.getenv('RECORDER_ANDROID_MAIN_CAMERA_STAGING') == '1'
+def mainCommit = System.getenv('RECORDER_ANDROID_MAIN_COMMIT') ?: ''
+if (mainCamera) {
+  def staging = new groovy.json.JsonSlurper().parse(file('../../../recorder-free-targets.json')).staging
+  if (legacyPreview || !(mainCommit ==~ /[a-f0-9]{40}/) ||
+      System.getenv('EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE') != '1' ||
+      System.getenv('EXPO_PUBLIC_RECORDER_GATEWAY_URL') != staging ||
+      System.getenv('EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL') ||
+      System.getenv('EXPO_PUBLIC_RECORDER_ANDROID_STORE') == '1') {
+    throw new GradleException('The internal main camera module requires the exact Staging debug lane.')
+  }
+}
+def enabled = legacyPreview || mainCamera
+def mainPackage = mainCamera ? 'co.innosage.labs.airecorder.main.c' + mainCommit.substring(0, 12) : ''
+
+android {
+  namespace 'co.innosage.recorderinterview'
+  buildFeatures { buildConfig true }
+  defaultConfig { buildConfigField 'String', 'RECORDER_MAIN_CAMERA_PACKAGE', '"' + mainPackage + '"' }
+  sourceSets.main.java.srcDir enabled ? 'src/enabled/java' : 'src/disabled/java'
+  if (enabled) {
+    sourceSets.main.res.srcDir 'src/enabled/res'
+    sourceSets.main.manifest.srcFile 'src/enabled/AndroidManifest.xml'
+  }
+}
+
+if (enabled) {
+  dependencies {
+    implementation 'androidx.camera:camera-camera2:1.5.1'
+    implementation 'androidx.camera:camera-lifecycle:1.5.1'
+    implementation 'androidx.camera:camera-video:1.5.1'
+    implementation 'androidx.camera:camera-view:1.5.1'
+    implementation 'androidx.media3:media3-transformer:1.9.1'
+    implementation 'androidx.media3:media3-effect:1.9.1'
+  }
+}

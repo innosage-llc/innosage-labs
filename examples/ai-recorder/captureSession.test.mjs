@@ -376,3 +376,25 @@ test('iPhone recovery publishes only journaled, playable audio and is idempotent
   assert.equal(marker.exists, false);
   assert.equal(unrelated.exists, true);
 });
+
+test('retrying a failed local audio commit uses the same finalized source exactly once', async () => {
+  const gate = deferred();
+  const retried = [];
+  const f = fixture({ save: async () => { throw Error('disk temporarily full'); },
+    retrySave: uri => { retried.push(uri); return gate.promise; } });
+  await f.session.start();
+  f.finish('same-finalized-audio.m4a');
+  await flush();
+  assert.equal(f.session.canRetrySave(), true);
+  assert.equal(f.session.getSnapshot().saveVersion, 0);
+  const attempt = f.session.retryLastSave();
+  await f.session.retryLastSave();
+  assert.deepEqual(retried, ['same-finalized-audio.m4a']);
+  assert.equal(f.session.getSnapshot().phase, 'saving');
+  gate.resolve('saved:one');
+  await attempt;
+  assert.equal(f.session.canRetrySave(), false);
+  assert.equal(f.session.getSnapshot().saveVersion, 1);
+  assert.equal(f.session.getSnapshot().savedUri, 'saved:one');
+  assert.equal(f.calls.filter(call => call === 'record').length, 1);
+});

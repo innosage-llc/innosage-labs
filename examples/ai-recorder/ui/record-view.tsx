@@ -17,13 +17,15 @@ export type RecordViewProps = {
   savedUri?: string;
   savedRecording?: RecordingSummary;
   captureOptions?: ReactNode;
+  readyAccessory?: ReactNode;
+  savedAccessory?: ReactNode;
   recordDisabled?: boolean;
   onPressRecord: () => void;
   onViewInLibrary: () => void;
 };
 
 export function RecordView({
-  phase, message, helperText, durationMillis, savedUri, savedRecording, captureOptions, recordDisabled, onPressRecord, onViewInLibrary,
+  phase, message, helperText, durationMillis, savedUri, savedRecording, captureOptions, readyAccessory, savedAccessory, recordDisabled, onPressRecord, onViewInLibrary,
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -133,10 +135,12 @@ export function RecordView({
         <RecordControl
           phase={phase}
           onPress={onPressRecord}
-          {...(Platform.OS === 'web' && recordDisabled && phase === 'idle' ? { unavailable: true } : {})}
+          {...(recordDisabled && phase === 'idle' ? { unavailable: true } : {})}
         />
+        {readyAccessory ? <View style={{ alignSelf: 'stretch', marginTop: spacing.sm }}>{readyAccessory}</View> : null}
       </View>
       <View style={{ flexGrow: 3 }}>
+        {savedAccessory ? <View style={{ marginBottom: spacing.sm }}>{savedAccessory}</View> : null}
         {saved && android ? (
           <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>
             <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">

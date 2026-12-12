@@ -11,9 +11,8 @@ import live_covers
 import merge_review
 import operations
 import scan
-import video_previews
 import portable_images
-from platform_io import STATE_FILENAME, WINDOWS, replace_file, Path
+from platform_io import STATE_FILENAME, WINDOWS, is_link, replace_file, Path
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
@@ -33,13 +32,16 @@ def build_helper(name, source):
 
 def scan_workspace():
     with operations.exclusive(HERE):
+        video_state = HERE / 'video-review.json'
+        if video_state.exists() or is_link(video_state):
+            raise RuntimeError('此文件夹已有独立视频选片记录，请从视频选片台继续，或使用一键还原。')
         previous = journal.load(STATE) if STATE.exists() else None
         if previous and (previous.get('current_round') or previous['status'] not in ('scanning', 'awaiting_visual_review', 'adjusting')):
             if previous['status'] in ('awaiting_visual_review', 'adjusting', 'organized'):
                 live_covers.repair(previous, STATE)
             print('已载入本轮存档。活动整理记录结束或安全还原后才能更新素材清单。')
             return
-        commands = ('ffmpeg', 'ffprobe') if WINDOWS else ('swiftc', 'ffmpeg', 'ffprobe')
+        commands = () if WINDOWS else ('swiftc',)
         missing = [name for name in commands if not shutil.which(name)]
         if missing:
             raise RuntimeError('缺少本机工具：' + ', '.join(missing))
@@ -59,7 +61,9 @@ def scan_workspace():
             replace_file(output, STATE)
             print('已更新素材清单，沿用未变化照片的已保存选择。')
         live_covers.repair(state, STATE)
-        video_previews.main()
+        if any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
+            import video_previews
+            video_previews.main()
 
 
 def make_grids():

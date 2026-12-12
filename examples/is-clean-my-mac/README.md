@@ -1,9 +1,9 @@
 # is-clean-my-mac
 
-**See what’s taking up space on your Mac.** See startup disk capacity, rank
-folders by size, find cleanup candidates, and get optional daily alerts.
-Cleanup requires a separate request and approval for the specific files or
-data involved.
+**Find space you can reclaim with minimal disruption.** Ask “What can I
+clean up?” for a quick, read-only review of old downloads and build output.
+See what a rebuild or rollback would cost before deciding. The tool never
+deletes cleanup candidates.
 
 Xcode simulator devices can accumulate during routine development. A Git
 database at the root of your home directory can grow quietly, too. This
@@ -29,7 +29,7 @@ The installer places the skill at `~/.agents/skills/is-clean-my-mac/SKILL.md`.
 The retired prototype's installer and exact-cache deletion workflow are
 available in [Git history](https://github.com/innosage-llc/innosage-labs/tree/9392290ea356ec2773f5ac2f6d64eddedfe78446/examples/is-clean-my-mac).
 
-## Start with what's taking up space
+## Start with a quick review
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support
 for `analyze` and `status`. Xcode enables the simulator inventory and Git
@@ -40,22 +40,61 @@ From this directory:
 
 ```sh
 python3 disk_watch.py help
-python3 disk_watch.py usage
-python3 disk_watch.py usage --timeout 180 --limit 24
-python3 disk_watch.py usage "$HOME/Library" --timeout 180
+python3 disk_watch.py quick
 ```
 
 Ask an agent with the installed skill for the **user manual**.
 
 | Option | What it does |
 | --- | --- |
-| **What's taking up space?** | Shows startup disk capacity and ranks folders by size. Ask for a longer scan to get more detail. |
-| **What can I clean up?** | Finds candidates in a read-only pass and shows the oldest recorded use first. |
+| **Free space quickly** | Checks Homebrew's estimate and shortlists up to three items to review in a shared 20-second budget. |
+| **What's taking up space?** | Shows disk capacity, Trash, older iOS simulator runtimes and ranked folders. |
+| **What's been unused for a long time?** | Ranks older installers and apps by evidence and size. |
 | **Update is-clean-my-mac** | Updates the installed skill and runtime. |
+
+Use `quick --timeout 40` for a longer pass (1–60 seconds). The report separates
+three kinds of evidence.
+
+- **Homebrew estimate.** `brew cleanup --dry-run` previews old downloads and
+  versions. Check whether you still need a version for rollback or offline use.
+- **Measured items.** The shortlist ranks by size. It checks older installers and local Xcode
+  `DerivedData/*/Build` or Gradle `~/.gradle/caches/build-cache-1` output.
+  Build folders must exceed 100 MB with no writes anywhere inside for at
+  least 14 days. A successful open-file check is required. Rebuilding takes time.
+- **Optional runtime review.** Older iOS runtimes require a newer ready
+  version, an explicit zero device count for this account and recorded last use
+  at least 90 days ago. Check other users, test targets and re-download access.
+
+Keep measured sizes separate from reclaimable estimates. Before any removal,
+review a fresh preview from the owning tool, verify the exact scope is idle,
+and confirm project and rollback needs. Obtain approval for that scope.
+Record `measure before --batch NAME` and `measure after --batch NAME` around
+the separate action, then `measure follow-up --batch NAME --wait 10` to
+check the actual change in available space.
+
+## What's taking up space?
+
+```sh
+python3 disk_watch.py usage
+python3 disk_watch.py usage --timeout 180 --limit 24
+python3 disk_watch.py usage "$HOME/Library" --timeout 180
+```
 
 A direct question such as “what's taking up space?” runs the
 usage report immediately and saves `latest-usage.md` in Application Support.
 It starts with macOS's startup disk capacity, used and available space.
+**Review first** always shows Trash and older iOS simulator runtimes above
+the folder ranking, even with `--limit 1`. The sizes are already part of
+disk usage. Neither check removes data.
+
+- Trash uses the home folder scan. An incomplete reading is a lower bound.
+  If macOS blocks the scan, the CLI shows an unknown size. An agent with
+  Mac UI access checks Finder's Get Info or macOS Storage in the same reply.
+  Finder can include other volumes.
+- The runtime inventory uses the same eligibility checks as `quick`.
+  A runtime image can remain installed even when simulator device data is
+  empty. Missing inventory and an inventory with no matches are distinct.
+
 One table ranks the largest measured locations, explains common folders,
 and includes other APFS storage and space the scan could not attribute.
 Usage defaults to a shared 60-second scan budget. The native overview stays on
@@ -65,14 +104,15 @@ and coverage estimates are labeled. [Apple's APFS storage guide](https://support
 
 ## Find cleanup candidates
 
-Ask **“What can I clean up?”** or **“Find old data I can remove. Show oldest use
-first.”** From this directory, you can also run:
+Ask **“What's been unused for a long time?”** for a shortlist. For a chronological
+view, ask **“Show oldest use first.”** Run either command from this directory:
 
 ```sh
+python3 disk_watch.py candidates --ranked
 python3 disk_watch.py candidates
 ```
 
-The report shows **Last activity | Candidate | Size | Evidence | How to free
+Both views use **Last activity | Candidate | Size | Evidence | How to free
 it**. A shared 60-second pass checks large rebuildable caches with old
 directory writes using Mole, old installer files in Downloads, large apps with a recorded last-use
 date, and reclaimable Docker Desktop build cache when available. It skips
@@ -80,6 +120,21 @@ paths with observed open files and uses recent startup Usage capacity as
 context when available. Dates from Spotlight appear first, followed by
 filesystem writes and unknown dates. A missing date or an old write alone
 cannot tell you whether something is still needed.
+
+In the ranked view, review installers first, then apps. An installer can be
+checked independently of its installed app. An app needs an uninstall
+preview and a separate review of its data. Within each group, larger items
+come first, with older recorded use breaking ties. The shortlist requires
+a complete measurement, a successful open-file check, and both recorded use
+and modification outside the recent window. Installers start at 100 MB and
+30 days, apps at 500 MB and 90 days. There can be fewer than three results.
+
+For example, a 1.4 GB installer last opened six months ago and rewritten
+yesterday stays off the priority list. A cache can contain a recent build
+even if its parent directory has an old timestamp. Check the owning project
+and the cost of rebuilding or downloading dependencies before acting.
+Review uncertain entries under **Needs verification**. A move to Trash is
+recoverable until emptied and can leave available disk space unchanged.
 
 For a deeper look, name one folder, app, or simulator. The agent uses the
 Mole skill for focused analysis and a preview where supported. File, folder,
@@ -188,8 +243,8 @@ Home Git review
 python3 -B -m unittest -v
 ```
 
-The tests cover alert thresholds, weekly comparison, simulator filtering,
-Git object accounting, cleanup previews, before/after receipts, and the
+The tests cover quick reviews, alert thresholds, weekly comparison, simulator
+filtering, Git object accounting, cleanup previews, before/after receipts, and the
 installer's fresh setup and update paths using synthetic inputs. The
 example reads metadata and sizes locally and includes no telemetry or
 cleanup execution.

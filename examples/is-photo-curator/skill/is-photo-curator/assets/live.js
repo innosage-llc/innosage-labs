@@ -100,6 +100,56 @@ card=function(item,editable){
   }
   return result;
 };
+function mixedConfirmation(snapshot) {
+  const batch = snapshot.mixed_video;
+  const photos = snapshot.items.filter(item => item.kind === 'photo');
+  const discard = photos.filter(item => !item.selection && !item.user_hold).length;
+  const archive = snapshot.archive_kept_photos ? snapshot.kept_archive_candidates : 0;
+  const screenshots = snapshot.items.filter(item => item.kind === 'screenshot').length;
+  const stillOnly = photos.filter(item => item.live_mode === 'static' && item.selection &&
+    !item.user_hold && confirmedLive(item)).length;
+  const dialog = make('dialog', 'mixed-confirm');
+  const heading = make('h2', '', '确认整理范围');
+  dialog.setAttribute('aria-label', heading.textContent);
+  dialog.append(heading,
+    make('p', '', `照片 · ${discard} 张移入「待删除照片」，${archive} 张归入「保留照片」。其余保留当前位置。`),
+    make('p', '', `截图 · ${screenshots} 张归入「截图」。实况附件跟随照片，选择仅保留静态的 ${stillOnly} 个附件归入「Live动态附件」。`),
+    make('p', 'muted', '按各自来源目录整理。不会永久删除文件，可从照片页一键还原。'));
+  const options = make('fieldset');
+  options.append(make('legend', '', '独立视频怎么处理？'));
+  const option = (scope, text) => {
+    const label = make('label');
+    const radio = make('input');
+    radio.type = 'radio';
+    radio.name = 'scope';
+    radio.value = scope;
+    radio.checked = scope === 'photos';
+    label.append(radio, make('span', '', text));
+    options.append(label);
+  };
+  option('photos', `仅整理照片 · ${batch.total} 段独立视频保持当前位置`);
+  if (batch.can_archive) {
+    option('archive', `沿用原归档方式 · ${batch.total} 段全部归入「独立视频」，不做选片`);
+  }
+  if (batch.ready) {
+    option('reviewed', `按视频选片结果整理（Beta）· ${batch.keep} 段归入「独立视频」，${batch.discard} 段移入「待删除视频」，${batch.review} 段暂缓移动`);
+  }
+  dialog.append(options);
+  const actions = make('div', 'bar');
+  const cancel = make('button', '', '取消');
+  const accept = make('button', 'primary', '确认整理');
+  cancel.onclick = () => dialog.close();
+  accept.onclick = () => {
+    dialog.close();
+    perform('confirm', {mixed_token: batch.token, scope: options.querySelector('input:checked').value});
+  };
+  actions.append(cancel, accept);
+  dialog.append(actions);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 drawGallery=function(){
   originalGallery();
   const photos=(state.items||[]).filter(item=>item.kind==='photo');
@@ -112,8 +162,24 @@ drawGallery=function(){
     : `视觉审核已发布 · ${reviewed} 张有建议 · ${unavailable} 张无法分析并默认保留。`);
   const toolbar=main.querySelector('.actions');
   if(toolbar)toolbar.before(info);
-  for(const button of main.querySelectorAll('button')){
-    if(button.textContent==='确认整理')button.disabled=waiting||busy;
+  const batch = state.mixed_video;
+  if (batch) {
+    const bar = make('div', 'mixed-review');
+    const message = batch.ready
+      ? `视频复核完成 · 保留 ${batch.keep} · 待删除 ${batch.discard} · 待确认 ${batch.review}`
+      : `有 ${batch.total} 段独立视频，可直接整理照片。`;
+    const link = make('a', '', batch.ready ? '查看视频选择 · Beta' : '视频选片 · Beta →');
+    link.href = deskUrl(true);
+    bar.append(make('span', '', message), link);
+    info.after(bar);
+  }
+  const confirm = toolbar?.querySelector('button.primary');
+  if (confirm) {
+    confirm.disabled = waiting || busy;
+    if (batch) {
+      confirm.textContent = '确认整理…';
+      confirm.onclick = () => mixedConfirmation(state);
+    }
   }
   const standard=make('div','bar actions');
   const selectStrength=document.createElement('select');
@@ -206,6 +272,21 @@ drawError=function(){
   }
 };
 draw=function(){
+  const header = document.querySelector('body > header');
+  const nav = header.querySelector('.mixed-links');
+  const showVideo = state?.mixed_video || state?.standalone_video;
+  if (showVideo && !nav) {
+    const links = make('nav', 'video-links mixed-links');
+    const photos = make('a', '', '照片');
+    const videos = make('a', '', '视频 Beta');
+    photos.href = deskUrl();
+    photos.setAttribute('aria-current', 'page');
+    videos.href = deskUrl(true);
+    links.append(photos, videos);
+    header.append(links);
+  } else if (!showVideo) {
+    nav?.remove();
+  }
   if(state?.status==='scanning'){
     main.replaceChildren();
     title('正在扫描照片','程序正在读取文件并生成预览。');
@@ -225,7 +306,7 @@ drawResult=function(){
   const panel=main.querySelector('.panel');
   if(panel){panel.replaceChildren(make('h2','','实况与视频状态'),
     make('p','',`已确认 ${r.live_total||0} 对实况：完整保留 ${r.live_complete||0} 对，仅保留静态 ${r.live||0} 对，两部分均在待删除目录 ${r.live_discarded||0} 对；还有 ${r.live_mismatch||0} 对沿用上一轮分离状态。`),
-    make('p','',`独立视频已归档 ${r.videos} 个；另有 ${r.unknown_videos} 个视频证据不足，保留原位。待删除文件占用 ${size(r.pending_bytes)}，程序未永久删除文件。`));}
+    make('p','',`「独立视频」${r.videos} 段，「待删除视频」${r.videos_discarded||0} 段。暂缓移动 ${r.videos_held||0} 段，另有 ${r.unknown_videos} 段类型未确认。待删除文件占用 ${size(r.pending_bytes)}，程序未永久删除文件。`));}
   if(r.live_pending){
     const heading=main.querySelector('h1');if(heading)heading.textContent='实况处理待确认';
     const intro=main.querySelector('p');if(intro)intro.textContent='上一轮文件已核验；新的实况保留规则尚未执行。';

@@ -1,0 +1,79 @@
+"""Optional real browser check, using a temporary local workbench and generated clips."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import patch
+
+from test_feedback import FeedbackTest, journal, quiet_fixtures
+
+
+def add_discovery(desk):
+    # The normal glance fixture is silent. Mux a quiet 2-second tone into the
+    # generated source before copying it, so both playback paths have audio.
+    encode = quiet_fixtures.encode
+
+    def with_audio(name, path):
+        silent = path.with_name('silent.mp4')
+        encode(name, silent)
+        subprocess.run([
+            'ffmpeg', '-nostdin', '-v', 'error', '-n', '-i', str(silent),
+            '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+            '-af', 'volume=0.1,adelay=6000', '-c:v', 'copy', '-c:a', 'aac', str(path)
+        ], check=True, timeout=15)
+        silent.unlink()
+
+    with patch.object(quiet_fixtures, 'encode', with_audio):
+        desk.test_video_missed_event_copy_isolation_and_reopen()
+    # Exercise the UI using a saved decision independent of the other copy's highlight.
+    state = journal.load(desk.state)
+    first, other = state['video_review']['items']
+    desk.assertTrue(first['analysis']['has_audio'])
+    desk.assertIsNone(first['segments']['highlight'])
+    desk.assertTrue(other['segments']['highlight'])
+    first['discovery'] = dict(key=first['segment_plan']['key'],
+        retention=dict(mode='excerpts', reason='只回看滚动和对视，跳过中间的等待。'), picks=[
+        dict(id='D1', kind='visual', at=1.5, end=3.5, reason='小球滚过桌面', use='动作衔接'),
+        dict(id='D2', kind='narrative', at=9, end=12, reason='两个人转头对视', use='故事结尾'),
+    ], sound=dict(at=5, end=9))
+    journal.save(desk.state, state)
+
+
+def check(engine):
+    if engine not in ('chrome', 'webkit'):
+        raise SystemExit('Choose chrome or webkit')
+    desk = FeedbackTest()
+    try:
+        desk.setUp()
+        add_discovery(desk)
+        originals = {p: journal.digest(p) for p in desk.root.glob('*.mp4')}
+        desk.assertEqual(len(originals), 2)
+        recommended = desk.api('video-state')['items'][0]['discovery']
+        before = journal.load(desk.state)
+        script = Path(__file__).with_suffix('.cjs')
+        result = subprocess.run(['node', str(script), engine], input=desk.url, text=True,
+                                stdout=subprocess.PIPE, check=True, timeout=150)
+        for path, digest in originals.items():
+            desk.assertEqual(journal.digest(path), digest)
+        desk.assertEqual(desk.api('video-state')['items'][0]['discovery'], recommended)
+        after = journal.load(desk.state)
+        for key in ('items', 'feedback_threads'):
+            desk.assertEqual(after[key], before[key])
+        outputs = list((desk.root / '精选视频').glob('*.mp4'))
+        desk.assertEqual(len(outputs), 1)
+        probe = subprocess.run([
+            'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type',
+            '-of', 'json', str(outputs[0])
+        ], stdout=subprocess.PIPE, text=True, check=True, timeout=10)
+        media = json.loads(probe.stdout)
+        desk.assertIn('video', [s['codec_type'] for s in media['streams']])
+        desk.assertAlmostEqual(float(media['format']['duration']), json.loads(result.stdout)['exportSeconds'],
+                               delta=.2)
+        print(engine, 'PASS covers, highlights, advice, playback, replay, dissolve, reduced motion, '
+                      'sound, annotations, trimming, reload, MP4 export and source integrity')
+    finally:
+        desk.doCleanups()
+
+
+if __name__ == '__main__':
+    check(sys.argv[1] if len(sys.argv) > 1 else 'chrome')

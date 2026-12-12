@@ -14,7 +14,8 @@ SHARED_ASSETS = f'assets-v{APP_PROTOCOL}'
 STATE_FILENAME = f'scan-v{APP_PROTOCOL}.json'
 KEEP_PHOTOS = '保留照片'
 DISCARD_PHOTOS = '待删除照片'
-ARCHIVE_FOLDERS = frozenset({KEEP_PHOTOS, DISCARD_PHOTOS, '截图', '独立视频', 'Live动态附件'})
+DISCARD_VIDEOS = '待删除视频'
+ARCHIVE_FOLDERS = frozenset({KEEP_PHOTOS, DISCARD_PHOTOS, DISCARD_VIDEOS, '截图', '独立视频', 'Live动态附件'})
 
 if WINDOWS:
     import ctypes

@@ -198,7 +198,7 @@ test('opening Transcript reads local state and does not activate a guest', async
       selectedService: async () => 'production',
       assertServiceAllowed: service => assert.ok(['staging', 'production'].includes(service)),
       serviceForWorker: url => { assert.equal(url, denied.workerURL); return 'staging'; },
-      clientForService: () => ({ profile: async () => undefined }), publicStore: false, supportsPro: true,
+      clientForService: () => ({ profile: async () => undefined }), publicStore: false, stagingInterviewBridge: false, supportsPro: true,
       setService: service => services.push(service),
       setIdentifySpeakers() {}, setOperation() {}, setPaidOperation() {}, setFreeOperation() {},
       setUsePro() {}, setProAvailable: value => { hasProProfile = value; }, setServiceReady() {},
@@ -248,17 +248,17 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 test('Free submission checks known limits and binds access before upload', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
     const dependencies = {
-      service, connecting: false, publicStore, supportsPro: !publicStore, usePro: false, serviceReady: true,
+      service, connecting: false, publicStore, stagingInterviewBridge, supportsPro: !publicStore, usePro: false, serviceReady: true,
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
-      paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers: false,
+      paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers,
       committedResult: async () => undefined, recording: { size },
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       gatewayAvailable: id => id === service && available, freeRecordingLimit,
@@ -293,6 +293,11 @@ test('Free submission checks known limits and binds access before upload', async
   const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...publicUpload.guest };
   assert.deepEqual(publicUpload.events, ['guest', ['save', freshOperation], ['upload', freshOperation]]);
   assert.deepEqual((await run({ service: 'staging', publicStore: true })).events, []);
+  assert.deepEqual((await run({ service: 'production', stagingInterviewBridge: true })).events, []);
+  assert.deepEqual((await run({ service: 'staging', stagingInterviewBridge: true, identifySpeakers: true })).events, []);
+  const bridge = await run({ service: 'staging', stagingInterviewBridge: true });
+  const stageOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...bridge.guest };
+  assert.deepEqual(bridge.events, ['guest', ['save', stageOperation], ['upload', stageOperation]]);
 });
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
@@ -315,7 +320,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     let message;
     const prior = previous ? { lane: 'pro', id: 'original-operation' } : undefined;
     const dependencies = {
-      connecting: false, publicStore: false, supportsPro: true, usePro: true, serviceReady: true,
+      connecting: false, publicStore: false, stagingInterviewBridge: false, supportsPro: true, usePro: true, serviceReady: true,
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
@@ -384,7 +389,7 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
   ]) {
     const events = [];
     const dependencies = {
-      active: true, canAccessRecording: () => true, publicStore: true, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
+      active: true, canAccessRecording: () => true, publicStore: true, stagingInterviewBridge: false, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
       committedResult: async () => committed,
       showCompletion: async result => { assert.equal(result, committed); events.push('result'); },
       setServiceReady: () => events.push('ready'),
@@ -608,5 +613,42 @@ test('a stale saved operation binding is rejected before a staging read or commi
   for (const changed of [{id:'next'},{workerURL:'https://prod.test'},{accountScope:'other'},{lane:'free'},{sourceBytes:80},{identifySpeakers:false}]) {
     current={...original,...changed};
     await assert.rejects(assertBinding(original),{code:'recovery_unavailable'});
+  }
+});
+
+
+test('Stage bridge restores only owned Staging audio and never provisions on opening', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const body = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
+  const id = '113e4567-e89b-42d3-a456-426614174000';
+  const staging = { lane: 'free', id, service: 'staging', accountScope: 'a'.repeat(64), identifySpeakers: false };
+  for (const [saved, allowed] of [
+    [null, true], [staging, true], [{ ...staging, service: 'production' }, false],
+    [{ ...staging, identifySpeakers: true }, false], [{ lane: 'openai', id }, false], [{ lane: 'pro', id }, false],
+  ]) {
+    const events = [];
+    const dependencies = {
+      active: true, canAccessRecording: () => true, committedResult: async () => undefined,
+      recording: { name: 'synthetic-interview.m4a' }, readSavedTranscriptEdit: async () => ({}),
+      publicStore: false, stagingInterviewBridge: true, supportsPro: false, operationKey: 'synthetic-audio',
+      SecureStore: { getItemAsync: async () => saved === null ? null : JSON.stringify(saved) }, readFreeOperation,
+      selectedService: () => assert.fail('must not select a different service'),
+      clientForService: () => assert.fail('must not look up Pro'),
+      connectGateway: () => assert.fail('must not provision'),
+      openAIAccess: { profile: () => assert.fail('must not open OpenAI') },
+      assertServiceAllowed: service => assert.equal(service, 'staging'),
+      setService: value => events.push(value),
+      setServiceReady: value => events.push(value),
+      setMessage: value => { assert.match(value, /No audio was sent/); events.push('blocked'); },
+      setIdentifySpeakers(value) { assert.equal(value, false); },
+      setOperation(value) { assert.equal(value, id); },
+      setPaidOperation(value) { assert.equal(value, undefined); },
+      setFreeOperation(value) { assert.deepEqual(value, saved ?? undefined); },
+      setUsePro(value) { assert.equal(value, false); },
+      setProAvailable(value) { assert.equal(value, false); },
+    };
+    const restore = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
+    await restore();
+    assert.deepEqual(events, allowed ? ['staging', true] : ['blocked']);
   }
 });

@@ -17,11 +17,13 @@ from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, de
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
 MODULES = (
-    'app_v2.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
+    'app_v2.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
-    'video_previews.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
+    'video_previews.py', 'video_analysis.py', 'video_sound.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('review_v2.html', 'live.js')
+ASSETS = ('review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
+          'next-video.js', 'next-video.css',
+          'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
 
 
@@ -44,7 +46,11 @@ def runtime_for(root):
     return runtime
 
 
-def service_url(runtime):
+UPGRADE_WAIT = ('审核台服务仍在运行，版本不同或暂时无法核实。请先等整理或还原结束，'
+                '退出这个文件夹的旧审核台服务后再打开。仅关闭网页不会停止后台服务。')
+
+
+def service_url(runtime, expected_revision=None):
     try:
         url = (runtime / 'service.url').read_text().strip()
         if not url.startswith('http://127.0.0.1:') or not url.endswith('/'):
@@ -52,6 +58,9 @@ def service_url(runtime):
         with urllib.request.urlopen(url + 'health', timeout=0.5) as response:
             health = json.load(response)
             if health.get('workspace') == str(runtime.parent) and health.get('protocol') == APP_PROTOCOL:
+                expected = expected_revision or revision()
+                if health.get('revision') != expected or (runtime / 'package.revision').read_text() != expected:
+                    raise RuntimeError(UPGRADE_WAIT)
                 return url
     except (OSError, ValueError, urllib.error.URLError):
         pass
@@ -90,6 +99,7 @@ def deploy(runtime):
                 )
         if not WINDOWS:
             launcher.chmod(0o755)
+    (runtime / 'package.revision').write_text(revision())
 
 
 def revision():
@@ -130,16 +140,52 @@ def migrate_state(runtime):
                               'items': [], 'groups': [], 'errors': []})
 
 
-def start(runtime, open_browser):
+def next_page(runtime):
+    """Route from the existing inventory. Never rebuild a review just to switch desks."""
+    state = runtime / STATE_FILENAME
+    standalone = runtime / 'video-review.json'
+    if any(is_link(p) or (p.exists() and not p.is_file()) for p in (state, standalone)):
+        raise RuntimeError('审核记录位置异常，请先核对本地记录。')
+    if standalone.exists():
+        if state.exists():
+            raise RuntimeError('检测到两份审核记录，请先核对。')
+        return '?next=1&video=1'
+    if not state.exists():
+        if runtime.parent.name == '独立视频':
+            # Never make a second writer inside a managed archive. An unrelated
+            # new folder with this name can use the normal shared inventory.
+            from video_review import guard_parent
+            try:
+                guard_parent(runtime.parent.parent)
+            except ValueError as error:
+                raise RuntimeError('此目录已有上级整理记录，请从原工作区打开。') from error
+        result = subprocess.run([sys.executable, '-B', os.fspath(runtime / 'workflow.py'), 'scan'],
+                                cwd=runtime, stdout=sys.stderr)
+        if result.returncode:
+            raise RuntimeError('未能建立本地素材清单，请检查扫描提示。')
+    try:
+        data = journal.load(state)
+        media = [item for item in data['items'] if item['kind'] != 'other']
+        videos_only = (data['status'] in ('awaiting_visual_review', 'adjusting')
+                       and not data.get('current_round') and not data.get('errors') and media
+                       and all(i['kind'] == 'video' and not i.get('paired_id') for i in media))
+    except (KeyError, ValueError, TypeError) as error:
+        raise RuntimeError('本地审核记录无法读取，已保留原记录。') from error
+    return '?next=1&video=1' if videos_only else '?next=1'
+
+
+def start(runtime, open_browser, *, next_desk=False):
     with file_lock(runtime / 'startup.lock', wait=True):
-        migrate_state(runtime)
-        url = service_url(runtime)
         version = revision()
-        marker = runtime / 'package.revision'
-        if not url or not marker.is_file() or marker.read_text() != version:
-            deploy(runtime)
-            marker.write_text(version)
+        url = service_url(runtime, version)
         if not url:
+            # A busy desk can time out on /health. Never replace its code or assets.
+            try:
+                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'):
+                    migrate_state(runtime)
+                    deploy(runtime)
+            except BlockingIOError as error:
+                raise RuntimeError(UPGRADE_WAIT) from error
             with (runtime / 'service.log').open('ab') as log:
                 subprocess.Popen(
                     [sys.executable, os.fspath(runtime / 'app_v2.py'), '--no-open'],
@@ -148,12 +194,14 @@ def start(runtime, open_browser):
                 )
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
-                url = service_url(runtime)
+                url = service_url(runtime, version)
                 if url:
                     break
                 time.sleep(0.15)
             if not url:
                 raise RuntimeError('审核台未启动。请检查系统权限及隐藏目录内的 service.log。')
+        if next_desk:
+            url += next_page(runtime)
         if open_browser:
             webbrowser.open(url)
     print(url, flush=True)
@@ -163,10 +211,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
     sub = parser.add_subparsers(dest='command', required=True)
-    open_command = sub.add_parser('start')
-    open_command.add_argument('--no-open', action='store_true')
+    for command in ('start', 'next'):
+        sub.add_parser(command).add_argument('--no-open', action='store_true')
     for action in ('scan', 'grids', 'scene-check', 'group-check', 'status', 'finish'):
         sub.add_parser(action)
+    grids = sub.add_parser('video-grids')
+    grids.add_argument('--extra', nargs='+')
+    mode = grids.add_mutually_exclusive_group()
+    mode.add_argument('--discover', action='store_true')
+    mode.add_argument('--retention', action='store_true')
+    videos = sub.add_parser('video-review')
+    videos.add_argument('--analysis-batch', type=Path)
+    videos.add_argument('--no-open', action='store_true')
+    feedback = sub.add_parser('feedback')
+    feedback.add_argument('args', nargs=argparse.REMAINDER)
     batch = sub.add_parser('apply-review')
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
     args = parser.parse_args()
@@ -174,8 +232,25 @@ def main():
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
         runtime = runtime_for(args.root)
-        if args.command == 'start':
-            start(runtime, not args.no_open)
+        if args.command == 'feedback':
+            # Execute trusted installed code against the existing local desk.
+            from feedback import main as review_feedback
+            return review_feedback(runtime, args.args)
+        if args.command in ('start', 'next'):
+            start(runtime, not args.no_open, next_desk=args.command == 'next')
+        elif args.command == 'video-grids':
+            start(runtime, False)
+            mode = '--retention' if args.retention else '--discover' if args.discover else '--grids'
+            return subprocess.call([sys.executable, '-B', os.fspath(runtime / 'video_review.py'),
+                                    mode, *(args.extra or [])], cwd=runtime)
+        elif args.command == 'video-review':
+            start(runtime, False)
+            extra = [str(args.analysis_batch.resolve())] if args.analysis_batch else []
+            result = subprocess.call([sys.executable, os.fspath(runtime / 'video_review.py'), *extra], cwd=runtime)
+            url = service_url(runtime)
+            if result == 0 and not args.no_open:
+                webbrowser.open(url + '?video=1')
+            return result
         else:
             workflow = runtime / 'workflow.py'
             if not workflow.is_file():

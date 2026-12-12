@@ -64,6 +64,7 @@ type Props = {
   canUseFree: boolean;
   supportsPro: boolean;
   publicMode?: boolean;
+  stagingAudioOnly?: boolean;
   showEmptyState?: boolean;
   webLibrary?: boolean;
   usePro: boolean;
@@ -94,7 +95,8 @@ type Props = {
 };
 
 export function InnoSageTranscriptAction({
-  loading, serviceReady, canUseFree, supportsPro, publicMode = false, showEmptyState, webLibrary, usePro,
+  loading, serviceReady, canUseFree, supportsPro, publicMode = false, stagingAudioOnly = false,
+  showEmptyState, webLibrary, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
   retryingRecovery, onRetryRecovery, confirmRestart,
@@ -138,19 +140,20 @@ export function InnoSageTranscriptAction({
       : 'The service hasn’t confirmed that processing started. You can check again later.')
     : 'You can go back to the recording. The status updates automatically while this page is open.';
 
-  let uploadTitle = publicMode ? 'Send audio and transcribe' : 'Transcribe';
-  if (canResumeUpload) uploadTitle = publicMode ? 'Send audio and resume' : 'Resume upload';
+  let uploadTitle = publicMode || stagingAudioOnly ? 'Send audio and transcribe' : 'Transcribe';
+  if (canResumeUpload) uploadTitle = publicMode || stagingAudioOnly ? 'Send audio and resume' : 'Resume upload';
   else if (!publicMode && proDenied) uploadTitle = 'Retry Pro';
-  else if (operationEnded) uploadTitle = publicMode ? 'Send audio and try again' : 'Start new transcription';
+  else if (operationEnded) uploadTitle = publicMode || stagingAudioOnly ? 'Send audio and try again' : 'Start new transcription';
   const options = !publicMode && canUpload && !lockedJob ? (
     <View style={{ gap: spacing.xs }}>
       {showProSwitch ? <TranscriptionOption label="Use Pro" value={usePro}
         enabled={canChoosePro && canChangeOptions} onCheckedChange={onUsePro} /> : null}
-      <TranscriptionOption label="Identify speakers" value={identifySpeakers}
-        enabled={canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />
+      {stagingAudioOnly ? <Text style={muted}>Send audio only to Staging Free. Video stays on this device.</Text>
+        : <TranscriptionOption label="Identify speakers" value={identifySpeakers}
+            enabled={canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />}
     </View>
   ) : null;
-  if (showEmptyState && !hasOperation && !busy && !proDenied && canUpload) {
+  if (showEmptyState && !hasOperation && !busy && !proDenied && canUpload && !stagingAudioOnly) {
     return <RecordingEmptyState kind="transcript" webLibrary={webLibrary} onAction={onTranscribe}>
       {options ? <View style={{ width: '100%', maxWidth: 284, marginTop: spacing.md }}>
         <Text style={[typography.dayLabel, { color: palette.secondary }]}>
