@@ -103,6 +103,70 @@ class MixedVideoTest(unittest.TestCase):
         self.assertEqual([i for i in state['items'] if i['kind'] == 'photo'],
                          [i for i in self.items.values() if i['kind'] == 'photo'])
 
+    def test_photos_without_video_preparation_then_explicit_archive(self):
+        batch = self.api()['mixed_video']
+        self.assertTrue(batch['can_archive'])
+        self.conflict('confirm', scope='photos', mixed_token='stale')
+        self.conflict('confirm', scope='reviewed', mixed_token=batch['token'])
+        self.conflict('confirm', scope='other', mixed_token=batch['token'])
+        self.api('confirm', scope='photos', mixed_token=batch['token'])
+        result = self.wait_for('organized')['last_result']
+        self.assertEqual((result['videos'], result['videos_discarded'], result['videos_held']), (0, 0, 4))
+        self.assertTrue((self.root / '待删除照片/reject.jpg').is_file())
+        self.assertFalse((self.runtime / 'video-preview').exists())
+        self.assertTrue((self.root / 'take/drop.mp4').is_file())
+        self.api('restore')
+        batch = self.wait_for('awaiting_visual_review')['mixed_video']
+        self.check_originals()
+        self.api('confirm', scope='archive', mixed_token=batch['token'])
+        result = self.wait_for('organized')['last_result']
+        self.assertEqual((result['videos'], result['videos_discarded']), (4, 0))
+        self.assertTrue((self.root / 'take/独立视频/drop.mp4').is_file())
+        self.assertTrue((self.root / 'uncertain.mp4').is_file())
+        self.assertFalse((self.runtime / 'video-preview').exists())
+        self.api('restore')
+        self.wait_for('awaiting_visual_review')
+        self.check_originals()
+
+    def test_photos_do_not_consume_reviewed_video_choices(self):
+        view = self.api('video/prepare')
+        clip = self.items['take/drop.mp4']['id']
+        view = self.api('video/choose', id=clip, selection='discard', revision=view['revision'])
+        self.api('video/done', revision=view['revision'])
+        batch = self.api()['mixed_video']
+        self.assertFalse(batch['can_archive'])
+        self.conflict('confirm', mixed_token=batch['token'])
+        self.conflict('confirm', scope='archive', mixed_token=batch['token'])
+        self.api('confirm', scope='photos', mixed_token=batch['token'])
+        self.assertEqual(self.wait_for('organized')['last_result']['videos_held'], 4)
+        self.assertTrue((self.root / 'take/drop.mp4').is_file())
+        self.api('restore')
+        self.wait_for('awaiting_visual_review')
+        self.check_originals()
+        video = next(item for item in self.api('video-state')['items'] if item['id'] == clip)
+        self.assertEqual(video['selection'], 'discard')
+
+    def test_missing_or_replaced_playback_invalidates_confirmation_and_holds_clips(self):
+        view = self.api('video/prepare')
+        self.api('video/done', revision=view['revision'])
+        batch = self.api()['mixed_video']
+        self.assertEqual(batch['discard'], 2)
+        preview = self.runtime / 'video-preview' / self.items['keep.mp4']['sha256'] / 'play.mp4'
+        preview.write_bytes(b'replaced')
+        self.conflict('confirm', scope='reviewed', mixed_token=batch['token'])
+        preview.unlink()
+        view = self.api('video-state')
+        self.assertEqual(sum(bool(i.get('preview_unavailable')) for i in view['items']), 3)
+        self.conflict('video/choose', id=self.items['keep.mp4']['id'], selection='discard', revision=view['revision'])
+        self.conflict('confirm', scope='reviewed', mixed_token=batch['token'])
+        latest = self.api()['mixed_video']
+        self.assertEqual((latest['keep'], latest['discard'], latest['review']), (0, 0, 4))
+        self.api('confirm', scope='reviewed', mixed_token=latest['token'])
+        self.assertEqual(self.wait_for('organized')['last_result']['videos_held'], 4)
+        self.api('restore')
+        self.wait_for('awaiting_visual_review')
+        self.check_originals()
+
     def test_combined_confirmation_and_restore(self):
         self.assertEqual(self.api('video-state')['status'], 'unprepared')
         self.conflict('confirm')
@@ -116,7 +180,7 @@ class MixedVideoTest(unittest.TestCase):
         for name, choice in [('keep.mp4', 'keep'), ('take/drop.mp4', 'discard'), ('hold.mp4', 'review')]:
             view = self.api('video/choose', id=self.items[name]['id'], selection=choice, revision=view['revision'])
         self.conflict('video/done', revision=initial)
-        self.conflict('confirm', mixed_token=self.api()['mixed_video']['token'])
+        self.conflict('confirm', scope='reviewed', mixed_token=self.api()['mixed_video']['token'])
         view = self.api('video/done', revision=view['revision'])
         self.conflict('video/confirm', revision=view['revision'])
         summary = self.api()['mixed_video']
@@ -128,9 +192,9 @@ class MixedVideoTest(unittest.TestCase):
 
         # A change in either pane must invalidate the already-open confirmation.
         self.api('hold', id=self.items['keep.jpg']['id'], hold=True)
-        self.conflict('confirm', mixed_token=summary['token'])
+        self.conflict('confirm', scope='reviewed', mixed_token=summary['token'])
         self.api('hold', id=self.items['keep.jpg']['id'], hold=False)
-        self.api('confirm', mixed_token=self.api()['mixed_video']['token'])
+        self.api('confirm', scope='reviewed', mixed_token=self.api()['mixed_video']['token'])
         result = self.wait_for('organized')['last_result']
         self.assertEqual((result['videos'], result['videos_discarded'], result['videos_held'],
                           result['videos_pending']), (1, 1, 2, 0))
@@ -157,7 +221,7 @@ class MixedVideoTest(unittest.TestCase):
         token = self.api()['mixed_video']['token']
         ambiguous = self.items['uncertain.mp4']['id']
         self.api('video_kind', id=ambiguous, independent=True)
-        self.conflict('confirm', mixed_token=token)
+        self.conflict('confirm', scope='reviewed', mixed_token=token)
         self.assertEqual(self.api('video-state')['status'], 'unprepared')
         view = self.api('video/prepare')
         items = {item['id']: item for item in view['items']}

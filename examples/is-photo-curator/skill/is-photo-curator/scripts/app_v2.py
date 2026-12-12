@@ -23,6 +23,9 @@ from platform_io import APP_PROTOCOL, KEEP_PHOTOS, SHARED_ASSETS, STATE_FILENAME
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
 ASSETS = HERE / SHARED_ASSETS
+# Pin the build loaded by this process, independently of later installer writes.
+REVISION_FILE = HERE / 'package.revision'
+LOADED_REVISION = REVISION_FILE.read_text() if REVISION_FILE.is_file() else None
 LOCK = threading.RLock()
 TOKEN = secrets.token_urlsafe(32)
 
@@ -203,7 +206,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.stream_mp4(asset)
                     return self.send_bytes(200, asset.read_bytes(), 'image/jpeg')
             return self.send_error(404)
-        if path==base+'health': return self.respond(200, {'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL})
+        if path == base + 'health':
+            return self.respond(200, {'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL,
+                                      'revision': LOADED_REVISION})
         if path==base+'live.js': return self.send_bytes(200,(ASSETS/'live.js').read_bytes(),'text/javascript; charset=utf-8')
         if path.startswith(base+'burst-gif/'):
             try:
@@ -459,8 +464,11 @@ def main():
                 try:
                     with urlopen(url + 'health', timeout=1) as response:
                         health = json.load(response)
-                        if health.get('workspace') == str(HERE.parent) and health.get('protocol') == APP_PROTOCOL:
+                        if (health.get('workspace') == str(HERE.parent) and health.get('protocol') == APP_PROTOCOL
+                                and LOADED_REVISION and health.get('revision') == LOADED_REVISION):
                             webbrowser.open(url)
+                        else:
+                            print('请在整理或还原结束后退出旧审核台服务，再重新打开。')
                 except (OSError, ValueError):
                     print('审核台尚未就绪，请稍后重试。')
         return

@@ -12,7 +12,7 @@
   };
   const links = () => {
     const nav = node('nav', 'video-links');
-    for (const [label, href, active] of [['照片', base, !videoMode], ['视频', base + '?video=1', videoMode]]) {
+    for (const [label, href, active] of [['照片', base, !videoMode], ['视频 Beta', base + '?video=1', videoMode]]) {
       const link = node('a', '', label);
       link.href = href;
       link.addEventListener('click', event => {
@@ -56,7 +56,7 @@
     dialog.replaceChildren();
   });
   const title = (name, explanation) => main.append(node('h1', '', name), node('p', 'muted', explanation));
-  const statusOf = item => item.selection || item.visual_review?.recommendation || item.recommendation || 'review';
+  const statusOf = item => item.preview_unavailable ? 'review' : item.selection || item.visual_review?.recommendation || item.recommendation || 'review';
   const explain = item => item.visual_review?.reason || item.reason;
   const time = seconds => {
     const elapsed = Math.max(0, Math.floor(seconds || 0));
@@ -101,6 +101,7 @@
     if (saving) return;
     saving = true;
     message = '';
+    if (action === 'prepare') draw();
     try {
       const response = await fetch(base + 'video/' + action, {
         method: 'POST',
@@ -596,7 +597,7 @@
     const row = node('article', 'card video-row' + (decision === 'keep' ? ' kept' : ''));
     const media = node('div', 'video-media');
     const meta = node('div', 'video-meta');
-    const analysis = item.analysis;
+    const analysis = item.preview_unavailable ? null : item.analysis;
     const dimensions = node('span', 'video-dimensions');
     const describeOrientation = portrait => {
       const [large, small] = [analysis.width, analysis.height].sort((a, b) => b - a);
@@ -616,13 +617,15 @@
     meta.append(description);
     const badge = decision === 'discard' ? ['discard', '建议删'] : decision === 'keep' ? ['', '建议保留'] : ['warn', '待确认'];
     meta.append(node('span', 'badge ' + badge[0], item.selection ? ({keep:'已选保留', review:'待确认', discard:'已选待删除'})[decision] : badge[1]));
-    if (item.selection && decision !== (item.visual_review?.recommendation || item.recommendation)) {
+    if (item.preview_unavailable) {
+      meta.append(node('p', '', '预览已失效，暂缓移动。请重新生成预览后复核。'));
+    } else if (item.selection && decision !== (item.visual_review?.recommendation || item.recommendation)) {
       meta.append(node('p', 'muted', '已覆盖原建议 · ' + explain(item)));
     } else {
       meta.append(node('p', '', explain(item)));
     }
     const assessment = item.segments?.assessment;
-    if (assessment && item.segment_plan && item.segments.review_key === item.segment_plan.key) {
+    if (analysis && assessment && item.segment_plan && item.segments.review_key === item.segment_plan.key) {
       const highlight = confirmedHighlight(item);
       const detail = node('details', 'video-evidence');
       detail.append(node('summary', '', highlight ? '看高光依据' : '为什么没标高光？'));
@@ -677,7 +680,7 @@
     const actions = node('div', 'bar');
     actions.append(button('取消', () => dialog.close()), button('确认整理', () => {
       dialog.close();
-      update('confirm');
+      update('confirm', {discard_ids: rejected.map(item => item.id)});
     }, 'primary'));
     content.append(actions);
     openDialog('确认整理视频', content);
@@ -689,8 +692,16 @@
     header.querySelector('nav')?.remove();
     header.append(links());
     if (state.status === 'unprepared') {
-      title('正在生成视频预览', '只处理已识别的独立视频。首次准备需要一些时间，你可以先返回照片页。');
-      if (message) main.append(node('p', 'notice error', message), button('刷新', () => location.reload()));
+      if (saving) {
+        title('正在生成视频预览', '仅处理独立视频。你可以先返回照片页。');
+      } else {
+        title('视频选片 · Beta', '生成预览需要时间和本机磁盘空间。高光可能漏选，请在整理前核对。你也可以跳过视频，直接整理照片。');
+        if (message) main.append(node('p', 'notice error', message));
+        const actions = node('div', 'bar');
+        actions.append(button('返回照片页', () => location.assign(base)),
+          button('生成本地预览', () => update('prepare'), 'primary'));
+        main.append(actions);
+      }
       return;
     }
     if (state.status === 'unavailable') {
@@ -725,7 +736,7 @@
     const controls = node('div', 'video-controls');
     const filters = node('div', 'bar');
     const choices = [['all', '全部'], ['review', '待确认'], ['discard', '待删除']];
-    const highlights = items.filter(confirmedHighlight);
+    const highlights = items.filter(item => !item.preview_unavailable && confirmedHighlight(item));
     if (highlights.length) choices.push(['highlight', '有高光 · ' + highlights.length]);
     const personalCount = highlights.filter(personalHighlight).length;
     if (personalCount && personalCount < highlights.length) choices.push(['personal', '人物与回忆']);
@@ -738,6 +749,9 @@
       if (locked) {
         actions.append(button('返回照片页', () => location.assign(base)));
       } else {
+        if (items.some(item => item.preview_unavailable)) {
+          actions.append(button('重新生成预览', () => update('prepare')));
+        }
         actions.append(button('恢复视频推荐', () => update('reset')),
           button('完成复核，返回照片页', () => update('done'), 'primary'));
       }
@@ -758,8 +772,8 @@
     let shown = 0;
     for (const group of groups) {
       const visible = group.ids.map(id => byId.get(id)).filter(item => {
-        if (filter === 'highlight') return confirmedHighlight(item);
-        if (filter === 'personal') return personalHighlight(item);
+        if (filter === 'highlight') return highlights.includes(item);
+        if (filter === 'personal') return highlights.includes(item) && personalHighlight(item);
         return filter === 'all' || statusOf(item) === filter;
       });
       if (visible.length === 0) continue;
@@ -777,7 +791,6 @@
   const loadReview = () => stateRequest().then(result => {
     state = result;
     draw();
-    if (state.status === 'unprepared') return update('prepare');
   }).catch(error => {
     main.replaceChildren(node('p', 'notice error', error.message));
   });

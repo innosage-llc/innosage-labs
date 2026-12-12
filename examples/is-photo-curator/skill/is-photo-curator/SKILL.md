@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Review mixed photos and videos, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Optionally review videos (Beta) in mixed folders, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
 # is-photo-curator
@@ -42,15 +42,19 @@ Use the bundled HTML and programs on the device holding the photos. In Codex, us
 
 For visual selection and coaching, consult the [shared curation guide](references/curation-guide.md). Compare an alternative, point to a visible difference and keep personal meaning separate from evidence. Use the illustrated exercise for teaching on demand only. Opening a saved workbench requires no new visual input.
 
-## Mixed photo and video folders
+## Mixed photo and video folders · Video Beta
 
-After scanning, use **视频** in the same workbench to review only classified standalone videos. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
+The standard photo flow works without video review. In a mixed folder the confirmation defaults to **仅整理照片**. This keeps independent videos where they are, including previous video selections. Screenshots and confirmed Live Photo pairs still follow the photo rules. Before video review starts, **沿用原归档方式** explicitly files all classified independent recordings in **独立视频** without video curation. Never silently select a scope.
+
+Only prepare video previews when requested. After scanning, use **视频 Beta** → **生成本地预览** in the same workbench to review only classified standalone videos. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
 
 For recording curation, follow the [video review protocol](references/video-review.md) to compare small local contact sheets, choose representative windows and confirm only supported highlights. If the user selected a standalone **独立视频** folder, use `video-review` directly. Do not scan its parent. A request to open an existing desk alone does not require rejudging saved choices.
 
-Leave manual choices intact. Only the user completes video review and confirms the combined summary on the photo page. A held clip or a failed preview stays in place. The shared journal restores the original locations and any supported Diffusion manifest changes.
+Leave manual choices intact. Only the user completes video review and explicitly chooses **按视频选片结果整理** on the photo page. A held clip or a failed preview stays in place. The shared journal restores the original locations and any supported Diffusion manifest changes.
 
 ## Handoff and recovery
+
+An older desk can keep running after a skill update. If the launcher reports a version mismatch, wait for active file operations to finish, exit that workspace's old server, and reopen with the updated skill. Closing the browser tab alone does not stop a background server. Never replace files under a running incompatible service. For an independent video round use its own **一键还原** shortcut. Preserve both journals and stop if two rounds claim the same workspace.
 
 Send the user to the real HTML page for choices. Only the user clicks **确认整理** for a real collection. The local server handles moves after that click. Keep selections, original SHA-256 manifests, archive destinations and run histories for incremental changes and restore. Keep selected originals in place by default. The user can enable **将保留照片归入「保留照片」文件夹** to archive selected, reviewable photos under each originating folder and keep confirmed Live pairs together when the complete Live Photo is selected. Photos held for review or marked unassessable stay in their current locations. Pair a rejected Live still and its confirmed video in the same pending-deletion directory. The user can choose to keep a selected Live still separately from its motion file. The tool never permanently deletes media or overwrites occupied paths.
 
