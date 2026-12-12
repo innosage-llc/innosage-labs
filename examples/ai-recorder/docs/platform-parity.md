@@ -1,0 +1,36 @@
+# AI Recorder engineering defaults
+
+**A feature request covers Android, iOS and Web by default.** Plan the smallest useful outcome that works across all three. The device in a screenshot tells you where to reproduce the problem. Respect explicit limits. A repair that restores existing behavior on one platform can stay local. If the scope needs to shrink, surface the gap before implementing a one-platform feature.
+
+## Before writing code
+
+Describe the action, who can use it, the expected result and what survives failure, retry and offline reopen. Name the shared TypeScript owner and the normal entry on each platform. Start from the [product promise](../README.md#product-promise-and-release-status), [owner decision](https://github.com/innosage-llc/innosage-labs/issues/139#issuecomment-7230177960) and the relevant approved feature scope.
+
+| Share the decision | Adapt where the platform requires it |
+| --- | --- |
+| Visibility, enabled state, validation, transitions, success and error meaning | Native controls, navigation, keyboard, focus and accessibility conventions. Reuse a common control where it fits. |
+| Recording identity, original vs. edit, commit, recovery and deletion semantics | Picker, microphone, decoder, local storage, secret store and share destination |
+| Explicit consent, service eligibility, request semantics, operation identity, retries and cleanup | Streaming, HTTP transport, browser locks, cancellation primitives and OS background work |
+
+Adapters report facts and perform system operations. Keep policy in one place so the control and its handler agree. Follow the platform’s interaction and accessibility guidelines. Verify the actual component, installed SDK and entry path. Keep capture and playback ownership independent of screen remounts. Avoid new abstractions until an existing feature needs one.
+
+Preserve build, origin and service restrictions. Consult [build configuration](../app.config.js), [public profiles](../eas.json) and [recovery tests](../ServiceConfig.test.mjs) for the current scope. Opening a recording or importing media must never submit it. A recovery check uses the original operation. Never resend audio to achieve parity.
+
+## When a behavior changes
+
+Update its row and tests together. Record the expected outcome here and attach actual results to the change. A missing implementation is a **gap**. An unrun journey is **unverified**. A new **approved exception** needs a linked product decision with evidence, affected users, fallback and revisit condition. Preserve the existing scope until approved. When a platform lacks an API, first look for another way to deliver the same outcome.
+
+| Outcome and owner | Android entry | iOS entry | Web entry | Expected result |
+| --- | --- | --- | --- | --- |
+| [Library Import](../libraryImport.ts) · [#146](https://github.com/innosage-llc/innosage-labs/issues/146) · [tests](../libraryImport.test.mjs) | [Library → Import audio → system picker](../App.tsx) | [Library → Import audio → Files](../App.tsx) | [Library → Import audio → file chooser](../App.web.tsx) | One picker. Quiet cancel. Reject malformed or undecodable M4A. A failed write leaves no row. Retry saves one original with the same bytes and ID after offline reopen. MP4/MOV keep extracted audio and movie timing. |
+| [Library order](../ui/recording-display.ts) · [tests](../ui/libraryHandoff.test.mjs) | Library list | Library list | Library list | Newest first, unknown dates last. Break ties by stable recording URI on every platform. |
+
+For example, a new Rename action belongs in each Library. Change the display name once in shared logic. Preserve the recording ID, audio, saved edits and results. Each platform can place the action in its usual menu.
+
+## Verification and review
+
+1. From `examples/ai-recorder`, run `npm run typecheck` and `npm test`. Give each changed outcome common synthetic examples, including failure and recovery. Check [platform resolution](../platform.test.mjs) and the [mounted action](../../../scripts/recorder-gate/import-test/observe.mjs).
+2. Use the [local pre-merge workflow](../../../scripts/recorder-gate/README.md). Reuse each release artifact for the focused journey. A startup pass alone leaves feature behavior unverified. Keep emulator, simulator, browser, physical-device and service evidence separate. Use local fixtures without personal recordings or live provider calls.
+3. Report Android, iOS and Web separately as **verified**, **unverified**, **gap** or **approved exception**. Link each to exact-revision evidence or its decision. State any remaining risk. Never infer release or service permission from shared code.
+
+After five feature changes, review repeated corrections, follow-up ports, exceptions and slow checks with the maintainer. Turn reproducible mistakes into tests. Edit this guide when the decision was unclear and remove obsolete exceptions. Keep parent routing files short.

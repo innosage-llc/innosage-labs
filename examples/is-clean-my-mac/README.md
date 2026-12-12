@@ -1,9 +1,9 @@
 # is-clean-my-mac
 
-**See what’s taking up space on your Mac.** See startup disk capacity, rank
-folders by size, find cleanup candidates, and get optional daily alerts.
-Cleanup requires a separate request and approval for the specific files or
-data involved.
+**Free enough space to keep working.** Ask “What can I
+clean up?” for a quick, read-only review of old downloads and build output.
+See what a rebuild or rollback would cost before deciding. The tool never
+deletes cleanup candidates.
 
 Xcode simulator devices can accumulate during routine development. A Git
 database at the root of your home directory can grow quietly, too. This
@@ -19,9 +19,10 @@ Set up the current InnoSage is-clean-my-mac on this Mac. Follow https://raw.gith
 ```
 
 The agent checks what's installed, shows the plan, applies it, and verifies
-the manual. A fresh setup is on demand. Updates keep the existing daily
-schedule. Add “enable daily checks” to the prompt to request scheduling.
-Setup does not launch a disk scan or cleanup.
+the manual. A fresh setup is on demand. Updates preserve the current schedule.
+Add “monitor my disk every 15 minutes” for capacity warnings, or “enable
+daily checks” for daily folder reviews. Choose one schedule at a time.
+The optional monitor samples capacity at load. Setup never cleans files.
 
 After setup, select **`$is-clean-my-mac`** in a fresh local Codex chat.
 The installer places the skill at `~/.agents/skills/is-clean-my-mac/SKILL.md`.
@@ -29,7 +30,7 @@ The installer places the skill at `~/.agents/skills/is-clean-my-mac/SKILL.md`.
 The retired prototype's installer and exact-cache deletion workflow are
 available in [Git history](https://github.com/innosage-llc/innosage-labs/tree/9392290ea356ec2773f5ac2f6d64eddedfe78446/examples/is-clean-my-mac).
 
-## Start with what's taking up space
+## Start with a quick review
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support
 for `analyze` and `status`. Xcode enables the simulator inventory and Git
@@ -40,22 +41,86 @@ From this directory:
 
 ```sh
 python3 disk_watch.py help
-python3 disk_watch.py usage
-python3 disk_watch.py usage --timeout 180 --limit 24
-python3 disk_watch.py usage "$HOME/Library" --timeout 180
+python3 disk_watch.py quick
+python3 disk_watch.py quick --target 50
+python3 disk_watch.py quick --more 10 --offline
+python3 disk_watch.py monitor preview
 ```
 
 Ask an agent with the installed skill for the **user manual**.
 
 | Option | What it does |
 | --- | --- |
-| **What's taking up space?** | Shows startup disk capacity and ranks folders by size. Ask for a longer scan to get more detail. |
-| **What can I clean up?** | Recommends up to three items to review and explains what to check before removal. |
+| **Free space quickly** | Checks Homebrew's estimate and shortlists up to three items to review in a shared 20-second budget. |
+| **What's taking up space?** | Shows disk capacity, Trash, older iOS simulator runtimes and ranked folders. |
+| **What's been unused for a long time?** | Ranks older installers and apps by evidence and size. |
 | **Update is-clean-my-mac** | Updates the installed skill and runtime. |
+| **Monitor disk space** | Shows status or a sample alert and offers optional 15-minute checks. |
+
+“Leave 50 GB free” sets an absolute target. “Free another 10 GB” adds 10 GB
+to the opening reading once. Use decimal GB. A satisfied goal stops before
+the scan. Otherwise the first answer includes Trash and older iOS runtimes,
+even when empty, partial or unknown. Finder can verify the aggregate in the
+foreground. A Finder total can include other volumes. Quick keeps small
+items below 250 MB in details unless a native estimate covers a smaller gap.
+
+For an offline build use `--offline`. Exclude an output tree with
+`--protect PATH` (repeatable). Give the actual output path, since a project
+can place its build files elsewhere. These filters keep installers and
+downloads out of the shortlist. Check the project before approving anything.
+
+Use `quick --timeout 40` for a longer pass (1–60 seconds). The report separates
+these kinds of evidence.
+
+- **Homebrew estimate.** `brew cleanup --dry-run` previews old downloads and
+  versions. Check whether you still need a version for rollback or offline use.
+- **Measured items.** The shortlist ranks by size. It checks older installers and local Xcode
+  `DerivedData/*/Build` or Gradle `~/.gradle/caches/build-cache-1` output.
+  Build folders must exceed 100 MB with no writes anywhere inside for at
+  least 14 days. A successful open-file check is required. Rebuilding takes time.
+- **Optional runtime review.** Older iOS runtimes require a newer ready
+  version, an explicit zero device count for this account and recorded last use
+  at least 90 days ago. Check other users, test targets and re-download access.
+
+Keep measured sizes separate from reclaimable estimates. Before any removal,
+review a fresh preview from the owning tool, verify the exact scope is idle,
+and confirm project and rollback needs. Obtain approval for that scope.
+Record `measure before --batch NAME` and `measure after --batch NAME` around
+the separate action, then `measure follow-up --batch NAME --wait 10` to
+check the actual change in available space.
+
+For a multi-step goal, copy the fixed `--goal VALUE` from Quick into each
+subsequent `quick --goal VALUE` or `measure before --batch NAME --goal VALUE`.
+The value carries the startup device, opening time, original available bytes
+and absolute target. Before each action a new capacity reading must succeed.
+A change of device or a met goal prevents opening a new batch. After and
+follow-up report the remaining gap from that same target. They measure
+whole-volume change, which may include unrelated activity. Always verify
+the selected object as well. Neither a goal nor a receipt removes anything.
+
+## What's taking up space?
+
+```sh
+python3 disk_watch.py usage
+python3 disk_watch.py usage --timeout 180 --limit 24
+python3 disk_watch.py usage "$HOME/Library" --timeout 180
+```
 
 A direct question such as “what's taking up space?” runs the
 usage report immediately and saves `latest-usage.md` in Application Support.
 It starts with macOS's startup disk capacity, used and available space.
+**Review first** always shows Trash and older iOS simulator runtimes above
+the folder ranking, even with `--limit 1`. The sizes are already part of
+disk usage. Neither check removes data.
+
+- Trash uses the home folder scan. An incomplete reading is a lower bound.
+  If macOS blocks the scan, the CLI shows an unknown size. An agent with
+  Mac UI access checks Finder's Get Info or macOS Storage in the same reply.
+  Finder can include other volumes.
+- The runtime inventory uses the same eligibility checks as `quick`.
+  A runtime image can remain installed even when simulator device data is
+  empty. Missing inventory and an inventory with no matches are distinct.
+
 One table ranks the largest measured locations, explains common folders,
 and includes other APFS storage and space the scan could not attribute.
 Usage defaults to a shared 60-second scan budget. The native overview stays on
@@ -65,7 +130,7 @@ and coverage estimates are labeled. [Apple's APFS storage guide](https://support
 
 ## Find cleanup candidates
 
-Ask **“What can I clean up?”** to start with a shortlist. For a chronological
+Ask **“What's been unused for a long time?”** for a shortlist. For a chronological
 view, ask **“Show oldest use first.”** Run either command from this directory:
 
 ```sh
@@ -102,6 +167,45 @@ Mole skill for focused analysis and a preview where supported. File, folder,
 and app sizes describe what's present. Reclaimable estimates are labeled.
 The shortlist avoids personal documents, project trees, Git databases,
 Docker volumes, and Trash. Exact removal requires separate approval.
+
+## Monitor available space
+
+Ask “Preview a disk alert” to try a synthetic example without changing
+settings. From the example directory, try these read-only commands.
+
+```sh
+python3 -B disk_watch.py monitor status
+python3 -B disk_watch.py monitor preview --scenario rapid
+python3 -B disk_watch.py monitor preview --scenario recovered
+```
+
+To opt in, ask “Monitor my disk every 15 minutes with a 50 GB reserve and
+alert me below 40 GB.” The installer accepts `--monitor` in place of
+`--schedule`. Optional `--reserve-gb 50 --urgent-gb 40` take whole GB with
+the urgent level lower than the reserve. Review the plan before applying.
+Switching modes replaces the prior scheduled job. Plain updates keep it.
+
+| Signal | Default behavior |
+| --- | --- |
+| Normal | Sample only startup free bytes on load and every 15 minutes while logged in and awake. |
+| Below reserve | Warn on two comparable readings below 50 GB. |
+| Rapid decline | Warn after a fall of at least 10 GB within an hour if below 60 GB. |
+| Urgent | Escalate once below 40 GB, even during an ordinary snooze. |
+| Recovery | Rearm after two comparable readings at least 5 GB above reserve without a new sharp fall. |
+
+The monitor keeps a small, separate local sample buffer. Missed intervals,
+device changes and failed readings reset comparisons. A new warning triggers
+a bounded review of local build output and available simulator inventory.
+Urgent warnings go out before the review. No Finder, Downloads or Trash
+access in the background monitor. Notifications use only categories and
+amounts. macOS notification settings and Focus affect banner visibility.
+
+Ask “Review disk alert” to recheck available space and see current options.
+The monitor stores `monitor.json` and `monitor-alert.md` in
+`~/Library/Application Support/InnoSage Disk Watch`. Use the installed
+script with `monitor pause` to skip samples and warnings, `monitor snooze` to
+mute ordinary warnings for 24 hours, or `monitor resume` to resume and
+clear snooze. The scheduled job never removes files.
 
 ## Schedule it
 
@@ -143,7 +247,8 @@ launchctl bootout "gui/$(id -u)/co.innosage.labs.disk-watch"
 ### If daily checks raise an alert
 
 Below 40 GB free, the daily check runs a read-only urgent triage with a
-shared one-minute budget. It prioritizes Xcode simulator data and live
+shared one-minute budget. It includes Quick review, Trash and runtime
+coverage, marking foreground-only probes explicitly. It checks Xcode simulator data and live
 inventory, then checks `~/gitlab-ci-shared`, `~/.git`, and reclaimable Docker
 build cache. The report ranks measured candidates and labels partial,
 unavailable, and timed-out probes. It goes to the same local report files.
@@ -204,8 +309,8 @@ Home Git review
 python3 -B -m unittest -v
 ```
 
-The tests cover alert thresholds, weekly comparison, simulator filtering,
-Git object accounting, cleanup previews, before/after receipts, and the
+The tests cover fixed goals, monitor alerts and recovery, quick reviews, daily thresholds, weekly comparison, simulator
+filtering, Git object accounting, cleanup previews, before/after receipts, and the
 installer's fresh setup and update paths using synthetic inputs. The
 example reads metadata and sizes locally and includes no telemetry or
 cleanup execution.

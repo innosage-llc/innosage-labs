@@ -8,7 +8,7 @@ description: Explain Photo Curator features, examples and test coverage, open it
 ## User manual
 
 When the user invokes the skill without a specific task, asks for the menu,
-or asks how to use it, show only the three numbered options below in order.
+or asks how to use it, show only the four numbered options below in order.
 Recommend the first for new users ready to review a folder. Use the user's
 language and keep the numbers visible when translating.
 
@@ -17,6 +17,7 @@ language and keep the numbers visible when translating.
 | **1. Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
 | **2. Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
 | **3. Explore features and test results** | “What can I do here?” | See examples, test results and what to check yourself. No folder needed. |
+| **4. Open the photo and video workbench · Beta** | “打开照片与视频工作台” | Try the new desk for photos, videos or both. Reuse your selections. Review suggested moments before saving. |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route
@@ -50,6 +51,23 @@ When asked to handle comments or “处理工作台反馈”, follow [the feedba
 
 Use the bundled HTML and programs on the device holding the photos. In Codex, use the photo folder the user specifies or the current photo workspace. In ChatGPT Web, use the device and photo folder already selected or explicitly authorized through Desktop Commander in the current conversation. If there is no selected photo folder, ask which folder to use before launching. Read [platform launch and Web handoff](references/platforms.md). Reuse that authorization and path without asking for a second selection. Use the current assistant's visual understanding of actual previews. Keep processing on the device except for the ordinary visual input to the current model. Do not install a vision model, add a paid API or CDN, upload source media separately, or substitute hashes for visual judgment.
 
+## Open the photo and video workbench · Beta
+
+Option 1 and unqualified requests to open the workbench keep the classic photo view.
+For **4**, **打开照片与视频工作台** or an explicit request for the new Beta, use the
+same authorized folder and [platform launcher](references/platforms.md) with
+`next` instead of `start`. A new folder gets a local inventory and still thumbnails.
+Existing reviews resume without rescanning. Photos and mixed folders open on photos.
+Only confirmed independent videos open directly on video when no photos or uncertain
+media need attention. Use **视频 Beta** to switch. Both desks share decisions,
+feedback and recovery. Return to **1** anytime.
+
+For an open-only request stop there. Do not start a visual assessment, prepare
+video playback copies, export or organize. For an explicit curation request,
+follow the relevant review protocol below. To show new picks, open the same
+local URL with `?next=1&video=1`. Basic video access in Classic stays available.
+Picking moments is experimental. Check the source for context and sound.
+
 ## Start and resume
 
 1. Run `start` through the platform launcher to open the same local review page in the default browser of the photo device before scanning. Share the returned local URL when useful on that device. The runtime creates the local review and recovery launchers.
@@ -68,6 +86,10 @@ The standard photo flow works without video review. In a mixed folder the confir
 Only prepare video previews when requested. After scanning, use **视频 Beta** → **生成本地预览** in the same workbench to review only classified standalone videos. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
 
 For recording curation, follow the [video review protocol](references/video-review.md) to compare small local contact sheets, choose representative windows and confirm only supported highlights. If the user selected a standalone **独立视频** folder, use `video-review` directly. Do not scan its parent. A request to open an existing desk alone does not require rejudging saved choices.
+
+For “整段还是只留一部分”, requests about what to save and full video curation, use [retention review](references/video-review.md#whole-recording-or-excerpts-beta). For lightweight suggestions alone, use [everyday discovery](references/video-review.md#discover-useful-excerpts-without-changing-the-original-review-beta). Reuse verified sheets. For actions and changes in expression, check the before, change and result in the same shot. Never infer private intent. Local sound cues only locate level changes for the owner to hear. Keep viewing suggestions, highlights and file choices independent.
+
+For manual timing or export questions, explain the [player controls](references/video-review.md#preview-adjust-and-save-picks-owner-controls). Only the user adjusts ranges or clicks **保存精选** to save one recording’s picks as a separate local MP4. Never perform these actions on the user’s media. Neither action needs AI or changes keep choices.
 
 Leave manual choices intact. Only the user completes video review and explicitly chooses **按视频选片结果整理** on the photo page. A held clip or a failed preview stays in place. The shared journal restores the original locations and any supported Diffusion manifest changes.
 

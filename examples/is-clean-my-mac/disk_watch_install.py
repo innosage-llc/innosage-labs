@@ -121,7 +121,7 @@ def install_mole_skill(files):
         staged.rename(root)
 
 
-def schedule_plan(enable, hour, plist, runtime):
+def schedule_plan(enable, hour, plist, runtime, profile=None):
     previous = inspect_file(plist)
     current = plistlib.loads(previous) if previous is not None else None
     if current is not None:
@@ -129,24 +129,42 @@ def schedule_plan(enable, hour, plist, runtime):
             raise ValueError(f"Existing schedule needs owner review: {plist}")
         args = current.get("ProgramArguments", [])
         clock = current.get("StartCalendarInterval", {})
-        if (current.get("Label") != watch.LABEL or not isinstance(args, list) or len(args) != 6
+        interval = "StartInterval" in current
+        if interval:
+            existing_profile = watch.monitor_profile(current, runtime)
+        elif (current.get("Label") != watch.LABEL or not isinstance(args, list) or len(args) != 6
                 or args[1:4] != [str(runtime), "check", "--mole"] or args[5] != "--notify"
                 or not all(isinstance(arg, str) for arg in args) or not isinstance(clock, dict)
                 or set(clock) != {"Hour", "Minute"}
                 or type(clock["Hour"]) is not int or not 0 <= clock["Hour"] <= 23
                 or type(clock["Minute"]) is not int or not 0 <= clock["Minute"] <= 59):
             raise ValueError(f"Existing schedule needs owner review: {plist}")
+    if profile:
+        watch.validate_levels(*profile)
+        domain = f"gui/{os.getuid()}"
+        watch.run(["/bin/launchctl", "print", domain])
+        verb = "Replace daily check with" if current and not interval else "Register"
+        return ((domain, profile), previous, f"{verb} 15-minute monitor · reserve {profile[0]} GB · "
+                f"urgent below {profile[1]} GB · read-only, runs once on load")
     if not enable and hour is None:
         if current:
-            if not all(Path(args[i]).is_file() for i in (0, 4)):
-                raise ValueError("Existing schedule references missing executables. Review with install --schedule --plan.")
+            if not all(Path(args[i]).is_file() for i in ((0,) if interval else (0, 4))):
+                raise ValueError("Existing schedule references missing executables. Review the setup plan.")
+            if interval:
+                return None, previous, (f"Keep the existing 15-minute monitor · reserve {existing_profile[0]} GB · "
+                                        f"urgent below {existing_profile[1]} GB")
             return None, previous, f"Keep the existing daily schedule at {clock['Hour']:02d}:{clock['Minute']:02d}"
         return None, previous, "Install for on-demand use"
+    if current and interval:
+        if not enable:
+            raise ValueError("Use --schedule explicitly to replace the 15-minute monitor with a daily check")
+        clock = {"Hour": 9, "Minute": 0}
     clock = {"Hour": hour if hour is not None else (clock["Hour"] if current else 9),
              "Minute": clock["Minute"] if current and hour is None else 0}
     domain = f"gui/{os.getuid()}"
     watch.run(["/bin/launchctl", "print", domain])
-    return (domain, clock), previous, f"Register daily checks at {clock['Hour']:02d}:{clock['Minute']:02d}"
+    verb = "Replace 15-minute monitor with" if current and interval else "Register"
+    return (domain, clock), previous, f"{verb} daily checks at {clock['Hour']:02d}:{clock['Minute']:02d}"
 
 
 def apply_schedule(schedule, previous, plist, runtime, mole):
@@ -167,6 +185,12 @@ def apply_schedule(schedule, previous, plist, runtime, mole):
         "StartCalendarInterval": clock, "RunAtLoad": False, "Umask": 0o077,
         "EnvironmentVariables": {"PATH": f"{Path(mole).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
     }
+    if isinstance(clock, tuple):
+        reserve, urgent = clock
+        config.pop("StartCalendarInterval")
+        config.update(ProgramArguments=[sys.executable, "-B", str(runtime), "monitor", "sample",
+                                        "--reserve-gb", str(reserve), "--urgent-gb", str(urgent), "--notify"],
+                      StartInterval=watch.MONITOR_INTERVAL, RunAtLoad=True, ProcessType="Background")
     encoded = plistlib.dumps(config)
     if previous and plistlib.loads(previous) == config and result.returncode == 0:
         return
@@ -189,7 +213,7 @@ def apply_schedule(schedule, previous, plist, runtime, mole):
                              "Check the registration before rerunning the plan.") from error
 
 
-def install(requested_mole, hour, enable, plan_only, revision, expected):
+def install(requested_mole, hour, enable, plan_only, revision, expected, profile=None):
     if revision and not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Use the checkout's full Git commit as --revision")
     source = Path(__file__).resolve().parent
@@ -216,7 +240,7 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
     if official is None:
         owned_path(watch.SKILL_DIR.parent / "mole")
     plist = watch.HOME_DIR / "Library/LaunchAgents" / f"{watch.LABEL}.plist"
-    schedule, previous, schedule_action = schedule_plan(enable, hour, plist, files["runtime"])
+    schedule, previous, schedule_action = schedule_plan(enable, hour, plist, files["runtime"], profile)
     plan = {"revision": revision, "cli": cli_action, "brew_command": brew_command,
             "mole_skill": (f"Keep the existing Mole skill at {official}" if official
                            else f"Install the official Mole skill from V1.75.0 ({MOLE_REF})"),
@@ -266,8 +290,10 @@ def install(requested_mole, hour, enable, plan_only, revision, expected):
     help_text = watch.run([sys.executable, "-B", str(files["runtime"]), "help"])
     if "What's taking up space?" not in help_text:
         raise ValueError("Installed Disk Watch manual did not pass verification")
+    installed_schedule = plistlib.loads(plist.read_bytes()) if plist.is_file() else {}
     completed = {"files": hashes, "revision": revision or managed.get("revision"),
-                 "mole": version, "daily": plist.is_file()}
+                 "mole": version, "daily": "StartCalendarInterval" in installed_schedule,
+                 "monitor": "StartInterval" in installed_schedule}
     encoded = (json.dumps(completed, indent=2) + "\n").encode()
     if receipt_data != encoded:
         watch.atomic_write(receipt, encoded)

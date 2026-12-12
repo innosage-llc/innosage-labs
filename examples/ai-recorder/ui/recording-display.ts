@@ -14,6 +14,13 @@ export function recordingDate(timestamp?: number) {
   return Number.isFinite(date.getTime()) ? date : undefined;
 }
 
+/** Newest first. Timestamp ties and undated items must survive a storage reorder. */
+export function orderedLibraryRows(recordings: readonly RecordingSummary[]) {
+  return recordings.map(recording => ({ recording, date: recordingDate(recording.createdAt) }))
+    .sort((a, b) => (b.date?.getTime() ?? -Infinity) - (a.date?.getTime() ?? -Infinity)
+      || (a.recording.uri < b.recording.uri ? -1 : a.recording.uri > b.recording.uri ? 1 : 0));
+}
+
 function localCalendarDay(date: Date) {
   // Project the local date onto UTC so DST never changes the distance between days.
   const midnight = new Date(0);

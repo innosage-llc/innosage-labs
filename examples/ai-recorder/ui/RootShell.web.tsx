@@ -79,7 +79,7 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
         onPress={compactDetailBack.onPress} disabled={compactDetailBack.disabled} />
         : selected === 'library' ? <span className="recorder-compact-title" aria-hidden="true">Library</span>
           : <h1 className="recorder-compact-title">{titles[selected]}</h1>}
-      {activeImport ? <ActionButton title={activeImport.importing ? 'Cancel import' : 'Import audio'} icon="download"
+      {activeImport ? <ActionButton title={activeImport.label} icon="download"
         variant="outlined" fullWidth={false} disabled={activeImport.disabled} onPress={activeImport.onPress} /> : null}
     </div>
     <dialog id="recorder-workspace-menu" className="recorder-web-drawer" ref={drawer}

@@ -8,7 +8,7 @@ import {
 } from 'expo-audio';
 import { Transcript } from './Transcript';
 import { recordingDurationMillis } from './NativeUpload';
-import { copySubtitleOffset, importNativeSubtitleMedia } from './nativeSubtitleMedia';
+import { copySubtitleOffset, extractInterviewAudio, pickNativeImport } from './nativeSubtitleMedia';
 import { subtitleMediaMessage } from './subtitleMediaErrors';
 import { pruneTranscriptShareCache } from './transcriptTransfer';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
@@ -33,7 +33,7 @@ import { ThemeProvider, useTheme } from './ui/theme';
 import { selectedService } from './ProAccess';
 import { services } from './ServiceConfig';
 import { Directory, File, Paths } from 'expo-file-system';
-import { getDocumentAsync } from 'expo-document-picker';
+import { importLibraryMedia, importSaved, libraryImportAction } from './libraryImport';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
@@ -396,36 +396,23 @@ function RecorderScreen() {
   }
 
   async function importAudio() {
-    if (!recordings) return;
-    if (session.getSnapshot().phase !== 'idle' || importAttempt.current) return;
-    const controller = new AbortController();
-    importAttempt.current = controller;
-    setCapturePhase('importing');
-    dispatchHandoff({ type: 'reset' });
-    setMessage('');
-    let cachedFile: File | undefined;
-    try {
-      const selection = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
-      if (selection.canceled) return;
-      const asset = selection.assets[0];
-      cachedFile = new File(asset.uri);
-      controller.signal.throwIfAborted();
-      recordings.create({ idempotent: true });
-      const generatedM4aName = `Import-${Date.now()}-${randomUUID()}.m4a`;
-      await importNativeSubtitleMedia(cachedFile, asset.name, recordings, generatedM4aName, controller.signal);
-      setFiles(listRecordings());
-      setMessage('Audio imported to this device.');
-    } catch (error) {
-      setMessage(controller.signal.aborted ? 'Import cancelled.' : subtitleMediaMessage(error));
-    } finally {
-      try {
-        if (cachedFile?.exists) cachedFile.delete();
-      } catch {
-        // A cache cleanup failure must not leave the import controls disabled.
-      }
-      importAttempt.current = null;
-      setCapturePhase('idle');
+    if (!recordings || session.getSnapshot().phase !== 'idle') return;
+    const result = await importLibraryMedia({
+      attempt: importAttempt, pick: () => pickNativeImport(recordings), uuid: randomUUID,
+      setBusy(busy) {
+        setCapturePhase(busy ? 'importing' : 'idle');
+        if (busy) {
+          dispatchHandoff({ type: 'reset' });
+          setMessage('');
+        }
+      },
+    });
+    if (!result) return;
+    if (result.kind === 'saved') {
+      try { setFiles(listRecordings()); }
+      catch { setMessage('Audio imported. Reopen Library to refresh the list.'); return; }
     }
+    setMessage(result.message);
   }
 
   async function prepareInterviewAudio(clip: InterviewVideo, source: string) {
@@ -443,7 +430,7 @@ function RecorderScreen() {
       if (video.name !== clip.id || !video.exists) throw new Error('This local video is not available.');
       // Reuse one derivative and speech operation on reopening. The MP4 branch only reads
       // the original and commits the AAC plus its movie-time offset before opening Transcript.
-      if (!file.exists) await importNativeSubtitleMedia(video, clip.id, interviewAudio, name, controller.signal);
+      if (!file.exists) await extractInterviewAudio(video, clip.id, interviewAudio, name, controller.signal);
       controller.signal.throwIfAborted();
       if (!file.size) throw new Error('The audio track is empty.');
     } catch (error) {
@@ -609,7 +596,7 @@ function RecorderScreen() {
 
   const showSavedFeedback = !verificationHandoff && hasSavedFeedback(phase, handoff.savedUri, message);
   const positiveNotice = showSavedFeedback || message === 'Audio saved to Library.' || message === 'Video saved to Library.'
-    || message === 'Audio imported to this device.'
+    || message === importSaved
     || message === 'Recording deleted from this device.';
   const detailOwnsPlayer = detailUri !== undefined && playingFile === detailUri;
   const seek = detailOwnsPlayer && playback.isLoaded && playback.duration > 0 ? {
@@ -626,7 +613,7 @@ function RecorderScreen() {
     seek.onValueChange(seconds);
     void finishSeek();
   }
-  const libraryImport = { importing: phase === 'importing', disabled: (phase !== 'idle' && phase !== 'importing') || !recordings, onPress: phase === 'importing' ? () => importAttempt.current?.abort() : importAudio };
+  const libraryImport = libraryImportAction(phase, !recordings, importAudio, () => importAttempt.current?.abort());
   const emptyLibraryImport = Platform.OS === 'ios' && summaries.length === 0;
   const deletingDetail = phase === 'deleting';
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };

@@ -1,10 +1,11 @@
+import type { LibraryImportAction } from '../libraryImport';
 import { createContext, use, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ActionButton } from './ActionButton';
 import { LibraryRecordingIcon } from './library-icons';
 import type { CapturePhase } from './navigation';
 import { RecorderGlyph } from './RecorderGlyph';
-import { libraryRecordingMetadata, recordingDate, recordingDayLabel, type RecordingSummary } from './recording-display';
+import { libraryRecordingMetadata, orderedLibraryRows, recordingDayLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 
 type LibraryItem =
@@ -27,14 +28,12 @@ export type LibraryViewProps = {
   phase: CapturePhase;
   /** Most recently saved capture during the Record-to-Library handoff. */
   highlightedUri?: string;
-  importAction?: { onPress: () => void; disabled: boolean; importing: boolean };
+  importAction?: LibraryImportAction;
   onOpenRecording: (uri: string) => void;
 };
 
 function groupByDay(recordings: readonly RecordingSummary[]): LibraryItem[] {
-  const sorted = recordings
-    .map(recording => ({ recording, date: recordingDate(recording.createdAt) }))
-    .sort((a, b) => (b.date?.getTime() ?? -Infinity) - (a.date?.getTime() ?? -Infinity));
+  const sorted = orderedLibraryRows(recordings);
   const items: LibraryItem[] = [];
   let previousDay: string | undefined;
 
@@ -111,8 +110,8 @@ export function LibraryView({
             </Text>
             <View style={{ marginTop: spacing.sm, alignSelf: largeText ? 'stretch' : 'center' }}>
               <ActionButton
-                title={importAction.importing ? 'Cancel import' : 'Import audio'}
-                accessibilityLabel={importAction.importing ? 'Cancel import' : 'Import audio'}
+                title={importAction.label}
+                accessibilityLabel={importAction.label}
                 icon="download"
                 variant="primary"
                 fullWidth={largeText}

@@ -74,11 +74,20 @@ export function exampleScope(paths) {
 
 export function recorderImpact(paths) {
   const { owners } = exampleScope(paths);
-  const affected = owners.has('ai-recorder');
+  const importDriver = paths.some(path => /^scripts\/recorder-gate\/(import-test\/|LibraryImportTests\.|add-ios-test\.)/.test(path));
+  const affected = owners.has('ai-recorder') || importDriver;
+  // Reuse the startup build for changes to the Library, its shared decision,
+  // platform adapters, or their dependencies. Documents alone need no journey.
+  const libraryImport = importDriver || paths.some(path => {
+    if (!path.startsWith('examples/ai-recorder/')) return false;
+    const file = path.slice('examples/ai-recorder/'.length);
+    return /^(App|index|libraryImport|meetingLibrary|nativeSubtitleMedia|subtitle(Video|MovieTimeline|MediaErrors)|browserDatabase|browser-recording-detail|PlaybackSeek|package(-lock)?|app)\./.test(file)
+      || /^(ui\/|test-fixtures\/subtitles\/|modules\/recorder-media-probe\/|scripts\/(library-import-web\.|fixtures\/))/.test(file);
+  });
   return {
-    affected,
+    affected, libraryImport,
     reason: affected
-      ? 'AI Recorder example files changed'
+      ? 'AI Recorder example or Import driver changed'
       : 'No AI Recorder example files changed; applicable local CI still required',
   };
 }
@@ -111,9 +120,27 @@ export async function observe({ probe, responsive, now = () => performance.now()
   return { launched_ms: launched, ready_ms: readyAt, ended_ms: ended, readiness_ms: readyAt - launched, stable_ms: last - readyAt, max_gap_ms: maxGap, identity, samples, final, responsive: true };
 }
 
-export function validatePlatform(result, candidate, platform) {
+export function validatePlatform(result, candidate, platform, impact = {}) {
   requireThat(result?.status === 'PASS' && result.platform === platform && sameCandidate(result.candidate, candidate), `${platform}: missing, failed or stale receipt`);
   requireThat(result.artifact?.sha256?.match(/^[a-f0-9]{64}$/) && result.artifact.files?.length, `${platform}: artifact evidence missing`);
+  if (impact.libraryImport) {
+    const journey = result.libraryImport;
+    const expected = sha(readFileSync(new URL('../../examples/ai-recorder/scripts/fixtures/recorder-test-tone.m4a', import.meta.url)));
+    requireThat(journey?.outcome === 'library-import' && journey.platform === platform &&
+      journey.candidate && sameCandidate(journey.candidate, candidate) && journey.artifact === result.artifact.sha256,
+      platform + ': missing or stale Library Import evidence');
+    if (platform === 'android') {
+      requireThat(journey.airplaneMode === true && journey.noDefaultNetwork === true && journey.coldLaunch === true,
+        'android: missing offline cold launch Library Import evidence');
+    }
+    if (platform === 'web') {
+      requireThat(journey.autoplayDenied === true && journey.cancelWithDetail === true,
+        'web: missing browser controls Library Import evidence');
+    }
+    requireThat(journey.sha256 === expected && /^Import-.+\.m4a$/.test(journey.id) &&
+      Array.isArray(journey.cases) && ['cancel', 'repeat', 'malformed', 'forged', 'damaged', 'save-failure', 'retry', 'offline-playback', 'mov', 'mp4']
+        .every(name => journey.cases.includes(name)), platform + ': incomplete Library Import evidence');
+  }
   const o = result.observation;
   requireThat(result.monitor_started_before_launch === true, `${platform}: pre-launch monitoring evidence missing`);
   requireThat(result.screenshots?.length === (platform === 'web' ? 2 : 1) && result.screenshots.every(s=>s.bytes>8 && /^[a-f0-9]{64}$/.test(s.sha256??'')), `${platform}: screenshot evidence missing`);

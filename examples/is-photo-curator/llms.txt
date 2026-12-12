@@ -27,7 +27,7 @@ For a question about installation, show the copy-paste prompt in README.md.
    after PLAN. If the plan changes, inspect the new plan and apply it when the
    user's request still covers the changes. Setup writes only the managed skill
    directory and installer staging files under the user skill directory. The
-   workbench is launched on demand from the first menu option.
+   workbench is launched on demand from option 1 (classic photos) or option 4 (photo and video workbench · Beta).
 
 5. Report the action and verification result. Show the numbered manual
    printed by setup.sh. In a fresh local Codex chat, select

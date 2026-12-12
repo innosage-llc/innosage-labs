@@ -6,6 +6,35 @@ All CI, builds and startup observations run on the local Mac. GitHub supplies PR
 
 **Implementation checkpoint, not runtime qualification:** offline fixtures, product typecheck/tests, Web export, Swift typecheck and generated Xcode test-target inspection have been exercised. Actual Android/iOS/Web startup green/red observations, screenshots and a first Founder preview are still NOT RUN. Do not merge this implementation until those results and independent exact-head review are available.
 
+## Library Import
+
+For changes to the Recorder entry points, UI, Import logic, adapters, dependencies
+or fixtures selected by [recorderImpact](core.mjs), including changes confined
+to the Import drivers, the aggregate runs the
+[Library journey](import-test/observe.mjs) on each startup artifact. The
+[Recorder guide](../../examples/ai-recorder/docs/platform-parity.md) owns the
+expected outcome. The ordinary candidate command below runs both stages.
+Single-platform startup diagnostics alone leave the journey unverified.
+
+Use a fresh, task-owned Android emulator with an empty Library, SDK platform
+35 and build tools 36.0.0 installed. The test installs a locally signed helper
+to simulate a failed save, removes it and its Downloads fixtures, and restores
+the emulator’s airplane mode. It checks that Android has no default network
+before a cold launch and after playback. The successful recording remains for inspection.
+Use a fresh emulator for a new run. The generated iOS Simulator build blocks
+Recorder HTTP requests during the Import tests and checks the block with a
+local sentinel. Chromium loads the app shell from loopback, blocks external
+requests and disables networking for playback after reopening. It also checks
+autoplay denial and cancellation with a recording open in the wide layout.
+
+Inspect each platform’s `result.json` under `libraryImport`. The aggregate and
+merge controller check revision, artifact, original audio digest, identity and
+completed cases. Keep the build evidence with the change.
+
+The same pickers also import the synthetic MOV and fragmented MP4. Inspect
+the saved movie start and duration in each local store, then check that the
+original M4A is still unchanged.
+
 ## Candidate and commands
 
 Use Node 24 and the existing installed Xcode, CocoaPods, Android SDK/JDK and Google Chrome. This code never installs a toolchain, downloads a browser, grants microphone access, chooses a phone, signs for distribution or requests a provider. `npm ci` and Gradle are offline; missing cached inputs fail. CocoaPods uses the existing local installation with no repo update; missing pods may still need registry access and must fail under any existing network denial.
@@ -18,7 +47,7 @@ node scripts/auto-merge-ci.mjs --repo innosage-llc/innosage-labs --pr <PR> --hea
 
 Preparation requires a clean checkout at that PR head. It verifies GitHub's PR/current-main identities, fetches into this repository, and uses Git's real merge-tree result. Conflicts fail. The deterministic local integration commit has exactly `[current-main, PR-head]` as parents. It is a local test commit, not a published PR head or an actual merge. No old green receipt is imported or reused. Reconcile the PR if base changes the gate scripts, or if head/base advances; prepare and review the updated candidate.
 
-Run the canonical CI/startup-only command (it has no merge capability):
+Run the local checks without merging.
 
 ```sh
 node scripts/recorder-gate/run.mjs --candidate /tmp/labs-candidate.json --output /tmp/labs-gate-new-run --android emulator-5554 --ios-runtime com.apple.CoreSimulator.SimRuntime.iOS-27-2

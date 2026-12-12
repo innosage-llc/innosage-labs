@@ -3,6 +3,17 @@ import { test } from 'node:test';
 import { hasSavedFeedback, microphonePermissionMessage, recordingSavedMessage } from './recordFeedback.ts';
 import { handoffReducer as reduce, initialHandoff, locateRecording } from './libraryHandoff.ts';
 
+import { orderedLibraryRows } from './recording-display.ts';
+
+test('Library order is stable across storage enumeration orders, including ties and unknown dates', () => {
+  const files = [{ uri: 'b', createdAt: 12 }, { uri: 'a', createdAt: 12 },
+    { uri: 'c', createdAt: 15 }, { uri: 'e' }, { uri: 'd', createdAt: NaN }];
+  for (const rows of [files, [...files].reverse()]) {
+    assert.deepEqual(orderedLibraryRows(rows).map(row => row.recording.uri), ['c', 'a', 'b', 'd', 'e']);
+  }
+  assert.equal(files[0].uri, 'b');
+});
+
 const saved = (uri = 'file:///recording-a.m4a') => reduce(initialHandoff, { type: 'saved', uri });
 const view = state => reduce(state, { type: 'view' });
 

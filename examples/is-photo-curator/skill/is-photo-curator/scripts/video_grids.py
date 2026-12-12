@@ -3,12 +3,14 @@ import hashlib
 from collections import defaultdict
 from itertools import islice
 import json
+import math
 import os
 import re
 import subprocess
 import tempfile
 
 import journal
+import video_segments
 from platform_io import Path, is_link, replace_file
 from video_analysis import run_media
 
@@ -43,7 +45,7 @@ def render(path, pixels, columns, rows, width, height):
     return hashlib.sha256(jpg).hexdigest()
 
 
-def candidates(state, cache, extra_ids):
+def candidates(state, cache, extra_ids, discover=False):
     # Nominate only a center seen in the first pass. A bare ID means H1.
     requested = defaultdict(list)
     for spec in extra_ids:
@@ -55,7 +57,11 @@ def candidates(state, cache, extra_ids):
         plan, digest = item.get('segment_plan'), item.get('sha256')
         if not item.get('analysis') or not plan or digest in seen or not re.fullmatch('[0-9a-f]{64}', digest or ''):
             continue
-        if item.get('feedback_text') or (item.get('segments') or {}).get('review_key') == plan['key']:
+        if item.get('preview_unavailable'):
+            continue
+        reviewed = (item.get('discovery', {}).get('key') == plan['key'] if discover else
+                    item.get('feedback_text') or (item.get('segments') or {}).get('review_key') == plan['key'])
+        if reviewed:
             seen.add(digest)
             continue
         identifier = item['id']
@@ -90,8 +96,7 @@ def candidates(state, cache, extra_ids):
         raise ValueError('补看对象不在本轮未复核视频中')
 
 
-def build(state, cache, folder, extra_ids=()):
-    cache, folder = Path(cache), Path(folder)
+def _index(folder):
     index = folder / 'index.json'
     journal.check_parents(index)
     if is_link(index) or is_link(folder / 'index.json.tmp'):
@@ -102,9 +107,15 @@ def build(state, cache, folder, extra_ids=()):
         cached = {sheet['file']: sheet for sheet in previous['sheets']}
     except (ValueError, TypeError, KeyError):
         previous, cached = {}, {}
+    return index, previous, cached
+
+
+def build(state, cache, folder, extra_ids=(), discover=False):
+    cache, folder = Path(cache), Path(folder)
+    index, previous, cached = _index(folder)
     result = {'sheets': [], 'failed': []}
     batches = defaultdict(list)
-    for layout, item in candidates(state, cache, extra_ids):
+    for layout, item in candidates(state, cache, extra_ids, discover):
         batches[layout].append(item)
     for ((width, height), count), batch in batches.items():
         items = iter(batch)
@@ -134,5 +145,112 @@ def build(state, cache, folder, extra_ids=()):
                 result['sheets'].append({'file': path.name, 'digest': digest, 'rows': visible,
                                          'pixels': [width * count, height * len(visible)]})
     if result != previous:
+        journal.save(index, result)
+    return result
+
+
+def _overview(source, duration, spans, focus):
+    """Use real presentation times. Never bridge cuts, dark frames or timestamp gaps."""
+    samples, cuts = video_segments.samples(source)
+    shots = video_segments.describe(samples, cuts, duration)
+    times = [frame['t'] for shot in shots for frame in shot]
+    if not times:
+        return [], []
+    selected = set()
+
+    def spread(available, count):
+        if not available:
+            return
+        first, last = available[0], available[-1]
+        for n in range(count):
+            target = first + n * (last - first) / (count - 1)
+            selected.add(min(available, key=lambda t: abs(t - target)))
+
+    spread(times, min(10, 15 - 3 * len(spans)))
+    for start, end in spans:
+        spread([t for t in times if start <= t < end], 3)
+    for start, end in focus:
+        spread([t for t in times if start <= t < end], 7)
+
+    evidence, windows = [], []
+    for number, shot in enumerate(shots, 1):
+        ids = []
+        for frame in shot:
+            if frame['t'] in selected:
+                fid = 'F' + str(len(evidence) + 1)
+                ids.append(fid)
+                evidence.append(dict(id=fid, at=frame['t'], shot=number))
+        if ids:
+            last = shot[-1]['t']
+            at_end = (last == samples[-1][0] and duration - last <= .36
+                      and not any(last < cut < duration for cut in cuts))
+            end = duration if at_end else min(duration, round(last + .001, 3))
+            windows.append(dict(shot=number, at=shot[0]['t'], end=end, frames=ids))
+    return evidence, windows
+
+
+def build_retention(state, cache, folder, extra_ids=()):
+    """One overview per distinct recording, including previously reviewed clips."""
+    cache, folder = Path(cache), Path(folder)
+    index, previous, cached = _index(folder)
+    requested = defaultdict(list)
+    for spec in extra_ids:
+        identifier, start, end = spec.split(':')
+        requested[identifier].append((float(start), float(end)))
+    result = {'sheets': [], 'failed': []}
+    seen = set()
+    for item in state['items']:
+        plan, digest = item.get('segment_plan'), item.get('sha256')
+        review = item.get('discovery', {})
+        if (not item.get('analysis') or not plan or item.get('preview_unavailable')
+                or review.get('feedback_override') or review.get('trims') or digest in seen
+                or not re.fullmatch('[0-9a-f]{64}', digest or '')):
+            continue
+        identifier = item['id']
+        analysis = item['analysis']
+        duration = analysis['duration']
+        focus = requested.pop(identifier, [])
+        if len(focus) > 2 or any(not 0 <= a < b <= duration or b - a > 30 for a, b in focus):
+            raise ValueError('每条视频最多补看两个范围，每个范围不超过 30 秒且不得越界')
+        seen.add(digest)
+        source = cache / digest / 'play.mp4'
+        journal.check_parents(source)
+        if is_link(source) or not source.is_file():
+            result['failed'].append({'id': identifier, 'frames': []})
+            continue
+        stamp = video_segments.fingerprint_for(source.parent, duration, digest)
+        if video_segments.plan_key(plan, stamp) != plan['key']:
+            raise ValueError('预览已改变，需重新取样')
+        picks = review.get('picks') if review.get('key') == plan['key'] else None
+        spans = [(p['at'], p['end']) for p in (picks or plan['representatives'][:1])[:3]]
+        signature = json.dumps([1, identifier, plan['key'], spans, focus]).encode()
+        path = folder / ('overview-' + hashlib.sha256(signature).hexdigest()[:24] + '.jpg')
+        if is_link(path):
+            raise ValueError('视频预览网格不能是链接')
+        prior = cached.get(path.name)
+        if prior and path.is_file() and journal.digest(path) == prior['digest']:
+            result['sheets'].append(prior)
+            continue
+        try:
+            evidence, windows = _overview(source, duration, spans, focus)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            evidence = []
+        width, height = (130, 200) if analysis['height'] > analysis['width'] else (156, 104)
+        pixels = [tile(source, max(0., f['at'] - .0005), width, height) for f in evidence]
+        missing = [f['id'] for f, data in zip(evidence, pixels) if not data]
+        if not evidence or missing:
+            result['failed'].append({'id': identifier, 'frames': missing})
+            continue
+        if video_segments.fingerprint_for(source.parent, duration, digest) != stamp:
+            raise ValueError('生成复核画面时预览已改变')
+        columns = min(len(pixels), 5)
+        lines = math.ceil(len(pixels) / columns)
+        checksum = render(path, pixels, columns, lines, width, height)
+        row = dict(id=identifier, sha256=digest, key=plan['key'], evidence=evidence, windows=windows)
+        result['sheets'].append(dict(file=path.name, digest=checksum, rows=[row], columns=columns,
+                                     pixels=[columns * width, lines * height]))
+    if requested:
+        raise ValueError('请指定可复核视频的预览网格标识')
+    if result != previous or not index.is_file():
         journal.save(index, result)
     return result

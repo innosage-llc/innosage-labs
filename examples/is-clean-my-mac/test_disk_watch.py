@@ -20,6 +20,61 @@ import disk_watch as watch
 import disk_watch_install as setup
 
 
+class QuickBuildTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = Path(temporary.name).resolve()
+        self.gradle = home / ".gradle/caches/build-cache-1"
+        self.project = home / "Library/Developer/Xcode/DerivedData/Example"
+        self.build = self.project / "Build"
+        for path in (self.gradle, self.gradle.parent / "modules-2", self.build,
+                     self.project / "SourcePackages", self.project / "Index"):
+            path.mkdir(parents=True)
+            (path / "data").write_bytes(b"sample" * 2048)
+        # Scale down the byte threshold to keep the test files small.
+        config = patch.multiple(watch, HOME_DIR=home, GB=10000)
+        config.start()
+        self.addCleanup(config.stop)
+        self.now = datetime.now(timezone.utc).timestamp() + 15 * 86400
+
+    def scan(self):
+        return watch.quick_build_outputs(monotonic() + 5, self.now)
+
+    def test_only_local_output_folders_with_old_writes(self):
+        rows, incomplete = self.scan()
+        self.assertFalse(incomplete)
+        self.assertEqual({row["kind"]: row["path"] for row in rows},
+                         {"Xcode": self.build, "Gradle": self.gradle})
+        self.assertTrue(all(row["status"] == "complete" for row in rows))
+        with patch.object(watch, "GB", 10**9):
+            self.assertEqual(self.scan(), ([], False))
+
+    def test_new_descendant_write_disqualifies_old_folder(self):
+        nested = self.build / "nested"
+        nested.mkdir()
+        file = nested / "data"
+        file.touch()
+        os.utime(file, (self.now, self.now))
+        boundary = int(self.now - 14 * 86400)
+        os.utime(self.gradle / "data", (boundary, boundary))
+        rows, incomplete = self.scan()
+        self.assertFalse(incomplete)
+        self.assertEqual([row["path"] for row in rows], [self.gradle])
+        self.assertAlmostEqual(rows[0]["last_write"], boundary, places=4)
+
+    def test_no_link_traversal_or_partial_recommendations(self):
+        self.build.rename(self.project / "Elsewhere")
+        self.build.symlink_to(self.project / "Elsewhere")
+        (self.gradle / "link").symlink_to(self.project)
+        rows, incomplete = self.scan()
+        self.assertFalse(incomplete)
+        self.assertEqual([row["path"] for row in rows], [self.gradle])
+        with patch.object(watch, "quick_build_measure", side_effect=PermissionError):
+            self.assertEqual(self.scan(), ([], True))
+        self.assertEqual(watch.quick_build_outputs(monotonic() - 1, self.now), ([], True))
+
+
 class DiskWatchTests(unittest.TestCase):
     def sample(self, at, free=80, simulator=40, status="complete", mole="Mole synthetic"):
         return {
@@ -69,12 +124,16 @@ class DiskWatchTests(unittest.TestCase):
             deadline = monotonic() + 10
             with patch.multiple(watch, HOME_DIR=home, WATCHED={"Simulator devices": devices,
                                 "Home Git database": git}), patch.object(watch, "probe_command", probe), \
-                    patch.object(watch, "docker_cache", return_value=("20 GB", "12 GB (60%)")):
+                    patch.object(watch, "docker_cache", return_value=("20 GB", "12 GB (60%)")), \
+                    patch.object(watch, "quick_probes", return_value={"Build outputs": ([], False),
+                                 "Open files": None, "Trash": (0, "complete"), "iOS runtimes": []}):
                 report, sizes = watch.urgent_report("mo", 30 * watch.GB, deadline)
             self.assertEqual(len(command_deadlines), 4)
             self.assertEqual(len(set(command_deadlines)), 1)
             self.assertLess(command_deadlines[0], deadline)
             self.assertIn("Urgent disk triage", report)
+            self.assertIn("**Trash**", report)
+            self.assertIn("No qualifying images", report)
             self.assertIn("CI workspace | — | Timed out", report)
             self.assertIn("Home Git directory | 0.0 GB | Partial lower bound", report)
             self.assertIn(uuid, report)
@@ -170,6 +229,7 @@ class DiskWatchTests(unittest.TestCase):
             stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
             folder_scan = stack.enter_context(patch.object(
                 watch, "startup_folder_scan", return_value=(scan, [apps, private, documents, library])))
+            stack.enter_context(patch.object(watch, "quick_runtimes", return_value=[]))
             which = stack.enter_context(patch.object(watch.shutil, "which", return_value=None))
             stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage", "--timeout", "180"]))
             stack.enter_context(redirect_stdout(StringIO()))
@@ -429,6 +489,7 @@ class DiskWatchTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
                 patch.object(watch, "startup_storage", return_value=storage), \
                 patch.object(watch, "monotonic", return_value=10), \
+                patch.object(watch, "probe_command", side_effect=subprocess.TimeoutExpired("simctl", 5)) as runtime, \
                 patch.object(watch, "startup_folder_scan", return_value=({root: (20 * watch.GB, "partial")}, [])) as native, \
                 patch.object(watch, "bounded_mole_scan", side_effect=[
                     ({"bytes": 3 * watch.GB, "status": "partial"}, {}),
@@ -437,11 +498,67 @@ class DiskWatchTests(unittest.TestCase):
             watch.usage("mo", None, 10)
             report = (Path(directory) / "latest-usage.md").read_text()
         native.assert_called_once_with(root, 59.5)
+        runtime.assert_called_once_with(["/usr/bin/xcrun", "simctl", "runtime", "list", "-j"], 69.5, 5)
+        self.assertIn("Inventory unavailable", report)
         self.assertEqual(mole.call_count, 2)
         self.assertTrue(all(call.args[2:] == (69.5, 20) for call in mole.call_args_list))
         self.assertIn("timed out", report)
         self.assertIn("at least 3.0 GB", report)
         self.assertIn("| **Unattributed volume space** | 20.0 GB | 50%", report)
+
+    def test_plain_usage_highlights_trash_and_old_image_before_ranking_without_mole(self):
+        root = Path("/System/Volumes/Data")
+        trash = root / "Users/Example/.Trash"
+        large = [root / f"Folder{i}" for i in range(10)]
+        readings = {path: (10 * watch.GB, "complete") for path in large}
+        readings.update({root: (103 * watch.GB, "complete"), trash: (3 * watch.GB, "complete")})
+        storage = {"root": root, "total": 200 * watch.GB, "available": 67 * watch.GB, "volume_used": 103 * watch.GB}
+        image = (7_250_000_000, datetime(2027, 2, 3).date(), "17.2", "A1", "example")
+        with TemporaryDirectory() as directory, ExitStack() as stack:
+            stack.enter_context(patch.multiple(watch, DATA_DIR=Path(directory), HOME_DIR=Path("/Users/Example")))
+            stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
+            stack.enter_context(patch.object(watch, "startup_folder_scan", return_value=(readings, large + [trash])))
+            stack.enter_context(patch.object(watch, "quick_runtimes", return_value=[image]))
+            stack.enter_context(patch.object(watch.shutil, "which", return_value=None))
+            stack.enter_context(patch.object(watch.sys, "platform", "darwin"))
+            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage"]))
+            output = stack.enter_context(redirect_stdout(StringIO()))
+            watch.main()
+            report = (Path(directory) / "latest-usage.md").read_text()
+            self.assertEqual(output.getvalue(), report)
+        review, table = report.split("| Location | Size | Details |")
+        self.assertLess(review.index("67.0 GB available"), review.index("**Trash** · 3 GB"))
+        self.assertIn("iOS 17.2 simulator runtime", review)
+        self.assertIn("7.25 GB image · last used 2027-02-03 · no devices in this account", review)
+        self.assertIn("Other scanned folders and files | 3.0 GB", table)
+        self.assertNotIn("7.25 GB", table)
+        self.assertNotIn("Unattributed volume space", table)
+
+    def test_trash_evidence_preserves_partial_empty_and_unknown(self):
+        for measurement, expected in (((None, "unavailable"), "Size unknown"),
+                                      ((None, "time limit"), "timed out"),
+                                      ((0, "partial"), "Size unknown"),
+                                      ((0, "complete"), "Empty in this account"),
+                                      ((80_000_000, "partial"), "At least 80 MB")):
+            with self.subTest(measurement=measurement):
+                report = "\n".join(watch.usage_review(measurement, []))
+                self.assertIn(expected, report)
+                self.assertIn("No qualifying images", report)
+                self.assertNotIn("Inventory unavailable", report)
+
+    def test_usage_review_does_not_double_count_trash_in_ranking(self):
+        root = Path("/")
+        trash = Path("/Users/Example/.Trash")
+        storage = {"root": root, "total": 50 * watch.GB, "available": 20 * watch.GB, "volume_used": 10 * watch.GB}
+        readings = {root: (9 * watch.GB, "partial"), trash: (8 * watch.GB, "complete")}
+        with patch.object(watch, "HOME_DIR", trash.parent), patch.object(watch, "startup_storage", return_value=storage), \
+                patch.object(watch, "startup_folder_scan", return_value=(readings, [trash])), \
+                patch.object(watch, "quick_runtimes", side_effect=PermissionError):
+            report = "\n".join(watch.startup_usage(1, 60))
+        self.assertIn("**Trash** · 8 GB", report)
+        self.assertIn("Inventory unavailable", report)
+        self.assertIn("Other scanned folders and files | 1.0 GB", report)
+        self.assertIn("**Unattributed volume space** | 1.0 GB", report)
 
     def test_folder_scan_keeps_home_subfolders_out_of_the_root_sum(self):
         with TemporaryDirectory() as directory:
@@ -485,8 +602,9 @@ class DiskWatchTests(unittest.TestCase):
                    for name, size in (("First", 6), ("Second", 5))]
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
              patch.object(watch, "scan", return_value=({"status": "unmarked", "bytes": 12 * watch.GB}, {"entries": entries})) as scan, \
-             patch("builtins.print"):
+             patch.object(watch, "quick_runtimes") as runtimes, patch("builtins.print"):
             watch.usage("mo", "/example", 1, 90)
+            runtimes.assert_not_called()
             scan.assert_called_once()
             self.assertEqual(scan.call_args.args, ("mo", Path("/example")))
             self.assertEqual(scan.call_args.kwargs["timeout"], 90)
@@ -663,14 +781,14 @@ class DiskWatchTests(unittest.TestCase):
     def test_help_shows_only_discovery_options_without_running_tools(self):
         with patch.object(watch.sys, "argv", ["disk_watch.py", "help"]), \
              patch.object(watch, "run") as run, patch.object(watch, "probe_command") as probe, \
-             patch("builtins.print") as show:
+             patch.object(watch, "monitor_config", return_value=None), patch("builtins.print") as show:
             watch.main()
             run.assert_not_called()
             probe.assert_not_called()
             manual = show.call_args.args[0]
             self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
             items = [line.split()[0] for line in manual.splitlines() if line.startswith("  ")]
-            self.assertEqual(items, ["usage", "candidates", "update"])
+            self.assertEqual(items, ["quick", "usage", "candidates", "update", "monitor"])
 
     def test_update_and_install_use_the_same_verified_installer(self):
         for command in ("update", "install"):
@@ -678,7 +796,7 @@ class DiskWatchTests(unittest.TestCase):
                  patch.object(watch.sys, "argv", ["disk_watch.py", command, "--plan"]), \
                  patch.object(setup, "install") as install:
                 watch.main()
-                install.assert_called_once_with("mo", None, False, True, None, None)
+                install.assert_called_once_with("mo", None, False, True, None, None, None)
 
 
 class DiskWatchInstallTests(unittest.TestCase):
@@ -830,6 +948,135 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.assertFalse(saved["RunAtLoad"])
         self.assertTrue(any(call.args[0][:2] == ["/bin/launchctl", "bootstrap"]
                             for call in self.run.call_args_list))
+
+
+class QuickSpaceTests(unittest.TestCase):
+    def test_primary_command_is_quick_and_read_only(self):
+        with patch.object(watch.sys, "platform", "darwin"), patch.object(watch, "quick_space") as preview:
+            for args, timeout in (([], 20), (["--timeout", "40"], 40)):
+                with patch.object(watch.sys, "argv", ["disk_watch.py", "quick"] + args):
+                    watch.main()
+                preview.assert_called_with(timeout, None, None, None, False, [])
+
+    def test_runtime_needs_device_evidence_last_use_and_newer_ready_version(self):
+        old = "00000000-0000-4000-8000-000000000001"
+        new = "00000000-0000-4000-8000-000000000002"
+        key = "com.apple.CoreSimulator.SimRuntime.iOS-17-0"
+        earlier = dict(platformIdentifier="com.apple.platform.iphonesimulator", state="Ready",
+                       version="17.0", build="A1", identifier=old, runtimeIdentifier=key, deletable=True,
+                       lastUsedAt="2028-01-01T00:00:00Z", sizeBytes=8 * watch.GB)
+        current = dict(earlier, version="18.0", identifier=new, build="B1",
+                       runtimeIdentifier="com.apple.CoreSimulator.SimRuntime.iOS-18-0")
+        now = datetime(2030, 1, 1, tzinfo=timezone.utc).timestamp()
+
+        def collect(devices, first=earlier, second=current):
+            def runner(argv, limit):
+                self.assertIn("list", argv)
+                if "devices" in argv:
+                    return json.dumps({"devices": devices})
+                return json.dumps({old: first, new: second})
+            return watch.quick_runtimes(runner, now)
+
+        self.assertEqual(collect({key: []})[0][-1], old)
+        for devices in ({}, {key: None}, {key: [{"state": "Shutdown"}]}):
+            self.assertEqual(collect(devices), [])
+        for overrides in ({"lastUsedAt": None}, {"lastUsedAt": "2029-12-01T00:00:00Z"}, {"deletable": False}):
+            self.assertEqual(collect({key: []}, dict(earlier, **overrides)), [])
+        self.assertEqual(collect({key: []}, second=dict(current, state="Unavailable")), [])
+        self.assertEqual(collect({key: []}, second=dict(current, version="17.0.0")), [])
+
+    def test_runtime_fallback_requires_apple_signature_and_only_reads_inventory(self):
+        def runner(argv, limit):
+            if argv[0] == "/usr/bin/xcrun":
+                raise subprocess.CalledProcessError(1, argv)
+            if argv[0] == "/usr/bin/codesign":
+                self.assertIn("-R=anchor apple", argv)
+                return ""
+            self.assertTrue(argv[0].startswith("/Library/Developer/PrivateFrameworks/"))
+            self.assertIn("list", argv)
+            return '{"devices":{}}' if "devices" in argv else '{}'
+
+        self.assertEqual(watch.quick_runtimes(runner, 0), [])
+        calls = []
+
+        def rejected(argv, limit):
+            calls.append(argv[0])
+            raise subprocess.CalledProcessError(1, argv)
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            watch.quick_runtimes(rejected, 0)
+        self.assertEqual(calls, ["/usr/bin/xcrun", "/usr/bin/codesign"])
+
+    def report(self, opened, downloads):
+        rows = [dict(path=Path(f"/example/{name}"), bytes=size * watch.GB,
+                     last_write=0, status="complete", kind="Gradle")
+                for name, size in (("busy", 20), ("out", 4), ("more", 3), ("small", 1))]
+        with ExitStack() as stack:
+            mocks = dict(quick_trash=(None, "unavailable"), quick_brew={"status": "complete", "count": 2, "bytes": 12_300_000, "note": "Preview"},
+                         quick_build_outputs=(rows, True), quick_runtimes=[], candidate_installers=downloads,
+                         candidate_open_paths=opened, startup_available=30 * watch.GB)
+            for key, value in mocks.items():
+                stack.enter_context(patch.object(watch, key, return_value=value))
+            report = stack.enter_context(redirect_stdout(StringIO()))
+            watch.quick_space(20)
+        return report.getvalue()
+
+    def test_quick_separates_estimates_skips_busy_and_limits_measured_items(self):
+        installer = watch.Candidate(Path("/example/old.pkg"), 0, "Recorded use", "6.0 GB",
+                                    "Installer", "Review", 6 * watch.GB, "complete")
+        out = self.report({Path("/example/busy/file")}, [installer])
+        self.assertIn("Homebrew estimate · 12.3 MB", out)
+        self.assertIn("30.0 GB available", out)
+        self.assertLess(out.index("old.pkg"), out.index("/example/out"))
+        self.assertIn("/example/more", out)
+        self.assertNotIn("/example/busy", out)
+        self.assertNotIn("/example/small", out)
+        self.assertIn("incomplete", out)
+
+    def test_quick_preserves_estimates_if_downloads_and_open_file_checks_fail(self):
+        out = self.report(None, None)
+        self.assertIn("12.3 MB", out)
+        self.assertNotIn("/example/", out)
+        self.assertIn("Withholding", out)
+        self.assertIn("Unavailable checks · Open files, Installers", out)
+
+
+class QuickBrewTests(unittest.TestCase):
+    def preview(self, text):
+        def runner(argv, timeout, env):
+            self.assertEqual(argv, ["/example/brew", "cleanup", "--dry-run"])
+            self.assertEqual(env["HOMEBREW_NO_AUTO_UPDATE"], "1")
+            self.assertEqual(env["HOMEBREW_NO_ANALYTICS"], "1")
+            self.assertGreater(timeout, 0)
+            return text
+
+        with patch.object(watch.shutil, "which", return_value="/example/brew"):
+            return watch.quick_brew(runner)
+
+    def test_uses_homebrew_summary_without_exposing_item_names(self):
+        rows = "Would remove: /private/example (1GB)\nWould prune 3 files from: /example\n"
+        for value, expected in (("12.3MB", 12_300_000), ("4 KB", 4000), ("1.2GB", 1_200_000_000), ("512B", 512)):
+            with self.subTest(value=value):
+                result = self.preview(rows + f"==> This operation would free approximately {value} of disk space.\n")
+                self.assertEqual((result["status"], result["bytes"], result["count"]), ("complete", expected, 2))
+                self.assertNotIn("/example", result["note"])
+
+    def test_missing_totals_are_unknown_unless_preview_empty(self):
+        self.assertEqual(self.preview("")["bytes"], 0)
+        summary = "==> This operation would free approximately 2GB of disk space.\n"
+        for text in ("Would remove: /example (2GB)", summary * 2, "Unrecognized format"):
+            result = self.preview(text)
+            self.assertEqual(result["status"], "partial")
+            self.assertIsNone(result["bytes"])
+
+    def test_missing_or_timed_out_homebrew_is_unavailable(self):
+        with patch.object(watch.shutil, "which", return_value=None):
+            self.assertEqual(watch.quick_brew(None)["status"], "unavailable")
+        with patch.object(watch.shutil, "which", return_value="/example/brew"), \
+                patch.object(watch, "probe_command", side_effect=subprocess.TimeoutExpired("brew", 15)):
+            result = watch.quick_brew(watch.probe_command)
+            self.assertEqual(result["status"], "unavailable")
+            self.assertIsNone(result["bytes"])
 
 
 if __name__ == "__main__":

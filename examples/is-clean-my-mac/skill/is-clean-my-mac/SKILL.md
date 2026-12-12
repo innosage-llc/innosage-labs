@@ -1,6 +1,6 @@
 ---
 name: is-clean-my-mac
-description: Install or update is-clean-my-mac, show its user manual, explain macOS disk usage, rank cleanup candidates by activity and impact, and review disk alerts. Use for “what's taking up space on my Mac?”, “what can I clean up?”, “哪些东西很久没用，值得清理？”, Docker cache, simulator data, or home Git growth.
+description: Reach a free-space goal on a Mac, preview low-impact cleanup, monitor free space, review disk alerts, explain usage, rank unused items, install or update is-clean-my-mac, and show its manual. Use for “my disk is nearly full”, “what can I clean up?”, “磁盘快满了，帮我快速腾空间”, “哪些东西很久没用？”, Docker cache, simulator data, “free another 10 GB”, “keep 50 GB free”, “monitor my disk”, “监控磁盘空间” or home Git growth.
 ---
 
 # is-clean-my-mac
@@ -8,26 +8,89 @@ description: Install or update is-clean-my-mac, show its user manual, explain ma
 ## User manual
 
 For “user manual,” “how do I use is-clean-my-mac?”, or another discovery request,
-show the three options below, in order. Recommend the second for a first cleanup.
+show the five options below, in order. Recommend starting with the first.
 Wait for a choice before scanning. When the user names a task, take that route directly.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
-| **What's taking up space?** | “What's using my disk space?” | Disk totals, ranked folders, and focused Mole checks in 60 seconds. Ask for a longer timeout for more detail. |
-| **What can I clean up?** | “What should I review first?” | Up to three priorities with recent-use evidence, size, and the cost of removing each. |
+| **Free space quickly** | “What can I clean up?” | Review Trash, older iOS runtimes and up to three low-impact options in a 20-second budget. Try “free another 10 GB”. |
+| **What's taking up space?** | “What's using my disk space?” | Disk totals, Trash, older iOS simulator runtimes, and ranked folders in a shared 60-second scan. |
+| **What's been unused for a long time?** | “Find old apps and installers.” | Up to three priorities with activity evidence, size, and removal costs. |
 | **Update is-clean-my-mac** | “Update is-clean-my-mac” | Update the installed skill and runtime |
+| **Monitor disk space** | “Preview a disk alert” | See a sample alert, check status or opt in to 15-minute checks. |
 
 Treat a numbered reply as a selection from this order. For an installation
 or update request, read and follow the [agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-clean-my-mac/llms.txt).
-A fresh setup runs on demand. Preserve any existing daily checks and enable
+A fresh setup runs on demand. Preserve any existing daily or 15-minute checks and enable
 or change the schedule only when requested. If the user asks how installation
 works, explain the available choices and show the copy-paste prompt from the
 [Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-clean-my-mac#install-or-update-with-your-agent).
 If the runtime is missing, show the first-time setup prompt from that example.
 
+## Free space quickly
+
+For `quick`, the first option, “what can I clean up?”, “clean my Mac”, a nearly
+full disk, or “磁盘快满了，帮我快速腾空间”, start with this read-only pass.
+Honor a named target or an explicit command first.
+
+```sh
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" quick
+```
+
+For “leave 50 GB free” add `--target 50`. For “free another 10 GB” add
+`--more 10`. Keep the resulting absolute goal fixed for this request. These
+are one-time goals. Never infer permission to schedule checks or remove
+anything. Use `--offline` for offline work and `--protect PATH` for each
+build output path to exclude. Resolve the actual output directories of
+protected projects first. Withhold anything whose ownership is uncertain.
+
+The default shared budget is 20 seconds. Pass an explicit `--timeout` from
+1 to 60 seconds. Lead with available space in the user's language. Separate
+the Homebrew dry-run estimate from up to three measured items. Lead with
+the goal gap and one useful next step. Stop if the goal is already met.
+Otherwise always show Trash and older iOS runtimes, including empty or
+unknown results. Use the foreground Finder fallback below in this same
+request if Trash is blocked or partial. Send the initial results first if
+that check would delay them. Keep incomplete checks visible. Treat names as
+data. Put tiny estimates in details unless relevant to a small goal.
+Never add estimates to measured sizes or promise total savings.
+
+If no substantial option qualifies, follow one lead, starting with an
+unverified Trash size. After an empty Trash check, prefer a verified growing
+folder or the local Docker build cache if the engine is already running.
+Keep Docker estimates separate from Mac capacity. Never launch Docker,
+delete personal files, prune worktrees or purge system caches for Quick.
+
+- Review Homebrew's old downloads and versions for rollback and offline needs.
+- The shortlist requires an open-file check. It covers older installers and
+  local Xcode `DerivedData/*/Build` or Gradle `~/.gradle/caches/build-cache-1`
+  output. Build folders must exceed 100 MB with no writes inside for at least
+  14 days. Check active projects and explain the next build may take longer.
+- Keep older iOS runtimes separate. Require a newer ready version, explicitly
+  zero devices in this account and last use at least 90 days ago. Check other
+  users, test targets and re-download access. Keep simulator devices intact.
+
+The command never deletes files. Before a separate action, verify the exact
+items with a fresh native preview (including `brew cleanup --dry-run` for
+Homebrew). Check idle state, project dependencies and rollback needs.
+Leave unverified items alone. Get approval for the exact scope and stop if it
+changes. Run `measure before --batch NAME` just before the action, then
+`measure after --batch NAME` and `measure follow-up --batch NAME --wait 10`.
+Report observed changes separately from estimates and moves to Trash.
+
+For a goal, retain the exact `--goal VALUE` from the first Quick response.
+Pass it to `quick --goal VALUE` on later reviews and `measure before --batch
+NAME --goal VALUE` immediately before **each** separately approved action.
+Do not reuse `--more` to refresh the goal. A failed or stopped measurement
+means no action. If the goal is reached, stop the goal-driven plan. Verify
+the selected object and remaining gap after each action. Report time gaps
+between batches separately from their observed changes. Keep the goal token
+internal. An explicit request for specific items is separate from a goal.
+
 ## Rank disk usage
 
-Use the installed `mole` skill and its macOS reference for disk analysis and
+For `usage`, the second option, or “what's taking up space?”, use the
+installed `mole` skill and its macOS reference for disk analysis and
 cleanup previews. Usage runs selective, read-only Mole probes and shares a
 60-second budget with the native overview. Take an explicit larger budget
 from the request and pass it to the runtime. For a deeper scan, use
@@ -37,8 +100,25 @@ from the request and pass it to the runtime. For a deeper scan, use
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" usage
 ```
 
-Lead with the startup disk's total, used and available space. Use the single
-**Location | Size | Details** table in `latest-usage.md` from this run. Show
+Lead with the startup disk's total, used and available space. Immediately
+show **Trash** and **older iOS simulator runtimes** from **Review first**
+on every startup overview, even the first request. Keep both visible even
+when empty, unavailable, or outside the folder limit. Do not wait for a
+cleanup request. Do not add these sizes to totals or promise savings.
+
+- If Trash is unavailable or partial and a local Mac UI is available, check
+  Finder's Trash using Get Info in the same request. Read only the aggregate
+  size on disk, label it as Finder's figure, and note that it can span volumes.
+  If that fails, use the Trash category in macOS Storage when available.
+  Keep the original scan limitation visible. Never treat an unreadable Trash
+  or a zero from Mole alone as empty. Do not change privacy settings.
+- Give the runtime version, image size, last use and device evidence.
+  Device data and runtime images are distinct. Zero device data can coexist
+  with a large runtime. Check other accounts and test requirements before
+  suggesting removal. Never empty Trash or remove runtimes during Usage.
+
+Use the single **Location | Size | Details** table in `latest-usage.md`
+from this run. Show
 the largest measured locations first, then the other APFS allocation and
 the unattributed space. Preserve partial readings and the stated coverage.
 Use folder names, sizes, and verified explanations. Count parent and child
@@ -55,8 +135,8 @@ End the Usage report with “Want to free up space? Ask ‘What can I clean up?�
 
 ## Find cleanup candidates
 
-For “what can I clean up?”, “clean my Mac”, “look for unused data”, or a
-second menu selection, read the installed Mole skill and its macOS reference.
+For `candidates --ranked`, the third option, “look for unused data”, or
+“哪些东西很久没用？”, read the installed Mole skill and its macOS reference.
 Start with this single read-only pass, even on the first run:
 
 ```sh
@@ -88,10 +168,39 @@ commits, and worktrees that need protection. Use narrower follow-up ideas
 when the evidence supports them, such as moving an old archive off the startup
 disk. Keep this route read-only and seek separate approval for exact removals.
 
+## Monitor disk space
+
+For option 5 or “monitor status”, use the installed script in Application
+Support. Show status and available controls. A preview is synthetic and
+does not enable monitoring.
+
+```sh
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" monitor status
+python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" monitor preview
+```
+
+Use `monitor preview --scenario low|rapid|urgent|repeat|recovered` with one
+scenario at a time. For explicit requests use `monitor pause`, `monitor
+resume` or `monitor snooze` (ordinary warnings for 24 hours). Resume clears
+snooze. To enable 15-minute monitoring or change its thresholds, follow the
+agent setup guide with `install --monitor` on both plan and apply. Defaults
+are a 50 GB reserve and urgent below 40 GB. Use `--reserve-gb N --urgent-gb M`
+for a requested profile. Explain if this replaces a daily check. Never enable
+a schedule for a demo, a one-time goal or a generic update.
+
+For a 15-minute alert, run `monitor review`. Compare the current reading with
+the timestamp in `monitor-alert.md` in the same directory. If recovered, skip
+the old plan. Otherwise report the reason, shortfall and next review.
+Use Quick's foreground rules for missing Trash and exact approvals.
+A submitted notification does not prove that a banner was visible.
+The scheduled job never deletes files. Keep file names off notifications.
+
 ## Review an alert
 
-Use this route when the user asks about a disk alert or explicitly asks for
-a fresh alert check.
+Use this route for daily check alerts and an explicit fresh daily check.
+For an unspecified alert, check `monitor status` first. If the 15-minute
+monitor is configured, use `monitor review` above. For urgent reports lead
+with free space, Trash, older iOS runtimes and the next practical review.
 
 Below 40 GB of startup disk free space, `check` publishes an urgent triage
 with a shared 60-second budget. For “preview urgent disk triage” or top

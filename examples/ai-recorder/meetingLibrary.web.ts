@@ -1,3 +1,5 @@
+import type { ImportSelection } from './libraryImport';
+import { subtitleBlobMedia } from './subtitleVideo.ts';
 import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
@@ -44,57 +46,95 @@ export async function readMeetingEntry(uri: string): Promise<AudioEntry> {
 }
 export async function readMeetingAudio(uri: string) { return (await readMeetingEntry(uri)).content; }
 
-export async function importMeeting(file: globalThis.File, signal?: AbortSignal) {
-  const sourceName = file.name;
-  let subtitleOffsetMs: number | undefined;
-  let subtitleVideoDurationMs: number | undefined;
-  if (/\.(mov|mp4)$/i.test(sourceName)) {
-    const { extractSubtitleAudio, subtitleBlobMedia } = await import('./subtitleVideo');
-    const { subtitleMediaMessage } = await import('./subtitleMediaErrors');
-    try {
-      const audio = await extractSubtitleAudio(subtitleBlobMedia(file), signal);
-      subtitleOffsetMs = audio.offsetMs;
-      subtitleVideoDurationMs = audio.durationMs;
-      file = new File([audio.buffer], sourceName.replace(/\.[^.]+$/, '.m4a'), { type: 'audio/mp4' });
-    } catch (error) { throw new Error(subtitleMediaMessage(error)); }
-  }
-  if (!/\.m4a$/i.test(file.name) || !file.size) throw new Error('Choose a non-empty M4A audio file.');
-  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') throw new Error('Choose a playable M4A audio file.');
-  const { Input, BlobSource, MP4 } = await import('mediabunny');
-  const input = new Input({ formats: [MP4], source: new BlobSource(file) });
-  try {
-    if ((await input.getVideoTracks()).length || !(await input.getPrimaryAudioTrack())) {
-      throw new Error('Choose an audio-only M4A file. This file contains video or has no audio track.');
-    }
-  } finally { input.dispose(); }
-  const url = URL.createObjectURL(file);
+// A muted, detached decoder keeps the current Library player untouched.
+async function probeAudio(file: Blob, signal: AbortSignal) {
   const player = new Audio();
+  player.muted = true;
+  const url = URL.createObjectURL(file);
   try {
-    const duration = await new Promise<number>((resolve, reject) => {
-      const timer = setTimeout(() => { cleanup(); reject(new Error('Could not read this audio. Try another M4A file.')); }, 12000);
-      function cleanup() { clearTimeout(timer); player.onloadeddata = null; player.onerror = null; }
-      player.onloadeddata = () => {
-        const seconds = player.duration;
-        cleanup();
-        if (Number.isFinite(seconds) && seconds > 0) resolve(Math.round(seconds * 1000));
-        else reject(new Error('This M4A has no playable audio.'));
+    return await new Promise<{ decoded: boolean; durationMillis?: number }>(resolve => {
+      function finish(decoded: boolean) {
+        clearTimeout(timer);
+        clearInterval(poll);
+        signal.removeEventListener('abort', abort);
+        resolve({ decoded, durationMillis: decoded ? Math.round(player.duration * 1000) : undefined });
+      }
+      const abort = () => finish(false);
+      let autoplayBlocked = false;
+      const check = () => {
+        const bytes = (player as HTMLAudioElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount;
+        // Autoplay permission is separate from decoding. When playback is blocked,
+        // preloading must still supply a frame, with decoded bytes where reported.
+        if ((autoplayBlocked || player.currentTime > 0) && player.readyState >= player.HAVE_CURRENT_DATA &&
+            (bytes === undefined || bytes > 0) && Number.isFinite(player.duration) && player.duration > 0) finish(true);
+        else if (player.ended || player.error) finish(false);
       };
-      player.onerror = () => { cleanup(); reject(new Error('This M4A has no playable audio.')); };
+      const timer = setTimeout(abort, 12000);
+      const poll = setInterval(check, 50);
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) return abort();
+      player.onended = check;
+      player.onerror = abort;
       player.preload = 'auto';
       player.src = url;
+      void player.play().then(check, error => {
+        if (error?.name !== 'NotAllowedError') return abort();
+        autoplayBlocked = true;
+        check();
+      });
     });
-    signal?.throwIfAborted();
-    const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
-    const entry: AudioEntry = {
-      name, content: file.slice(0, file.size, 'audio/mp4'), durationMillis: duration, label: sourceName,
-      subtitleOffsetMs, subtitleVideoDurationMs, recordedAt: null,
-    };
-    await transaction('files', 'readwrite', files => files.add(entry, name));
-    return recordingPrefix + name;
   } finally {
-    player.removeAttribute('src'); player.load(); URL.revokeObjectURL(url);
+    player.onended = player.onerror = null;
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    URL.revokeObjectURL(url);
   }
+}
+
+function selectedMedia(file: globalThis.File): ImportSelection {
+  let content = file.slice(0, file.size, 'audio/mp4');
+  return {
+    name: file.name,
+    media: subtitleBlobMedia(file),
+    probe(video, signal) {
+      if (video) content = new Blob([video.buffer], { type: 'audio/mp4' });
+      return probeAudio(content, signal);
+    },
+    async commit(name, video, durationMillis, signal) {
+      const entry: AudioEntry = {
+        name, content, durationMillis, label: file.name, recordedAt: null,
+        subtitleOffsetMs: video?.offsetMs, subtitleVideoDurationMs: video?.durationMs,
+      };
+      await transaction('files', 'readwrite', files => {
+        signal.throwIfAborted();
+        return files.add(entry, name);
+      });
+    },
+  };
+}
+
+export function pickBrowserImport(input: HTMLInputElement, signal: AbortSignal) {
+  return new Promise<ImportSelection | undefined>((resolve, reject) => {
+    const cleanup = () => {
+      input.removeEventListener('change', change);
+      input.removeEventListener('cancel', cancel);
+      signal.removeEventListener('abort', cancel);
+      input.value = '';
+    };
+    const change = () => {
+      const file = input.files?.[0];
+      cleanup();
+      resolve(file && selectedMedia(file));
+    };
+    const cancel = () => { cleanup(); resolve(undefined); };
+    input.value = '';
+    input.addEventListener('change', change);
+    input.addEventListener('cancel', cancel);
+    signal.addEventListener('abort', cancel);
+    try { input.click(); }
+    catch (error) { cleanup(); reject(error); }
+  });
 }
 
 export async function copyMeetingForTranscription(uri: string, plainRevision?: string) {

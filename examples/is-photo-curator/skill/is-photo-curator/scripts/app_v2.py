@@ -9,11 +9,10 @@ import subprocess
 import threading
 import time
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 import journal
 import feedback
-import video_review
 import operations
 import reconcile
 import scan
@@ -29,6 +28,18 @@ REVISION_FILE = HERE / 'package.revision'
 LOADED_REVISION = REVISION_FILE.read_text() if REVISION_FILE.is_file() else None
 LOCK = threading.RLock()
 TOKEN = secrets.token_urlsafe(32)
+
+
+def video_api():
+    try:
+        import video_review
+    except (ImportError, SyntaxError) as error:
+        raise RuntimeError('视频选片模块不可用，请检查安装。') from error
+    return video_review
+
+
+def has_videos(data):
+    return 'video_review' in data or any(i['kind'] == 'video' for i in data['items'])
 
 
 def set_selection(item, selection, edited):
@@ -138,7 +149,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_bytes(self,status,body,content_type='application/json; charset=utf-8'):
         self.send_response(status); self.send_header('Content-Type',content_type)
         self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.send_header('Content-Length',str(len(body)))
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Changing desks cancels any outstanding thumbnail requests.
+            self.close_connection = True
     def respond(self,status,obj): return self.send_bytes(status,json.dumps(obj,ensure_ascii=False).encode())
     def stream_live(self, photo_id):
         if len(photo_id)!=20 or any(c not in '0123456789abcdef' for c in photo_id): return self.send_error(404)
@@ -187,31 +204,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(block); remaining-=len(block)
             except (BrokenPipeError,ConnectionResetError): pass
     def do_GET(self):
-        path=urlparse(self.path).path; base='/'+TOKEN+'/'
+        parts=urlparse(self.path)
+        path=parts.path; base='/'+TOKEN+'/'
         if path==base:
+            query = parse_qs(parts.query, keep_blank_values=True)
+            player = b''
+            if query.get('video') == ['1']:
+                player = b'<script src="video-review.js"></script>'
             page=(ASSETS/'review_v2.html').read_bytes().replace(
                 b'</body>', b'<link rel="stylesheet" href="feedback-picker.css"><link rel="stylesheet" href="feedback.css">'
-                b'<script src="live.js"></script><script src="video-review.js"></script>'
+                b'<script src="live.js"></script>' + player +
                 b'<script src="feedback-picker.js"></script><script src="feedback.js"></script></body>')
+            if query.get('next') == ['1']:
+                page = page.replace(b'<html ', b'<html data-next ', 1)
+                if player:
+                    page = page.replace(b'video-review.js', b'next-video.js').replace(b'video-review.css', b'next-video.css')
             return self.send_bytes(200,page,'text/html; charset=utf-8')
         if path == base + 'feedback':
             try:
                 return self.respond(200, feedback.inbox())
             except (RuntimeError, OSError, ValueError, KeyError, TypeError):
                 return self.respond(409, {'error': '暂时无法读取反馈，请刷新工作台。'})
-        if path in {base + f for f in ('feedback.css', 'feedback-picker.css', 'feedback.js', 'feedback-picker.js')}:
+        if path in {base + f for f in ('feedback.css', 'feedback-picker.css', 'feedback.js', 'feedback-picker.js',
+                                       'video-review.js', 'video-review.css', 'next-video.js', 'next-video.css')}:
             mime = 'text/css' if path.endswith('.css') else 'text/javascript'
             return self.send_bytes(200, (ASSETS / path[len(base):]).read_bytes(), mime + '; charset=utf-8')
-        if path == base + 'video-review.js':
-            return self.send_bytes(200, (ASSETS / 'video-review.js').read_bytes(), 'text/javascript; charset=utf-8')
-        if path == base + 'video-review.css':
-            return self.send_bytes(200, (ASSETS / 'video-review.css').read_bytes(), 'text/css; charset=utf-8')
         if path == base + 'video-state':
-            return self.respond(200, video_review.read())
+            try:
+                return self.respond(200, video_api().read())
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                return self.respond(409, {'error': '暂时无法读取视频审核记录。'})
         if path.startswith(base + 'video-asset/'):
             segments = path[len(base + 'video-asset/'):].split('/')
             if len(segments) == 2:
-                asset = video_review.asset(*segments)
+                try:
+                    asset = video_api().asset(*segments)
+                except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                    return self.send_error(404)
                 if asset:
                     if asset.suffix == '.mp4':
                         return self.stream_mp4(asset)
@@ -235,10 +264,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path==base+'state':
             try:
                 if not STATE.exists():
-                    return self.respond(200, {'status':'not_started','items':[],'groups':[]})
+                    return self.respond(200, {'status':'not_started','items':[],'groups':[],
+                                              'standalone_video':(HERE/'video-review.json').is_file()})
                 with LOCK: data=journal.load(STATE)
                 data.pop('feedback_threads', None)
-                data['mixed_video'] = video_review.confirmation(data)
+                data['mixed_video'] = video_api().confirmation(data) if has_videos(data) else None
                 data.pop('video_review', None)  # filmstrips belong to /video-state only
                 log=data.get('current_round')
                 if log and Path(log).parent==STATE.parent/'rounds' and Path(log).is_file():
@@ -276,7 +306,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if not photo or photo.get('kind')!='photo' or photo.get('paired_id')!=item.get('id'):
                             item['kind']='video_unverified'; item['reason']='配对信息不完整，不会自动移动。'
                 return self.respond(200,data)
-            except (OSError,ValueError,KeyError) as e: return self.respond(500,{'error':str(e)})
+            except (OSError,ValueError,KeyError,RuntimeError) as e: return self.respond(500,{'error':str(e)})
         prefix=base+'preview/'
         if path.startswith(prefix):
             name=path[len(prefix):]
@@ -305,7 +335,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.respond(409, {'error': str(error)})
             if video_action is not None:
                 try:
-                    return self.respond(200, video_review.update(video_action, payload))
+                    return self.respond(200, video_api().update(video_action, payload))
                 except BlockingIOError:
                     return self.respond(409, {'error': '视频预览正在生成，请稍后刷新。'})
                 except (RuntimeError, ValueError, OSError) as error:
@@ -399,7 +429,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action=='confirm' and status in ('awaiting_visual_review','adjusting'):
                     if not data.get('analysis_complete') or data.get('desired_strength', 'smart') != data.get('review_strength', 'smart'):
                         return self.respond(409, {'error':'请等待 Codex 发布当前筛选标准的画面判断。'})
-                    video_review.bind_choices(data, payload)
+                    if has_videos(data) or payload.get('scope') is not None or payload.get('mixed_token'):
+                        video_api().bind_choices(data, payload)
                     snapshot=copy.deepcopy(data)
                     if not data.get('current_round'):
                         rounds=STATE.parent/'rounds'; rounds.mkdir(exist_ok=True)
