@@ -10,7 +10,9 @@ Both completed audio and video take you to the new item in the on-device Library
 
 The isolated preview camera implementation and permission are enabled with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app, and it is local-only by default. The temporary Staging-only recovery bridge is documented below. The camera feature requires Android 10+ and the verification build caps takes at five minutes. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
 
-From a fresh worktree with a compatible JDK and Android SDK:
+New verification should use the [main debug package](#internal-main-apk-staging-only).
+The following local recipe applies only to the separate legacy camera preview.
+Leave existing v69 installations and their data intact.
 
 ```sh
 npm ci
@@ -20,9 +22,7 @@ modules/recorder-interview/host-tests/run.sh
 export RECORDER_ANDROID_INTERVIEW_VERIFICATION=1
 CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install
 cd android
-./gradlew -PreactNativeArchitectures=arm64-v8a \
-  -Pandroid.enableMinifyInReleaseBuilds=false \
-  -Pandroid.enableShrinkResourcesInReleaseBuilds=false :app:assembleRelease
+./gradlew -PreactNativeArchitectures=arm64-v8a :app:assembleDebug
 ```
 
 ## Portable MP4 contract (verification build)
@@ -72,13 +72,13 @@ subtitles. Use synthetic speech for staging tests, not a confidential interview.
 
 ### Internal main APK (Staging only)
 
-From the exact selected source commit, pass `RECORDER_ANDROID_MAIN_CAMERA_STAGING=1`,
-`RECORDER_ANDROID_MAIN_COMMIT=<40 lowercase hex digits>`, and the two Staging
-bridge inputs above through Expo prebuild and the Android/JS build. Do not set
-the legacy preview flag. Build an actual Android debug APK with embedded JS;
-the camera additionally checks its compiled per-commit identity and the running
-app's debuggable flag. The package is `co.innosage.labs.airecorder.main.c<first 12>`;
-use the artifact name `main-<first 12>.apk`. The commit-specific APK has a separate
-private Library and cannot upgrade or read the old preview's private data.
-These switches never apply to official/store builds. Do not attach production
-credentials or change the allowlisted Staging URL.
+Use the [Android packaging command](../android-packaging.md) on the named
+`main` branch. It passes the full checked commit and approved Staging inputs
+through prebuild, Gradle and JS bundling. The native camera checks the
+`co.innosage.labs.airecorder.main` identity and debuggable flag. The main APK
+updates earlier branch-based main builds, preserving their Library. Its
+filename and version name include the first 12 characters of the new commit.
+
+The former per-commit main builds, the v69 preview and the store app have
+different identities. Keep those installs and their data. The PR and store
+packages do not enable the internal camera module.

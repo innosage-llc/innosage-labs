@@ -12,13 +12,15 @@ import { services, type ServiceId } from "./ServiceConfig";
 import { DetailShell } from "./ui/DetailShell";
 import { ActionButton } from "./ui/ActionButton";
 import { useTheme } from "./ui/theme";
+import { packagedAndroidStaging } from "./ReleaseMode";
 
 function accessFor(id: ServiceId) {
   return id === 'openai' ? openAIAccess : clientForService(id);
 }
 
 function capabilitiesFor(id: ServiceId) {
-  return settingsCapabilities(id, supportsProUpload, id !== 'openai' && gatewayAvailable(id));
+  const capabilities = settingsCapabilities(id, supportsProUpload, id !== 'openai' && gatewayAvailable(id));
+  return packagedAndroidStaging && id !== 'staging' ? { ...capabilities, selectable: false } : capabilities;
 }
 
 function keyStatusLabel(configured: boolean | undefined, busy: boolean) {

@@ -21,7 +21,7 @@ export async function platformGate({ platform, source, candidate, output, target
     const { outputFile, ...opts } = options;
     let result;
     let stderr = '';
-    try { result = run(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
+    try { result = run(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1', ...(platform === 'android' ? { RECORDER_ANDROID_QA_DEBUG: 'startup' } : {}) }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
     catch (error) {
       if (cmd === 'xcodebuild' && (error.signal || error.code === 'ETIMEDOUT')) testsStopped = false;
       entry.exit_code = error.status ?? null;
@@ -56,8 +56,8 @@ export async function platformGate({ platform, source, candidate, output, target
       const abi = command('adb', ['-s', targets.android, 'shell', 'getprop', 'ro.product.cpu.abi'], { timeout: 10000 }).trim();
       requireThat(['arm64-v8a', 'x86_64'].includes(abi), 'unsupported emulator ABI');
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'android', '--no-install']);
-      command('./android/gradlew', ['-p', 'android', 'app:assembleRelease', '--offline', '--no-daemon', `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false', ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : [])]);
-      const apk = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
+      command('./android/gradlew', ['-p', 'android', 'app:assembleDebug', '--offline', '--no-daemon', `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false', ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : [])]);
+      const apk = join(app, 'android/app/build/outputs/apk/debug/app-debug.apk');
       requireThat(/assets\/index.android.bundle/.test(command('unzip', ['-l', apk])), 'embedded Android JS missing');
       receipt.artifact = artifact(apk);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await androidObservation({ command, asyncCommand, output, serial: targets.android, apk, fault, onFault }));

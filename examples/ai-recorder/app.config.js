@@ -1,6 +1,9 @@
 const { staging, production } = require('./recorder-free-targets.json');
+const { packagedAndroidPreview, storeCommit } = require('./android-packaging.cjs');
 
 module.exports = ({ config }) => {
+  const packagedPreview = packagedAndroidPreview(config, process.env);
+  if (packagedPreview) return packagedPreview;
   const parityRelease = process.env.RECORDER_PARITY_ANDROID_RELEASE === '1';
   const stagingRelease = process.env.RECORDER_STAGING_ANDROID_RELEASE === '1';
   const iosVoice = process.env.RECORDER_IOS_VOICE_ENVIRONMENT;
@@ -12,12 +15,11 @@ module.exports = ({ config }) => {
   const mainCamera = process.env.RECORDER_ANDROID_MAIN_CAMERA_STAGING === '1';
   const mainCommit = process.env.RECORDER_ANDROID_MAIN_COMMIT;
   const cameraBridge = process.env.EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE === '1';
-  if ((!mainCamera && mainCommit) || (mainCamera && (cameraPreview || !cameraBridge ||
-      mainCommit?.length !== 40 || !/^[a-f0-9]{40}$/.test(mainCommit)))) {
-    throw new Error('The internal main camera build requires a full commit and the Staging-only camera bridge.');
+  if (mainCamera || mainCommit !== undefined) {
+    throw new Error('Use the commit-bound main packaging command for the Staging camera.');
   }
-  if (cameraBridge && !cameraPreview && !mainCamera) throw new Error('The Staging bridge requires an internal camera build.');
-  if (cameraPreview || mainCamera) {
+  if (cameraBridge && !cameraPreview) throw new Error('The Staging bridge requires an internal camera build.');
+  if (cameraPreview) {
     if (parityRelease || stagingRelease || iosVoice || localVoiceProfiles || internalTestFlight ||
         iosStore || androidStore || process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL) {
       throw new Error('Camera preview requires an isolated local Android verification build.');
@@ -27,15 +29,9 @@ module.exports = ({ config }) => {
       throw new Error(cameraBridge ? 'The camera bridge requires the exact Staging Free gateway.'
         : 'Camera preview requires an isolated local Android verification build.');
     }
-    if (mainCamera) {
-      const short = mainCommit.slice(0, 12);
-      return { ...config, name: 'AI Recorder Main ' + short, version: config.version + '-main-' + short,
-        platforms: ['android'], android: {
-          ...config.android, package: 'co.innosage.labs.airecorder.main.c' + short,
-          allowBackup: false, versionCode: 1,
-        } };
-    }
-    return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'], android: {
+    return { ...config, name: 'AI Recorder Camera Preview', platforms: ['android'],
+      plugins: [...(config.plugins ?? []), './plugins/withRecorderPackagedAndroidDebug'],
+      android: {
       ...config.android, package: 'co.innosage.labs.airecorder.cameraverify', allowBackup: false,
       // The separately installed preview must upgrade its previous verification build without touching Recorder.
       versionCode: cameraBridge ? 69 : 68,
@@ -54,7 +50,16 @@ module.exports = ({ config }) => {
         process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production) {
       throw new Error('A public store build requires Production Free only and a single platform.');
     }
-    if (androidStore) return { ...config, platforms: ['android'] };
+    if (androidStore) {
+      const commit = storeCommit(process.env);
+      return {
+        ...config,
+        platforms: ['android'],
+        ...(commit
+          ? { plugins: [...(config.plugins ?? []), ['./plugins/withRecorderAndroidReleaseStamp', { commit }]] }
+          : {}),
+      };
+    }
   }
   if (iosStore || internalTestFlight) {
     return {

@@ -17,7 +17,7 @@ p.add_argument('action', choices=['arm-A', 'arm-B', 'exit', 'launch', 'list', 'd
 a = p.parse_args()
 if not 1024 <= a.port <= 65535 or a.port == 5037 or not a.serial.strip():
     p.error('A dedicated server port and exact serial are required')
-pkg = 'co.innosage.labs.airecorder'
+pkg = 'co.innosage.labs.airecorder.qa.interruption'
 base = ['adb', '-H', 'localhost', '-P', str(a.port), '-s', a.serial]
 
 def adb(*args, required=True):

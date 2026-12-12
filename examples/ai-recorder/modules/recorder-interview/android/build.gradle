@@ -12,6 +12,9 @@ def mainCommit = System.getenv('RECORDER_ANDROID_MAIN_COMMIT') ?: ''
 if (mainCamera) {
   def staging = new groovy.json.JsonSlurper().parse(file('../../../recorder-free-targets.json')).staging
   if (legacyPreview || !(mainCommit ==~ /[a-f0-9]{40}/) ||
+      System.getenv('RECORDER_ANDROID_PACKAGING_LANE') != 'main' ||
+      System.getenv('RECORDER_ANDROID_PACKAGING_BRANCH') != 'main' ||
+      System.getenv('RECORDER_ANDROID_PACKAGING_COMMIT') != mainCommit ||
       System.getenv('EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE') != '1' ||
       System.getenv('EXPO_PUBLIC_RECORDER_GATEWAY_URL') != staging ||
       System.getenv('EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL') ||
@@ -20,7 +23,7 @@ if (mainCamera) {
   }
 }
 def enabled = legacyPreview || mainCamera
-def mainPackage = mainCamera ? 'co.innosage.labs.airecorder.main.c' + mainCommit.substring(0, 12) : ''
+def mainPackage = mainCamera ? 'co.innosage.labs.airecorder.main' : ''
 
 android {
   namespace 'co.innosage.recorderinterview'

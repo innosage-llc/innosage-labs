@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { BUNDLE, artifact, observe, requireThat } from './core.mjs';
+import { BUNDLE as storeId, artifact, observe, requireThat } from './core.mjs';
 import { monitor } from './host.mjs';
+
+const BUNDLE = storeId + '.qa.startup';
 
 export function xmlControl(xml, label) {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

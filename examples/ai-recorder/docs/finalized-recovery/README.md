@@ -14,7 +14,7 @@ for a later cold-launch retry. This does not recover active capture or migrate
 historical cache files. Container admission does not replace actual playback QA.
 
 The ordinary app has no interruption controls. To reproduce precise process
-exits, build a **separate, debuggable, embedded-JS Release QA APK** in a dedicated
+exits, build a **separate, embedded-JS Debug QA APK** in a dedicated
 checkout with Node 24 and the existing offline Android toolchain/cache:
 
 ```sh
@@ -22,12 +22,11 @@ node scripts/build-interruption-apk.mjs /absolute/new-output/recorder-interrupti
 ```
 
 The script injects a test-only helper at A (native completion before registration)
-and B (registration complete, before Saved), builds, then restores source and
-generated Gradle settings in `finally`. If the build is forcibly killed, inspect
-and restore only its injected helper/import and generated debuggability before
-an ordinary build. Do not run ordinary CI concurrently with the injection.
-The QA APK uses the generated local development signing key and current package
-version; verify installed signer/version compatibility before any in-place install.
+and B (registration complete, before Saved), builds, then restores source
+in `finally`. If the build is forcibly killed, inspect
+and restore only its injected helper/import. Use a fresh worktree for ordinary builds. Do not run ordinary CI concurrently with the injection.
+The QA APK uses `co.innosage.labs.airecorder.qa.interruption`, the generated local
+development signing key and current package version. Always verify installed signer/version compatibility before any in-place install.
 It contains only public source; no private Draft editor assets are distributed.
 
 ## Android 真机复验提案
@@ -52,7 +51,7 @@ It contains only public source; no private Draft editor assets are distributed.
    同一条目/哈希、零重复，并再次从 Library Play 三段。
 3. B 点：换成 `arm-B`，重复同样录音、Stop、`exit`、两次离线 `launch` 和
    Library 实播。B 是已登记、尚未显示 Saved 的暂停点。完成后 `disarm`。
-   可再覆盖安装**同签名普通 APK**，确认正常保存/回放与数据保留；普通包没有测试暂停。
+   普通包与中断测试包使用独立的应用 ID。请分别核对各自的 Library。
 
 任何缺条目、重复、音频缺段/错序、哈希变化、旧对照变化、未达暂停点或安装不兼容，
 都应停止该轮并反馈到 #95 / draft PR：候选提交/APK SHA-256、Android 版本、A/B、

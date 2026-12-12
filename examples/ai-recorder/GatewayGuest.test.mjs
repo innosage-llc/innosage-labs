@@ -191,12 +191,15 @@ test('Android store profile is production-only and independent of the internal A
   const inputs = ['EXPO_PUBLIC_RECORDER_ANDROID_STORE', 'EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL',
     'EXPO_PUBLIC_RECORDER_GATEWAY_URL', 'EXPO_PUBLIC_RECORDER_IOS_APP_STORE', 'EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES',
     'RECORDER_IOS_VOICE_ENVIRONMENT', 'RECORDER_STAGING_ANDROID_RELEASE', 'RECORDER_PARITY_ANDROID_RELEASE'];
-  const saved = Object.fromEntries(inputs.map(name => [name, process.env[name]]));
+  const cloud = { EAS_BUILD: 'true', EAS_BUILD_PLATFORM: 'android', EAS_BUILD_PROFILE: 'playstore',
+    EAS_BUILD_GIT_COMMIT_HASH: 'a'.repeat(40) };
+  const saved = Object.fromEntries([...inputs, ...Object.keys(cloud)].map(name => [name, process.env[name]]));
   try {
     for (const name of inputs) delete process.env[name];
     assert.deepEqual(configureApp({ config }), config);
-    Object.assign(process.env, profile.env);
-    assert.deepEqual(configureApp({ config }), { ...config, platforms: ['android'] });
+    Object.assign(process.env, profile.env, cloud);
+    assert.deepEqual(configureApp({ config }), { ...config, platforms: ['android'],
+      plugins: [['./plugins/withRecorderAndroidReleaseStamp', { commit: cloud.EAS_BUILD_GIT_COMMIT_HASH }]] });
     for (const name of inputs.slice(2)) {
       process.env[name] = '1';
       assert.throws(() => configureApp({ config }), /requires Production Free only/);
@@ -205,7 +208,7 @@ test('Android store profile is production-only and independent of the internal A
     delete process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL;
     assert.throws(() => configureApp({ config }), /requires Production Free only/);
   } finally {
-    for (const name of inputs) {
+    for (const name of Object.keys(saved)) {
       if (saved[name] === undefined) delete process.env[name];
       else process.env[name] = saved[name];
     }
