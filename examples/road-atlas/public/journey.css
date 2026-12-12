@@ -1,0 +1,559 @@
+.rp #rp-journey {
+  padding-inline: 15px;
+  white-space: nowrap;
+}
+.rp #rp-journey[aria-pressed='true'] {
+  color: var(--mint);
+  border-color: #64ceb880;
+}
+.rp:has(#rp-journey:not([hidden])) .rp-title {
+  display: none;
+}
+.rp:has(#rp-journey:not([hidden])) .rp-top {
+  justify-content: flex-end;
+}
+#journeyView {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 35%, #102334 0%, #081222 51%, #030812 100%);
+  color: #f5f8ef;
+}
+#journeyView.j-map::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.3;
+  background: radial-gradient(circle, #598997 1px, transparent 1.2px) center/32px 32px;
+  mask-image: linear-gradient(transparent, black 24%, black 72%, transparent);
+}
+.j-space {
+  position: absolute;
+  inset: 0 0 116px;
+}
+.j-space canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.j-overlay {
+  touch-action: none;
+  cursor: grab;
+}
+.j-overlay:active {
+  cursor: grabbing;
+}
+.j-map .j-overlay {
+  cursor: crosshair;
+}
+.j-copy,
+.j-tools,
+.j-hint {
+  position: absolute;
+  z-index: 1;
+}
+.j-copy {
+  left: var(--edge);
+  top: calc(var(--top) + 6px);
+  pointer-events: none;
+  text-shadow:
+    0 1px 12px #030712,
+    0 1px 5px #000;
+}
+.j-label {
+  font: 600 0.73rem var(--mono);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+.j-label span {
+  color: #71899a;
+}
+.j-values {
+  font: 0.9rem var(--mono);
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 12px 0 8px;
+}
+.j-values b,
+.j-values strong {
+  font:
+    normal 2.4rem/1 Georgia,
+    serif;
+  font-variant-numeric: tabular-nums;
+}
+.j-values i {
+  width: 1px;
+  height: 1.5em;
+  background: #fff4;
+  align-self: center;
+  margin: 0 6px;
+}
+#j-section {
+  color: var(--gold);
+  font: 600 0.82rem/1.5 var(--mono);
+}
+.j-caption,
+.j-hint {
+  color: #bccad5;
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+.j-tools {
+  left: var(--edge);
+  bottom: calc(var(--floor) + 126px);
+  display: flex;
+  gap: 7px;
+}
+.rp .j-tools button {
+  padding-inline: 16px;
+  border: 1px solid #d5faff45;
+  background: #081726ed;
+  backdrop-filter: blur(10px);
+}
+.rp .j-tools button:hover {
+  border-color: var(--mint);
+}
+.rp .j-tools #j-reset {
+  font-size: 1.5rem;
+  padding: 0;
+}
+.rp .j-tools #j-next {
+  color: var(--mint);
+}
+.j-hint {
+  bottom: calc(var(--floor) + 181px);
+  left: var(--edge);
+  pointer-events: none;
+  text-shadow: 0 0 6px #000;
+}
+.rp-spatial .rp-stage {
+  inset: calc(var(--top) + 66px) var(--edge) auto auto;
+  width: clamp(170px, 22vw, 365px);
+  aspect-ratio: 16/10;
+  border-radius: 15px;
+  overflow: hidden;
+  border: 1px solid #d8e9ff47;
+  box-shadow: 0 8px 26px #0007;
+  cursor: pointer;
+}
+.rp-spatial .rp-stage:hover {
+  border-color: var(--mint);
+}
+.rp-spatial .rp-deck {
+  width: 100%;
+}
+.rp-spatial .rp-thumbs {
+  justify-self: end;
+  width: min(50%, 590px);
+}
+.rp-spatial .rp-thumbs button {
+  max-width: 130px;
+}
+.rp-spatial #rp-fit,
+.rp-spatial .rp-pan {
+  display: none !important;
+}
+.rp-quiet.rp-spatial :is(.rp-stage, .j-hint, .j-copy, .j-tools, #rp-journey) {
+  display: none;
+}
+.rp-quiet .j-space {
+  bottom: 0;
+}
+@media (max-width: 900px) {
+  .rp-spatial .j-hint {
+    display: none;
+  }
+  .rp .j-tools button {
+    padding-inline: 11px;
+    font-size: 0.82rem;
+  }
+  .j-tools {
+    bottom: calc(var(--floor) + 121px);
+  }
+  .rp-spatial .rp-thumbs {
+    width: 48%;
+  }
+}
+@media (max-width: 720px) {
+  .rp .rp-tools #rp-journey {
+    padding-inline: 12px;
+  }
+  .rp-spatial .j-copy {
+    top: calc(var(--top) + 68px);
+  }
+  .j-values b,
+  .j-values strong {
+    font-size: 1.75rem;
+  }
+  .j-values {
+    font-size: 0.73rem;
+    margin: 9px 0 7px;
+    gap: 4px;
+  }
+  #j-section,
+  .j-caption,
+  .j-label {
+    font-size: 0.67rem;
+  }
+  .rp-spatial .rp-stage {
+    width: 38%;
+    top: calc(var(--top) + 66px);
+  }
+  .j-space {
+    top: 13%;
+    bottom: 190px;
+  }
+  .rp-spatial .j-tools {
+    bottom: calc(var(--floor) + 140px + 13vw);
+    width: calc(100% - 2 * var(--edge));
+    justify-content: center;
+  }
+  .rp-spatial .rp-thumbs {
+    justify-self: center;
+    width: 100%;
+  }
+  .rp-spatial .rp-thumbs button {
+    max-width: 122px;
+  }
+  .rp-quiet .j-space {
+    top: 0;
+  }
+}
+@media (max-height: 550px) {
+  .rp-spatial .rp-thumbs,
+  .rp-spatial .j-hint,
+  .j-caption {
+    display: none;
+  }
+  .j-space {
+    inset: 0 0 48px;
+  }
+  .rp-spatial .j-copy {
+    top: var(--top);
+  }
+  .j-values {
+    margin: 3px 0;
+  }
+  .rp-spatial .rp-stage {
+    width: 23%;
+    top: calc(var(--top) + 48px);
+  }
+  .rp-spatial .j-tools {
+    top: auto;
+    bottom: calc(var(--floor) + 55px);
+    width: auto;
+  }
+  .rp-spatial .j-tools button {
+    min-height: 35px;
+  }
+}
+@media (max-width: 550px) and (max-height: 550px) {
+  .rp-spatial .j-copy {
+    top: calc(var(--top) + 45px);
+  }
+  .rp-spatial .j-label {
+    display: none;
+  }
+}
+.rp-spatial {
+  --j-top: 0px;
+  --j-bottom: 116px;
+}
+.rp-spatial .j-space,
+.rp-spatial #j-split {
+  position: absolute;
+  inset: var(--j-top) 0 var(--j-bottom);
+}
+.rp-spatial.rp-quiet {
+  --j-top: 0px;
+  --j-bottom: 0px;
+}
+.rp-spatial .j-cloud {
+  filter: drop-shadow(0 0 5px #a4cee645);
+}
+.rp-spatial .j-copy {
+  padding: 12px 15px;
+  margin: -8px -12px;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #050f1fe3, #09122566);
+  backdrop-filter: blur(9px);
+}
+.rp-spatial .j-tools button {
+  white-space: nowrap;
+}
+.rp #j-compare {
+  color: var(--bg);
+  background: var(--mint);
+  border-color: var(--mint);
+}
+.rp #j-compare:hover {
+  background: white;
+}
+.rp-spatial.j-comparing .rp-stage {
+  inset: var(--j-top) 0 var(--j-bottom);
+  width: auto;
+  max-width: none;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  clip-path: inset(0 calc(100% - var(--j-cut, 50%)) 0 0);
+  pointer-events: none;
+  display: block;
+}
+.rp-spatial.j-comparing .rp-stage video {
+  object-fit: cover;
+  object-position: 50% 18%;
+}
+.rp-spatial.j-comparing .j-hint {
+  background: #071321d4;
+  padding: 4px 10px;
+  border-radius: 9px;
+}
+.rp-spatial.j-comparing .j-cloud {
+  filter: drop-shadow(0 0 4px #91c6eb48);
+}
+#j-split {
+  z-index: 1;
+  pointer-events: none;
+}
+#j-split span {
+  position: absolute;
+  top: 27%;
+  font: 600 0.75rem var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 8px black;
+  color: #fff8ee;
+  background: #0b172ebe;
+  padding: 7px 11px;
+  border: 1px solid #fff3;
+  border-radius: 8px;
+}
+#j-split .j-from {
+  left: var(--edge);
+}
+#j-split .j-to {
+  right: var(--edge);
+  color: var(--mint);
+}
+.j-divider {
+  height: 100%;
+  position: absolute;
+  left: var(--j-cut, 50%);
+  width: 2px;
+  background: #effbf8;
+  box-shadow: 0 0 12px #84ffef;
+  transform: translateX(-50%);
+}
+.j-divider b {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffffffc9;
+  border-radius: 50%;
+  background: #f4fff0e8;
+  color: #083039;
+  font: 600 22px/1 sans-serif;
+  width: 46px;
+  height: 46px;
+  box-shadow: 0 2px 14px #0007;
+}
+.rp #j-wipe {
+  position: absolute;
+  inset: 0 auto auto calc(1% - 23px);
+  width: calc(98% + 46px);
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  appearance: none;
+  background: none;
+  border: none;
+  pointer-events: auto;
+  cursor: ew-resize;
+  outline: none;
+  touch-action: none;
+  opacity: 0;
+}
+#j-wipe::-webkit-slider-thumb {
+  appearance: none;
+  width: 46px;
+  height: 46px;
+}
+#j-wipe::-moz-range-thumb {
+  width: 46px;
+  height: 46px;
+}
+#j-split:focus-within .j-divider b {
+  outline: 4px solid var(--gold);
+}
+.rp .j-tools,
+.rp .j-copy {
+  z-index: 2;
+}
+.rp .j-hint {
+  z-index: 2;
+}
+.rp.j-comparing:not(.rp-quiet) .j-copy {
+  background: #061222be;
+}
+.rp-quiet #j-split span,
+.rp-quiet #j-split b {
+  display: none;
+}
+@media (max-width: 940px) {
+  .rp .j-tools button {
+    padding-inline: 10px;
+  }
+  .rp .j-tools {
+    gap: 5px;
+  }
+  .j-tools #j-reset {
+    display: none;
+  }
+  .rp .j-hint {
+    display: none;
+  }
+}
+@media (max-width: 720px) and (min-height: 551px) {
+  .rp-spatial {
+    --j-top: calc(var(--top) + 70px);
+    --j-bottom: calc(var(--floor) + 155px + 13vw);
+  }
+  .rp-spatial .j-map .j-space {
+    top: calc(var(--top) + 78px + min(24vw, 120px));
+    bottom: calc(var(--j-bottom) + 29px);
+  }
+  .rp-spatial.rp-quiet .j-space {
+    inset: 0;
+  }
+  .rp-spatial .j-copy {
+    margin: -5px -7px;
+    padding: 6px 8px;
+  }
+  .rp-spatial .j-tools button {
+    font-size: 0.8rem;
+  }
+  .rp-spatial .rp-stage {
+    max-width: 194px;
+  }
+  #j-split span {
+    top: 32%;
+    font-size: 0.64rem;
+    letter-spacing: 0.03em;
+  }
+}
+@media (max-width: 380px) {
+  .rp-spatial .j-tools button {
+    padding-inline: 7px;
+    font-size: 0.75rem;
+  }
+  .j-label {
+    font-size: 0.58rem;
+  }
+  .rp-spatial .j-copy {
+    max-width: 54%;
+    line-height: 1.25;
+  }
+  #j-section {
+    font-size: 0.61rem;
+    letter-spacing: -0.03rem;
+  }
+  .rp-spatial .j-values b,
+  .rp-spatial .j-values strong {
+    font-size: 1.38rem;
+  }
+}
+@media (max-height: 550px) {
+  .rp-spatial {
+    --j-bottom: 48px;
+  }
+  #j-split span {
+    top: 34%;
+    font-size: 0.64rem;
+  }
+  .j-tools #j-reset {
+    display: none;
+  }
+}
+.rp-spatial .rp-top,
+.rp-spatial .rp-dock {
+  z-index: 3;
+}
+.rp-spatial.j-flying .rp-stage {
+  box-shadow: none;
+}
+.rp-spatial.j-flying .j-hint {
+  display: none;
+}
+.rp-spatial .j-space:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse, transparent 46%, #0308184d);
+}
+.rp-spatial .j-gps {
+  text-align: left;
+  user-select: text;
+  padding: 24px;
+  width: min(430px, 95vw);
+}
+.j-gps p {
+  font-size: 1rem;
+  margin: 12px 0;
+  color: #c1d1e0;
+}
+.j-gps p[role='status'] {
+  color: var(--gold);
+}
+.j-gps label {
+  display: block;
+  margin-top: 15px;
+}
+.j-gps small {
+  color: #a9c8db;
+}
+.j-gps input {
+  display: block;
+  margin: 5px 0;
+  width: 100%;
+}
+.j-gps > div {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.rp .j-gps button {
+  padding: 0 13px;
+  background: #1a3246;
+}
+.rp #j-use {
+  background: var(--mint);
+  color: var(--bg);
+}
+.j-map:has(#j-gps:not([hidden])) .j-tools {
+  max-width: calc(100% - 2 * var(--edge));
+}
+@media (max-width: 720px) {
+  .rp .j-map .j-tools button {
+    font-size: 0.74rem;
+    padding-inline: 8px;
+  }
+  .rp .j-map .j-tools #j-compare {
+    display: none;
+  }
+}
+@media (min-width: 721px) and (min-height: 551px) {
+  .rp-spatial .j-chart .j-space {
+    top: calc(var(--top) + 142px);
+    bottom: calc(var(--j-bottom) + 86px);
+    right: calc(22vw + 14px);
+    left: var(--edge);
+  }
+}

@@ -1,0 +1,23 @@
+[0:v]split=2[f][f2];
+[1:v]split=2[r][r2];
+[2:v]split=2[b][b2];
+[f]trim=start=3.3,setpts=PTS-STARTPTS,scale=440:248:flags=lanczos[a1];
+[r]trim=start=3.3,setpts=PTS-STARTPTS,scale=440:248:flags=lanczos[a2];
+[b]trim=start=3.3,setpts=PTS-STARTPTS,scale=440:248:flags=lanczos[a3];
+[f2]trim=start=3.3,setpts=PTS-STARTPTS,scale=440:248:flags=lanczos[c1];
+[r2]trim=start=4.1,setpts=PTS-STARTPTS,scale=440:248:flags=lanczos[c2];
+[b2]trim=start=4.7,setpts=PTS-STARTPTS,scale=440:248:flags=lanczos[c3];
+[a1][a2][a3][c1][c2][c3]xstack=inputs=6:layout=0_0|452_0|904_0|0_334|452_334|904_334:fill=0x0a1715,
+pad=1440:862:48:168:color=0x0a1715,
+drawtext=font='Arial':fontsize=24:fontcolor=0xbbeecf:text='ROAD   ATLAS    /    FIRST DRIVE':x=48:y=31,
+drawtext=font='Arial':fontsize=21:fontcolor=0xadc4c1:text='FICTIONAL    +    FOUR CAMERAS    /    ONE PASS':x=w-tw-48:y=33,
+drawtext=font='Georgia':fontsize=48:fontcolor=0xeef8f3:text='Where did the crossing go?':x=45:y=88,
+drawtext=font='Arial':fontsize=26:fontcolor=0xa8c3bb:text='01    Same time':x=w-tw-48:y=108,
+drawtext=font='Arial':fontsize=25:fontcolor=white:text='Front   /   3.3 s':x=48:y=435,
+drawtext=font='Arial':fontsize=25:fontcolor=white:text='Right   /   3.3 s':x=500:y=435,
+drawtext=font='Arial':fontsize=25:fontcolor=white:text='Rear   /   3.3 s':x=952:y=435,
+drawtext=font='Arial':fontsize=25:fontcolor=0xd2f9be:text='Front   /   3.3 s':x=48:y=769,
+drawtext=font='Arial':fontsize=25:fontcolor=0xd2f9be:text='Right   /   4.1 s':x=500:y=769,
+drawtext=font='Arial':fontsize=25:fontcolor=0xd2f9be:text='Rear   /   4.7 s':x=952:y=769,
+drawtext=font='Arial':fontsize=26:fontcolor=0xd2f9be:text='02    Follow the crossing':x=w-tw-48:y=816,
+drawtext=font='Arial':fontsize=20:fontcolor=0xa8c3bb:text='Three views selected from the generated boulevard':x=48:y=820

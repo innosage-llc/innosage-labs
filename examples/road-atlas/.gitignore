@@ -1,0 +1,26 @@
+node_modules/
+.wrangler/
+.cloudflare/
+.cf/
+.env*
+.dev.vars*
+.local/
+*.sqlite*
+.DS_Store
+
+# Personal inputs, outputs and private pointers never belong in a source PR.
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.m4v
+*.webm
+*.insv
+*.gpx
+*.GPX
+*.geojson
+*.roadatlas
+*.bookmark.json
+bookmark-*.json
+compatibility.json
+recording.js
