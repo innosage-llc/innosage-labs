@@ -431,7 +431,7 @@ try {
   const packets = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'packet=pos,size,pts_time',
     '-of', 'json', uploadedAudio]).toString()).packets;
   for (const packet of packets) {
-    if (Number(packet.pts_time) > 1) damaged.fill(0, Number(packet.pos), Number(packet.pos) + Number(packet.size));
+    if (Number(packet.pts_time) > 1) damaged.fill(1, Number(packet.pos), Number(packet.pos) + Number(packet.size));
   }
   assert(!damaged.equals(uploads[0]));
   await page.evaluate(async ([name, bytes, damaged]) => {
@@ -475,6 +475,12 @@ try {
       files.add({ ...entry, name: untranscribed, content: corrupt }, untranscribed);
       const damagedAAC = 'Recording-1050000000000-damaged.m4a';
       files.add({ ...entry, name: damagedAAC, content: brokenAudio }, damagedAAC);
+      const withEdit = 'Recording-1040000000000-edited.m4a';
+      files.add({ ...entry, name: withEdit, content: brokenAudio }, withEdit);
+      document(withEdit, '.original.txt', '[00:01.000] Saved before AAC damage.');
+      document(withEdit, '.revision.txt', 'Edited before AAC damage.');
+      const clean = 'Recording-1030000000000-clean.m4a';
+      files.add({ ...entry, name: clean }, clean);
       entry.videos.camera = new Blob(['corrupt'], { type: 'video/webm' });
       const screenOnly = 'Recording-1070000000000-screen.webm';
       files.add({ ...entry, name: screenOnly, content: new Blob(['damaged'], { type: 'audio/webm' }) }, screenOnly);
@@ -550,6 +556,62 @@ try {
   await button('Pause Legacy audio').waitFor();
   await click('Back to Library');
   assert.equal(uploads.length, 1);
+  // Reopen these same local recordings without WebCodecs. The fallback
+  // must validate the entire AAC stream before offering a new submission.
+  await page.addInitScript(() => {
+    delete window.AudioDecoder;
+    window.decodedChunks = 0;
+    const decode = OfflineAudioContext.prototype.decodeAudioData;
+    OfflineAudioContext.prototype.decodeAudioData = function (...args) {
+      window.decodedChunks++;
+      return decode.apply(this, args);
+    };
+  });
+  await page.reload();
+  assert.equal(await page.evaluate(() => typeof AudioDecoder), 'undefined');
+  await click('Library');
+  await page.evaluate(() => {
+    window.audit.submissionOffered = false;
+    const observer = new MutationObserver(() => {
+      if (document.body.innerText.includes('Send audio and transcribe')) window.audit.submissionOffered = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    window.audit.stopObserving = () => observer.disconnect();
+  });
+  await page.getByTestId('recorder-library-row').nth(7).click();
+  await page.getByText(/Transcription is unavailable/).waitFor();
+  assert.equal(await button('Send audio and transcribe').count(), 0);
+  await slider.waitFor();
+  await click('Play Screen + camera');
+  await inSync('Camera', true, 1.5);
+  await click('Screen');
+  await inSync('Screen', true, 1.5);
+  await click('Back to Library');
+  await page.getByTestId('recorder-library-row').nth(8).click();
+  await page.getByText(/Transcription is unavailable/).waitFor();
+  await page.getByText('Edited before AAC damage.', { exact: true }).waitFor();
+  await click('More recording actions');
+  assert.equal(await button('Transcribe again').count(), 0);
+  await click('View original');
+  await page.getByText('Saved before AAC damage.', { exact: true }).waitFor();
+  await click('Back to transcript');
+  await click('Back to Library');
+  assert.equal(await page.evaluate(() => {
+    window.audit.stopObserving();
+    return window.audit.submissionOffered;
+  }), false);
+  assert.equal(requests.length, beforeDamaged);
+  const checks = await page.evaluate(() => window.decodedChunks);
+  assert(checks > 0, 'Corrupt AAC must exercise the fallback decoder');
+  await page.getByTestId('recorder-library-row').nth(9).click();
+  await button('Send audio and transcribe').waitFor();
+  assert(await page.evaluate(() => window.decodedChunks) >= checks + 2, 'Decode clean audio in multiple chunks');
+  assert.equal(uploads.length, 1);
+  await click('Send audio and transcribe');
+  await button('Seek to 00:02.000').waitFor();
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(uploads[1], uploads[0]);
+  await click('Back to Library');
   const mobile = await browser.newPage({ userAgent: 'Android Mobile', viewport: { width: 390, height: 844 }, isMobile: true });
   await mobile.addInitScript(() => {
     window.requests = 0;

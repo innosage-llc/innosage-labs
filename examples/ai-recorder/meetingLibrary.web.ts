@@ -99,6 +99,56 @@ async function probeAudio(file: Blob, signal: AbortSignal) {
   }
 }
 
+// Web Audio has no streaming decoder. Remux a few seconds at a time so a
+// browser without AudioDecoder must still decode the end of the recording.
+// Nothing is played, and no full-length uncompressed buffer is allocated.
+async function verifyWithWebAudio(track: import('mediabunny').InputAudioTrack, signal: AbortSignal) {
+  const { EncodedPacketSink, EncodedAudioPacketSource, Output, Mp4OutputFormat,
+    WebMOutputFormat, BufferTarget } = await import('mediabunny');
+  const codec = await track.getCodec();
+  const config = await track.getDecoderConfig();
+  if (!config || (codec !== 'aac' && codec !== 'opus')) return false;
+  const decoder = new OfflineAudioContext(1, 1, 48000);
+  const group: import('mediabunny').EncodedPacket[] = [];
+  let duration = 0, bytes = 0, verified = false;
+  async function decode() {
+    const target = new BufferTarget();
+    const format = codec === 'aac' ? new Mp4OutputFormat() : new WebMOutputFormat();
+    const output = new Output({ target, format });
+    const source = new EncodedAudioPacketSource(codec!);
+    output.addAudioTrack(source);
+    await output.start();
+    try {
+      const start = group[0].timestamp;
+      for (const packet of group) {
+        signal.throwIfAborted();
+        await source.add(packet.clone({ timestamp: packet.timestamp - start }),
+          packet === group[0] ? { decoderConfig: config! } : undefined);
+      }
+      source.close();
+      await output.finalize();
+      const buffer = await decoder.decodeAudioData(target.buffer!);
+      // A decoder may return just the intact prefix instead of throwing.
+      return buffer.length > 0 && buffer.duration + 0.075 >= duration;
+    } finally {
+      if (output.state === 'started') await output.cancel();
+    }
+  }
+  for await (const packet of new EncodedPacketSink(track).packets()) {
+    if (signal.aborted || packet.byteLength > 512 * 1024 || !packet.data.some(value => value !== 0)) return false;
+    duration += packet.duration;
+    bytes += packet.byteLength;
+    group.push(packet);
+    if (duration >= 4 || group.length >= 256 || bytes >= 512 * 1024) {
+      if (!await decode()) return false;
+      verified = true;
+      group.length = 0;
+      duration = bytes = 0;
+    }
+  }
+  return !signal.aborted && (group.length ? await decode() : verified);
+}
+
 // A valid MP4 header does not guarantee that its AAC samples can be decoded.
 // Read the standalone mix incrementally and release each frame immediately.
 export async function canTranscribeVideoAudio(file: Blob, signal: AbortSignal) {
@@ -109,7 +159,7 @@ export async function canTranscribeVideoAudio(file: Blob, signal: AbortSignal) {
     const tracks = await input.getAudioTracks();
     if (tracks.length !== 1 || (await input.getVideoTracks()).length) return false;
     // Some browsers support media playback but don't expose WebCodecs.
-    if (!await tracks[0].canDecode()) return (await probeAudio(file, signal)).decoded;
+    if (!await tracks[0].canDecode()) return await verifyWithWebAudio(tracks[0], signal);
     let decoded = false;
     for await (const sample of new AudioSampleSink(tracks[0]).samples()) {
       if (sample.numberOfFrames > 0) decoded = true;
