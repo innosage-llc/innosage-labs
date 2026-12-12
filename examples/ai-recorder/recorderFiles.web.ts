@@ -2,7 +2,7 @@ import { transaction } from './browserDatabase.web';
 import { fileNameFromURI, recordingName, recordingPrefix } from './meetingLibrary.web';
 import { browserUploadAudio } from './browserUploadAudio.web';
 
-type Entry = { name: string; content: Blob | string };
+type Entry = { name: string; content: Blob | string; videos?: unknown };
 
 class RecordingDirectory {
   constructor(readonly name: string, readonly entries: Map<string, Entry>) {}
@@ -14,10 +14,17 @@ export async function openRecordingFile(uri: string) {
   const rows: Entry[] = await transaction('files', 'readonly', store =>
     store.getAll(IDBKeyRange.bound(name, name + '.\uffff')));
   const entries = new Map(rows.filter(row => row.name === name || row.name.startsWith(name + '.')).map(row => [row.name, row]));
-  const audio = entries.get(name)?.content;
+  const entry = entries.get(name);
+  const audio = entry?.content;
   if (!(audio instanceof Blob)) throw new Error('The recording is no longer in Library.');
   const directory = new RecordingDirectory(name, entries);
-  return new File(directory, name, await browserUploadAudio(audio));
+  const bytes = await browserUploadAudio(audio).catch(error => {
+    // A failed audio remux must not hide this video's saved documents.
+    // A zero-length payload cannot be submitted as an audio recording.
+    if (!entry?.videos) throw error;
+    return new Blob();
+  });
+  return new File(directory, name, bytes);
 }
 
 export class File extends Blob {

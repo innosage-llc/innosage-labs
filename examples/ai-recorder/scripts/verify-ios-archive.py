@@ -30,6 +30,15 @@ def verify(archive):
     if app_info.get("ITSAppUsesNonExemptEncryption") is not False:
         errors.append("missing or incorrect boolean export declaration")
     if app_info.get("RecorderInternalTestFlight") is True:
+        if not all(app_info.get(key) for key in ("NSCameraUsageDescription", "NSMicrophoneUsageDescription")):
+            errors.append("internal TestFlight archive lacks capture permission copy")
+        # Inspect the shipped Hermes bundle. A generic adapter can accidentally
+        # shadow the iOS-specific one even when native autolinking succeeds.
+        bundle = (app / "main.jsbundle").read_bytes()
+        if not all(key in bundle for key in (b"RecorderInterview", b"cameraBlocked", b"Add camera")):
+            errors.append("internal TestFlight bundle lacks the Record camera entry")
+        if b"InterviewController" not in (app / app_info["CFBundleExecutable"]).read_bytes():
+            errors.append("internal TestFlight executable lacks the native camera")
         model = app / "campplus.onnx"
         if app_info.get("RecorderVoiceEnvironment") != "production":
             errors.append("internal TestFlight archive does not enable Recorder Voice Matching")

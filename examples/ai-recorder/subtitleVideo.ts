@@ -9,11 +9,13 @@ export const maxVideoBytes = 256 * 1024 * 1024;
 const maxAudioBytes = 48 * 1024 * 1024;
 
 /** Remux AAC and retain the movie's timing for subtitle export. */
-export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortSignal) {
+export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortSignal, origin: 'import' | 'camera' = 'import') {
   const { Input, CustomSource, MP4, QTFF, Output, Mp4OutputFormat, BufferTarget,
     EncodedAudioPacketSource, EncodedPacketSink } = await import('mediabunny');
   const { size } = media;
-  if (size <= 0 || size > maxVideoBytes) throw new Error('Choose a video up to 256 MiB.');
+  // Recorder controls its own MP4s and reads them by range. The import limit protects
+  // external picker inputs. Both paths retain the packet count and AAC byte limits.
+  if (!Number.isSafeInteger(size) || size <= 0 || (origin !== 'camera' && size > maxVideoBytes)) throw new Error('Choose a video up to 256 MiB.');
   const read = (start: number, end: number) => {
     signal?.throwIfAborted();
     return media.read(start, end);

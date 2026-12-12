@@ -473,3 +473,55 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+
+/* Let the whole detail scroll on shorter viewports so transcript actions
+   remain reachable below the additional video preview. */
+.recorder-detail-shell:has(.recorder-video) { overflow: auto; }
+.recorder-detail-shell:has(.recorder-video) .recorder-detail-body { min-height: 280px; }
+.recorder-detail-shell:has(.recorder-video) .recorder-detail-meta { margin-block-end: 16px; }
+.recorder-video { margin: 0 24px 12px; }
+/* Align the shared player's inline native margins with the video. */
+.recorder-video + [data-testid="compact-recording-player"] { margin-inline: 24px !important; }
+.recorder-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 32vh;
+  border-radius: 10px;
+  object-fit: contain;
+  background: #000;
+}
+.recorder-video-source {
+  display: inline-flex;
+  margin-bottom: 12px;
+  padding: 4px;
+  gap: 2px;
+  background: var(--carbon-surface-high);
+  border-radius: 12px;
+}
+.recorder-video-source button {
+  font: inherit;
+  font-size: 14px;
+  min-height: 44px;
+  min-width: 88px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--carbon-ink-muted);
+  cursor: pointer;
+}
+.recorder-video-source button[aria-pressed=true] {
+  background: var(--carbon-bg);
+  color: var(--carbon-ink);
+  font-weight: 600;
+}
+.recorder-video-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--carbon-surface-low);
+  color: var(--carbon-ink-muted);
+}

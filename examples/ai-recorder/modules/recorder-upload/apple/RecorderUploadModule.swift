@@ -48,8 +48,16 @@ public final class RecorderUploadModule: Module {
     guard let url = URL(string: uri), url.isFileURL, (url.host ?? "").isEmpty, url.query == nil, url.fragment == nil else { throw UploadError() }
     let file = url.resolvingSymlinksInPath().standardizedFileURL
     let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(directory)
-    guard file.deletingLastPathComponent().path == folder.resolvingSymlinksInPath().standardizedFileURL.path,
-          file.pathExtension == "m4a" else { throw UploadError() }
+    let parent = file.deletingLastPathComponent().path
+    let derivatives = folder.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent("recorder-interview-audio")
+    let stem = file.deletingPathExtension().lastPathComponent
+    let cameraAudio = Bundle.main.object(forInfoDictionaryKey: "RecorderInternalTestFlight") as? Bool == true &&
+      directory == "recordings" && UUID(uuidString: stem)?.uuidString == stem &&
+      parent == derivatives.standardizedFileURL.path &&
+      url.lastPathComponent == file.lastPathComponent &&
+      url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == parent
+    guard file.pathExtension == "m4a",
+          cameraAudio || parent == folder.resolvingSymlinksInPath().standardizedFileURL.path else { throw UploadError() }
     return file
   }
   public func definition() -> ModuleDefinition {

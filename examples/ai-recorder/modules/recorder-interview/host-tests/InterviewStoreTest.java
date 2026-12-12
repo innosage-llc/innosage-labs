@@ -22,8 +22,8 @@ public final class InterviewStoreTest {
             File first = put(store.outputFor(FIRST));
             File second = put(store.outputFor(SECOND));
             check(first.setLastModified(1000) && second.setLastModified(2000), "saved ordering fixture");
-            Files.createFile(store.outputFor("interview-20261211-150001-aaaa0003.mp4").toPath());
-            put(new File(first.getParentFile(), "composing.mp4"));
+            File empty = Files.createFile(store.outputFor("interview-20261211-150001-aaaa0003.mp4").toPath()).toFile();
+            File partial = put(new File(first.getParentFile(), "composing.mp4"));
             File outside = put(temp.resolve("outside.mp4").toFile());
             var linked = new File(first.getParentFile(), "interview-20261211-150001-aaaa0004.mp4");
             Files.createSymbolicLink(linked.toPath(), outside.toPath());
@@ -84,6 +84,14 @@ public final class InterviewStoreTest {
             var unsafeStore = new InterviewStore(unsafeFiles);
             rejects(unsafeStore::prepare);
             check(unsafeStore.savedFiles().length == 0, "reject symlink storage root");
+            check(!unsafeStore.removeSaved(FIRST) && !restarted.removeSaved("../" + FIRST)
+                    && !restarted.removeSaved(linked.getName()) && !restarted.removeSaved(partial.getName())
+                    && !restarted.removeSaved(empty.getName()), "reject unverified deletion targets");
+            check(restarted.removeSaved(FIRST) && !first.exists() && !restarted.removeSaved(FIRST),
+                    "only an existing saved clip can be removed");
+            check(List.of(store.savedFiles()).equals(List.of(second)) && partial.exists() && empty.exists()
+                    && outside.exists() && Files.isSymbolicLink(linked.toPath()) && newerCommit.exists(),
+                    "deletion preserves other videos, partials, symlinks and drafts");
             System.out.println("InterviewStoreTest passed");
         } finally {
             try (var tree = Files.walk(temp)) {

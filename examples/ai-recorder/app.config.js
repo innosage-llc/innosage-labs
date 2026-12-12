@@ -61,7 +61,11 @@ module.exports = ({ config }) => {
       ...config,
       platforms: ['ios'],
       ios: { ...config.ios, infoPlist: { ...config.ios.infoPlist, ITSAppUsesNonExemptEncryption: false,
-        ...(internalTestFlight ? { RecorderInternalTestFlight: true, RecorderVoiceEnvironment: iosVoice } : {}) } },
+        ...(internalTestFlight ? {
+          RecorderInternalTestFlight: true,
+          RecorderVoiceEnvironment: iosVoice,
+          NSCameraUsageDescription: 'Use the rear camera to record video when you choose Add camera.',
+        } : {}) } },
       plugins: [...(config.plugins ?? []), './plugins/withRecorderArchiveSymbols'],
     };
   }

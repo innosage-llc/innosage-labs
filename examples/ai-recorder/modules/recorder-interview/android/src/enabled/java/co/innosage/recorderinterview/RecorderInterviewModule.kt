@@ -103,6 +103,11 @@ class RecorderInterviewModule : Module() {
       val files = appContext.reactContext?.filesDir ?: return@AsyncFunction null
       InterviewStore(files).findSaved(id)?.let { Uri.fromFile(it).toString() }
     }
+    AsyncFunction("removeVideo") { id: String ->
+      if (!enabled()) return@AsyncFunction false
+      val files = appContext.reactContext?.filesDir ?: return@AsyncFunction false
+      InterviewStore(files).removeSaved(id)
+    }
     AsyncFunction("playVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false
       val host = appContext.currentActivity as? ComponentActivity ?: return@AsyncFunction false

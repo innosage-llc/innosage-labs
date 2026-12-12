@@ -47,9 +47,15 @@ enum VoiceAudio {
     let parent = file.deletingLastPathComponent().path
     let library = parent == recordings.resolvingSymlinksInPath().standardizedFileURL.path &&
       conforms(file.lastPathComponent, #"^(Recording|Import)-[0-9]+-(recording-)?[a-fA-F0-9-]{36}\.m4a$"#)
+    let stem = file.deletingPathExtension().lastPathComponent
+    let derivatives = recordings.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent("recorder-interview-audio")
+    let cameraAudio = Bundle.main.object(forInfoDictionaryKey: "RecorderInternalTestFlight") as? Bool == true &&
+      parent == derivatives.standardizedFileURL.path && file.pathExtension == "m4a" &&
+      UUID(uuidString: stem)?.uuidString == stem && url.lastPathComponent == file.lastPathComponent &&
+      url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == parent
     let take = parent == takes.resolvingSymlinksInPath().standardizedFileURL.path && conforms(file.lastPathComponent, takePattern)
     let attrs = try file.resourceValues(forKeys: [.isRegularFileKey,.fileSizeKey])
-    try checkVoice((library || (allowTake && take)) && attrs.isRegularFile == true && (1...(allowTake ? 16777216 : 536870912)).contains(attrs.fileSize ?? 0))
+    try checkVoice((library || cameraAudio || (allowTake && take)) && attrs.isRegularFile == true && (1...(allowTake ? 16777216 : 536870912)).contains(attrs.fileSize ?? 0))
     return file
   }
   static func verified(_ uri: String, _ hash: String) throws -> AVAudioFile {

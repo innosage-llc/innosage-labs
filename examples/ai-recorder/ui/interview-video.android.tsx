@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import {
-  Alert, AppState, Image, Linking, Modal, PermissionsAndroid, Pressable, ScrollView, StatusBar,
+  Alert, AppState, Linking, PermissionsAndroid, Pressable, StatusBar,
   StyleSheet, Text, View, useWindowDimensions, type ViewProps,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { ActionButton } from './ActionButton';
-import { DetailShell } from './DetailShell';
+import { InterviewDetail, type SavedVideoService } from './InterviewDetail';
 import { RecorderGlyph } from './RecorderGlyph';
-import { formatRecordingTime, recordingTimeLabel } from './recording-display';
+import { formatRecordingTime } from './recording-display';
 import { useTheme } from './theme';
 import type { InterviewVideoControls } from './interview-video';
 import { isInterviewVideo, mergeInterviews, type InterviewVideo } from './interviewLibraryModel';
@@ -29,7 +29,7 @@ type Snapshot = {
   committedDurationMs: number;
 };
 
-type InterviewModule = {
+type InterviewModule = SavedVideoService & {
   addListener(event: 'captureChanged', listener: (value: Snapshot) => void): { remove(): void };
   enabled: boolean;
   snapshot(): Promise<Snapshot | null>;
@@ -39,11 +39,6 @@ type InterviewModule = {
   setMicrophone(on: boolean, epoch: number): Promise<void>;
   stop(): Promise<void>;
   retrySave(): Promise<void>;
-  listVideos(): Promise<InterviewVideo[]>;
-  videoPoster(id: string): Promise<string | null>;
-  playVideo(id: string): Promise<boolean>;
-  shareVideo(id: string): Promise<boolean>;
-  savedVideoUri(id: string): Promise<string | null>;
 };
 
 type PreviewHandle = { openCamera(epoch: number): Promise<void> };
@@ -421,7 +416,8 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   return {
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
     detail: (clip, closeDetail, prepareAudio) =>
-      <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio} />,
+      <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}
+        onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); closeDetail(); }} />,
   };
 }
 
@@ -441,75 +437,6 @@ function Floating({ label, status, icon, disabled, slashed, id, onPress }: {
   </Pressable>;
 }
 
-function InterviewDetail({ clip, close, service, prepareAudio }: {
-  clip: InterviewVideo; close: () => void; service: InterviewModule;
-  prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>;
-}) {
-  const [image, setImage] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState('');
-  const mounted = useRef(true);
-  const action = useRef(false);
-  const { palette, typography, spacing } = useTheme();
-  useEffect(() => {
-    mounted.current = true;
-    void service.videoPoster(clip.id).then(result => { if (mounted.current && result) setImage(result); }).catch(() => {});
-    return () => { mounted.current = false; };
-  }, [clip.id, service]);
-  const when = new Date(clip.createdAt);
-  async function openAudio() {
-    if (!prepareAudio || action.current) return;
-    action.current = true;
-    setBusy(true);
-    setNote('');
-    try {
-      const source = await service.savedVideoUri(clip.id);
-      if (!source) throw new Error('This local video is not available.');
-      if (mounted.current) await prepareAudio(clip, source);
-    } catch (error) {
-      if (mounted.current) setNote(error instanceof Error ? error.message : 'Could not prepare audio. Try again.');
-    } finally {
-      action.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
-  function run(share: boolean) {
-    if (action.current) return;
-    action.current = true;
-    setBusy(true);
-    setNote('');
-    const work = share ? service.shareVideo(clip.id) : service.playVideo(clip.id);
-    void work.then(ok => {
-      if (mounted.current && !ok) setNote(share ? 'Could not share this local MP4.' : 'Could not play this local MP4.');
-    }).catch(() => {
-      if (mounted.current) setNote('This local video is not available.');
-    }).finally(() => { action.current = false; if (mounted.current) setBusy(false); });
-  }
-  const closeDetail = () => { if (!action.current) close(); };
-  return <Modal onRequestClose={closeDetail}>
-    <DetailShell title="Interview video" backLabel="Back to Library" compactBack onBack={closeDetail} backDisabled={busy}>
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
-        <Pressable style={styles.poster} accessibilityRole="button" accessibilityLabel="Play video" disabled={busy}
-          testID="interview-play" onPress={() => run(false)}>
-          {image && <Image source={{ uri: image }} resizeMode="contain" style={StyleSheet.absoluteFill} />}
-          <View style={styles.floatIcon}><RecorderGlyph name="play_arrow" color="#FFFFFF" /></View>
-        </Pressable>
-        <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
-          Original MP4 · On this device · {formatRecordingTime(clip.durationMs / 1000)}
-        </Text>
-        <Text style={[typography.dayLabel, { color: palette.muted }]}>{when.toLocaleDateString()} · {recordingTimeLabel(when, 'second')}</Text>
-        {note ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onErrorContainer }]}>{note}</Text> : null}
-        {prepareAudio ? <>
-          <ActionButton title="Transcribe audio" variant="primary" disabled={busy} onPress={() => { void openAudio(); }} />
-          <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant }]}>
-            Prepare audio on this device. Only audio goes to Staging when you confirm. The original MP4 stays here.
-          </Text>
-        </> : null}
-        <ActionButton title="Share" icon="share" variant="tonal" disabled={busy} onPress={() => run(true)} />
-      </ScrollView>
-    </DetailShell>
-  </Modal>;
-}
 
 const glass = 'rgba(20,20,20,0.78)';
 const styles = StyleSheet.create({
@@ -541,6 +468,4 @@ const styles = StyleSheet.create({
   innerStop: { height: 34, width: 34, borderRadius: 7, backgroundColor: '#FFFFFF' },
   disabled: { opacity: 0.53 },
   notice: { position: 'absolute', borderRadius: 8, backgroundColor: glass, padding: 9, color: '#FFFFFF', textAlign: 'center' },
-  poster: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#171717', overflow: 'hidden',
-    borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
 });

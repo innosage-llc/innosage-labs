@@ -1,15 +1,19 @@
 import type { RecordingSummary } from './recording-display';
 
-export type InterviewVideo = { id: string; createdAt: number; durationMs: number };
+export type InterviewVideo = { id: string; createdAt: number; durationMs: number; hasAudio?: boolean };
 const videoId = /^interview-\d{8}-\d{6}-[0-9a-f]{8}\.mp4(?![\s\S])/;
 
+// iPhone stores canonical UUID basenames in its private Saved directory.
+const appleId = /^[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\.mp4(?![\s\S])/;
+const validId = (id: string) => typeof id === 'string' && (videoId.test(id) || appleId.test(id));
+
 export function interviewAudioFilename(id: string) {
-  if (!videoId.test(id)) throw new Error('Choose a saved video first.');
+  if (!validId(id)) throw new Error('Choose a saved video first.');
   return id.slice(0, -4) + '.m4a';
 }
 
 export function isInterviewVideo(value: InterviewVideo) {
-  return videoId.test(value.id) && Number.isFinite(value.createdAt)
+  return validId(value.id) && Number.isFinite(value.createdAt)
     && value.createdAt > 0 && Number.isFinite(value.durationMs) && value.durationMs > 0;
 }
 
@@ -21,7 +25,8 @@ export function interviewKey(id: string) {
 export function interviewSummary(video: InterviewVideo): RecordingSummary {
   return {
     uri: interviewKey(video.id),
-    label: 'Interview video',
+    label: 'Camera video',
+    videoKind: 'camera',
     createdAt: video.createdAt,
     recordedAt: video.createdAt,
     durationSeconds: video.durationMs / 1000,

@@ -149,7 +149,7 @@ export function LibraryView({
 
         const { uri, label } = item.recording;
         const { title, time, duration } = libraryRecordingMetadata(item.recording);
-        const video = videoFilename.test(label.trim()) || videoFilename.test(uri);
+        const video = !!item.recording.videoKind || videoFilename.test(label.trim()) || videoFilename.test(uri);
         const highlighted = uri === highlightedUri;
         const metadata = ([
           highlighted

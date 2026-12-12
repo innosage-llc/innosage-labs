@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { interviewAudioFilename } from './ui/interviewLibraryModel.ts';
 
 function fixture() {
   const files = new Map();
@@ -28,6 +29,7 @@ function fixture() {
   const library = new Directory(document, 'recordings');
   const clearedDrafts = [];
   const dependencies = {
+    './ui/interviewLibraryModel': { interviewAudioFilename },
     'expo-file-system': { File, Directory, Paths: { document } },
     'expo-secure-store': {
       async getItemAsync() { return null; },
@@ -54,7 +56,7 @@ function fixture() {
     return dependencies[id];
   }, module, module.exports);
   return {
-    File, document, library, removedKeys, clearedShares, clearedCaptureNames, clearedDrafts,
+    File, Directory, document, library, removedKeys, clearedShares, clearedCaptureNames, clearedDrafts,
     failMetadata: value => { failMetadata = value; },
     ...module.exports,
   };
@@ -102,4 +104,28 @@ test('refuses to delete a file outside the app Library', async () => {
   await assert.rejects(f.deleteLocalRecording(other, f.library), /does not belong to the Library/);
   assert.equal(other.exists, true);
   assert.deepEqual(f.removedKeys, []);
+});
+
+test('camera deletion cleans only that take’s derivative and transcript, with safe retry', async () => {
+  for (const id of ['interview-20261211-011001-ab234567.mp4', 'B37399F2-94AE-4E85-BF6C-C63F0FFB22A9.mp4']) {
+    const f = fixture();
+    const dir = new f.Directory(f.document, 'recorder-interview-audio');
+    const name = interviewAudioFilename(id);
+    const clip = new f.File(dir, name);
+    const other = new f.File(f.library, name);
+    const files = ['', '.name', '.subtitle-offset-ms', '.revision.txt', '.original.txt', '.pending']
+      .map(s => new f.File(dir, name + s));
+    files.push(new f.File(dir, '.' + name));
+    for (const file of [...files, other]) await file.write('local');
+    await assert.rejects(f.deleteLocalVideoData('../' + id));
+    await assert.rejects(f.deleteLocalRecording(clip, dir));
+    f.failMetadata(true);
+    await assert.rejects(f.deleteLocalVideoData(id));
+    assert.ok(clip.exists && f.recordingDeletionPending(clip));
+    f.failMetadata(false);
+    await f.deleteLocalVideoData(id);
+    assert.ok(files.every(file => !file.exists));
+    assert.ok(other.exists && !f.recordingDeletionPending(clip));
+    assert.ok(f.removedKeys.includes('transcription.' + name));
+  }
 });

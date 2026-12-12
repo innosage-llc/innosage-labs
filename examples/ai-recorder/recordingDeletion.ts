@@ -8,4 +8,8 @@ export async function deleteLocalRecording(_recording: File, _recordings: Direct
   throw new Error('Recording deletion is unavailable on this platform.');
 }
 
+export async function deleteLocalVideoData(_id: string): Promise<void> {
+  throw new Error('Video deletion is unavailable on this platform.');
+}
+
 export async function recoverRecordingDeletions(_recordings: Directory): Promise<void> {}
