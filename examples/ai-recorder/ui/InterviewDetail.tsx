@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ActionButton } from './ActionButton';
+import { deleteLocalVideoData } from '../recordingDeletion';
+import { RecordingDeleteAction } from './RecordingDeleteAction';
 import { DetailShell } from './DetailShell';
 import { RecorderGlyph } from './RecorderGlyph';
 import { formatRecordingTime, recordingTimeLabel } from './recording-display';
@@ -8,6 +10,7 @@ import { useTheme } from './theme';
 import type { InterviewVideo } from './interviewLibraryModel';
 
 export type SavedVideoService = {
+  removeVideo(id: string): Promise<boolean>;
   listVideos(): Promise<InterviewVideo[]>;
   videoPoster(id: string): Promise<string | null>;
   playVideo(id: string): Promise<boolean>;
@@ -15,8 +18,9 @@ export type SavedVideoService = {
   savedVideoUri(id: string): Promise<string | null>;
 };
 
-export function InterviewDetail({ clip, close, service, prepareAudio }: {
+export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved }: {
   clip: InterviewVideo; close: () => void; service: SavedVideoService;
+  onRemoved: () => void;
   prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>;
 }) {
   const [image, setImage] = useState<string>();
@@ -42,6 +46,22 @@ export function InterviewDetail({ clip, close, service, prepareAudio }: {
       if (mounted.current) await prepareAudio(clip, source);
     } catch (error) {
       if (mounted.current) setNote(error instanceof Error ? error.message : 'Could not prepare audio. Try again.');
+    } finally {
+      action.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+  async function remove() {
+    if (action.current || !mounted.current) return;
+    action.current = true;
+    setBusy(true);
+    setNote('');
+    try {
+      await deleteLocalVideoData(clip.id);
+      if (!await service.removeVideo(clip.id)) throw new Error();
+      if (mounted.current) onRemoved();
+    } catch {
+      if (mounted.current) setNote('Could not finish deleting this recording. Try deleting it again.');
     } finally {
       action.current = false;
       if (mounted.current) setBusy(false);
@@ -83,6 +103,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio }: {
         </Text>
         {prepareAudio && clip.hasAudio !== false ?
           <ActionButton title="Transcribe audio" variant="primary" disabled={busy} onPress={() => { void openAudio(); }} /> : null}
+        <RecordingDeleteAction label="Camera video" disabled={busy} onDelete={() => { void remove(); }} />
       </ScrollView>
     </DetailShell>
   </Modal>;

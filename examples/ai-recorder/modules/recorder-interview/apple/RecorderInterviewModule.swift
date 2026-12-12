@@ -84,6 +84,16 @@ public final class RecorderInterviewModule: Module {
       return try? await InterviewStorage().savedVideoUri(id)
     }
 
+    AsyncFunction("prepareAudio") { (id: String) async throws -> String? in
+      guard Self.enabled else { return nil }
+      return try await InterviewStorage().prepareAudio(id)
+    }
+
+    AsyncFunction("removeVideo") { (id: String) throws -> Bool in
+      guard Self.enabled else { return false }
+      return try InterviewStorage().removeVideo(id)
+    }
+
     AsyncFunction("playVideo") { (id: String) async -> Bool in
       guard let video = await Self.savedVideo(id) else { return false }
       return await self.present(video, sharing: false)

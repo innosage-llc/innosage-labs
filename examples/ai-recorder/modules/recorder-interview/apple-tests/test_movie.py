@@ -29,8 +29,25 @@ class MovieTest(unittest.TestCase):
             executable = Path(temp) / "MovieTest"
             check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift",
                         "apple-tests/MovieTest.swift", "-o", executable], cwd=ROOT)
-            sound, silent = check_output([executable, temp], text=True, timeout=45).splitlines()
-            self.assertEqual(set((Path(temp) / "Saved").glob("*.mp4")), {Path(sound), Path(silent)})
+            sound, silent, muted = check_output([executable, temp], text=True, timeout=45).splitlines()
+            self.assertEqual(set((Path(temp) / "Saved").glob("*.mp4")), {Path(sound), Path(silent), Path(muted)})
+            self.assertGreater(Path(sound).stat().st_size, 256 * 1024 ** 2)
+            self.assertEqual(probe(muted)[1]["codec_name"], "aac")
+            silent_pcm = array("h", decode(muted, 0.1, "-vn", "-t", "2.5", "-f", "s16le"))
+            self.assertLess(max(map(abs, silent_pcm)), 3)
+            directory = Path(temp) / "Extraction" / "recorder-interview-audio"
+            derived, = directory.glob("*.m4a")
+            stream, = probe(derived)
+            self.assertEqual(stream["codec_name"], "aac")
+            # Apple's gapless M4A can count encoder priming in its container duration.
+            # Verify the actual decoded samples, including the first and last frame.
+            def pcm_from_start(path):
+                return check_output(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "s16le", "-"])
+            self.assertEqual(pcm_from_start(derived), pcm_from_start(sound))
+            self.assertEqual(derived.with_suffix(".m4a.name").read_text(), Path(sound).name)
+            timing = json.loads(derived.with_suffix(".m4a.subtitle-offset-ms").read_text())
+            self.assertEqual(timing["offsetMs"], 0)
+            self.assertAlmostEqual(timing["durationMs"], 3000, delta=50)
             self.assertFalse(list((Path(temp) / "Pending").iterdir()))
             video, audio = probe(sound)
             self.assertEqual((video["codec_name"], video["width"], video["height"]), ("h264", 1280, 720))

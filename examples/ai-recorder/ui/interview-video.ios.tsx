@@ -6,7 +6,7 @@ import { mergeInterviews, type InterviewVideo } from './interviewLibraryModel';
 import type { CaptureInterlock } from './interviewCaptureGuard';
 
 // The disabled module exposes access() only. Listing never requests capture permissions.
-const bridge = requireOptionalNativeModule<SavedVideoService & { access(): object | null }>('RecorderInterview');
+const bridge = requireOptionalNativeModule<SavedVideoService & { prepareAudio(id: string): Promise<string | null>; access(): object | null }>('RecorderInterview');
 const saved = bridge?.access() && typeof bridge.listVideos === 'function' ? bridge : undefined;
 
 export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, _interlock: CaptureInterlock,
@@ -27,9 +27,11 @@ export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, _
 
   if (!saved) return undefined;
   return {
+    prepareSavedAudio: id => saved.prepareAudio(id),
     selected: false, phase: 'idle', videos, error, immersive: null, readyAccessory: null,
     back: () => {}, leave: () => {},
     detail: (clip, close, prepareAudio) =>
-      <InterviewDetail key={clip.id} clip={clip} close={close} service={saved} prepareAudio={prepareAudio} />,
+      <InterviewDetail key={clip.id} clip={clip} close={close} service={saved} prepareAudio={prepareAudio}
+        onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); close(); }} />,
   };
 }

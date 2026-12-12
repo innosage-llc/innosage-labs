@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
+import { interviewAudioFilename } from './ui/interviewLibraryModel';
 import { inCompletionLane } from './transcriptCompletion';
 import { savedSummaryFiles } from './savedRecordingDocuments';
 import { forgetLocalProSession } from './ProClient';
@@ -42,11 +43,24 @@ export async function deleteLocalRecording(recording: File, recordings: Director
       new File(recordings, recording.name).uri !== recording.uri) {
     throw new Error('Recording does not belong to the Library.');
   }
+  await removeOwnedData(recording, recordings, label, false);
+}
+
+// Only a validated saved-video ID can address this separate private directory.
+// Leave the original MP4 intact until the derivative and all associated data are gone.
+export async function deleteLocalVideoData(id: string) {
+  const name = interviewAudioFilename(id);
+  const directory = new Directory(Paths.document, 'recorder-interview-audio');
+  if (!directory.exists) return;
+  await removeOwnedData(new File(directory, name), directory, 'Camera video', true);
+}
+
+async function removeOwnedData(recording: File, recordings: Directory, label: string | undefined, derivative: boolean) {
   const marker = markerFor(recording);
   const original = new File(recordings, recording.name + '.original.txt');
   await inCompletionLane(original.uri, async () => {
     if (!marker.exists) {
-      if (!recording.exists) return;
+      if (!derivative && !recording.exists) return;
       await marker.write(label ?? recording.name);
     }
     await forgetLocalAudioShares(recording, (await marker.text()) || recording.name);
@@ -57,6 +71,10 @@ export async function deleteLocalRecording(recording: File, recordings: Director
     const pendingSummaries = recordings.list().filter(file => file instanceof File &&
       file.name.startsWith(summary.name + '.') && file.name.endsWith('.json.pending'));
     for (const file of [
+      ...(derivative ? [
+        new File(recordings, recording.name + '.pending'),
+        new File(recordings, '.' + recording.name),
+      ] : []),
       ...sidecars.flatMap(suffix => [
         new File(recordings, recording.name + suffix),
         new File(recordings, recording.name + suffix + '.pending'),

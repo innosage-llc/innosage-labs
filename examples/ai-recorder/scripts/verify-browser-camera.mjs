@@ -439,7 +439,14 @@ try {
       files.add({ name: legacy, content: entry.content, durationMillis: entry.durationMillis, label: 'Legacy audio' }, legacy);
       const short = 'Recording-1100000000000-short.m4a';
       files.add({ ...entry, name: short, content: new Blob([new Uint8Array(bytes)], { type: 'audio/mp4' }) }, short);
+      const corrupt = new Blob(['damaged sidecar'], { type: 'audio/mp4' });
+      const dual = 'Recording-1090000000000-dual.m4a';
+      files.add({ ...entry, name: dual, content: corrupt }, dual);
+      const phone = 'Recording-1080000000000-phone.m4a';
+      files.add({ ...entry, name: phone, content: new Blob([], { type: 'audio/mp4' }), videos: { camera: entry.videos.camera } }, phone);
       entry.videos.camera = new Blob(['corrupt'], { type: 'video/webm' });
+      const screenOnly = 'Recording-1070000000000-screen.m4a';
+      files.add({ ...entry, name: screenOnly, content: corrupt }, screenOnly);
       files.put(entry, name);
     };
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
@@ -462,6 +469,25 @@ try {
   await inSync('Camera', true, 3.25);
   await click('Back to Library');
   await page.waitForFunction(() => !window.audit.videos.size);
+  const beforeDamaged = requests.length;
+  for (const [index, title, source] of [[3, 'Screen + camera', 'Camera'], [4, 'Camera video', 'Camera'], [5, 'Screen + camera', 'Screen']]) {
+    await page.getByTestId('recorder-library-row').nth(index).click();
+    await page.getByText(/Transcription is unavailable/).waitFor();
+    await page.getByRole('slider', { name: 'Playback position for ' + title }).waitFor();
+    assert.equal(await button('Send audio and transcribe').count(), 0);
+    assert(await button(title === 'Camera video' ? 'Download video' : 'Download both').isEnabled());
+    if (source === 'Screen') await click('Screen');
+    await click('Play ' + title);
+    await inSync(source, true, 0.25);
+    if (index === 3) {
+      await click('Screen');
+      await inSync('Screen', true, 0.35);
+      await shot('library-embedded-mix');
+    }
+    await click('Back to Library');
+    await page.waitForFunction(() => !window.audit.videos.size && window.audit.audio.paused);
+  }
+  assert.equal(requests.length, beforeDamaged);
   await page.getByRole('button', { name: /^Legacy audio,/ }).click();
   await button('Share original').waitFor();
   assert.equal(await preview.count(), 0);

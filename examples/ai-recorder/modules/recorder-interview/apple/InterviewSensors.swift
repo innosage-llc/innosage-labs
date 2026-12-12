@@ -77,6 +77,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         case .preview:
           if let file = try storage.pending() {
             pending = file
+            silentTake = SavedInterview.silent(file)
             state.retry = true
           } else {
             try startCamera()
@@ -311,7 +312,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
   private func commit() {
     guard let pending else { return }
     do {
-      try storage.commit(pending)
+      try storage.commit(pending, silent: silentTake)
       self.pending = nil
       close(silentTake ? "silent" : "saved")
     } catch {

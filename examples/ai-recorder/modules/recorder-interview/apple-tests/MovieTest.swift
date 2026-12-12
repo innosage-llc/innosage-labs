@@ -15,10 +15,10 @@ struct MovieTest {
     let storage = try InterviewStorage(root: root)
     var files: [URL] = []
     let queue = DispatchQueue(label: "Interview test")
-    for audio in [true, false] {
+    for (allowAudio, audio) in [(true, true), (false, false), (true, false)] {
       let file = storage.newFile()
       let movie = try InterviewMovie(file: file, transform: audio ? .identity : CGAffineTransform(rotationAngle: .pi / 2),
-                                     allowAudio: audio)
+                                     allowAudio: allowAudio)
       var buf: CVPixelBuffer?
       CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, nil, &buf)
       let sample = buf!
@@ -29,7 +29,7 @@ struct MovieTest {
         let time = Double(i) / 30
         if (30..<60).contains(i) { movie.blackout(at: time) }
         else { movie.picture(sample, at: time) }
-        if i < 45 || i >= 75 {
+        if audio && (i < 45 || i >= 75) {
           let tone = (0..<1600).map { Int16(sin(2 * Double.pi * 440 * Double($0 + i * 1600) / 48000) * 12000) }
           movie.sound(tone, at: time)
         } else { movie.silence(until: time + 1.0/30) }
@@ -42,14 +42,15 @@ struct MovieTest {
       }
       precondition(done.wait(timeout: .now() + 15) == .success)
       let block = root.appendingPathComponent("Saved")
-      if audio {
+      precondition(movie.receivedAudio == audio)
+      if files.isEmpty {
         try Data().write(to: block)
         do { try storage.commit(file); fatalError("false success") } catch {}
         let recovered = try InterviewStorage(root: root).pending()
         precondition(recovered?.lastPathComponent == file.lastPathComponent)
         try FileManager.default.removeItem(at: block)
       }
-      let saved = try storage.commit(file)
+      let saved = try storage.commit(file, silent: !movie.receivedAudio)
       let pending = try storage.pending()
       precondition(pending == nil)
       files.append(saved)
@@ -76,6 +77,28 @@ struct MovieTest {
     let derivatives = documents.appendingPathComponent("recorder-interview-audio", isDirectory: true)
     let missing = try await storage.savedVideoUri(pending.lastPathComponent, documents: documents)
     precondition(missing == nil && !manager.fileExists(atPath: documents.path))
+    let noSpeech = try await storage.prepareAudio(files[2].lastPathComponent, documents: documents)
+    precondition(noSpeech == nil && !manager.fileExists(atPath: documents.path))
+    // Add a sparse free-space box. A movie over 256 MiB must not require
+    // loading or copying the picture stream into JS to prepare its audio.
+    let original = files[0]
+    let handle = try FileHandle(forWritingTo: original)
+    let end = try handle.seekToEnd()
+    try handle.write(contentsOf: Data([0x10, 0, 0, 0, 0x66, 0x72, 0x65, 0x65]))
+    try handle.truncate(atOffset: end + 256 * 1024 * 1024)
+    try handle.close()
+    let extraction = root.appendingPathComponent("Extraction", isDirectory: true)
+    let first = try await storage.prepareAudio(original.lastPathComponent, documents: extraction)
+    let second = try await storage.prepareAudio(original.lastPathComponent, documents: extraction)
+    precondition(first != nil && first == second)
+    let removalTarget = saved.appendingPathComponent(UUID().uuidString + ".mp4")
+    try manager.copyItem(at: files[2], to: removalTarget)
+    let rejectedLink = try storage.removeVideo(link.lastPathComponent)
+    let rejectedEscape = try storage.removeVideo("../Pending/" + pending.lastPathComponent)
+    let removed = try storage.removeVideo(removalTarget.lastPathComponent)
+    let retried = try storage.removeVideo(removalTarget.lastPathComponent)
+    precondition(!rejectedLink && !rejectedEscape && removed && retried)
+    precondition(!manager.fileExists(atPath: removalTarget.path) && manager.fileExists(atPath: pending.path))
     for _ in 0..<2 {
       let source = try await storage.savedVideoUri(files[0].lastPathComponent, documents: documents)
       let excluded = try derivatives.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup

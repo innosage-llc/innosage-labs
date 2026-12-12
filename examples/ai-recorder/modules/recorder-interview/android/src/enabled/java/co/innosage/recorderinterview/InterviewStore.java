@@ -54,6 +54,15 @@ final class InterviewStore {
         return readableSource(file) ? file : null;
     }
 
+    boolean removeSaved(String id) {
+        try {
+            File file = findSaved(id);
+            return file != null && file.delete();
+        } catch (SecurityException denied) {
+            return false;
+        }
+    }
+
     File outputFor(String id) throws IOException {
         require(matches(SAVED, id) && realDirectory(exports), "Invalid interview output");
         File file = new File(exports, id);

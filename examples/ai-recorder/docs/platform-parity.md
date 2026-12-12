@@ -4,7 +4,7 @@
 
 ## Camera recordings in Library
 
-A saved camera take has one local Library entry. Open the entry to play the original offline. On desktop Web switch between the screen and camera at the same position. Mobile captures one camera view. Android and internal iOS builds list saved MP4s alongside audio using the shared interview model. A silent video is still playable. When audio is available, the existing transcription flow asks for confirmation before sending audio. Keep the original video local and available if transcription fails.
+A saved camera take has one local Library entry. Open the entry to play the original offline. On desktop Web switch between the screen and camera at the same position. Mobile captures one camera view. Android and internal iOS builds list saved MP4s alongside audio using the shared interview model. A silent video is still playable. When audio is available, the existing transcription flow asks for confirmation before sending audio. Keep the original video local and available if transcription fails. Confirming deletion in video detail removes local audio and transcription data as well as the video. Shared exports and service copies remain separate.
 
 ## Before writing code
 

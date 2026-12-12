@@ -416,7 +416,8 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   return {
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
     detail: (clip, closeDetail, prepareAudio) =>
-      <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio} />,
+      <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}
+        onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); closeDetail(); }} />,
   };
 }
 

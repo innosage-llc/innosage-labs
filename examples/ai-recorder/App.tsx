@@ -449,12 +449,22 @@ function RecorderScreen() {
       if (video.name !== clip.id || !video.exists) throw new Error('This local video is not available.');
       // Reuse one derivative and speech operation on reopening. The MP4 branch only reads
       // the original and commits the AAC plus its movie-time offset before opening Transcript.
-      if (!file.exists) await extractInterviewAudio(video, clip.id, interviewAudio, name, controller.signal);
+      if (recordingDeletionPending(file)) throw new Error('Finish deleting this recording first.');
+      if (!file.exists) {
+        if (interview?.prepareSavedAudio) {
+          // Native pass-through keeps large, app-owned camera movies out of JS memory.
+          const uri = await interview.prepareSavedAudio(clip.id);
+          if (!uri || !file.exists) throw new Error('Could not prepare audio from this recording.');
+        } else {
+          await extractInterviewAudio(video, clip.id, interviewAudio, name, controller.signal);
+        }
+      }
       controller.signal.throwIfAborted();
       if (!file.size) throw new Error('The audio track is empty.');
     } catch (error) {
       if (controller.signal.aborted) return;
-      throw new Error(error instanceof Error && error.message === 'This local video is not available.'
+      throw new Error(error instanceof Error && ['This local video is not available.',
+        'Finish deleting this recording first.', 'Could not prepare audio from this recording.'].includes(error.message)
         ? error.message : subtitleMediaMessage(error));
     } finally {
       importAttempt.current = null;
