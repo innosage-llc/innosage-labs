@@ -14,7 +14,7 @@ Wait for a choice before scanning. When the user names a task, take that route d
 | Option | Example prompt | Result |
 | --- | --- | --- |
 | **Free space quickly** | “What can I clean up?” | A 20-second read-only review of cleanup estimates, measured items, and rebuild costs. |
-| **What's taking up space?** | “What's using my disk space?” | Disk totals, ranked folders, and focused Mole checks in 60 seconds. Ask for a longer timeout for more detail. |
+| **What's taking up space?** | “What's using my disk space?” | Disk totals, Trash, older iOS simulator runtimes, and ranked folders in a shared 60-second scan. |
 | **What's been unused for a long time?** | “Find old apps and installers.” | Up to three priorities with activity evidence, size, and removal costs. |
 | **Update is-clean-my-mac** | “Update is-clean-my-mac” | Update the installed skill and runtime |
 
@@ -72,8 +72,25 @@ from the request and pass it to the runtime. For a deeper scan, use
 python3 "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" usage
 ```
 
-Lead with the startup disk's total, used and available space. Use the single
-**Location | Size | Details** table in `latest-usage.md` from this run. Show
+Lead with the startup disk's total, used and available space. Immediately
+show **Trash** and **older iOS simulator runtimes** from **Review first**
+on every startup overview, even the first request. Keep both visible even
+when empty, unavailable, or outside the folder limit. Do not wait for a
+cleanup request. Do not add these sizes to totals or promise savings.
+
+- If Trash is unavailable or partial and a local Mac UI is available, check
+  Finder's Trash using Get Info in the same request. Read only the aggregate
+  size on disk, label it as Finder's figure, and note that it can span volumes.
+  If that fails, use the Trash category in macOS Storage when available.
+  Keep the original scan limitation visible. Never treat an unreadable Trash
+  or a zero from Mole alone as empty. Do not change privacy settings.
+- Give the runtime version, image size, last use and device evidence.
+  Device data and runtime images are distinct. Zero device data can coexist
+  with a large runtime. Check other accounts and test requirements before
+  suggesting removal. Never empty Trash or remove runtimes during Usage.
+
+Use the single **Location | Size | Details** table in `latest-usage.md`
+from this run. Show
 the largest measured locations first, then the other APFS allocation and
 the unattributed space. Preserve partial readings and the stated coverage.
 Use folder names, sizes, and verified explanations. Count parent and child

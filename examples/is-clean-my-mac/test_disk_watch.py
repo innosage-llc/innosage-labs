@@ -225,6 +225,7 @@ class DiskWatchTests(unittest.TestCase):
             stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
             folder_scan = stack.enter_context(patch.object(
                 watch, "startup_folder_scan", return_value=(scan, [apps, private, documents, library])))
+            stack.enter_context(patch.object(watch, "quick_runtimes", return_value=[]))
             which = stack.enter_context(patch.object(watch.shutil, "which", return_value=None))
             stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage", "--timeout", "180"]))
             stack.enter_context(redirect_stdout(StringIO()))
@@ -484,6 +485,7 @@ class DiskWatchTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
                 patch.object(watch, "startup_storage", return_value=storage), \
                 patch.object(watch, "monotonic", return_value=10), \
+                patch.object(watch, "probe_command", side_effect=subprocess.TimeoutExpired("simctl", 5)) as runtime, \
                 patch.object(watch, "startup_folder_scan", return_value=({root: (20 * watch.GB, "partial")}, [])) as native, \
                 patch.object(watch, "bounded_mole_scan", side_effect=[
                     ({"bytes": 3 * watch.GB, "status": "partial"}, {}),
@@ -492,11 +494,67 @@ class DiskWatchTests(unittest.TestCase):
             watch.usage("mo", None, 10)
             report = (Path(directory) / "latest-usage.md").read_text()
         native.assert_called_once_with(root, 59.5)
+        runtime.assert_called_once_with(["/usr/bin/xcrun", "simctl", "runtime", "list", "-j"], 69.5, 5)
+        self.assertIn("Inventory unavailable", report)
         self.assertEqual(mole.call_count, 2)
         self.assertTrue(all(call.args[2:] == (69.5, 20) for call in mole.call_args_list))
         self.assertIn("timed out", report)
         self.assertIn("at least 3.0 GB", report)
         self.assertIn("| **Unattributed volume space** | 20.0 GB | 50%", report)
+
+    def test_plain_usage_highlights_trash_and_old_image_before_ranking_without_mole(self):
+        root = Path("/System/Volumes/Data")
+        trash = root / "Users/Example/.Trash"
+        large = [root / f"Folder{i}" for i in range(10)]
+        readings = {path: (10 * watch.GB, "complete") for path in large}
+        readings.update({root: (103 * watch.GB, "complete"), trash: (3 * watch.GB, "complete")})
+        storage = {"root": root, "total": 200 * watch.GB, "available": 67 * watch.GB, "volume_used": 103 * watch.GB}
+        image = (7_250_000_000, datetime(2027, 2, 3).date(), "17.2", "A1", "example")
+        with TemporaryDirectory() as directory, ExitStack() as stack:
+            stack.enter_context(patch.multiple(watch, DATA_DIR=Path(directory), HOME_DIR=Path("/Users/Example")))
+            stack.enter_context(patch.object(watch, "startup_storage", return_value=storage))
+            stack.enter_context(patch.object(watch, "startup_folder_scan", return_value=(readings, large + [trash])))
+            stack.enter_context(patch.object(watch, "quick_runtimes", return_value=[image]))
+            stack.enter_context(patch.object(watch.shutil, "which", return_value=None))
+            stack.enter_context(patch.object(watch.sys, "platform", "darwin"))
+            stack.enter_context(patch.object(watch.sys, "argv", ["disk_watch.py", "usage"]))
+            output = stack.enter_context(redirect_stdout(StringIO()))
+            watch.main()
+            report = (Path(directory) / "latest-usage.md").read_text()
+            self.assertEqual(output.getvalue(), report)
+        review, table = report.split("| Location | Size | Details |")
+        self.assertLess(review.index("67.0 GB available"), review.index("**Trash** · 3 GB"))
+        self.assertIn("iOS 17.2 simulator runtime", review)
+        self.assertIn("7.25 GB image · last used 2027-02-03 · no devices in this account", review)
+        self.assertIn("Other scanned folders and files | 3.0 GB", table)
+        self.assertNotIn("7.25 GB", table)
+        self.assertNotIn("Unattributed volume space", table)
+
+    def test_trash_evidence_preserves_partial_empty_and_unknown(self):
+        for measurement, expected in (((None, "unavailable"), "Size unknown"),
+                                      ((None, "time limit"), "timed out"),
+                                      ((0, "partial"), "Size unknown"),
+                                      ((0, "complete"), "Empty in this account"),
+                                      ((80_000_000, "partial"), "At least 80 MB")):
+            with self.subTest(measurement=measurement):
+                report = "\n".join(watch.usage_review(measurement, []))
+                self.assertIn(expected, report)
+                self.assertIn("No qualifying images", report)
+                self.assertNotIn("Inventory unavailable", report)
+
+    def test_usage_review_does_not_double_count_trash_in_ranking(self):
+        root = Path("/")
+        trash = Path("/Users/Example/.Trash")
+        storage = {"root": root, "total": 50 * watch.GB, "available": 20 * watch.GB, "volume_used": 10 * watch.GB}
+        readings = {root: (9 * watch.GB, "partial"), trash: (8 * watch.GB, "complete")}
+        with patch.object(watch, "HOME_DIR", trash.parent), patch.object(watch, "startup_storage", return_value=storage), \
+                patch.object(watch, "startup_folder_scan", return_value=(readings, [trash])), \
+                patch.object(watch, "quick_runtimes", side_effect=PermissionError):
+            report = "\n".join(watch.startup_usage(1, 60))
+        self.assertIn("**Trash** · 8 GB", report)
+        self.assertIn("Inventory unavailable", report)
+        self.assertIn("Other scanned folders and files | 1.0 GB", report)
+        self.assertIn("**Unattributed volume space** | 1.0 GB", report)
 
     def test_folder_scan_keeps_home_subfolders_out_of_the_root_sum(self):
         with TemporaryDirectory() as directory:
@@ -540,8 +598,9 @@ class DiskWatchTests(unittest.TestCase):
                    for name, size in (("First", 6), ("Second", 5))]
         with TemporaryDirectory() as directory, patch.object(watch, "DATA_DIR", Path(directory)), \
              patch.object(watch, "scan", return_value=({"status": "unmarked", "bytes": 12 * watch.GB}, {"entries": entries})) as scan, \
-             patch("builtins.print"):
+             patch.object(watch, "quick_runtimes") as runtimes, patch("builtins.print"):
             watch.usage("mo", "/example", 1, 90)
+            runtimes.assert_not_called()
             scan.assert_called_once()
             self.assertEqual(scan.call_args.args, ("mo", Path("/example")))
             self.assertEqual(scan.call_args.kwargs["timeout"], 90)

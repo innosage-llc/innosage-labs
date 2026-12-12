@@ -42,7 +42,7 @@ end run
 
 USER_MANUAL = """is-clean-my-mac user manual
   quick                Free space quickly. Preview low-impact options first (20 seconds by default).
-  usage [FOLDER]       What's taking up space? Rank folders with focused Mole checks (60 seconds by default).
+  usage [FOLDER]       What's taking up space? Overview includes Trash and older iOS runtimes (60 seconds).
   candidates           Find old apps and installers. Oldest use first, or --ranked for three priorities.
   update               Update the installed skill from the Labs example.
 
@@ -483,10 +483,14 @@ def allocated_folder(path, device, deadline, per_folder=18):
     return None, "unavailable"
 
 
+def home_on_volume(root):
+    return HOME_DIR if HOME_DIR.is_relative_to(root) else root.joinpath(*HOME_DIR.parts[1:])
+
+
 def startup_folder_scan(root, timeout=35):
     deadline = monotonic() + timeout
     device = root.stat().st_dev
-    home = HOME_DIR if HOME_DIR.is_relative_to(root) else root.joinpath(*HOME_DIR.parts[1:])
+    home = home_on_volume(root)
     # Split large branches into disjoint subtrees so slow paths leave useful partial totals.
     split_paths = {home.parent, home, root / "private", root / "private/var"}
     groups, leaves, readings = {}, [], {}
@@ -520,7 +524,7 @@ def startup_folder_scan(root, timeout=35):
         groups[path] = children, own, status
 
     partition(root)
-    common = {"Applications", "Library", "Documents", "Downloads", "Pictures", "Movies"}
+    common = {".Trash", "Applications", "Library", "Documents", "Downloads", "Pictures", "Movies"}
     leaves.sort(key=lambda path: (not any(part in common for part in path.relative_to(root).parts),
                                   len(path.parts), str(path)))
     per_folder = 18 if timeout <= 35 else min(timeout, 90)
@@ -603,6 +607,31 @@ def buildup_detail(mole, path, label, deadline, timeout):
     return f"{label} {qualifiers.get(size['status'], '')}{gb(size['bytes'])}"
 
 
+def usage_review(trash, runtimes):
+    """Highlight items from the existing disk totals, independent of the folder limit."""
+    amount, status = trash
+    if amount is None or (amount == 0 and status != "complete"):
+        reason = "timed out" if status == "time limit" else "unavailable"
+        summary = f"Size unknown (folder scan {reason}). Verify with Get Info in Finder."
+    elif amount == 0:
+        summary = "Empty in this account's home folder."
+    else:
+        prefix = "" if status == "complete" else "At least "
+        summary = f"{prefix}{quick_size(amount)} in this account's home folder. Review before emptying permanently."
+    lines = ["**Review first** · These sizes are included in disk usage. Actual savings may differ.", "",
+             f"- **Trash** · {summary}"]
+    if runtimes is None:
+        lines.append("- **Older iOS simulator runtimes** · Inventory unavailable.")
+    elif not runtimes:
+        lines.append("- **Older iOS simulator runtimes** · No qualifying images found.")
+    else:
+        for size, date, version, build, _ in runtimes:
+            lines.append(f"- **iOS {version} simulator runtime** ({build}) · {quick_size(size)} image · "
+                         f"last used {date} · no devices in this account · newer version ready.")
+        lines.append("  Check other users and test targets before removal. Reinstallation may be unavailable.")
+    return lines
+
+
 def startup_usage(limit, timeout, mole=None):
     deadline = monotonic() + timeout - min(0.5, timeout / 10)
     storage = startup_storage(deadline)
@@ -611,7 +640,12 @@ def startup_usage(limit, timeout, mole=None):
     used = total - available
     lines = [f"**Startup disk** · {gb(total)} total · {gb(used)} used · **{gb(available)} available**.", ""]
     allocation = storage["volume_used"]
-    with ThreadPoolExecutor(max_workers=2) as pool:
+
+    def runner(argv, seconds):
+        return probe_command(argv, deadline, seconds)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        images = pool.submit(candidate_probe, quick_runtimes, runner, datetime.now(timezone.utc).timestamp())
         targets = (
             (WATCHED["Simulator devices"], "Xcode simulator devices"),
             (HOME_DIR / "Library/Containers/com.docker.docker", "Docker Desktop"),
@@ -623,7 +657,11 @@ def startup_usage(limit, timeout, mole=None):
         except OSError:
             readings, paths = {directory: (None, "unavailable")}, []
         buildup = [probe.result() for probe in probes]
+        runtimes = images.result()
 
+    trash = readings.get(home_on_volume(directory) / ".Trash", (None, "unavailable"))
+    lines.extend(usage_review(trash, runtimes))
+    lines.append("")
     measured = sorted((path for path in paths if (readings[path][0] or 0) >= GB / 20),
                       key=lambda path: (-readings[path][0], str(path)))
     rows, displayed = [], 0
