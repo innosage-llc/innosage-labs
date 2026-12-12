@@ -15,6 +15,9 @@
     for (const [label, href, active] of [['照片', base, !videoMode], ['视频', base + '?video=1', videoMode]]) {
       const link = node('a', '', label);
       link.href = href;
+      link.addEventListener('click', event => {
+        if (videoMode && saving) event.preventDefault();
+      });
       if (active) link.setAttribute('aria-current', 'page');
       nav.append(link);
     }
@@ -26,8 +29,11 @@
   });
   if (!videoMode) {
     stateRequest().then(result => {
-      if (result.status !== 'unavailable') header.append(links());
+      if (!result.mixed && result.status !== 'unavailable') header.append(links());
     }).catch(() => {});
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) refresh(true);
+    });
     return;
   }
 
@@ -83,6 +89,10 @@
         throw new Error(result.error || '操作失败');
       }
       state = result;
+      if (action === 'done') {
+        location.assign(base);
+        return;
+      }
       if (action === 'restore' && result.status === 'review') message = '已还原，视频已回到「独立视频」。';
     } catch (error) {
       message = error.message;
@@ -521,8 +531,12 @@
     if (analysis) description.append(dimensions);
     meta.append(description);
     const badge = decision === 'discard' ? ['discard', '建议删'] : decision === 'keep' ? ['', '建议保留'] : ['warn', '待确认'];
-    meta.append(node('span', 'badge ' + badge[0], item.selection ? '已手动调整' : badge[1]));
-    meta.append(node('p', '', explain(item)));
+    meta.append(node('span', 'badge ' + badge[0], item.selection ? ({keep:'已选保留', review:'待确认', discard:'已选待删除'})[decision] : badge[1]));
+    if (item.selection && decision !== (item.visual_review?.recommendation || item.recommendation)) {
+      meta.append(node('p', 'muted', '已覆盖原建议 · ' + explain(item)));
+    } else {
+      meta.append(node('p', '', explain(item)));
+    }
     if (analysis?.flags?.length) {
       const flag = analysis.flags[0];
       meta.append(node('p', 'muted', time(flag.at) + ' · ' + flag.label));
@@ -567,21 +581,30 @@
   function draw() {
     stopPreview();
     main.replaceChildren();
-    const nav = node('div', 'video-nav');
-    nav.append(links(), node('span', 'header-sub', [state.parent, state.folder].filter(Boolean).join(' / ')));
-    main.append(nav);
+    header.querySelector('nav')?.remove();
+    header.append(links());
+    if (state.status === 'unprepared') {
+      title('正在生成视频预览', '只处理已识别的独立视频。首次准备需要一些时间，你可以先返回照片页。');
+      if (message) main.append(node('p', 'notice error', message), button('刷新', () => location.reload()));
+      return;
+    }
     if (state.status === 'unavailable') {
       title('视频选片台', '这个工作区还没有可用的视频复核记录。');
       return;
     }
     header.querySelector('strong').textContent = 'Photo Curator 选片台';
+    header.querySelector('.header-sub').textContent = state.mixed
+      ? '本地运行 · 照片与视频统一整理' : '本地运行 · 仅整理当前视频目录';
     document.title = 'Photo Curator · 视频选片台';
     const items = state.items;
     const rejected = items.filter(item => statusOf(item) === 'discard');
     const held = items.filter(item => statusOf(item) === 'review').length;
     const stats = node('div', 'stats');
     const organized = state.status === 'organized';
-    title(organized ? '视频整理完成' : '筛选独立视频',
+    const locked = state.status === 'locked';
+    title(locked ? '查看视频' : organized ? '视频整理完成' : '筛选独立视频',
+      locked ? '请返回照片页查看整理状态、继续调整或还原。' :
+      state.mixed ? '点击关键帧跳播，放大后可调速。选择会自动保存。完成复核后，在照片页统一确认整理。' :
       organized ? '查看文件的当前位置，或还原这次视频整理。' : '点关键帧跳播。放大后可用时间轴查看片段、调速和开关声音。');
     for (const [label, value] of [
       ['视频总数', items.length], ['已选保留', items.length - held - rejected.length],
@@ -600,7 +623,14 @@
       filters.append(button(label, () => { filter = key; draw(); }, filter === key ? 'active' : ''));
     }
     const actions = node('div', 'bar');
-    if (state.status === 'review') {
+    if (state.mixed) {
+      if (locked) {
+        actions.append(button('返回照片页', () => location.assign(base)));
+      } else {
+        actions.append(button('恢复视频推荐', () => update('reset')),
+          button('完成复核，返回照片页', () => update('done'), 'primary'));
+      }
+    } else if (state.status === 'review') {
       const submit = button('确认整理', () => confirm(rejected), 'primary');
       submit.disabled = rejected.length === 0;
       actions.append(button('恢复推荐', () => update('reset')), submit);
@@ -629,7 +659,15 @@
     if (shown === 0) main.append(node('p', 'empty', '没有符合条件的视频。'));
   }
 
-  stateRequest().then(result => { state = result; draw(); }).catch(error => {
+  const loadReview = () => stateRequest().then(result => {
+    state = result;
+    draw();
+    if (state.status === 'unprepared') return update('prepare');
+  }).catch(error => {
     main.replaceChildren(node('p', 'notice error', error.message));
   });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) loadReview();
+  });
+  loadReview();
 })();

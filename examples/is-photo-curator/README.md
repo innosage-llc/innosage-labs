@@ -66,6 +66,10 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
 5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
 
+## Choose videos alongside photos
+
+Open the original folder once and select **视频**. The first visit builds local filmstrips and seekable previews for classified recordings. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. Only **确认整理** moves files. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
+
 ## How large photo folders are handled
 
 - Scan folders and reuse unchanged file records and previews when eligible.

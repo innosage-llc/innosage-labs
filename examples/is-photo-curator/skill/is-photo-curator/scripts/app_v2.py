@@ -221,6 +221,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not STATE.exists():
                     return self.respond(200, {'status':'not_started','items':[],'groups':[]})
                 with LOCK: data=journal.load(STATE)
+                data['mixed_video'] = video_review.confirmation(data)
+                data.pop('video_review', None)  # filmstrips belong to /video-state only
                 log=data.get('current_round')
                 if log and Path(log).parent==STATE.parent/'rounds' and Path(log).is_file():
                     data['current_summary']=reconcile.summary(data,log)
@@ -278,6 +280,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if video_action is not None:
                 try:
                     return self.respond(200, video_review.update(video_action, payload))
+                except BlockingIOError:
+                    return self.respond(409, {'error': '视频预览正在生成，请稍后刷新。'})
                 except (RuntimeError, ValueError, OSError) as error:
                     return self.respond(409, {'error': str(error)})
             if action == 'burst_export':
@@ -319,10 +323,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        for op in journal.load(log)['operations']):
                             return self.respond(409, {'error':'此视频已归档，可通过一键还原恢复。'})
                         item.pop('manual_independent_video')
+                        item.pop('video_choice', None)
                         item['kind'] = 'video_unverified'
                         scan.classify_unverified_videos(data['items'])
                     else:
                         return self.respond(409, {'error':'请选择类型待确认、且带有可读视频轨的文件。'})
+                    if 'video_review' in data:
+                        data['video_review']['revision'] += 1
+                        data['video_review']['reviewed'] = False
                     journal.save(STATE, data)
                     return self.respond(200, {'saved': True})
                 if action=='strength' and status in ('awaiting_visual_review','adjusting') and payload.get('value') in ('light','smart','strict'):
@@ -365,6 +373,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action=='confirm' and status in ('awaiting_visual_review','adjusting'):
                     if not data.get('analysis_complete') or data.get('desired_strength', 'smart') != data.get('review_strength', 'smart'):
                         return self.respond(409, {'error':'请等待 Codex 发布当前筛选标准的画面判断。'})
+                    video_review.bind_choices(data, payload)
                     snapshot=copy.deepcopy(data)
                     if not data.get('current_round'):
                         rounds=STATE.parent/'rounds'; rounds.mkdir(exist_ok=True)

@@ -4,7 +4,7 @@ Use the same bundled `assets/review_v2.html` and `assets/live.js` on every platf
 
 ## Codex on macOS or Windows
 
-Resolve `<skill>` from the location of `SKILL.md`. Use the current workspace directory as `<root>` and keep it for all commands in the round. In the commands below, replace `<action>` with `start`, `scan`, `grids`, `status`, `scene-check`, `group-check`, `apply-review`, or `finish`.
+Resolve `<skill>` from the location of `SKILL.md`. Use the current workspace directory as `<root>` and keep it for all commands in the round. In the commands below, replace `<action>` with `start`, `scan`, `grids`, `status`, `scene-check`, `group-check`, `video-review`, `apply-review`, or `finish`.
 
 - macOS: `python3 -B "<skill>/scripts/workspace.py" --root "<root>" <action>`. For `apply-review`, append the batch path. The source device needs Python 3.9+, Swift Command Line Tools, ffmpeg and ffprobe. Report a specific missing dependency before asking for normal setup authorization.
 - Windows: `& '<skill>\scripts\launch-windows.ps1' -Root '<root>' -Action '<action>'`. For `apply-review`, add `-Batch '<batch path>'`. Use PowerShell. The launcher prepares a private, hash-verified 64-bit runtime on first use, then reuses it. No global PATH setting or administrator install is needed. Make initial download progress visible if it takes time.

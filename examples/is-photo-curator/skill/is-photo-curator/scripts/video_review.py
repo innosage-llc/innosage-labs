@@ -1,5 +1,6 @@
-"""Persist choices and organize an isolated, preclassified video directory."""
+"""Review standalone videos or a photo workspace’s classified video subset."""
 import hashlib
+import json
 import math
 import os
 import subprocess
@@ -11,17 +12,23 @@ import operations
 import reconcile
 import scan
 import video_analysis
-from platform_io import DISCARD_VIDEOS, Path, is_link
+from platform_io import ARCHIVE_FOLDERS, DISCARD_VIDEOS, STATE_FILENAME, Path, file_lock, is_link
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / 'video-review.json'
 CACHE = HERE / 'video-preview'
+PHOTO_STATE = HERE / STATE_FILENAME
+EDITABLE = ('awaiting_visual_review', 'adjusting')
 
 
 def guard_scope():
     root = HERE.parent
     if root.name != '独立视频':
         raise ValueError('请选择已分类的「独立视频」文件夹')
+    guard_parent(root)
+
+
+def guard_parent(root):
     for parent in (root, *root.parents):
         for dirname in ('.photo-curator', '.照片整理系统'):
             runtime = parent / dirname
@@ -29,7 +36,54 @@ def guard_scope():
                 raise ValueError('已有照片整理记录关联此目录。当前预览请使用独立测试副本。')
 
 
+def mixed_sources(data):
+    # A pre-existing archive keeps its old contract until restored.
+    if data.get('current_round') and 'video_review' not in data:
+        return []
+    return [item for item in data['items'] if item['kind'] == 'video' and not item.get('paired_id')]
+
+
+def identities(items):
+    return [(item['id'], item['path'], item.get('sha256')) for item in items]
+
+
+def mixed_view(data):
+    sources = mixed_sources(data)
+    review = data.get('video_review', {})
+    if not sources or identities(sources) != identities(review.get('items', [])):
+        return {'mixed': True, 'items': [], 'groups': [], 'revision': review.get('revision', 0),
+                'status': 'unprepared' if sources and data['status'] in EDITABLE else 'unavailable'}
+    return dict(review, mixed=True, status='review' if data['status'] in EDITABLE else 'locked')
+
+
+def confirmation(data):
+    """Bind the combined dialog to exactly the choices visible on both pages."""
+    sources = mixed_sources(data)
+    if not sources:
+        return None
+    view = mixed_view(data)
+    counts = {'keep': 0, 'discard': 0, 'review': 0}
+    for item in view['items']:
+        counts[effective(item)] += 1
+    return dict(counts, total=len(sources), ready=bool(view.get('reviewed')),
+                token=hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest())
+
+
+def bind_choices(data, payload):
+    summary = confirmation(data)
+    if not summary:
+        if payload.get('mixed_token'):
+            raise ValueError('视频范围已改变，请刷新后重新确认。')
+        return
+    if not summary['ready'] or payload.get('mixed_token') != summary['token']:
+        raise ValueError('请先完成视频复核，并核对最新的照片与视频选择。')
+    for source, item in zip(mixed_sources(data), data['video_review']['items']):
+        source['video_choice'] = effective(item)
+
+
 def read():
+    if PHOTO_STATE.is_file():
+        return mixed_view(journal.load(PHOTO_STATE))
     if not STATE.is_file():
         return {'status': 'unavailable', 'items': [], 'groups': [], 'revision': 0}
     state = journal.load(STATE)
@@ -52,50 +106,105 @@ def round_file(state):
 
 
 def prepare():
+    if PHOTO_STATE.is_file():
+        return prepare_mixed()
     with operations.exclusive(HERE):
         guard_scope()
         previous = read()
         if previous.get('round'):
             raise ValueError('请先还原本轮视频整理，再重新分析')
-        old = {item['path']: item for item in previous.get('items', [])}
-        items = []
+        sources = []
         for path in sorted(HERE.parent.iterdir(), key=lambda entry: entry.name.casefold()):
-            if path.suffix.lower() not in scan.VIDEOS or is_link(path) or not path.is_file():
-                continue
-            identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
-            item = {'id': identifier, 'name': path.name, 'path': str(path), 'recommendation': 'review',
-                    'reason': '建议先看胶片条和动态速览，再决定是否保留。'}
-            try:
-                info = path.stat()
-                item['size'] = info.st_size
-                prior = old.get(str(path), {})
-                if prior.get('sha256') and (prior.get('size'), prior.get('mtime_ns')) == (info.st_size, info.st_mtime_ns):
-                    digest = prior['sha256']
-                else:
-                    digest = journal.digest(path)
-                item.update(sha256=digest, mtime_ns=info.st_mtime_ns)
-                item['analysis'] = video_analysis.analyze(path, CACHE / digest)
-                after = path.stat()
-                if (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                    item.pop('analysis', None)
-                    raise ValueError('扫描时源文件发生变化')
-                if prior.get('sha256') == digest:
-                    for key in ('selection', 'visual_review'):
-                        if key in prior:
-                            item[key] = prior[key]
-                attach_review_frames(item)
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                item['reason'] = f'视频待复核：{error.stderr.decode(errors="replace")[-200:] if isinstance(error, subprocess.CalledProcessError) else error}'
-                item.pop('selection', None)
-            items.append(item)
-            print(f'{len(items)} {path.name}', flush=True)
-        groups = video_analysis.comparison_groups(items)
-        state = {'status': 'review', 'revision': previous['revision'] + 1, 'items': items, 'groups': groups,
-                 'folder': HERE.parent.name, 'parent': HERE.parent.parent.name,
-                 'event_candidates': video_analysis.event_candidates(items, groups)}
-        attach_visual_groups(state, previous.get('visual_groups', []))
+            if path.suffix.lower() in scan.VIDEOS and not is_link(path) and path.is_file():
+                identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
+                sources.append({'id': identifier, 'path': str(path)})
+        state = analyze_sources(sources, previous)
         journal.save(STATE, state)
         return state
+
+
+def prepare_mixed():
+    # Decode outside the photo lock. Re-read the latest choices before publishing.
+    with file_lock(HERE / 'video-prepare.lock'):
+        guard_parent(HERE.parent.parent)
+        if STATE.exists():
+            raise ValueError('目录已有单独的视频选片记录，请先核对工作区。')
+        data = journal.load(PHOTO_STATE)
+        sources = mixed_sources(data)
+        if data['status'] not in EDITABLE or not sources:
+            raise ValueError('当前没有可复核的独立视频。')
+        previous = data.get('video_review', {'revision': 0})
+        locations = {}
+        if data.get('current_round'):
+            log = Path(data['current_round'])
+            if log.parent != HERE / 'rounds' or is_link(log):
+                raise ValueError('整理记录路径异常')
+            locations = {op['source']: op['destination'] for op in journal.load(log)['operations']
+                         if op['state'] == 'moved'}
+        state = analyze_sources(sources, previous, locations)
+        with operations.exclusive(HERE):
+            latest = journal.load(PHOTO_STATE)
+            if (latest['status'] not in EDITABLE or latest.get('current_round') != data.get('current_round')
+                    or identities(mixed_sources(latest)) != identities(sources)
+                    or latest.get('video_review', {}).get('revision', 0) != previous['revision']):
+                raise ValueError('选片记录已更改，请重新打开视频页。')
+            if state['items'] == previous.get('items') and state['groups'] == previous.get('groups'):
+                state['reviewed'] = previous.get('reviewed', False)
+            latest['video_review'] = state
+            journal.save(PHOTO_STATE, latest)
+            return mixed_view(latest)
+
+
+def analyze_sources(sources, previous, locations=None):
+    old = {item['path']: item for item in previous.get('items', [])}
+    items = []
+    for source in sources:
+        original = Path(source['path'])
+        path = Path((locations or {}).get(str(original), str(original)))
+        item = {'id': source['id'], 'name': original.name, 'path': str(original), 'recommendation': 'review',
+                'reason': '建议先看胶片条和动态速览，再决定是否保留。'}
+        if locations is not None:
+            item['sha256'] = source.get('sha256')
+        try:
+            journal.check_parents(path)
+            if (not path.is_relative_to(HERE.parent) or '..' in path.parts or is_link(path) or not path.is_file()
+                    or original.suffix.lower() not in scan.VIDEOS
+                    or any(part.startswith('.') or part in ARCHIVE_FOLDERS
+                           for part in original.relative_to(HERE.parent).parts)):
+                raise ValueError('视频不在可复核目录内')
+            info = path.stat()
+            item['size'] = info.st_size
+            prior = old.get(str(original), {})
+            if (prior.get('analysis') and prior.get('sha256') and
+                    (prior.get('size'), prior.get('mtime_ns')) == (info.st_size, info.st_mtime_ns)):
+                digest = prior['sha256']
+            else:
+                digest = journal.digest(path)
+            if locations is not None and digest != source.get('sha256'):
+                raise ValueError('视频与扫描记录不符，请重新扫描')
+            item.update(sha256=digest, mtime_ns=info.st_mtime_ns)
+            journal.check_parents(CACHE / digest / 'analysis.json')
+            item['analysis'] = video_analysis.analyze(path, CACHE / digest)
+            after = path.stat()
+            if (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise ValueError('扫描时源文件发生变化')
+            if prior.get('id') == item['id'] and prior.get('sha256') == digest:
+                for key in ('selection', 'visual_review'):
+                    if key in prior:
+                        item[key] = prior[key]
+            attach_review_frames(item)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+            item['reason'] = f'视频待复核：{error.stderr.decode(errors="replace")[-200:] if isinstance(error, subprocess.CalledProcessError) else error}'
+            item.pop('analysis', None)
+            item.pop('selection', None)
+        items.append(item)
+        print(f'{len(items)} / {len(sources)}', flush=True)
+    groups = video_analysis.comparison_groups(items)
+    state = {'status': 'review', 'revision': previous['revision'] + 1, 'items': items, 'groups': groups,
+             'folder': HERE.parent.name, 'parent': HERE.parent.parent.name,
+             'event_candidates': video_analysis.event_candidates(items, groups)}
+    attach_visual_groups(state, previous.get('visual_groups', []))
+    return state
 
 
 def attach_review_frames(item):
@@ -109,6 +218,8 @@ def attach_review_frames(item):
 
 
 def effective(item):
+    if not item.get('analysis'):
+        return 'review'
     return item.get('selection', item.get('visual_review', {}).get('recommendation', item['recommendation']))
 
 
@@ -202,10 +313,16 @@ def apply_visual_review(batch):
         save(state)
 
 
-def save(state):
+def save(state, reviewed=False):
     state.pop('locations', None)
     state['revision'] += 1
-    journal.save(STATE, state)
+    if state.get('mixed'):
+        data = journal.load(PHOTO_STATE)
+        state['reviewed'] = reviewed
+        data['video_review'] = state
+        journal.save(PHOTO_STATE, data)
+    else:
+        journal.save(STATE, state)
 
 
 def organize(state, action):
@@ -244,11 +361,17 @@ def organize(state, action):
 
 
 def update(action, payload):
+    if action == 'prepare':
+        return prepare_mixed()
     with operations.exclusive(HERE):
         state = read()
         if state['revision'] != payload.get('revision'):
             raise ValueError('选片记录已有更新，请刷新后重试')
-        if state['status'] == 'review' and action in ('choose', 'reset'):
+        if state.get('mixed') and action not in ('choose', 'reset', 'done'):
+            raise ValueError('请在照片页统一确认整理或还原。')
+        if state.get('mixed') and state['status'] == 'review' and action == 'done':
+            save(state, reviewed=True)
+        elif state['status'] == 'review' and action in ('choose', 'reset'):
             if action == 'choose':
                 item = next((v for v in state['items'] if v['id'] == payload.get('id')), None)
                 value = payload.get('selection')
