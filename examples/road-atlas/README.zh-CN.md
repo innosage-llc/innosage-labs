@@ -1,5 +1,23 @@
 # Road Atlas · 从一段行车记录开始
 
+[**立即看黄昏与雨夜 ↗**](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [打开自己的录像](https://road-atlas-pilot.innosage-draft.workers.dev/#open) · [受邀加入共享地图](https://road-atlas-pilot.innosage-draft.workers.dev/#join) · [首次贡献](INVITE.md)
+
+用桌面浏览器拖动中间的分隔线。点击 **Try my footage** 换成自己的视频。虚构样例无需登录。已拼接的 2:1 全景可转动查看，独立镜头分别保留。原片留在设备上。
+
+### 克隆到自己电脑
+
+使用 Node 24，在新目录运行。无需安装项目依赖或单独构建。
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/innosage-llc/innosage-labs.git
+cd innosage-labs
+git sparse-checkout set examples/road-atlas
+cd examples/road-atlas
+npm start
+```
+
+打开[本地示例](http://127.0.0.1:8788/#tour)。本机使用单独的练习库。团队邀请码仅在[线上试点](https://road-atlas-pilot.innosage-draft.workers.dev/#join)使用。
+
 同一处斑马线在前摄、侧摄和后摄里分别长什么样？先看一趟车怎么经过它。再找一位经过同一地点的人，补上另一种光线、天气或方向下的观察。
 
 [下载离线体验包](sample/first-drive.zip) · [English](README.md) · [试点指南](FIELD-GUIDE.md) · [竞品与 P0 用户故事](PRODUCT.md)
@@ -19,7 +37,7 @@
 ## 发给自己的本地 AI 助手
 
 ```text
-帮我体验 Road Atlas。优先使用当前工作区的项目，否则先读 https://github.com/innosage-llc/innosage-labs/pull/272 ，在新目录获取 InnoSage Labs 的对应分支。阅读 examples/road-atlas/README.zh-CN.md 和 FIRST-DRIVE.md。先解压自带的虚构样例，给我可打开的本地页面，说明 Reveal the crossing 能看到什么。检查 Node、FFmpeg 和 ffprobe。只处理我明确选的一趟录像。单个已拼接 2:1 全景按全景模式处理，独立镜头分别保留。生成本机回看页并验证书签对应原片时间。不要把原片、画面、文件路径或元数据发给模型或外部服务，不要上传、注册、提交、推送或替我同意授权。最后给我本机页面入口，以及无需邀请和加入试点两种贡献方式。分享前停下。
+帮我体验 Road Atlas。优先使用当前工作区的项目，否则从 https://github.com/innosage-llc/innosage-labs.git 的 main 分支克隆到新目录。阅读 examples/road-atlas/README.zh-CN.md 和 FIRST-DRIVE.md。先解压自带的虚构样例，给我可打开的本地页面，说明 Reveal the crossing 能看到什么。检查 Node、FFmpeg 和 ffprobe。只处理我明确选的一趟录像。单个已拼接 2:1 全景按全景模式处理，独立镜头分别保留。生成本机回看页并验证书签对应原片时间。不要把原片、画面、文件路径或元数据发给模型或外部服务，不要上传、注册、提交、推送或替我同意授权。最后给我本机页面入口，以及无需邀请和加入试点两种贡献方式。分享前停下。
 ```
 
 使用云端模型的助手可能会把命令和输出传给服务商。如果路径敏感，请自己用下面的本地命令，或在本地应用里选择视频。

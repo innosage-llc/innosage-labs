@@ -11,7 +11,7 @@ const date = (v) =>
     timeZone: 'UTC',
   })
 const smooth = (x) => x * x * (3 - 2 * x)
-export function mountStreet(root, { place, visit, example, close }) {
+export function mountStreet(root, { place, visit, example, close, tour = false, openDrive }) {
   const other =
     place.visits.find((v) => v.alias !== visit.alias && v.condition !== visit.condition) ||
     place.visits.find((v) => v.id !== visit.id)
@@ -34,6 +34,7 @@ export function mountStreet(root, { place, visit, example, close }) {
           <button id="wipeMode" aria-pressed="false">Split visits</button>
           <button id="above" aria-pressed="false">Aerial view</button>
           <button id="resetView">Recenter</button>
+          ${tour && openDrive ? '<button id="tourDrive">Try my footage</button>' : ''}
         </div>
         <div class="street-player">
           <button id="motion"></button>
@@ -48,8 +49,8 @@ export function mountStreet(root, { place, visit, example, close }) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   let first = visit,
     second = other,
-    split = false,
-    t = 0,
+    split = !!(tour && other),
+    t = tour ? 3 : 0,
     playing = !reduced,
     high = false,
     elevation = 0
@@ -216,6 +217,7 @@ export function mountStreet(root, { place, visit, example, close }) {
       update()
     }
   }
+  if ($('tourDrive')) $('tourDrive').onclick = openDrive
   $('wipeMode').onclick = () => {
     split = !split
     audio?.setVisit(heard())

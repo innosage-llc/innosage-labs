@@ -322,3 +322,17 @@
     display: none;
   }
 }
+
+.street #tourDrive {
+  color: #0c2322;
+  background: var(--mint);
+  border-color: transparent;
+}
+.street-tools:has(#tourDrive) {
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .street-tools:has(#tourDrive) #resetView {
+    display: none;
+  }
+}

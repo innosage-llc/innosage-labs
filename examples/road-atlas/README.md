@@ -1,5 +1,23 @@
 # Road Atlas
 
+[**Explore dusk and rain in one street ↗**](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [Open my footage privately](https://road-atlas-pilot.innosage-draft.workers.dev/#open) · [Join with an invitation](https://road-atlas-pilot.innosage-draft.workers.dev/#join) · [中文指南](README.zh-CN.md)
+
+Start on a desktop and drag the divider. **Try my footage** opens local playback. A stitched 2:1 panorama supports looking around. Four separate lenses stay separate. Your videos stay on your device. The guided street is fictional. [First contribution and invitations](INVITE.md).
+
+### Run your own copy
+
+Use Node 24. No build or package install is needed to explore. Use a new folder.
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/innosage-llc/innosage-labs.git
+cd innosage-labs
+git sparse-checkout set examples/road-atlas
+cd examples/road-atlas
+npm start
+```
+
+Open [the local tour](http://127.0.0.1:8788/#tour). This is a separate practice database. To contribute to the group, use the [shared pilot](https://road-atlas-pilot.innosage-draft.workers.dev/#join).
+
 **Can you spot the same crossing three times?** The front camera sees it first. The side camera catches the edge. A moment later, the stripes appear behind you. Turn your own recording into a private replay, then decide whether to help another person see how a place changes.
 
 [**Download the offline exercise**](sample/first-drive.zip) · [Use your own agent](#try-it-with-your-own-agent) · [中文上手](README.zh-CN.md) · [Contributor stories and research](PRODUCT.md)
@@ -18,7 +36,7 @@
 Paste this into a local coding agent. You can start without a recording. Choose the source through a local file picker if you prefer to keep its path out of chat.
 
 ```text
-Help me try Road Atlas. Use the Road Atlas checkout attached to this workspace if available. Otherwise read https://github.com/innosage-llc/innosage-labs/pull/272 and check out its head from the InnoSage Labs repository into a fresh directory. Read examples/road-atlas/README.md and examples/road-atlas/FIRST-DRIVE.md. Work only in that example and the single recording I explicitly choose. Use the included fictional exercise first. Give me its local index.html link and explain what Reveal the crossing shows. Check Node and FFmpeg. If I supply footage, run the local first-drive tool on one take. If paths are private, help me use Open my footage myself. Keep source pixels, paths and metadata out of chat and remote services. Do not use cloud vision or upload, commit, enroll, save to a service or submit anything. Verify the output locally and give me the link to my private replay. Help me find one detail, save a private bookmark and understand the two optional ways to contribute. Stop before sharing.
+Help me try Road Atlas. Use the Road Atlas checkout attached to this workspace if available. Otherwise clone https://github.com/innosage-llc/innosage-labs.git from main into a fresh directory. Read examples/road-atlas/README.md and examples/road-atlas/FIRST-DRIVE.md. Work only in that example and the single recording I explicitly choose. Use the included fictional exercise first. Give me its local index.html link and explain what Reveal the crossing shows. Check Node and FFmpeg. If I supply footage, run the local first-drive tool on one take. If paths are private, help me use Open my footage myself. Keep source pixels, paths and metadata out of chat and remote services. Do not use cloud vision or upload, commit, enroll, save to a service or submit anything. Verify the output locally and give me the link to my private replay. Help me find one detail, save a private bookmark and understand the two optional ways to contribute. Stop before sharing.
 ```
 
 A local agent can still send commands and tool outputs to its provider. Use the [manual commands](FIRST-DRIVE.md#bring-one-recording) yourself if file paths or logs are sensitive. The preview tool uses local FFmpeg. It does not send recordings to a model.

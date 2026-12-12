@@ -858,3 +858,13 @@ dialog.cinema #inside {
   padding: 10px;
   font: inherit;
 }
+
+a.atlas-link {
+  color: var(--mint);
+  text-underline-offset: 3px;
+}
+.join-note {
+  color: var(--muted);
+  font-size: 0.93rem;
+  line-height: 1.55;
+}

@@ -95,7 +95,7 @@ export function mountReplay(element, { close, localPreview }) {
         <p>Open up to four camera clips that start together, or one stitched 2:1 panorama.</p>
         <input id="rp-clips" type="file" multiple accept=".roadatlas,.mp4,.m4v,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
         <button id="rp-choose" type="button">${icon('open')} Choose videos</button>
-        <small>Drop videos here. Include a matching .roadatlas file for a 3D route.</small>
+        <small>Videos open in replay. For 3D, include a matching .roadatlas file. <a class="atlas-link" target="_blank" rel="noopener noreferrer" href="https://github.com/innosage-llc/innosage-labs/blob/main/examples/road-atlas/JOURNEY.md">3D guide ↗</a></small>
         <p class="rp-message" role="status"></p>
       </div>
       <div class="rp-privacy">${icon('lock')} Local playback only. No upload or account needed.</div>
