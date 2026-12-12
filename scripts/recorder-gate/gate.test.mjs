@@ -19,6 +19,8 @@ const sample = { identity: 'pid/start', alive: true, foreground: true, ready: tr
 const green = platform => ({
   libraryImport: {
     platform, candidate: c, artifact: '1'.repeat(64), outcome: 'library-import', id: 'Import-fixture.m4a',
+    ...(platform === 'android' && { airplaneMode: true, noDefaultNetwork: true, coldLaunch: true }),
+    ...(platform === 'web' && { autoplayDenied: true, cancelWithDetail: true }),
     sha256: '07b0d24a10e960aa9b45bfff066318cd946da98d521d39b2ad2e51f8575fecb7',
     cases: ['cancel', 'repeat', 'malformed', 'forged', 'damaged', 'save-failure', 'retry', 'offline-playback', 'mov', 'mp4'],
   },
@@ -111,7 +113,7 @@ test('Android log handshake rejects an over-budget writer even if its late marke
   await assert.rejects(confirmAndroidMonitor({ marker: 'own-marker', log: { text: () => text }, now: () => clock, write: async () => { clock = 5001; text = 'own-marker'; } }), /monitor readiness timeout/);
 });
 
-test('only AI Recorder example paths require Recorder builds, including either side of a rename', () => {
+test('AI Recorder changes require Recorder builds, including either side of a rename', () => {
   assert.deepEqual(changedPaths('R100\0examples/ai-recorder/App.tsx\0examples/studio-workspace/moved.tsx\0D\0package-lock.json\0'), ['examples/ai-recorder/App.tsx', 'examples/studio-workspace/moved.tsx', 'package-lock.json']);
   for (const paths of [[], ['README.md'], ['scripts/auto-merge-ci.mjs'], ['package-lock.json'], ['examples/unknown/file'], ['examples/README.md'], ['examples/studio-workspace/src/model.ts'], ['README.md', 'examples/is-clean-my-mac/disk_watch.py', 'scripts/recorder-gate/local-ci.mjs']]) {
     assert.equal(recorderImpact(paths).affected, false);
@@ -434,6 +436,25 @@ test('focus the Import journey on its entry points, policy, adapters and tests',
     'scripts/fixtures/recorder-test-tone.m4a', 'subtitleVideo.ts']) assert.equal(scope([name]), true, name);
   assert.equal(scope(['AGENTS.md', 'docs/platform-parity.md', 'speakerTranscript.ts']), false);
   assert.equal(recorderImpact(['examples/studio-workspace/App.tsx']).libraryImport, false);
+});
+
+test('Import drivers alone require startup and Library journeys', () => {
+  for (const path of ['import-test/android.py','import-test/observe.mjs','LibraryImportTests.swift','add-ios-test.rb']) {
+    const impact = recorderImpact(['scripts/recorder-gate/' + path]);
+    assert.ok(impact.affected && impact.libraryImport, path);
+  }
+});
+
+test('incomplete offline or browser control evidence blocks integration', async () => {
+  for (const [platform, fields] of [['android',['airplaneMode','noDefaultNetwork','coldLaunch']], ['web',['autoplayDenied','cancelWithDetail']]]) {
+    for (const field of fields) {
+      const result = green(platform);
+      delete result.libraryImport[field];
+      const check = await fixture({platform, result});
+      assert.match(check.error.message, /Library Import evidence/);
+      assert.deepEqual(check.calls, []);
+    }
+  }
 });
 
 test('merge controller refuses absent, stale, partial and wrong-byte Import results', async () => {

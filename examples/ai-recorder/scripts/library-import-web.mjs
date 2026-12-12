@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import { noPlayableSamples, unreadablePayload } from './fixtures/library-import.mjs';
 import { serveExport } from '../../../scripts/recorder-gate/web.mjs';
 
-// Reuse the startup gate's export. This suite uses a fresh browser context and intercepts only storage faults.
+// Exercise the real startup export with controlled storage failures and autoplay restrictions.
 const [directory, out] = process.argv.slice(2);
 const audio = await readFile(new URL('./fixtures/recorder-test-tone.m4a', import.meta.url));
 const digest = createHash('sha256').update(audio).digest('hex');
@@ -20,6 +20,18 @@ try {
     outbound.push(route.request().url()); return route.abort();
   });
   await context.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.muted && !this.isConnected && window.probeMode) {
+        window.probeAttempts = (window.probeAttempts || 0) + 1;
+        if (window.probeMode === 'hold') {
+          this.preload = 'none';
+          return new Promise(() => {});
+        }
+        return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+      }
+      return play.call(this);
+    };
     const add = IDBObjectStore.prototype.add;
     IDBObjectStore.prototype.add = function (value, key) {
       const request = add.call(this, value, key);
@@ -82,14 +94,34 @@ try {
   await select(label, audio);
   await page.getByText('Could not import the audio. Check available storage and try again.', {exact:true}).waitFor();
   assert.deepEqual(await saved(), []);
+  await page.evaluate(() => { window.probeMode = 'deny'; });
+  await select('BlockedDamaged.m4a', unreadablePayload(audio));
+  await page.getByText('Choose a playable audio-only M4A file.', {exact:true}).waitFor({timeout: 16000});
+  assert.deepEqual(await saved(), []);
   await select(label, audio);
-  await page.getByRole('button', {name: /^Library tone/}).waitFor();
+  await page.getByRole('button', {name: /^Library tone/}).waitFor({timeout: 16000});
+  assert.equal(await page.evaluate(() => window.probeAttempts), 2);
+  await page.evaluate(() => { window.probeMode = undefined; });
   const rows = await saved();
   assert.equal(rows.length, 1);
   const id = rows.find(row => row.value === digest)?.name;
   assert.match(id, /^Import-.+\.m4a$/);
   assert.equal(rows[0].label, label);
   await page.screenshot({path:join(out, 'library-web.png')});
+  // Opening an existing recording locks its detail while Import is busy.
+  // The user must still be able to cancel without an extra recording.
+  await page.setViewportSize({width: 2000, height: 1000});
+  await page.getByRole('button', {name: /^Library tone/}).click();
+  await button('Play ' + label).waitFor();
+  await page.evaluate(() => { window.probeMode = 'hold'; });
+  await select('Cancel.m4a', audio);
+  await page.waitForFunction(() => window.probeAttempts === 3);
+  await button('Cancel import').click();
+  await action.waitFor();
+  assert.deepEqual(await saved(), rows);
+  await page.evaluate(() => { window.probeMode = undefined; });
+  await button('Back to Library').click();
+  await page.setViewportSize({width: 1440, height: 900});
   for (const [name, type, offset, duration] of [
     ['three-tones.mov', 'video/quicktime', 1936, 6000],
     ['fragmented-short-header.mp4', 'video/mp4', 0, 2021],
@@ -122,5 +154,5 @@ try {
   assert.deepEqual(await saved(cold), withMovies);
   assert.deepEqual(outbound, []);
   await writeFile(join(out,'library-web.json'), JSON.stringify({id, sha256:digest, chooserCount:choosers,
-    artifact:server.artifact.sha256, browser:browser.version(), cases:['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4']}));
+    artifact:server.artifact.sha256, browser:browser.version(), autoplayDenied:true, cancelWithDetail:true, cases:['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4']}));
 } finally { await browser.close(); await server.close(); }

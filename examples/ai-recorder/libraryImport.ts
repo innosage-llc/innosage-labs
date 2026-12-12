@@ -28,7 +28,8 @@ export type ImportResult =
 
 export function libraryImportAction(phase: CapturePhase, blocked: boolean, start: () => void, cancel: () => void) {
   const importing = phase === 'importing';
-  const disabled = blocked || (!importing && phase !== 'idle');
+  // The active import locks the surrounding detail. That lock must not disable cancellation.
+  const disabled = !importing && (blocked || phase !== 'idle');
   return {
     label: importing ? 'Cancel import' : 'Import audio',
     importing, disabled, onPress: () => { if (!disabled) (importing ? cancel : start)(); },

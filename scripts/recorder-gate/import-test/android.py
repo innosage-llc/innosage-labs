@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -74,6 +75,17 @@ def tap(label, prefix=False, repeat=False):
     command = 'input tap ' + point
     adb('shell',command + ('; ' + command if repeat else ''))
 
+def require_offline():
+    # Airplane mode alone can leave Wi-Fi connected. Fail closed if Android
+    # reports a default network or the emulator format is unrecognized.
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if re.search(r'(?m)^Active default network: none$', adb('shell', 'dumpsys', 'connectivity')):
+            return
+        time.sleep(0.2)
+    raise RuntimeError('No proof that the emulator is offline')
+
+
 def launch():
     adb('shell','am','start','-W','-n',package+'/.MainActivity')
     tap('Library')
@@ -108,18 +120,27 @@ dump_path = '/sdcard/labs85-import-' + os.urandom(8).hex() + '.xml'
 original = adb('shell', 'settings', 'get', 'global', 'airplane_mode_on')
 assert original in ('0', '1')
 created = []
-adb('install', helper)
+
+
+def terminate(signum, frame):
+    # Node sends SIGTERM on the normal observer deadline. Unwind both cleanup blocks.
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, terminate)
 try:
+    adb('install', helper)
     before = storage('inspect')
     assert before.get('count') == '0', before
     for file, name in fixtures:
         path = '/sdcard/Download/' + name
-        adb('push', file, path)
         created.append(path)
+        adb('push', file, path)
         adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + path)
     # Only the emulator's networking is disabled.
     adb('shell','cmd','connectivity','airplane-mode','enable')
     assert adb('shell','settings','get','global','airplane_mode_on') == '1'
+    require_offline()
     launch()
     assert len([n for n in nodes() if n.get('content-desc') == 'Import audio']) == 1
     tap('Import audio',repeat=True)
@@ -150,12 +171,16 @@ try:
     first = storage('inspect')
     expected = hashlib.sha256(valid.read_bytes()).hexdigest()
     assert first.get('count') == '2' and first.get('digest') == expected and re.fullmatch(r'Import-.+\.m4a',first['id']),first
+    adb('shell', 'am', 'force-stop', package)
+    assert not adb('shell', 'pidof ' + package + ' || true'), 'Recorder still running'
+    require_offline()
     launch()
     tap(label,True)
     tap('Play '+label)
     # UIAutomator waits for idle. With the three-second fixture the accessible
     # elapsed value may have reached its end before a stable tree is returned.
     find('Elapsed 00:03')
+    require_offline()
     assert storage('inspect') == first
     launch()
     for movie in ['Labs146Movie.mov', 'Labs146Clip.mp4']:
@@ -166,10 +191,16 @@ try:
     assert json.loads(videos['Labs146Movie']) == {'offsetMs': 1936, 'durationMs': 6000}
     assert json.loads(videos['Labs146Clip']) == {'offsetMs': 0, 'durationMs': 2021}
     (out/'library-android.json').write_text(json.dumps({'id':first['id'],'sha256':expected,'airplaneMode':True,
+        'noDefaultNetwork':True,'coldLaunch':True,
         'cases':['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4']}))
 finally:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     try:
         adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable' if original == '1' else 'disable')
-        adb('shell', 'rm', '-f', dump_path, *created)
+        assert adb('shell', 'settings', 'get', 'global', 'airplane_mode_on') == original
     finally:
-        adb('uninstall', fixture_package)
+        try:
+            adb('shell', 'rm', '-f', dump_path, *created)
+        finally:
+            if adb('shell', 'pm', 'list', 'packages', fixture_package):
+                assert 'Success' in adb('uninstall', fixture_package)

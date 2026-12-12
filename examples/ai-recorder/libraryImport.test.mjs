@@ -36,7 +36,10 @@ test('one action chooses start, cancellation or disabled for both display and pr
   action('idle').onPress();
   assert.equal(action('importing').label, 'Cancel import');
   action('importing').onPress();
-  assert.deepEqual(calls, ['start', 'cancel']);
+  const withDetailLocked = action('importing', true);
+  assert.equal(withDetailLocked.disabled, false);
+  withDetailLocked.onPress();
+  assert.deepEqual(calls, ['start', 'cancel', 'cancel']);
 });
 
 test('synchronous repeated taps open one picker and dismissal stays quiet', async () => {

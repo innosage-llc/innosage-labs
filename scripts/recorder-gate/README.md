@@ -9,7 +9,8 @@ All CI, builds and startup observations run on the local Mac. GitHub supplies PR
 ## Library Import
 
 For changes to the Recorder entry points, UI, Import logic, adapters, dependencies
-or fixtures selected by [recorderImpact](core.mjs), the aggregate runs the
+or fixtures selected by [recorderImpact](core.mjs), including changes confined
+to the Import drivers, the aggregate runs the
 [Library journey](import-test/observe.mjs) on each startup artifact. The
 [Recorder guide](../../examples/ai-recorder/docs/platform-parity.md) owns the
 expected outcome. The ordinary candidate command below runs both stages.
@@ -18,11 +19,13 @@ Single-platform startup diagnostics alone leave the journey unverified.
 Use a fresh, task-owned Android emulator with an empty Library, SDK platform
 35 and build tools 36.0.0 installed. The test installs a locally signed helper
 to simulate a failed save, removes it and its Downloads fixtures, and restores
-the emulator’s airplane mode. The successful recording remains for inspection.
+the emulator’s airplane mode. It checks that Android has no default network
+before a cold launch and after playback. The successful recording remains for inspection.
 Use a fresh emulator for a new run. The generated iOS Simulator build blocks
 Recorder HTTP requests during the Import tests and checks the block with a
 local sentinel. Chromium loads the app shell from loopback, blocks external
-requests and disables networking for playback after reopening.
+requests and disables networking for playback after reopening. It also checks
+autoplay denial and cancellation with a recording open in the wide layout.
 
 Inspect each platform’s `result.json` under `libraryImport`. The aggregate and
 merge controller check revision, artifact, original audio digest, identity and

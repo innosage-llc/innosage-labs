@@ -35,7 +35,7 @@
     "ios": {
       "bundleIdentifier": "co.innosage.labs.airecorder",
       "userInterfaceStyle": "automatic",
-      "buildNumber": "64",
+      "buildNumber": "65",
       "supportsTablet": false,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Record audio clips you choose to save on this device."

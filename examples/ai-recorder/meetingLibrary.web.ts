@@ -60,9 +60,12 @@ async function probeAudio(file: Blob, signal: AbortSignal) {
         resolve({ decoded, durationMillis: decoded ? Math.round(player.duration * 1000) : undefined });
       }
       const abort = () => finish(false);
+      let autoplayBlocked = false;
       const check = () => {
         const bytes = (player as HTMLAudioElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount;
-        if (player.currentTime > 0 && player.readyState >= player.HAVE_CURRENT_DATA &&
+        // Autoplay permission is separate from decoding. When playback is blocked,
+        // preloading must still supply a frame, with decoded bytes where reported.
+        if ((autoplayBlocked || player.currentTime > 0) && player.readyState >= player.HAVE_CURRENT_DATA &&
             (bytes === undefined || bytes > 0) && Number.isFinite(player.duration) && player.duration > 0) finish(true);
         else if (player.ended || player.error) finish(false);
       };
@@ -72,8 +75,13 @@ async function probeAudio(file: Blob, signal: AbortSignal) {
       if (signal.aborted) return abort();
       player.onended = check;
       player.onerror = abort;
+      player.preload = 'auto';
       player.src = url;
-      void player.play().then(check, abort);
+      void player.play().then(check, error => {
+        if (error?.name !== 'NotAllowedError') return abort();
+        autoplayBlocked = true;
+        check();
+      });
     });
   } finally {
     player.onended = player.onerror = null;
