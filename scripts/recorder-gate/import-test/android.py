@@ -85,7 +85,14 @@ def select(filename):
     if not any(n.get('text') == filename for n in current):
         tap('Show roots')
         tap('Downloads')
+        current = nodes()
+    # The grid can show a movie preview while its selectable filename is offscreen.
+    if any(n.get('content-desc') == 'List view' for n in current):
+        tap('List view')
     tap(filename)
+    # Some DocumentsUI versions ask to confirm the selected file.
+    if any(n.get('text') == '1 selected' for n in nodes()):
+        tap('Select')
 
 label, forged = 'Labs146Tone.m4a', 'Labs146Forged.m4a'
 valid = app / 'scripts/fixtures/recorder-test-tone.m4a'

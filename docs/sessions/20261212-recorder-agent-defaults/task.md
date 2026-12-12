@@ -22,3 +22,5 @@ See the [local workflow](../../../scripts/recorder-gate/README.md) for reproduct
 ## Delivery follow-up
 
 The maintainer approved delivery. Use one deterministic order for timestamp ties on all three Library screens. Exercise the existing MOV and fragmented MP4 fixtures through the pickers and verify persisted timing alongside the eight M4A cases. Prepare an in-place Android update at version code 67 and internal iOS build 64. Keep public store submission, new services and unrelated draft packaging changes out of scope. Repeat the local checks on the integrated source.
+
+The six-file Android fixture exposed a DocumentsUI grid with a visible preview but no selectable filename for the last two items. Select list view when available and handle the system's optional one-file confirmation. Keep the original startup limits, the visible filename selection, the ten outcomes and the storage checks. Verify this on a fresh emulator and repeat the full integration workflow. This change only affects the test driver.
