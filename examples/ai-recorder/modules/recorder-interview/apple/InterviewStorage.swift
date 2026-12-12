@@ -14,16 +14,19 @@ struct SavedInterview {
 
   // A muted camera still writes AAC silence to preserve the movie clock. Keep
   // the actual capture result on the same inode through save, retry and removal.
-  private static let silentKey = "co.innosage.recorder.silent"
-  static func markSilent(_ url: URL) throws {
-    var flag: UInt8 = 1
-    guard setxattr(url.path, silentKey, &flag, 1, 0, XATTR_NOFOLLOW) == 0 else {
+  private static let microphoneKey = "co.innosage.recorder.microphone"
+  static func markAudio(_ captured: Bool, at url: URL) throws {
+    var flag: UInt8 = captured ? 1 : 0
+    guard setxattr(url.path, microphoneKey, &flag, 1, 0, XATTR_NOFOLLOW) == 0 else {
       throw InterviewFailure.storage
     }
   }
 
-  static func silent(_ url: URL) -> Bool {
-    getxattr(url.path, silentKey, nil, 0, 0, XATTR_NOFOLLOW) > 0
+  static func capturedAudio(_ url: URL) -> Bool? {
+    var flag: UInt8 = 0
+    let size = getxattr(url.path, microphoneKey, &flag, 1, 0, XATTR_NOFOLLOW)
+    if size < 0 && errno == ENOATTR { return nil }
+    return size == 1 && flag == 1
   }
 
   // Captured MP4s are self-contained. Never load external references for Library.
@@ -109,7 +112,8 @@ struct InterviewStorage {
           tracks.contains(where: { $0.mediaType == .video }) else { return nil }
     return SavedInterview(url: file.url, createdAt: (file.createdAt.timeIntervalSince1970 * 1000).rounded(),
                           durationMs: max(1, (duration.seconds * 1000).rounded()),
-                          hasAudio: !SavedInterview.silent(file.url) && tracks.contains { $0.mediaType == .audio })
+                          // Already published movies predate microphone metadata.
+                          hasAudio: SavedInterview.capturedAudio(file.url) != false && tracks.contains { $0.mediaType == .audio })
   }
 
   func savedVideos() async throws -> [SavedInterview] {
@@ -166,9 +170,13 @@ struct InterviewStorage {
 
   // A writer terminated before finishWriting may have left an incomplete file.
   // Promote only a readable, finalized video. Never show success just for a path.
-  func pending() throws -> URL? {
+  func pending() throws -> (file: URL, silent: Bool)? {
     let files = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
-    return files.first { recording($0.lastPathComponent, in: staging) != nil && valid($0) }
+    guard let file = files.first(where: { recording($0.lastPathComponent, in: staging) != nil && valid($0) })
+    else { return nil }
+    // Missing metadata here may mean that the microphone flag could not be
+    // written before a restart. A zero-filled AAC track does not prove capture.
+    return (staging.appendingPathComponent(file.lastPathComponent), SavedInterview.capturedAudio(file) != true)
   }
 
   private func valid(_ file: URL) -> Bool {
@@ -178,10 +186,10 @@ struct InterviewStorage {
   }
 
   @discardableResult
-  func commit(_ file: URL, silent: Bool = false) throws -> URL {
+  func commit(_ file: URL, silent: Bool) throws -> URL {
     guard file.deletingLastPathComponent().standardizedFileURL == staging.standardizedFileURL,
           recording(file.lastPathComponent, in: staging) != nil, valid(file) else { throw InterviewFailure.storage }
-    if silent { try SavedInterview.markSilent(file) }
+    try SavedInterview.markAudio(!silent, at: file)
     try Self.createDirectory(saved)
     let target = saved.appendingPathComponent(file.lastPathComponent)
     try FileManager.default.moveItem(at: file, to: target)

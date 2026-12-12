@@ -442,11 +442,21 @@ try {
       const corrupt = new Blob(['damaged sidecar'], { type: 'audio/mp4' });
       const dual = 'Recording-1090000000000-dual.m4a';
       files.add({ ...entry, name: dual, content: corrupt }, dual);
+      const document = (base, suffix, content) => {
+        const name = base + suffix;
+        files.add({ name, content }, name);
+      };
+      document(dual, '.original.txt', '[00:01.000] Original camera transcript.');
+      document(dual, '.revision.txt', 'Saved camera edit.');
       const phone = 'Recording-1080000000000-phone.m4a';
       files.add({ ...entry, name: phone, content: new Blob([], { type: 'audio/mp4' }), videos: { camera: entry.videos.camera } }, phone);
+      document(phone, '.revision.txt', 'Only the edit survives.');
+      const untranscribed = 'Recording-1060000000000-untranscribed.m4a';
+      files.add({ ...entry, name: untranscribed, content: corrupt }, untranscribed);
       entry.videos.camera = new Blob(['corrupt'], { type: 'video/webm' });
-      const screenOnly = 'Recording-1070000000000-screen.m4a';
-      files.add({ ...entry, name: screenOnly, content: corrupt }, screenOnly);
+      const screenOnly = 'Recording-1070000000000-screen.webm';
+      files.add({ ...entry, name: screenOnly, content: new Blob(['damaged'], { type: 'audio/webm' }) }, screenOnly);
+      document(screenOnly, '.original.txt', '[00:02.000] Saved before remux failed.');
       files.put(entry, name);
     };
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
@@ -476,7 +486,20 @@ try {
     await page.getByRole('slider', { name: 'Playback position for ' + title }).waitFor();
     assert.equal(await button('Send audio and transcribe').count(), 0);
     assert(await button(title === 'Camera video' ? 'Download video' : 'Download both').isEnabled());
-    if (source === 'Screen') await click('Screen');
+    if (index === 3) {
+      await page.getByText('Saved camera edit.', { exact: true }).waitFor();
+      await click('More recording actions');
+      assert.equal(await button('Transcribe again').count(), 0);
+      await click('View original');
+      await page.getByText('Original camera transcript.', { exact: true }).waitFor();
+      await click('Back to transcript');
+      await page.getByText('Saved camera edit.', { exact: true }).waitFor();
+    } else if (index === 4) {
+      await page.getByText('Only the edit survives.', { exact: true }).waitFor();
+    } else {
+      await page.getByText('Saved before remux failed.', { exact: true }).waitFor();
+      await click('Screen');
+    }
     await click('Play ' + title);
     await inSync(source, true, 0.25);
     if (index === 3) {
@@ -487,6 +510,11 @@ try {
     await click('Back to Library');
     await page.waitForFunction(() => !window.audit.videos.size && window.audit.audio.paused);
   }
+  await page.getByTestId('recorder-library-row').nth(6).click();
+  await page.getByText(/Transcription is unavailable/).waitFor();
+  await slider.waitFor();
+  assert.equal(await button('Send audio and transcribe').count(), 0);
+  await click('Back to Library');
   assert.equal(requests.length, beforeDamaged);
   await page.getByRole('button', { name: /^Legacy audio,/ }).click();
   await button('Share original').waitFor();

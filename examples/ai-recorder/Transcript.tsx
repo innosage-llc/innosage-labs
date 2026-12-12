@@ -74,6 +74,7 @@ import { saveRecordingText as saveText } from './saveRecordingText';
 type TranscriptProps = {
   recording: File;
   recordingTitle: string;
+  audioSubmissionBlocked?: boolean;
   onCopyRecording?: (plainRevision?: string) => Promise<void>;
   editCopy?: boolean;
   recordingSummary?: RecordingSummary;
@@ -106,7 +107,7 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
     } : undefined} />;
 }
 
-function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose, onDeletionPending, workspace }: TranscriptProps) {
+function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose, onDeletionPending, workspace }: TranscriptProps) {
   const { palette, spacing, typography } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const [pane, setPane] = useState<RecordingPane>('transcript');
@@ -591,7 +592,7 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
   }
 
   async function submit() {
-    if (!canAccessRecording()) return;
+    if (!canAccessRecording() || (audioSubmissionBlocked && !unsavedOpenAI)) return;
     if (job?.state === 'NO_SPEECH' && paidOperation && cleanupRetryNeeded) {
       await cleanupNoSpeech(paidOperation, restoreLifetime.current?.signal);
       return;
@@ -1184,7 +1185,8 @@ function RecordingTranscript({ onCopyRecording, editCopy, recording, recordingTi
               <Text selectable style={[typography.body, { color: palette.text }]}>{draft}</Text>
             </> : null}
           </>
-        ) : earlierServiceJob ? (
+        ) : audioSubmissionBlocked && !unsavedOpenAI &&
+          (!operation || operationEnded || job?.state === 'RESERVED' || earlierServiceJob || isOpenAI) ? null : earlierServiceJob ? (
           <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} />
         ) : isOpenAI ? (
           emptyWorkspace ? <RecordingEmptyState kind="transcript">{openAIAction}</RecordingEmptyState> : openAIAction

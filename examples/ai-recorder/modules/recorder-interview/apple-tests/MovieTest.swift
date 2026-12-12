@@ -45,12 +45,22 @@ struct MovieTest {
       precondition(movie.receivedAudio == audio)
       if files.isEmpty {
         try Data().write(to: block)
-        do { try storage.commit(file); fatalError("false success") } catch {}
+        do { try storage.commit(file, silent: false); fatalError("false success") } catch {}
         let recovered = try InterviewStorage(root: root).pending()
-        precondition(recovered?.lastPathComponent == file.lastPathComponent)
+        precondition(recovered?.file.lastPathComponent == file.lastPathComponent && recovered?.silent == false)
         try FileManager.default.removeItem(at: block)
       }
-      let saved = try storage.commit(file, silent: !movie.receivedAudio)
+      var silent = !movie.receivedAudio
+      if allowAudio && !audio {
+        // Simulate failure before the first metadata write, then a process restart.
+        let reopened = try InterviewStorage(root: root)
+        let recovered = try reopened.pending()!
+        precondition(recovered.file.lastPathComponent == file.lastPathComponent)
+        precondition(SavedInterview.capturedAudio(recovered.file) == nil)
+        silent = recovered.silent
+        precondition(silent)
+      }
+      let saved = try storage.commit(file, silent: silent)
       let pending = try storage.pending()
       precondition(pending == nil)
       files.append(saved)
@@ -79,6 +89,12 @@ struct MovieTest {
     precondition(missing == nil && !manager.fileExists(atPath: documents.path))
     let noSpeech = try await storage.prepareAudio(files[2].lastPathComponent, documents: documents)
     precondition(noSpeech == nil && !manager.fileExists(atPath: documents.path))
+    // A legacy Saved movie has no flag. It remains accessible with its AAC.
+    let legacy = saved.appendingPathComponent(UUID().uuidString + ".mp4")
+    try Data(contentsOf: files[0]).write(to: legacy)
+    let reopened = await storage.savedVideo(legacy.lastPathComponent)
+    precondition(SavedInterview.capturedAudio(legacy) == nil && reopened?.hasAudio == true)
+    try manager.removeItem(at: legacy)
     // Add a sparse free-space box. A movie over 256 MiB must not require
     // loading or copying the picture stream into JS to prepare its audio.
     let original = files[0]

@@ -163,8 +163,9 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
 
   const duration = mediaDuration ?? (mediaReady ? usableDuration(recording.durationSeconds) : undefined);
   const pending = disabled || deleting;
-  const transcriptFile = recording.videoKind && (!mediaReady || audioUnavailable) ? undefined : file;
-  const transcriptError = audioUnavailable ? 'The separate audio could not be played. Transcription is unavailable.' : fileError;
+  const failedAudio = audioUnavailable || (!!recording.videoKind && file?.size === 0);
+  const blockAudioSubmission = !!recording.videoKind && (!mediaReady || failedAudio);
+  const audioNotice = failedAudio ? 'Transcription is unavailable because the separate audio track could not be opened.' : '';
   const seekDuration = mediaReady && !mediaError ? duration : undefined;
 
   function close() {
@@ -172,7 +173,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     onBack();
   }
   useEffect(() => {
-    if (!transcriptFile) return registerNavigation({ back: close, backLabel: 'Back to Library', backDisabled: deleting, canSwitch: () => !disabled && !deleting });
+    if (!file) return registerNavigation({ back: close, backLabel: 'Back to Library', backDisabled: deleting, canSwitch: () => !disabled && !deleting });
   });
   function seekTo(value: number) {
     const player = audio.current;
@@ -250,23 +251,23 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
         onValueChangeFinished: () => seekTo(seekValue.current),
       }} />
   </>;
-  if (transcriptFile) {
-    return <Transcript recording={transcriptFile} recordingTitle={title} recordingSummary={recording} editCopy={editCopy}
-      onCopyRecording={onCopy} onClose={close} backLabel="Back to Library" workspace={{
+  if (file) {
+    return <Transcript recording={file} recordingTitle={title} recordingSummary={recording} editCopy={editCopy}
+      audioSubmissionBlocked={blockAudioSubmission} onCopyRecording={blockAudioSubmission ? undefined : onCopy} onClose={close} backLabel="Back to Library" workspace={{
         player: <>{player}{mediaError ? <View style={{ marginHorizontal: spacing.xl }}>
           <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} />
         </View> : null}</>,
         duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
         share,
-        remove, disabled: pending, message: localMessage,
+        remove, disabled: pending, message: localMessage || audioNotice,
         web: { registerNavigation, renderDetail: props => <WebRecordingDetailShell {...props} />, renderTabs: props => <WebRecordingTabs {...props} /> },
       }} />;
   }
   return <WebRecordingDetailShell title={title} backLabel="Back to Library" onBack={close} backDisabled={deleting}
     workspaceHeader={{ metadata: recordingProvenance(recording, 'web-library'), player, share }}>
       <View style={{ padding: spacing.xl, gap: spacing.md }}>
-        {transcriptError ? <>
-          <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurface }]}>{transcriptError}</Text>
+        {fileError ? <>
+          <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurface }]}>{fileError}</Text>
           <ActionButton title="Try again" variant="tonal" onPress={() => {
             setFileError('');
             setFileAttempt(attempt => attempt + 1);

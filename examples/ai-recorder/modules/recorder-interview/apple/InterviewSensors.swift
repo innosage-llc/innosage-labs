@@ -75,9 +75,9 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
       do {
         switch action {
         case .preview:
-          if let file = try storage.pending() {
-            pending = file
-            silentTake = SavedInterview.silent(file)
+          if let recovered = try storage.pending() {
+            pending = recovered.file
+            silentTake = recovered.silent
             state.retry = true
           } else {
             try startCamera()
