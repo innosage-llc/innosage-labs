@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { demo, metrics, places } from '../public/visits.js'
+import { demo, metrics, places, missingViews } from '../public/visits.js'
 
 function visit(id, alias, day, condition = 'visible', place = 'one') {
   return {
@@ -50,4 +50,16 @@ test('field metrics use the earliest independent crossing revisit and recompute 
   assert.deepEqual(metrics(rows), { revisited: 2, medianDays: 3, conflicts: 1, returning: 2 })
   assert.deepEqual(metrics(rows.slice(0, 2)), { revisited: 0, medianDays: null, conflicts: 0, returning: 1 })
   assert.equal(metrics(rows.map((v) => ({ ...v, feature: 'lane' }))).revisited, 0)
+})
+
+test('a contributor can find a useful second pass without counting their own camera as another person', () => {
+  const a = visit('first', 'Ada', 1)
+  const b = { ...visit('other', 'Iris', 1, 'obscured'), light: 'night', weather: 'rain' }
+  const requests = (rows, who) => missingViews(places(rows)[0], who)
+  assert.deepEqual(requests([a], 'Ada'), ['night', 'rain'])
+  assert.deepEqual(requests([a], 'Kai'), ['second', 'night', 'rain'])
+  assert.deepEqual(requests([a, { ...a, id: 'again' }], 'Kai'), ['second', 'night', 'rain'])
+  assert.deepEqual(requests([a, b], 'Kai'), ['conflict'])
+  assert.deepEqual(requests([a, { ...b, condition: 'visible' }], 'Kai'), [])
+  assert.deepEqual(requests([a], 'Kai'), ['second', 'night', 'rain'])
 })

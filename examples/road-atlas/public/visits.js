@@ -321,3 +321,15 @@ export function metrics(rows) {
     returning: [...daysByAlias.values()].filter((days) => days.size > 1).length,
   }
 }
+
+// Read approved fields only. These are prompts to check existing recordings,
+// never a claim of geographic coverage, a dispatch request or a safety score.
+export function missingViews(place, alias) {
+  const { visits, conflict, people } = place
+  const requests = []
+  if (conflict) requests.push('conflict')
+  if (people === 1 && (!alias || visits[0].alias !== alias)) requests.push('second')
+  if (!visits.some((v) => v.light === 'night')) requests.push('night')
+  if (!visits.some((v) => v.weather === 'rain')) requests.push('rain')
+  return requests
+}

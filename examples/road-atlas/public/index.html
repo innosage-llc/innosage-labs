@@ -8,6 +8,9 @@
     <link rel="icon" href="/icon.svg" />
     <link rel="stylesheet" href="/atlas.css" />
     <link rel="stylesheet" href="/editor.css" />
+    <link rel="stylesheet" href="/replay.css" />
+    <link rel="stylesheet" href="/journey.css" />
+    <link rel="stylesheet" href="/street.css" />
   </head>
   <body>
     <header class="mast">
@@ -21,6 +24,22 @@
         <div class="space">
           <div id="globe"></div>
           <div id="mode"></div>
+          <button id="replay" aria-label="Open your own footage privately">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="5" width="14" height="14" rx="3" />
+              <path d="m16 10 6-4v12l-6-4Z" />
+            </svg>
+            Open footage
+          </button>
           <div class="zooms">
             <button title="Zoom in" aria-label="Zoom in" id="plus">+</button>
             <button title="Zoom out" aria-label="Zoom out" id="minus">−</button>
@@ -40,7 +59,7 @@
       <section id="desk" hidden></section>
     </main>
     <footer>
-      <span>Road Atlas &nbsp; / &nbsp; InnoSage Labs</span>
+      <span id="edition">Road Atlas · v0.1</span>
       <span id="metrics"></span>
       <button id="about" class="quiet">How it works</button>
     </footer>

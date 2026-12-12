@@ -4,7 +4,7 @@ This is an **index**, not a mirror. The original project README, code, versions,
 
 | Project | What you can try | Canonical source | Notes |
 | --- | --- | --- | --- |
-| **Road Atlas** | Explore an illustrated globe, contribute a drive and add GPS on a later visit | [Run the pilot](road-atlas/README.md) | Invite-only shared map, local video preview, reviewed observations |
+| **Road Atlas** | Try a fictional crossing, process a local dashcam recording and add GPS later | [Try online](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [Start with your agent](road-atlas/README.md) · [Offline ZIP](road-atlas/sample/first-drive.zip) | Open replay and compatibility feedback, invited map contributions |
 | **Paper Street · 纸上街巷** | Fold a breakfast stall out of a photo, print the card or export a five-second vertical film | [Open the example](paper-street/README.md) | Original three-layer artwork, local photos, A4 PDF and MP4 |
 | **Double Exposure · 山眠** | Rotate a bronze sculpture until the seated cat becomes the Chinese character 山 | [Open the optical bench](double-exposure/README.md) | Verified solid, STL, A4 lighting guide and original eight-second film |
 | **AI Recorder** | Android screen-lock and background recording, with offline M4A playback | [Runnable Expo sample](ai-recorder/README.md) | Android first; recordings stay on the device |

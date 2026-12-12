@@ -1,6 +1,7 @@
 import { createGlobe } from './globe.js'
-import { demo, places, label, paint, metrics } from './visits.js'
+import { demo, places, label, paint, metrics, missingViews } from './visits.js'
 import { mountEditor } from './editor.js'
+import { mountReplay } from './replay.js'
 
 const $ = (id) => document.getElementById(id)
 const escape = (s) =>
@@ -16,6 +17,23 @@ const date = (d) =>
     timeZone: 'UTC',
   })
 const many = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's')
+const hosted = location.protocol === 'https:'
+const pilot = 'https://road-atlas-pilot.innosage-draft.workers.dev/'
+const guide = 'https://github.com/innosage-llc/innosage-labs/tree/main/examples/road-atlas'
+const help =
+  '<a class="atlas-link" target="_blank" rel="noopener noreferrer" href="' +
+  guide +
+  '">GitHub · setup &amp; 中文指南 ↗</a>'
+const inviteHelp =
+  '<p class="join-note">No code? Ask the person who shared this atlas for a contributor invitation. <a class="atlas-link" href="' +
+  guide +
+  '/INVITE.md" rel="noopener noreferrer" target="_blank">How to request access ↗</a></p>'
+const destination = hosted ? 'Shared pilot · invitation only' : 'Local practice · this computer only'
+const handoff = hosted
+  ? ''
+  : '<p class="join-note">This copy has its own accounts. <a class="atlas-link" href="' +
+    pilot +
+    '#join" target="_blank" rel="noopener noreferrer">Use your invitation on the shared atlas ↗</a></p>'
 const empty = { me: null, drives: [], mine: [], queue: [], live: [] }
 const modal = $('modal'),
   inside = $('inside')
@@ -29,6 +47,7 @@ let state = empty,
   sequence = 0,
   focusDemo = false
 let map
+let tourRequested = false
 // Fragments stay in the browser. A link alone grants no access to a pilot place.
 let requestedPlace = /^#place=([a-f0-9-]{36})$/.exec(location.hash)?.[1]
 const reviewer = () => state.me?.role === 'reviewer'
@@ -142,6 +161,7 @@ function go(target) {
 }
 function render() {
   const me = state.me
+  $('edition').textContent = (hosted ? 'Shared pilot' : 'Local practice') + ' · v0.1'
   $('tabs').innerHTML =
     '<button id="map">Explore</button>' +
     (me
@@ -256,6 +276,7 @@ function showMap() {
     escape(p.title) +
     '</h1>' +
     '<div class="illustration"><canvas id="art" aria-label="Illustrative artwork from this observation"></canvas>' +
+    '<button id="enter"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8Z"/></svg>Enter the street</button>' +
     '<button id="postcard" title="Download illustration" aria-label="Download illustration">↓</button>' +
     '<span>Illustration · ' +
     label[row.light] +
@@ -286,6 +307,33 @@ function showMap() {
         '</button>'
       : '<div class="row" id="placeActions"><button class="primary" id="revisit">Revisit this place</button><button id="share">Copy link</button><button id="export">Export</button></div>')
   paint($('art'), row)
+  on('enter', () => enterStreet())
+  async function enterStreet(tour = false) {
+    const { mountStreet } = await import('./street.js')
+    if (modal.open || selected !== p.id || current !== row.id) return
+    const example = sample()
+    const view = cinema('street-screen')
+    try {
+      release = mountStreet(view, {
+        place: p,
+        visit: row,
+        example,
+        close,
+        tour,
+        openDrive: () => {
+          close()
+          replay()
+        },
+      })
+    } catch (error) {
+      close()
+      throw error
+    }
+  }
+  if (tourRequested && sample() && !modal.open) {
+    tourRequested = false
+    enterStreet(true).catch(() => notify('Open the street to try again.'))
+  }
   each('pick', (id) => {
     current = id
     showMap()
@@ -319,7 +367,25 @@ function showMap() {
     if (state.me) {
       focusDemo = false
       select(null)
-    } else auth('join')
+    } else {
+      dialog(
+        '<div class="eyebrow">First drive</div><h2>Start with your own recording</h2>' +
+          '<p>Open a video and save a private bookmark. Your recordings stay on this device. No account or GPS is needed to try it.</p>' +
+          '<button id="guestDrive" class="primary full">Open footage</button>' +
+          '<p>Have a pilot invitation? Join to propose an observation for review. The illustrated places are fictional.</p>' +
+          '<button id="joinPilot">Join pilot</button>' +
+          handoff +
+          help,
+      )
+      on('guestDrive', () => {
+        close()
+        replay()
+      })
+      on('joinPilot', () => {
+        close()
+        auth('join')
+      })
+    }
   })
   on('compare', () => compare(p, row))
   on('revisit', () => edit({ place: p }))
@@ -352,13 +418,25 @@ on('browse', () => {
       (sample() ? 'Fictional atlas' : 'Pilot atlas') +
       '</div><h2>Find a place</h2>' +
       '<input type="search" id="find" aria-label="Search places" placeholder="Name or feature">' +
-      '<div id="results" class="stack"></div>',
+      '<label class="request-filter">What could my recording add?' +
+      '<select id="needed"><option value="">All places</option><option value="second">Another contributor</option>' +
+      '<option value="night">A missing night view</option><option value="rain">A missing rainy view</option>' +
+      '<option value="conflict">Another look at a disagreement</option></select></label>' +
+      '<small id="matches" role="status"></small><div id="results" class="stack"></div>',
   )
   const filter = () => {
-    const q = $('find').value.toLowerCase()
+    const q = $('find').value.trim().toLowerCase()
+    const needed = $('needed').value
+    const matches = group.filter(
+      (p) =>
+        (!needed || missingViews(p, sample() ? null : state.me.alias).includes(needed)) &&
+        [p.title, p.region, label[p.feature]].join(' ').toLowerCase().includes(q),
+    )
+    $('matches').textContent =
+      many(matches.length, 'place') +
+      (sample() ? ' · Fictional examples only' : ' · Based on approved reports. Check past recordings.')
     $('results').innerHTML =
-      group
-        .filter((p) => [p.title, p.region, label[p.feature]].join(' ').toLowerCase().includes(q))
+      matches
         .map(
           (p) =>
             '<button data-place="' +
@@ -381,6 +459,7 @@ on('browse', () => {
       select(id)
     })
   }
+  $('needed').onchange = filter
   $('find').oninput = filter
   filter()
 })
@@ -486,9 +565,12 @@ async function exportPlace(p) {
 function auth(mode) {
   const join = mode === 'join'
   dialog(
-    '<div class="eyebrow">Invite-only pilot</div><h2>' +
+    '<div class="eyebrow">' +
+      destination +
+      '</div><h2>' +
       (join ? 'Join Road Atlas' : 'Welcome back') +
       '</h2>' +
+      handoff +
       '<form id="auth">' +
       (join
         ? '<p>Use the one-time code from a reviewer. Choose an alias you can share with the group.</p>' +
@@ -500,7 +582,8 @@ function auth(mode) {
       '</button></form>' +
       '<button class="link" id="toggle">' +
       (join ? 'Already joined? Sign in' : 'Have a code? Join pilot') +
-      '</button>',
+      '</button>' +
+      (join && hosted ? inviteHelp : ''),
   )
   on('toggle', () => auth(join ? 'login' : 'join'))
   $('auth').onsubmit = fence(async () => {
@@ -518,6 +601,7 @@ function auth(mode) {
     } else {
       close()
       await sync(true)
+      if (location.hash === '#review' && reviewer()) go('review')
     }
   })
 }
@@ -784,7 +868,10 @@ function review() {
     )
   }
   $('desk').innerHTML =
-    '<div class="eyebrow">Field pilot</div><h1>Review</h1>' +
+    '<div class="eyebrow">' +
+    destination +
+    '</div><h1>Review</h1>' +
+    handoff +
     '<div class="row"><button id="makeInvite">Invite contributor</button><button id="makeReviewer">Invite reviewer</button><button id="members">Manage access</button></div>' +
     progress() +
     '<p>Check the place, feature, privacy and possible duplicates. Confirm ambiguous matches with the contributor. Approval shares a report with the pilot and allows attributed exports. It does not verify road conditions.</p>' +
@@ -818,7 +905,9 @@ function review() {
           role +
           ' at ' +
           location.origin +
-          '/. Choose Join pilot and enter the one-time code below within seven days. Keep your access key private.\n\n' +
+          '/#join. Enter the one-time code below within seven days. Keep your access key private. Try the fictional street first at ' +
+          location.origin +
+          '/#tour. Originals stay on your device.\n\n' +
           invite,
       )
       $('shareInvite').textContent = 'Invitation copied'
@@ -951,9 +1040,21 @@ function about() {
       '<p><strong>Add context later.</strong> Save a private visit now, then add a GPX, CSV or JSON track in My drives. You can also place a pin by hand or revisit an existing place.</p>' +
       '<p><strong>Share with care.</strong> Your drive fingerprint, duration and structured records are stored on the server. Precise tracks, source clips and audio stay with you. Use an alias and avoid sensitive locations. Dates and coarse pins can still identify you.</p>' +
       '<p>Another reviewer must approve each contribution. Participants can download the shared record under CC BY 4.0. Withdrawal stops future distribution here. Prior copies remain. Never use these observations to guide driving.</p>' +
-      '<small>Land outlines by Natural Earth · 1:110m</small>',
+      '<small>Land outlines by Natural Earth · 1:110m</small>' +
+      handoff +
+      help,
   )
 }
+function cinema(kind) {
+  dialog('')
+  modal.className = 'cinema ' + kind
+  modal.querySelector('.close').hidden = true
+  return inside
+}
+function replay() {
+  release = mountReplay(cinema('local-screen'), { close })
+}
+on('replay', replay)
 on('about', about)
 window.addEventListener('hashchange', () => {
   const id = /^#place=([a-f0-9-]{36})$/.exec(location.hash)?.[1]
@@ -967,7 +1068,19 @@ document.querySelector('.brand').onclick = (e) => {
 }
 render()
 refresh().then(() => {
-  if (requestedPlace && !state.me && !modal.open) auth('login')
+  if (modal.open) return
+  if (requestedPlace && !state.me) return auth('login')
+  if (location.hash === '#tour') {
+    focusDemo = true
+    tourRequested = true
+    current = selected = null
+    showMap()
+  } else if (location.hash === '#open') replay()
+  else if (location.hash === '#join' && !state.me) auth('join')
+  else if (location.hash === '#review') {
+    if (reviewer()) go('review')
+    else if (!state.me) auth('login')
+  }
 })
 setInterval(() => {
   if (!document.hidden && !modal.open && state.me) sync().catch(() => ($('offline').hidden = false))
