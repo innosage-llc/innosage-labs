@@ -24,3 +24,7 @@ node_modules/
 bookmark-*.json
 compatibility.json
 recording.js
+*.atlas-shape.json
+Private model.html
+quality.json
+__pycache__/

@@ -1,3 +1,5 @@
+import { readShape } from './scene.js'
+import { mountShape, exampleScene } from './scene-view.js'
 import { createGlobe } from './globe.js'
 import { demo, places, label, paint, metrics, missingViews } from './visits.js'
 import { mountEditor } from './editor.js'
@@ -20,13 +22,14 @@ const many = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's')
 const hosted = location.protocol === 'https:'
 const pilot = 'https://road-atlas-pilot.innosage-draft.workers.dev/'
 const guide = 'https://github.com/innosage-llc/innosage-labs/tree/main/examples/road-atlas'
+const docs = guide.replace('/tree/', '/blob/')
 const help =
   '<a class="atlas-link" target="_blank" rel="noopener noreferrer" href="' +
   guide +
   '">GitHub · setup &amp; 中文指南 ↗</a>'
 const inviteHelp =
   '<p class="join-note">No code? Ask the person who shared this atlas for a contributor invitation. <a class="atlas-link" href="' +
-  guide +
+  docs +
   '/INVITE.md" rel="noopener noreferrer" target="_blank">How to request access ↗</a></p>'
 const destination = hosted ? 'Shared pilot · invitation only' : 'Local practice · this computer only'
 const handoff = hosted
@@ -161,12 +164,14 @@ function go(target) {
 }
 function render() {
   const me = state.me
-  $('edition').textContent = (hosted ? 'Shared pilot' : 'Local practice') + ' · v0.1'
+  $('edition').textContent = (hosted ? 'Shared pilot' : 'Local practice') + ' · v0.2'
   $('tabs').innerHTML =
     '<button id="map">Explore</button>' +
     (me
       ? '<button id="drives">My drives</button>' +
-        (reviewer() ? '<button id="review">Review <b>' + state.queue.length + '</b></button>' : '')
+        (reviewer()
+          ? '<button id="review">Review <b>' + (state.queue.length + sceneQueue().length) + '</b></button>'
+          : '')
       : '<button id="learn">How to contribute</button>')
   $(screen)?.setAttribute('aria-current', 'page')
   $('account').innerHTML = me
@@ -233,7 +238,7 @@ function showMap() {
   $('next').disabled = $('prev').disabled = group.length < 2
   if (!p) {
     $('story').innerHTML =
-      '<div class="vacant"><span class="eyebrow">Field pilot · 01</span><h1>Start a place history</h1><p>Choose a moment on a drive. Add a location now or later. Once another reviewer approves it, the first pin will appear here.</p><button class="primary" id="first">Add a drive</button> <button id="examples">See examples</button></div>'
+      '<div class="vacant"><span class="eyebrow">Field pilot · 02</span><h1>Start a place history</h1><p>Choose a moment on a drive. Add a location now or later. Once another reviewer approves it, the first pin will appear here.</p><button class="primary" id="first">Add a drive</button> <button id="examples">See examples</button></div>'
     on('examples', () => {
       focusDemo = true
       select(null)
@@ -258,6 +263,7 @@ function showMap() {
         escape(v.alias) +
         ' · ' +
         context(v) +
+        (v.scene?.status === 'approved' ? ' · 3D' : '') +
         '</small></span>' +
         '<span class="badge ' +
         v.condition +
@@ -301,6 +307,9 @@ function showMap() {
         : '') +
     p.gap +
     '</div>' +
+    (row.scene?.status === 'approved'
+      ? '<button id="openShape" class="full">Explore 3D · @' + escape(row.alias) + ' ↗</button>'
+      : '') +
     (sample()
       ? '<button id="try" class="primary full">' +
         (state.me ? 'Back to the shared map' : 'Contribute a drive →') +
@@ -387,6 +396,7 @@ function showMap() {
       })
     }
   })
+  on('openShape', () => shapeDialog(row))
   on('compare', () => compare(p, row))
   on('revisit', () => edit({ place: p }))
   on('share', async () => {
@@ -503,6 +513,8 @@ function compare(p, row) {
             i +
             '"></canvas><div id="details' +
             i +
+            '"></div><div class="pair-shape" id="pairShape' +
+            i +
             '"></div></section>',
         )
         .join('') +
@@ -510,11 +522,37 @@ function compare(p, row) {
       '<p id="delta"></p><small>The skyline interprets 32 brightness values. These illustrations do not show the actual road. A different report may reflect weather, direction or judgement.</small>',
     true,
   )
+  const actor = state.me?.id
+  let turn = 0
+  const disposers = new Map()
+  function clear() {
+    turn++
+    for (const stop of disposers.values()) stop()
+    disposers.clear()
+  }
+  release = clear
   function draw() {
+    clear()
+    const ticket = turn
     const [a, b] = [0, 1].map((i) => {
       const v = p.visits.find((r) => r.id === $('choice' + i).value)
       paint($('view' + i), v)
       $('details' + i).innerHTML = details(v)
+      const slot = $('pairShape' + i)
+      slot.replaceChildren()
+      if (v.scene?.status === 'approved') {
+        const button = document.createElement('button')
+        button.textContent = 'Explore 3D · @' + v.alias
+        slot.append(button)
+        button.onclick = fence(async () => {
+          const { bits } = await api('readScene', { id: v.id, base: v.revision, offer: v.scene.offer })
+          if (ticket !== turn || !button.isConnected || actor !== state.me?.id) return
+          disposers.set(i, mountShape(slot, bits))
+          const status = document.createElement('small')
+          status.textContent = 'Independent scale and angle · Pilot viewing only'
+          slot.append(status)
+        })
+      }
       return v
     })
     const days = Math.abs(Date.parse(a.day) - Date.parse(b.day)) / 86400000
@@ -554,7 +592,7 @@ async function exportPlace(p) {
     precisionDegrees: 0.01,
     scope:
       'Structured reports and abstract brightness profiles only. No source media. Unsuitable for navigation.',
-    observations: rows,
+    observations: rows.map(({ scene, ...visit }) => visit),
   }
   download(
     new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
@@ -573,7 +611,7 @@ function auth(mode) {
       handoff +
       '<form id="auth">' +
       (join
-        ? '<p>Use the one-time code from a reviewer. Choose an alias you can share with the group.</p>' +
+        ? '<p>Choose a group alias. Server records have no automatic expiry. Withdraw visits in My drives or ask your inviter privately for help.</p>' +
           '<label>Contributor alias<input id="alias" required minlength="3" maxlength="24" placeholder="e.g. skylark" autocomplete="off"></label>' +
           '<label>Invitation code<input id="invite" type="password" required autocomplete="off"></label>'
         : '<label>Private access key<input id="access" type="password" required autocomplete="current-password"></label>') +
@@ -704,12 +742,163 @@ function confirmAction(title, message, action, body) {
     notify('Done.')
   })
 }
+function shapeDialog(v, adding = false, example = false) {
+  const actor = state.me?.id
+  const owner = !example && state.mine.some((m) => m.id === v.id)
+  const pending = v?.scene?.status === 'pending'
+  const reviewing = !example && !adding && pending && reviewer() && !owner
+  const remove = !example && !adding && (owner || reviewer()) && !reviewing
+  const ref = adding || example ? null : { id: v.id, base: v.scene.revision, offer: v.scene.offer }
+  const place = example ? 'Fictional crossing' : escape(v.place.title)
+  const title = example
+    ? 'Fictional example · generated grid'
+    : adding
+      ? 'Local preview · nothing sent'
+      : pending
+        ? 'Awaiting separate review'
+        : 'Reviewed · Pilot viewing only'
+  const contextLine = example
+    ? 'Generated scene · Example only'
+    : '@' + escape(v.alias) + ' · ' + date(v.day) + ' · ' + context(v) + ' · v' + (ref?.base ?? v.revision)
+  dialog(
+    '<div class="eyebrow">' +
+      title +
+      '</div><h2>' +
+      place +
+      '</h2><small>' +
+      contextLine +
+      '</small>' +
+      (adding
+        ? '<p>Select <b>Scene.atlas-shape.json</b> for this drive at ' +
+          v.moment +
+          ' s. <a class="atlas-link" href="' +
+          docs +
+          '/MODEL.md" rel="noopener noreferrer" target="_blank">Build from my video ↗</a></p>' +
+          '<input type="file" id="shapeFile" accept=".json" aria-label="Choose local 3D grid">'
+        : '') +
+      '<div id="shapeStage"></div><div id="shapeControls" hidden>' +
+      '<p>Drag to rotate. Blue to gold shows relative height. Missing dots are unknown. No measured distances or alignment across visits.</p>' +
+      (example
+        ? '<p>This illustrates what members can explore after review. Build a private color model from your own video, then decide whether to share a coarse grid.</p>' +
+          '<a class="atlas-link" href="' +
+          docs +
+          '/MODEL.md" rel="noopener noreferrer" target="_blank">Build my own scene ↗</a>'
+        : '<p>The grid contains no photos, sound, camera path or GPS. Geometry and the attached visit can reveal a place. No redistribution or separate download rights. Saved copies cannot be recalled.</p>') +
+      (adding
+        ? '<label class="shape-permission"><input type="checkbox" id="shapeConsent">I checked this exact grid for sensitive details, have permission and authorize pilot storage, reviewer access and viewing by members after approval.</label>' +
+          '<button type="button" id="sendShape" disabled class="primary">Submit 3D for review</button>'
+        : '') +
+      (reviewing
+        ? '<p>Check for recognizable private places, sensitive structures, wrong locations and misleading geometry. Return if unsure.</p><div class="row"><button class="primary" id="allowShape">Approve 3D</button><button id="returnShape">Return and delete</button></div>'
+        : '') +
+      (remove ? '<button class="danger" id="removeShape">Remove 3D</button>' : '') +
+      '</div>',
+    true,
+  )
+  const stage = $('shapeStage'),
+    controls = $('shapeControls')
+  let revision = 0,
+    bits,
+    dispose
+  const active = () => stage.isConnected && state.me?.id === actor
+  function preview(value) {
+    bits = value
+    dispose = mountShape(stage, bits)
+    controls.hidden = false
+  }
+  release = () => {
+    revision++
+    dispose?.()
+  }
+  if (example) return preview(exampleScene())
+  const finish = async (action, body) => {
+    if (!active()) return
+    const token = ++revision
+    if (adding) $('shapeFile').disabled = true
+    try {
+      await api(action, body)
+    } finally {
+      if (active() && adding) $('shapeFile').disabled = false
+    }
+    if (!active() || token !== revision) return
+    close()
+    await refresh()
+    notify(
+      adding
+        ? '3D submitted for independent review.'
+        : action === 'reviewScene' && body.decision === 'approve'
+          ? 'Approved 3D is available on the map.'
+          : '3D removed from the pilot.',
+    )
+  }
+  if (adding) {
+    const drive = state.drives.find((d) => d.id === v.driveId)
+    const input = $('shapeFile')
+    input.onchange = async () => {
+      const ticket = ++revision
+      dispose?.()
+      bits = null
+      controls.hidden = true
+      $('shapeConsent').checked = false
+      $('sendShape').disabled = true
+      $('error').textContent = ''
+      const file = input.files[0]
+      if (!file) return
+      try {
+        if (!file.name.endsWith('.atlas-shape.json') || file.size > 6144)
+          throw new Error('Choose only Scene.atlas-shape.json from the model folder.')
+        const value = await file.text()
+        if (active() && ticket === revision) preview(readShape(value, drive, v))
+      } catch (error) {
+        if (active() && ticket === revision) $('error').textContent = error.message
+      }
+    }
+    $('shapeConsent').onchange = () => {
+      $('sendShape').disabled = !bits || !$('shapeConsent').checked
+    }
+    on('sendShape', () => {
+      if (bits && $('shapeConsent').checked)
+        return finish('offerScene', {
+          id: v.id,
+          base: v.revision,
+          bits,
+          consent: true,
+          license: 'pilot-view-v1',
+        })
+    })
+    return
+  }
+  on('allowShape', () => finish('reviewScene', { ...ref, decision: 'approve' }))
+  on('returnShape', () => finish('reviewScene', { ...ref, decision: 'return' }))
+  on('removeShape', () =>
+    confirmAction(
+      'Remove 3D from this visit?',
+      'This deletes the grid for future viewers. The visit stays on the map. Previously saved copies cannot be recalled.',
+      'removeScene',
+      ref,
+    ),
+  )
+  stage.textContent = 'Loading geometry…'
+  return api('readScene', ref)
+    .then((result) => {
+      if (active()) preview(result.bits)
+    })
+    .catch((error) => {
+      if (active()) {
+        stage.textContent = 'Scene unavailable. Refresh the map.'
+        $('error').textContent = error.message
+      }
+    })
+}
+
 function library() {
   const mine = state.mine
   const find = (id) => mine.find((v) => v.id === id)
   $('desk').innerHTML =
     '<div class="eyebrow">Only you</div><h1>My drives</h1>' +
-    '<p>Originals stay on your device. Reopen a visit to add GPS, weather or a correction. Changes to a shared visit need a new review.</p>' +
+    '<p>Reopen a visit for GPS or corrections. Approval of a replacement removes any attached 3D. After visit approval, optionally add a <a class="atlas-link" href="' +
+    docs +
+    '/MODEL.md" target="_blank" rel="noopener noreferrer">coarse 3D scene ↗</a> for separate review.</p>' +
     (state.drives
       .map((d) => {
         const rows = mine.filter((v) => v.driveId === d.id)
@@ -746,6 +935,11 @@ function library() {
                 '">Edit / add GPS</button><button data-history="' +
                 v.id +
                 '">History</button>' +
+                (v.scene
+                  ? '<button data-ownshape="' + v.id + '">3D · ' + v.scene.status + '</button>'
+                  : v.status === 'approved'
+                    ? '<button data-addshape="' + v.id + '">Add 3D</button>'
+                    : '') +
                 '<button class="quiet danger" data-withdraw="' +
                 v.id +
                 '">Withdraw</button></div></section>',
@@ -760,6 +954,8 @@ function library() {
       .join('') ||
       '<div class="card"><h2>Keep a moment from your next drive</h2><p>Choose up to four clips from the same trip. GPS can come later.</p><button id="start" class="primary">Choose a drive</button></div>')
   on('start', () => edit())
+  each('addshape', (id) => shapeDialog(find(id), true))
+  each('ownshape', (id) => shapeDialog(state.live.find((r) => r.id === id)))
   each('another', (id) => edit({ drive: state.drives.find((d) => d.id === id) }))
   each('edit', (id) => edit({ visit: find(id) }))
   each('withdraw', (id) =>
@@ -822,6 +1018,9 @@ function progress() {
   )
 }
 
+function sceneQueue() {
+  return state.live.filter((v) => v.scene?.status === 'pending' && !state.mine.some((m) => m.id === v.id))
+}
 function review() {
   const card = (v, pending) => {
     const match = state.live.filter((r) => r.place.id === v.place.id)
@@ -863,7 +1062,10 @@ function review() {
           '" class="primary">Approve</button><button data-return="' +
           v.id +
           '">Return</button>'
-        : '<button class="danger" data-remove="' + v.id + '">Remove from map</button>') +
+        : (v.scene?.status === 'approved' ? '<button data-checkshape="' + v.id + '">View 3D</button>' : '') +
+          '<button class="danger" data-remove="' +
+          v.id +
+          '">Remove from map</button>') +
       '</div></article>'
     )
   }
@@ -879,10 +1081,28 @@ function review() {
     state.queue.length +
     '</h3>' +
     (state.queue.map((v) => card(v, true)).join('') || '<p>No submissions from other drivers.</p>') +
+    (sceneQueue().length
+      ? '<h3>3D for separate review · ' +
+        sceneQueue().length +
+        '</h3>' +
+        sceneQueue()
+          .map(
+            (v) =>
+              '<button data-checkshape="' +
+              v.id +
+              '">Review 3D · ' +
+              escape(v.place.title) +
+              ' · @' +
+              escape(v.alias) +
+              '</button>',
+          )
+          .join('')
+      : '') +
     '<h3>On the map · ' +
     state.live.length +
     '</h3>' +
     state.live.map((v) => card(v, false)).join('')
+  each('checkshape', (id) => shapeDialog(state.live.find((v) => v.id === id)))
   async function invite(role) {
     const { invite, id } = await api('invite', { role })
     dialog(
@@ -907,7 +1127,7 @@ function review() {
           location.origin +
           '/#join. Enter the one-time code below within seven days. Keep your access key private. Try the fictional street first at ' +
           location.origin +
-          '/#tour. Originals stay on your device.\n\n' +
+          '/#tour. Originals stay on your device. Records have no automatic expiry. Contact your inviter privately for removal.\n\n' +
           invite,
       )
       $('shareInvite').textContent = 'Invitation copied'
@@ -1040,10 +1260,12 @@ function about() {
       '<p><strong>Add context later.</strong> Save a private visit now, then add a GPX, CSV or JSON track in My drives. You can also place a pin by hand or revisit an existing place.</p>' +
       '<p><strong>Share with care.</strong> Your drive fingerprint, duration and structured records are stored on the server. Precise tracks, source clips and audio stay with you. Use an alias and avoid sensitive locations. Dates and coarse pins can still identify you.</p>' +
       '<p>Another reviewer must approve each contribution. Participants can download the shared record under CC BY 4.0. Withdrawal stops future distribution here. Prior copies remain. Never use these observations to guide driving.</p>' +
+      '<button id="previewShape">Rotate a fictional 3D example ↗</button>' +
       '<small>Land outlines by Natural Earth · 1:110m</small>' +
       handoff +
       help,
   )
+  on('previewShape', () => shapeDialog(null, false, true))
 }
 function cinema(kind) {
   dialog('')
@@ -1075,7 +1297,8 @@ refresh().then(() => {
     tourRequested = true
     current = selected = null
     showMap()
-  } else if (location.hash === '#open') replay()
+  } else if (location.hash === '#shape') shapeDialog(null, false, true)
+  else if (location.hash === '#open') replay()
   else if (location.hash === '#join' && !state.me) auth('join')
   else if (location.hash === '#review') {
     if (reviewer()) go('review')

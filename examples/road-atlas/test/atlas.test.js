@@ -1,3 +1,4 @@
+import { exampleScene } from '../src/scene-view.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
@@ -505,4 +506,75 @@ test('a takedown cancels a pending replacement and owner withdrawal erases versi
   assert.equal(exec('SELECT * FROM atlas_visits').length, 0)
   act(owner, 'deleteDrive', { driveId: d.id })
   assert.equal(exec('SELECT * FROM atlas_drives').length, 0)
+})
+
+test('separate consent, independent review and scoped reads survive restart, correction and withdrawal', (t) => {
+  const { enroll, drive, save, review, state, act, exec, reopen } = setup(t, true)
+  const author = enroll('Author')
+  const checker = enroll('Checker', author, 'reviewer')
+  const guest = enroll('Member', author)
+  const d = drive(author)
+  const report = save(author, d, feature())
+  const ref = { id: report.id, base: 1 }
+  const bits = exampleScene()
+  const payload = { ...ref, bits, consent: true, license: 'pilot-view-v1' }
+  denied(404, () => act(author, 'offerScene', payload))
+  review(checker, report)
+  denied(404, () => act(checker, 'offerScene', payload))
+  for (const patch of [
+    { consent: false },
+    { license: 'CC-BY-4.0' },
+    { filename: 'private' },
+    { bits: bits.slice(1) },
+    { bits: 'A'.repeat(5464) },
+    { bits: Buffer.alloc(4096).toString('base64') },
+  ]) {
+    denied(400, () => act(author, 'offerScene', { ...payload, ...patch }))
+  }
+  const marked = Buffer.from(bits, 'base64')
+  marked.write('PRIVATE_MARKER_EXAMPLE')
+  denied(400, () => act(author, 'offerScene', { ...payload, bits: marked.toString('base64') }))
+  act(author, 'offerScene', payload)
+  denied(409, () => act(author, 'offerScene', payload))
+  const offer = state(author).mine[0].scene.offer
+  const first = { ...ref, offer }
+  assert.equal(state(checker).live[0].scene.status, 'pending')
+  assert.equal(state(guest).live[0].scene, undefined)
+  assert.equal(JSON.stringify(state(checker)).includes(bits), false)
+  denied(401, () => act(null, 'readScene', first))
+  denied(404, () => act(guest, 'readScene', first))
+  denied(403, () => act(author, 'reviewScene', { ...first, decision: 'approve' }))
+  act(checker, 'reviewScene', { ...first, decision: 'return' })
+  denied(404, () => act(author, 'readScene', first))
+  act(author, 'offerScene', payload)
+  const replacement = { ...ref, offer: state(author).mine[0].scene.offer }
+  assert.notEqual(replacement.offer, offer)
+  denied(404, () => act(checker, 'reviewScene', { ...first, decision: 'approve' }))
+  act(checker, 'reviewScene', { ...replacement, decision: 'approve' })
+  reopen()
+  assert.equal(state(guest).live[0].scene.status, 'approved')
+  assert.deepEqual(act(guest, 'readScene', replacement), { bits, license: 'pilot-view-v1' })
+  denied(403, () => act(guest, 'removeScene', replacement))
+  denied(403, () => act(guest, 'reviewScene', { ...replacement, decision: 'return' }))
+  const corrected = save(author, d, feature({ place: report.place, approach: 'E' }), report)
+  assert.equal(act(guest, 'readScene', replacement).bits, bits)
+  review(checker, corrected)
+  assert.equal(state(guest).live[0].scene, undefined)
+  denied(404, () => act(guest, 'readScene', replacement))
+  denied(409, () => act(author, 'offerScene', payload))
+  const attach = () => {
+    act(author, 'offerScene', { ...payload, base: 2 })
+    const info = { ...ref, base: 2, offer: state(author).mine[0].scene.offer }
+    act(checker, 'reviewScene', { ...info, decision: 'approve' })
+    return info
+  }
+  for (const who of [author, checker]) {
+    const info = attach()
+    act(who, 'removeScene', info)
+    denied(404, () => act(guest, 'readScene', info))
+  }
+  const last = attach()
+  act(author, 'withdraw', { ...ref, base: 2 })
+  assert.deepEqual(exec('SELECT * FROM atlas_scenes'), [])
+  denied(404, () => act(guest, 'readScene', last))
 })

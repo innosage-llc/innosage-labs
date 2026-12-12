@@ -54,6 +54,8 @@ For no command line video processing, run `npm start` and use **Open footage** i
 | Private bookmark | Format version, sampled fingerprint, one time and one feature | Local download. It can link copies of the same video. Never attach it to an issue. |
 | Feedback draft | Format version, fictional flag, layout, input count, codec families, a result you choose | Local JSON download. Inspect before sharing. It can still reveal an unusual camera setup. |
 | Save privately | Account, drive fingerprint, camera count, duration, elapsed time, date, observation fields, 32 brightness values and optional coarse place | Pilot database. The person running that service can read the record. |
+| Optional [local 3D](MODEL.md) | Silent video, private color model, matching information, quality report, optional grid | Generated folder only. Keep Private model.html private. |
+| Submit 3D for review | Grid bits, approved observation ID, revision and separate pilot viewing grant | Reviewers, then approved member access. The local input file and full model stay on your device. |
 | Submit for review | Proposed place, alias, date, conditions and profile under CC BY 4.0 | Pilot review queue and, after another reviewer's approval, the participant map and exports. Source files and private timing stay off that map. |
 
 The local tools do not submit records. Cloud-backed coding agents may receive tool output, paths, logs or images. If your agent cannot keep that material local, run the command yourself or use the loopback picker. Never give an agent a pilot key. Review after parking.

@@ -45,3 +45,11 @@ export const assets = new Map(
     ]
   }),
 )
+assets.set('/scene-view.js', {
+  type: 'text/javascript; charset=utf-8',
+  url: new URL('./scene-view.js', import.meta.url),
+})
+assets.set('/scene.js', {
+  type: 'text/javascript; charset=utf-8',
+  url: new URL('./scene.js', import.meta.url),
+})

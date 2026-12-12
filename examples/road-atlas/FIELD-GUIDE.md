@@ -12,7 +12,8 @@ Before enrollment, [try the downloadable crossing or prepare a private bookmark]
 4. **Enrich later.** Open **My drives → Edit / add GPS**. You only need to reselect the original clips to change the moment or add another moment. A location can come from an existing place, a GPS track or manual coordinates. A GPS fix locates the camera. Confirm the target crossing separately.
 5. **Preview and submit.** Use an existing place when you can identify it. A new label or coordinates can create a separate place. Check dates, direction and coarse coordinates. Only agree if you have the rights to share the record and abstract profile. Existing private versions stay in your own history.
 6. **After approval**, copy the place link for another member. They can choose **Revisit this place** using a different recording. Compare the two dates and download the illustrated postcard or the attributed JSON. The globe distinguishes different place IDs, even at identical rounded coordinates. Repeated taps cycle coincident markers.
-7. **Correct or withdraw.** A returned visit includes a reason. Fix it and submit again. Every approval applies to one revision. Withdraw removes the visit and all its versions from active storage. Delete an empty drive separately to erase the duplicate fingerprint. Prior exports are outside this control.
+7. **Optionally offer a 3D view.** Use the [ten-second workflow](MODEL.md). Confirm the camera set and moment. After separate approval choose **Explore 3D** in the visit or **Compare**. The grids use independent coordinates. Never use one to measure a change in another.
+8. **Correct or withdraw.** A returned visit includes a reason. Fix it and submit again. Every approval applies to one revision. Withdraw removes the visit and all its versions from active storage. Delete an empty drive separately to erase the duplicate fingerprint. Prior exports are outside this control.
 
 ### Attaching GPS
 

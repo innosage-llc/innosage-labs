@@ -17,11 +17,17 @@ Use the invitation on the same shared site it came from. The local practice copy
 - Review the proposed fields and the brightness profile. Choose a public landmark with no sensitive location details. Only submit if you agree to the displayed permission. A different reviewer checks it. Ask the host privately for correction or removal help. **My drives** supports editing and withdrawal. Prior downloads cannot be recalled.
 - After approval, use **Copy link** to point another member to the same place. See if an existing recording answers a question the first visit left open. Do not make a special trip or operate a device while driving.
 
+## After the first pin
+
+[Inspect a fictional 3D grid](https://road-atlas-pilot.innosage-draft.workers.dev/#shape) or [build a private color model](MODEL.md) from a ten-second stretch. On an approved report, **My drives → Add 3D** previews the grid. A separate grant and another reviewer are required. Members can view the grid on the map. Structured reports can be reused with attribution. The grid has no redistribution grant. Records do not expire automatically. Ask your inviter privately for help removing a record.
+
 ## 中文操作
 
 1. [打开示例](https://road-atlas-pilot.innosage-draft.workers.dev/#tour)，拖动分隔线看晴天和雨夜。点 **Try my footage**，选择已拼接的 2:1 全景，或同一时刻开始的 1 至 4 路独立录像。按 **Bookmark** 存一个书签。此时原片和书签留在本机。
 2. 私下向邀请你的人索取贡献者邀请码。在[共享站点](https://road-atlas-pilot.innosage-draft.workers.dev/#join)填昵称和一次性邀请码，保存新生成的个人密钥。邀请码最多七天有效。不要在 GitHub 发密钥、录像、书签或轨迹。
 3. 有相同地点就点 **Revisit this place**，没有就选 **Add drive**。重新选同一组原片，载入书签或直接选时刻。没有 GPS 可以先 **Place later → Save privately**。这一步会在试点服务器存一条运营者可读的记录。以后在 **My drives** 补定位。
 4. 先看清要分享的字段和亮度摘要，有权分享时再同意提交。另一位审核者通过后，用 **Copy link** 分享给同组成员。只在确认是同一地点时关联。可修正或撤回，已下载副本无法收回。权限或删除问题私下联系邀请人。
+
+5. 可选[本机建模](MODEL.md#中文操作)。观察获批后选择 **My drives → Add 3D**，预览粗略网格，另行授权送审。获批后成员可在地图上转动模型。记录不自动过期，有需要请联系邀请人撤下。
 
 [中文本地助手提示词](README.zh-CN.md) · [Reviewer guide](FIELD-GUIDE.md) · [What leaves the device](FIRST-DRIVE.md)

@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { exampleScene } from '../src/scene-view.js'
 import { start } from '../src/local.js'
 
 const directory = mkdtempSync(join(tmpdir(), 'road-atlas-browser-'))
@@ -24,7 +25,7 @@ function clip(name, source) {
     '-f',
     'lavfi',
     '-i',
-    source + '=size=320x180:rate=12:duration=5',
+    source + '=size=320x180:rate=12:duration=10',
     '-an',
     '-pix_fmt',
     'yuv420p',
@@ -53,7 +54,7 @@ async function session(mobile = false) {
     const url = new URL(req.url())
     if (url.protocol === 'blob:' || url.protocol === 'data:') return
     if (url.origin !== origin) faults.push('unexpected outbound request')
-    if (['/api/drive', '/api/save'].includes(url.pathname)) sent.push(req.postDataJSON())
+    if (['/api/drive', '/api/save', '/api/offerScene'].includes(url.pathname)) sent.push(req.postDataJSON())
   })
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   return page
@@ -214,6 +215,48 @@ try {
   await showPlace(second)
   console.log('Added GPX after a private save, checked approval and opened the place on mobile.')
 
+  // A separate, reviewable geometry grant. Bind the preview to the saved source and moment.
+  await refresh(owner)
+  await click(owner, '#drives')
+  await click(owner, '[data-addshape]')
+  const drive = (await state(owner)).drives[0]
+  const grid = exampleScene()
+  const chooseGrid = (fingerprint) =>
+    owner.setInputFiles('#shapeFile', {
+      name: 'Scene.atlas-shape.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({ schema: 'road-atlas/shape/1', fingerprint, start: 0, end: 9.83, bits: grid }),
+      ),
+    })
+  await chooseGrid('wrong')
+  await owner.locator('#error').filter({ hasText: 'same original' }).waitFor()
+  await chooseGrid(drive.fingerprint)
+  await owner.locator('#shapeStage canvas').waitFor()
+  assert.ok(await owner.isDisabled('#sendShape'))
+  await owner.check('#shapeConsent')
+  await action(owner, '#sendShape', 'offerScene')
+  await closed(owner)
+  assert.equal((await state(second)).live[0].scene, undefined)
+  await refresh(reviewer)
+  await click(reviewer, '#review')
+  await action(reviewer, '[data-checkshape]', 'readScene')
+  await action(reviewer, '#allowShape', 'reviewScene')
+  await closed(reviewer)
+  await second.goto(origin + '/#place=' + placed.place.id)
+  await action(second, '#openShape', 'readScene')
+  await second.locator('#shapeStage canvas').waitFor()
+  await second.locator('#shapeStage canvas').press('ArrowLeft')
+  await click(second, '[data-spin]')
+  await click(second, '[data-reset]')
+  await fits(second)
+  assert.equal(await second.locator('#removeShape').count(), 0)
+  await close(second)
+  const offer = sent.find((body) => body.bits)
+  assert.deepEqual(Object.keys(offer).sort(), ['base', 'bits', 'consent', 'id', 'license'])
+  assert.equal(offer.bits, grid)
+  console.log('Reviewed a separate 3D grid and opened it as a second contributor on mobile.')
+
   // The same clips in reverse order cannot become a second contributor.
   await click(second, '#revisit')
   await selectClips(second, [b, a], '2024-04-04')
@@ -242,13 +285,17 @@ try {
   await owner.locator('#placeTitle').filter({ hasText: title }).waitFor()
   await click(owner, '#compare')
   assert.match(await owner.innerText('#delta'), /Two contributors/)
+  await action(owner, '.pair-shape button', 'readScene')
+  await owner.locator('.pair-shape canvas').waitFor()
   await close(owner)
   async function downloadVisits() {
     const [download] = await Promise.all([owner.waitForEvent('download'), click(owner, '#export')])
     const content = JSON.parse(readFileSync(await download.path(), 'utf8'))
     assert.equal(content.schema, 'road-atlas/1')
     assert.equal(content.license, 'CC-BY-4.0')
-    assert.ok(content.observations.every((row) => !('driveId' in row) && !('moment' in row)))
+    assert.ok(
+      content.observations.every((row) => !('driveId' in row) && !('moment' in row) && !('scene' in row)),
+    )
     return content.observations
   }
   assert.equal((await downloadVisits()).length, 2)

@@ -10,7 +10,7 @@ InnoSage Labs is a public collection of small tools, agent workflows, and engine
 
 | Artifact | When it helps | Try / read |
 | --- | --- | --- |
-| **Road Atlas** | Discover the same crossing in three views, then make a private replay of your own drive | [Live tour](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [Offline exercise and agent prompt](examples/road-atlas/README.md) · [中文](examples/road-atlas/README.zh-CN.md) |
+| **Road Atlas** | Build a private 3D replay from a dashcam and contribute a reviewed view to an invited map | [Live tour](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [Agent prompt](examples/road-atlas/README.md) · [Model a clip](examples/road-atlas/MODEL.md) · [中文](examples/road-atlas/README.zh-CN.md) |
 | **AI CMO Workbench (LAN-only lab)** | Android capture → local Mac Qwen → OpenAI Intake → CMO → XHS review; requires private credentials, **not a hosted web tool** | [Isolated demo source](examples/ai-cmo-workbench/README.md) |
 | **is-clean-my-mac** | Reach a free-space goal on your Mac and get optional alerts with cleanup suggestions | [Set up with your agent](examples/is-clean-my-mac/README.md) |
 | **is-photo-curator** | Review and organize photos in a local HTML workbench with Live Photo playback and restore | [Set up with your agent](examples/is-photo-curator/README.md) |

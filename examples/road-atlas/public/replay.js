@@ -1,5 +1,5 @@
 import { driveFingerprint } from './identity.js'
-import { decodeJourney, MAX_JOURNEY_BYTES } from './journey-data.js'
+import { decodeJourney, matchesModel, MAX_JOURNEY_BYTES } from './journey-data.js'
 import { surround } from './surround.js'
 import { mountJourney } from './journey.js'
 import { offerPanorama } from './panorama.js'
@@ -95,7 +95,7 @@ export function mountReplay(element, { close, localPreview }) {
         <p>Open up to four camera clips that start together, or one stitched 2:1 panorama.</p>
         <input id="rp-clips" type="file" multiple accept=".roadatlas,.mp4,.m4v,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
         <button id="rp-choose" type="button">${icon('open')} Choose videos</button>
-        <small>Videos open in replay. For 3D, include a matching .roadatlas file. <a class="atlas-link" target="_blank" rel="noopener noreferrer" href="https://github.com/innosage-llc/innosage-labs/blob/main/examples/road-atlas/JOURNEY.md">3D guide ↗</a></small>
+        <small>Videos open in replay. For 3D, include a matching .roadatlas file. <a class="atlas-link" target="_blank" rel="noopener noreferrer" href="https://github.com/innosage-llc/innosage-labs/blob/main/examples/road-atlas/MODEL.md">Build from video ↗</a></small>
         <p class="rp-message" role="status"></p>
       </div>
       <div class="rp-privacy">${icon('lock')} Local playback only. No upload or account needed.</div>
@@ -195,7 +195,7 @@ export function mountReplay(element, { close, localPreview }) {
     root.classList.toggle('rp-quiet', value)
     dock.hidden = !ready || value
     for (const clip of clips) clip.label.hidden = value || !grid
-    $('#rp-pin').hidden = !ready || value || !!localPreview
+    $('#rp-pin').hidden = !ready || value || !!localPreview || clips[0]?.name === 'Source'
     $('#rp-open').hidden = !ready || value || !!localPreview
     $('#rp-hide').hidden = !ready
     control('hide', value ? 'show' : 'hide', value ? 'Show controls (H)' : 'Hide controls (H)')
@@ -296,8 +296,8 @@ export function mountReplay(element, { close, localPreview }) {
   function focusAngle(i) {
     if (!ready || !clips[i]) return
     grid = false
-    if (journey?.comparing && clips[i].name !== 'Rear') journey.setCompare(false)
-    if (journey?.active && clips[i].name !== 'Rear') journey.exitLift()
+    if (journey?.comparing && !['Rear', 'Source'].includes(clips[i].name)) journey.setCompare(false)
+    if (journey?.active && !['Rear', 'Source'].includes(clips[i].name)) journey.exitLift()
     selected = i
     if (around?.active) around.select(i)
     layout()
@@ -376,7 +376,8 @@ export function mountReplay(element, { close, localPreview }) {
   }
 
   async function load(files, preview) {
-    if (!files.length || lifetime.signal.aborted || (localPreview && !preview)) return
+    if (!files.length || lifetime.signal.aborted || (localPreview && !preview && files !== localPreview.pair))
+      return
     reset()
     if (files.length > 5) return problem('Choose up to four videos and one optional route file.')
     const paths = files.filter((file) => /\.roadatlas$/i.test(file.name))
@@ -399,6 +400,14 @@ export function mountReplay(element, { close, localPreview }) {
         const bytes = preview ? preview.buffer : await paths[0].arrayBuffer()
         if (signal.aborted) return
         data = decodeJourney(bytes)
+        if (!(await matchesModel(data, files))) {
+          if (!signal.aborted)
+            problem(
+              'This model requires its exact Scene.mp4. Choose the two files from the same model folder on HTTPS or localhost.',
+            )
+          return
+        }
+        if (signal.aborted) return
       } catch {
         if (!signal.aborted)
           problem('Cannot read this .roadatlas route. Check the file or open the videos alone.')
@@ -409,7 +418,7 @@ export function mountReplay(element, { close, localPreview }) {
       clips = files.map((file, i) => {
         const tile = document.createElement('div'),
           video = document.createElement('video')
-        const name = angle(file, i)
+        const name = data?.relative ? 'Source' : angle(file, i)
         tile.className = 'rp-tile'
         video.muted = true
         video.playsInline = true
@@ -490,7 +499,7 @@ export function mountReplay(element, { close, localPreview }) {
       if (clips.length === 4) around = surround(root, stage, clips, focusAngle, signal)
       if (data) {
         const backs = clips.filter((c) => c.name === 'Rear')
-        const rear = backs.length === 1 ? backs[0] : null
+        const rear = data.relative ? clips[0] : backs.length === 1 ? backs[0] : null
         journey = mountJourney(
           root,
           data,
@@ -508,6 +517,7 @@ export function mountReplay(element, { close, localPreview }) {
           },
         )
         journey.show(true)
+        if (data.relative) $('#rp-mute').hidden = true
         if (preview) {
           selected = Math.max(
             0,
@@ -517,7 +527,8 @@ export function mountReplay(element, { close, localPreview }) {
         }
       }
       updateTime(0)
-      if (preview?.start != null) journey.go(preview.start, preview.compare)
+      if (data?.relative) journey.go((data.segments[0].start + data.segments[0].end) / 2, true)
+      else if (preview?.start != null) journey.go(preview.start, preview.compare)
       if (preview?.camera || preview?.overview) journey.setView(preview.camera)
       paused()
       collapse(false)
@@ -651,7 +662,8 @@ export function mountReplay(element, { close, localPreview }) {
   }
   reset()
   $('#rp-choose').focus({ preventScroll: true })
-  if (
+  if (localPreview?.pair && location.protocol === 'file:') load(localPreview.pair)
+  else if (
     localPreview &&
     location.protocol === 'file:' &&
     localPreview.sources.every((url) => /^media\/[a-z]+\.mp4$/i.test(url))

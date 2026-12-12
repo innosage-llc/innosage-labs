@@ -1,6 +1,8 @@
 # Replay a drive in 3D
 
-Start with a generated dusk boulevard. All four cameras and the matching 3D samples come from one fictional scene. The generator needs Node 24 and FFmpeg with H.264 support. It runs locally, writes to a fresh directory under `.local` and prints the path. The first command is optional when you have your own clips.
+The optional [local solver](tools/reconstruct.py) writes RAT2. Its four-byte magic is followed by the 32-byte SHA-256 digest of Scene.mp4 and a RAT1 payload. This uses relative space, zero as a missing speed sentinel, one calibrated window and a ten-second time domain. The viewer checks the digest locally, hides metric labels and enables comparison only within the calibrated window. It never infers coordinates or links a new GPS track to the service.
+
+For personal footage, follow [Build a private scene](MODEL.md). To make a sample without personal data, start with a generated dusk boulevard. All four cameras and the matching 3D samples come from one fictional scene. The generator needs Node 24 and FFmpeg with H.264 support. It runs locally, writes to a fresh directory under `.local` and prints the path. The first command is optional when you have your own clips.
 
 ```sh
 node tools/sample-drive.js
@@ -24,7 +26,7 @@ Reduced motion skips the flight. Without WebGL, the local route, chart and video
 
 Clips must share a start time. The player uses the shortest duration. Include **Front**, **Right**, **Back** or **Rear**, and **Left** as separate words in four filenames to enable the draggable strip. Keep the seams visible because the fields of view and alignment can differ. Panorama mode is for a single stitched 2:1 recording.
 
-Video alone supports private replay. Add a matching `.roadatlas` file to open a precomputed reconstruction. This example does not infer depth or camera geometry from an arbitrary video. Camera comparison requires a unique rear view, matching aspect ratio and a complete fitted interval. The browser cannot verify that two inputs actually correspond. Check the scene before interpreting any alignment. Moving objects, reflections, weak texture, unobserved regions, timing errors and drift can leave holes or misplaced points.
+Video alone supports private replay. Add a matching `.roadatlas` file to open a precomputed reconstruction. This example does not infer depth or camera geometry from an arbitrary video. Legacy RAT1 camera comparison requires a unique rear view, matching aspect ratio and a complete fitted interval. RAT1 cannot verify that two inputs actually correspond. RAT2 requires one exact clip. Check the scene before interpreting any alignment. Moving objects, reflections, weak texture, unobserved regions, timing errors and drift can leave holes or misplaced points.
 
 To add location later, choose **Full route → Add GPS**. Load a WGS84 CSV or JSON with elapsed seconds and `t,lat,lon`, or supply the video start timestamp including time zone for an absolute GPX track. An offset of +1 moves a fix one second later in playback. **GPS chart** is a separate north-up plot. **Local route** keeps the original reconstruction unchanged. The chart leaves gaps between segments, across intervals over ten seconds and outside track coverage. GPS stays in memory until closing this replay or removing it. Only use it in a private setting. For a persistent observation on the shared map, use the pilot's separate drive editor and review flow.
 

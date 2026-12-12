@@ -1,8 +1,12 @@
 // node test/immersion.js — two guest sessions, synthetic videos and a disposable loopback server.
+import { makeView } from '../tools/private-view.js'
+import { exampleScene } from '../src/scene-view.js'
+import { pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -12,7 +16,7 @@ const directory = mkdtempSync(join(tmpdir(), 'road-atlas-immersion-'))
 const faults = []
 let server
 
-function clip(source) {
+function clip(source, seconds = 3) {
   const path = join(directory, source + '.mp4')
   execFileSync(process.env.FFMPEG || 'ffmpeg', [
     '-nostdin',
@@ -21,7 +25,7 @@ function clip(source) {
     '-f',
     'lavfi',
     '-i',
-    source + '=size=320x180:rate=12:duration=3',
+    source + '=size=320x180:rate=12:duration=' + seconds,
     '-an',
     '-pix_fmt',
     'yuv420p',
@@ -68,10 +72,10 @@ async function replay(page, files) {
 }
 
 // Independent RAT1 fixture. A straight, three-second trip between two rows of points.
-function sidecars() {
-  const route = [0, 1, 2, 3].map((t) => {
+function sidecars(relative = false) {
+  const route = [0, 1, 2, relative ? 10 : 3].map((t) => {
     const distance = (12 * t + 4 * t * t) / 3.6
-    return { t, x: 0, y: distance, z: 1.4, speed: 12 + 8 * t, distance, heading: 0 }
+    return { t, x: 0, y: distance, z: 1.4, speed: relative ? 0 : 12 + 8 * t, distance, heading: 0 }
   })
   for (const p of route.slice(1, 3)) Object.assign(p, { rx: -1, ry: 0, rz: 0, fx: 0, fy: -1, fz: 0 })
   const json = Buffer.from(
@@ -91,6 +95,13 @@ function sidecars() {
     bytes.writeFloatLE(4 + Math.floor(i / 2) / 6, base + 4)
     bytes.writeFloatLE(0, base + 8)
     bytes.set([255, 196, 107, 255], base + 12)
+  }
+  if (relative) {
+    const video = clip('rgbtestsrc', 10)
+    const digest = createHash('sha256').update(readFileSync(video)).digest()
+    const model = join(directory, 'Scene.roadatlas')
+    writeFileSync(model, Buffer.concat([Buffer.from('RAT2'), digest, bytes]))
+    return { video, model }
   }
   const valid = join(directory, 'synthetic.roadatlas')
   const invalid = join(directory, 'truncated.roadatlas')
@@ -302,6 +313,38 @@ async function guest(origin, files, journeys, mobile) {
     await replay(page, files)
     await street(page, mobile)
     await journeyReplay(page, journeys.files, journeys, mobile)
+    await page.goto(origin + '/#shape')
+    await page.reload()
+    await page.locator('#shapeStage canvas').waitFor()
+    await page.click('.close:visible')
+    const { video, model } = journeys.relative
+    await page.click('#replay')
+    await page.setInputFiles('#rp-clips', [files[0], model])
+    await page.locator('.rp-message').filter({ hasText: 'exact Scene.mp4' }).waitFor()
+    await page.setInputFiles('#rp-clips', [video, model])
+    await page.locator('.j-caption').filter({ hasText: 'Relative scale' }).waitFor()
+    assert.equal(await page.locator('.j-values').count(), 0)
+    if (!mobile) {
+      await page.locator('.rp.j-comparing').waitFor()
+      await page.click('#j-compare')
+      await page.locator('.j-flying').waitFor({ state: 'hidden' })
+      await page.click('#j-compare')
+      await page.locator('.rp.j-comparing:not(.j-flying)').waitFor()
+      assert.equal(await page.inputValue('#rp-seek'), '1.5')
+    }
+    await page.click('#rp-close')
+    const offline = await browser.newPage()
+    offline.on('pageerror', (e) => faults.push(e.message))
+    offline.on('request', (request) => {
+      if (!/^(?:file|data|blob):/.test(request.url())) faults.push('Unexpected offline request')
+    })
+    await offline.goto(pathToFileURL(journeys.offline).href)
+    await offline.locator('.j-caption').filter({ hasText: 'Relative scale' }).waitFor()
+    await offline.click('#rp-close')
+    await offline.locator('#grid canvas').waitFor()
+    await offline.click('#return')
+    await offline.locator('.j-caption').filter({ hasText: 'Relative scale' }).waitFor()
+    await offline.close()
     assert.deepEqual(faults, [])
     console.log(
       'Guest replay, street and private journey passed on ' +
@@ -313,8 +356,12 @@ async function guest(origin, files, journeys, mobile) {
 }
 
 try {
-  const files = ['testsrc2', 'testsrc', 'smptebars', 'smptehdbars'].map(clip)
+  const files = ['testsrc2', 'testsrc', 'smptebars', 'smptehdbars'].map((source) => clip(source))
   const journeys = sidecars()
+  journeys.relative = sidecars(true)
+  copyFileSync(journeys.relative.video, join(directory, 'Scene.mp4'))
+  writeFileSync(join(directory, 'Scene.atlas-shape.json'), JSON.stringify({ bits: exampleScene() }))
+  journeys.offline = await makeView(directory)
   journeys.files = files.map((file, i) => {
     const path = join(directory, ['FRONT', 'RIGHT', 'BACK', 'LEFT'][i] + '.mp4')
     copyFileSync(file, path)

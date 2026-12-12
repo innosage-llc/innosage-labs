@@ -4,6 +4,8 @@
 
 Start on a desktop and drag the divider. **Try my footage** opens local playback. A stitched 2:1 panorama supports looking around. Four separate lenses stay separate. Your videos stay on your device. The guided street is fictional. [First contribution and invitations](INVITE.md).
 
+**Build a 3D scene from your video.** [Rotate an example grid](https://road-atlas-pilot.innosage-draft.workers.dev/#shape) or [try the local ten-second solver](MODEL.md). Keep the full-color result on your computer. If you choose, let another driver explore a coarse, texture-free version attached to an approved visit. The report and grid each need separate consent and review.
+
 ### Run your own copy
 
 Use Node 24. No build or package install is needed to explore. Use a new folder.
@@ -102,9 +104,12 @@ Restart with `npm start` in the same directory to keep the records. Localhost is
 | Place | Read GPS locally or choose a manual location. Confirm a place before sending it. | Day and a label with coordinates rounded to 0.01°, or an explicit existing place ID |
 | Submit | Confirm rights to share the structured data and profile under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). | Another reviewer sees the proposed shared fields. Neither the queue nor the shared map exposes drive IDs, elapsed times, raw GPS or access keys. |
 | Revisit | Copy a place link for other members. Choose **Revisit this place** on a different drive. | One history per explicit place. Each drive has at most one current observation per place. |
+| Offer a 3D scene | Build and inspect a private clip. After report approval, choose **My drives → Add 3D**. | Only an approved coarse grid is available for member viewing. Exports exclude the grid. [Review and removal](MODEL.md#offer-only-a-coarse-grid) |
 | Correct or leave | Edit metadata without reopening clips. Use **History** to start from a prior version. | The previous approved version stays live through edits. Approval replaces it. Owner withdrawal deletes revisions and removes the visit from future exports. |
 
 ## Reproduce the checks
+
+Run `npm ci` and `npm run check:release` in a clean checkout for the checks below, relative documentation links, known private markers and the Worker bundle. Run `npm run check:model` separately after [solver setup](MODEL.md#set-up-once).
 
 Install the pinned **test** dependencies. For the browser test, install Chrome and FFmpeg with H.264 encoding on the command path. You can also specify `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL` or `FFMPEG`.
 
@@ -123,17 +128,17 @@ The test suite uses generated fixtures, throwaway SQLite files and an isolated W
 
 The immersion check opens generated clips and a matching 3D route as a guest. It exercises four-lens dragging, the rear camera comparison and flight, GPS gaps and removal, malformed input recovery, seeking, camera switching and object URL cleanup. It blocks writes and external requests. It exercises street controls and re-entry with desktop WebGL and the illustrated fallback in an emulated phone viewport with reduced motion.
 
-The original pilot and immersion checks ran on macOS ARM64 with Node 24. New bookmark, missing-view and first-drive UI controls still need a fresh live-browser pass. A separate manual check exercised a generated 2:1 video, touch rotation, seeking and flat fallback without WebGL. The remote smoke test used a temporary synthetic private record. No real field revisit or other browser engine has been validated.
+The original pilot and immersion checks ran on macOS ARM64 with Node 24. The scene checks cover a separate author and reviewer, a member in a mobile viewport, clip mismatch, model flight and an offline viewer using synthetic media. A separate manual check exercised a generated 2:1 video, touch rotation, seeking and flat fallback without WebGL. The remote smoke test used a temporary synthetic private record. No real field revisit or other browser engine has been validated.
 
 ## Scope and limitations
 
 - The private editor assumes co-starting clips. It does not stitch cameras or infer calibration. Video codecs depend on the browser and operating system. Try H.264 MP4 if a clip fails to decode.
 - Sampling up to five 64 KiB regions per clip detects many accidental duplicates independent of selection order. A different camera subset, crop or transcode may look new. The service cannot prove a report is true or that two accounts represent two independent drivers.
-- No street-level map matching, real-time warnings, visual redaction, shared source video, shared 3D reconstruction or ML dataset release is included. Coarse coordinates, dates, aliases and labels can still reveal sensitive information. Private saves are server records readable by the operator.
+- No street-level map matching, real-time warnings, visual redaction, shared source video, joint multi-drive reconstruction or ML dataset release is included. Coarse coordinates, dates, aliases and labels can still reveal sensitive information. Private saves are server records readable by the operator.
 - The single atlas and full snapshot reads are intended for a small invited cohort. The runbook covers operational boundaries. Review reports after parking. Never guide a vehicle from these records.
 
 ## Source and credits
 
 This directory is the canonical implementation. [Browser editor](public/editor.js) and [GPS parser](public/locate.js) process inputs locally. [Globe](public/globe.js) projects [Natural Earth 1:110m land](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) from the bundled [public-domain](https://www.naturalearthdata.com/about/terms-of-use/) GeoJSON. The [illustration and aggregation code](public/visits.js) has no rendering dependencies. [Domain logic](src/atlas.js) runs on both a [Node loopback server](src/local.js) and a [Cloudflare Worker](src/worker.js).
 
-Original code is covered by the [repository MIT license](../../LICENSE). The content license on submitted reports is separate. The [sample](sample/README.md) uses a procedurally generated boulevard. No contributor media is included in this repository.
+Original code is covered by the [repository MIT license](../../LICENSE). Structured reports and optional 3D grids each have separate permissions. The [sample](sample/README.md) uses a procedurally generated boulevard. No contributor media is included in this repository.

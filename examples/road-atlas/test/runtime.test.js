@@ -1,3 +1,4 @@
+import { exampleScene } from '../src/scene-view.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
@@ -239,6 +240,12 @@ test('Worker SQLite keeps reviewed snapshots over restarts and purges withdrawn 
   await api('review', approval, author, 403)
   await api('review', approval, reviewer)
   await api('review', approval, reviewer, 409)
+  const scene = { id, base: 1, bits: exampleScene(), consent: true, license: 'pilot-view-v1' }
+  await api('offerScene', scene, author)
+  const ref = { id, base: 1, offer: (await state(reviewer)).live[0].scene.offer }
+  await api('readScene', ref, null, 401)
+  assert.equal((await api('readScene', ref, reviewer)).data.bits, scene.bits)
+  await api('reviewScene', { ...ref, decision: 'approve' }, reviewer)
   const edit = { ...draft, id, base: 1, fields: { ...fields, place: visit.place, condition: 'obscured' } }
   await api('save', edit, author)
   await mf.dispose()
@@ -251,11 +258,13 @@ test('Worker SQLite keeps reviewed snapshots over restarts and purges withdrawn 
   assert.equal(queue[0].revision, 2)
   assert.equal(queue[0].condition, 'obscured')
   assert.equal(live.length, 1)
-  assert.deepEqual(live[0], pending)
+  assert.deepEqual(live[0], { ...pending, scene: { offer: ref.offer, revision: 1, status: 'approved' } })
+  assert.equal((await api('readScene', ref, reviewer)).data.bits, scene.bits)
   assert.equal(live[0].condition, 'visible')
   assert.equal(live[0].revision, 1)
   assert.ok(!('driveId' in live[0]) && !('moment' in live[0]))
   await api('review', { ...approval, base: 2 }, reviewer)
+  await api('readScene', ref, reviewer, 404)
   assert.deepEqual(
     (await state(author)).live.map((v) => v.revision),
     [2],

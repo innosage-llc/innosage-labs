@@ -868,3 +868,48 @@ a.atlas-link {
   font-size: 0.93rem;
   line-height: 1.55;
 }
+
+#shapeStage canvas {
+  display: block;
+  width: 100%;
+  height: clamp(210px, 42dvh, 480px);
+  touch-action: none;
+  cursor: grab;
+  margin: 14px 0 9px;
+  border-radius: 14px;
+  border: 1px solid #294556;
+}
+#shapeStage canvas:active {
+  cursor: grabbing;
+}
+.shape-permission {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 18px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.shape-permission input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--mint);
+}
+#openShape {
+  color: var(--mint);
+  margin-bottom: 8px;
+}
+#shapeFile {
+  max-width: 100%;
+}
+
+.pair .pair-shape canvas {
+  aspect-ratio: auto;
+  height: clamp(170px, 27dvh, 270px);
+  cursor: grab;
+  touch-action: none;
+}
+.pair-shape:empty {
+  display: none;
+}
