@@ -69,11 +69,11 @@ already retained by the staging Gateway.
 
 - **Capture and review:** Record, Library, and Settings destinations; a large,
   centered recording control; local M4A recording, playback, and relaunch access.
-  Android M4A import makes a local copy. Import is a Library action.
-- **Transcription choices:** Free access through the staging Gateway; separate
-  InnoSage Staging and Production Pro profiles; and a personal OpenAI Android
-  pilot. Staging remains the upgrade default. Production needs a production Pro
-  key and never falls back to staging; Free Gateway access is staging-only.
+  [Library Import](#import-a-recording) makes a local copy.
+- **Transcription choices** depend on the build. [Public builds](#public-mobile-builds)
+  use Production Free. Configured development builds can also offer Staging Free,
+  separate InnoSage Staging and Production Pro profiles, and a personal OpenAI
+  Android pilot. Production Pro requires a production key.
 - **Transcript work:** Optional speaker labels (off by default), a preserved
   original, and separately saved local revisions. A completed transcript can be
   reopened offline. The staging Gateway commits original transcripts server-side.
@@ -195,7 +195,7 @@ The separate `RECORDER_PARITY_ANDROID_RELEASE=1` marker requires both exact
 allowlisted inputs before prebuild. Use the same Staging input and set
 `EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL` to `production` from
 `recorder-free-targets.json`. The Staging-only marker excludes the Production
-input. Production Free is Android-only and requires a Guest response that
+input. Android Production Free requires a Guest response that
 identifies the Production environment. Verify both live environments before
 publishing a parity build.
 For Android local voice profiles, set `EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES=1`
@@ -292,8 +292,8 @@ and Router at `https://speech-router.innosage.co:8443`. Staging uses
 `https://api-staging.draft.innosage.co` and `https://rd.innosage.co:8443`.
 These origins are fixed in `ServiceConfig.ts`; the old Pro build environment
 variables no longer control runtime routing. No backend deployment is required.
-The Recorder Free gateway is staging-only; production requires a production Pro
-key and never silently falls back to staging. New staging jobs can choose Free.
+Production Pro requires a production Pro key and never falls back to staging.
+Free availability follows the [build configuration](app.config.js).
 Existing Free jobs retain their legacy Gateway connection and recovery identity.
 
 For the personal Android OpenAI pilot, choose **OpenAI** in **Transcription
@@ -315,13 +315,16 @@ recorded separately from deterministic protocol tests.
 
 Run `npm run test:transcript` and `npm run typecheck` for local protocol checks.
 
-### Import an existing Android recording
+### Import a recording
 
-Tap **Import audio** and select an M4A from Android Files. Recorder keeps a local
-copy and shows its original filename in Recordings. Use **Play** to listen or
-**Transcript** to transcribe with the selected service. That service's limits
-apply when submitting. Reopening the app keeps the imported audio and any
-saved transcript.
+On Android, iOS or Web, open **Library → Import audio** and choose an audio-only
+M4A, or an MP4 or MOV with supported AAC audio. Recorder keeps the M4A bytes
+or extracts audio and subtitle timing from the video. It shows the source
+filename in Library. On Web, reopen in the same browser profile and origin.
+
+Import stays local. Open the recording to play it. Sending it for transcription
+requires a separate action and the selected service's limits apply. If a save
+fails, check storage and choose the file again.
 
 ### Meeting Essentials
 

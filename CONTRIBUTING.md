@@ -10,6 +10,8 @@ Thanks for improving these reusable artifacts. We prefer **small, independently 
 
 Start with a focused issue or PR. Use a short description, user-visible value, and an example that a stranger could follow.
 
+For changes to AI Recorder or its local checks, start at the [AI Recorder entry](examples/ai-recorder/AGENTS.md).
+
 ## Publication and security checklist
 
 Before opening a PR:

@@ -51,12 +51,15 @@ try {
       const picker = page.waitForEvent('filechooser');
       await page.getByRole('button',{name:'Import audio',exact:true}).first().click();
       await (await picker).setFiles(fixture);
-      const transcribe = page.getByRole('button',{name:'Transcribe',exact:true});
-      if (!await transcribe.isVisible()) await page.getByRole('button',{name:new RegExp(basename(fixture).replaceAll('.','\\.'))}).first().click();
-      await transcribe.first().click();
-      await page.getByRole('heading',{name:'Transcribe',exact:true}).first().waitFor();
-      await page.getByText(service === 'Production' ? /Send a copy of this recording to InnoSage/ : /Send this M4A to OpenAI using your project quota/).waitFor();
-      if (service === 'OpenAI') {
+      await page.getByRole('button', { name: new RegExp(basename(fixture).replaceAll('.', '\\.')) }).first().click();
+      const transcript = page.getByRole('tabpanel', { name: 'Transcript' });
+      await transcript.waitFor();
+      assert.equal(syntheticPaidUploads, 0, 'opening an import is not upload consent');
+      if (service === 'Production') {
+        await transcript.getByText(/Your audio stays here until you choose to send it/).waitFor();
+        await transcript.getByRole('button', { name: 'Send audio and transcribe', exact: true }).waitFor();
+      } else {
+        await transcript.getByText(/Send this M4A to OpenAI using your project quota/).waitFor();
         // Inject one local write failure after the simulated provider has returned.
         await page.evaluate(() => {
           const put = IDBObjectStore.prototype.put;
@@ -68,7 +71,7 @@ try {
             return put.apply(this, args);
           };
         });
-        await page.getByRole('button',{name:'Transcribe',exact:true}).last().click();
+        await transcript.getByRole('button', { name: 'Transcribe', exact: true }).click();
         await page.getByRole('button',{name:'Retry save'}).waitFor();
         assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
         await page.getByRole('button',{name:'Retry save'}).click();

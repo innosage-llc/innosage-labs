@@ -1,3 +1,4 @@
+import type { LibraryImportAction } from '../libraryImport';
 // Android baseline. These are installed Material 3 components, not a custom tab bar.
 // The separate iOS candidate must supply its native adapter before enabling iOS.
 import { StatusBar, StyleSheet, View } from 'react-native';
@@ -27,7 +28,7 @@ export type AppHeaderProps = {
   compactRecording?: boolean;
   leadingText?: string;
   confirmAction?: { label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean };
-  libraryImport?: { importing: boolean; disabled: boolean; onPress: () => void };
+  libraryImport?: LibraryImportAction;
   readerControls?: ReaderControls;
 };
 
@@ -76,7 +77,7 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
         {libraryImport || readerControls ? <TopAppBar.Actions>
           {libraryImport ? <IconButton enabled={!libraryImport.disabled} onClick={libraryImport.onPress}
             modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }),
-              semantics({ contentDescription: libraryImport.importing ? 'Cancel import' : 'Import audio' })]}>
+              semantics({ contentDescription: libraryImport.label })]}>
             <ComposeRecorderGlyph name="download" color={libraryImport.disabled ? palette.muted : palette.text} />
           </IconButton> : null}
           {readerControls?.share ? <IconButton enabled={!readerControls.share.disabled} onClick={readerControls.share.onPress}

@@ -84,9 +84,14 @@ try {
   await (await chooser).setFiles([]);
   assert.equal(await page.getByTestId('recorder-library-row').count(), 0);
   assert.equal(await page.getByText(/Import cancelled/).count(), 0);
-  await page.locator('input[type="file"]').setInputFiles({ name: 'invalid.m4a', mimeType: 'audio/mp4', buffer: Buffer.from('unplayable') });
-  await page.getByText('Could not read this media file. Choose a supported file and try again.').waitFor();
-  await page.locator('input[type="file"]').setInputFiles(earlierFile);
+  const pick = async file => {
+    const chooser = page.waitForEvent('filechooser');
+    await button(page, 'Import audio').click();
+    await (await chooser).setFiles(file);
+  };
+  await pick({ name: 'invalid.m4a', mimeType: 'audio/mp4', buffer: Buffer.from('unplayable') });
+  await page.getByText('Choose a playable audio-only M4A file.').waitFor();
+  await pick(earlierFile);
   await page.getByText('Audio imported to this device.').waitFor();
   assert.match(await customerCall(page).getAttribute('aria-label'), /Imported, Duration 00:00:05$/);
   assert.doesNotMatch(await customerCall(page).getAttribute('aria-label'), /Recorded at/);

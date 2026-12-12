@@ -16,7 +16,15 @@ import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulat
 const c = { repo: REPO, pr: 101, head: 'a'.repeat(40), base: 'b'.repeat(40), tested: 'c'.repeat(40), tree: 'd'.repeat(40) };
 const review = { candidate: c, decision: 'PASS', role: 'independent-reviewer', model: 'gpt-6.1-sol', effort: 'high', catalog_sha256: 'e'.repeat(64), report_sha256: 'f'.repeat(64) };
 const sample = { identity: 'pid/start', alive: true, foreground: true, ready: true, fatal: false };
-const green = platform => ({ status: 'PASS', platform, candidate: c, monitor_started_before_launch: true, screenshots:Array.from({length:platform==='web'?2:1},()=>({bytes:100,sha256:'3'.repeat(64)})), artifact: { sha256: '1'.repeat(64), files: [{ path: 'embedded', bytes: 1, sha256: '2'.repeat(64) }] }, target: 'synthetic owned target', runtime: 'synthetic fixture', commands: ['fixture'], observation: { readiness_ms: 300, stable_ms: 5000, identity: sample.identity, responsive: true, samples: [{ ...sample, elapsed_ms: 300 }, { ...sample, elapsed_ms: 5300 }], final: sample } });
+const green = platform => ({
+  libraryImport: {
+    platform, candidate: c, artifact: '1'.repeat(64), outcome: 'library-import', id: 'Import-fixture.m4a',
+    ...(platform === 'android' && { airplaneMode: true, noDefaultNetwork: true, coldLaunch: true }),
+    ...(platform === 'web' && { autoplayDenied: true, cancelWithDetail: true }),
+    sha256: '07b0d24a10e960aa9b45bfff066318cd946da98d521d39b2ad2e51f8575fecb7',
+    cases: ['cancel', 'repeat', 'malformed', 'forged', 'damaged', 'save-failure', 'retry', 'offline-playback', 'mov', 'mp4'],
+  },
+  status: 'PASS', platform, candidate: c, monitor_started_before_launch: true, screenshots:Array.from({length:platform==='web'?2:1},()=>({bytes:100,sha256:'3'.repeat(64)})), artifact: { sha256: '1'.repeat(64), files: [{ path: 'embedded', bytes: 1, sha256: '2'.repeat(64) }] }, target: 'synthetic owned target', runtime: 'synthetic fixture', commands: ['fixture'], observation: { readiness_ms: 300, stable_ms: 5000, identity: sample.identity, responsive: true, samples: [{ ...sample, elapsed_ms: 300 }, { ...sample, elapsed_ms: 5300 }], final: sample } });
 
 test('Recording rows retain distinct precise titles in the Android Play and Share probe', () => {
   const labels = ['10:06:28.870\u202fAM GMT+8', '10:06:28\u202fAM GMT+8 (210 ms)', '9:03\u202fPM'];
@@ -105,7 +113,7 @@ test('Android log handshake rejects an over-budget writer even if its late marke
   await assert.rejects(confirmAndroidMonitor({ marker: 'own-marker', log: { text: () => text }, now: () => clock, write: async () => { clock = 5001; text = 'own-marker'; } }), /monitor readiness timeout/);
 });
 
-test('only AI Recorder example paths require Recorder builds, including either side of a rename', () => {
+test('AI Recorder changes require Recorder builds, including either side of a rename', () => {
   assert.deepEqual(changedPaths('R100\0examples/ai-recorder/App.tsx\0examples/studio-workspace/moved.tsx\0D\0package-lock.json\0'), ['examples/ai-recorder/App.tsx', 'examples/studio-workspace/moved.tsx', 'package-lock.json']);
   for (const paths of [[], ['README.md'], ['scripts/auto-merge-ci.mjs'], ['package-lock.json'], ['examples/unknown/file'], ['examples/README.md'], ['examples/studio-workspace/src/model.ts'], ['README.md', 'examples/is-clean-my-mac/disk_watch.py', 'scripts/recorder-gate/local-ci.mjs']]) {
     assert.equal(recorderImpact(paths).affected, false);
@@ -365,7 +373,7 @@ test('generated XCTest project has named products, startup and Settings Swift so
   run(ruby,['-rxcodeproj','-e','p=Xcodeproj::Project.new(ARGV[0]);a=p.new_target(:application,"AIRecorder",:ios,"16.4");p.save;s=Xcodeproj::XCScheme.new;s.add_build_target(a);s.save_as(ARGV[0],"AIRecorder",true)',project]);
   run(ruby,[new URL('add-ios-test.rb',import.meta.url).pathname,project,new URL('StartupGateTests.swift',import.meta.url).pathname]);
   const inspected=JSON.parse(run(ruby,['-rxcodeproj','-rjson','-e','p=Xcodeproj::Project.open(ARGV[0]);t=p.targets.find{|x|x.name=="StartupGateUITests"};puts JSON.generate({products:t.build_configurations.map{|c|c.build_settings["PRODUCT_NAME"]},sources:t.source_build_phase.files_references.map(&:display_name).sort,dependencies:t.dependencies.size,scheme:File.read(File.join(ARGV[0],"xcshareddata/xcschemes/AIRecorder.xcscheme")).include?(t.uuid)})',project]));
-  assert.deepEqual(inspected,{products:['$(TARGET_NAME)','$(TARGET_NAME)'],sources:['SettingsPreferenceTests.swift','StabilityWindow.swift','StartupGateTests.swift'],dependencies:1,scheme:true});
+  assert.deepEqual(inspected,{products:['$(TARGET_NAME)','$(TARGET_NAME)'],sources:['LibraryImportTests.swift','SettingsPreferenceTests.swift','StabilityWindow.swift','StartupGateTests.swift'],dependencies:1,scheme:true});
 });
 
 
@@ -405,4 +413,67 @@ test('a selected Staging archive promotes to its own Production Worker by commit
   assert.throws(() => releaseConfig('production', archive, c.head, '1'.repeat(64)), /digest differs/);
   writeFileSync(index, 'a newer Staging build');
   assert.throws(() => config('production'), /site bytes changed/);
+});
+
+test('Labs and standalone Recorder routes resolve to one guide', () => {
+  const root = new URL('../../', import.meta.url);
+  const child = 'examples/ai-recorder/AGENTS.md';
+  const guide = 'docs/platform-parity.md';
+  assert.ok(readFileSync(new URL('AGENTS.md', root), 'utf8').includes('](' + child + ')'));
+  const recorder = new URL(child, root);
+  assert.ok(readFileSync(recorder, 'utf8').includes('](' + guide + ')'));
+  const doc = new URL(guide, recorder);
+  const text = readFileSync(doc, 'utf8');
+  for (const [, target] of text.matchAll(/\]\((\.\.?\/[^#)]+)/g)) {
+    assert.ok(existsSync(new URL(target, doc)), 'stale Recorder guide link ' + target);
+  }
+});
+
+test('focus the Import journey on its entry points, policy, adapters and tests', () => {
+  const scope = files => recorderImpact(files.map(file => 'examples/ai-recorder/' + file)).libraryImport;
+  for (const name of ['App.web.tsx', 'libraryImport.ios.ts', 'ui/RootShell.ios.tsx', 'ui/library-workspace.web.tsx',
+    'meetingLibrary.web.ts', 'nativeSubtitleMedia.ts', 'modules/recorder-media-probe/ios/Example.swift',
+    'scripts/fixtures/recorder-test-tone.m4a', 'subtitleVideo.ts']) assert.equal(scope([name]), true, name);
+  assert.equal(scope(['AGENTS.md', 'docs/platform-parity.md', 'speakerTranscript.ts']), false);
+  assert.equal(recorderImpact(['examples/studio-workspace/App.tsx']).libraryImport, false);
+});
+
+test('Import drivers alone require startup and Library journeys', () => {
+  for (const path of ['import-test/android.py','import-test/observe.mjs','LibraryImportTests.swift','add-ios-test.rb']) {
+    const impact = recorderImpact(['scripts/recorder-gate/' + path]);
+    assert.ok(impact.affected && impact.libraryImport, path);
+  }
+});
+
+test('incomplete offline or browser control evidence blocks integration', async () => {
+  for (const [platform, fields] of [['android',['airplaneMode','noDefaultNetwork','coldLaunch']], ['web',['autoplayDenied','cancelWithDetail']]]) {
+    for (const field of fields) {
+      const result = green(platform);
+      delete result.libraryImport[field];
+      const check = await fixture({platform, result});
+      assert.match(check.error.message, /Library Import evidence/);
+      assert.deepEqual(check.calls, []);
+    }
+  }
+});
+
+test('merge controller refuses absent, stale, partial and wrong-byte Import results', async () => {
+  for (const mutate of [
+    r => { delete r.libraryImport; },
+    r => { r.libraryImport.candidate = { ...c, head: '0'.repeat(40) }; },
+    r => { r.libraryImport.artifact = '0'.repeat(64); },
+    r => { r.libraryImport.platform = 'android'; },
+    r => { r.libraryImport.cases.pop(); },
+    r => { r.libraryImport.sha256 = '0'.repeat(64); },
+  ]) {
+    const result = green('ios');
+    mutate(result);
+    const check = await fixture({ platform: 'ios', result });
+    assert.match(check.error.message, /Library Import evidence/);
+    assert.deepEqual(check.calls, []);
+  }
+  const startupOnly = green('web');
+  delete startupOnly.libraryImport;
+  const docs = await fixture({ paths: ['examples/ai-recorder/AGENTS.md'], platform: 'web', result: startupOnly });
+  assert.ifError(docs.error);
 });
