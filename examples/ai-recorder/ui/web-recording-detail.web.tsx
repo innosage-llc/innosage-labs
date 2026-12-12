@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import type { VideoSources } from '../meetingLibrary.web';
 import { ActionButton } from './ActionButton';
 import { ReaderHeaderActions } from './AppChrome.web';
 import type { WebRecordingPresentation, RecordingPane } from './recording-workspace';
@@ -58,5 +59,67 @@ export function WebRecordingTabs({ pane, summary, disabled, onSelect }: Paramete
       ref={node => { if (node) focus.current.set(key, node); else focus.current.delete(key); }}>
       {label}
     </button>)}
+  </div>;
+}
+
+// Both captured videos include the mix for download. Only the Library audio
+// element plays sound and owns the timeline, including transcript jumps.
+function VideoFrame({ audio, source, label }: { audio: HTMLAudioElement; source: Blob; label: string }) {
+  const frame = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const video = frame.current;
+    if (!video || failed) return;
+    if (!(source instanceof Blob) || !source.size) { setFailed(true); return; }
+    let active = true;
+    const url = URL.createObjectURL(source);
+    const fail = () => { if (active) setFailed(true); };
+    function sync() {
+      if (!video || video.error || video.readyState < video.HAVE_METADATA) return;
+      const playing = !audio.paused && !audio.ended && !audio.seeking && !audio.error &&
+        audio.readyState >= audio.HAVE_FUTURE_DATA;
+      if (!playing) video.pause();
+      const time = Number.isFinite(video.duration) ? Math.min(audio.currentTime, video.duration) : audio.currentTime;
+      // Keep small decode jitter from causing an endless series of seeks.
+      if (Math.abs(video.currentTime - time) > (playing ? 0.12 : 0.01)) {
+        try { video.currentTime = time; } catch { fail(); return; }
+      }
+      video.playbackRate = audio.playbackRate;
+      if (playing && video.paused && time < video.duration) {
+        void video.play().catch(error => { if (error.name !== 'AbortError') fail(); });
+      }
+    }
+    const events = ['playing', 'pause', 'waiting', 'seeking', 'seeked', 'timeupdate', 'ended', 'ratechange', 'error'];
+    events.forEach(event => audio.addEventListener(event, sync));
+    video.muted = true;
+    video.onvolumechange = () => { if (!video.muted) video.muted = true; };
+    video.onloadedmetadata = () => video.videoWidth ? sync() : fail();
+    video.onerror = fail;
+    video.src = url;
+    return () => {
+      active = false;
+      events.forEach(event => audio.removeEventListener(event, sync));
+      video.onerror = video.onloadedmetadata = video.onvolumechange = null;
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+    };
+  }, [audio, source, failed]);
+  return failed ? <div role="status" className="recorder-video-error">
+    {label} video unavailable. You can still play the audio or download the recording.
+    <ActionButton title="Retry video" variant="outlined" fullWidth={false} onPress={() => setFailed(false)} />
+  </div> : <video ref={frame} aria-label={label + ' video'} muted playsInline disablePictureInPicture disableRemotePlayback />;
+}
+
+export function WebVideoPreview({ audio, sources }: { audio: HTMLAudioElement; sources: VideoSources }) {
+  const [screen, setScreen] = useState(false);
+  const source = screen && sources.screen ? sources.screen : sources.camera;
+  return <div className="recorder-video">
+    {sources.screen && <div role="group" aria-label="Video source" className="recorder-video-source">
+      <button type="button" aria-pressed={!screen} onClick={() => setScreen(false)}>Camera</button>
+      <button type="button" aria-pressed={screen} onClick={() => setScreen(true)}>Screen</button>
+    </div>}
+    <VideoFrame key={screen ? 'screen' : 'camera'} audio={audio} source={source} label={screen ? 'Screen' : 'Camera'} />
   </div>;
 }

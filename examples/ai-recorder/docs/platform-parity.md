@@ -2,6 +2,10 @@
 
 **A feature request covers Android, iOS and Web by default.** Plan the smallest useful outcome that works across all three. The device in a screenshot tells you where to reproduce the problem. Respect explicit limits. A repair that restores existing behavior on one platform can stay local. If the scope needs to shrink, surface the gap before implementing a one-platform feature.
 
+## Camera recordings in Library
+
+A saved camera take has one local Library entry. Open the entry to play the original offline. On desktop Web switch between the screen and camera at the same position. Mobile captures one camera view. Android and internal iOS builds list saved MP4s alongside audio using the shared interview model. A silent video is still playable. When audio is available, the existing transcription flow asks for confirmation before sending audio. Keep the original video local and available if transcription fails.
+
 ## Before writing code
 
 Describe the action, who can use it, the expected result and what survives failure, retry and offline reopen. Name the shared TypeScript owner and the normal entry on each platform. Start from the [product promise](../README.md#product-promise-and-release-status), [owner decision](https://github.com/innosage-llc/innosage-labs/issues/139#issuecomment-7230177960) and the relevant approved feature scope.

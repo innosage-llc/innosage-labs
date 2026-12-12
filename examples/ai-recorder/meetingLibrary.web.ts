@@ -35,8 +35,10 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
       const { name, label, durationMillis } = entry;
       const storageTime = Number(name.split('-')[1]);
       const recordedAt = entry.recordedAt ?? undefined;
-      return { uri: recordingPrefix + name,
-        label: label || new Date(storageTime).toLocaleString(),
+      const videoKind: RecordingSummary['videoKind'] = entry.videos ? (entry.videos.screen ? 'screen-camera' : 'camera') : undefined;
+      return { uri: recordingPrefix + name, videoKind,
+        label: videoKind === 'screen-camera' ? 'Screen + camera' : videoKind === 'camera' ? 'Camera video'
+          : label || new Date(storageTime).toLocaleString(),
         createdAt: storageTime, recordedAt,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);

@@ -4,6 +4,7 @@ import { Host, ListItem, Text as NativeText } from '@expo/ui';
 import { ActionButton } from './ActionButton';
 import { RecordControl } from './RecordControl';
 import { RecorderGlyph } from './RecorderGlyph';
+import type { CameraHome } from './record-camera';
 import type { CapturePhase } from './navigation';
 import { hasSavedFeedback, microphonePermissionMessage } from './recordFeedback';
 import { formatRecordingTime, knownRecordingDuration, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
@@ -16,6 +17,7 @@ export type RecordViewProps = {
   durationMillis: number;
   savedUri?: string;
   savedRecording?: RecordingSummary;
+  cameraHome?: CameraHome;
   captureOptions?: ReactNode;
   readyAccessory?: ReactNode;
   savedAccessory?: ReactNode;
@@ -25,7 +27,7 @@ export type RecordViewProps = {
 };
 
 export function RecordView({
-  phase, message, helperText, durationMillis, savedUri, savedRecording, captureOptions, readyAccessory, savedAccessory, recordDisabled, onPressRecord, onViewInLibrary,
+  phase, message, helperText, durationMillis, savedUri, savedRecording, cameraHome, captureOptions, readyAccessory, savedAccessory, recordDisabled, onPressRecord, onViewInLibrary,
 }: RecordViewProps) {
   const { mode, palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -53,9 +55,9 @@ export function RecordView({
   const savedTime = savedDate ? recordingTimeLabel(savedDate, 'minute') : undefined;
   const savedDuration = knownRecordingDuration(savedRecording?.durationSeconds);
   const elapsed = formatRecordingTime(durationMillis / 1000);
-  const hasMessage = Boolean(message && !saved);
+  const hasMessage = Boolean(message && !saved && !(cameraHome && iosBlockedMic));
   const hasCaptureOptions = Boolean(captureOptions);
-  const reserveTimer = recording || (Platform.OS !== 'web' && !hasMessage);
+  const reserveTimer = recording || (!cameraHome && Platform.OS !== 'web' && !hasMessage);
   const hideHelper = android && recording;
 
   return (
@@ -72,13 +74,13 @@ export function RecordView({
     >
       {/* Center the control in the initial layout. The two sections share spare
           height and retain their natural size when the page needs to scroll. */}
-      <View style={{ flexGrow: hasCaptureOptions ? 0 : 2, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <View style={{ flexGrow: hasCaptureOptions ? 0 : cameraHome ? 1.6 : 2, justifyContent: 'flex-end', alignItems: 'center' }}>
         <View
           style={{
             alignItems: 'center',
             alignSelf: 'stretch',
             gap: spacing.md,
-            paddingBottom: reserveTimer || hasMessage || hasCaptureOptions ? spacing.md : 0,
+            paddingBottom: cameraHome || reserveTimer || hasMessage || hasCaptureOptions ? spacing.md : 0,
           }}
         >
           {reserveTimer ? <View
@@ -109,7 +111,7 @@ export function RecordView({
               {elapsed}
             </Text>
           </View> : null}
-          {message && !saved ? (
+          {hasMessage ? (
             <View style={{
               alignSelf: 'stretch',
               flexDirection: 'row',
@@ -130,18 +132,20 @@ export function RecordView({
               </Text>
             </View>
           ) : null}
+          {cameraHome?.heading}
           {captureOptions ?? null}
         </View>
-        <RecordControl
+        {cameraHome?.blockedControl ?? <RecordControl
           phase={phase}
           onPress={onPressRecord}
           {...(recordDisabled && phase === 'idle' ? { unavailable: true } : {})}
-        />
+        />}
+        {cameraHome?.actions}
         {readyAccessory ? <View style={{ alignSelf: 'stretch', marginTop: spacing.sm }}>{readyAccessory}</View> : null}
       </View>
-      <View style={{ flexGrow: 3 }}>
+      <View style={{ flexGrow: cameraHome ? 2 : 3 }}>
         {savedAccessory ? <View style={{ marginBottom: spacing.sm }}>{savedAccessory}</View> : null}
-        {saved && android ? (
+        {cameraHome ? cameraHome.footer : saved && android ? (
           <View style={{ marginTop: spacing.xl, borderRadius: 12, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: palette.inverseSurface, flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.md }}>
             <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants">
               <RecorderGlyph name="check" color={palette.inverseOnSurface} />

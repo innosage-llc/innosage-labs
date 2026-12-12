@@ -7,7 +7,7 @@ import { downloadVideos } from './videoDownload.web';
 import { readMeetingEntry, type VideoSources } from './meetingLibrary.web';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
-import { WebRecordingDetailShell, WebRecordingTabs } from './ui/web-recording-detail.web';
+import { WebRecordingDetailShell, WebRecordingTabs, WebVideoPreview } from './ui/web-recording-detail.web';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import type { RecordingSummary } from './ui/recording-display';
 import { CompactRecordingPlayer, recordingProvenance, type RecordingWorkspace, type WebRecordingPresentation } from './ui/recording-workspace';
@@ -44,7 +44,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const [mediaReady, setMediaReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string>();
-  const [video, setVideo] = useState<{ name: string; sources: VideoSources }>();
+  const [video, setVideo] = useState<{ name: string; sources: VideoSources; audio: HTMLAudioElement }>();
   const [downloading, setDownloading] = useState(false);
   const [shareError, setShareError] = useState('');
   const original = useRef<Blob | null>(null);
@@ -69,10 +69,24 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   useEffect(() => {
     let current = true;
     let url: string | undefined;
+    let embeddedUrl: string | undefined;
+    let fallback: Blob | undefined;
     const player = new Audio();
     audio.current = player;
     player.preload = 'metadata';
-    const readDuration = () => setMediaDuration(usableDuration(player.duration));
+    const readDuration = () => {
+      const length = usableDuration(player.duration);
+      // Some older takes stopped writing standalone audio when the last mic
+      // was muted. Use the embedded mix for playback to retain the silent tail.
+      if (fallback && player.paused && !player.currentTime && length && recording.durationSeconds &&
+          length + 0.25 < recording.durationSeconds) {
+        embeddedUrl = URL.createObjectURL(fallback);
+        fallback = undefined;
+        player.src = embeddedUrl;
+        return;
+      }
+      setMediaDuration(length);
+    };
     const ready = () => {
       setMediaReady(true);
       readDuration();
@@ -90,12 +104,21 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     player.onpause = player.onended = () => setPlaying(false);
     player.onerror = () => {
       setPlaying(false);
+      if (embeddedUrl && url) {
+        URL.revokeObjectURL(embeddedUrl);
+        embeddedUrl = undefined;
+        player.src = url;
+        return;
+      }
       setMediaError('This browser could not play the audio. Download it to play in another app.');
     };
     setVideo(undefined);
     void readMeetingEntry(recording.uri).then(({ content: blob, videos, name }) => {
       if (!current) return;
-      if (videos) setVideo({ sources: videos, name });
+      if (videos) {
+        setVideo({ sources: videos, name, audio: player });
+        if (videos.camera instanceof Blob) fallback = videos.camera;
+      }
       original.current = blob;
       url = URL.createObjectURL(blob);
       player.src = url;
@@ -111,8 +134,9 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
       player.removeAttribute('src');
       player.load();
       if (url) URL.revokeObjectURL(url);
+      if (embeddedUrl) URL.revokeObjectURL(embeddedUrl);
     };
-  }, [recording.uri, audioAttempt]);
+  }, [recording.uri, recording.durationSeconds, audioAttempt]);
 
   const duration = mediaDuration ?? (mediaReady ? usableDuration(recording.durationSeconds) : undefined);
   const pending = disabled || deleting;
@@ -190,12 +214,15 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
     setPlaying(false);
     setAudioAttempt(attempt => attempt + 1);
   }
-  const player = <CompactRecordingPlayer title={title} playing={playing} duration={duration}
-    disabled={pending || !downloadUrl || !!mediaError} onToggle={toggle}
-    seek={seekDuration === undefined ? undefined : {
-      value: Math.min(Math.max(position, 0), seekDuration), max: seekDuration, onValueChange: value => { seekValue.current = value; },
-      onValueChangeFinished: () => seekTo(seekValue.current),
-    }} />;
+  const player = <>
+    {video && <WebVideoPreview sources={video.sources} audio={video.audio} />}
+    <CompactRecordingPlayer title={title} playing={playing} duration={duration}
+      disabled={pending || !downloadUrl || !!mediaError} onToggle={toggle}
+      seek={seekDuration === undefined ? undefined : {
+        value: Math.min(Math.max(position, 0), seekDuration), max: seekDuration, onValueChange: value => { seekValue.current = value; },
+        onValueChangeFinished: () => seekTo(seekValue.current),
+      }} />
+  </>;
   if (file) {
     return <Transcript recording={file} recordingTitle={title} recordingSummary={recording} editCopy={editCopy}
       onCopyRecording={onCopy} onClose={close} backLabel="Back to Library" workspace={{

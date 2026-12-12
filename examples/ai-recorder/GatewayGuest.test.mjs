@@ -230,6 +230,8 @@ test('the internal TestFlight archive requires local voice and stays separate fr
     assert.deepEqual(result.platforms, ['ios']);
     assert.equal(result.ios.infoPlist.ITSAppUsesNonExemptEncryption, false);
     assert.equal(result.ios.infoPlist.RecorderInternalTestFlight, true);
+    assert.match(result.ios.infoPlist.NSCameraUsageDescription, /Add camera/);
+    assert.equal(config.ios.infoPlist.NSCameraUsageDescription, undefined);
     assert.equal(result.ios.infoPlist.RecorderVoiceEnvironment, 'production');
     assert.ok(result.plugins.includes('./plugins/withRecorderArchiveSymbols'));
     for (const name of forbidden) {

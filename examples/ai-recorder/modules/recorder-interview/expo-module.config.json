@@ -1,6 +1,17 @@
 {
-  "platforms": ["android"],
+  "platforms": [
+    "android",
+    "apple"
+  ],
   "android": {
-    "modules": ["co.innosage.recorderinterview.RecorderInterviewModule"]
+    "modules": [
+      "co.innosage.recorderinterview.RecorderInterviewModule"
+    ]
+  },
+  "apple": {
+    "modules": [
+      "RecorderInterviewModule"
+    ],
+    "podspecPath": "RecorderInterview.podspec"
   }
 }
