@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Open the is-photo-curator menu or HTML photo workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Process local workbench feedback (处理工作台反馈) and propose targeted corrections. Review mixed photos and videos, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Explain Photo Curator features, examples and test coverage, open its menu or HTML workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Process local workbench feedback (处理工作台反馈) and propose targeted corrections. Review mixed photos and videos, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
 # is-photo-curator
@@ -8,13 +8,15 @@ description: Open the is-photo-curator menu or HTML photo workbench, install or 
 ## User manual
 
 When the user invokes the skill without a specific task, asks for the menu,
-or asks how to use it, show only these two options in order. Recommend the
-first for new users. Use the user's language.
+or asks how to use it, show only the three numbered options below in order.
+Recommend the first for new users ready to review a folder. Use the user's
+language and keep the numbers visible when translating.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
-| **Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
-| **Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
+| **1. Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
+| **2. Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
+| **3. Explore features and test results** | “What can I do here?” | See examples, test results and what to check yourself. No folder needed. |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route
@@ -26,6 +28,19 @@ the current user's account. If the user asks how to install, or the local
 skill files are missing, show the copy-paste prompt from the
 [Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-photo-curator#install-or-update-with-your-agent). For a ChatGPT Web account upload, use the account
 update guidance in the same setup guide.
+
+## Explore features and test results
+
+For menu reply `3` or a direct question about capabilities, reliability or
+limitations (e.g. “功能与验证情况”), read the bundled [feature guide](references/capabilities.md).
+Answer in the user's language from the guide alone. Do not request a folder,
+open the workbench, inspect media, run setup or start a review.
+
+For `3`, show a compact table of goals, what to try, what was tested and what
+still needs a human check. Include a starter prompt the user can copy. For a
+specific question, show just the relevant example and limits. Distinguish
+workflow checks from unmeasured judgment quality. Never invent accuracy
+percentages. Only start a task when the user asks to do it.
 
 ## Process workbench feedback
 

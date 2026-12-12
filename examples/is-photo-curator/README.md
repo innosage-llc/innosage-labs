@@ -4,6 +4,8 @@
 
 Let AI handle the first pass of photo selection, while you decide what to keep. Photo Curator is a local-first skill that opens a photo workbench on your computer.
 
+**Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **3**. Explore examples and test results before choosing a folder.
+
 ## Product demo
 
 Chinese · 66 seconds
@@ -59,6 +61,7 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | --- | --- |
 | **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
 | **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
+| **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
