@@ -2,7 +2,7 @@
 
 How visible is a crossing at dusk, in rain, or from the opposite approach? A first drive creates a baseline. A second contributor can supply the missing perspective. Road Atlas keeps both observations visible even when they disagree.
 
-[Master issue and roadmap](https://github.com/innosage-llc/innosage-labs/issues/267) · [Field guide](FIELD-GUIDE.md) · [Operator runbook](OPERATIONS.md)
+[Master issue and roadmap](https://github.com/innosage-llc/innosage-labs/issues/267) · [Viewer milestone](https://github.com/innosage-llc/innosage-labs/issues/271) · [Mac Studio handoff](MAC-STUDIO.md) · [Field guide](FIELD-GUIDE.md) · [Operator runbook](OPERATIONS.md)
 
 ## Try the atlas
 
@@ -13,7 +13,11 @@ cd examples/road-atlas
 npm start
 ```
 
-Open [the local atlas](http://127.0.0.1:8788/). Drag the globe, choose a place and select **Compare**. Try the dry evening and rainy night at Sora Crossing. The eight examples and their 15 visits are fictional. Every landscape is an illustration. The skyline responds to the selected frame's brightness profile. Weather and lighting follow the report.
+Open [the local atlas](http://127.0.0.1:8788/). Choose **Sora Crossing** and select **Enter the street**. Drag to look around and try **Split visits** to slide from a dry evening into a rainy night. Both dates share one camera. Pause and scrub the 24-second trip, switch to **Aerial view**, or opt in to sound. Reduced motion starts the trip paused. A 2D comparison is available without WebGL. Return to the globe and select **Compare** to read the reports.
+
+For a private replay without signing in, select **Open footage**. Open up to four co-starting clips, switch cameras or show them together. A single stitched 2:1 clip supports panoramic viewing. Playback stays in the browser and creates no atlas record.
+
+The eight examples and their 15 visits are fictional. Every landscape is an illustration. The skyline responds to the selected frame's brightness profile. Weather and lighting follow the report.
 
 For your own database, use **Join pilot** with the one-time code in `.local/first-reviewer.txt`. Keep your new access key in a password manager. The empty pilot is intentional. Under **Review**, invite a contributor and open the site in a separate browser profile. Use that invitation to create the second account. Use the contributor to submit a drive, then the reviewer to approve it. The contributor should see the first pin after refreshing. Each participant needs their own account.
 
@@ -38,9 +42,12 @@ Install the pinned **test** dependencies. For the browser test, install Chrome a
 npm ci
 npm test
 npm run check:browser
+npm run check:immersion
 ```
 
 The test suite uses generated fixtures, throwaway SQLite files and an isolated Worker emulator. The browser test uses two contributors, a reviewer and a mobile viewport. It creates its own silent videos, verifies private save and late GPX, rejects a duplicate across accounts, compares two reports, downloads JSON, restores an earlier record, withdraws a visit and checks the resulting export and access controls.
+
+The immersion check opens four generated clips as a guest, exercises seeking and switching, checks object URL cleanup and blocks writes and external requests. It exercises street controls and re-entry with desktop WebGL and the illustrated fallback in an emulated phone viewport with reduced motion.
 
 During development, 26 Node tests and the Chrome browser journey passed on macOS ARM64 with Node 24. A separate manual check exercised a generated 2:1 video, touch rotation, seeking and flat fallback without WebGL. The remote smoke test used a temporary synthetic private record. No real field revisit or other browser engine has been validated.
 

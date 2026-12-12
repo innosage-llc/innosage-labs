@@ -257,6 +257,7 @@ function showMap() {
     escape(p.title) +
     '</h1>' +
     '<div class="illustration"><canvas id="art" aria-label="Illustrative artwork from this observation"></canvas>' +
+    '<button id="enter"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8Z"/></svg>Enter the street</button>' +
     '<button id="postcard" title="Download illustration" aria-label="Download illustration">↓</button>' +
     '<span>Illustration · ' +
     label[row.light] +
@@ -287,6 +288,18 @@ function showMap() {
         '</button>'
       : '<div class="row" id="placeActions"><button class="primary" id="revisit">Revisit this place</button><button id="share">Copy link</button><button id="export">Export</button></div>')
   paint($('art'), row)
+  on('enter', async () => {
+    const { mountStreet } = await import('./street.js')
+    if (modal.open || selected !== p.id || current !== row.id) return
+    const example = sample()
+    const view = cinema('street-screen')
+    try {
+      release = mountStreet(view, { place: p, visit: row, example, close })
+    } catch (error) {
+      close()
+      throw error
+    }
+  })
   each('pick', (id) => {
     current = id
     showMap()
