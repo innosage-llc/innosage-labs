@@ -124,12 +124,16 @@ class DiskWatchTests(unittest.TestCase):
             deadline = monotonic() + 10
             with patch.multiple(watch, HOME_DIR=home, WATCHED={"Simulator devices": devices,
                                 "Home Git database": git}), patch.object(watch, "probe_command", probe), \
-                    patch.object(watch, "docker_cache", return_value=("20 GB", "12 GB (60%)")):
+                    patch.object(watch, "docker_cache", return_value=("20 GB", "12 GB (60%)")), \
+                    patch.object(watch, "quick_probes", return_value={"Build outputs": ([], False),
+                                 "Open files": None, "Trash": (0, "complete"), "iOS runtimes": []}):
                 report, sizes = watch.urgent_report("mo", 30 * watch.GB, deadline)
             self.assertEqual(len(command_deadlines), 4)
             self.assertEqual(len(set(command_deadlines)), 1)
             self.assertLess(command_deadlines[0], deadline)
             self.assertIn("Urgent disk triage", report)
+            self.assertIn("**Trash**", report)
+            self.assertIn("No qualifying images", report)
             self.assertIn("CI workspace | — | Timed out", report)
             self.assertIn("Home Git directory | 0.0 GB | Partial lower bound", report)
             self.assertIn(uuid, report)
@@ -777,14 +781,14 @@ class DiskWatchTests(unittest.TestCase):
     def test_help_shows_only_discovery_options_without_running_tools(self):
         with patch.object(watch.sys, "argv", ["disk_watch.py", "help"]), \
              patch.object(watch, "run") as run, patch.object(watch, "probe_command") as probe, \
-             patch("builtins.print") as show:
+             patch.object(watch, "monitor_config", return_value=None), patch("builtins.print") as show:
             watch.main()
             run.assert_not_called()
             probe.assert_not_called()
             manual = show.call_args.args[0]
             self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
             items = [line.split()[0] for line in manual.splitlines() if line.startswith("  ")]
-            self.assertEqual(items, ["quick", "usage", "candidates", "update"])
+            self.assertEqual(items, ["quick", "usage", "candidates", "update", "monitor"])
 
     def test_update_and_install_use_the_same_verified_installer(self):
         for command in ("update", "install"):
@@ -792,7 +796,7 @@ class DiskWatchTests(unittest.TestCase):
                  patch.object(watch.sys, "argv", ["disk_watch.py", command, "--plan"]), \
                  patch.object(setup, "install") as install:
                 watch.main()
-                install.assert_called_once_with("mo", None, False, True, None, None)
+                install.assert_called_once_with("mo", None, False, True, None, None, None)
 
 
 class DiskWatchInstallTests(unittest.TestCase):
@@ -952,7 +956,7 @@ class QuickSpaceTests(unittest.TestCase):
             for args, timeout in (([], 20), (["--timeout", "40"], 40)):
                 with patch.object(watch.sys, "argv", ["disk_watch.py", "quick"] + args):
                     watch.main()
-                preview.assert_called_with(timeout)
+                preview.assert_called_with(timeout, None, None, None, False, [])
 
     def test_runtime_needs_device_evidence_last_use_and_newer_ready_version(self):
         old = "00000000-0000-4000-8000-000000000001"
@@ -1008,7 +1012,7 @@ class QuickSpaceTests(unittest.TestCase):
                      last_write=0, status="complete", kind="Gradle")
                 for name, size in (("busy", 20), ("out", 4), ("more", 3), ("small", 1))]
         with ExitStack() as stack:
-            mocks = dict(quick_brew={"status": "complete", "count": 2, "bytes": 12_300_000, "note": "Preview"},
+            mocks = dict(quick_trash=(None, "unavailable"), quick_brew={"status": "complete", "count": 2, "bytes": 12_300_000, "note": "Preview"},
                          quick_build_outputs=(rows, True), quick_runtimes=[], candidate_installers=downloads,
                          candidate_open_paths=opened, startup_available=30 * watch.GB)
             for key, value in mocks.items():
@@ -1034,7 +1038,7 @@ class QuickSpaceTests(unittest.TestCase):
         self.assertIn("12.3 MB", out)
         self.assertNotIn("/example/", out)
         self.assertIn("Withholding", out)
-        self.assertIn("Unavailable checks · Installers, Open files", out)
+        self.assertIn("Unavailable checks · Open files, Installers", out)
 
 
 class QuickBrewTests(unittest.TestCase):

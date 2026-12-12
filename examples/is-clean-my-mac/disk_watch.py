@@ -45,7 +45,9 @@ USER_MANUAL = """is-clean-my-mac user manual
   usage [FOLDER]       What's taking up space? Overview includes Trash and older iOS runtimes (60 seconds).
   candidates           Find old apps and installers. Oldest use first, or --ranked for three priorities.
   update               Update the installed skill from the Labs example.
+  monitor              Optional 15-minute warnings. Try monitor status or monitor preview.
 
+For a fixed goal, try quick --target 50 or quick --more 10. Use --offline to keep downloads.
 For a deeper scan, try usage --timeout 180 or usage ~/Library --timeout 180.
 """
 
@@ -364,11 +366,10 @@ def preview_summary(mode, output, returncode, timed_out):
 
 
 def filesystem_space():
-    volume = os.statvfs(HOME_DIR)
     return {
         "at": datetime.now(timezone.utc).isoformat(),
-        "device": HOME_DIR.stat().st_dev,
-        "available_bytes": volume.f_bavail * volume.f_frsize,
+        "device": startup_volume().stat().st_dev,
+        "available_bytes": startup_available(),
     }
 
 
@@ -610,7 +611,9 @@ def buildup_detail(mole, path, label, deadline, timeout):
 def usage_review(trash, runtimes):
     """Highlight items from the existing disk totals, independent of the folder limit."""
     amount, status = trash
-    if amount is None or (amount == 0 and status != "complete"):
+    if status == "foreground only":
+        summary = "Size unknown. Check in Finder during foreground review."
+    elif amount is None or (amount == 0 and status != "complete"):
         reason = "timed out" if status == "time limit" else "unavailable"
         summary = f"Size unknown (folder scan {reason}). Verify with Get Info in Finder."
     elif amount == 0:
@@ -1082,12 +1085,16 @@ def quick_brew(runner):
             "note": "Review outdated downloads and old versions. Keep anything needed for rollback or offline use."}
 
 
-def quick_runtimes(runner, now):
+def quick_runtimes(runner, now, background=False):
     """Only flag a superseded iOS image with an explicit empty device inventory."""
     tool = ["/usr/bin/xcrun", "simctl"]
-    try:
-        output = runner(tool + ["runtime", "list", "-j"], 5)
-    except (OSError, subprocess.CalledProcessError):
+    output = None
+    if not background:
+        try:
+            output = runner(tool + ["runtime", "list", "-j"], 5)
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    if output is None:
         # xcode-select can point to CommandLineTools even when Xcode is installed.
         fallback = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl"
         runner(["/usr/bin/codesign", "-v", "-R=anchor apple", fallback], 3)
@@ -1129,34 +1136,52 @@ def quick_size(amount):
     return f"{amount} B"
 
 
-def quick_space(timeout):
-    """Run independent, read-only checks. Keep estimates and measurements separate."""
-    deadline = monotonic() + timeout - min(0.5, timeout / 10)
-    now = datetime.now(timezone.utc).timestamp()
+def goal_gb(text):
+    """Use exact decimal GB. Reject negative, non-finite and ambiguous inputs."""
+    if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,9})?", text):
+        raise argparse.ArgumentTypeError("Use positive decimal GB, e.g. 10 or 0.5")
+    whole, _, fraction = text.partition(".")
+    amount = int(whole) * GB + int(fraction.ljust(9, "0"))
+    if not amount:
+        raise argparse.ArgumentTypeError("The space goal must be positive")
+    return amount
 
-    def runner(argv, limit, env=None):
-        return probe_command(argv, deadline, limit, env)
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        jobs = {
-            "Homebrew": pool.submit(candidate_probe, quick_brew, runner),
-            "Build outputs": pool.submit(candidate_probe, quick_build_outputs, deadline, now),
-            "Installers": pool.submit(candidate_probe, candidate_installers, deadline, runner, now, True),
-            "Open files": pool.submit(candidate_probe, candidate_open_paths, runner),
-            "iOS runtimes": pool.submit(candidate_probe, quick_runtimes, runner, now),
-        }
-        results = {key: job.result() for key, job in jobs.items()}
-    free = candidate_probe(startup_available)
-    lines = ["# Free space quickly", "", f"**{gb(free)} available** on the startup disk."
-             if free is not None else "Startup disk free space is unavailable.", "",
-             "Read-only preview. No files were removed.", ""]
-    brew = results["Homebrew"]
-    if brew:
-        if brew["status"] == "complete":
-            lines.append(f"**Homebrew estimate · {quick_size(brew['bytes'])}** · {brew['count']} preview rows. "
-                         + brew["note"])
-        else:
-            lines.append("Homebrew estimate unknown. " + brew["note"])
+def fixed_goal(reading, target=None, more=None, goal=None):
+    """A read-only plan carries its own baseline, even across multiple actions."""
+    if goal is None:
+        if target is None and more is None:
+            return None
+        opened = reading["available_bytes"]
+        end = target if target is not None else opened + more
+        return f"{reading['device']}:{int(datetime.fromisoformat(reading['at']).timestamp())}:{opened}:{end}"
+    if not re.fullmatch(r"\d{1,20}(?::\d{1,20}){3}", goal):
+        raise ValueError("Use the fixed --goal value printed by quick")
+    device, _, _, end = map(int, goal.split(":"))
+    if device != reading["device"] or end <= 0:
+        raise ValueError("Goal unavailable or startup volume changed. Start a fresh review.")
+    return goal
+
+
+def goal_gap(goal, reading):
+    fixed_goal(reading, goal=goal)
+    return max(0, int(goal.split(":")[-1]) - reading["available_bytes"])
+
+
+def goal_summary(goal, reading):
+    gap = goal_gap(goal, reading)
+    target = int(goal.split(":")[-1])
+    return (f"Target {quick_size(target)} · " +
+            (f"{quick_size(gap)} still needed" if gap else "Goal reached. Stop here."))
+
+
+def quick_trash(deadline):
+    return allocated_folder(HOME_DIR / ".Trash", startup_volume().stat().st_dev, deadline, 4)
+
+
+def quick_choices(results, gap=None, offline=False, protected=()):
+    """Keep native estimates distinct from measured files and from irreversible decisions."""
+    brew = results.get("Homebrew")
     builds, incomplete = results["Build outputs"] or ([], False)
     opened = results["Open files"]
     rows = []
@@ -1169,33 +1194,126 @@ def quick_space(timeout):
                 rows.append(Candidate(item["path"], item["last_write"], "Newest write", quick_size(item["bytes"]),
                                       item["kind"] + " local output", "Verify the project is idle. Next build may be slower.",
                                       item["bytes"], "complete"))
-        rows.extend(row for row in results["Installers"] or [] if row.path not in busy
-                    and row.source == "Recorded use" and row.status == "complete" and row.date is not None)
-    if rows:
+        if not offline and not protected:
+            rows.extend(row for row in results.get("Installers") or [] if row.path not in busy
+                        and row.source == "Recorded use" and row.status == "complete" and row.date is not None)
+
+    rows = [row for row in rows if not any(row.path.is_relative_to(path) or path.is_relative_to(row.path)
+                                           for path in protected)]
+    rows.sort(key=lambda item: (-item.allocated, item.date, str(item.path)))
+    threshold = GB // 4
+    substantial = [row for row in rows if row.allocated >= threshold]
+    small = len(rows) - len(substantial)
+    brew_size = brew.get("bytes") if brew and brew["status"] == "complete" else None
+    useful_brew = bool(brew_size and not offline and not protected and
+                       (brew_size >= threshold or gap is not None and brew_size >= gap))
+    trash = results.get("Trash") or (None, "unavailable")
+    runtimes = results.get("iOS runtimes")
+    if substantial:
+        best = substantial[0]
+        category = "installer" if best.source == "Recorded use" else best.evidence
+        next_step = f"Review {category} ({best.shown}). Verify ownership and activity first."
+    elif useful_brew:
+        next_step = f"Review Homebrew's {quick_size(brew_size)} estimate and rollback needs."
+    elif trash[0] is not None and trash[0] >= threshold and trash[1] == "complete":
+        next_step = "Review Trash in Finder. Emptying it is permanent."
+    elif runtimes and not offline and not protected:
+        next_step = f"Check tests and other users before considering the iOS {runtimes[0][2]} runtime."
+    elif trash[1] != "complete":
+        next_step = "Check the aggregate Trash size with Get Info in Finder."
+    elif "Installers" in results and results["Installers"] is None and not offline:
+        next_step = "Verify whether Downloads is accessible for an installer review."
+    elif not opened:
+        next_step = "Retry the open-file check before considering local build output."
+    else:
+        next_step = "Inspect one growing folder from recent Usage, if available. No further low-impact lead verified."
+
+    lines = []
+    if not substantial and not useful_brew:
+        lines.append("No substantial low-impact option verified in this pass.")
+    lines += [f"**Next review** · {next_step}", "", *usage_review(trash, runtimes)]
+    if runtimes:
+        lines.append("Reinstallation may require a download or be unavailable. Keep simulator devices intact.")
+        lines.extend(f"- iOS {version} ({build}) · runtime ID {uid}" for _, _, version, build, uid in runtimes)
+    if offline or protected:
+        lines.append("Keep downloads, old versions and runtime images. Check all offline needs before rebuilding.")
+    if substantial:
         lines += ["", "## Check first · measured sizes", "", CANDIDATE_TABLE, "| --- | --- | ---: | --- | --- |"]
-        rows.sort(key=lambda item: (-item.allocated, item.date, str(item.path)))
-        lines.extend(candidate_line(item) for item in rows[:3])
+        lines.extend(candidate_line(item) for item in substantial[:3])
     elif not opened:
         lines.append("Open-file checks unavailable. Withholding build and installer suggestions.")
-    else:
-        lines.append("No qualifying idle build output or installer was confirmed in this pass.")
-    runtimes = results["iOS runtimes"]
-    if runtimes:
-        lines += ["", "## Check separately · older iOS runtimes"]
-        for size, date, version, build, identifier in runtimes[:2]:
-            lines.append(f"- iOS {version} ({build}) · {quick_size(size)} image · last used {date} · "
-                         f"no devices in this account · newer version ready · {identifier}")
-        lines.append("Check all users, test targets and running jobs. Preview the exact image in Xcode. "
-                     "Reinstalling may need a download or be unavailable.")
-    lines += ["", "A write date cannot establish last use. Sizes are not guaranteed savings. "
-              "Check exact targets before approving removal."]
+    if brew:
+        if brew["status"] == "complete":
+            summary = (f"**Homebrew estimate · {quick_size(brew_size)}** · {brew['count']} preview rows. "
+                       + brew["note"])
+            lines += ["", summary if useful_brew else "Detail only · " + summary]
+        else:
+            lines += ["", "Homebrew estimate unknown. " + brew["note"]]
+    if small:
+        lines.append(f"Details · {small} smaller measured items below 250 MB.")
     missing = [key for key, value in results.items() if value is None]
     if missing:
         lines.append("Unavailable checks · " + ", ".join(missing) + ".")
     if "Installers" in missing:
         lines.append("Check access to Downloads. Other checks ran independently.")
-    if incomplete or monotonic() >= deadline:
+    if incomplete:
+        lines.append("Some build checks were incomplete.")
+    lines += ["", "Sizes are not guaranteed savings. Verify exact targets and get approval before any removal."]
+    return lines, next_step
+
+
+def quick_probes(deadline, background=False):
+    now = datetime.now(timezone.utc).timestamp()
+
+    def runner(argv, limit, env=None):
+        return probe_command(argv, deadline, limit, env)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        jobs = {
+            "Build outputs": pool.submit(candidate_probe, quick_build_outputs, deadline, now),
+            "Open files": pool.submit(candidate_probe, candidate_open_paths, runner),
+        }
+        if not background:
+            jobs.update({
+                "Homebrew": pool.submit(candidate_probe, quick_brew, runner),
+                "Installers": pool.submit(candidate_probe, candidate_installers, deadline, runner, now, True),
+                "Trash": pool.submit(candidate_probe, quick_trash, deadline),
+            })
+        # Avoid prompting for developer tools from a LaunchAgent.
+        if not background or Path("/Library/Developer/PrivateFrameworks/CoreSimulator.framework").is_dir():
+            jobs["iOS runtimes"] = pool.submit(candidate_probe, quick_runtimes, runner, now, background)
+        results = {key: job.result() for key, job in jobs.items()}
+    if background:
+        results["Trash"] = (None, "foreground only")
+        results.setdefault("iOS runtimes", None)
+    return results
+
+
+def quick_space(timeout, target=None, more=None, goal=None, offline=False, protected=()):
+    deadline = monotonic() + timeout - min(0.5, timeout / 10)
+    reading = candidate_probe(filesystem_space)
+    if not reading and any(arg is not None for arg in (target, more, goal)):
+        raise ValueError("Startup capacity unavailable. Cannot evaluate a goal.")
+    goal = fixed_goal(reading, target, more, goal)
+    lines = ["# Free space quickly", "",
+             f"**{gb(reading['available_bytes'])} available** on the startup disk."
+             if reading else "Startup disk free space is unavailable."]
+    gap = None
+    if goal:
+        gap = goal_gap(goal, reading)
+        lines.append(goal_summary(goal, reading))
+        if not gap:
+            print("\n".join(lines + ["No scan or cleanup needed."]))
+            return
+    lines += ["", "Read-only preview. No files were removed.", ""]
+    excluded = tuple(Path(name).expanduser().resolve() for name in protected)
+    results = quick_probes(deadline)
+    choices, _ = quick_choices(results, gap, offline, excluded)
+    lines.extend(choices)
+    if monotonic() >= deadline:
         lines.append("Some checks were incomplete. Try a named target or a longer timeout.")
+    if goal:
+        lines.append(f"Keep this fixed goal for subsequent checks · --goal {goal}")
     print("\n".join(lines))
 
 
@@ -1368,11 +1486,13 @@ def measurement_delta(before, after):
     return after["available_bytes"] - before["available_bytes"]
 
 
-def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0):
+def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0, goal=None):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}", batch):
         raise ValueError("Batch name must be 1–64 letters, digits or hyphens")
     if any(value is not None and value < 0 for value in (estimate, folder_size)):
         raise ValueError("Byte counts must be nonnegative")
+    if goal and phase != "before":
+        raise ValueError("Pass the original --goal only to measure before")
     if phase != "before" and (estimate is not None or folder_size is not None or paths):
         raise ValueError("Supply optional byte counts and paths with the before measurement")
     if not 0 <= wait <= 60 or (wait and phase != "follow-up"):
@@ -1387,11 +1507,16 @@ def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0):
             if pending:
                 raise ValueError(f"Finish or cancel the pending batch {pending['batch']} first")
             before = filesystem_space()
+            if goal is not None and not goal_gap(goal, before):
+                raise ValueError("Goal reached. Stop here. No cleanup batch started.")
             targets = list(dict.fromkeys(os.path.abspath(Path(path).expanduser()) for path in paths))
             state["pending"] = {"batch": batch, "before": before,
                                 "estimated_reclaimable_bytes": estimate, "folder_bytes": folder_size,
                                 "paths": targets}
             result = f"{batch} · before {gb(before['available_bytes'])}"
+            if goal:
+                state["pending"]["goal"] = goal
+                result += " · " + goal_summary(goal, before)
         elif phase == "follow-up":
             if pending or not state["completed"] or state["completed"][-1]["batch"] != batch:
                 raise ValueError("Follow up on the latest completed batch before starting another batch")
@@ -1406,6 +1531,8 @@ def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0):
             receipt["follow_ups"] = [*readings, dict(later, observed_change_bytes=delta)]
             result = (f"{batch} · follow-up {gb(later['available_bytes'])} · "
                       f"observed change since baseline {delta:+,} bytes")
+            if receipt.get("goal"):
+                result += " · " + goal_summary(receipt["goal"], later)
         else:
             if not pending or pending["batch"] != batch:
                 raise ValueError("There is no pending measurement for this batch")
@@ -1418,6 +1545,8 @@ def measure(phase, batch, estimate=None, folder_size=None, paths=(), wait=0):
                 ])[-90:]
                 result = (f"{batch} · before {gb(before['available_bytes'])} · "
                           f"after {gb(after['available_bytes'])} · observed change {delta:+,} bytes")
+                if pending.get("goal"):
+                    result += " · " + goal_summary(pending["goal"], after)
             else:
                 result = f"{batch} · pending measurement cancelled"
             state["pending"] = None
@@ -1433,9 +1562,13 @@ def macos_mole_version(output):
     return version
 
 
-def startup_available():
+def startup_volume():
     data_volume = Path("/System/Volumes/Data")
-    volume = os.statvfs(data_volume if data_volume.is_mount() else "/")
+    return data_volume if data_volume.is_mount() else Path("/")
+
+
+def startup_available():
+    volume = os.statvfs(startup_volume())
     return volume.f_bavail * volume.f_frsize
 
 
@@ -1479,7 +1612,7 @@ def triage_folder(path, runner):
     raise ValueError("Unexpected folder measurement")
 
 
-def urgent_report(mole, free, deadline):
+def urgent_report(mole, free, deadline, background=False):
     # Reserve time at the end for process cleanup, report formatting and notification.
     budget = max(0, deadline - monotonic())
     probe_deadline = deadline - min(2, budget / 5)
@@ -1502,7 +1635,8 @@ def urgent_report(mole, free, deadline):
         return {"bytes": size, "status": f"Reclaimable in Docker · {used} total build cache"}
 
     labels = ("Xcode simulator devices", "CI workspace", "Home Git directory", "Docker build cache")
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        highlights = pool.submit(quick_probes, min(probe_deadline, monotonic() + 19), background)
         jobs = {
             "inventory": pool.submit(inventory, reader),
             labels[0]: pool.submit(simulator),
@@ -1532,11 +1666,12 @@ def urgent_report(mole, free, deadline):
                   "absent": "Folder absent", "unavailable": "Unavailable"}.get(
                       measurement["status"], measurement["status"])
         rows.append((label, gb(size) if size is not None else "—", status))
+    choices, _ = quick_choices(highlights.result())
     heading = "Urgent" if free < URGENT_FREE else "Preview"
     lines = [f"# is-clean-my-mac · {heading} disk triage", "",
              local_timestamp(datetime.now(timezone.utc)), "",
              f"**{gb(free)} free** · urgent threshold below {gb(URGENT_FREE)}", "",
-             *usage_table(rows), ""]
+             *choices, "", *usage_table(rows), ""]
     if isinstance(devices, list):
         lines.extend(simulator_review(details, devices, recommend_reset=False))
     else:
@@ -1586,7 +1721,7 @@ def check(mole, notifications):
         scan_started_at = datetime.now(timezone.utc)
         free = startup_available()
         if free < URGENT_FREE:
-            review, sizes = urgent_report(mole, free, deadline)
+            review, sizes = urgent_report(mole, free, deadline, background=notifications)
             sample = {"free": free, "sizes": sizes, "alert": "Urgent", "reasons": [f"{gb(free)} free"],
                       "at": datetime.now(timezone.utc).isoformat(),
                       "scan_started_at": scan_started_at.isoformat(), "mole": "urgent-triage"}
@@ -1604,6 +1739,235 @@ def check(mole, notifications):
         publish_check(review, sample, history, history_path, notifications)
 
 
+# The opt-in monitor keeps short capacity samples separate from daily Mole history.
+MONITOR_INTERVAL = 15 * 60
+MONITOR_RESERVE = 50
+MONITOR_URGENT = URGENT_FREE // GB
+
+
+def validate_levels(reserve, urgent):
+    if not 0 < urgent < reserve <= 10**6:
+        raise ValueError("Choose whole GB with 0 < urgent < reserve <= 1000000")
+
+
+def monitor_profile(config, runtime):
+    """Recognize only this installer's interval job. Leave other agents untouched."""
+    args = config.get("ProgramArguments")
+    if (config.get("Label") != LABEL or config.get("StartInterval") != MONITOR_INTERVAL
+            or "StartCalendarInterval" in config or not isinstance(args, list) or len(args) != 10
+            or not all(isinstance(value, str) for value in args)
+            or args[1:6] != ["-B", str(runtime), "monitor", "sample", "--reserve-gb"]
+            or args[7] != "--urgent-gb" or args[9] != "--notify"):
+        raise ValueError("Unrecognized monitor. Review the LaunchAgent before changing it.")
+    levels = int(args[6]), int(args[8])
+    validate_levels(*levels)
+    return levels
+
+
+def monitor_config():
+    plist = HOME_DIR / "Library/LaunchAgents" / f"{LABEL}.plist"
+    if not plist.exists():
+        return None
+    if plist.is_symlink() or not plist.is_file():
+        raise ValueError("Review the LaunchAgent file")
+    config = plistlib.loads(plist.read_bytes())
+    if not isinstance(config, dict):
+        raise ValueError("Invalid LaunchAgent configuration")
+    if "StartInterval" in config:
+        return monitor_profile(config, DATA_DIR / "disk_watch.py")
+    return ()
+
+
+def monitor_state():
+    path = DATA_DIR / "monitor.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def monitor_status(verify=False):
+    levels = monitor_config()
+    if not levels:
+        return "15-minute monitor off. " + ("Daily checks configured." if levels == () else "On demand.")
+    reserve, urgent = levels
+    state = monitor_state()
+    mode = "configured"
+    if verify:
+        registered = candidate_probe(run, ["/bin/launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], 3)
+        mode = "loaded" if registered is not None else "configured, registration unverified"
+    last = state.get("last")
+    status = f"15-minute monitor {mode} · reserve {reserve} GB · urgent below {urgent} GB."
+    if state.get("paused"):
+        status += " Paused. Use monitor resume."
+    else:
+        status += " Use monitor pause to pause."
+    if last:
+        status += f"\nLast reading · {local_timestamp(datetime.fromtimestamp(last['at'], timezone.utc))} · {gb(last['free'])} free."
+    else:
+        status += "\nNo reading recorded yet."
+    if state.get("failure"):
+        status += " Latest reading unavailable."
+    until = state.get("snooze", 0)
+    if until > datetime.now(timezone.utc).timestamp():
+        status += f" Ordinary warnings snoozed until {local_timestamp(datetime.fromtimestamp(until, timezone.utc))}."
+    if state.get("active"):
+        status += f"\nActive incident · {state['active']}. Notification {state.get('notification', 'unknown')}."
+    return status
+
+
+def monitor_event(state, reading, reserve, urgent):
+    """Advance one incident with comparable samples only. Return a new event, if any."""
+    validate_levels(reserve, urgent)
+    free, now = reading["available_bytes"], int(datetime.fromisoformat(reading["at"]).timestamp())
+    if type(free) is not int or free < 0:
+        raise ValueError("Invalid available byte count")
+    identity = [reading["device"], reserve, urgent, "startup-bavail-v1"]
+    if state.get("identity") != identity:
+        state.pop("active", None)
+        state.update(identity=identity, samples=[], recovery=0)
+    samples = state["samples"]
+    # Missed checks, clock jumps and sleep must not imply a sustained decline.
+    if samples and not 0 <= now - samples[-1]["at"] <= 25 * 60:
+        samples = []
+        state["recovery"] = 0
+    samples = [s for s in samples if now - s["at"] <= 3600]
+    distinct = not samples or now - samples[-1]["at"] >= 10 * 60
+    low = bool(samples and distinct and free < reserve * GB and samples[-1]["free"] < reserve * GB)
+    peak = max(samples, key=lambda s: s["free"], default=None)
+    rapid = bool(peak and now > peak["at"] and peak["free"] - free >= 10 * GB and free < (reserve + 10) * GB)
+    point = {"at": now, "free": free}
+    if not distinct:
+        samples.pop()
+    state.update(last=point, samples=[*samples, point][-8:])
+    state.pop("failure", None)
+    if free >= (reserve + 5) * GB and not rapid:
+        state["recovery"] = state.get("recovery", 0) + int(distinct)
+    else:
+        state["recovery"] = 0
+    if state["recovery"] >= 2:
+        state.pop("active", None)
+        state.pop("notification", None)
+    active = state.get("active")
+    if free < urgent * GB:
+        if active == "Urgent":
+            return None
+        level = "Urgent"
+    elif (low or rapid) and not active and now >= state.get("snooze", 0):
+        level = "Rapid drop" if rapid else "Low space"
+    else:
+        return None
+    reason = f"{quick_size(free)} free"
+    if free < reserve * GB:
+        reason += f" · {quick_size(reserve * GB - free)} below your {reserve} GB reserve"
+    if rapid:
+        reason += f" · down {quick_size(peak['free'] - free)} in {(now - peak['at']) // 60} min"
+    state["active"] = level
+    state["reason"] = reason
+    return level, reason
+
+
+def monitor_notify(level, reason, tip):
+    # Only fixed category text and numbers may appear on the lock screen.
+    try:
+        run(["/usr/bin/osascript", "-", f"is-clean-my-mac · {level}",
+             f"{reason}. {tip} Ask “Review disk alert”."], timeout=4, input_text=NOTIFICATION_SCRIPT)
+        return "requested"
+    except (OSError, subprocess.SubprocessError):
+        return "failed"
+
+
+def monitor_sample(state, reserve, urgent):
+    if state.get("paused"):
+        return
+    try:
+        reading = filesystem_space()
+        event = monitor_event(state, reading, reserve, urgent)
+    except (OSError, ValueError):
+        state.update(samples=[], recovery=0, failure=True)
+        return
+    if not event:
+        return
+    level, reason = event
+    alert = DATA_DIR / "monitor-alert.md"
+    header = (f"# Disk Watch · {level}\n\n{local_timestamp(datetime.fromisoformat(reading['at']))}\n\n"
+              f"**{reason}**\n\n")
+    atomic_write(alert, (header + "Review in progress. Check current free space first.\n").encode())
+    if level == "Urgent":
+        state["notification"] = monitor_notify(level, reason, "Review Trash and idle builds.")
+    # No background Finder, Downloads, protected Trash reads, Homebrew, Docker or whole-disk scan.
+    probes = quick_probes(monotonic() + 19, background=True)
+    choices, tip = quick_choices(probes, max(0, reserve * GB - reading["available_bytes"]))
+    if level != "Urgent":
+        state["notification"] = monitor_notify(level, reason, tip)
+    note = ("\n\nBackground review only. Trash and installers require a foreground check. "
+            "Refresh before acting. No files were removed.\n")
+    atomic_write(alert, (header + "\n".join(choices) + note).encode())
+
+
+def monitor_preview(scenario, reserve, urgent):
+    # Synthetic times and bytes. No file reads, writes or notifications.
+    fixtures = {
+        "rapid": [reserve + 15, reserve + 13, reserve + 10, reserve + 4],
+        "low": [reserve + 1, reserve - 1, reserve - 1],
+        "urgent": [reserve, urgent - 1],
+        "repeat": [reserve - 1] * 3,
+        "recovered": [reserve - 1, reserve - 1, reserve + 5, reserve + 6],
+    }
+    state = {}
+    print("Synthetic monitor preview · no notifications or changes")
+    for index, free in enumerate(fixtures[scenario]):
+        at = datetime(2030, 1, 1, 9, tzinfo=timezone.utc) + timedelta(minutes=index * 15)
+        reading = {"device": 1, "available_bytes": free * GB, "at": at.isoformat()}
+        event = monitor_event(state, reading, reserve, urgent)
+        print(f"{at:%H:%M} · {free} GB free · " + (" · ".join(event) if event else "quiet"))
+        if event:
+            print("Example review · 3.2 GB of local build output. Verify project activity. The next build may be slower.")
+    print("Active incident · " + state.get("active", "none"))
+
+
+def monitor_command(args):
+    if args.action == "preview":
+        monitor_preview(args.scenario, args.reserve_gb, args.urgent_gb)
+        return
+    if args.action == "status":
+        print(monitor_status(verify=True))
+        return
+    levels = monitor_config()
+    if not levels:
+        raise ValueError("15-minute monitoring is off. Request setup with --monitor to turn it on.")
+    if args.action == "review":
+        print(monitor_status(verify=True))
+        state = monitor_state()
+        current = filesystem_space()
+        print(f"Current free space · {quick_size(current['available_bytes'])}")
+        if state.get("active") and state.get("reason"):
+            print("Recorded alert · " + state["reason"])
+        reserve = levels[0] * GB
+        rapid = state.get("active") == "Rapid drop" and current["available_bytes"] < reserve + 5 * GB
+        if current["available_bytes"] >= reserve and not rapid:
+            print("Reserve covered. Skip stale proposals.")
+            return
+        quick_space(20, target=reserve if current["available_bytes"] < reserve else None)
+        return
+    DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (DATA_DIR / "monitor.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = monitor_state()
+        if args.action == "sample":
+            if not args.notify or levels != (args.reserve_gb, args.urgent_gb):
+                raise ValueError("Scheduled sample requires the installed profile and --notify")
+            if state.get("paused"):
+                return
+            monitor_sample(state, *levels)
+        elif args.action == "snooze":
+            state["snooze"] = int(datetime.now(timezone.utc).timestamp()) + 86400
+        elif args.action == "pause":
+            state.update(paused=True, samples=[], recovery=0)
+        elif args.action == "resume":
+            state.update(paused=False, snooze=0)
+        atomic_write(DATA_DIR / "monitor.json", json.dumps(state, indent=2).encode())
+    if args.action != "sample":
+        print(monitor_status(verify=True))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=USER_MANUAL,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1612,6 +1976,12 @@ def main():
     quick = commands.add_parser("quick", help="Preview quick ways to free space without removing files")
     quick.add_argument("--timeout", type=int, default=20, choices=range(1, 61), metavar="SECONDS",
                        help="Shared scan budget (default 20, maximum 60)")
+    goals = quick.add_mutually_exclusive_group()
+    goals.add_argument("--target-free-gb", "--target", type=goal_gb, metavar="GB", help="Leave this much free")
+    goals.add_argument("--free-gb", "--more", type=goal_gb, metavar="GB", help="Free this much more")
+    goals.add_argument("--goal", help="Reuse the original goal from a previous preview")
+    quick.add_argument("--offline", action="store_true", help="Prioritize local builds only")
+    quick.add_argument("--protect", action="append", default=[], metavar="PATH", help="Exclude overlapping outputs")
     ranker = commands.add_parser("usage", help="Show startup disk totals and rank folders by size")
     ranker.add_argument("folder", nargs="?", metavar="FOLDER", help="Focus on a specific folder")
     ranker.add_argument("--limit", type=int, default=10, choices=range(1, 31),
@@ -1634,15 +2004,26 @@ def main():
     measurement = commands.add_parser("measure", description="Record one named batch's filesystem change")
     measurement.add_argument("phase", choices=("before", "after", "follow-up", "cancel"))
     measurement.add_argument("--batch", required=True)
+    measurement.add_argument("--goal", help="Before only. Stop if this Quick goal is already met")
     measurement.add_argument("--estimated-bytes", type=int)
     measurement.add_argument("--folder-bytes", type=int)
     measurement.add_argument("--path", action="append", default=[],
                              help="Folder affected by the batch (before only, repeatable)")
     measurement.add_argument("--wait", type=int, default=0,
                              help="Seconds to wait before a follow-up reading (0–60)")
+    monitor = commands.add_parser("monitor", help="Status, demo or review of opt-in capacity warnings")
+    monitor.add_argument("action", nargs="?", default="status",
+                         choices=("status", "review", "pause", "resume", "snooze", "sample", "preview"))
+    monitor.add_argument("--scenario", default="rapid", choices=("low", "rapid", "urgent", "repeat", "recovered"))
+    monitor.add_argument("--notify", action="store_true", help=argparse.SUPPRESS)
     installer = commands.add_parser("update", aliases=["install"],
                                     help="Update is-clean-my-mac from the Labs example")
-    installer.add_argument("--schedule", action="store_true", help="Enable daily checks")
+    mode = installer.add_mutually_exclusive_group()
+    mode.add_argument("--schedule", action="store_true", help="Enable daily checks")
+    mode.add_argument("--monitor", action="store_true", help="Enable 15-minute read-only checks")
+    for cmd in (installer, monitor):
+        cmd.add_argument("--reserve-gb", type=int, default=MONITOR_RESERVE if cmd is monitor else None)
+        cmd.add_argument("--urgent-gb", type=int, default=MONITOR_URGENT if cmd is monitor else None)
     installer.add_argument("--hour", type=int, choices=range(24), help="Schedule at this local hour")
     installer.add_argument("--plan", action="store_true", help="Show the install or update plan")
     installer.add_argument("--revision", help="Full Git commit of the reviewed checkout")
@@ -1652,17 +2033,20 @@ def main():
 
     args = parser.parse_args()
     if args.command == "help":
-        print(USER_MANUAL, end="")
+        status = candidate_probe(monitor_status)
+        print(USER_MANUAL + "\n" + (status or "Monitor status unavailable.") + "\n", end="")
         return
     if sys.platform != "darwin":
         parser.error("This example runs on macOS")
     try:
-        if args.command == "measure":
-            measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait)
+        if args.command == "monitor":
+            monitor_command(args)
+        elif args.command == "measure":
+            measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait, args.goal)
         elif args.command == "usage" and args.folder is None:
             usage(shutil.which(args.mole), None, args.limit, args.timeout)
         elif args.command == "quick":
-            quick_space(args.timeout)
+            quick_space(args.timeout, args.target_free_gb, args.free_gb, args.goal, args.offline, args.protect)
         elif args.command == "candidates":
             mole = shutil.which(args.mole)
             if args.ranked:
@@ -1680,7 +2064,16 @@ def main():
                 parser.error(f"Run {args.command} from the reviewed InnoSage Labs example checkout")
             from disk_watch_install import install
 
-            install(args.mole, args.hour, args.schedule, args.plan, args.revision, args.expect_plan)
+            profile = None
+            if args.monitor:
+                if args.hour is not None:
+                    parser.error("--hour is only for the daily schedule")
+                profile = (args.reserve_gb if args.reserve_gb is not None else MONITOR_RESERVE,
+                           args.urgent_gb if args.urgent_gb is not None else MONITOR_URGENT)
+                validate_levels(*profile)
+            elif args.reserve_gb is not None or args.urgent_gb is not None:
+                parser.error("Use --monitor to configure thresholds")
+            install(args.mole, args.hour, args.schedule, args.plan, args.revision, args.expect_plan, profile)
         else:
             mole = shutil.which(args.mole)
             if not mole:
