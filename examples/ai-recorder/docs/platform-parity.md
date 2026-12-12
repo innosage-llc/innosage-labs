@@ -22,6 +22,7 @@ Update its row and tests together. Record the expected outcome here and attach a
 
 | Outcome and owner | Android entry | iOS entry | Web entry | Expected result |
 | --- | --- | --- | --- | --- |
+| [Camera mode](../videoSession.web.ts) · [browser check](../scripts/verify-browser-camera.mjs) | Record → Camera, camera only | Record → Camera, camera only | Record → Screen + camera on desktop, Camera on mobile | Start after preview. Black camera until deliberate resume. Desktop keeps recording the screen and chosen sound. Loss of sharing pauses the take and closes devices. Keep one local Library item with audio and the original video(s), reuse its ID and bytes on save retry, allow offline download after reopen. No automatic submission or mobile screen recording. |
 | [Library Import](../libraryImport.ts) · [#146](https://github.com/innosage-llc/innosage-labs/issues/146) · [tests](../libraryImport.test.mjs) | [Library → Import audio → system picker](../App.tsx) | [Library → Import audio → Files](../App.tsx) | [Library → Import audio → file chooser](../App.web.tsx) | One picker. Quiet cancel. Reject malformed or undecodable M4A. A failed write leaves no row. Retry saves one original with the same bytes and ID after offline reopen. MP4/MOV keep extracted audio and movie timing. |
 | [Library order](../ui/recording-display.ts) · [tests](../ui/libraryHandoff.test.mjs) | Library list | Library list | Library list | Newest first, unknown dates last. Break ties by stable recording URI on every platform. |
 

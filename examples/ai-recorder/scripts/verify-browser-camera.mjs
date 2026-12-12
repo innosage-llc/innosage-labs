@@ -1,0 +1,307 @@
+// Loopback-only acceptance test. Chrome sees a unique synthetic tab and fake devices.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { unzipSync } from 'fflate';
+
+const [, , url, folder] = process.argv;
+assert(url && folder && ['localhost', '127.0.0.1'].includes(new URL(url).hostname),
+  'Usage: verify-browser-camera.mjs <loopback-url> <new-output-dir>');
+const out = resolve(folder);
+await mkdir(out);
+const title = 'Synthetic presentation ' + process.pid;
+const mic = join(out, 'mic.wav');
+const ffmpeg = args => execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', ...args]);
+ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=431:sample_rate=48000:duration=18', mic]);
+const browser = await chromium.launch({
+  channel: 'chrome', headless: true, ignoreDefaultArgs: ['--mute-audio'],
+  args: ['--auto-select-tab-capture-source-by-title=' + title, '--use-fake-device-for-media-stream=device-count=2',
+    '--use-file-for-fake-audio-capture=' + mic, '--auto-accept-camera-and-microphone-capture'],
+});
+const errors = [];
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+await context.grantPermissions(['camera', 'microphone'], { origin: new URL(url).origin });
+const screen = await context.newPage();
+await screen.setContent('<title>' + title + '</title><body style="background:#aef;font:64px sans-serif">Synthetic presentation <button>Play tone</button><output></output></body>');
+await screen.evaluate(() => {
+  document.querySelector('button').onclick = () => {
+    const context = new AudioContext();
+    const source = context.createOscillator();
+    const gain = context.createGain();
+    gain.gain.value = 0.08;
+    source.frequency.value = 883;
+    source.connect(gain).connect(context.destination);
+    source.start();
+    window.fixture = { context, source };
+    setInterval(() => { document.querySelector('output').value = performance.now().toFixed(); }, 90);
+  };
+});
+await screen.getByRole('button').click();
+const page = await context.newPage();
+page.setDefaultTimeout(7500);
+page.on('console', msg => { if (msg.type() === 'warning') console.log(msg.text().slice(0,160)); });
+page.on('pageerror', e => errors.push(e.message));
+const shot = async name => {
+  await page.screenshot({ path: join(out, name + '.png') });
+  assert.equal(await page.evaluate(() => Array.from(document.querySelectorAll('main,.capture-view,.capture-inner'))
+    .some(el => el.scrollWidth > el.clientWidth + 1)), false, 'overflow in ' + name);
+};
+const button = name => page.getByRole('button', { name, exact: true });
+// Chrome may focus the shared tab after the picker. A user returns to
+// Recorder before interacting with it again.
+const click = async name => { await page.bringToFront(); await button(name).click(); };
+const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
+const download = async label => {
+  const event = page.waitForEvent('download');
+  await click(label);
+  const file = await event;
+  const path = join(out, file.suggestedFilename());
+  await file.saveAs(path);
+  return readFile(path);
+};
+const noLiveTracks = async () => assert.deepEqual(await page.evaluate(() =>
+  window.audit.tracks.filter(t => t.readyState === 'live').map(t => t.kind)), []);
+async function snapshot() {
+  return page.evaluate(async () => {
+    const request = req => new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const db = await request(indexedDB.open('innosage.audio-recorder'));
+    const entries = await request(db.transaction('files').objectStore('files').getAll());
+    db.close();
+    return entries.map(e => ({ name: e.name, audio: e.content.type, camera: e.videos?.camera.size, screen: e.videos?.screen?.size }));
+  });
+}
+await page.addInitScript(() => {
+  const devices = navigator.mediaDevices;
+  const audit = window.audit = { tracks: [], display: [], writes: [] };
+  for (const method of ['getDisplayMedia', 'getUserMedia']) {
+    const original = devices[method].bind(devices);
+    devices[method] = async options => {
+      if (method === 'getDisplayMedia') {
+        audit.display.push(options);
+        if (audit.deny) throw new DOMException('Denied', 'NotAllowedError');
+      }
+      if (method === 'getUserMedia' && audit.denyInput) throw new DOMException('Denied', 'NotAllowedError');
+      const stream = await original(options).catch(e => { console.warn(method, e.name, e.message); throw e; });
+      audit.tracks.push(...stream.getTracks());
+      if (method === 'getDisplayMedia') {
+        audit.screen = stream.getVideoTracks()[0];
+        if (audit.silent) stream.getAudioTracks().forEach(t => { t.stop(); stream.removeTrack(t); });
+      } else if (options.video) audit.camera = stream.getVideoTracks()[0];
+      if (method === 'getUserMedia' && audit.waitInput) await new Promise(resolve => { audit.release = resolve; });
+      return stream;
+    };
+  }
+  const original = IDBObjectStore.prototype.add;
+  IDBObjectStore.prototype.add = function (value, key) {
+    if (value.videos) {
+      audit.writes.push([key, value.content.size, value.videos.camera.size, value.videos.screen?.size]);
+      if (audit.full) throw new DOMException('Full', 'QuotaExceededError');
+    }
+    return original.apply(this, arguments);
+  };
+});
+try {
+  await page.goto(url);
+  await click('Screen + camera');
+  await shot('setup');
+  await noLiveTracks();
+  const sound = page.getByRole('switch', { name: 'Share system audio' });
+  assert.equal(await sound.getAttribute('aria-checked'), 'true');
+  await click('Choose screen');
+  await button('Start recording').waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('video')].every(v => v.videoWidth > 0));
+  await shot('preview');
+  assert.equal(await page.locator('main h1').count(), 1);
+  assert.equal(await page.locator('.recorder-wide-root-header').count(), 0);
+  assert.equal(await button('Record').getAttribute('aria-current'), 'page');
+  for (const name of ['Camera', 'Microphone']) {
+    const select = page.getByRole('combobox', { name });
+    const options = await select.locator('option').evaluateAll(rows => rows.map(row => row.value));
+    const initial = await select.inputValue();
+    const next = options.find(id => id !== initial);
+    assert(next, 'Chrome should provide another synthetic ' + name);
+    for (const device of [next, initial]) {
+      await select.selectOption(device);
+      await page.waitForFunction(([name, id]) => {
+        const track = window.audit.tracks.find(t => t.readyState === 'live' && t.getSettings().deviceId === id);
+        return track && document.querySelector('select[aria-label="' + name + '"]').value === id;
+      }, [name, device]);
+    }
+  }
+  await sound.click();
+  assert.equal(await sound.getAttribute('aria-checked'), 'false');
+  await page.bringToFront();
+  await sound.click();
+  await page.waitForFunction(() => document.querySelector('[role=switch]')?.ariaChecked === 'true');
+  await click('Change shared screen');
+  await page.waitForFunction(() => window.audit.display.length === 3 && window.audit.tracks.filter(t => t.readyState === 'live').length === 4);
+  await page.setViewportSize({ width: 380, height: 820 });
+  await shot('narrow-desktop');
+  assert.equal(await page.locator('main video').count(), 2);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await click('Start recording');
+  await button('Pause camera').waitFor();
+  await page.waitForTimeout(1600);
+  await shot('recording');
+  assert(await button('Library').isDisabled());
+  await click('Pause camera');
+  assert.equal(await page.evaluate(() => window.audit.camera.readyState), 'ended');
+  await page.waitForTimeout(1400);
+  await shot('paused');
+  await click('Mute mic');
+  await page.waitForTimeout(1300);
+  await click('Resume camera');
+  await page.waitForTimeout(1250);
+  await click('Unmute mic');
+  await page.waitForTimeout(900);
+  await page.evaluate(() => { const t = window.audit.screen; t.stop(); t.dispatchEvent(new Event('ended')); });
+  await heading('Screen + camera');
+  await button('Share screen again').waitFor();
+  await noLiveTracks();
+  await shot('lost');
+  const paused = await page.locator('.capture-clock').innerText();
+  await page.waitForTimeout(1100);
+  assert.equal(await page.locator('.capture-clock').innerText(), paused);
+  await click('Share screen again');
+  await heading('Screen ready to resume');
+  await click('Resume screen');
+  assert(await button('Resume camera').isVisible() && await button('Unmute mic').isVisible());
+  await page.waitForTimeout(1200);
+  await click('Stop and save recording');
+  await heading('Recording saved');
+  await noLiveTracks();
+  await shot('saved');
+  const entries = await snapshot();
+  assert.equal(entries.length, 1);
+  assert(entries[0].audio.startsWith('audio/') && entries[0].camera && entries[0].screen);
+  const endTimes = [];
+  const zip = unzipSync(await download('Download both'));
+  assert.equal(Object.keys(zip).length, 2);
+  for (const [filename, bytes] of Object.entries(zip)) {
+    const source = filename.includes('-camera.') ? 'camera' : 'screen';
+    assert.equal(bytes.length, entries[0][source]);
+    const file = join(out, filename);
+    await writeFile(file, bytes);
+    const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]).toString();
+    assert(streams.includes('video') && streams.includes('audio'));
+    const last = type => Number(execFileSync('ffprobe', ['-v', 'error', '-select_streams', type,
+      '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]).toString().trim().split('\n').at(-1));
+    const ends = [last('a'), last('v')];
+    console.log(source, 'last audio/video timestamps', ends);
+    endTimes.push(...ends);
+    const grey = ffmpeg(['-i', file, '-vf', 'fps=4,scale=1:1,format=gray', '-f', 'rawvideo', '-']);
+    console.log(source, 'frame brightness at 4 fps', [...grey]);
+    assert(grey.length >= 24 && grey[4] > 20 && grey[22] > 20);
+    if (source === 'camera') assert(grey[10] < 4 && grey.at(-2) < 4);
+    else assert(grey[10] > 20 && grey.at(-2) > 20);
+    const pcm = ffmpeg(['-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
+    function tone(frequency, start) {
+      let x = 0, y = 0;
+      for (let i = 0; i < 3200; i++) {
+        const value = pcm.readInt16LE((start * 8000 + i) * 2);
+        x += value * Math.cos(i * frequency * Math.PI / 4000);
+        y += value * Math.sin(i * frequency * Math.PI / 4000);
+      }
+      return Math.hypot(x, y) / 3200;
+    }
+    console.log(source, 'mic before/during mute and system during mute', tone(431, 1), tone(431, 3.5), tone(883, 3.5));
+    assert(tone(431, 1) > 50 && tone(431, 3.5) < 15 && tone(883, 3.5) > 40);
+  }
+  assert(Math.max(...endTimes) - Math.min(...endTimes) < 0.25, 'audio/video end timestamps drifted');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('compact-result');
+  assert(await page.getByText('Record', { exact: true }).filter({ visible: true }).count());
+  assert.equal(await page.locator('main h1').count(), 1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await page.context().setOffline(true);
+  await click('Library');
+  await page.getByRole('button', { name: /[0-9]/ }).first().click();
+  await button('Download both').waitFor();
+  const reopened = unzipSync(await download('Download both'));
+  assert.deepEqual(reopened, zip);
+  await page.context().setOffline(false);
+  await click('Record');
+  await click('Screen + camera');
+  await page.evaluate(() => { window.audit.silent = true; });
+  await click('Choose screen');
+  await heading('System audio wasn’t shared');
+  assert.equal(await button('Start recording').count(), 0);
+  await click('Continue without system audio');
+  assert.equal(await sound.getAttribute('aria-checked'), 'false');
+  await click('Close preview');
+  await noLiveTracks();
+  await sound.click();
+  await page.evaluate(() => { window.audit.full = true; window.audit.silent = false; });
+  await click('Choose screen');
+  await button('Start recording').waitFor();
+  assert.equal(await page.evaluate(() => window.audit.display.at(-1).audio), false);
+  await click('Start recording');
+  await page.waitForTimeout(1400);
+  await click('Stop sharing');
+  await button('Share screen again').waitFor();
+  await noLiveTracks();
+  await click('Stop and save recording');
+  await heading('Storage is full');
+  assert.equal((await snapshot()).length, 1);
+  const backup = unzipSync(await download('Download backup'));
+  assert.equal(Object.keys(backup).length, 2);
+  await page.evaluate(() => { window.audit.full = false; });
+  await click('Retry save');
+  await heading('Recording saved');
+  const writes = await page.evaluate(() => window.audit.writes);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.deepEqual(unzipSync(await download('Download both')), backup);
+  assert.equal((await snapshot()).length, 2);
+  await click('New recording');
+  assert.equal(await sound.getAttribute('aria-checked'), 'true');
+  await page.evaluate(() => { window.audit.deny = true; });
+  await click('Choose screen');
+  await page.getByRole('alert').waitFor();
+  await noLiveTracks();
+  await page.evaluate(() => { window.audit.deny = false; window.audit.denyInput = true; });
+  await click('Choose screen');
+  await page.getByRole('alert').waitFor();
+  await noLiveTracks();
+  await page.evaluate(() => { window.audit.denyInput = false; window.audit.waitInput = true; });
+  await click('Choose screen');
+  await page.waitForFunction(() => window.audit.release);
+  await click('Meeting audio');
+  await page.evaluate(() => window.audit.release());
+  await noLiveTracks();
+  const mobile = await browser.newPage({ userAgent: 'Android Mobile', viewport: { width: 390, height: 844 }, isMobile: true });
+  await mobile.addInitScript(() => {
+    window.requests = 0;
+    navigator.mediaDevices.getDisplayMedia = () => { window.requests++; throw new Error(); };
+  });
+  await mobile.goto(url);
+  assert.equal(await mobile.getByText('Screen + camera').count(), 0);
+  await mobile.getByRole('button', { name: 'Preview camera' }).click();
+  await mobile.getByRole('button', { name: 'Start recording' }).click();
+  await mobile.getByRole('button', { name: 'Pause camera' }).click();
+  await mobile.waitForTimeout(1100);
+  await mobile.screenshot({ path: join(out, 'phone.png') });
+  await mobile.getByRole('button', { name: 'Mute mic' }).click();
+  await mobile.getByRole('button', { name: 'Resume camera' }).click();
+  await mobile.getByRole('button', { name: 'Unmute mic' }).waitFor();
+  await mobile.waitForTimeout(800);
+  await mobile.getByRole('button', { name: 'Stop and save recording' }).click();
+  await mobile.getByText('Recording saved').waitFor();
+  const mobileFile = mobile.waitForEvent('download');
+  await mobile.getByRole('button', { name: 'Download video' }).click();
+  const camera = await mobileFile;
+  assert(camera.suggestedFilename().endsWith('-camera.webm'));
+  await camera.saveAs(join(out, 'mobile.webm'));
+  assert.equal(await mobile.evaluate(() => window.requests), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS', browser.version(), entries);
+} catch (error) {
+  await page.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
+  console.error(await page.locator('main').innerText().catch(() => ''), errors);
+  throw error;
+} finally { await browser.close(); }

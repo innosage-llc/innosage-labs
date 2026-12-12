@@ -33,6 +33,8 @@ type RecordingTransportProps = {
   onPress?: () => void;
   /** Force neutral disabled presentation when native capture is unavailable (e.g. web). */
   unavailable?: boolean;
+  /** Optional high contrast transport for the Web video preview. */
+  videoSurface?: 'workspace' | 'camera';
 };
 
 const IS_WEB = Platform.OS === 'web';
@@ -99,6 +101,7 @@ export function RecordingTransport({
   phase,
   onPress,
   unavailable = false,
+  videoSurface,
 }: RecordingTransportProps) {
   const { mode, palette } = useTheme();
   const showStopGlyph = !unavailable && (phase === 'recording' || phase === 'saving');
@@ -108,7 +111,10 @@ export function RecordingTransport({
   const reduceMotion = useTransportReducedMotion();
   const [pressed, setPressed] = useState(false);
   const isPressed = !disabled && pressed;
-  const faceFill = isPressed ? appearance.pressedFace[mode] : palette.surfaceContainerHigh;
+  const overCamera = IS_WEB && videoSurface === 'camera';
+  const faceFill = isPressed ? appearance.pressedFace[mode] : overCamera ? '#000' : palette.surfaceContainerHigh;
+  const glyphFill = overCamera ? '#fff' : IS_WEB && videoSurface && showStopGlyph
+    ? palette.onSurface : palette.onLiveContainer;
   const animate = !unavailable && !reduceMotion;
 
   const shape = useSharedValue<number>(showStopGlyph ? 1 : 0);
@@ -298,6 +304,7 @@ export function RecordingTransport({
           flexShrink: 0,
           borderRadius: face.radius,
           backgroundColor: faceFill,
+          ...(overCamera ? { borderWidth: 3, borderColor: '#fff' } : {}),
           boxShadow: isPressed || disabled ? 'none' : REST_SHADOW[mode],
         }, faceMotion]}
       >
@@ -308,7 +315,7 @@ export function RecordingTransport({
           importantForAccessibility="no-hide-descendants"
           style={[{
             position: 'absolute',
-            backgroundColor: unavailable ? palette.outline : palette.onLiveContainer,
+            backgroundColor: unavailable ? palette.outline : glyphFill,
             opacity: !unavailable && disabled ? appearance.pendingGlyphOpacity : 1,
           }, glyphMotion]}
         />

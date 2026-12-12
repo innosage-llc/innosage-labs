@@ -3,6 +3,8 @@ import { ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { ShareSource } from './captureDevices.web';
 import { useCaptureSetup } from './useCaptureSetup.web';
+import { VideoSession, mobileCamera } from './videoSession.web';
+import { ModeBar, VideoCapture } from './ui/VideoCapture.web';
 import { useMeetingAudio } from './useMeetingAudio.web';
 import {
   copyMeetingForTranscription,
@@ -58,9 +60,7 @@ function recordHelperText(
   if (phase === 'saving') {
     return 'Saving recording on this device…';
   }
-  return surface === 'browser'
-    ? 'Click Start, choose the meeting Chrome Tab with Share tab audio enabled, then allow the mic.'
-    : 'Click Start, choose Entire Screen with Also share system audio enabled (or pick Chrome Tab with Share tab audio), then allow the mic.';
+  return 'For a video with both views, choose Screen + camera.';
 }
 
 function RecorderWebScreen() {
@@ -88,7 +88,33 @@ function RecorderWebScreen() {
     start,
     stop,
   } = useMeetingAudio();
-  const setup = useCaptureSetup(available);
+  const [, renderVideo] = useReducer(n => n + 1, 0);
+  const [video] = useState(() => new VideoSession(mobileCamera(), renderVideo, () => {
+    void refresh().catch(() => setLibraryNotice({ text: 'Could not refresh Library status.', tone: 'error' }));
+  }));
+  const [videoMode, setVideoMode] = useState(video.mobile);
+  const setup = useCaptureSetup(available && !videoMode);
+  useEffect(() => {
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      if (video.locked) { e.preventDefault(); e.returnValue = true; }
+    };
+    const leave = () => video.leave();
+    window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', leave);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', leave);
+      leave();
+    };
+  }, [video]);
+
+  function changeMode(next: boolean) {
+    if (videoMode === next || video.locked || phase !== 'idle' || unsaved || video.mobile) return;
+    video.reset();
+    setVideoMode(next);
+    setNotice('');
+    dispatchHandoff({ type: 'reset' });
+  }
 
   const [handoff, dispatchHandoff] = useReducer(handoffReducer, initialHandoff);
   const library = useRef<WebLibraryHandle>(null);
@@ -248,11 +274,12 @@ function RecorderWebScreen() {
   }
 
   function navigate(next: RootDestination) {
-    if (!canSwitchDestination(phase) || libraryActionBusy || next === destination || (selectedUri && !detailNavigation.current?.canSwitch())) {
+    if (video.locked || !canSwitchDestination(phase) || libraryActionBusy || next === destination || (selectedUri && !detailNavigation.current?.canSwitch())) {
       return;
     }
     dispatchHandoff({ type: 'leave' });
     if (destination === 'library') closePlayback({ restoreFocus: false });
+    if (destination === 'record') video.reset();
     setDestination(next);
     setNotice('');
     setLibraryNotice(undefined);
@@ -300,7 +327,7 @@ function RecorderWebScreen() {
       stop();
       return;
     }
-    if (!available || phase !== 'idle' || unsaved || libraryActionBusy || selectedUri || !setup.canStart()) return;
+    if (videoMode || !available || phase !== 'idle' || unsaved || libraryActionBusy || selectedUri || !setup.canStart()) return;
     // Invoke synchronously inside the tap callback before any await so browser capture keeps user activation.
     start({ surface: setup.surface, microphoneId: setup.microphoneId });
     closePlayback();
@@ -417,7 +444,7 @@ function RecorderWebScreen() {
     <RootShell
       selected={destination}
       onSelect={navigate}
-      enabled={canSwitchDestination(phase) && !libraryActionBusy && (!selectedUri || !detailControls.locked)}
+      enabled={!video.locked && canSwitchDestination(phase) && !libraryActionBusy && (!selectedUri || !detailControls.locked)}
       libraryImport={libraryImport}
       compactDetailBack={selectedRecording ? { ...detailControls, onPress: () => detailNavigation.current?.back() } : undefined}
     >
@@ -525,7 +552,7 @@ function RecorderWebScreen() {
         </View>
       ) : null}
       {destination === 'record' ? (
-        unsaved ? (
+        videoMode ? <VideoCapture session={video} changeMode={changeMode} /> : unsaved ? (
           <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
             <View
               style={[
@@ -575,18 +602,28 @@ function RecorderWebScreen() {
             </View>
           </ScrollView>
         ) : (
-          <RecordView
-            phase={phase}
-            message={activeMessage}
-            durationMillis={durationMillis}
-            savedUri={handoff.savedUri}
-            savedRecording={recordings.find(item => item.uri === handoff.savedUri)}
-            helperText={helperText}
-            captureOptions={available && phase === 'idle' ? <CaptureOptions setup={setup} /> : undefined}
-            recordDisabled={recordDisabled}
-            onPressRecord={handlePressRecord}
-            onViewInLibrary={viewSavedRecording}
-          />
+          <>
+            {phase === 'idle' && (
+              <div className="capture-audio">
+                <ModeBar session={video} changeMode={changeMode} video={false} />
+              </div>
+            )}
+            <h1 className="capture-audio-heading">Meeting audio</h1>
+            {phase === 'idle' && available && <p className="capture-audio-lead">Record shared sound and your microphone.</p>}
+            <RecordView
+              phase={phase}
+              message={activeMessage}
+              durationMillis={durationMillis}
+              savedUri={handoff.savedUri}
+              savedRecording={recordings.find(item => item.uri === handoff.savedUri)}
+              readyAccessory={phase === 'idle' && available ? <strong className="capture-audio-label">Record audio</strong> : undefined}
+              helperText={helperText}
+              captureOptions={available && phase === 'idle' ? <CaptureOptions setup={setup} /> : undefined}
+              recordDisabled={recordDisabled}
+              onPressRecord={handlePressRecord}
+              onViewInLibrary={viewSavedRecording}
+            />
+          </>
         )
       ) : destination === 'settings' ? (
         <ScrollView
