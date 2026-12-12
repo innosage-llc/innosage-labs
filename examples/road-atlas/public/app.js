@@ -1,6 +1,7 @@
 import { createGlobe } from './globe.js'
 import { demo, places, label, paint, metrics } from './visits.js'
 import { mountEditor } from './editor.js'
+import { mountReplay } from './replay.js'
 
 const $ = (id) => document.getElementById(id)
 const escape = (s) =>
@@ -951,6 +952,16 @@ function about() {
       '<small>Land outlines by Natural Earth · 1:110m</small>',
   )
 }
+function cinema(kind) {
+  dialog('')
+  modal.className = 'cinema ' + kind
+  modal.querySelector('.close').hidden = true
+  return inside
+}
+function replay() {
+  release = mountReplay(cinema('local-screen'), { close })
+}
+on('replay', replay)
 on('about', about)
 window.addEventListener('hashchange', () => {
   const id = /^#place=([a-f0-9-]{36})$/.exec(location.hash)?.[1]

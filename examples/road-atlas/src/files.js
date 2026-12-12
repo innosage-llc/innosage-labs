@@ -6,6 +6,8 @@ export const assets = new Map(
     'atlas.css',
     'globe.js',
     'land.json',
+    'replay.js',
+    'replay.css',
     'editor.js',
     'editor.css',
     'panorama.js',
