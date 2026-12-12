@@ -37,3 +37,18 @@ test('audio derivation has one permanent name per saved video; paths and drafts 
     assert.throws(() => interviewAudioFilename(id), /saved video/i);
   }
 });
+
+test('saved iPhone movies, including silent ones, have one Library row and stable audio identities', async () => {
+  const { interviewAudioFilename } = await import('./interviewLibraryModel.ts');
+  const id = 'ACF40B09-7096-436D-915C-14270FBB7FCD.mp4';
+  const clip = { ...later, id, hasAudio: false };
+  assert.deepEqual(mergeInterviews([clip], [clip, earlier]), [clip, earlier]);
+  assert.equal(interviewSummary(clip).videoKind, 'camera');
+  assert.equal(interviewSummary(earlier).videoKind, 'camera');
+  assert.equal(interviewSummary(clip).recordedAt, clip.createdAt);
+  assert.equal(interviewAudioFilename(id), id.replace('.mp4', '.m4a'));
+  for (const invalid of [id.toLowerCase(), id + '\n', 'Pending/' + id, '../' + id, id.replace('-', ''), id + '.m4a']) {
+    assert.deepEqual(mergeInterviews([], [{ ...clip, id: invalid }]), []);
+    assert.throws(() => interviewAudioFilename(invalid));
+  }
+});

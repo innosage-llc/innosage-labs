@@ -4,7 +4,9 @@ import type { CaptureInterlock } from './interviewCaptureGuard';
 import type { InterviewVideo } from './interviewLibraryModel';
 
 export type InterviewVideoControls = {
+  prepareSavedAudio?: (id: string) => Promise<string | null>;
   selected: boolean;
+  error?: string;
   phase: CapturePhase;
   videos: InterviewVideo[];
   immersive: ReactNode;
@@ -15,8 +17,8 @@ export type InterviewVideoControls = {
   leave: () => void;
 };
 
-// The option is only shipped in the gated local Android verification build.
+// Camera-enabled native builds provide their own adapter. Other platforms have no native capture.
 export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, _interlock: CaptureInterlock,
-  _onCommitted: (video: InterviewVideo) => void): InterviewVideoControls | undefined {
+  _onCommitted: (video: InterviewVideo) => void, _inLibrary: boolean): InterviewVideoControls | undefined {
   return undefined;
 }

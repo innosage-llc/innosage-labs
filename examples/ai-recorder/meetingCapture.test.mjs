@@ -26,7 +26,7 @@ test('legacy browser copies retain their label and omit an unverified capture ti
     },
   });
   try {
-    const { copyMeetingForTranscription, listMeetings, recordingPrefix, saveMeeting } = await import('./meetingLibrary.web.ts');
+    const { copyMeetingForTranscription, listMeetings, readMeetingAudio, recordingPrefix, saveMeeting } = await import('./meetingLibrary.web.ts');
     const [legacy] = await listMeetings();
     assert.equal(legacy.recordedAt, undefined);
     assert.equal(legacy.label, new Date(timestamp).toLocaleString());
@@ -45,6 +45,23 @@ test('legacy browser copies retain their label and omit an unverified capture ti
     assert.equal(copiedCapture.recordedAt, timestamp);
     assert.ok(copiedCapture.createdAt > timestamp);
     assert.equal(copiedCapture.label, captured.label);
+    assert.equal(captured.videoKind, undefined);
+    const camera = new Blob(['camera'], { type: 'video/webm' });
+    const screen = new Blob(['screen'], { type: 'video/webm' });
+    const phone = await saveMeeting(`Recording-${timestamp}-phone.m4a`, content, 12000, timestamp, { camera });
+    const dual = await saveMeeting(`Recording-${timestamp}-desktop.m4a`, content, 9000, timestamp, { camera, screen });
+    const audioCopy = await copyMeetingForTranscription(dual);
+    const library = await listMeetings();
+    const row = uri => library.find(recording => recording.uri === uri);
+    assert.equal(row(phone).label, 'Camera video');
+    assert.equal(row(phone).videoKind, 'camera');
+    assert.equal(row(dual).label, 'Screen + camera');
+    assert.equal(row(dual).videoKind, 'screen-camera');
+    assert.equal(row(dual).durationSeconds, 9);
+    assert.equal(row(dual).recordedAt, timestamp);
+    assert.equal(row(audioCopy).videoKind, undefined);
+    assert.equal(row(audioCopy).label, captured.label);
+    assert.equal(await readMeetingAudio(dual), content);
   } finally {
     hooks.deregister();
     delete globalThis.recorderLibraryTestStore;

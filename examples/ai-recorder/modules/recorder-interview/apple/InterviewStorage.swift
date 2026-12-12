@@ -1,0 +1,280 @@
+import Foundation
+import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
+import Darwin
+
+struct SavedInterview {
+  let url: URL
+  let createdAt: Double
+  let durationMs: Double
+  let hasAudio: Bool
+
+  var id: String { url.lastPathComponent }
+
+  // A muted camera still writes AAC silence to preserve the movie clock. Keep
+  // the actual capture result on the same inode through save, retry and removal.
+  private static let microphoneKey = "co.innosage.recorder.microphone"
+  static func markAudio(_ captured: Bool, at url: URL) throws {
+    var flag: UInt8 = captured ? 1 : 0
+    guard setxattr(url.path, microphoneKey, &flag, 1, 0, XATTR_NOFOLLOW) == 0 else {
+      throw InterviewFailure.storage
+    }
+  }
+
+  static func capturedAudio(_ url: URL) -> Bool? {
+    var flag: UInt8 = 0
+    let size = getxattr(url.path, microphoneKey, &flag, 1, 0, XATTR_NOFOLLOW)
+    if size < 0 && errno == ENOATTR { return nil }
+    return size == 1 && flag == 1
+  }
+
+  // Captured MP4s are self-contained. Never load external references for Library.
+  static func asset(_ url: URL) -> AVURLAsset {
+    AVURLAsset(url: url, options: [
+      AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+    ])
+  }
+
+  // Return a small, correctly oriented image without persisting another private file.
+  func poster() async -> String? {
+    let generator = AVAssetImageGenerator(asset: Self.asset(url))
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: 720, height: 720)
+    let jpeg = NSMutableData()
+    guard let frame = try? await generator.image(at: .zero),
+          let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(destination, frame.image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return "data:image/jpeg;base64," + jpeg.base64EncodedString()
+  }
+}
+
+// Neither directory is exposed to the audio library or picked up by a network job.
+// A finished movie is renamed on the same volume. Never retry by making a new take.
+struct InterviewStorage {
+  private static let gate = NSLock()
+  private static var busy = Set<String>()
+  let root: URL
+  private var staging: URL { root.appendingPathComponent("Pending", isDirectory: true) }
+  private var saved: URL { root.appendingPathComponent("Saved", isDirectory: true) }
+
+  init(root: URL? = nil) throws {
+    let base = try root ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+      .appendingPathComponent("RecorderInterviews", isDirectory: true)
+    self.root = base
+    try Self.createPrivateDirectory(base)
+    try Self.createDirectory(staging)
+  }
+
+  private static func isDirectory(_ url: URL) -> Bool {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+    return attributes?[.type] as? FileAttributeType == .typeDirectory
+  }
+
+  private static func createDirectory(_ url: URL) throws {
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    guard isDirectory(url) else { throw InterviewFailure.storage }
+  }
+
+  private static func createPrivateDirectory(_ url: URL) throws {
+    try createDirectory(url)
+    var dir = url
+    var options = URLResourceValues()
+    options.isExcludedFromBackup = true
+    try dir.setResourceValues(options)
+  }
+
+  // Only files created by newFile(). The bridge accepts opaque names, never paths
+  // or arbitrary file URLs. Check the directory and leaf without following links.
+  private static func validID(_ id: String) -> Bool {
+    id.utf8.count == 40 && id.hasSuffix(".mp4") &&
+      UUID(uuidString: String(id.dropLast(4)))?.uuidString == String(id.dropLast(4))
+  }
+
+  private func recording(_ id: String, in directory: URL) -> (url: URL, createdAt: Date)? {
+    guard Self.validID(id), Self.isDirectory(root), Self.isDirectory(directory) else { return nil }
+    let url = directory.appendingPathComponent(id)
+    guard let info = try? FileManager.default.attributesOfItem(atPath: url.path),
+          info[.type] as? FileAttributeType == .typeRegular,
+          info[.referenceCount] as? Int == 1,
+          let createdAt = info[.creationDate] as? Date else { return nil }
+    return (url, createdAt)
+  }
+
+  func savedVideo(_ id: String) async -> SavedInterview? {
+    guard let file = recording(id, in: saved) else { return nil }
+    let asset = SavedInterview.asset(file.url)
+    guard let (readable, duration, tracks) = try? await asset.load(.isReadable, .duration, .tracks),
+          readable, duration.isNumeric, duration.seconds > 0,
+          tracks.contains(where: { $0.mediaType == .video }) else { return nil }
+    return SavedInterview(url: file.url, createdAt: (file.createdAt.timeIntervalSince1970 * 1000).rounded(),
+                          durationMs: max(1, (duration.seconds * 1000).rounded()),
+                          // Already published movies predate microphone metadata.
+                          hasAudio: SavedInterview.capturedAudio(file.url) != false && tracks.contains { $0.mediaType == .audio })
+  }
+
+  func savedVideos() async throws -> [SavedInterview] {
+    guard Self.isDirectory(root), Self.isDirectory(saved) else { return [] }
+    var videos = [SavedInterview]()
+    for id in try FileManager.default.contentsOfDirectory(atPath: saved.path) {
+      if let video = await savedVideo(id) { videos.append(video) }
+    }
+    return videos.sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt > $1.createdAt }
+  }
+
+  private func audioFolder(_ documents: URL?) throws -> URL {
+    let base = try documents ?? FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                       appropriateFor: nil, create: true)
+    let directory = base.appendingPathComponent("recorder-interview-audio", isDirectory: true)
+    try Self.createPrivateDirectory(directory)
+    return directory
+  }
+
+  func savedVideoUri(_ id: String, documents: URL? = nil) async throws -> String? {
+    guard let video = await savedVideo(id) else { return nil }
+    _ = try audioFolder(documents)
+    return video.url.absoluteString
+  }
+
+  func prepareAudio(_ id: String, documents: URL? = nil) async throws -> String? {
+    guard Self.validID(id), Self.gate.withLock({ Self.busy.insert(id).inserted }) else { return nil }
+    defer { Self.gate.withLock { _ = Self.busy.remove(id) } }
+    guard let video = await savedVideo(id), video.hasAudio else { return nil }
+    return try await video.prepareAudio(in: audioFolder(documents)).absoluteString
+  }
+
+  // The JS deletion owner removes the transcript and derivative first. Only
+  // delete a real, private file. A completed removal can safely be retried.
+  func removeVideo(_ id: String) throws -> Bool {
+    guard Self.validID(id), Self.isDirectory(root),
+          Self.gate.withLock({ Self.busy.insert(id).inserted }) else { return false }
+    defer { Self.gate.withLock { _ = Self.busy.remove(id) } }
+    let file = saved.appendingPathComponent(id)
+    do {
+      _ = try FileManager.default.attributesOfItem(atPath: saved.path)
+      guard Self.isDirectory(saved) else { return false }
+      _ = try FileManager.default.attributesOfItem(atPath: file.path)
+      guard recording(id, in: saved) != nil else { return false }
+      try FileManager.default.removeItem(at: file)
+      return true
+    } catch CocoaError.fileReadNoSuchFile { return true }
+    catch CocoaError.fileNoSuchFile { return true }
+  }
+
+  func newFile() -> URL {
+    staging.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
+  }
+
+  // A writer terminated before finishWriting may have left an incomplete file.
+  // Promote only a readable, finalized video. Never show success just for a path.
+  func pending() throws -> (file: URL, silent: Bool)? {
+    let files = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+    guard let file = files.first(where: { recording($0.lastPathComponent, in: staging) != nil && valid($0) })
+    else { return nil }
+    // Missing metadata here may mean that the microphone flag could not be
+    // written before a restart. A zero-filled AAC track does not prove capture.
+    return (staging.appendingPathComponent(file.lastPathComponent), SavedInterview.capturedAudio(file) != true)
+  }
+
+  private func valid(_ file: URL) -> Bool {
+    let asset = SavedInterview.asset(file)
+    return asset.isReadable && asset.duration.isNumeric && asset.duration.seconds > 0 &&
+      !asset.tracks(withMediaType: .video).isEmpty
+  }
+
+  @discardableResult
+  func commit(_ file: URL, silent: Bool) throws -> URL {
+    guard file.deletingLastPathComponent().standardizedFileURL == staging.standardizedFileURL,
+          recording(file.lastPathComponent, in: staging) != nil, valid(file) else { throw InterviewFailure.storage }
+    try SavedInterview.markAudio(!silent, at: file)
+    try Self.createDirectory(saved)
+    let target = saved.appendingPathComponent(file.lastPathComponent)
+    try FileManager.default.moveItem(at: file, to: target)
+    return target
+  }
+}
+
+private extension SavedInterview {
+  static let maxAudioBytes: Int64 = 48 * 1024 * 1024
+
+  static func regularSize(_ url: URL) throws -> Int64? {
+    do {
+      let values = try FileManager.default.attributesOfItem(atPath: url.path)
+      guard values[.type] as? FileAttributeType == .typeRegular, values[.referenceCount] as? Int == 1,
+            let size = values[.size] as? Int64 else { throw InterviewFailure.storage }
+      return size
+    } catch CocoaError.fileReadNoSuchFile { return nil }
+  }
+
+  // Recorder writes a single continuous AAC track starting at movie time 0.
+  // AVFoundation preserves encoder priming as an edit, so unlike raw packet
+  // remuxing, the exported audio presentation time already matches the movie.
+  func prepareAudio(in folder: URL) async throws -> URL {
+    guard durationMs <= 4 * 60 * 60 * 1000 else { throw InterviewFailure.storage }
+    let name = url.deletingPathExtension().lastPathComponent + ".m4a"
+    let audio = folder.appendingPathComponent(name)
+    let title = audio.appendingPathExtension("name")
+    let timing = audio.appendingPathExtension("subtitle-offset-ms")
+    let pending = folder.appendingPathComponent("." + name)
+    if let size = try Self.regularSize(audio) {
+      guard size > 0, size <= Self.maxAudioBytes,
+            try Self.regularSize(title) != nil, try Self.regularSize(timing) != nil
+      else { throw InterviewFailure.storage }
+      return audio
+    }
+    let source = Self.asset(url)
+    let tracks = try await source.loadTracks(withMediaType: .audio)
+    guard tracks.count == 1, let track = tracks.first else { throw InterviewFailure.storage }
+    let (range, edits, bytes, formats) = try await track.load(.timeRange, .segments, .totalSampleDataLength,
+                                                           .formatDescriptions)
+    guard bytes > 0, bytes <= Self.maxAudioBytes, formats.count == 1,
+          CMFormatDescriptionGetMediaSubType(formats[0]) == kAudioFormatMPEG4AAC,
+          range.start == .zero, abs(range.duration.seconds * 1000 - durationMs) <= 100,
+          edits.count == 1, let edit = edits.first, !edit.isEmpty,
+          edit.timeMapping.target.start == .zero,
+          (0...0.05).contains(edit.timeMapping.source.start.seconds),
+          edit.timeMapping.source.duration == edit.timeMapping.target.duration
+    else { throw InterviewFailure.storage }
+
+    // A previous interruption may have left unpublished files. Never overwrite
+    // a published derivative, and never follow a link for any of its sidecars.
+    for file in [pending, title, timing] where try Self.regularSize(file) != nil {
+      try FileManager.default.removeItem(at: file)
+    }
+    let composition = AVMutableComposition()
+    guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw InterviewFailure.storage }
+    try output.insertTimeRange(range, of: track, at: .zero)
+    guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough),
+          session.supportedFileTypes.contains(.m4a) else { throw InterviewFailure.storage }
+    session.fileLengthLimit = Self.maxAudioBytes
+    var published = false
+    defer {
+      if !published {
+        for file in [pending, title, timing] { try? FileManager.default.removeItem(at: file) }
+      }
+    }
+    if #available(iOS 18, macOS 15, *) {
+      try await session.export(to: pending, as: .m4a)
+    } else {
+      session.outputURL = pending
+      session.outputFileType = .m4a
+      await session.export()
+      guard session.status == .completed else { throw InterviewFailure.storage }
+    }
+    let (duration, exported) = try await Self.asset(pending).load(.duration, .tracks)
+    guard let size = try Self.regularSize(pending), size > 0, size <= Self.maxAudioBytes,
+          exported.count == 1, exported.first?.mediaType == .audio,
+          abs(duration.seconds - range.duration.seconds) < 0.025 else { throw InterviewFailure.storage }
+    try Task.checkCancellation()
+    let metadata = try JSONSerialization.data(withJSONObject: ["offsetMs": 0, "durationMs": durationMs])
+    try metadata.write(to: timing, options: .withoutOverwriting)
+    try Data(id.utf8).write(to: title, options: .withoutOverwriting)
+    try FileManager.default.moveItem(at: pending, to: audio)
+    published = true
+    return audio
+  }
+}

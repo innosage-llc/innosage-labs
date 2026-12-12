@@ -35,16 +35,20 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
       const { name, label, durationMillis } = entry;
       const storageTime = Number(name.split('-')[1]);
       const recordedAt = entry.recordedAt ?? undefined;
-      return { uri: recordingPrefix + name,
-        label: label || new Date(storageTime).toLocaleString(),
+      const videoKind: RecordingSummary['videoKind'] = entry.videos ? (entry.videos.screen ? 'screen-camera' : 'camera') : undefined;
+      return { uri: recordingPrefix + name, videoKind,
+        label: videoKind === 'screen-camera' ? 'Screen + camera' : videoKind === 'camera' ? 'Camera video'
+          : label || new Date(storageTime).toLocaleString(),
         createdAt: storageTime, recordedAt,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
     }).sort((a, b) => b.createdAt - a.createdAt);
 }
-export async function readMeetingEntry(uri: string): Promise<AudioEntry> {
+export async function readMeetingEntry(uri: string, { playback = false } = {}): Promise<AudioEntry> {
   const name = fileNameFromURI(uri);
   const entry = await transaction('files', 'readonly', files => files.get(name));
-  if (!(entry?.content instanceof Blob) || !entry.content.size) throw new Error('This recording is unavailable in this browser.');
+  if (!(entry?.content instanceof Blob) || (!entry.content.size && !(playback && entry.videos))) {
+    throw new Error('This recording is unavailable in this browser.');
+  }
   return entry;
 }
 export async function readMeetingAudio(uri: string) { return (await readMeetingEntry(uri)).content; }

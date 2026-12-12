@@ -92,3 +92,25 @@ test('clip retained negative AAC priming without losing later speech', () => {
   assert.equal(recordingSubtitles(cues, { offsetMs: -64 }),
     '1\n00:00:00,000 --> 00:00:00,236\ncafé\n\n2\n00:00:00,436 --> 00:00:00,686\n你好\n');
 });
+
+test('a large app-owned camera movie can be remuxed without buffering the video', async () => {
+  const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
+  // A sparse ISO free box models a large video without allocating a large test fixture.
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(maxVideoBytes, 0);
+  header.write('free', 4);
+  const prefix = Buffer.concat([bytes, header]);
+  const media = {
+    size: bytes.length + maxVideoBytes,
+    async read(start, end) {
+      assert.ok(end - start < 8 * 1024 * 1024);
+      const block = Buffer.alloc(end - start);
+      if (start < prefix.length) prefix.copy(block, 0, start, Math.min(prefix.length, end));
+      return block;
+    },
+  };
+  await assert.rejects(extractSubtitleAudio(media), /256 MiB/);
+  const result = await extractSubtitleAudio(media, undefined, 'camera');
+  assert.equal(result.offsetMs, 1936);
+  assert.equal(result.durationMs, 6000);
+});

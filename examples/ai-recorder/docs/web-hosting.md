@@ -20,8 +20,10 @@ The camera and microphone stay off until individually restored. On mobile
 Web only the camera and microphone are available. Screen recording is a
 desktop Web feature. The native apps keep their existing camera behavior.
 
-Stop and save creates one Library entry. Its audio follows the existing
-playback and opt-in transcription path. The original videos stay local.
+Stop and save creates one Library entry. Open it to play the video. Switch
+between Screen and Camera on desktop without resetting the playhead.
+Transcription uses the separate audio mix after confirmation. The original
+videos stay local.
 **Download both** returns a ZIP with separate screen and camera files with
 the same audio mix. When ZIP32 cannot safely contain the recording, download
 each file separately. Mobile downloads one video. A failed write keeps the

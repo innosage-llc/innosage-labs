@@ -110,6 +110,12 @@ export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | 
     void context.close();
   }
   try {
+    // Keep the timeline running when the final microphone/system input is
+    // disconnected. Otherwise Chromium may end the sidecar at the last sample.
+    const silence = context.createConstantSource();
+    silence.offset.value = 0;
+    silence.connect(gain);
+    silence.start();
     void context.resume().catch(onFault);
     mix(mic, display?.getAudioTracks()[0]);
     encoders.push(encode(audio.stream, recordingFormat()!, onFault));

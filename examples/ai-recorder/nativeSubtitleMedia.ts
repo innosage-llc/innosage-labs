@@ -88,6 +88,6 @@ export async function pickNativeImport(directory: Directory): Promise<ImportSele
 
 // Interview clips already belong to Recorder. Read them in place and keep their stable derivative ID.
 export async function extractInterviewAudio(file: File, label: string, directory: Directory, name: string, signal: AbortSignal) {
-  const video = await extractSubtitleAudio(nativeMedia(file), signal);
+  const video = await extractSubtitleAudio(nativeMedia(file), signal, 'camera');
   await commitAudio(directory, name, label, new Uint8Array(video.buffer), video, signal);
 }

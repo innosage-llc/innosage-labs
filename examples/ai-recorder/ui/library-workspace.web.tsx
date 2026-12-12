@@ -107,7 +107,6 @@ export function WebLibraryWorkspace({
           </div>;
           const { uri, label } = item.recording;
           const { title, time, duration, imported } = webLibraryMetadata(item.recording);
-          const video = /\.(mp4|mov|m4v)$/i.test(label.trim());
           const selected = selectedUri === uri;
           const isBlocked = !selected && rowChangesBlocked;
           return <button type="button" ref={node => {
@@ -119,7 +118,7 @@ export function WebLibraryWorkspace({
             aria-label={[label, time && 'Recorded at ' + time, imported && 'Imported', duration && 'Duration ' + duration].filter(Boolean).join(', ')}
             onClick={() => { if (!isBlocked) onOpenRecording(uri); }}>
             <span className="recorder-library-recording" aria-hidden="true">
-              <LibraryRecordingIcon video={video} /><span title={title}>{title}</span>
+              <LibraryRecordingIcon video={!!item.recording.videoKind} /><span title={title}>{title}</span>
             </span>
             <span className="recorder-library-meta" aria-hidden="true">
               {time ? <><RecorderGlyph name="recording_clock" />{time}</> : imported ? 'Imported' : null}

@@ -44,7 +44,7 @@ test('iOS entry graph selects native SwiftUI adapters and never imports Compose 
     assert.ok(!file.endsWith('.android.ts') && !file.endsWith('.android.tsx'));
   }
   for (const name of ['DeviceVoiceScreens.native.tsx', 'enrollmentMedia.ts', 'NativeUpload.native.ts', 'ProSettings.tsx', 'PlaybackSeek.ios.tsx', 'RecorderSwitch.ios.tsx', 'ServiceChoice.ios.tsx',
-    'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RecordingDetailControls.ios.tsx', 'ui/GuestErasureSettings.ios.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.ios.tsx']) {
+    'ui/record-camera.ios.tsx', 'ui/interview-video.ios.tsx', 'ui/InterviewDetail.tsx', 'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RecordingDetailControls.ios.tsx', 'ui/GuestErasureSettings.ios.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.ios.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
 });
@@ -62,7 +62,7 @@ test('iOS seek uses a 0-to-duration range rather than SwiftUI default 0-to-1', (
 
 test('Android retains its Compose controls and bounded native uploader', () => {
   const files = graph('android');
-  for (const name of ['ProSettings.tsx', 'PlaybackSeek.tsx', 'RecorderSwitch.tsx', 'NativeUpload.native.ts', 'ui/RecordControl.android.tsx',
+  for (const name of ['ProSettings.tsx', 'PlaybackSeek.tsx', 'RecorderSwitch.tsx', 'NativeUpload.native.ts', 'ui/RecordControl.android.tsx', 'ui/InterviewDetail.tsx',
     'ui/recording-workspace.tsx', 'ui/RecordingDetailControls.tsx', 'ui/GuestErasureSettings.android.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }

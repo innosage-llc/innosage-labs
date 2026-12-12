@@ -1,0 +1,154 @@
+import AVFoundation
+import ImageIO
+
+// Exercise the real encoder on a Mac. No camera, microphone or user files.
+@main
+struct MovieTest {
+  static func main() async throws {
+    let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let files = try record(root)
+    try await checkLibrary(root, files: files)
+    for file in files { print(file.path) }
+  }
+
+  static func record(_ root: URL) throws -> [URL] {
+    let storage = try InterviewStorage(root: root)
+    var files: [URL] = []
+    let queue = DispatchQueue(label: "Interview test")
+    for (allowAudio, audio) in [(true, true), (false, false), (true, false)] {
+      let file = storage.newFile()
+      let movie = try InterviewMovie(file: file, transform: audio ? .identity : CGAffineTransform(rotationAngle: .pi / 2),
+                                     allowAudio: allowAudio)
+      var buf: CVPixelBuffer?
+      CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, nil, &buf)
+      let sample = buf!
+      CVPixelBufferLockBaseAddress(sample, [])
+      memset(CVPixelBufferGetBaseAddress(sample)!, 255, CVPixelBufferGetDataSize(sample))
+      CVPixelBufferUnlockBaseAddress(sample, [])
+      for i in 0..<90 {
+        let time = Double(i) / 30
+        if (30..<60).contains(i) { movie.blackout(at: time) }
+        else { movie.picture(sample, at: time) }
+        if audio && (i < 45 || i >= 75) {
+          let tone = (0..<1600).map { Int16(sin(2 * Double.pi * 440 * Double($0 + i * 1600) / 48000) * 12000) }
+          movie.sound(tone, at: time)
+        } else { movie.silence(until: time + 1.0/30) }
+        Thread.sleep(forTimeInterval: 1.0/30)
+      }
+      let done = DispatchSemaphore(value: 0)
+      movie.finish(at: 3, on: queue) { success in
+        precondition(success)
+        done.signal()
+      }
+      precondition(done.wait(timeout: .now() + 15) == .success)
+      let block = root.appendingPathComponent("Saved")
+      precondition(movie.receivedAudio == audio)
+      if files.isEmpty {
+        try Data().write(to: block)
+        do { try storage.commit(file, silent: false); fatalError("false success") } catch {}
+        let recovered = try InterviewStorage(root: root).pending()
+        precondition(recovered?.file.lastPathComponent == file.lastPathComponent && recovered?.silent == false)
+        try FileManager.default.removeItem(at: block)
+      }
+      var silent = !movie.receivedAudio
+      if allowAudio && !audio {
+        // Simulate failure before the first metadata write, then a process restart.
+        let reopened = try InterviewStorage(root: root)
+        let recovered = try reopened.pending()!
+        precondition(recovered.file.lastPathComponent == file.lastPathComponent)
+        precondition(SavedInterview.capturedAudio(recovered.file) == nil)
+        silent = recovered.silent
+        precondition(silent)
+      }
+      let saved = try storage.commit(file, silent: silent)
+      let pending = try storage.pending()
+      precondition(pending == nil)
+      files.append(saved)
+    }
+    return files
+  }
+
+  static func checkLibrary(_ root: URL, files: [URL]) async throws {
+    // Reopen with a new storage instance and exercise the same asset path as JS.
+    let storage = try InterviewStorage(root: root)
+    let manager = FileManager.default
+    let saved = files[0].deletingLastPathComponent()
+    let pending = storage.newFile()
+    let other = saved.appendingPathComponent("notes.mp4")
+    let invalid = saved.appendingPathComponent(UUID().uuidString + ".mp4")
+    let link = saved.appendingPathComponent(UUID().uuidString + ".mp4")
+    try manager.copyItem(at: files[0], to: pending)
+    try manager.copyItem(at: files[0], to: other)
+    try Data("partial".utf8).write(to: invalid)
+    try manager.createSymbolicLink(at: link, withDestinationURL: pending)
+    let videos = try await storage.savedVideos()
+    precondition(videos.map(\.id) == files.reversed().map(\.lastPathComponent))
+    let documents = root.appendingPathComponent("Documents", isDirectory: true)
+    let derivatives = documents.appendingPathComponent("recorder-interview-audio", isDirectory: true)
+    let missing = try await storage.savedVideoUri(pending.lastPathComponent, documents: documents)
+    precondition(missing == nil && !manager.fileExists(atPath: documents.path))
+    let noSpeech = try await storage.prepareAudio(files[2].lastPathComponent, documents: documents)
+    precondition(noSpeech == nil && !manager.fileExists(atPath: documents.path))
+    // A legacy Saved movie has no flag. It remains accessible with its AAC.
+    let legacy = saved.appendingPathComponent(UUID().uuidString + ".mp4")
+    try Data(contentsOf: files[0]).write(to: legacy)
+    let reopened = await storage.savedVideo(legacy.lastPathComponent)
+    precondition(SavedInterview.capturedAudio(legacy) == nil && reopened?.hasAudio == true)
+    try manager.removeItem(at: legacy)
+    // Add a sparse free-space box. A movie over 256 MiB must not require
+    // loading or copying the picture stream into JS to prepare its audio.
+    let original = files[0]
+    let handle = try FileHandle(forWritingTo: original)
+    let end = try handle.seekToEnd()
+    try handle.write(contentsOf: Data([0x10, 0, 0, 0, 0x66, 0x72, 0x65, 0x65]))
+    try handle.truncate(atOffset: end + 256 * 1024 * 1024)
+    try handle.close()
+    let extraction = root.appendingPathComponent("Extraction", isDirectory: true)
+    let first = try await storage.prepareAudio(original.lastPathComponent, documents: extraction)
+    let second = try await storage.prepareAudio(original.lastPathComponent, documents: extraction)
+    precondition(first != nil && first == second)
+    let removalTarget = saved.appendingPathComponent(UUID().uuidString + ".mp4")
+    try manager.copyItem(at: files[2], to: removalTarget)
+    let rejectedLink = try storage.removeVideo(link.lastPathComponent)
+    let rejectedEscape = try storage.removeVideo("../Pending/" + pending.lastPathComponent)
+    let removed = try storage.removeVideo(removalTarget.lastPathComponent)
+    let retried = try storage.removeVideo(removalTarget.lastPathComponent)
+    precondition(!rejectedLink && !rejectedEscape && removed && retried)
+    precondition(!manager.fileExists(atPath: removalTarget.path) && manager.fileExists(atPath: pending.path))
+    for _ in 0..<2 {
+      let source = try await storage.savedVideoUri(files[0].lastPathComponent, documents: documents)
+      let excluded = try derivatives.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+      let contents = try manager.contentsOfDirectory(atPath: derivatives.path)
+      precondition(source == files[0].absoluteString && excluded == true && contents.isEmpty)
+    }
+    try manager.removeItem(at: derivatives)
+    try manager.createSymbolicLink(at: derivatives, withDestinationURL: saved)
+    do {
+      _ = try await storage.savedVideoUri(files[0].lastPathComponent, documents: documents)
+      fatalError("followed audio directory link")
+    } catch {}
+    for (index, file) in files.enumerated() {
+      guard let video = await storage.savedVideo(file.lastPathComponent),
+            let poster = await video.poster(), poster.hasPrefix("data:image/jpeg;base64,"),
+            let bytes = Data(base64Encoded: String(poster.dropFirst("data:image/jpeg;base64,".count))),
+            let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+            let frame = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fatalError("missing movie or poster") }
+      precondition(video.url == file && video.createdAt > 1_000_000_000_000)
+      precondition(video.hasAudio == (index == 0) && abs(video.durationMs - 3000) < 50)
+      precondition(max(frame.width, frame.height) <= 720 && (frame.width > frame.height) == (index == 0))
+    }
+    for id in [pending.lastPathComponent, other.lastPathComponent, invalid.lastPathComponent,
+               link.lastPathComponent, files[0].absoluteString, files[0].path,
+               "../Pending/" + pending.lastPathComponent, "nested/" + files[0].lastPathComponent] {
+      let rejected = await storage.savedVideo(id)
+      precondition(rejected == nil)
+    }
+    for file in [link, invalid, other, pending] { try manager.removeItem(at: file) }
+
+    let redirected = try InterviewStorage(root: root.appendingPathComponent("redirected", isDirectory: true))
+    try manager.createSymbolicLink(at: redirected.root.appendingPathComponent("Saved"), withDestinationURL: saved)
+    let hidden = try await redirected.savedVideos()
+    let inaccessible = await redirected.savedVideo(files[0].lastPathComponent)
+    precondition(hidden.isEmpty && inaccessible == nil)
+  }
+}
