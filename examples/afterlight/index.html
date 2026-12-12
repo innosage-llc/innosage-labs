@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#080c18" />
+    <title>Afterlight • A drive in four directions</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body data-mode="cover">
+    <script type="application/json" id="package">
+      __AFTERLIGHT_PACKAGE__
+    </script>
+    <video id="video" preload="auto" playsinline muted hidden></video>
+    <main id="theater" aria-label="Afterlight • interactive film">
+      <canvas id="street"></canvas><canvas id="cloud"></canvas><canvas id="trail"></canvas>
+      <div id="filter"></div>
+      <div id="gesture" aria-label="Drag to look around or orbit"></div>
+      <div id="wipe" hidden><b>‹ ›</b></div>
+      <div id="quad" hidden><span>Front</span><span>Right</span><span>Rear</span><span>Left</span></div>
+    </main>
+    <header>
+      <button id="home" aria-label="Return to title" title="Return to title">
+        <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <circle cx="24" cy="24" r="22" stroke="currentColor" stroke-width="1.2" />
+          <path
+            d="M6 25a18 18 0 0 1 36 0zm.5 2.5h35l-1.2 3H7.7zm3 5.5h29l-2.4 3H12zm6 5.5h17q-8.5 5.5-17 0Z"
+            fill="currentColor"
+          />
+        </svg>
+        <span id="brand">AFTERLIGHT</span>
+      </button>
+      <nav id="modes" aria-label="Mode">
+        <button id="film">Film</button><button id="free">Explore</button>
+      </nav>
+      <div class="tools">
+        <button id="audio" aria-label="Toggle soundtrack" aria-pressed="false" title="Sound · M">
+          <i></i><i></i><i></i><i></i><i></i><span>Sound off</span>
+        </button>
+        <button id="info" aria-label="About and controls" title="About and controls">i</button>
+        <button id="expand" aria-label="Toggle full screen" title="Full screen · F">
+          <svg viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M3 15V21H9M15 21H21V15" /></svg>
+        </button>
+      </div>
+    </header>
+    <section id="cover">
+      <div class="small"><b></b>A drive in four directions</div>
+      <h1>Afterlight</h1>
+      <p id="intro">When the car stops, the city comes apart in light.</p>
+      <div class="actions">
+        <button id="start" class="start">
+          <svg viewBox="0 0 24 24"><path d="M6 3L21 12L6 21Z" /></svg><span>Play film</span
+          ><em>00:46</em>
+        </button>
+        <button id="explore">Explore freely <span>↗</span></button>
+      </div>
+    </section>
+    <aside id="edition" class="small"></aside>
+    <section id="player">
+      <div id="filmText">
+        <div class="small"><b></b><span id="chapter"></span></div>
+        <h2 id="caption"></h2>
+      </div>
+      <div id="explorer">
+        <nav id="views" aria-label="Exploration view">
+          <button data-view="street">Street</button><button data-view="grid">Four views</button
+          ><button data-view="space">Point cloud</button><button data-view="route">Route</button>
+        </nav>
+        <div id="stats"><span id="speed"></span> km/h &nbsp; <span id="distance"></span> m</div>
+        <nav id="directions" aria-label="Camera">
+          <button data-direction="3">Left</button><button data-direction="0">Front</button
+          ><button data-direction="1">Right</button><button data-direction="2">Rear</button>
+        </nav>
+        <nav id="shots" aria-label="Reconstructed passages">
+          <button data-shot="0">First turn</button><button data-shot="1">Last light</button
+          ><button id="compare">Compare</button><button id="reset">Reset</button>
+        </nav>
+      </div>
+      <div id="legend" class="small"></div>
+      <div id="control">
+        <button id="play" title="Play or pause · Space" aria-label="Play">
+          <svg viewBox="0 0 24 24"><path id="playShape" d="M6 3L21 12L6 21Z" /></svg>
+        </button>
+        <span id="time">00:00</span>
+        <div id="rail">
+          <div id="progress"></div>
+          <div id="marks"></div>
+          <input type="range" id="seek" step="0.01" aria-label="Seek, seconds" />
+        </div>
+        <span id="total">00:46</span
+        ><button id="again" title="Restart" aria-label="Restart">
+          <svg viewBox="0 0 24 24"><path d="M3.4 11a8.8 8.8 0 1 1 2 7M3 4v7h7" /></svg>
+        </button>
+      </div>
+    </section>
+    <div id="fallback" role="status" hidden></div>
+    <div id="wait" role="status">Opening the city…</div>
+    <dialog id="about">
+      <button class="close" aria-label="Close">×</button>
+      <div class="small"><b></b>Field notes</div>
+      <h2>Afterlight</h2>
+      <p id="aboutText"></p>
+      <p id="instructions">
+        Play the film or explore the drive. Drag the street to look around. In Point cloud, drag to
+        orbit, pinch or scroll to zoom, and choose Compare to move the split between the street and the
+        points.
+      </p>
+      <p>
+        Space plays or pauses. Use ← and → to seek, M for sound, F for full screen and Esc to return.
+      </p>
+      <label><input id="quiet" type="checkbox" /> Reduce motion</label>
+      <label id="recorded" hidden
+        ><input id="sourceAudio" type="checkbox" /> Use original sound in Explore</label
+      >
+      <button class="start done">Back to Afterlight</button>
+    </dialog>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
