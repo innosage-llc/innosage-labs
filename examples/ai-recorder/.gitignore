@@ -14,3 +14,5 @@ modules/recorder-voice/vendor/
 
 public/voice-assets/
 public/voice-assets.preparing-*/
+
+!modules/recorder-media-probe/ios/

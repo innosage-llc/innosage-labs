@@ -1,0 +1,107 @@
+import { extractSubtitleAudio, type SubtitleMedia } from './subtitleVideo.ts';
+import { subtitleMediaMessage } from './subtitleMediaErrors.ts';
+import type { CapturePhase } from './ui/navigation';
+
+export type ExtractedAudio = Awaited<ReturnType<typeof extractSubtitleAudio>>;
+export type ImportSelection = {
+  name: string;
+  media: SubtitleMedia;
+  // Decode a bounded sample independently of the user's player. If supplied,
+  // inspect the remuxed M4A and preserve its movie timing when committing.
+  probe(video: ExtractedAudio | undefined, signal: AbortSignal): Promise<{ decoded: boolean; durationMillis?: number }>;
+  commit(id: string, video: ExtractedAudio | undefined, durationMillis: number | undefined, signal: AbortSignal): Promise<void>;
+  dispose?(): void;
+};
+
+export const importSaved = 'Audio imported to this device.';
+const errors = {
+  unsupported: 'Choose a non-empty M4A, MP4 or MOV file.',
+  unavailable: 'Could not read this media file. Choose a supported file and try again.',
+  malformed: 'Choose a playable audio-only M4A file.',
+  videoTrack: 'Choose an audio-only M4A file. This file contains video or has no audio track.',
+  saveFailed: 'Could not import the audio. Check available storage and try again.',
+};
+export type ImportResult =
+  | { kind: 'saved'; id: string; message: string }
+  | { kind: 'cancelled'; message: '' }
+  | { kind: keyof typeof errors | 'videoError'; message: string };
+
+export function libraryImportAction(phase: CapturePhase, blocked: boolean, start: () => void, cancel: () => void) {
+  const importing = phase === 'importing';
+  const disabled = blocked || (!importing && phase !== 'idle');
+  return {
+    label: importing ? 'Cancel import' : 'Import audio',
+    importing, disabled, onPress: () => { if (!disabled) (importing ? cancel : start)(); },
+  };
+}
+export type LibraryImportAction = ReturnType<typeof libraryImportAction>;
+
+async function checkM4a(media: SubtitleMedia, signal: AbortSignal) {
+  const header = await media.read(0, Math.min(media.size, 12));
+  if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') return 'malformed';
+  const { Input, CustomSource, MP4, EncodedPacketSink } = await import('mediabunny');
+  const source = new CustomSource({
+    getSize: () => media.size,
+    read: (start, end) => { signal.throwIfAborted(); return media.read(start, end); },
+  });
+  const input = new Input({ formats: [MP4], source });
+  try {
+    const audio = await input.getPrimaryAudioTrack();
+    if ((await input.getVideoTracks()).length) return 'videoTrack';
+    if (!audio || !(await new EncodedPacketSink(audio).getFirstPacket())) return 'malformed';
+  } catch {
+    signal.throwIfAborted();
+    return 'malformed';
+  } finally { input.dispose(); }
+}
+
+type ImportOptions = {
+  attempt: { current: AbortController | null };
+  pick(signal: AbortSignal): Promise<ImportSelection | undefined>;
+  uuid(): string;
+  setBusy(busy: boolean): void;
+};
+
+// Claim before opening the picker, including before React can render again.
+// The adapter's commit is the point of no return. A late cancel cannot undo it.
+export async function importLibraryMedia({ attempt, pick, uuid, setBusy }: ImportOptions): Promise<ImportResult | undefined> {
+  if (attempt.current) return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  attempt.current = controller;
+  let selection: ImportSelection | undefined;
+  let saving = false;
+  const cancelled = { kind: 'cancelled', message: '' } as const;
+  try {
+    setBusy(true);
+    selection = await pick(signal);
+    if (!selection || signal.aborted) return cancelled;
+    const { name, media } = selection;
+    if (!media.size || !/\.(m4a|mp4|mov)$/i.test(name)) return { kind: 'unsupported', message: errors.unsupported };
+    let video: ExtractedAudio | undefined;
+    if (/\.m4a$/i.test(name)) {
+      const issue = await checkM4a(media, signal);
+      signal.throwIfAborted();
+      if (issue) return { kind: issue, message: errors[issue] };
+    } else {
+      try { video = await extractSubtitleAudio(media, signal); }
+      catch (error) { return signal.aborted ? cancelled : { kind: 'videoError', message: subtitleMediaMessage(error) }; }
+    }
+    signal.throwIfAborted();
+    const evidence = await selection.probe(video, signal);
+    signal.throwIfAborted();
+    if (!evidence.decoded) return { kind: 'malformed', message: errors.malformed };
+    const id = 'Import-' + Date.now() + '-' + uuid() + '.m4a';
+    saving = true;
+    await selection.commit(id, video, evidence.durationMillis, signal);
+    return { kind: 'saved', id, message: importSaved };
+  } catch {
+    if (signal.aborted) return cancelled;
+    const kind = saving ? 'saveFailed' : 'unavailable';
+    return { kind, message: errors[kind] };
+  } finally {
+    try { selection?.dispose?.(); } catch { /* A picker cache error cannot change the commit outcome. */ }
+    attempt.current = null;
+    setBusy(false);
+  }
+}

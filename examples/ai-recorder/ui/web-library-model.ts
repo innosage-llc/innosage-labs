@@ -1,13 +1,11 @@
-import { libraryRecordingMetadata, recordingDate, type RecordingSummary } from './recording-display';
+import { libraryRecordingMetadata, orderedLibraryRows, type RecordingSummary } from './recording-display';
 
 export type WebLibraryItem =
   | { kind: 'day'; key: string; date: Date | undefined; first: boolean }
   | { kind: 'recording'; key: string; recording: RecordingSummary };
 
 export function webLibraryItems(recordings: readonly RecordingSummary[]): WebLibraryItem[] {
-  const sorted = recordings.map(recording => ({ recording, date: recordingDate(recording.createdAt) }))
-    .sort((a, b) => (b.date?.getTime() ?? -Infinity) - (a.date?.getTime() ?? -Infinity)
-      || (a.recording.uri < b.recording.uri ? -1 : a.recording.uri > b.recording.uri ? 1 : 0));
+  const sorted = orderedLibraryRows(recordings);
   const items: WebLibraryItem[] = [];
   let previousDay: string | undefined;
 

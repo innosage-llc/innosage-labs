@@ -66,7 +66,7 @@ export function WebLibraryWorkspace({
     },
   }));
   const importButton = importAction ? <ActionButton
-    title={importAction.importing ? 'Cancel import' : 'Import audio'}
+    title={importAction.label}
     icon="download" onPress={importAction.onPress} disabled={importAction.disabled} fullWidth={false} variant="outlined"
   /> : null;
   return <div data-testid="web-library-workspace" className={'recorder-library' + (detail ? ' recorder-library--detail' : '')}>

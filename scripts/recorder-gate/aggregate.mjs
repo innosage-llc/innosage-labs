@@ -13,8 +13,8 @@ export async function aggregate({ source, candidate, paths, output, targets }, g
       for (const platform of PLATFORMS) {
         const out = join(output, platform); mkdirSync(out, { recursive: true });
         try {
-          const result = await gate({ platform, source, candidate, output: out, targets });
-          validatePlatform(result, candidate, platform); receipt.platforms[platform] = result;
+          const result = await gate({ platform, source, candidate, output: out, targets, impact });
+          validatePlatform(result, candidate, platform, impact); receipt.platforms[platform] = result;
         } catch (error) { receipt.platforms[platform] = { status: 'FAIL', error: error.message }; }
       }
       requireThat(PLATFORMS.every(p => receipt.platforms[p]?.status === 'PASS'), 'one or more platform gates incomplete or failed');

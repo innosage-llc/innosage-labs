@@ -9,11 +9,11 @@ import { iosObservation } from './ios.mjs';
 import { webObservation } from './web.mjs';
 import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
 
-export async function platformGate({ platform, source, candidate, output, targets = {}, fault }) {
+export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault }) {
   const receipt = { platform, candidate, status: 'FAIL', stage: 'preflight', commands: [], fault: { requested: fault ?? null, applied: false } };
   const onFault = () => { receipt.fault.applied = true; };
   const app = join(source, appPath);
-  let uuid;
+  let uuid, built;
   let testsStopped = true;
   function command(cmd, args, options = {}) {
     const entry = { command: cmd, args: args.map(a => String(a).replaceAll(source, '<candidate>').replaceAll(output, '<evidence>')), stage: receipt.stage };
@@ -57,10 +57,10 @@ export async function platformGate({ platform, source, candidate, output, target
       requireThat(['arm64-v8a', 'x86_64'].includes(abi), 'unsupported emulator ABI');
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'android', '--no-install']);
       command('./android/gradlew', ['-p', 'android', 'app:assembleRelease', '--offline', '--no-daemon', `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false', ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : [])]);
-      const apk = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
-      requireThat(/assets\/index.android.bundle/.test(command('unzip', ['-l', apk])), 'embedded Android JS missing');
-      receipt.artifact = artifact(apk);
-      receipt.stage = 'launch-observe'; Object.assign(receipt, await androidObservation({ command, asyncCommand, output, serial: targets.android, apk, fault, onFault }));
+      built = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
+      requireThat(/assets\/index.android.bundle/.test(command('unzip', ['-l', built])), 'embedded Android JS missing');
+      receipt.artifact = artifact(built);
+      receipt.stage = 'launch-observe'; Object.assign(receipt, await androidObservation({ command, asyncCommand, output, serial: targets.android, apk: built, fault, onFault }));
     } else if (platform === 'ios') {
       requireThat(/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[\d-]+$/.test(targets.iosRuntime ?? ''), 'explicit installed iOS runtime required');
       const runtime = JSON.parse(command('xcrun', ['simctl', 'list', 'runtimes', '-j'], { timeout: 10000 })).runtimes.find(r => r.identifier === targets.iosRuntime && r.isAvailable);
@@ -80,7 +80,7 @@ export async function platformGate({ platform, source, candidate, output, target
       const derived = join(output, 'derived');
       // Let Xcode embed this app’s own simulated keychain identity for the preference test.
       command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGN_IDENTITY=-']);
-      const built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
+      built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe';
@@ -94,12 +94,20 @@ export async function platformGate({ platform, source, candidate, output, target
         '-resultBundlePath', join(output, 'settings.xcresult')]);
       requireThat(/testDefaultSurvivesRelaunch.*passed/.test(settingsLog), 'Settings persistence test did not pass');
     } else if (platform === 'web') {
-      receipt.stage = 'build'; const directory = join(output, 'export');
-      command(process.execPath, ['scripts/export-browser.mjs', '--output-dir', directory], { env: { RECORDER_GATE_OFFLINE: '1' } });
-      receipt.artifact = artifact(directory);
-      receipt.stage = 'launch-observe'; Object.assign(receipt, await webObservation({ source, directory, output, fault, onFault }));
+      receipt.stage = 'build'; built = join(output, 'export');
+      command(process.execPath, ['scripts/export-browser.mjs', '--output-dir', built], { env: { RECORDER_GATE_OFFLINE: '1' } });
+      receipt.artifact = artifact(built);
+      receipt.stage = 'launch-observe'; Object.assign(receipt, await webObservation({ source, directory: built, output, fault, onFault }));
     } else throw new Error('unknown platform');
     requireThat(!fault, 'controlled fault unexpectedly survived the observation');
+    if (impact.libraryImport) {
+      receipt.stage = 'library-import';
+      const { observeImport } = await import('./import-test/observe.mjs');
+      receipt.libraryImport = await observeImport({
+        platform, command, source, output, candidate, artifact: receipt.artifact, built,
+        uuid, derived: join(output, 'derived'), serial: targets.android,
+      });
+    }
     receipt.screenshots = (platform === 'web' ? ['desktop.png','narrow.png'] : ['screen.png']).map(name => {
       const bytes=readFileSync(join(output,name));
       requireThat(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])), 'screenshot is not a PNG');

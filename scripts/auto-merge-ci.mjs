@@ -41,7 +41,8 @@ export async function mergeCandidate({ candidate, review, output, targets }, dep
     requireThat(receipt.startup?.status === 'PASS' && sameCandidate(receipt.startup.candidate ?? {}, candidate), 'startup gate incomplete or stale');
     // Independently validate aggregate completeness at the merge boundary.
     const { recorderImpact, PLATFORMS, validatePlatform } = await import('./recorder-gate/core.mjs');
-    if (recorderImpact(paths).affected) for (const p of PLATFORMS) validatePlatform(receipt.startup.platforms?.[p], candidate, p);
+    const impact = recorderImpact(paths);
+    if (impact.affected) for (const p of PLATFORMS) validatePlatform(receipt.startup.platforms?.[p], candidate, p, impact);
     deps.sourceIdentity(source, candidate); deps.clean(); requireThat(deps.head() === candidate.head, 'local head changed during gates');
     const current = deps.snapshot(candidate.repo, candidate.pr);
     requireThat(current.draft === false, 'PR became draft or readiness is unknown');

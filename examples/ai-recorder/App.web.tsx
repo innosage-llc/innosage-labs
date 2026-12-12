@@ -1,4 +1,3 @@
-import type { ChangeEvent } from 'react';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -8,9 +7,9 @@ import { useMeetingAudio } from './useMeetingAudio.web';
 import {
   copyMeetingForTranscription,
   deleteMeeting,
-  importMeeting,
+  pickBrowserImport,
 } from './meetingLibrary.web';
-import { subtitleMediaMessage } from './subtitleMediaErrors';
+import { importLibraryMedia, libraryImportAction } from './libraryImport';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings.web';
 import { BrowserRecordingDetail, downloadRecordingBlob } from './browser-recording-detail.web';
@@ -104,7 +103,6 @@ function RecorderWebScreen() {
   const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const importingRef = useRef(false);
   const importAttempt = useRef<AbortController | null>(null);
   useEffect(() => () => importAttempt.current?.abort(), []);
   const deletingRef = useRef(false);
@@ -322,40 +320,20 @@ function RecorderWebScreen() {
     acknowledgeDownloadedCopy();
   }
 
-  function handleImportPress() {
-    if (phase !== 'idle' || importingRef.current || deletingRef.current || (selectedUri && !detailNavigation.current?.canSwitch())) {
-      return;
-    }
+  async function handleImportPress() {
     const input = fileInputRef.current;
-    if (!input) return;
-    input.value = '';
-    input.click();
-  }
-
-  async function handleImportFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    if (phase !== 'idle' || importingRef.current || deletingRef.current) return;
-    importingRef.current = true;
-    const controller = new AbortController();
-    importAttempt.current = controller;
-    setImporting(true);
+    if (!input || phase !== 'idle' || deletingRef.current || (selectedUri && !detailNavigation.current?.canSwitch())) return;
     setLibraryNotice(undefined);
-    try {
-      await importMeeting(file, controller.signal);
-      await refresh();
-      setLibraryNotice({
-        text: 'Audio imported to this device.',
-        tone: 'success',
-      });
-    } catch (error) {
-      if (!controller.signal.aborted) setLibraryNotice({ text: subtitleMediaMessage(error), tone: 'error' });
-    } finally {
-      importingRef.current = false;
-      importAttempt.current = null;
-      setImporting(false);
+    const result = await importLibraryMedia({
+      attempt: importAttempt, pick: signal => pickBrowserImport(input, signal),
+      uuid: () => crypto.randomUUID(), setBusy: setImporting,
+    });
+    if (!result || result.kind === 'cancelled') return;
+    if (result.kind === 'saved') {
+      try { await refresh(); }
+      catch { setLibraryNotice({ text: 'Audio imported. Reopen Library to refresh the list.', tone: 'info' }); return; }
     }
+    setLibraryNotice({ text: result.message, tone: result.kind === 'saved' ? 'success' : 'error' });
   }
 
   async function copyRecordingForTranscript(sourceUri: string, plainRevision?: string) {
@@ -415,14 +393,9 @@ function RecorderWebScreen() {
   const showLibraryNotice = Boolean(
     libraryNotice && destination === 'library'
   );
-  const showLibraryImport =
-    destination === 'library';
-  const libraryImport = showLibraryImport
-    ? {
-        importing,
-        disabled: phase !== 'idle' || deleting || (!!selectedUri && detailControls.locked),
-        onPress: importing ? () => importAttempt.current?.abort() : handleImportPress,
-      }
+  const libraryImport = destination === 'library'
+    ? libraryImportAction(importing ? 'importing' : phase, deleting || (!!selectedUri && detailControls.locked),
+        handleImportPress, () => importAttempt.current?.abort())
     : undefined;
   const helperText = recordHelperText(available, phase, captureLabel, setup.surface);
   const recordDisabled = phase === 'idle' && (setup.checking || setup.disconnected);
@@ -455,9 +428,6 @@ function RecorderWebScreen() {
         aria-hidden="true"
         tabIndex={-1}
         style={{ display: 'none' }}
-        onChange={event => {
-          void handleImportFileChange(event);
-        }}
       />
       {showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}
       {phase === 'recording' && destination !== 'record' ? (
