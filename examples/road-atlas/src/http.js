@@ -15,6 +15,10 @@ const actions = new Set([
   'review',
   'withdraw',
   'deleteDrive',
+  'offerScene',
+  'readScene',
+  'reviewScene',
+  'removeScene',
 ])
 const limit = 8192
 export const headers = {

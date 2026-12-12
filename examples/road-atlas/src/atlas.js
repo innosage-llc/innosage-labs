@@ -1,3 +1,4 @@
+import { cells } from './scene.js'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
@@ -129,6 +130,12 @@ const tables = [
     status TEXT NOT NULL CHECK(status IN ('private','pending','approved','returned','removed')),
     reason TEXT, license TEXT, reviewer TEXT REFERENCES atlas_members(id),
     PRIMARY KEY(visit_id,revision)
+  )`,
+  `CREATE TABLE IF NOT EXISTS atlas_scenes (
+    visit_id TEXT PRIMARY KEY REFERENCES atlas_visits(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, offer TEXT UNIQUE NOT NULL, bits TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','approved')),
+    license TEXT NOT NULL CHECK(license='pilot-view-v1'), reviewer TEXT REFERENCES atlas_members(id)
   )`,
   'CREATE INDEX IF NOT EXISTS atlas_by_owner ON atlas_drives(owner)',
   'CREATE INDEX IF NOT EXISTS atlas_by_drive ON atlas_visits(drive_id)',
@@ -364,6 +371,20 @@ export class Atlas {
           ).map(publicVisit)
         : []
     const live = this.sql(visitQuery + ' WHERE ' + published + ' ORDER BY v.rowid').map(publicVisit)
+    const scenes = new Map(
+      this.sql(
+        `SELECT s.visit_id, s.revision,s.offer,s.status
+      FROM atlas_scenes s JOIN atlas_visits v ON s.visit_id=v.id AND s.revision=v.published
+      JOIN atlas_drives d ON d.id=v.drive_id
+      WHERE s.status='approved' OR d.owner=? OR ?='reviewer'`,
+        actor.id,
+        actor.role,
+      ).map((row) => [row.visit_id, row]),
+    )
+    for (const row of [...mine, ...live]) {
+      const item = scenes.get(row.id)
+      if (item) row.scene = { offer: item.offer, revision: item.revision, status: item.status }
+    }
     return { me: identity(actor), drives, mine, queue, live }
   }
 
@@ -494,6 +515,65 @@ export class Atlas {
     }
   }
 
+  scene(action, body, actor) {
+    const adding = action === 'offerScene',
+      deciding = action === 'reviewScene'
+    shape(body, [
+      'id',
+      'base',
+      ...(adding ? ['bits', 'license', 'consent'] : ['offer']),
+      ...(deciding ? ['decision'] : []),
+    ])
+    const { id, base, offer } = body
+    version(base)
+    check(uuid(id), 'Invalid observation id.')
+    const live = this.one(visitQuery + ' WHERE v.id=? AND ' + published, id)
+    if (!live) missing()
+    const owner = live.owner === actor.id,
+      reviewer = actor.role === 'reviewer'
+    if (adding) {
+      if (!owner) missing()
+      if (live.revision !== base || this.ownedVisit(id, actor).revision !== base) stale()
+      check(body.consent === true && body.license === 'pilot-view-v1', 'Approve pilot viewing separately.')
+      try {
+        cells(body.bits)
+      } catch {
+        fail(400, 'Invalid coarse geometry.')
+      }
+      if (this.one('SELECT 1 FROM atlas_scenes WHERE visit_id=?', id))
+        conflict('Remove the current scene before offering another.')
+      this.sql(
+        "INSERT INTO atlas_scenes(visit_id,revision,offer,bits,license,status) VALUES (?,?,?,?,?,'pending')",
+        id,
+        base,
+        randomUUID(),
+        body.bits,
+        body.license,
+      )
+      return {}
+    }
+    check(uuid(offer), 'Invalid scene id.')
+    const row = this.one(
+      'SELECT * FROM atlas_scenes WHERE visit_id=? AND revision=? AND offer=?',
+      id,
+      base,
+      offer,
+    )
+    if (!row || live.revision !== base || (!owner && !reviewer && row.status !== 'approved')) missing()
+    if (action === 'readScene') return { bits: row.bits, license: row.license }
+    if (deciding) {
+      if (!reviewer || owner) fail(403, 'Another reviewer must check the scene.')
+      if (row.status !== 'pending') stale()
+      check(['approve', 'return'].includes(body.decision), 'Choose approve or return.')
+      if (body.decision === 'approve') {
+        this.sql("UPDATE atlas_scenes SET status='approved',reviewer=? WHERE offer=?", actor.id, offer)
+        return {}
+      }
+    } else if (!owner && !reviewer) fail(403, 'Only the author or a reviewer can remove this scene.')
+    this.sql('DELETE FROM atlas_scenes WHERE offer=?', offer)
+    return {}
+  }
+
   review(body, actor) {
     if (actor.role !== 'reviewer') fail(403, 'Reviewer access required.')
     shape(body, ['id', 'base', 'decision', 'reason'])
@@ -520,6 +600,7 @@ export class Atlas {
         base,
         row.revision,
       )
+      this.sql('DELETE FROM atlas_scenes WHERE visit_id=?', id)
       this.sql('UPDATE atlas_visits SET published=NULL WHERE id=? AND published=?', id, base)
       return {}
     }
@@ -527,6 +608,7 @@ export class Atlas {
     if (row.revision !== base || row.status !== 'pending' || row.license !== CC_BY) stale()
     if (decision === 'approve') {
       this.uniquePlace(JSON.parse(row.snapshot), row.drive_id, id)
+      this.sql('DELETE FROM atlas_scenes WHERE visit_id=?', id)
       this.sql('UPDATE atlas_visits SET published=? WHERE id=? AND revision=?', base, id, base)
     }
     this.sql(
@@ -545,6 +627,7 @@ export class Atlas {
     version(body.base)
     const prior = this.ownedVisit(body.id, actor)
     if (prior.revision !== body.base) stale()
+    this.sql('DELETE FROM atlas_scenes WHERE visit_id=?', body.id)
     this.sql('DELETE FROM atlas_versions WHERE visit_id=?', body.id)
     this.sql('DELETE FROM atlas_visits WHERE id=?', body.id)
     return {}
@@ -599,6 +682,11 @@ export class Atlas {
         return { data: this.history(body, actor) }
       case 'review':
         return { data: this.review(body, actor) }
+      case 'readScene':
+      case 'offerScene':
+      case 'reviewScene':
+      case 'removeScene':
+        return { data: this.scene(action, body, actor) }
       case 'withdraw':
         return { data: this.withdraw(body, actor) }
       case 'deleteDrive':

@@ -1,6 +1,6 @@
 {
   "name": "@innosage-labs/road-atlas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +9,9 @@
   "scripts": {
     "start": "node src/local.js",
     "test": "node --test test/*.test.js",
+    "model": "node tools/model.js",
+    "check:model": "node tools/check-model.js",
+    "check:release": "node tools/check-release.js",
     "check:browser": "node test/browser.js",
     "check:immersion": "node test/immersion.js",
     "check:first-drive": "node tools/check-first-drive.js",

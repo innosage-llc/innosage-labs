@@ -8,7 +8,7 @@ For a disposable local trial, run `npm start` from this directory. Node binds on
 
 ### Hosting a new isolated pilot
 
-1. Run `npm ci`, `npm test` and `npm run check:browser`. Package the application with `node src/bundle.js`. It writes just four ES modules to `.local/build/`. Review [the file allowlist](src/files.js).
+1. Run `npm ci`, `npm test` and `npm run check:browser`. Package the application with `node src/bundle.js`. It writes five ES modules to `.local/build/`. Review [the file allowlist](src/files.js).
 2. Generate a **new** high-entropy one-time code for that pilot on the operator's machine. The following command creates a mode-0600 file and prints only its SHA-256 digest. Exclusive creation protects an existing file. Keep the code offline.
    ```sh
    node --input-type=module <<'JS'
@@ -19,7 +19,7 @@ For a disposable local trial, run `npm start` from this directory. Node binds on
    console.log(createHash('sha256').update(code).digest('hex'))
    JS
    ```
-3. In the intended Cloudflare account, use a **new** Worker name and a dedicated namespace. Use [Worker multipart upload](https://developers.cloudflare.com/workers/configuration/multipart-upload-metadata/) to upload only `worker.js`, `http.js`, `atlas.js` and `assets.js` as `application/javascript+module`. Pass a metadata part like the following, substituting the digest. Never upload the enrollment code. Provisioning uses the operator's own authenticated tooling. This repository contains no deployment credentials or automatic release workflow.
+3. In the intended Cloudflare account, use a **new** Worker name and a dedicated namespace. Use [Worker multipart upload](https://developers.cloudflare.com/workers/configuration/multipart-upload-metadata/) to upload only `worker.js`, `http.js`, `atlas.js`, `scene.js` and `assets.js` as `application/javascript+module`. Pass a metadata part like the following, substituting the digest. Never upload the enrollment code. Provisioning uses the operator's own authenticated tooling. This repository contains no deployment credentials or automatic release workflow.
    ```json
    {
      "main_module": "worker.js",
@@ -44,6 +44,14 @@ See [SQLite-backed Durable Object storage](https://developers.cloudflare.com/dur
 - The service stores hashes of random keys, sessions and invitations. The access key is a persistent bearer credential. Confirm you saved it before closing the key screen. Replace a known key from the account menu to invalidate the old one and all other sessions. There is no email reset. If a key is lost, suspend that account, remove disputed reports and issue a replacement account only after out-of-band verification. Alias and history will not transfer. Protect the first reviewer key separately.
 - Reviewers can suspend contributors. Only the first reviewer can suspend or reinstate another reviewer. Suspending revokes their sessions and unused invitations. Audit submissions and remove inappropriate records separately. Reinstating enables the same account key, so avoid reinstating a compromised key. Anyone with reviewer rights can invite reviewers. Grant that role sparingly.
 - The server checks role, ownership, allowed fields, placement precision, explicit consent and current version. Requests use same-origin JSON, an 8 KiB body cap, secure HttpOnly cookies on HTTPS and best-effort minute windows per network address. Counters reset when the service instance restarts and may affect shared networks. They are insufficient as an open-enrollment abuse control.
+
+## Optional 3D review
+
+The app stores at most one 4,096-byte occupancy grid per approved visit as canonical Base64 in the same protected SQLite database. The existing 8 KiB request cap applies. `pilot-view-v1` allows pilot storage, independent review and member viewing after approval. It is separate from the report license. Only the owner and reviewers can retrieve pending bytes. Ordinary snapshots and report exports never include grid bytes.
+
+Check the place, depicted structures, potential sensitive details and relevance. Reject when in doubt. Format validation and a short text-marker check cannot guarantee privacy or prove provenance. An owner or reviewer can remove the grid without removing the visit. Replacing the published revision drops the old grid. A reviewer cannot decide their own submission. Re-submission generates a fresh offer ID. A link with an old ID cannot read or approve a new grid.
+
+Before rollout, exercise the isolated Worker tests and record the active version and namespace. Upgrade in place. To roll back, keep the same namespace and restore the last compatible code version. Once any scenes exist, keep the scene-aware deletion logic in a rollback build. Older code may leave stale rows or hide removal controls. Never change a cohort's access or publish a scene during a smoke check.
 
 ## Retention and incident response
 

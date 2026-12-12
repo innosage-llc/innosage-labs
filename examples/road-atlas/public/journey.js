@@ -125,7 +125,7 @@ function paintRoute(ctx, view, route, segments, now, dpr) {
   return hit
 }
 
-export function mountJourney(root, { route, segments, points }, seek, signal, rear, pause) {
+export function mountJourney(root, { route, segments, points, relative }, seek, signal, rear, pause) {
   const el = document.createElement('div')
   el.id = 'journeyView'
   el.innerHTML = `
@@ -168,6 +168,11 @@ export function mountJourney(root, { route, segments, points }, seek, signal, re
   const compare = get('#j-compare'),
     split = get('#j-split'),
     wipe = get('#j-wipe')
+  if (relative) {
+    get('.j-values').remove()
+    get('.j-from').textContent = 'Source view'
+    wipe.setAttribute('aria-label', 'Reveal source image over projected points')
+  }
   const calibrated = rear && segments.some((s) => s.f && Math.abs(s.aspect - rear.aspect) < 0.002)
   let comparing = false,
     lens,
@@ -276,13 +281,15 @@ export function mountJourney(root, { route, segments, points }, seek, signal, re
     label.textContent = chart ? 'GPS · North up' : 'Local route'
     caption.textContent = chart
       ? 'Time aligned · Unverified'
-      : track
-        ? 'Estimated position'
-        : 'Estimated position · No GPS'
+      : relative
+        ? 'Relative scale · Local estimate'
+        : track
+          ? 'Estimated position'
+          : 'Estimated position · No GPS'
     overview.hidden = !gpu
     overview.setAttribute('aria-pressed', String(state.overview))
     overview.textContent = state.overview ? 'Explore 3D' : 'Full route'
-    next.hidden = !segments.length || (state.overview && !!track)
+    next.hidden = relative || !segments.length || (state.overview && !!track)
     get('#j-reset').hidden = state.overview || comparing || !!flight
     compare.hidden = !calibrated || !gpu || !lens || (state.overview && !!track)
     compare.setAttribute('aria-pressed', String(comparing))
@@ -305,7 +312,7 @@ export function mountJourney(root, { route, segments, points }, seek, signal, re
     hint.textContent = chart
       ? 'North up  ·  Select a fix to seek  ·  Gaps stay blank'
       : comparing
-        ? 'Drag the divider to compare the rear image and the estimated geometry'
+        ? 'Drag the divider to compare the camera view and the estimated geometry'
         : state.overview
           ? 'Select a point to seek  ·  Solid line shows primary sections'
           : 'Drag to orbit  ·  Scroll to zoom  ·  Double-click to recenter'

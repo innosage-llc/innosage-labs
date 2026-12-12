@@ -6,7 +6,7 @@ const WINDOWS = 2048
 const POINTS = 4000000
 const STRIDE = 16
 const METRES = 1000000
-export const MAX_JOURNEY_BYTES = 8 + HEADER + POINTS * STRIDE
+export const MAX_JOURNEY_BYTES = 36 + 8 + HEADER + POINTS * STRIDE
 
 const routeFields = ['t', 'x', 'y', 'z', 'speed', 'distance', 'heading']
 const segmentFields = ['start', 'end']
@@ -168,7 +168,8 @@ function header(bytes) {
 
 /**
  * Decode a .roadatlas ArrayBuffer without copying the vertex array. Keep the
- * input immutable while in use. Times are seconds, XYZ and distance are metres
+ * input immutable while in use. RAT2 wraps RAT1 with relative units, zero speed
+ * and a local clip digest. For RAT1, times are seconds and XYZ and distance are metres
  * (Z up), speed is km/h and heading is degrees from +Y toward −X.
  */
 export function decodeJourney(buffer) {
@@ -177,6 +178,23 @@ export function decodeJourney(buffer) {
     'Invalid journey file size.',
   )
   const view = new DataView(buffer)
+  if (view.getUint32(0) === 0x52415432) {
+    check(
+      buffer.byteLength >= 44 && view.getUint32(36) === 0x52415431,
+      'Missing RAT1 payload in relative model.',
+    )
+    const model = decodeJourney(buffer.slice(36))
+    check(
+      model.points.length > 0 &&
+        model.segments.length === 1 &&
+        model.segments[0].f &&
+        model.route.every((p) => p.speed === 0) &&
+        model.route[0].t === 0 &&
+        model.route.at(-1).t === 10,
+      'Invalid relative camera model.',
+    )
+    return { ...model, relative: true, clipDigest: new Uint8Array(buffer, 4, 32) }
+  }
   check(view.getUint32(0) === 0x52415431, 'Choose a RAT1 .roadatlas file.')
   const size = view.getUint32(4, true)
   const offset = 8 + size,
@@ -194,4 +212,12 @@ export function decodeJourney(buffer) {
     )
   }
   return { route, points: new Uint8Array(buffer, offset, bytes), segments }
+}
+
+export async function matchesModel(model, files) {
+  if (!model.relative) return true
+  if (files.length !== 1 || files[0].size > 64 * 1024 * 1024 || !globalThis.crypto?.subtle) return false
+  const bytes = await files[0].arrayBuffer()
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return digest.every((b, i) => model.clipDigest[i] === b)
 }

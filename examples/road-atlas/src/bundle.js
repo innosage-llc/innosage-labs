@@ -9,7 +9,7 @@ export function modules() {
   )
   return {
     ...Object.fromEntries(
-      ['worker.js', 'http.js', 'atlas.js'].map((name) => [
+      ['worker.js', 'http.js', 'atlas.js', 'scene.js'].map((name) => [
         name,
         readFileSync(new URL(name, import.meta.url), 'utf8'),
       ]),
