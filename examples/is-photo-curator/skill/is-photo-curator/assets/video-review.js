@@ -150,7 +150,8 @@
     video.removeAttribute('src');
     video.load();
     panel.remove();
-    preview.screen.replaceChildren(poster);
+    preview.icon.textContent = '▶ 播放';
+    preview.screen.replaceChildren(poster, preview.icon);
     preview.screen.setAttribute('aria-label', '4× 播放预览 ' + preview.name);
   }
 
@@ -250,23 +251,18 @@
     video.controls = false;
     video.addEventListener('loadedmetadata', () => fitPreview(preview, video.videoWidth, video.videoHeight), {once: true});
     const poster = preview.screen.firstElementChild;
-    const toggle = button('▶', () => {
-      if (video.paused) video.play().catch(() => {});
-      else video.pause();
-    }, 'video-toggle');
     const syncToggle = () => {
-      toggle.textContent = video.paused ? '▶' : '⏸';
-      toggle.title = video.paused ? '播放' : '暂停';
-      toggle.setAttribute('aria-label', toggle.title);
+      if (activePreview?.video !== video) return;
+      preview.icon.textContent = video.paused ? '▶ 播放' : '⏸ 暂停';
+      preview.screen.setAttribute('aria-label', (video.paused ? '播放预览 ' : '暂停预览 ') + item.name);
     };
     for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, syncToggle);
-    syncToggle();
     const error = node('span', 'video-preview-error');
     error.setAttribute('role', 'status');
     video.addEventListener('error', () => {
       if (video.isConnected && video.getAttribute('src')) error.textContent = '播放失败';
     });
-    panel.append(toggle, error);
+    panel.append(error);
     timeline.updatePosition(options.at || 0);
     timeline.selectSegment(options.segment);
     video.addEventListener('reviewsegmentchange', () => timeline.selectSegment(playbackSegments.get(video)));
@@ -275,10 +271,9 @@
         timeline.updatePosition(video.currentTime);
       }
     });
-    preview.screen.replaceChildren(video);
-    preview.screen.setAttribute('aria-label', '放大播放 ' + item.name);
+    preview.screen.replaceChildren(video, preview.icon);
     preview.canvas.append(panel);
-    activePreview = {video, panel, preview, poster, timeline, inlineRate: options.segment ? defaultPreviewRate : currentRate};
+    activePreview = {video, panel, preview, poster, timeline};
   }
 
   function seekPreview(item, preview, timeline, at, resume) {
@@ -300,8 +295,10 @@
   }
 
   function playSegment(item, preview, timeline, segment) {
-    if (activePreview?.preview !== preview) {
+    // Start in the expanded player. Its own markers switch intervals in place.
+    if (!dialog.open) {
       showPreview(item, preview, timeline, {at: segment.at, rate: 1, segment});
+      expandPreview();
       return;
     }
     const {video} = activePreview;
@@ -318,8 +315,7 @@
   }
 
   function expandPreview() {
-    const {video, preview, timeline, inlineRate} = activePreview;
-    const wasPlaying = !video.paused;
+    const {video, preview, timeline} = activePreview;
     const placeholder = document.createComment('video timeline');
     timeline.before(placeholder);
     const content = node('div', 'video-expanded');
@@ -381,19 +377,14 @@
     content.append(video, timeline, controls, phases);
     sync();
     openDialog(preview.name, content, () => {
-      const resume = !video.paused;
       for (const name of events) video.removeEventListener(name, sync);
       placeholder.replaceWith(timeline);
-      if (activePreview?.video !== video || !preview.screen.isConnected) {
-        video.pause();
-        return;
-      }
-      video.muted = true;
-      video.defaultPlaybackRate = video.playbackRate = playbackSegments.has(video) ? 1 : inlineRate;
-      preview.screen.replaceChildren(video);
-      if (resume && video.paused) video.play().catch(() => {});
+      if (activePreview?.video === video) stopPreview();
+      else video.pause();
     });
-    if (wasPlaying && video.paused) video.play().catch(() => {});
+    // A new player seeks before playing in loadedmetadata. Resume a ready
+    // inline player from this same user gesture, including a paused thumbnail.
+    if (video.readyState >= 1 && video.paused) video.play().catch(() => {});
   }
 
   function previewCover(frames, segment) {
@@ -409,10 +400,14 @@
     const element = node('div', 'video-preview');
     const canvas = node('div', 'video-preview-canvas');
     const screen = button('', () => {
-      if (activePreview?.preview === preview) expandPreview();
-      else showPreview(item, preview, timeline);
+      if (activePreview?.preview !== preview) return showPreview(item, preview, timeline);
+      const {video} = activePreview;
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
     }, 'video-preview-screen');
-    const preview = {element, screen, canvas, name: item.name, setOrientation};
+    const icon = node('span', 'video-preview-play', '▶ 播放');
+    icon.setAttribute('aria-hidden', 'true');
+    const preview = {element, screen, canvas, icon, name: item.name, setOrientation};
     screen.setAttribute('aria-label', '4× 播放预览 ' + item.name);
     const poster = node('span', 'video-preview-poster');
     const image = node('img');
@@ -420,10 +415,8 @@
     image.loading = 'lazy';
     image.addEventListener('load', () => fitPreview(preview, image.naturalWidth, image.naturalHeight), {once: true});
     image.src = asset(item, cover);
-    const icon = node('span', 'video-preview-play', '▶ 播放');
-    icon.setAttribute('aria-hidden', 'true');
-    poster.append(image, icon);
-    screen.append(poster);
+    poster.append(image);
+    screen.append(poster, icon);
     // Hover is a separate silent peek. It never steals an active playhead.
     screen.addEventListener('pointerenter', event => {
       if (event.pointerType !== 'mouse' || activePreview || dialog.open ||
@@ -436,7 +429,7 @@
         skim.playsInline = skim.muted = true;
         skim.setAttribute('aria-hidden', 'true');
         skim.src = asset(item, 'skim.mp4');
-        poster.insertBefore(skim, icon);
+        poster.append(skim);
         const release = () => { if (hoverSkim?.video === skim) stopSkim(); };
         skim.addEventListener('ended', release, {once: true});
         skim.play().catch(release);
@@ -493,6 +486,8 @@
       const heading = category ? name + ' · ' + category : name;
       const reason = segment === highlight && segment.reason !== segment.label && segment.reason;
       const marker = button('', () => playSegment(item, preview, timeline, segment), 'video-highlight-marker ' + kind);
+      marker.dataset.at = segment.at;
+      marker.dataset.end = segment.end;
       marker.append(node('strong', '', '▶ ' + heading), node('time', '', stamp), node('span', '', evidence));
       if (reason) marker.append(node('span', 'video-highlight-reason', reason));
       marker.title = ['播放' + heading, stamp, evidence, reason].filter(Boolean).join(' · ');
@@ -595,6 +590,7 @@
   function card(item) {
     const decision = statusOf(item);
     const row = node('article', 'card video-row' + (decision === 'keep' ? ' kept' : ''));
+    row.dataset.feedbackId = item.id;
     const media = node('div', 'video-media');
     const meta = node('div', 'video-meta');
     const analysis = item.preview_unavailable ? null : item.analysis;
@@ -639,9 +635,10 @@
         detail.append(node('p', '', assessment.note || fallback));
       }
       if (highlight && assessment.note) detail.append(node('p', '', assessment.note));
-      const times = item.segment_plan.evidence.filter(frame => assessment.available.includes(frame.id))
-        .map(frame => frame.at).sort((a, b) => a - b).map(detailedTime);
-      detail.append(node('p', 'muted', '抽样画面 · ' + times.join(' / ')));
+      const times = assessment.times || item.segment_plan.evidence
+        .filter(frame => assessment.available.includes(frame.id)).map(frame => frame.at);
+      if (times.length) detail.append(node('p', 'muted',
+        '抽样画面 · ' + [...times].sort((a, b) => a - b).map(detailedTime).join(' / ')));
       if (!highlight) detail.append(node('p', 'muted', '抽样可能遗漏瞬间，仍可保留整段。'));
       meta.append(detail);
     }
@@ -720,7 +717,7 @@
     const locked = state.status === 'locked';
     title(locked ? '查看视频' : organized ? '视频整理完成' : '筛选独立视频',
       locked ? '请返回照片页查看整理状态、继续调整或还原。' :
-      state.mixed ? '悬停封面静音速览，点击代表片段或高光原速播放。选择自动保存，最后回照片页统一确认整理。' :
+      state.mixed ? '悬停封面静音速览，点击代表片段或高光，自动放大并原速播放。选择自动保存，最后回照片页统一确认整理。' :
       organized ? '查看文件的当前位置，或还原这次视频整理。' : '点关键帧跳播。放大后可用时间轴查看片段、调速和开关声音。');
     for (const [label, value] of [
       ['视频总数', items.length], ['已选保留', items.length - held - rejected.length],

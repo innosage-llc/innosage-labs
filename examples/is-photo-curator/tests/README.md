@@ -40,6 +40,16 @@ The planner reads the local playback copy's presentation timestamps. It samples 
 
 From the example folder, run `python3 -B tests/quiet_fixtures.py /tmp/curation-exercise.png` with a new output path and open the [guide](../skill/is-photo-curator/references/curation-guide.md). These nine synthetic stills use fixed teaching times. The regression suite independently encodes the clips and measures candidate timing without a people detector. Verify that the smile is nominated, that the mutual glance can survive the earlier moving ball, and that a static face alone never earns a highlight. The tests supply example semantic labels to verify the evidence contract. A human still needs to judge the quality of a selection.
 
+## Feedback and owner verification
+
+The same unittest command includes [workspace feedback](test_feedback.py) and [targeted evidence](test_feedback_evidence.py). They start local disposable workspaces with generated media, exercise the HTTP and CLI boundary, and check conflicts, evidence reuse, timing, acceptance and copy isolation. They do not measure the quality of real-world taste.
+
+For a browser check use a disposable pair of stills and the synthetic 14-second glance clip from `quiet_fixtures.encode('glance', path)`. Use **C** to annotate a photo reason and mark a missed glance around 9.5–11.5 seconds. Submit each comment, refresh, and verify both are listed. Use the [feedback protocol](../skill/is-photo-curator/references/feedback.md) to inspect the second thread and propose a supported range. Check both intervals in the inbox, accept it, reload and confirm that only that highlight changed. Return a different proposal for revision and check that the original choice remains. Never exercise the write path on a user's own media as a test.
+
 ## Release checks for optional video review
 
 Run the suite above on disposable files. In a mixed folder check the initial photo-only scope, explicit classic archive, and reviewed video scope. Check that opening the video tab or skipping it does not generate playback copies. Remove a synthetic playback copy after opening confirmation and verify rejection of obsolete choices. Restore the standalone round with the independent shortcut. Check incompatible running services remain untouched, then stop the fixture, update and reopen. These checks establish workflow behavior, not highlight recall or agreement with an individual viewer.
+
+For the video controls, start with an idle card and click its representative once. Without another gesture, verify expanded 1× playback at the selected start and a pause at its end. Switch to the highlight within the same dialog. Close it and confirm playback stops. Repeat from a paused inline preview, including a second card. Compare the centered play and pause controls and check closing with Escape. In annotation mode, selecting a segment should still open the annotation form.
+
+With Node, Playwright and the corresponding browser already installed, run `python3 -B tests/check_video_playback.py chrome` and `python3 -B tests/check_video_playback.py webkit` from the example directory. Make the existing Playwright package resolvable through Node's module search path. These optional checks start their own temporary workbench, create synthetic clips, and close the browser and server afterward.

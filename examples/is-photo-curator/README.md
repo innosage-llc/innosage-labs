@@ -4,6 +4,8 @@
 
 Let AI handle the first pass of photo selection, while you decide what to keep. Photo Curator is a local-first skill that opens a photo workbench on your computer.
 
+**Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **3**. Explore examples and test results before choosing a folder.
+
 ## Product demo
 
 Chinese · 66 seconds
@@ -59,6 +61,7 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | --- | --- |
 | **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
 | **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
+| **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
@@ -70,7 +73,7 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 **Photos work on their own.** In a mixed folder **仅整理照片** is the default. Independent videos stay put. Screenshots and Live Photos keep their usual behavior. Before starting video review, **沿用原归档方式** can still file all classified recordings under **独立视频** without generating previews.
 
-Hover over a cover for a short silent skim or click to play at 4×. Choose **代表片段** for a natural-speed sample of about 3.5 seconds, or the available duration for short recordings. **高光时刻** appears only after the assistant sees a clear beginning, change and outcome in the same event. Filter by **有高光**, expand, replay a range, jump to an action phase or switch back to the full recording. Nothing is trimmed.
+Hover for a short silent skim, then use the center button to play at 4× or pause. The corner button expands the player. Clicking a representative or highlight opens the expanded player and immediately plays the selected interval at 1×. Closing stops playback. Choose **代表片段** for a natural-speed sample of about 3.5 seconds, or the available duration for short recordings. **高光时刻** appears only after the assistant sees a clear beginning, change and outcome in the same event. Filter by **有高光**, expand, replay a range, jump to an action phase or switch back to the full recording. Nothing is trimmed.
 
 Learn the selection criteria with the [illustrated photo and video guide](skill/is-photo-curator/references/curation-guide.md) (Chinese). Expand a decision to see its sample times and evidence. Filter personal moments when other kinds of highlights are also present. Optional local Vision face cues on macOS 13+ help choose where to look without identifying people or inferring emotions. Localized change detection also works without Vision.
 
@@ -79,6 +82,14 @@ Try “Compare these videos by event and show me moments worth revisiting.” Th
 Open the original folder once and select **视频 Beta**. Choose **生成本地预览** to build filmstrips and seekable previews. This takes time and disk space. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. To include reviewed videos, choose **按视频选片结果整理** and confirm. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
 
 If the old workbench is still running after an update, let any move or restore finish, exit the old local service and reopen with the updated skill. Closing the tab alone may leave it running. For a separate video-only archive, its own restore shortcut works even without the browser.
+
+## Review a specific decision (Feedback Beta)
+
+1. Click **批注** or press **C**. Click an item, the AI reason, a representative or a highlight. Mark a spot on a photo or pause a video and drag a range. **I** and **O** set the start and end. Replay the range to check it.
+2. Choose a quick reaction or write a comment. For a missed moment, use **漏选了** even if there is no highlight. You can select a second item to explain a preference.
+3. Save, then tell your agent **“Process the workbench feedback”**. It reviews just those items. Open **反馈 Beta → 待我验证** to compare the original and suggested judgments, replay a proposed interval, accept it or send it back. Reopening preserves the last accepted decision.
+
+If a proposal conflicts with an automatic photo selection, compare both filing outcomes and choose whether to update the checkbox. Feedback becomes read-only during an archive round until restoration. Comments stay in the local workspace. The agent uses relevant notes and selected previews for review. Accepting a recommendation preserves manual choices and never moves the originals. See the [review protocol](skill/is-photo-curator/references/feedback.md).
 
 ## How large photo folders are handled
 

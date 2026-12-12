@@ -29,7 +29,7 @@ For a question about installation, show the copy-paste prompt in README.md.
    directory and installer staging files under the user skill directory. The
    workbench is launched on demand from the first menu option.
 
-5. Report the action and verification result. Show the two-option manual
+5. Report the action and verification result. Show the numbered manual
    printed by setup.sh. In a fresh local Codex chat, select
    `$is-photo-curator`. If setup fails, name the failing step and report
    any changes already applied.
@@ -41,6 +41,7 @@ user's ChatGPT account. Follow the same checkout and review in step 2. Package
 the complete `skill/is-photo-curator/` directory, including `SKILL.md`, as an
 `is-photo-curator.zip` with `is-photo-curator/` as its top-level folder.
 Give the user that package to upload or use to replace the installed version
-in their account. After upload, show the same two-option manual. Use the
-existing Desktop Commander photo directory authorization when opening the
+in their account. After upload, show the same numbered manual from `SKILL.md`.
+Option 3 explains features and test results without accessing a folder.
+Use the existing Desktop Commander photo directory authorization when opening the
 workbench. See `skill/is-photo-curator/references/platforms.md`.
