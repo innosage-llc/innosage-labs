@@ -143,7 +143,7 @@ function probe(clip) {
         'error',
         ...format,
         '-show_entries',
-        'format=duration:stream=width,height,duration,codec_name,codec_type:stream_disposition=attached_pic',
+        'format=duration:stream=width,height,start_time,duration,codec_name,codec_type:stream_disposition=attached_pic',
         '-of',
         'json',
         clip.file,
@@ -160,6 +160,7 @@ function probe(clip) {
   return {
     ...clip,
     duration: length,
+    streamStart: Number(v.start_time ?? 0),
     codec: codecs.has(v.codec_name) ? v.codec_name : 'other',
     ratio: v.width / v.height,
   }
@@ -215,7 +216,9 @@ function encode(clip, dir, i, window, angle) {
       '-sn',
       '-dn',
       '-vf',
-      'fps=20,' + convert + ',format=yuv420p',
+      // Some cameras begin video after audio. Hold the first available frame
+      // through that leading fraction so the preview starts at the window origin.
+      'fps=20:start_time=0,' + convert + ',format=yuv420p',
       '-c:v',
       'libx264',
       '-threads',
@@ -234,7 +237,7 @@ function encode(clip, dir, i, window, angle) {
   )
   const rendered = probe({ file: path })
   check(
-    Math.abs(rendered.duration - length) < 0.35,
+    rendered.streamStart === 0 && Math.abs(rendered.duration - length) <= 0.051,
     'Preview timing differs from the source. Check for missing frames.',
   )
   const thumbs = join(dir, out + '-%02d.jpg')

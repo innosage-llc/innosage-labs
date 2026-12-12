@@ -23,7 +23,12 @@ try {
     '-f',
     'lavfi',
     '-i',
-    'sine=frequency=250:duration=4',
+    'sine=frequency=250:duration=4.05',
+    // Audio starts first. Verify that the preview timeline still starts at zero.
+    '-filter:v',
+    'setpts=PTS+0.05/TB',
+    '-fps_mode',
+    'passthrough',
     '-metadata',
     'title=PRIVATE_TAG_SENTINEL',
     '-c:v',
@@ -32,6 +37,12 @@ try {
     'aac',
     input,
   ])
+  const first = execFileSync(
+    'ffprobe',
+    ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=start_time', '-of', 'csv=p=0', input],
+    { encoding: 'utf8' },
+  )
+  assert.equal(Number(first), 0.05)
   const identity = await driveFingerprint([await openAsBlob(input)])
   for (const args of [['--demo'], ['--panorama', '--at', '1.5', input], [input]]) {
     const log = execFileSync(process.execPath, ['tools/first-drive.js', ...args], {
@@ -66,6 +77,8 @@ try {
       const streams = JSON.parse(meta).streams
       assert.equal(streams.length, 1)
       assert.equal(streams[0].codec_name, 'h264')
+      assert.equal(Number(streams[0].start_time), 0)
+      assert.equal(Number(streams[0].nb_frames), d.length * 20)
       execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-i', video, '-f', 'null', '-'])
     }
     console.log('Passed ' + d.layout + ' · ' + d.views.length + ' view(s) · ' + files.length + ' files')
