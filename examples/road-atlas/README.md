@@ -17,6 +17,8 @@ Open [the local atlas](http://127.0.0.1:8788/). Choose **Sora Crossing** and sel
 
 For a private replay without signing in, select **Open footage**. Open up to four co-starting clips, switch cameras or show them together. A single stitched 2:1 clip supports panoramic viewing. Playback stays in the browser and creates no atlas record.
 
+For a working **3D replay** without private inputs, run `node tools/sample-drive.js` with FFmpeg installed. In **Open footage**, select all five generated files. Choose **Compare → Fly out**, orbit the street, then try **Full route → Add GPS**. [Replay guide and file format](JOURNEY.md) explains calibration, sample generation, local GPS and how to package an existing reconstruction.
+
 The eight examples and their 15 visits are fictional. Every landscape is an illustration. The skyline responds to the selected frame's brightness profile. Weather and lighting follow the report.
 
 For your own database, use **Join pilot** with the one-time code in `.local/first-reviewer.txt`. Keep your new access key in a password manager. The empty pilot is intentional. Under **Review**, invite a contributor and open the site in a separate browser profile. Use that invitation to create the second account. Use the contributor to submit a drive, then the reviewer to approve it. The contributor should see the first pin after refreshing. Each participant needs their own account.
@@ -47,9 +49,9 @@ npm run check:immersion
 
 The test suite uses generated fixtures, throwaway SQLite files and an isolated Worker emulator. The browser test uses two contributors, a reviewer and a mobile viewport. It creates its own silent videos, verifies private save and late GPX, rejects a duplicate across accounts, compares two reports, downloads JSON, restores an earlier record, withdraws a visit and checks the resulting export and access controls.
 
-The immersion check opens four generated clips as a guest, exercises seeking and switching, checks object URL cleanup and blocks writes and external requests. It exercises street controls and re-entry with desktop WebGL and the illustrated fallback in an emulated phone viewport with reduced motion.
+The immersion check opens generated clips and a matching 3D route as a guest. It exercises four-lens dragging, the rear camera comparison and flight, GPS gaps and removal, malformed input recovery, seeking, camera switching and object URL cleanup. It blocks writes and external requests. It exercises street controls and re-entry with desktop WebGL and the illustrated fallback in an emulated phone viewport with reduced motion.
 
-During development, 26 Node tests and the Chrome browser journey passed on macOS ARM64 with Node 24. A separate manual check exercised a generated 2:1 video, touch rotation, seeking and flat fallback without WebGL. The remote smoke test used a temporary synthetic private record. No real field revisit or other browser engine has been validated.
+The checks run on macOS ARM64 with Node 24. A separate manual check exercised a generated 2:1 video, touch rotation, seeking and flat fallback without WebGL. The remote smoke test used a temporary synthetic private record. No real field revisit or other browser engine has been validated.
 
 ## Scope and limitations
 

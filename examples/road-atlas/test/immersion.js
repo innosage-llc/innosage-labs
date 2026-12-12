@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -21,7 +21,7 @@ function clip(source) {
     '-f',
     'lavfi',
     '-i',
-    source + '=size=320x180:rate=12:duration=6',
+    source + '=size=320x180:rate=12:duration=3',
     '-an',
     '-pix_fmt',
     'yuv420p',
@@ -42,12 +42,13 @@ async function replay(page, files) {
   await page.locator('#rp-play').waitFor()
   const videos = page.locator('.rp-tile video')
   assert.equal(await videos.count(), 4)
+  assert.equal(await page.isVisible('#rp-around'), false)
   const urls = await videos.evaluateAll((items) => items.map((v) => v.src))
   assert.ok(urls.every((url) => url.startsWith('blob:')))
-  await page.fill('#rp-seek', '2.5')
+  await page.fill('#rp-seek', '1.5')
   await page.waitForFunction(() =>
     [...document.querySelectorAll('.rp-tile video')].every(
-      (v) => !v.seeking && Math.abs(v.currentTime - 2.5) < 0.05,
+      (v) => !v.seeking && Math.abs(v.currentTime - 1.5) < 0.05,
     ),
   )
   await page.click('[data-angle="2"]')
@@ -58,12 +59,170 @@ async function replay(page, files) {
   await page.locator('[data-angle="3"][aria-pressed="true"]').waitFor()
   await page.click('#rp-play')
   await page.waitForFunction(() =>
-    [...document.querySelectorAll('.rp-tile video')].every((v) => !v.paused && v.currentTime > 2.7),
+    [...document.querySelectorAll('.rp-tile video')].every((v) => !v.paused && v.currentTime > 1.7),
   )
   await page.click('#rp-close')
   await page.locator('#modal').waitFor({ state: 'hidden' })
   assert.equal(await videos.count(), 0)
   assert.ok(await page.evaluate((list) => list.every((url) => window.revoked.has(url)), urls))
+}
+
+// Independent RAT1 fixture. A straight, three-second trip between two rows of points.
+function sidecars() {
+  const route = [0, 1, 2, 3].map((t) => {
+    const distance = (12 * t + 4 * t * t) / 3.6
+    return { t, x: 0, y: distance, z: 1.4, speed: 12 + 8 * t, distance, heading: 0 }
+  })
+  for (const p of route.slice(1, 3)) Object.assign(p, { rx: -1, ry: 0, rz: 0, fx: 0, fy: -1, fz: 0 })
+  const json = Buffer.from(
+    JSON.stringify({
+      route,
+      segments: [{ start: 1, end: 2, f: 0.5, cx: 0.5, cy: 0.5, k1: 0, k2: 0, aspect: 16 / 9 }],
+    }),
+  )
+  const size = Math.ceil(json.length / 4) * 4
+  const bytes = Buffer.alloc(8 + size + 128 * 16, 32)
+  bytes.write('RAT1')
+  bytes.writeUInt32LE(size, 4)
+  json.copy(bytes, 8)
+  for (let i = 0; i < 128; i++) {
+    const base = 8 + size + i * 16
+    bytes.writeFloatLE(i % 2 ? -2 : 2, base)
+    bytes.writeFloatLE(4 + Math.floor(i / 2) / 6, base + 4)
+    bytes.writeFloatLE(0, base + 8)
+    bytes.set([255, 196, 107, 255], base + 12)
+  }
+  const valid = join(directory, 'synthetic.roadatlas')
+  const invalid = join(directory, 'truncated.roadatlas')
+  writeFileSync(valid, bytes)
+  writeFileSync(invalid, bytes.subarray(0, -1))
+  return { valid, invalid }
+}
+
+async function journeyReplay(page, files, { valid, invalid }, mobile) {
+  await page.click('#replay')
+  await page.setInputFiles('#rp-clips', [...files, valid])
+  const active = page.locator('#rp-journey[aria-pressed="true"]')
+  const view = page.locator('#journeyView canvas[data-renderer]')
+  await active.waitFor()
+  await view.waitFor()
+  assert.equal(await view.getAttribute('data-renderer'), mobile ? 'map' : 'webgl')
+  assert.equal(await page.locator('.rp-tile video').count(), 4)
+  if (!mobile) {
+    const overview = page.locator('#j-overview')
+    const before = await overview.getAttribute('aria-pressed')
+    assert.ok(['false', 'true'].includes(before))
+    await overview.click()
+    assert.equal(await overview.getAttribute('aria-pressed'), String(before === 'false'))
+    await overview.click()
+    assert.equal(await overview.getAttribute('aria-pressed'), before)
+  }
+  // Add a track later, with a genuine gap. No implied geographic alignment.
+  if (!mobile) await page.click('#j-overview')
+  await page.click('#j-gps')
+  const track = {
+    name: 'signal.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      ['t,lat,lon,segment', '0,0,0,a', '1,0,0.00002,a', '2,0,0.00004,b', '3,0,0.00006,b'].join('\n'),
+    ),
+  }
+  await page.setInputFiles('#j-track', track)
+  await page.click('#j-use')
+  await page.locator('.j-gps').waitFor({ state: 'hidden' })
+  assert.equal(await page.innerText('.j-label'), 'GPS · NORTH UP')
+  await page.fill('#rp-seek', '1.5')
+  assert.equal(await page.innerText('#j-section'), 'No GPS at this time')
+  await page.fill('#rp-seek', '2.25')
+  assert.match(await page.innerText('#j-section'), /°/)
+  await page.click('#j-local')
+  assert.equal(await page.innerText('.j-label'), 'LOCAL ROUTE')
+  await page.click('#j-gps')
+  await page.click('#j-remove')
+  assert.equal(await page.innerText('#j-gps'), 'Add GPS')
+  await page.fill('#rp-seek', '0')
+  if (!mobile) await page.click('#j-overview')
+  await page.click('#j-next')
+  await page.waitForFunction(() => {
+    const videos = [...document.querySelectorAll('.rp-tile video')]
+    return (
+      Number(document.querySelector('#rp-seek').value) === 1 &&
+      videos.length === 4 &&
+      videos.every((video) => !video.seeking && Math.abs(video.currentTime - 1) < 0.05)
+    )
+  })
+  if (!mobile) {
+    const compare = page.locator('#j-compare')
+    await compare.click()
+    await page.locator('.rp.j-comparing').waitFor()
+    await page.fill('#j-wipe', '72')
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await page.inputValue('#rp-seek'), '1')
+    assert.equal(await page.getAttribute('[data-angle="2"]', 'aria-pressed'), 'true')
+    await page.setViewportSize({ width: 390, height: 844 })
+    assert.equal(
+      (await page.locator('.rp-stage').boundingBox()).width,
+      (await page.locator('.j-overlay').boundingBox()).width,
+    )
+    await page.click('#j-compare')
+    await page.locator('.j-flying').waitFor({ state: 'hidden' })
+    assert.equal(await compare.innerText(), 'Fly back')
+    assert.equal(await page.inputValue('#rp-seek'), '1')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.keyboard.press('c')
+    assert.equal(await compare.getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.isVisible('.j-flying'), false)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.setViewportSize({ width: 1380, height: 940 })
+    await page.fill('#rp-seek', '2.2')
+    assert.equal(await page.isVisible('#j-split'), false)
+    assert.equal(await compare.isVisible(), false)
+    assert.equal(await view.evaluate((canvas) => canvas.getContext('webgl').getError()), 0)
+  } else assert.equal(await page.isVisible('#j-compare'), false)
+  await active.click()
+  await page.locator('#rp-journey[aria-pressed="false"]').waitFor()
+  await view.waitFor({ state: 'hidden' })
+  await page.click('#rp-journey')
+  await active.waitFor()
+  await view.waitFor()
+  await page.fill('#rp-seek', '1.5')
+  await page.waitForFunction(() => /\b24\b/.test(document.querySelector('#j-speed')?.textContent))
+  await page.click('#rp-around')
+  await page.locator('.rp-surround').waitFor()
+  assert.equal(await page.locator('.rp-tile:visible').count(), 4)
+  assert.equal(await view.isVisible(), false)
+  await page.keyboard.press('1')
+  const stage = await page.locator('.rp-stage').boundingBox()
+  const x = stage.x + stage.width * 0.79,
+    y = stage.y + stage.height * 0.4
+  await page.waitForTimeout(350)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - stage.width * 0.54, y, { steps: 8 })
+  await page.mouse.up()
+  await page.locator('[data-angle="1"][aria-pressed="true"]').waitFor()
+  assert.equal(await page.inputValue('#rp-seek'), '1.5')
+  await page.keyboard.press('g')
+  assert.equal(await page.isVisible('.rp-surround'), false)
+  await page.keyboard.press('r')
+  await active.waitFor()
+  await page.click('#rp-close')
+  await page.locator('#modal').waitFor({ state: 'hidden' })
+  assert.equal(await view.count(), 0)
+  assert.equal(await page.locator('.rp-tile video').count(), 0)
+
+  await page.click('#replay')
+  await page.setInputFiles('#rp-clips', [...files, invalid])
+  await page.waitForFunction(() => {
+    const message = document.querySelector('.rp-message')?.textContent.trim()
+    return message && !/^Opening/i.test(message)
+  })
+  assert.ok(await page.isVisible('.rp-message'))
+  assert.ok(await page.isVisible('#rp-choose'))
+  assert.equal(await page.isVisible('#rp-play'), false)
+  assert.equal(await view.count(), 0)
+  await page.click('#rp-close')
+  await page.locator('#modal').waitFor({ state: 'hidden' })
 }
 
 async function street(page, mobile) {
@@ -109,7 +268,7 @@ async function street(page, mobile) {
   await page.click('#leave')
 }
 
-async function guest(origin, files, mobile) {
+async function guest(origin, files, journeys, mobile) {
   const browser = await chromium.launch({
     ...(process.env.BROWSER_EXECUTABLE
       ? { executablePath: process.env.BROWSER_EXECUTABLE }
@@ -142,9 +301,10 @@ async function guest(origin, files, mobile) {
     await page.goto(origin)
     await replay(page, files)
     await street(page, mobile)
+    await journeyReplay(page, journeys.files, journeys, mobile)
     assert.deepEqual(faults, [])
     console.log(
-      'Guest replay and street passed on ' +
+      'Guest replay, street and private journey passed on ' +
         (mobile ? 'mobile (reduced motion, fallback).' : 'desktop (WebGL).'),
     )
   } finally {
@@ -154,11 +314,17 @@ async function guest(origin, files, mobile) {
 
 try {
   const files = ['testsrc2', 'testsrc', 'smptebars', 'smptehdbars'].map(clip)
+  const journeys = sidecars()
+  journeys.files = files.map((file, i) => {
+    const path = join(directory, ['FRONT', 'RIGHT', 'BACK', 'LEFT'][i] + '.mp4')
+    copyFileSync(file, path)
+    return path
+  })
   server = start({ directory, port: 0 })
   await once(server, 'listening')
   const origin = 'http://127.0.0.1:' + server.address().port
-  await guest(origin, files, false)
-  await guest(origin, files, true)
+  await guest(origin, files, journeys, false)
+  await guest(origin, files, journeys, true)
 } finally {
   if (server?.listening) await new Promise((resolve) => server.close(resolve))
   rmSync(directory, { recursive: true, force: true })

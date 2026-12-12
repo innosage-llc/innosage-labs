@@ -613,3 +613,118 @@
     transition: none;
   }
 }
+
+/* Four independent, draggable views on one playback clock. */
+.rp #rp-around {
+  padding-inline: 15px;
+  white-space: nowrap;
+}
+.rp #rp-around[aria-pressed='true'] {
+  color: var(--mint);
+  border-color: #64ceb880;
+}
+.rp:has(#rp-around:not([hidden])) .rp-title {
+  display: none;
+}
+.rp:has(#rp-around:not([hidden])) .rp-top {
+  justify-content: flex-end;
+}
+.rp-directions {
+  display: none;
+}
+.rp-surround .rp-stage {
+  background: radial-gradient(ellipse at center, #163343, #06101c 78%);
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.rp-surround .rp-stage:active {
+  cursor: grabbing;
+}
+.rp-surround .rp-tile {
+  visibility: visible;
+  inset: 44% auto auto 50%;
+  width: calc(var(--strip-width) - 10px);
+  height: min(68%, calc(var(--strip-width) * 0.78));
+  transform: translate(calc(-50% + var(--strip-x)), -50%) scaleY(var(--strip-scale));
+  border: 1px solid #caebe85e;
+  border-radius: 21px;
+  pointer-events: none;
+  will-change: transform;
+}
+.rp-surround .rp-tile::after {
+  content: attr(data-face);
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  font: 600 12px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  background: #04101abf;
+  backdrop-filter: blur(8px);
+  padding: 8px 15px;
+  border-radius: 30px;
+}
+.rp-surround .rp-tile video {
+  object-fit: cover;
+  object-position: 50% var(--rp-horizon);
+  opacity: var(--strip-light);
+}
+.rp-surround .rp-directions {
+  display: block;
+  pointer-events: none;
+  position: absolute;
+  top: calc(var(--top) + 8px);
+  left: var(--edge);
+  font: 0.87rem/1.7 var(--mono);
+  color: var(--mint);
+  text-shadow: 0 1px 4px black;
+}
+.rp-surround #rp-fit,
+.rp-quiet .rp-directions,
+.rp-quiet #rp-around {
+  display: none;
+}
+.rp-quiet.rp-surround .rp-tile {
+  top: 50%;
+  height: min(94%, calc(var(--strip-width) * 0.78));
+}
+@media (max-width: 940px) {
+  .rp-surround .rp-directions {
+    top: calc(var(--top) + 55px);
+    font-size: 0.75rem;
+  }
+  .rp #rp-around {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 720px) {
+  .rp #rp-around svg,
+  .rp #rp-journey svg {
+    display: none;
+  }
+  .rp .rp-tools #rp-around,
+  .rp .rp-tools #rp-journey {
+    font-size: 0.84rem;
+    padding-inline: 10px;
+  }
+  .rp-surround .rp-tile {
+    top: 45%;
+  }
+}
+@media (max-width: 355px) {
+  .rp .rp-tools #rp-around,
+  .rp .rp-tools #rp-journey {
+    font-size: 0.78rem;
+    padding-inline: 7px;
+  }
+}
+@media (max-height: 550px) {
+  .rp-surround .rp-tile {
+    top: 45%;
+    height: 65%;
+  }
+  .rp-surround .rp-directions {
+    display: none;
+  }
+}

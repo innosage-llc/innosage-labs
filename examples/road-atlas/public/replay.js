@@ -1,3 +1,6 @@
+import { decodeJourney, MAX_JOURNEY_BYTES } from './journey-data.js'
+import { surround } from './surround.js'
+import { mountJourney } from './journey.js'
 import { offerPanorama } from './panorama.js'
 
 const glyphs = {
@@ -37,7 +40,7 @@ function angle(file, i) {
 }
 
 // One object URL and decoder per local clip. No copies for the thumbnails.
-function openClip(video, file, signal) {
+function openClip(video, file, signal, previewUrl) {
   return new Promise((resolve, reject) => {
     function finish(error) {
       clearTimeout(timer)
@@ -53,12 +56,12 @@ function openClip(video, file, signal) {
     video.addEventListener('loadeddata', ready)
     video.addEventListener('error', failed)
     signal.addEventListener('abort', failed)
-    video.src = URL.createObjectURL(file)
+    video.src = previewUrl || URL.createObjectURL(file)
   })
 }
 
 /** A guest player. It never joins a pilot or interacts with contribution state. */
-export function mountReplay(element, { close }) {
+export function mountReplay(element, { close, localPreview }) {
   const root = document.createElement('div')
   root.className = 'rp'
   root.tabIndex = -1
@@ -88,9 +91,9 @@ export function mountReplay(element, { close }) {
         </svg>
         <h2>Replay a drive</h2>
         <p>Open up to four camera clips that start together, or one stitched 2:1 panorama.</p>
-        <input id="rp-clips" type="file" multiple accept=".mp4,.m4v,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
+        <input id="rp-clips" type="file" multiple accept=".roadatlas,.mp4,.m4v,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
         <button id="rp-choose" type="button">${icon('open')} Choose videos</button>
-        <small>Or drop MP4, MOV or WebM files here</small>
+        <small>Drop videos here. Include a matching .roadatlas file for a 3D route.</small>
         <p class="rp-message" role="status"></p>
       </div>
       <div class="rp-privacy">${icon('lock')} Local playback only. No upload or account needed.</div>
@@ -98,6 +101,8 @@ export function mountReplay(element, { close }) {
     <div class="rp-top">
       <div class="rp-title">${icon('replay')} <span>Road Atlas</span> <b>Local replay</b></div>
       <div class="rp-tools">
+        ${button('around', 'replay', 'Look around four cameras (L)', 'Look around')}
+        ${button('journey', 'sphere', 'Toggle route (R)', 'Route')}
         ${button('open', 'open', 'Open other videos', 'Open')}
         ${button('hide', 'hide', 'Hide controls (H)')}
         ${button('close', 'close', 'Close replay')}
@@ -145,7 +150,9 @@ export function mountReplay(element, { close }) {
     range = $('#rp-seek')
   const listen = (target, event, fn, signal = lifetime.signal) =>
     target.addEventListener(event, fn, { signal })
-  let clips = [],
+  let journey,
+    around,
+    clips = [],
     session,
     duration = 0,
     selected = 0,
@@ -170,7 +177,7 @@ export function mountReplay(element, { close }) {
     root.classList.toggle('rp-quiet', value)
     dock.hidden = !ready || value
     for (const clip of clips) clip.label.hidden = value || !grid
-    $('#rp-open').hidden = !ready || value
+    $('#rp-open').hidden = !ready || value || !!localPreview
     $('#rp-hide').hidden = !ready
     control('hide', value ? 'show' : 'hide', value ? 'Show controls (H)' : 'Hide controls (H)')
   }
@@ -180,12 +187,17 @@ export function mountReplay(element, { close }) {
     action++
     cancelAnimationFrame(frame)
     session?.abort()
+    journey = around = undefined
+    $('#rp-around').hidden = true
+    $('#rp-journey').hidden = true
+    $('#rp-journey').setAttribute('aria-pressed', 'false')
+    $('#rp-mute').hidden = false
     for (const { video } of clips) {
       video.pause()
       const url = video.src
       video.removeAttribute('src')
       video.load()
-      if (url) URL.revokeObjectURL(url)
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url)
     }
     stage.replaceChildren()
     thumbs.replaceChildren()
@@ -200,6 +212,7 @@ export function mountReplay(element, { close }) {
   }
 
   function updateTime(time) {
+    journey?.update(time, playing)
     range.value = String(time)
     range.style.setProperty('--elapsed', (100 * time) / duration + '%')
     $('#rp-now').textContent = clock(time)
@@ -215,6 +228,10 @@ export function mountReplay(element, { close }) {
   }
 
   function layout() {
+    $('#rp-around').hidden = !around
+    $('#rp-around').setAttribute('aria-pressed', String(!!around?.active))
+    $('#rp-journey').hidden = !journey
+    $('#rp-journey').setAttribute('aria-pressed', String(!!journey?.active))
     stage.classList.toggle('rp-grid', grid)
     stage.classList.toggle('rp-fit', fitted)
     thumbs.hidden = grid || clips.length === 1
@@ -229,7 +246,7 @@ export function mountReplay(element, { close }) {
     control('mute', sound ? 'sound' : 'mute', sound ? 'Mute sound (M)' : 'Turn on sound (M)')
     for (const [i, clip] of clips.entries()) {
       clip.tile.classList.toggle('rp-current', i === selected)
-      clip.tile.setAttribute('aria-hidden', String(!grid && i !== selected))
+      clip.tile.setAttribute('aria-hidden', String(!grid && !around?.active && i !== selected))
       clip.video.muted = !sound || i !== selected
       clip.tab?.setAttribute('aria-pressed', String(i === selected))
       clip.label.hidden = !grid || collapsed
@@ -242,10 +259,27 @@ export function mountReplay(element, { close }) {
         : clips.length + ' views · ' + (grid ? 'Tap to focus' : 'Keys 1–' + clips.length)
   }
 
+  function toggleAround() {
+    if (!ready || !around) return
+    grid = false
+    journey?.show(false)
+    around.show(!around.active, selected)
+    layout()
+  }
+  function toggleJourney() {
+    if (!ready || !journey) return
+    grid = false
+    around?.show(false)
+    journey.show(!journey.active)
+    layout()
+  }
   function focusAngle(i) {
     if (!ready || !clips[i]) return
     grid = false
+    if (journey?.comparing && clips[i].name !== 'Rear') journey.setCompare(false)
+    if (journey?.active && clips[i].name !== 'Rear') journey.exitLift()
     selected = i
+    if (around?.active) around.select(i)
     layout()
   }
 
@@ -253,6 +287,7 @@ export function mountReplay(element, { close }) {
     action++
     playing = false
     cancelAnimationFrame(frame)
+    journey?.update(range.valueAsNumber, false)
     for (const { video } of clips) {
       video.pause()
       video.playbackRate = 1
@@ -316,12 +351,18 @@ export function mountReplay(element, { close }) {
   function problem(message) {
     reset()
     $('.rp-message').textContent = message
+    localPreview?.error?.(message)
     $('#rp-choose').focus({ preventScroll: true })
   }
 
-  async function load(files) {
-    if (!files.length || lifetime.signal.aborted) return
+  async function load(files, preview) {
+    if (!files.length || lifetime.signal.aborted || (localPreview && !preview)) return
     reset()
+    if (files.length > 5) return problem('Choose up to four videos and one optional route file.')
+    const paths = files.filter((file) => /\.roadatlas$/i.test(file.name))
+    files = files.filter((file) => !paths.includes(file))
+    if (!files.length || paths.length > 1)
+      return problem('Open one route file together with its camera videos.')
     if (files.length > 4) return problem('Choose up to four clips that start at the same moment.')
     if (files.some((file) => !file.size || !/\.(?:mp4|mov|m4v|webm)$/i.test(file.name))) {
       return problem('Choose a local MP4, MOV or WebM video file.')
@@ -331,6 +372,19 @@ export function mountReplay(element, { close }) {
     const { signal } = session
     $('.rp-message').textContent =
       'Opening ' + files.length + ' local ' + (files.length === 1 ? 'view' : 'views') + '…'
+    let data
+    if (paths.length || preview) {
+      try {
+        if (paths[0]?.size > MAX_JOURNEY_BYTES) throw new Error()
+        const bytes = preview ? preview.buffer : await paths[0].arrayBuffer()
+        if (signal.aborted) return
+        data = decodeJourney(bytes)
+      } catch {
+        if (!signal.aborted)
+          problem('Cannot read this .roadatlas route. Check the file or open the videos alone.')
+        return
+      }
+    }
     try {
       clips = files.map((file, i) => {
         const tile = document.createElement('div'),
@@ -369,8 +423,9 @@ export function mountReplay(element, { close }) {
           tile,
           'click',
           (e) => {
-            if (!ready || tile.classList.contains('ra-immersive')) return
-            if (grid) focusAngle(i)
+            if (!ready || around?.active || tile.classList.contains('ra-immersive')) return
+            if (journey?.active) toggleJourney()
+            else if (grid) focusAngle(i)
             else if (collapsed) collapse(false)
             else if (e.target !== label) play()
           },
@@ -395,9 +450,13 @@ export function mountReplay(element, { close }) {
         )
         return clip
       })
-      await Promise.all(clips.map(({ video }, i) => openClip(video, files[i], signal)))
+      await Promise.all(clips.map(({ video }, i) => openClip(video, files[i], signal, preview?.sources[i])))
       if (signal.aborted) return
       duration = Math.min(...clips.map((clip) => clip.video.duration))
+      $('.rp-message').textContent = ''
+      if (data && (data.route[0].t > 0.25 || Math.abs(data.route.at(-1).t - duration) > 0.25)) {
+        return problem('Route timing differs from these videos. Choose the matching full-length clips.')
+      }
       range.max = String(duration)
       $('#rp-end').textContent = clock(duration)
       entry.hidden = true
@@ -408,11 +467,43 @@ export function mountReplay(element, { close }) {
       if (clips.some((clip) => clip.video.duration - duration > 0.5)) {
         $('.rp-notice').textContent = 'Playing the shared duration of all views.'
       }
+      if (clips.length === 4) around = surround(root, stage, clips, focusAngle, signal)
+      if (data) {
+        const backs = clips.filter((c) => c.name === 'Rear')
+        const rear = backs.length === 1 ? backs[0] : null
+        journey = mountJourney(
+          root,
+          data,
+          seek,
+          signal,
+          rear && {
+            aspect: rear.video.videoWidth / rear.video.videoHeight,
+            focus: () => focusAngle(clips.indexOf(rear)),
+          },
+          () => {
+            if (playing) {
+              paused()
+              seek(range.valueAsNumber)
+            }
+          },
+        )
+        journey.show(true)
+        if (preview) {
+          selected = Math.max(
+            0,
+            clips.findIndex((c) => c.name === 'Rear'),
+          )
+          $('#rp-mute').hidden = !!preview.silent
+        }
+      }
       updateTime(0)
+      if (preview?.start != null) journey.go(preview.start, preview.compare)
+      if (preview?.camera || preview?.overview) journey.setView(preview.camera)
       paused()
       collapse(false)
       layout()
       root.focus({ preventScroll: true })
+      preview?.ready?.()
     } catch {
       if (!signal.aborted) problem(error)
     }
@@ -420,18 +511,20 @@ export function mountReplay(element, { close }) {
 
   const toggleGrid = () => {
     if (ready && clips.length > 1) {
+      journey?.show(false)
+      around?.show(false)
       grid = !grid
       layout()
     }
   }
   const toggleFit = () => {
-    if (ready) {
+    if (ready && !around?.active && !journey?.active) {
       fitted = !fitted
       layout()
     }
   }
   const toggleSound = () => {
-    if (ready) {
+    if (ready && !$('#rp-mute').hidden) {
       sound = !sound
       layout()
     }
@@ -450,6 +543,8 @@ export function mountReplay(element, { close }) {
     collapse(!collapsed)
     if (!collapsed) layout()
   })
+  listen($('#rp-around'), 'click', toggleAround)
+  listen($('#rp-journey'), 'click', toggleJourney)
   listen($('#rp-grid'), 'click', toggleGrid)
   listen($('#rp-fit'), 'click', toggleFit)
   listen($('#rp-mute'), 'click', toggleSound)
@@ -460,11 +555,18 @@ export function mountReplay(element, { close }) {
     if (document.hidden && playing) paused()
   })
   listen(document, 'keydown', (e) => {
+    if (root.querySelector('.j-gps[open]')) return
+    if (e.target.id === 'rp-seek' && e.key.startsWith('Arrow')) return
     if (!ready || e.defaultPrevented || e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || !root.isConnected)
       return
     const key = e.key.toLowerCase()
     if (key === ' ' && e.target instanceof HTMLButtonElement) return
     if (/^[1-4]$/.test(key)) focusAngle(Number(key) - 1)
+    else if (key === 'l' && around) toggleAround()
+    else if (key === 'c' && journey?.active) {
+      const button = $('#j-compare')
+      if (!button.hidden) button.click()
+    } else if (key === 'r' && journey) toggleJourney()
     else if (key === 'g') toggleGrid()
     else if (key === 'm') toggleSound()
     else if (key === 'f') toggleFit()
@@ -485,6 +587,16 @@ export function mountReplay(element, { close }) {
   }
   reset()
   $('#rp-choose').focus({ preventScroll: true })
+  if (
+    localPreview &&
+    location.protocol === 'file:' &&
+    localPreview.sources.every((url) => /^media\/[a-z]+\.mp4$/i.test(url))
+  ) {
+    load(
+      localPreview.sources.map((name) => ({ name, size: 1 })),
+      localPreview,
+    )
+  }
   return () => {
     lifetime.abort()
     reset()
