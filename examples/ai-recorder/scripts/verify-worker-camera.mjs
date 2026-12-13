@@ -5,8 +5,7 @@ import { devices, webkit } from 'playwright';
 
 const url = new URL(process.argv[2]);
 assert(['127.0.0.1', 'localhost'].includes(url.hostname) && url.protocol === 'http:');
-const context = await webkit.launchPersistentContext('', { ...devices['iPhone 13'], acceptDownloads: true });
-try {
+async function fixture(context) {
   const page = await context.newPage();
   const button = name => page.getByRole('button', { name, exact: true });
   await page.addInitScript(() => {
@@ -31,16 +30,31 @@ try {
       stream.addTrack(dest.stream.getAudioTracks()[0]);
       return stream;
     };
+    media.getDisplayMedia = () => media.getUserMedia();
+    window.opens = window.clones = window.terminated = 0;
+    const terminate = Worker.prototype.terminate;
+    Worker.prototype.terminate = function () {
+      window.terminated++;
+      terminate.call(this);
+    };
     // Hold the pause message until the test checks that the UI still
     // indicates an active camera and cannot race ahead with another resume.
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (data, ...rest) {
-      if (data?.sequence && !data.input) {
+      if (data?.width && ++window.opens === 2 && window.blockScreen) return;
+      if (data?.input) window.clones++;
+      if (data?.sequence && !data.input && !window.releasePause) {
         window.releasePause = () => send.call(this, data, ...rest);
       } else send.call(this, data, ...rest);
     };
   });
   await page.goto(url.href);
+  return { page, button };
+}
+
+const context = await webkit.launchPersistentContext('', { ...devices['iPhone 13'], acceptDownloads: true });
+try {
+  const { page, button } = await fixture(context);
   await button('Preview camera').click();
   await button('Start recording').click();
   await button('Pause camera').waitFor();
@@ -64,3 +78,33 @@ try {
   assert(samples.filter(x => x < 8).length >= 4);
   console.log('PASS WebKit delayed pause, blackout, resume, MP4 download');
 } finally { await context.close(); }
+
+const desktop = await webkit.launchPersistentContext('');
+try {
+  const { page, button } = await fixture(desktop);
+  page.setDefaultTimeout(8000);
+  await button('Screen + camera').click();
+  await button('Choose screen').click();
+  await page.evaluate(() => { window.blockScreen = true; });
+  await button('Start recording').click();
+  await page.waitForFunction(() => window.opens === 2);
+  assert.equal(await page.evaluate(() => window.clones), 0);
+  await button('Close preview').click();
+  assert.equal(await page.evaluate(() => window.terminated), 2);
+
+  await button('Choose screen').click();
+  await button('Start recording').click();
+  await button('Pause camera').waitFor();
+  await page.waitForTimeout(1000);
+  await button('Stop sharing').click();
+  await page.waitForFunction(() => !!window.releasePause);
+  assert(await button('Share screen again').isDisabled());
+  await page.evaluate(() => window.releasePause());
+  await button('Share screen again').click();
+  await button('Resume screen').click();
+  await button('Resume camera').waitFor();
+  await page.waitForTimeout(1200);
+  await button('Stop and save recording').click();
+  await button('Download both').waitFor();
+  console.log('PASS WebKit cancelled startup and delayed screen interruption');
+} finally { await desktop.close(); }

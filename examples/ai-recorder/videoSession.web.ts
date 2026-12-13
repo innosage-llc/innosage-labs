@@ -254,11 +254,21 @@ export class VideoSession {
   }
 
   interrupt() {
+    let blackout: Promise<unknown> | undefined;
     if (this.stage === 'live') {
-      try { this.encoding!.pause(); } catch { void this.stop(true); return; }
+      try { blackout = this.encoding!.pause(); } catch { void this.stop(true); return; }
     }
     this.release();
     this.stage = this.active ? 'lost' : 'setup';
+    if (blackout) {
+      // A delayed worker can still own a live clone. Keep the recorders
+      // paused and prevent resharing until both outputs have gone black.
+      this.busy = true;
+      const token = this.generation;
+      void blackout.then(() => {
+        if (this.generation === token) { this.busy = false; this.changed(); }
+      });
+    }
     this.error = this.active ? '' : 'Sharing ended. Choose a screen again to preview.';
     this.changed();
   }

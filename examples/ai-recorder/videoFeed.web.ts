@@ -12,7 +12,7 @@ type FrameAPI = {
 
 // Never put the capture device directly in MediaRecorder. Changing its track
 // set ends the file. Keep the output stable across camera and display changes.
-export async function videoFeed(track: MediaStreamTrack, onFault: () => void): Promise<Feed> {
+export async function videoFeed(track: MediaStreamTrack, onFault: () => void, signal: AbortSignal): Promise<Feed> {
   const settings = track.getSettings();
   const w = settings.width || 1280, h = settings.height || 720;
   const scale = Math.min(1, 1920 / Math.max(w, h), 1080 / Math.min(w, h));
@@ -28,10 +28,13 @@ export async function videoFeed(track: MediaStreamTrack, onFault: () => void): P
         close() { feed.close(); output.stop(); } };
     } catch (error) { output.stop(); throw error; }
   }
-  return await workerFeed(width, height, onFault) ?? canvasFeed(width, height, onFault);
+  const worker = await workerFeed(width, height, onFault, signal);
+  if (worker) return worker;
+  if (signal.aborted) throw Error('Preview closed');
+  return canvasFeed(width, height, onFault);
 }
 
-function workerFeed(width: number, height: number, onFault: () => void) {
+function workerFeed(width: number, height: number, onFault: () => void, signal: AbortSignal) {
   return new Promise<Feed | undefined>(resolve => {
     let worker: Worker;
     try { worker = new Worker('/recorder-video.worker.js', { type: 'module' }); }
@@ -40,7 +43,9 @@ function workerFeed(width: number, height: number, onFault: () => void) {
     let sequence = 0;
     let acknowledge: (() => void) | undefined;
     const timeout = setTimeout(fail, 3000);
+    signal.addEventListener('abort', fail);
     function fail() {
+      signal.removeEventListener('abort', fail);
       clearTimeout(timeout);
       if (output) {
         worker.terminate();
@@ -55,6 +60,7 @@ function workerFeed(width: number, height: number, onFault: () => void) {
         return;
       }
       if (!data.output) return fail();
+      signal.removeEventListener('abort', fail);
       clearTimeout(timeout);
       const track: MediaStreamTrack = output = data.output;
       resolve({
