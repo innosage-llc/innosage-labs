@@ -22,6 +22,7 @@ async function fixture(context) {
       const ctx = canvas.getContext('2d');
       const stream = canvas.captureStream(30);
       const [track] = stream.getVideoTracks();
+      window.latest = track;
       const timer = setInterval(() => {
         if (track.readyState === 'ended') return clearInterval(timer);
         ctx.fillStyle = 'cyan';
@@ -66,6 +67,18 @@ try {
   await page.evaluate(() => window.releasePause());
   await button('Resume camera').waitFor();
   await page.waitForTimeout(1300);
+  await button('Resume camera').click();
+  await button('Pause camera').waitFor();
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => {
+    window.releasePause = undefined;
+    window.latest.stop();
+    window.latest.dispatchEvent(new Event('ended'));
+  });
+  await page.waitForFunction(() => !!window.releasePause);
+  assert(await button('Pause camera').isDisabled());
+  assert.equal(await button('Resume camera').count(), 0);
+  await page.evaluate(() => window.releasePause());
   await button('Resume camera').click();
   await button('Pause camera').waitFor();
   await page.waitForTimeout(1300);

@@ -119,7 +119,18 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
         break;
       } catch (error) {
         state = 'discarded';
-        encoders.splice(0).forEach(e => { void e.finish(); });
+        // A rejected start may already have allocated the other encoder.
+        // Wait for stop events before competing for the same resources.
+        const running = encoders.splice(0).filter(e => e.recorder.state !== 'inactive');
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all(running.map(e => e.finish())),
+            new Promise<never>((_, reject) => {
+              deadline = setTimeout(() => reject(Error('Encoder not released')), 5000);
+            }),
+          ]);
+        } finally { clearTimeout(deadline); }
         if (!current() || incomplete || signal.aborted) throw error;
       } finally {
         signal.removeEventListener('abort', fault);
@@ -149,7 +160,9 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
       async finish(): Promise<Take> {
         const length = duration();
         try {
-          const [sound, video, screen] = await Promise.all(encoders.map(e => e.finish()));
+          const pending = encoders.map(e => e.finish());
+          closeFeeds();
+          const [sound, video, screen] = await Promise.all(pending);
           return { incomplete, recordedAt, duration: length, audio: sound, videos: { camera: video, screen } };
         } finally { cleanup(); }
       },

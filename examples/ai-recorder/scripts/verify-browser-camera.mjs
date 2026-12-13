@@ -328,19 +328,28 @@ try {
     const start = MediaRecorder.prototype.start;
     window.audit.mp4Starts = 0;
     MediaRecorder.prototype.start = function (...args) {
-      if (this.mimeType.startsWith('video/mp4') && ++window.audit.mp4Starts === 2) {
-        MediaRecorder.prototype.start = start;
+      if (this.mimeType.startsWith('video/mp4') && ++window.audit.mp4Starts === 1) {
+        const stop = this.stop.bind(this);
+        this.stop = () => setTimeout(stop, 150);
+        this.addEventListener('stop', () => { window.audit.released = true; });
+      } else if (this.mimeType.startsWith('video/mp4')) {
         // A positive capability result and a successful return from start()
         // do not imply a start event. Report allocation failure in a later task.
         setTimeout(() => this.dispatchEvent(new Event('error')), 10);
         return;
+      } else if (this.mimeType.startsWith('video/webm')) {
+        MediaRecorder.prototype.start = start;
+        window.audit.waitedForRelease = !!window.audit.released;
       }
       return start.apply(this, args);
     };
   });
   await click('Start recording');
   await page.waitForTimeout(1400);
-  if (mp4) assert.equal(await page.evaluate(() => window.audit.mp4Starts), 2);
+  if (mp4) {
+    assert.equal(await page.evaluate(() => window.audit.mp4Starts), 2);
+    assert.equal(await page.evaluate(() => window.audit.waitedForRelease), true);
+  }
   await click('Stop sharing');
   await button('Share screen again').waitFor();
   await noLiveTracks();

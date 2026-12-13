@@ -76,11 +76,10 @@ export class VideoSession {
     this.connect(input);
     track.onended = () => {
       if (this[input] !== track) return;
-      this[input] = undefined;
       this.selected[input] = undefined;
-      this.connect(input);
+      this.opening?.abort();
       this.error = (input === 'mic' ? 'Microphone' : 'Camera') + ' disconnected. Choose or reconnect a device.';
-      this.changed();
+      void this.turnOff(input, track);
     };
   }
 
@@ -174,31 +173,32 @@ export class VideoSession {
     return this.stage === 'live' ? !!this[kind] || !this.busy : this.stage === 'preview' && !this.busy;
   }
 
+  private async turnOff(kind: Input, old: MediaStreamTrack) {
+    if (kind === 'camera' && this.encoding) {
+      // Stop the original immediately. A worker can also own a clone,
+      // so confirm Camera off only after release and the first black frame.
+      this.closingCamera = old;
+      const closed = this.encoding.camera();
+      old.stop();
+      this.changed();
+      await closed;
+      if (this.closingCamera !== old) return;
+      this.closingCamera = undefined;
+      if (this.camera !== old) return;
+      this.camera = undefined;
+    } else {
+      this[kind] = undefined;
+      this.connect(kind);
+      old.stop();
+    }
+    this.changed();
+  }
+
   async input(kind: Input, deviceId?: string) {
     if (!this.canToggle(kind) || (this.busy && deviceId !== undefined)) return;
     this.error = '';
     const old = this[kind];
-    if (old && deviceId === undefined) {
-      if (kind === 'camera' && this.encoding) {
-        // Stop the original immediately. A worker can also own a clone,
-        // so confirm Camera off only after release and the first black frame.
-        this.closingCamera = old;
-        const closed = this.encoding.camera();
-        old.stop();
-        this.changed();
-        await closed;
-        if (this.closingCamera !== old) return;
-        this.closingCamera = undefined;
-        if (this.camera !== old) return;
-        this.camera = undefined;
-      } else {
-        this[kind] = undefined;
-        this.connect(kind);
-        old.stop();
-      }
-      this.changed();
-      return;
-    }
+    if (old && deviceId === undefined) return this.turnOff(kind, old);
     const token = ++this.generation;
     const id = deviceId ?? this.selected[kind];
     const constraint = id ? { deviceId: { exact: id } } : {};
