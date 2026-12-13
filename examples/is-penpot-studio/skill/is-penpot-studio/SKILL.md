@@ -1,6 +1,6 @@
 ---
 name: is-penpot-studio
-description: Use Penpot Studio to practice design judgment with an agent, compare or refine app screens, PDF layouts and editorial images on a Penpot canvas, implement a chosen board, or review a running result against it. Also handles the Penpot Studio menu, setup, updates and connection checks.
+description: Use Penpot Studio to browse projects and files across connected tabs, practice design judgment, compare or refine app screens, PDF layouts and editorial images, implement a chosen board, or review a running result against it. Also handles the Penpot Studio menu, setup, updates and connection checks.
 ---
 
 # Penpot Studio
@@ -27,7 +27,7 @@ Penpot Studio
 4. Build from a chosen board
 5. Review the result against the design
 6. Update Penpot Studio and all required dependencies
-7. Check the Penpot connection
+7. View Penpot connections
 
 Reply with a number or describe your task. Try 1 without a Penpot connection.
 ```
@@ -43,12 +43,16 @@ Penpot Studio
 4. 按选定的设计稿写代码
 5. 对照设计稿检查实际效果
 6. 更新 Penpot Studio 和全部必需依赖
-7. 检查 Penpot 连接
+7. 查看 Penpot 连接
 
 回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1。
 ```
 
 ## Routes
+
+Go straight to the requested task, including “list my projects”, “open
+Library in Recorder” or “compare these two open files”. Comparing existing
+files is read-only by default. No menu selection is required.
 
 1. **Practice.** Read the [Recorder exercise](references/recorder.md).
    Give the choice first. Wait for the person's reasoning before the reveal.
@@ -72,9 +76,10 @@ Penpot Studio
    with an existing kit. For an explanation only, describe the changes without
    running setup. Show the installed menu even if remote verification is pending.
    Never select another item automatically.
-7. **Check connection.** Use the read-only remote check below. If the kit or
-   remote configuration is missing, suggest 6. Skip setup, credential changes,
-   design generation and writes.
+7. **View connections.** Run [read-only discovery](references/connections.md)
+   and show what each tab can access. Stop after the summary. Skip navigation,
+   setup, credential changes and writes. Suggest 6 only for a missing kit or
+   remote configuration.
 
 ## Remote Penpot MCP only
 
@@ -91,19 +96,14 @@ and `skills/penpot-router/SKILL.md`. Respect a route already selected by the
 host. Follow the kit's preflight, applicable workflow and review checkpoints.
 Call `high_level_overview` once before Penpot actions in a session.
 
-### Read-only remote check
+### Read-only discovery and targeting
 
-- Ask the user to choose **MCP → Connect** in the target tab if needed.
-  With several sessions, ask which to use unless the user specified one.
-  Pass the chosen `sessionId` when supported. If the client cannot target it,
-  ask the user to leave only the intended tab connected. Never guess an ID.
-- Read `penpot.currentFile?.name` and `penpot.currentPage?.name` via `execute_code`.
-  A connected dashboard may have neither. Report the connected session and
-  ask the user to open the design file in that same tab, then retry.
-- With a page open, read `penpotUtils.shapeStructure(penpot.currentPage.root, 1)`.
-  Confirm the intended file and page are readable before reporting success.
-  Report a session ID only when confirmed. If the tool omits it, say so.
+For setup verification, option 7 and live tasks, follow
+[Connected tabs](references/connections.md). A team dashboard, project
+and open design are all valid connections. Match the request by name or
+link. Ask only if the target is ambiguous. Keep session IDs internal.
+Before editing, recheck the exact file, page and board in the chosen tab.
 
-Match the target before any edit. If the kit or remote connection is unavailable,
+If the kit or remote connection is unavailable,
 offer the applicable offline critique, brief or handoff and state what remains
 unverified. Never imply you changed a file you could not access.

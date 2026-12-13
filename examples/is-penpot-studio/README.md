@@ -22,7 +22,7 @@ Codex previews the changes, installs the official Penpot AI Kit and reads the me
 4. Build from a chosen board
 5. Review the result against the design
 6. Update Penpot Studio and all required dependencies
-7. Check the Penpot connection
+7. View Penpot connections
 
 Reply with a number. Later, type `$is-penpot-studio` to reopen the menu or go straight to a task like “Use Penpot Studio to compare two layouts for this monthly report.” If the skill doesn’t appear in the [Codex skill list](https://developers.openai.com/codex/skills/), restart Codex.
 
@@ -77,9 +77,11 @@ A success message can fade away. Should an error that needs attention do the sam
 
 ## What you need
 
-InnoSage maintains Penpot Studio. Setup checks Git, Node.js 22 or later and the official [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme) and installs the skill in `~/.agents/skills/is-penpot-studio/` for your account. Choose **6** to check and update the required components through the same guide. Choose **7** for a read-only test of [Penpot MCP](https://help.penpot.app/mcp/) with your open file.
+InnoSage maintains Penpot Studio. Setup checks Git, Node.js 22 or later and the official [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme) and installs the skill in `~/.agents/skills/is-penpot-studio/` for your account. Choose **6** to check and update the required components through the same guide.
 
-Open your design file and choose **MCP → Connect** in the toolbar. If you connected from the dashboard, open the file in that same tab. With several tabs connected, use **MCP → Copy session ID** to tell Codex which one to check. Studio requires the [remote connection](https://help.penpot.app/mcp/#remote-mcp-in-3-steps) even if you already run a local MCP server.
+Choose **MCP → Connect** in each [Penpot tab](https://help.penpot.app/mcp/#working-with-multiple-files) you want to use. You can start at the team dashboard, in a project or in a design file. Studio uses [remote MCP](https://help.penpot.app/mcp/#remote-mcp-in-3-steps). Choose **7** for a read-only summary of what each tab can access.
+
+You can also ask directly. Try “List the files in my Recorder project” or “Compare the open Recording and Library designs.” Studio matches the names and asks which one you mean if several fit. If a tab goes to sleep, bring it to the foreground and retry.
 
 Coding needs access to your project. Testing needs a runnable build. For PDF layouts and editorial images, check the actual export before signing off on the result.
 
@@ -89,6 +91,6 @@ I’ll keep adding practices that earn their place in real InnoSage projects. Ea
 
 ## Verify the example
 
-From this directory, run `node --test setup.test.mjs`. The tests use temporary homes to check installation, repeat runs, updates, both menus and protection of local changes. If setup finds a modified or unmanaged copy, it stops so you can compare your files with the [packaged skill](skill/is-penpot-studio/SKILL.md).
+From this directory, run `node --test`. The tests use simulated Penpot tabs and temporary homes to check connection states, installation, repeat runs, updates, both menus and protection of local changes. If setup finds a modified or unmanaged copy, it stops so you can compare your files with the [packaged skill](skill/is-penpot-studio/SKILL.md).
 
-We tested global and project installs of Penpot AI Kit 0.7.0 for Codex in temporary directories on macOS. We also installed Studio locally and verified that Penpot MCP could read an open page through an existing connection. Fresh sign-in, editing a canvas and running the example prompts in a new Codex session remain untested.
+We tested global and project installs of Penpot AI Kit 0.7.0 for Codex in temporary directories on macOS. We verified an open page and separately checked a team dashboard and a project connected at the same time. To repeat the two-tab check, connect both dashboards and choose **7**. Look for the team name and the project's file count. Both tabs should stay where they are. This check covers read access.

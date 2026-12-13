@@ -2,7 +2,8 @@
 
 ## Find the decision
 
-Start with the person's file link, selection or last **shared** design note.
+Use [Connected tabs](connections.md) to match the person's file link,
+selection or last **shared** design note.
 Match the intended workspace, file, page and board identity from the link and
 live structure. A matching name alone cannot distinguish two revisions. If a
 link is stale, look inside the permitted project and surface any ambiguity.

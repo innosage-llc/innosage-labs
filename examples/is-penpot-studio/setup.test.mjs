@@ -60,7 +60,10 @@ test('installs the whole skill, shows both menus and reuses an unchanged copy', 
     assert.equal(choices.length, 7)
     assert.ok(read(join(import.meta.dirname, doc)).includes(choices.join('\n')))
   }
-  for (const file of ['SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/recorder.md']) {
+  for (const file of [
+    'SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/connections.md',
+    'references/recorder.md', 'scripts/inspect-tab.js',
+  ]) {
     assert.equal(read(join(target, file)), read(join(source, file)))
   }
   const entry = join(target, 'SKILL.md')

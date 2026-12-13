@@ -18,7 +18,10 @@ const required = [
   'AGENTS.md', 'skills/penpot-router/SKILL.md', 'skills/penpot-build-screen/SKILL.md',
   'skills/penpot-document-handoff/SKILL.md', 'skills/penpot-design-to-code-review/SKILL.md',
 ]
-const files = ['SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/recorder.md']
+const files = [
+  'SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/connections.md',
+  'references/recorder.md', 'scripts/inspect-tab.js',
+]
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
 
 // Include extra files and empty directories in the digest. Never follow links.
