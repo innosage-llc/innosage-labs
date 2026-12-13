@@ -2,7 +2,7 @@ import { framePump } from './public/recorder-video.worker.js';
 
 type Feed = {
   stream: MediaStream;
-  replace(track?: MediaStreamTrack): void;
+  replace(track?: MediaStreamTrack): void | Promise<void>;
   close(): void;
 };
 type FrameAPI = {
@@ -37,25 +37,43 @@ function workerFeed(width: number, height: number, onFault: () => void) {
     try { worker = new Worker('/recorder-video.worker.js', { type: 'module' }); }
     catch { resolve(undefined); return; }
     let output: MediaStreamTrack | undefined;
+    let sequence = 0;
+    let acknowledge: (() => void) | undefined;
     const timeout = setTimeout(fail, 3000);
     function fail() {
       clearTimeout(timeout);
-      if (output) onFault();
-      else { worker.terminate(); resolve(undefined); }
+      if (output) {
+        worker.terminate();
+        acknowledge?.();
+        onFault();
+      } else { worker.terminate(); resolve(undefined); }
     }
     worker.onerror = worker.onmessageerror = fail;
     worker.onmessage = ({ data }) => {
+      if (data.sequence) {
+        if (data.sequence === sequence) acknowledge?.();
+        return;
+      }
       if (!data.output) return fail();
       clearTimeout(timeout);
       const track: MediaStreamTrack = output = data.output;
       resolve({
         stream: new MediaStream([track]),
         replace(next) {
-          const input = next?.clone();
-          try { worker.postMessage({ input }, input ? [input] : []); }
-          catch { input?.stop(); onFault(); }
+          // Keep the generated track live. Disabling it can permanently
+          // truncate a WebKit recording. Wait for the worker's black frame.
+          acknowledge?.();
+          return new Promise<void>(done => {
+            const timer = setTimeout(fail, 3000);
+            acknowledge = () => { clearTimeout(timer); acknowledge = undefined; done(); };
+            let input: MediaStreamTrack | undefined;
+            try {
+              input = next?.clone();
+              worker.postMessage({ input, sequence: ++sequence }, input ? [input] : []);
+            } catch { input?.stop(); fail(); }
+          });
         },
-        close() { worker.terminate(); track.stop(); },
+        close() { worker.terminate(); acknowledge?.(); track.stop(); },
       });
     };
     worker.postMessage({ width, height });

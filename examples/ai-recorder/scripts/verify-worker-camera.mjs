@@ -1,0 +1,66 @@
+// Use a disposable, non-private WebKit profile so IndexedDB can persist blobs.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { devices, webkit } from 'playwright';
+
+const url = new URL(process.argv[2]);
+assert(['127.0.0.1', 'localhost'].includes(url.hostname) && url.protocol === 'http:');
+const context = await webkit.launchPersistentContext('', { ...devices['iPhone 13'], acceptDownloads: true });
+try {
+  const page = await context.newPage();
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.addInitScript(() => {
+    const media = Object.getPrototypeOf(navigator.mediaDevices);
+    media.enumerateDevices = async () => [];
+    media.getUserMedia = async () => {
+      const audio = new AudioContext();
+      const tone = audio.createOscillator();
+      const dest = audio.createMediaStreamDestination();
+      tone.connect(dest);
+      tone.start();
+      void audio.resume();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const stream = canvas.captureStream(30);
+      const [track] = stream.getVideoTracks();
+      const timer = setInterval(() => {
+        if (track.readyState === 'ended') return clearInterval(timer);
+        ctx.fillStyle = 'cyan';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }, 34);
+      stream.addTrack(dest.stream.getAudioTracks()[0]);
+      return stream;
+    };
+    // Hold the pause message until the test checks that the UI still
+    // indicates an active camera and cannot race ahead with another resume.
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.sequence && !data.input) {
+        window.releasePause = () => send.call(this, data, ...rest);
+      } else send.call(this, data, ...rest);
+    };
+  });
+  await page.goto(url.href);
+  await button('Preview camera').click();
+  await button('Start recording').click();
+  await button('Pause camera').waitFor();
+  await page.waitForTimeout(1100);
+  await button('Pause camera').click();
+  await page.waitForFunction(() => !!window.releasePause);
+  assert(await button('Pause camera').isDisabled());
+  assert.equal(await button('Resume camera').count(), 0);
+  await page.evaluate(() => window.releasePause());
+  await button('Resume camera').waitFor();
+  await page.waitForTimeout(1300);
+  await button('Resume camera').click();
+  await button('Pause camera').waitFor();
+  await page.waitForTimeout(1300);
+  await button('Stop and save recording').click();
+  const [file] = await Promise.all([page.waitForEvent('download'), button('Download video').click()]);
+  assert(file.suggestedFilename().endsWith('.mp4'));
+  const samples = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', await file.path(),
+    '-vf', 'fps=5,scale=1:1,format=gray', '-f', 'rawvideo', '-']);
+  assert(samples.length >= 15 && samples.at(2) > 80 && samples.at(-2) > 80);
+  assert(samples.filter(x => x < 8).length >= 4);
+  console.log('PASS WebKit delayed pause, blackout, resume, MP4 download');
+} finally { await context.close(); }

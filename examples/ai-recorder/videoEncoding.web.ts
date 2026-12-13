@@ -34,7 +34,7 @@ function encode(stream: MediaStream, mimeType: string, onFault: () => void) {
 export type Take = { incomplete: boolean; audio: Blob; videos: VideoSources; recordedAt: number; duration: number };
 
 export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | undefined,
-  display: MediaStream | undefined, notifyFault: () => void, current: () => boolean) {
+  display: MediaStream | undefined, notifyFault: () => void, current: () => boolean, signal: AbortSignal) {
   // The session releases its encoder handle before the stop events arrive.
   // Keep any error through the final dataavailable + stop events of all tracks.
   let incomplete = false;
@@ -87,25 +87,44 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
     // A positive capability check can still fail at construction or start,
     // particularly when a second hardware encoder is unavailable. Retry the
     // entire set before accepting any take. Never change format mid-file.
-    let recordedAt = 0;
+    let recordedAt = 0, started = 0;
     for (const format of videoFormats) {
       if (!MediaRecorder.isTypeSupported(format)) continue;
-      let discarded = false;
-      const fault = () => { if (!discarded) onFault(); };
+      let state: 'opening' | 'discarded' | 'live' = 'opening';
+      let rejectStart: () => void;
+      const failed = new Promise<never>((_, reject) => { rejectStart = () => reject(Error('Encoder unavailable')); });
+      function fault() {
+        if (state === 'opening') rejectStart();
+        else if (state === 'live') onFault();
+      }
+      const timeout = setTimeout(fault, 5000);
+      signal.addEventListener('abort', fault);
       try {
         encoders.push(encode(audio.stream, recordingFormat()!, fault));
         for (const stream of streams) encoders.push(encode(stream, format, fault));
         recordedAt = Date.now();
-        encoders.forEach(({ recorder }) => recorder.start(1000));
+        started = performance.now();
+        const starts = encoders.map(({ recorder }) => new Promise<void>((resolve) => {
+          recorder.onstart = () => resolve();
+          recorder.start(1000);
+        }));
+        // start() can return before the browser allocates its encoders.
+        await Promise.race([Promise.all(starts), failed]);
+        if (!current() || incomplete || signal.aborted) throw Error('Preview closed');
+        state = 'live';
         break;
-      } catch {
-        discarded = true;
+      } catch (error) {
+        state = 'discarded';
         encoders.splice(0).forEach(e => { void e.finish(); });
+        if (!current() || incomplete || signal.aborted) throw error;
+      } finally {
+        signal.removeEventListener('abort', fault);
+        clearTimeout(timeout);
       }
     }
     if (!encoders.length || incomplete) throw Error('Video source unavailable');
     let elapsed = 0;
-    let since: number | undefined = performance.now();
+    let since: number | undefined = started;
     const duration = () => Math.round(elapsed + (since === undefined ? 0 : performance.now() - since));
     return {
       duration, mix, camera: cameraFeed.replace,

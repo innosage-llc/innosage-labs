@@ -46,7 +46,8 @@ To verify a local export, serve it on loopback and run
 with Chrome (set `CHROME` for a custom executable). It checks decoded motion
 from two synthetic sources while the Recorder tab is hidden. Then run
 `node scripts/verify-browser-camera.mjs http://127.0.0.1:PORT/ /tmp/new-camera-run`.
-The script uses Playwright, Chrome, FFmpeg and ffprobe. It opens its own
+Also run `node scripts/verify-worker-camera.mjs http://127.0.0.1:PORT/` with Playwright WebKit to verify delayed worker pause.
+The Chrome camera script uses Playwright, Chrome, FFmpeg and ffprobe. It opens its own
 synthetic tab, fake devices and disposable browser context. Inspect the
 two decoded tracks, permission failures, storage retry, offline download
 and mobile layout. A simulated phone layout still needs physical-device QA.

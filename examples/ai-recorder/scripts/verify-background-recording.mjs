@@ -127,7 +127,7 @@ try {
     // Count moves of the dark bar in the hidden interval, even if a browser
     // duplicates frames or reports a plausible nominal frame rate.
     const rows = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-an', '-ss', '3', '-t', '7',
-      '-vf', 'scale=160:1,format=gray', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { input: Buffer.from(encoded, 'base64') });
+      '-vf', 'scale=160:1,format=gray', '-enc_time_base', '1:1000000', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { input: Buffer.from(encoded, 'base64') });
     let previous = -1, changes = 0;
     for (let i = 0; i < rows.length; i += 160) {
       const x = rows.subarray(i, i + 160).findIndex(y => y < 80);

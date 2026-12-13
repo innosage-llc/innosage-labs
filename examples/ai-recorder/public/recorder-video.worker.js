@@ -63,10 +63,10 @@ export function framePump(generator, width, height, fault) {
     if (!track) {
       // Commit black immediately. Repeat only the blackout to keep a video
       // tail when the user saves with the camera still paused.
-      const black = () => { if (!current && !closed) void write().catch(fail); };
-      black();
+      const black = () => { if (!current && !closed) return write().catch(fail); };
+      const committed = black();
       heartbeat = setInterval(() => { if (writer.desiredSize > 0) black(); }, 100);
-      return;
+      return committed;
     }
     const processor = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 });
     const reader = current = processor.readable.getReader();
@@ -89,7 +89,7 @@ export function framePump(generator, width, height, fault) {
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   let feed, input;
   const fault = () => self.postMessage({ error: true });
-  self.onmessage = ({ data }) => {
+  self.onmessage = async ({ data }) => {
     try {
       if (data.width) {
         if (typeof MediaStreamTrackProcessor !== 'function') return fault();
@@ -100,7 +100,8 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       } else {
         input?.stop();
         input = data.input;
-        feed.replace(input);
+        await feed.replace(input);
+        self.postMessage({ sequence: data.sequence });
       }
     } catch { fault(); }
   };

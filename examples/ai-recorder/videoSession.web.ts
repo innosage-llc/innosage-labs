@@ -28,6 +28,8 @@ export class VideoSession {
   name = '';
   private selected: Partial<Record<Input, string>> = {};
   private generation = 0;
+  private opening?: AbortController;
+  private closingCamera?: MediaStreamTrack;
   private encoding?: Awaited<ReturnType<typeof startEncoding>>;
 
   constructor(readonly mobile: boolean, private changed: () => void, private saved: () => void) {
@@ -41,6 +43,8 @@ export class VideoSession {
 
   private release() {
     ++this.generation;
+    this.opening?.abort();
+    this.closingCamera = undefined;
     this.busy = false;
     this.camera?.stop();
     this.mic?.stop();
@@ -165,6 +169,7 @@ export class VideoSession {
   }
 
   canToggle(kind: Input) {
+    if (kind === 'camera' && this.closingCamera) return false;
     // A pending permission prompt must never prevent turning off a live input.
     return this.stage === 'live' ? !!this[kind] || !this.busy : this.stage === 'preview' && !this.busy;
   }
@@ -174,9 +179,23 @@ export class VideoSession {
     this.error = '';
     const old = this[kind];
     if (old && deviceId === undefined) {
-      this[kind] = undefined;
-      this.connect(kind);
-      old.stop();
+      if (kind === 'camera' && this.encoding) {
+        // Stop the original immediately. A worker can also own a clone,
+        // so confirm Camera off only after release and the first black frame.
+        this.closingCamera = old;
+        const closed = this.encoding.camera();
+        old.stop();
+        this.changed();
+        await closed;
+        if (this.closingCamera !== old) return;
+        this.closingCamera = undefined;
+        if (this.camera !== old) return;
+        this.camera = undefined;
+      } else {
+        this[kind] = undefined;
+        this.connect(kind);
+        old.stop();
+      }
       this.changed();
       return;
     }
@@ -213,6 +232,7 @@ export class VideoSession {
     if (!this.ready) return;
     const token = ++this.generation;
     const { camera, mic, display } = this;
+    const opening = this.opening = new AbortController();
     const current = () => token === this.generation && this.camera === camera && alive(camera) &&
       this.mic === mic && (!mic || alive(mic)) && (!display || alive(this.screen));
     this.busy = true;
@@ -222,12 +242,13 @@ export class VideoSession {
       let owner: typeof this.encoding;
       const encoder = await startEncoding(camera!, mic, display, () => {
         if (owner && this.encoding === owner) void this.stop(true);
-      }, current);
+      }, current, opening.signal);
       this.encoding = owner = encoder;
       this.stage = 'live';
     } catch {
       if (token === this.generation) this.error = 'Could not start recording. Check available memory or try a different browser.';
     } finally {
+      if (this.opening === opening) this.opening = undefined;
       if (token === this.generation) { this.busy = false; this.changed(); }
     }
   }
