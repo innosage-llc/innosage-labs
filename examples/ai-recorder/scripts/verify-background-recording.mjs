@@ -77,8 +77,8 @@ function fixtures() {
 }
 
 // A short burst can end between two 30 fps slots. Verify the last picture
-// survives even when the window supplies no more frames. Detach must also
-// discard a pending picture before the camera goes black.
+// reaches the writer without a timer. A queued input must not reappear
+// after the camera goes black.
 async function lastPicture() {
   const { framePump } = await import('/recorder-video.worker.js');
   const canvas = new OffscreenCanvas(8, 8);
@@ -101,18 +101,20 @@ async function lastPicture() {
   };
   const feed = framePump({ writable }, 8, 8, () => seen.push('error'));
   try {
-    for (const detach of [false, true]) {
-      const ready = feed.replace({});
-      push('red');
-      push('blue');
-      push('lime');
-      await ready;
-      if (detach) await feed.replace();
-      await new Promise(r => setTimeout(r, 120));
-      const [r,g,b] = seen.at(-1);
-      if (seen.includes('error') || r > 8 || b > 8 || (detach ? g > 8 : g < 180)) return false;
-    }
-    return true;
+    const ready = feed.replace({});
+    push('red');
+    push('blue');
+    push('lime');
+    await ready;
+    await new Promise(r => setTimeout(r, 0));
+    if (seen.length !== 3 || seen.at(-1)[1] < 180) return false;
+    push('red');
+    push('lime');
+    await feed.replace();
+    await new Promise(r => setTimeout(r, 140));
+    const black = frame => Array.isArray(frame) && frame.every(v => v < 8);
+    const first = seen.findIndex(black);
+    return first >= 3 && seen.slice(first).every(black) && !seen.includes('error');
   } finally { feed.close(); window.MediaStreamTrackProcessor = processor; }
 }
 

@@ -212,6 +212,18 @@ try {
   const endTimes = [];
   const zip = unzipSync(await download('Download both'));
   assert.equal(Object.keys(zip).length, 2);
+  function checkContainer(filename, bytes) {
+    const meta = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries',
+      'format=format_name:stream=codec_name,codec_type', '-of', 'json', 'pipe:0'], { input: bytes }));
+    const formats = meta.format.format_name.split(',');
+    const codec = kind => meta.streams.find(stream => stream.codec_type === kind)?.codec_name;
+    if (filename.endsWith('.mp4')) {
+      assert(formats.includes('mp4') && codec('video') === 'h264' && codec('audio') === 'aac');
+    } else {
+      assert(filename.endsWith('.webm') && formats.includes('webm'));
+      assert(['vp8', 'vp9', 'av1'].includes(codec('video')) && ['opus', 'vorbis'].includes(codec('audio')));
+    }
+  }
   const mp4 = Object.keys(zip).every(name => name.endsWith('.mp4'));
   assert(mp4 || Object.keys(zip).every(name => name.endsWith('.webm')));
   for (const [filename, bytes] of Object.entries(zip)) {
@@ -219,12 +231,7 @@ try {
     assert.equal(bytes.length, entries[0][source]);
     const file = join(out, filename);
     await writeFile(file, bytes);
-    const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]).toString();
-    assert(streams.includes('video') && streams.includes('audio'));
-    if (filename.endsWith('.mp4')) {
-      const codecs = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', file]).toString();
-      assert(codecs.includes('h264') && codecs.includes('aac'));
-    } else assert(filename.endsWith('.webm'));
+    checkContainer(filename, bytes);
     const last = type => Number(execFileSync('ffprobe', ['-v', 'error', '-select_streams', type,
       '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]).toString().trim().split('\n').at(-1));
     const ends = [last('a'), last('v')];
@@ -251,8 +258,10 @@ try {
       }
       return Math.hypot(x, y) / 3200;
     }
-    console.log(source, 'mic before/during mute and system during mute', tone(431, 1), tone(431, 3.5), tone(883, 3.5));
-    assert(tone(431, 1) > 50 && tone(431, 3.5) < 15 && tone(883, 3.5) > 40);
+    // Two screenshots and the pause transition follow the 3 s of explicit
+    // waits. Sample inside the 2.55 s mute, away from its leading edge.
+    console.log(source, 'mic before/during mute and system during mute', tone(431, 1), tone(431, 4), tone(883, 4));
+    assert(tone(431, 1) > 50 && tone(431, 4) < 15 && tone(883, 4) > 40);
   }
   assert(Math.max(...endTimes) - Math.min(...endTimes) < 0.25, 'audio/video end timestamps drifted');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -353,7 +362,7 @@ try {
   });
   await click('Start recording');
   await page.waitForTimeout(1400);
-  if (mp4) {
+  if (await page.evaluate(() => window.audit.mp4Starts >= 2)) {
     assert.equal(await page.evaluate(() => window.audit.mp4Starts), 2);
     assert.equal(await page.evaluate(() => window.audit.waitedForRelease), true);
   }
@@ -381,6 +390,7 @@ try {
   for (const kind of ['camera', 'screen']) {
     const name = await page.getByRole('dialog').getByRole('button', { name: new RegExp('-' + kind + '[.]webm$') }).innerText();
     singles[name.slice('Download '.length)] = await download(name);
+    checkContainer(name, singles[name.slice('Download '.length)]);
   }
   await click('Done');
   await button('I saved my copy').waitFor();

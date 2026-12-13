@@ -3,6 +3,7 @@ import { startEncoding, type Take } from './videoEncoding.web';
 
 type Stage = 'setup' | 'preview' | 'silent' | 'live' | 'lost' | 'ready' | 'saving' | 'saved' | 'failed' | 'incomplete';
 type Input = 'camera' | 'mic';
+const cameraVideo = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
 const close = (stream?: MediaStream) => stream?.getTracks().forEach(t => t.stop());
 const alive = (track?: MediaStreamTrack) => track?.readyState === 'live';
 
@@ -124,7 +125,8 @@ export class VideoSession {
         // Invoke the native picker in the same user gesture, including when
         // enabling audio again. Never infer consent from the previous share.
         const options = {
-          video: true, audio: audio ? { echoCancellation: false, suppressLocalAudioPlayback: false } : false,
+          video: { frameRate: { ideal: 30, max: 30 } },
+          audio: audio ? { echoCancellation: false, suppressLocalAudioPlayback: false } : false,
           systemAudio: audio ? 'include' : 'exclude', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
         };
         const display = await navigator.mediaDevices.getDisplayMedia(options);
@@ -142,7 +144,7 @@ export class VideoSession {
       if (!this.active && (!this.camera || !this.mic)) {
         requestingInput = true;
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: { echoCancellation: true },
+          video: cameraVideo, audio: { echoCancellation: true },
         });
         if (token !== this.generation) return close(stream);
         if (!alive(stream.getVideoTracks()[0]) || !alive(stream.getAudioTracks()[0])) {
@@ -224,7 +226,7 @@ export class VideoSession {
     this.changed();
     try {
       const stream = await navigator.mediaDevices.getUserMedia(kind === 'camera'
-        ? { video: { ...constraint, width: { ideal: 1280 }, height: { ideal: 720 } } }
+        ? { video: { ...constraint, ...cameraVideo } }
         : { audio: { ...constraint, echoCancellation: true } });
       if (token !== this.generation) return close(stream);
       const track = kind === 'camera' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0];

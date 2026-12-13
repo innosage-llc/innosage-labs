@@ -37,7 +37,8 @@ open. This version buffers media locally and has no crash recovery or
 guarantee for long sessions, sleeping devices or throttled background tabs.
 
 On supported browsers, camera and screen frames drive recording independently
-of preview timers, up to 30 fps. A still window may produce few changes.
+of preview timers. Recorder requests 30 fps from the browser. Actual rates
+depend on the source. A still window may produce few changes.
 Keep Recorder visible on older browsers without video frame processing.
 Keep the computer awake. Recording cannot continue through OS suspension.
 
