@@ -3,8 +3,9 @@
 Use this guide for a requested installation, update or menu item 6. If the
 person only wants instructions, share the prompt in README.md and stop.
 Work in their language on the intended local machine under their account.
-The outcome is a verified Studio skill, the official Penpot AI Kit with its
-required dependencies, and the menu in this conversation.
+Install the Studio skill and the official Penpot AI Kit with its dependencies.
+Studio requires **remote Penpot MCP** for live work. Report file installation
+and remote verification separately, then show the menu in this conversation.
 
 ## 1. Resolve the sources and requirements
 
@@ -35,19 +36,44 @@ required dependencies, and the menu in this conversation.
   skill and lists missing kit files. Resolve ownership conflicts before making
   changes. Never replace an unmanaged, linked or locally modified skill.
 
-## 2. Set up or refresh the official dependency
+## 2. Require remote Penpot MCP on every install and update
+
+Use https://help.penpot.app/mcp/ for the current Codex sign-in instructions.
+Apply this remote-only rule even when the kit offers other connection modes.
+
+- Check the Penpot connector available in the current Codex session first.
+  Reuse a managed remote connector or a remote server for the intended
+  Penpot site. Confirm the route from the connector details, the HTTPS
+  endpoint or a session ID matched to Penpot's built-in MCP menu. A server
+  name, kit manifest or successful tool call alone cannot establish the route.
+- A separate Codex CLI entry may point to localhost even while the app has a
+  working remote connector. Ignore loopback endpoints, local servers and the
+  local plugin. Never offer, start, probe or fall back to local MCP. Preserve
+  existing entries. If the route is unclear, leave remote access unverified.
+- If remote MCP is missing, include it in the plan below. After approval,
+  add the remote endpoint under an unused name and sign in through Codex.
+  For Penpot Cloud, these commands assume `penpot-remote` is available.
+
+      codex mcp add penpot-remote --url https://design.penpot.app/mcp/stream
+      codex mcp login penpot-remote
+
+  Skip the login command if already signed in. For a user-specified remote
+  Penpot instance, use its documented HTTPS endpoint. Keep credentials and
+  URLs containing secrets out of chat, command arguments, logs and the repo.
+
+## 3. Set up or refresh the official dependency
 
 Follow https://github.com/penpot/penpot-ai-kit/blob/main/INSTALL.md from the
 reviewed kit checkout. Use its client detection, manifest and dry run. Show
 the scoped plan before writing. Respect the user's existing approval and
 the official installer's confirmation steps. Combine any unresolved choices.
 
-- Target Codex. Reuse the recorded scope, project path and connection. For a
-  fresh kit, confirm global or a specific project and the desired MCP option.
-  Prefer the kit's skip-MCP mode for an existing connection. Keep secrets
-  out of chat, commands, logs and the repository. Use the client's secure
-  sign-in or local secret input. Never echo credentials. Configuration help
-  is at https://help.penpot.app/mcp/.
+- Target Codex. Reuse the recorded scope and project path. For a fresh kit,
+  confirm global or a specific project. Never use `--mode local`. When Codex
+  manages remote MCP as in step 2, use the kit's `--mode none` to skip
+  duplicate configuration. A skipped write still requires remote verification.
+  For key-based setup, use the kit's `--mode remote` only if its destination
+  matches the intended site and the entry is free. Use secure secret input.
 - For updates, run the kit's check-updates.mjs from the fresh clone and
   inspect its status, including updates available, missing seed or missing
   source. Apply the kit's official update or repair path when needed.
@@ -59,7 +85,7 @@ the official installer's confirmation steps. Combine any unresolved choices.
   login can wait until after displaying the Studio menu. If required files
   are still missing, report the failed step and any partial changes.
 
-## 3. Install the Studio skill and show its menu
+## 4. Install the Studio skill and show its menu
 
 In the Studio example directory run these commands in order. For Chinese,
 append `--zh` to both. The first stages the skill and checks its contents.
@@ -73,12 +99,12 @@ including its local digest. It makes no network requests and leaves the kit
 and other skills alone. Stop on errors. Never remove a conflicting folder.
 A matching install is reused and still prints the menu.
 
-When the intended file and bridge are available, use the kit's read-only
-verification procedure. Call high_level_overview once per session before
-Penpot actions, then check the open page structure. No sample edits. If a
-login, plugin connection, client reload or file selection is pending, report
-the specific next step and leave the connection unverified. Do not delay
-the menu for that step.
+Follow the installed SKILL.md's read-only remote check. Call high_level_overview
+once per session before Penpot actions, then verify the intended file, page
+and page structure through remote MCP. A connected dashboard can have no
+active file. Ask the user to open the file in that same tab and choose
+MCP → Connect if needed. If sign-in, reload, session selection or file access
+is pending, give the next step and show the menu with verification pending.
 
 Report installed, updated, reused and blocked components separately. Distinguish
 local file checks from the live connection. **Show the single numbered menu

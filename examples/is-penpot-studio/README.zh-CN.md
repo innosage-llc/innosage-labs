@@ -14,7 +14,7 @@ Penpot Studio 是我在 InnoSage 为独立开发者做的设计 Skill，基于�
 请按 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt 安装或更新 Penpot Studio 和全部必需依赖，验证后直接在当前对话显示中文菜单。
 ```
 
-Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再从装好的 Skill 读出菜单。首次连接可能需要你在 Penpot 授权。还没连上也可以先选 **1**，不需要打开设计文件。
+Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再从装好的 Skill 读出菜单。Studio 只通过**远程 Penpot MCP** 操作画布。首次连接时，按 Codex 的提示登录并授权。还没连上也可以先选 **1**，不需要打开设计文件。
 
 1. 用录音案例练眼力
 2. 并排比较两个设计方案
@@ -79,7 +79,9 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 
 Penpot Studio 由 InnoSage 维护。安装流程会检查 Git、Node.js 22 或更高版本和官方 [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme)，把 Skill 安装到当前用户的 `~/.agents/skills/is-penpot-studio/`。选 **6** 会按同一份指南检查和更新所需组件。选 **7** 只读检查 [Penpot MCP](https://help.penpot.app/mcp/) 能否访问你打开的文件。
 
-要编辑画布，请打开自己的 Penpot 文件并连接 MCP 插件。按稿写代码需要能访问相应项目，实测需要能运行它。PDF 版式和文章配图可以先在画布上定方向，最终效果要用实际导出的文件或图片来检验。
+打开设计文件，在工具栏选择 **MCP → 连接**。如果已经在项目列表页连接，请在同一个标签页打开文件。多个标签页同时连接时，用 **MCP → Copy session ID** 告诉 Codex 要检查哪个会话。即使电脑上已经运行了本地 MCP 服务，Studio 也只使用[远程连接](https://help.penpot.app/mcp/#remote-mcp-in-3-steps)。
+
+按稿写代码需要能访问相应项目，实测需要能运行它。PDF 版式和文章配图可以先在画布上定方向，最终效果要用实际导出的文件或图片来检验。
 
 官方工具包提供[从需求画出界面](https://github.com/penpot/penpot-ai-kit/blob/main/workflows/brief-to-screen/README.md)、[设计交接](https://github.com/penpot/penpot-ai-kit/blob/main/skills/penpot-document-handoff/SKILL.md)和[对照代码检查差异](https://github.com/penpot/penpot-ai-kit/blob/main/skills/penpot-design-to-code-review/SKILL.md)等能力。
 

@@ -14,7 +14,7 @@ Paste this sentence into Codex where it can run commands on your computer. Use t
 Follow https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt to install or update Penpot Studio and all required dependencies, verify the setup and show me the menu in this chat.
 ```
 
-Codex previews the changes, follows the official Penpot AI Kit setup and reads the menu from the installed skill. Penpot may need your authorization the first time. You can try **1** before connecting a design file.
+Codex previews the changes, installs the official Penpot AI Kit and reads the menu from the installed skill. Studio uses **remote Penpot MCP** for all canvas work. Sign in through Codex if prompted. You can try **1** before connecting a design file.
 
 1. Practice with AI Recorder
 2. Compare two designs
@@ -79,7 +79,9 @@ A success message can fade away. Should an error that needs attention do the sam
 
 InnoSage maintains Penpot Studio. Setup checks Git, Node.js 22 or later and the official [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme) and installs the skill in `~/.agents/skills/is-penpot-studio/` for your account. Choose **6** to check and update the required components through the same guide. Choose **7** for a read-only test of [Penpot MCP](https://help.penpot.app/mcp/) with your open file.
 
-For canvas work, open your own Penpot file and connect the MCP plugin. Coding needs access to your project. Testing needs a runnable build. For PDF layouts and editorial images, check the actual export before signing off on the result.
+Open your design file and choose **MCP → Connect** in the toolbar. If you connected from the dashboard, open the file in that same tab. With several tabs connected, use **MCP → Copy session ID** to tell Codex which one to check. Studio requires the [remote connection](https://help.penpot.app/mcp/#remote-mcp-in-3-steps) even if you already run a local MCP server.
+
+Coding needs access to your project. Testing needs a runnable build. For PDF layouts and editorial images, check the actual export before signing off on the result.
 
 The kit provides workflows for [building screens from a brief](https://github.com/penpot/penpot-ai-kit/blob/main/workflows/brief-to-screen/README.md), [documenting a handoff](https://github.com/penpot/penpot-ai-kit/blob/main/skills/penpot-document-handoff/SKILL.md) and [reviewing a design against code](https://github.com/penpot/penpot-ai-kit/blob/main/skills/penpot-design-to-code-review/SKILL.md).
 
