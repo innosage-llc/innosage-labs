@@ -3,6 +3,7 @@ import { startEncoding, type Take } from './videoEncoding.web';
 
 type Stage = 'setup' | 'preview' | 'silent' | 'live' | 'lost' | 'ready' | 'saving' | 'saved' | 'failed' | 'incomplete';
 type Input = 'camera' | 'mic';
+const cameraVideo = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
 const close = (stream?: MediaStream) => stream?.getTracks().forEach(t => t.stop());
 const alive = (track?: MediaStreamTrack) => track?.readyState === 'live';
 
@@ -28,7 +29,11 @@ export class VideoSession {
   name = '';
   private selected: Partial<Record<Input, string>> = {};
   private generation = 0;
-  private encoding?: ReturnType<typeof startEncoding>;
+  private opening?: AbortController;
+  private screenPreview?: HTMLVideoElement;
+  releasing = false;
+  private closingCamera?: MediaStreamTrack;
+  private encoding?: Awaited<ReturnType<typeof startEncoding>>;
 
   constructor(readonly mobile: boolean, private changed: () => void, private saved: () => void) {
     this.systemAudio = !mobile;
@@ -39,8 +44,24 @@ export class VideoSession {
   get locked() { return this.active || ['saving', 'failed', 'incomplete'].includes(this.stage); }
   get elapsed() { return this.encoding?.duration() ?? 0; }
 
+  private setPreview(track?: MediaStreamTrack) {
+    if (this.screenPreview) this.screenPreview.srcObject = null;
+    this.screenPreview = undefined;
+    if (!track) return;
+    // The browser may deliver a still window just once, before Start or
+    // Resume. Keep a player for this share only. Read it at user consent.
+    const player = this.screenPreview = document.createElement('video');
+    player.muted = player.playsInline = true;
+    player.srcObject = new MediaStream([track]);
+    void player.play().catch(() => {});
+  }
+
   private release() {
+    this.setPreview();
     ++this.generation;
+    this.opening?.abort();
+    this.closingCamera = undefined;
+    this.releasing = false;
     this.busy = false;
     this.camera?.stop();
     this.mic?.stop();
@@ -69,19 +90,19 @@ export class VideoSession {
     this[input]?.stop();
     this[input] = track;
     this.selected[input] = track.getSettings().deviceId;
-    this.connect(input);
+    const ready = this.connect(input);
     track.onended = () => {
       if (this[input] !== track) return;
-      this[input] = undefined;
       this.selected[input] = undefined;
-      this.connect(input);
+      this.opening?.abort();
       this.error = (input === 'mic' ? 'Microphone' : 'Camera') + ' disconnected. Choose or reconnect a device.';
-      this.changed();
+      void this.turnOff(input, track);
     };
+    return ready;
   }
 
   private connect(input: Input) {
-    if (input === 'camera') this.encoding?.camera(this.camera);
+    if (input === 'camera') return this.encoding?.camera(this.camera);
     else this.encoding?.mix(this.mic, this.sound);
   }
 
@@ -104,7 +125,8 @@ export class VideoSession {
         // Invoke the native picker in the same user gesture, including when
         // enabling audio again. Never infer consent from the previous share.
         const options = {
-          video: true, audio: audio ? { echoCancellation: false, suppressLocalAudioPlayback: false } : false,
+          video: { frameRate: { ideal: 30, max: 30 } },
+          audio: audio ? { echoCancellation: false, suppressLocalAudioPlayback: false } : false,
           systemAudio: audio ? 'include' : 'exclude', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
         };
         const display = await navigator.mediaDevices.getDisplayMedia(options);
@@ -113,6 +135,7 @@ export class VideoSession {
         if (!alive(display.getVideoTracks()[0])) { close(display); throw new Error(); }
         close(this.display);
         this.display = display;
+        this.setPreview(this.screen);
         this.systemAudio = audio;
         display.getTracks().forEach(t => {
           t.onended = () => { if (display === this.display) this.interrupt(); };
@@ -121,7 +144,7 @@ export class VideoSession {
       if (!this.active && (!this.camera || !this.mic)) {
         requestingInput = true;
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: { echoCancellation: true },
+          video: cameraVideo, audio: { echoCancellation: true },
         });
         if (token !== this.generation) return close(stream);
         if (!alive(stream.getVideoTracks()[0]) || !alive(stream.getAudioTracks()[0])) {
@@ -165,21 +188,37 @@ export class VideoSession {
   }
 
   canToggle(kind: Input) {
+    if (kind === 'camera' && this.closingCamera) return false;
     // A pending permission prompt must never prevent turning off a live input.
     return this.stage === 'live' ? !!this[kind] || !this.busy : this.stage === 'preview' && !this.busy;
+  }
+
+  private async turnOff(kind: Input, old: MediaStreamTrack) {
+    if (kind === 'camera' && this.encoding) {
+      // Stop the original immediately. A worker can also own a clone,
+      // so confirm Camera off only after release and the first black frame.
+      this.closingCamera = old;
+      const closed = this.encoding.camera();
+      old.stop();
+      this.changed();
+      await closed;
+      if (this.closingCamera !== old) return;
+      this.closingCamera = undefined;
+      if (this.camera !== old) return;
+      this.camera = undefined;
+    } else {
+      this[kind] = undefined;
+      this.connect(kind);
+      old.stop();
+    }
+    this.changed();
   }
 
   async input(kind: Input, deviceId?: string) {
     if (!this.canToggle(kind) || (this.busy && deviceId !== undefined)) return;
     this.error = '';
     const old = this[kind];
-    if (old && deviceId === undefined) {
-      this[kind] = undefined;
-      this.connect(kind);
-      old.stop();
-      this.changed();
-      return;
-    }
+    if (old && deviceId === undefined) return this.turnOff(kind, old);
     const token = ++this.generation;
     const id = deviceId ?? this.selected[kind];
     const constraint = id ? { deviceId: { exact: id } } : {};
@@ -187,12 +226,17 @@ export class VideoSession {
     this.changed();
     try {
       const stream = await navigator.mediaDevices.getUserMedia(kind === 'camera'
-        ? { video: { ...constraint, width: { ideal: 1280 }, height: { ideal: 720 } } }
+        ? { video: { ...constraint, ...cameraVideo } }
         : { audio: { ...constraint, echoCancellation: true } });
       if (token !== this.generation) return close(stream);
       const track = kind === 'camera' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0];
       if (!alive(track)) { close(stream); throw new Error(); }
-      this.watch(kind, track);
+      const ready = await this.watch(kind, track);
+      if (token !== this.generation || this[kind] !== track) return;
+      if (ready === false) {
+        await this.turnOff(kind, track);
+        throw Error('Device did not supply a frame');
+      }
       await this.listDevices();
     } catch {
       if (token === this.generation) {
@@ -209,37 +253,75 @@ export class VideoSession {
       (alive(this.mic) && alive(this.screen) && (!this.systemAudio || alive(this.sound))));
   }
 
-  start() {
+  async start() {
     if (!this.ready) return;
+    const token = ++this.generation;
+    const { camera, mic, display } = this;
+    const opening = this.opening = new AbortController();
+    const current = () => token === this.generation && this.camera === camera && alive(camera) &&
+      this.mic === mic && (!mic || alive(mic)) && (!display || alive(this.screen));
+    this.busy = true;
     this.error = '';
+    this.changed();
     try {
-      const encoder = startEncoding(this.camera!, this.mic, this.display, () => {
-        if (this.encoding === encoder) void this.stop(true);
-      });
-      this.encoding = encoder;
+      let owner: typeof this.encoding;
+      const encoder = await startEncoding(camera!, mic, display, () => {
+        if (owner && this.encoding === owner) void this.stop(true);
+      }, current, opening.signal, this.screenPreview);
+      this.setPreview();
+      this.encoding = owner = encoder;
       this.stage = 'live';
     } catch {
-      this.error = 'Could not start recording. Check available memory or try a different browser.';
+      if (token === this.generation) this.error = 'Could not start recording. Check available memory or try a different browser.';
+    } finally {
+      if (this.opening === opening) this.opening = undefined;
+      if (token === this.generation) { this.busy = false; this.changed(); }
     }
-    this.changed();
   }
 
   interrupt() {
+    let blackout: Promise<unknown> | undefined;
     if (this.stage === 'live') {
-      try { this.encoding!.pause(); } catch { void this.stop(true); return; }
+      try { blackout = this.encoding!.pause(); } catch { void this.stop(true); return; }
+    } else if (this.stage === 'ready' && this.busy) {
+      blackout = Promise.resolve(this.encoding?.screen?.());
     }
     this.release();
     this.stage = this.active ? 'lost' : 'setup';
+    if (blackout) {
+      // A delayed worker can still own a live clone. Keep the recorders
+      // paused and prevent resharing until both outputs have gone black.
+      this.releasing = this.busy = true;
+      const token = this.generation;
+      void blackout.then(() => {
+        if (this.generation === token) { this.releasing = this.busy = false; this.changed(); }
+      });
+    }
     this.error = this.active ? '' : 'Sharing ended. Choose a screen again to preview.';
     this.changed();
   }
 
-  resume() {
-    if (this.stage !== 'ready' || !this.encoding || !this.display) return;
-    if (!alive(this.screen) || (this.systemAudio && !alive(this.sound))) return this.interrupt();
-    try { this.encoding.resume(this.display); } catch { void this.stop(true); return; }
-    this.stage = 'live';
+  async resume() {
+    if (this.busy || this.stage !== 'ready' || !this.encoding || !this.display) return;
+    const { encoding, display, generation } = this;
+    const available = () => alive(this.screen) && (!this.systemAudio || alive(this.sound));
+    if (!available()) return this.interrupt();
+    this.busy = true;
     this.changed();
+    try {
+      // Stop is still available while attaching. In that case save only the
+      // paused take. A stale worker acknowledgement must never resume it.
+      const ready = await encoding.screen?.(display.getVideoTracks()[0], this.screenPreview);
+      if (this.generation !== generation || this.encoding !== encoding) return;
+      if (ready === false || !available()) return this.interrupt();
+      encoding.resume(display);
+      this.setPreview();
+      this.stage = 'live';
+      this.busy = false;
+      this.changed();
+    } catch {
+      if (this.encoding === encoding && this.generation === generation) void this.stop(true);
+    }
   }
 
   async stop(fault = false) {

@@ -1,7 +1,8 @@
+import { videoFeed } from './videoFeed.web';
 import { recordingFormat } from './meetingCapture.web';
 import type { VideoSources } from './meetingLibrary.web';
 
-const videoFormats = ['video/webm;codecs=vp8,opus', 'video/mp4', 'video/webm'];
+const videoFormats = ['video/mp4;codecs=avc1.42E028,mp4a.40.2', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const videoFormat = () => videoFormats.find(type => MediaRecorder.isTypeSupported(type));
 
 export function videoSupported(mobile: boolean) {
@@ -9,45 +10,6 @@ export function videoSupported(mobile: boolean) {
     (mobile || typeof navigator.mediaDevices.getDisplayMedia === 'function') &&
     typeof HTMLCanvasElement.prototype.captureStream === 'function' &&
     typeof AudioContext !== 'undefined' && recordingFormat() && videoFormat());
-}
-
-// Keep one encoder track for the whole take. A replacement input never changes
-// a recorder's track set. Black frames have no UI, poster or last-frame overlay.
-function videoFeed(track: MediaStreamTrack, onFault: () => void) {
-  const canvas = document.createElement('canvas');
-  const { width = 1280, height = 720 } = track.getSettings();
-  const scale = Math.min(1, 1920 / Math.max(width, height), 1080 / Math.min(width, height));
-  canvas.width = Math.max(2, Math.round(width * scale / 2) * 2);
-  canvas.height = Math.max(2, Math.round(height * scale / 2) * 2);
-  const ctx = canvas.getContext('2d', { alpha: false })!;
-  const stream = canvas.captureStream(30);
-  let player: HTMLVideoElement | undefined;
-  function draw() {
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (!player || player.readyState < 2 || !player.videoWidth) return;
-    const w = player.videoWidth, h = player.videoHeight;
-    const fit = Math.min(canvas.width / w, canvas.height / h);
-    ctx.drawImage(player, (canvas.width - w * fit) / 2, (canvas.height - h * fit) / 2, w * fit, h * fit);
-  }
-  function replace(next?: MediaStreamTrack) {
-    if (player) { player.pause(); player.srcObject = null; player = undefined; }
-    if (next) {
-      player = document.createElement('video');
-      player.muted = player.playsInline = true;
-      player.srcObject = new MediaStream([next]);
-      const pending = player;
-      void pending.play().catch(() => { if (player === pending && next.readyState === 'live') onFault(); });
-    }
-    draw();
-  }
-  replace(track);
-  const timer = window.setInterval(draw, 1000 / 30);
-  return { stream, replace, close() {
-    clearInterval(timer);
-    replace();
-    stream.getTracks().forEach(t => t.stop());
-  } };
 }
 
 function encode(stream: MediaStream, mimeType: string, onFault: () => void) {
@@ -71,8 +33,8 @@ function encode(stream: MediaStream, mimeType: string, onFault: () => void) {
 
 export type Take = { incomplete: boolean; audio: Blob; videos: VideoSources; recordedAt: number; duration: number };
 
-export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | undefined,
-  display: MediaStream | undefined, notifyFault: () => void) {
+export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | undefined,
+  display: MediaStream | undefined, notifyFault: () => void, current: () => boolean, signal: AbortSignal, preview?: HTMLVideoElement) {
   // The session releases its encoder handle before the stop events arrive.
   // Keep any error through the final dataavailable + stop events of all tracks.
   let incomplete = false;
@@ -82,7 +44,7 @@ export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | 
   }
   const context = new AudioContext();
   const audio = context.createMediaStreamDestination();
-  const feeds: ReturnType<typeof videoFeed>[] = [];
+  const feeds: Awaited<ReturnType<typeof videoFeed>>[] = [];
   const encoders: ReturnType<typeof encode>[] = [];
   let inputs: MediaStreamAudioSourceNode[] = [];
   const gain = context.createGain();
@@ -97,15 +59,11 @@ export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | 
       return node;
     });
   }
-  function addFeed(input: MediaStreamTrack) {
-    const feed = videoFeed(input, onFault);
-    feeds.push(feed);
-    const stream = new MediaStream([...feed.stream.getVideoTracks(), ...audio.stream.getAudioTracks()]);
-    encoders.push(encode(stream, videoFormat()!, onFault));
-    return feed;
-  }
+  const closeFeeds = () => feeds.splice(0).forEach(f => f.close());
+  signal.addEventListener('abort', closeFeeds);
   function cleanup() {
-    feeds.forEach(f => f.close());
+    signal.removeEventListener('abort', closeFeeds);
+    closeFeeds();
     audio.stream.getTracks().forEach(t => t.stop());
     void context.close();
   }
@@ -118,26 +76,83 @@ export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | 
     silence.start();
     void context.resume().catch(onFault);
     mix(mic, display?.getAudioTracks()[0]);
-    encoders.push(encode(audio.stream, recordingFormat()!, onFault));
-    const cameraFeed = addFeed(camera);
-    const screenFeed = display && addFeed(display.getVideoTracks()[0]);
-    const recordedAt = Date.now();
+    const sources = [camera, display?.getVideoTracks()[0]].filter((t): t is MediaStreamTrack => !!t);
+    for (const track of sources) {
+      feeds.push(await videoFeed(track, onFault, signal));
+      if (!current() || incomplete || signal.aborted) throw Error('Preview closed');
+    }
+    // Do not clone either device while the other worker is still opening.
+    const attached = await Promise.all(feeds.map((feed, index) => feed.replace(sources[index], index === 1 ? preview : undefined)));
+    if (!current() || signal.aborted || incomplete || attached.includes(false)) throw Error('Video source unavailable');
+    const [cameraFeed, screenFeed] = feeds;
+    const streams = feeds.map(feed => new MediaStream([
+      ...feed.stream.getVideoTracks(), ...audio.stream.getAudioTracks(),
+    ]));
+    // A positive capability check can still fail at construction or start,
+    // particularly when a second hardware encoder is unavailable. Retry the
+    // entire set before accepting any take. Never change format mid-file.
+    let recordedAt = 0, started = 0;
+    for (const format of videoFormats) {
+      if (!MediaRecorder.isTypeSupported(format)) continue;
+      let state: 'opening' | 'discarded' | 'live' = 'opening';
+      let rejectStart: () => void;
+      const failed = new Promise<never>((_, reject) => { rejectStart = () => reject(Error('Encoder unavailable')); });
+      function fault() {
+        if (state === 'opening') rejectStart();
+        else if (state === 'live') onFault();
+      }
+      const timeout = setTimeout(fault, 5000);
+      signal.addEventListener('abort', fault);
+      try {
+        encoders.push(encode(audio.stream, recordingFormat()!, fault));
+        for (const stream of streams) encoders.push(encode(stream, format, fault));
+        recordedAt = Date.now();
+        started = performance.now();
+        const starts = encoders.map(({ recorder }) => new Promise<void>((resolve) => {
+          recorder.onstart = () => resolve();
+          recorder.start(1000);
+        }));
+        // start() can return before the browser allocates its encoders.
+        await Promise.race([Promise.all(starts), failed]);
+        if (!current() || incomplete || signal.aborted) throw Error('Preview closed');
+        state = 'live';
+        break;
+      } catch (error) {
+        state = 'discarded';
+        // A rejected start may already have allocated the other encoder.
+        // Wait for stop events before competing for the same resources.
+        const running = encoders.splice(0).filter(e => e.recorder.state !== 'inactive');
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all(running.map(e => e.finish())),
+            new Promise<never>((_, reject) => {
+              deadline = setTimeout(() => reject(Error('Encoder not released')), 5000);
+            }),
+          ]);
+        } finally { clearTimeout(deadline); }
+        if (!current() || incomplete || signal.aborted) throw error;
+      } finally {
+        signal.removeEventListener('abort', fault);
+        clearTimeout(timeout);
+      }
+    }
+    if (!encoders.length || incomplete) throw Error('Video source unavailable');
+    signal.removeEventListener('abort', closeFeeds);
     let elapsed = 0;
-    let since: number | undefined = performance.now();
+    let since: number | undefined = started;
     const duration = () => Math.round(elapsed + (since === undefined ? 0 : performance.now() - since));
-    encoders.forEach(({ recorder }) => recorder.start(1000));
     return {
       duration, mix, camera: cameraFeed.replace,
       pause() {
         elapsed = duration();
         since = undefined;
         encoders.forEach(({ recorder }) => recorder.pause());
-        cameraFeed.replace();
-        screenFeed?.replace();
         mix();
+        return Promise.all([cameraFeed.replace(), screenFeed?.replace()]);
       },
+      screen: screenFeed?.replace,
       resume(display: MediaStream) {
-        screenFeed?.replace(display.getVideoTracks()[0]);
         mix(display.getAudioTracks()[0]);
         encoders.forEach(({ recorder }) => recorder.resume());
         since = performance.now();
@@ -145,7 +160,9 @@ export function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | 
       async finish(): Promise<Take> {
         const length = duration();
         try {
-          const [sound, video, screen] = await Promise.all(encoders.map(e => e.finish()));
+          const pending = encoders.map(e => e.finish());
+          closeFeeds();
+          const [sound, video, screen] = await Promise.all(pending);
           return { incomplete, recordedAt, duration: length, audio: sound, videos: { camera: video, screen } };
         } finally { cleanup(); }
       },

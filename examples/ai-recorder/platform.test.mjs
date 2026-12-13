@@ -26,7 +26,7 @@ function graph(platform) {
         JSON.parse(readFileSync(base, 'utf8'));
         continue;
       }
-      const target = /\.tsx?$/.test(specifier) && existsSync(base) ? base : [`.${platform}.tsx`, `.${platform}.ts`, ...(platform === 'web' ? [] : ['.native.tsx', '.native.ts']), '.tsx', '.ts']
+      const target = /\.[jt]sx?$/.test(specifier) && existsSync(base) ? base : [`.${platform}.tsx`, `.${platform}.ts`, ...(platform === 'web' ? [] : ['.native.tsx', '.native.ts']), '.tsx', '.ts']
         .map(ext => base + ext).find(existsSync);
       assert.ok(target, `Unresolved local import ${specifier} in ${file}`);
       visit(target);
@@ -80,13 +80,14 @@ test('Web shares Record, detail and metadata contracts with a browser-only Libra
   for (const name of ['App.web.tsx', 'ui/RootShell.web.tsx', 'ui/AppChrome.web.tsx', 'ui/RecordControl.web.tsx',
     'ui/record-view.tsx', 'ui/library-workspace.web.tsx', 'ui/web-library-model.ts', 'ui/web-recording-detail.web.tsx',
     'ui/recording-display.ts', 'ui/recording-workspace.tsx', 'browser-recording-detail.web.tsx',
-    'ProSettings.web.tsx', 'meetingCapture.web.ts', 'meetingLibrary.web.ts']) {
+    'ProSettings.web.tsx', 'videoFeed.web.ts', 'public/recorder-video.worker.js', 'meetingCapture.web.ts', 'meetingLibrary.web.ts']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
   assert.ok(!files.has(resolve(root, 'captureOwner.ts')));
   for (const platform of ['android', 'ios']) {
     const native = graph(platform);
     assert.ok(!native.has(resolve(root, 'meetingCapture.web.ts')));
+    assert.ok(!native.has(resolve(root, 'public/recorder-video.worker.js')));
     assert.ok(!native.has(resolve(root, 'ui/library-workspace.web.tsx')));
     assert.ok(native.has(resolve(root, 'ui/library-view.tsx')));
     assert.ok(native.has(resolve(root, 'ui/recording-display.ts')));
