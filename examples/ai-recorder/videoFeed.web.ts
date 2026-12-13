@@ -2,7 +2,7 @@ import { framePump } from './public/recorder-video.worker.js';
 
 type Feed = {
   stream: MediaStream;
-  replace(track?: MediaStreamTrack, preview?: HTMLVideoElement): void | Promise<void>;
+  replace(track?: MediaStreamTrack, preview?: HTMLVideoElement): void | Promise<boolean | void>;
   close(): void;
 };
 type FrameAPI = {
@@ -48,7 +48,7 @@ function workerFeed(width: number, height: number, onFault: () => void, signal: 
     catch { resolve(undefined); return; }
     let output: MediaStreamTrack | undefined;
     let sequence = 0;
-    let acknowledge: (() => void) | undefined;
+    let acknowledge: ((ready?: boolean) => void) | undefined;
     const timeout = setTimeout(fail, 3000);
     signal.addEventListener('abort', fail);
     function fail() {
@@ -63,7 +63,7 @@ function workerFeed(width: number, height: number, onFault: () => void, signal: 
     worker.onerror = worker.onmessageerror = fail;
     worker.onmessage = ({ data }) => {
       if (data.sequence) {
-        if (data.sequence === sequence) acknowledge?.();
+        if (data.sequence === sequence) acknowledge?.(data.ready);
         return;
       }
       if (!data.output) return fail();
@@ -76,9 +76,9 @@ function workerFeed(width: number, height: number, onFault: () => void, signal: 
           // Keep the generated track live. Disabling it can permanently
           // truncate a WebKit recording. Wait for the worker's black frame.
           acknowledge?.();
-          return new Promise<void>(done => {
-            const timer = setTimeout(fail, 3000);
-            acknowledge = () => { clearTimeout(timer); acknowledge = undefined; done(); };
+          return new Promise<boolean | void>(done => {
+            const timer = setTimeout(fail, 6000);
+            acknowledge = ready => { clearTimeout(timer); acknowledge = undefined; done(ready); };
             let input: MediaStreamTrack | undefined;
             const seed = firstPicture(next, preview);
             try {

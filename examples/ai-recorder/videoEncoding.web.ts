@@ -82,8 +82,8 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
       if (!current() || incomplete || signal.aborted) throw Error('Preview closed');
     }
     // Do not clone either device while the other worker is still opening.
-    await Promise.all(feeds.map((feed, index) => feed.replace(sources[index], index === 1 ? preview : undefined)));
-    if (!current() || signal.aborted || incomplete) throw Error('Video source unavailable');
+    const attached = await Promise.all(feeds.map((feed, index) => feed.replace(sources[index], index === 1 ? preview : undefined)));
+    if (!current() || signal.aborted || incomplete || attached.includes(false)) throw Error('Video source unavailable');
     const [cameraFeed, screenFeed] = feeds;
     const streams = feeds.map(feed => new MediaStream([
       ...feed.stream.getVideoTracks(), ...audio.stream.getAudioTracks(),

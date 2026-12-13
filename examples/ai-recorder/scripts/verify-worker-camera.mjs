@@ -10,6 +10,23 @@ assert(['127.0.0.1', 'localhost'].includes(url.hostname) && url.protocol === 'ht
 async function fixture(context) {
   const page = await context.newPage();
   const button = name => page.getByRole('button', { name, exact: true });
+  // Make the first replacement source stay live without yielding a frame.
+  // Exercise the real pump timeout, blackout and retry paths on both layouts.
+  await page.route('**/recorder-video.worker.js', async route => {
+    const response = await route.fetch();
+    const body = await response.text() + `
+      const receive = self.onmessage;
+      const Processor = self.MediaStreamTrackProcessor;
+      self.onmessage = event => {
+        if (event.data.silent) {
+          event.data.seed?.close();
+          event.data.seed = undefined;
+          self.MediaStreamTrackProcessor = class { readable = new ReadableStream(); };
+        } else self.MediaStreamTrackProcessor = Processor;
+        return receive(event);
+      };`;
+    await route.fulfill({ response, body });
+  });
   await page.addInitScript(() => {
     const media = Object.getPrototypeOf(navigator.mediaDevices);
     media.enumerateDevices = async () => [];
@@ -62,6 +79,7 @@ async function fixture(context) {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (data, ...rest) {
       if (data?.width && ++window.opens === 2 && window.blockScreen) return;
+      if (data?.input && window.silent) data.silent = true;
       if (data?.input && window.holdReplacement) {
         window.releaseReplacement = () => send.call(this, data, ...rest);
         return;
@@ -90,6 +108,11 @@ try {
   await page.evaluate(() => window.releasePause());
   await button('Resume camera').waitFor();
   await page.waitForTimeout(1300);
+  await page.evaluate(() => { window.silent = true; });
+  await button('Resume camera').click();
+  await page.getByText(/Camera unavailable. Check permissions/).waitFor({ timeout: 6000 });
+  assert(await button('Stop and save recording').isEnabled());
+  await page.evaluate(() => { window.silent = false; });
   await button('Resume camera').click();
   await button('Pause camera').waitFor();
   await page.waitForTimeout(1000);
@@ -138,6 +161,12 @@ try {
   await page.waitForFunction(() => !!window.releasePause);
   assert(await button('Share screen again').isDisabled());
   await page.evaluate(() => window.releasePause());
+  await page.evaluate(() => { window.silent = true; });
+  await button('Share screen again').click();
+  await button('Resume screen').click();
+  await button('Share screen again').waitFor();
+  assert(await button('Stop and save recording').isEnabled());
+  await page.evaluate(() => { window.silent = false; });
   await button('Share screen again').click();
   await button('Resume screen').waitFor();
   await page.waitForTimeout(800);

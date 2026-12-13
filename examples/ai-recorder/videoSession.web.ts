@@ -87,7 +87,7 @@ export class VideoSession {
     this[input]?.stop();
     this[input] = track;
     this.selected[input] = track.getSettings().deviceId;
-    this.connect(input);
+    const ready = this.connect(input);
     track.onended = () => {
       if (this[input] !== track) return;
       this.selected[input] = undefined;
@@ -95,10 +95,11 @@ export class VideoSession {
       this.error = (input === 'mic' ? 'Microphone' : 'Camera') + ' disconnected. Choose or reconnect a device.';
       void this.turnOff(input, track);
     };
+    return ready;
   }
 
   private connect(input: Input) {
-    if (input === 'camera') this.encoding?.camera(this.camera);
+    if (input === 'camera') return this.encoding?.camera(this.camera);
     else this.encoding?.mix(this.mic, this.sound);
   }
 
@@ -226,7 +227,12 @@ export class VideoSession {
       if (token !== this.generation) return close(stream);
       const track = kind === 'camera' ? stream.getVideoTracks()[0] : stream.getAudioTracks()[0];
       if (!alive(track)) { close(stream); throw new Error(); }
-      this.watch(kind, track);
+      const ready = await this.watch(kind, track);
+      if (token !== this.generation || this[kind] !== track) return;
+      if (ready === false) {
+        await this.turnOff(kind, track);
+        throw Error('Device did not supply a frame');
+      }
       await this.listDevices();
     } catch {
       if (token === this.generation) {
@@ -301,9 +307,9 @@ export class VideoSession {
     try {
       // Stop is still available while attaching. In that case save only the
       // paused take. A stale worker acknowledgement must never resume it.
-      await encoding.screen?.(display.getVideoTracks()[0], this.screenPreview);
+      const ready = await encoding.screen?.(display.getVideoTracks()[0], this.screenPreview);
       if (this.generation !== generation || this.encoding !== encoding) return;
-      if (!available()) return this.interrupt();
+      if (ready === false || !available()) return this.interrupt();
       encoding.resume(display);
       this.setPreview();
       this.stage = 'live';

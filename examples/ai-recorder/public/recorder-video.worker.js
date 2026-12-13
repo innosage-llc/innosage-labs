@@ -52,7 +52,7 @@ export function framePump(generator, width, height, fault) {
 
   let attached;
   function detach() {
-    attached?.();
+    attached?.(false);
     clearInterval(heartbeat);
     held?.close();
     held = undefined;
@@ -74,8 +74,10 @@ export function framePump(generator, width, height, fault) {
     // Never borrow a still from a previous source. A matching preview can
     // supply the first visible picture until the next source change.
     const started = new Promise(resolve => {
-      const timeout = setTimeout(() => { fail(); resolve(); }, 2500);
-      attached = () => { clearTimeout(timeout); resolve(); };
+      // A live source can be slow or silent. Let its owner release that
+      // input and retry, keeping the other tracks and current take intact.
+      const timeout = setTimeout(() => resolve(false), 2500);
+      attached = (ok = true) => { clearTimeout(timeout); resolve(ok); };
     });
     const ready = attached;
     if (seed) void write(seed).then(ready, fail).finally(() => seed.close());
@@ -113,8 +115,8 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       } else {
         input?.stop();
         input = data.input;
-        await feed.replace(input, data.seed);
-        self.postMessage({ sequence: data.sequence });
+        const ready = await feed.replace(input, data.seed);
+        self.postMessage({ sequence: data.sequence, ready });
       }
     } catch { fault(); }
   };
