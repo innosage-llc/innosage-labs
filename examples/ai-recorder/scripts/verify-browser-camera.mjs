@@ -331,7 +331,13 @@ try {
       if (this.mimeType.startsWith('video/mp4') && ++window.audit.mp4Starts === 1) {
         const stop = this.stop.bind(this);
         this.stop = () => setTimeout(stop, 150);
-        this.addEventListener('stop', () => { window.audit.released = true; });
+        // A later listener can run after the app's promise continuations.
+        // Observe entry into the actual stop callback on the first encoder.
+        const notify = this.onstop;
+        this.onstop = event => {
+          window.audit.released = true;
+          notify.call(this, event);
+        };
       } else if (this.mimeType.startsWith('video/mp4')) {
         // A positive capability result and a successful return from start()
         // do not imply a start event. Report allocation failure in a later task.
