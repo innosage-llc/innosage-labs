@@ -76,6 +76,46 @@ function fixtures() {
   };
 }
 
+// A short burst can end between two 30 fps slots. Verify the last picture
+// survives even when the window supplies no more frames. Detach must also
+// discard a pending picture before the camera goes black.
+async function lastPicture() {
+  const { framePump } = await import('/recorder-video.worker.js');
+  const canvas = new OffscreenCanvas(8, 8);
+  const ctx = canvas.getContext('2d');
+  const seen = [];
+  const writable = new WritableStream({ write(frame) {
+    ctx.drawImage(frame, 0, 0);
+    seen.push([...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3));
+  } });
+  const processor = window.MediaStreamTrackProcessor;
+  let push;
+  window.MediaStreamTrackProcessor = class {
+    readable = new ReadableStream({ start(c) {
+      push = color => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 8, 8);
+        c.enqueue(new VideoFrame(canvas, { timestamp: 0 }));
+      };
+    } });
+  };
+  const feed = framePump({ writable }, 8, 8, () => seen.push('error'));
+  try {
+    for (const detach of [false, true]) {
+      const ready = feed.replace({});
+      push('red');
+      push('blue');
+      push('lime');
+      await ready;
+      if (detach) await feed.replace();
+      await new Promise(r => setTimeout(r, 120));
+      const [r,g,b] = seen.at(-1);
+      if (seen.includes('error') || r > 8 || b > 8 || (detach ? g > 8 : g < 180)) return false;
+    }
+    return true;
+  } finally { feed.close(); window.MediaStreamTrackProcessor = processor; }
+}
+
 let clock;
 try {
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
@@ -101,6 +141,7 @@ try {
   await call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + fixtures.toString() + ')()' }, sessionId);
   await call('Page.navigate', { url: url.href }, sessionId);
   await click('Screen + camera');
+  assert(await evaluate('(' + lastPicture.toString() + ')()'));
   await evaluate("document.querySelector('[role=switch][aria-checked=true]').click()");
   await wait(250);
   clock = setInterval(() => evaluate('window.paint()').catch(() => {}), 33);

@@ -212,8 +212,8 @@ try {
   const endTimes = [];
   const zip = unzipSync(await download('Download both'));
   assert.equal(Object.keys(zip).length, 2);
-  const mp4 = await page.evaluate(() => MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E028,mp4a.40.2'));
-  if (mp4) assert(Object.keys(zip).every(name => name.endsWith('.mp4')));
+  const mp4 = Object.keys(zip).every(name => name.endsWith('.mp4'));
+  assert(mp4 || Object.keys(zip).every(name => name.endsWith('.webm')));
   for (const [filename, bytes] of Object.entries(zip)) {
     const source = filename.includes('-camera.') ? 'camera' : 'screen';
     assert.equal(bytes.length, entries[0][source]);

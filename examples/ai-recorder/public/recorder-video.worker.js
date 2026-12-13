@@ -34,6 +34,13 @@ export function framePump(generator, width, height, fault) {
     try { await writer.write(frame); } finally { frame.close(); }
   }
 
+  let trailing, flush;
+  function discardTrailing() {
+    clearTimeout(flush);
+    trailing?.close();
+    trailing = flush = undefined;
+  }
+
   async function pump(reader, ready) {
     let next = 0;
     while (current === reader) {
@@ -42,8 +49,22 @@ export function framePump(generator, width, height, fault) {
       try {
         if (current !== reader) return;
         const now = performance.now();
-        if (now + 3 < next) continue;
-        next = Math.max(next + 1000 / 30, now);
+        if (now + 3 < next) {
+          // A window can stop repainting after this update. Retain only the
+          // newest early frame. On continuous input the reader always takes
+          // precedence over the timer, even in a throttled background tab.
+          trailing?.close();
+          trailing = value.clone();
+          flush ??= setTimeout(() => {
+            if (current !== reader) return;
+            next = Math.max(next + 1000 / 30, performance.now());
+            void write(trailing).catch(fail);
+            discardTrailing();
+          }, next - now);
+          continue;
+        }
+        discardTrailing();
+        next = next ? Math.max(next + 1000 / 30, now) : now + 1000 / 30;
         await write(value);
         ready();
       } finally { value.close(); }
@@ -54,6 +75,7 @@ export function framePump(generator, width, height, fault) {
   function detach() {
     attached?.(false);
     clearInterval(heartbeat);
+    discardTrailing();
     held?.close();
     held = undefined;
     const old = current;
