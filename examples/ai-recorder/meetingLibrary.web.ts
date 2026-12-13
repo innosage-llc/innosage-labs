@@ -254,4 +254,9 @@ export async function deleteMeeting(uri: string) {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Could not delete the recording.'));
   });
+  try {
+    const channel = new BroadcastChannel('recorder-local-deletions');
+    channel.postMessage(name);
+    channel.close();
+  } catch { /* Committed deletion succeeds even when notifications are unavailable. */ }
 }

@@ -36,6 +36,7 @@ export type WebRecordingPresentation = {
 };
 
 export type RecordingWorkspace = {
+  clip?: import('./interviewLibraryModel').InterviewVideo;
   player: ReactNode;
   seekTo?: (seconds: number) => void;
   duration?: number;
