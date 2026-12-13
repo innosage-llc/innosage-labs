@@ -57,9 +57,9 @@ export function framePump(generator, width, height, fault) {
     current = undefined;
     if (old) void old.cancel().catch(() => {});
   }
-  function replace(track) {
+  function replace(track, seed) {
     detach();
-    if (closed) return;
+    if (closed) { seed?.close(); return; }
     if (!track) {
       // Commit black immediately. Repeat only the blackout to keep a video
       // tail when the user saves with the camera still paused.
@@ -68,12 +68,16 @@ export function framePump(generator, width, height, fault) {
       heartbeat = setInterval(() => { if (writer.desiredSize > 0) black(); }, 100);
       return committed;
     }
+    // Never borrow a still from a previous source. A matching preview can
+    // supply the first visible picture until the next source change.
+    if (seed) void write(seed).catch(fail).finally(() => seed.close());
     const processor = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 });
     const reader = current = processor.readable.getReader();
     // A still window may stop producing frames altogether. Keep its last
     // picture seekable through the audio tail. Detaching drops it immediately.
     heartbeat = setInterval(() => {
-      if (current === reader && held && writer.desiredSize > 0 && performance.now() * 1000 - last >= 250000) {
+      if (current === reader && writer.desiredSize > 0 && performance.now() * 1000 - last >= 250000) {
+        if (track.muted) { held?.close(); held = undefined; }
         void write(held).catch(fail);
       }
     }, 250);
@@ -100,7 +104,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       } else {
         input?.stop();
         input = data.input;
-        await feed.replace(input);
+        await feed.replace(input, data.seed);
         self.postMessage({ sequence: data.sequence });
       }
     } catch { fault(); }

@@ -2,13 +2,20 @@ import { framePump } from './public/recorder-video.worker.js';
 
 type Feed = {
   stream: MediaStream;
-  replace(track?: MediaStreamTrack): void | Promise<void>;
+  replace(track?: MediaStreamTrack, preview?: HTMLVideoElement): void | Promise<void>;
   close(): void;
 };
 type FrameAPI = {
   MediaStreamTrackProcessor?: unknown;
   MediaStreamTrackGenerator?: new (options: { kind: 'video' }) => MediaStreamTrack;
 };
+
+function firstPicture(track?: MediaStreamTrack, preview?: HTMLVideoElement) {
+  if (!track || track.muted || track.readyState !== 'live' || !preview || preview.readyState < 2 ||
+      !(preview.srcObject instanceof MediaStream) || preview.srcObject.getVideoTracks()[0] !== track) return;
+  try { return new VideoFrame(preview, { timestamp: 0 }); }
+  catch { return undefined; }
+}
 
 // Never put the capture device directly in MediaRecorder. Changing its track
 // set ends the file. Keep the output stable across camera and display changes.
@@ -24,7 +31,7 @@ export async function videoFeed(track: MediaStreamTrack, onFault: () => void, si
     const output = new api.MediaStreamTrackGenerator({ kind: 'video' });
     try {
       const feed = framePump(output, width, height, onFault);
-      return { stream: new MediaStream([output]), replace: feed.replace,
+      return { stream: new MediaStream([output]), replace(next, preview) { return feed.replace(next, firstPicture(next, preview)); },
         close() { feed.close(); output.stop(); } };
     } catch (error) { output.stop(); throw error; }
   }
@@ -65,7 +72,7 @@ function workerFeed(width: number, height: number, onFault: () => void, signal: 
       const track: MediaStreamTrack = output = data.output;
       resolve({
         stream: new MediaStream([track]),
-        replace(next) {
+        replace(next, preview) {
           // Keep the generated track live. Disabling it can permanently
           // truncate a WebKit recording. Wait for the worker's black frame.
           acknowledge?.();
@@ -73,10 +80,13 @@ function workerFeed(width: number, height: number, onFault: () => void, signal: 
             const timer = setTimeout(fail, 3000);
             acknowledge = () => { clearTimeout(timer); acknowledge = undefined; done(); };
             let input: MediaStreamTrack | undefined;
+            const seed = firstPicture(next, preview);
             try {
               input = next?.clone();
-              worker.postMessage({ input, sequence: ++sequence }, input ? [input] : []);
-            } catch { input?.stop(); fail(); }
+              const transfers: Transferable[] = input ? [input] : [];
+              if (seed) transfers.push(seed);
+              worker.postMessage({ input, seed, sequence: ++sequence }, transfers);
+            } catch { seed?.close(); input?.stop(); fail(); }
           });
         },
         close() { worker.terminate(); acknowledge?.(); track.stop(); },

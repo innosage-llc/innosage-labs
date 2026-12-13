@@ -1,6 +1,8 @@
 // Use a disposable, non-private WebKit profile so IndexedDB can persist blobs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
 import { devices, webkit } from 'playwright';
 
 const url = new URL(process.argv[2]);
@@ -31,7 +33,24 @@ async function fixture(context) {
       stream.addTrack(dest.stream.getAudioTracks()[0]);
       return stream;
     };
-    media.getDisplayMedia = () => media.getUserMedia();
+    let shareCount = 0;
+    media.getDisplayMedia = async () => {
+      const stream = await media.getUserMedia();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const still = canvas.captureStream(30);
+      // The second selection is the first take. Change the picture when
+      // resharing. Neither window repaints after Start or Resume.
+      const color = ++shareCount === 2 ? 'red' : 'lime';
+      const timer = setInterval(() => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }, 30);
+      setTimeout(() => clearInterval(timer), 350);
+      stream.getVideoTracks()[0].stop();
+      still.addTrack(stream.getAudioTracks()[0]);
+      return still;
+    };
     window.opens = window.clones = window.terminated = 0;
     const terminate = Worker.prototype.terminate;
     Worker.prototype.terminate = function () {
@@ -106,6 +125,8 @@ try {
   assert.equal(await page.evaluate(() => window.terminated), 2);
 
   await button('Choose screen').click();
+  await button('Start recording').waitFor();
+  await page.waitForTimeout(800);
   await button('Start recording').click();
   await button('Pause camera').waitFor();
   await page.waitForTimeout(1000);
@@ -114,10 +135,26 @@ try {
   assert(await button('Share screen again').isDisabled());
   await page.evaluate(() => window.releasePause());
   await button('Share screen again').click();
+  await button('Resume screen').waitFor();
+  await page.waitForTimeout(800);
   await button('Resume screen').click();
   await button('Resume camera').waitFor();
   await page.waitForTimeout(1200);
   await button('Stop and save recording').click();
-  await button('Download both').waitFor();
+  const [zip] = await Promise.all([page.waitForEvent('download'), button('Download both').click()]);
+  const files = unzipSync(await readFile(await zip.path()));
+  for (const kind of ['screen', 'camera']) {
+    const input = files[Object.keys(files).find(k => k.endsWith('-' + kind + '.mp4'))];
+    assert(input);
+    const rgb = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf',
+      'fps=5,scale=1:1,format=rgb24', '-f', 'rawvideo', '-'], { input });
+    assert(rgb.length >= 21);
+    if (kind === 'screen') {
+      assert(rgb[6] > 180 && rgb[7] < 50);
+      assert(rgb.at(-6) < 50 && rgb.at(-5) > 180);
+    } else {
+      assert(rgb[7] > 180 && rgb.at(-5) < 8);
+    }
+  }
   console.log('PASS WebKit cancelled startup and delayed screen interruption');
 } finally { await desktop.close(); }

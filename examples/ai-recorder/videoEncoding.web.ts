@@ -34,7 +34,7 @@ function encode(stream: MediaStream, mimeType: string, onFault: () => void) {
 export type Take = { incomplete: boolean; audio: Blob; videos: VideoSources; recordedAt: number; duration: number };
 
 export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | undefined,
-  display: MediaStream | undefined, notifyFault: () => void, current: () => boolean, signal: AbortSignal) {
+  display: MediaStream | undefined, notifyFault: () => void, current: () => boolean, signal: AbortSignal, preview?: HTMLVideoElement) {
   // The session releases its encoder handle before the stop events arrive.
   // Keep any error through the final dataavailable + stop events of all tracks.
   let incomplete = false;
@@ -82,7 +82,7 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
       if (!current() || incomplete || signal.aborted) throw Error('Preview closed');
     }
     // Do not clone either device while the other worker is still opening.
-    feeds.forEach((feed, index) => feed.replace(sources[index]));
+    feeds.forEach((feed, index) => feed.replace(sources[index], index === 1 ? preview : undefined));
     if (incomplete) throw Error('Video source unavailable');
     const [cameraFeed, screenFeed] = feeds;
     const streams = feeds.map(feed => new MediaStream([
@@ -151,8 +151,8 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
         mix();
         return Promise.all([cameraFeed.replace(), screenFeed?.replace()]);
       },
-      resume(display: MediaStream) {
-        screenFeed?.replace(display.getVideoTracks()[0]);
+      resume(display: MediaStream, preview?: HTMLVideoElement) {
+        screenFeed?.replace(display.getVideoTracks()[0], preview);
         mix(display.getAudioTracks()[0]);
         encoders.forEach(({ recorder }) => recorder.resume());
         since = performance.now();

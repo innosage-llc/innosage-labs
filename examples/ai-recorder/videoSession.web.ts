@@ -29,6 +29,7 @@ export class VideoSession {
   private selected: Partial<Record<Input, string>> = {};
   private generation = 0;
   private opening?: AbortController;
+  private screenPreview?: HTMLVideoElement;
   private closingCamera?: MediaStreamTrack;
   private encoding?: Awaited<ReturnType<typeof startEncoding>>;
 
@@ -41,7 +42,20 @@ export class VideoSession {
   get locked() { return this.active || ['saving', 'failed', 'incomplete'].includes(this.stage); }
   get elapsed() { return this.encoding?.duration() ?? 0; }
 
+  private setPreview(track?: MediaStreamTrack) {
+    if (this.screenPreview) this.screenPreview.srcObject = null;
+    this.screenPreview = undefined;
+    if (!track) return;
+    // The browser may deliver a still window just once, before Start or
+    // Resume. Keep a player for this share only. Read it at user consent.
+    const player = this.screenPreview = document.createElement('video');
+    player.muted = player.playsInline = true;
+    player.srcObject = new MediaStream([track]);
+    void player.play().catch(() => {});
+  }
+
   private release() {
+    this.setPreview();
     ++this.generation;
     this.opening?.abort();
     this.closingCamera = undefined;
@@ -116,6 +130,7 @@ export class VideoSession {
         if (!alive(display.getVideoTracks()[0])) { close(display); throw new Error(); }
         close(this.display);
         this.display = display;
+        this.setPreview(this.screen);
         this.systemAudio = audio;
         display.getTracks().forEach(t => {
           t.onended = () => { if (display === this.display) this.interrupt(); };
@@ -242,7 +257,8 @@ export class VideoSession {
       let owner: typeof this.encoding;
       const encoder = await startEncoding(camera!, mic, display, () => {
         if (owner && this.encoding === owner) void this.stop(true);
-      }, current, opening.signal);
+      }, current, opening.signal, this.screenPreview);
+      this.setPreview();
       this.encoding = owner = encoder;
       this.stage = 'live';
     } catch {
@@ -276,7 +292,7 @@ export class VideoSession {
   resume() {
     if (this.stage !== 'ready' || !this.encoding || !this.display) return;
     if (!alive(this.screen) || (this.systemAudio && !alive(this.sound))) return this.interrupt();
-    try { this.encoding.resume(this.display); } catch { void this.stop(true); return; }
+    try { this.encoding.resume(this.display, this.screenPreview); this.setPreview(); } catch { void this.stop(true); return; }
     this.stage = 'live';
     this.changed();
   }
