@@ -30,6 +30,7 @@ export class VideoSession {
   private generation = 0;
   private opening?: AbortController;
   private screenPreview?: HTMLVideoElement;
+  releasing = false;
   private closingCamera?: MediaStreamTrack;
   private encoding?: Awaited<ReturnType<typeof startEncoding>>;
 
@@ -59,6 +60,7 @@ export class VideoSession {
     ++this.generation;
     this.opening?.abort();
     this.closingCamera = undefined;
+    this.releasing = false;
     this.busy = false;
     this.camera?.stop();
     this.mic?.stop();
@@ -287,10 +289,10 @@ export class VideoSession {
     if (blackout) {
       // A delayed worker can still own a live clone. Keep the recorders
       // paused and prevent resharing until both outputs have gone black.
-      this.busy = true;
+      this.releasing = this.busy = true;
       const token = this.generation;
       void blackout.then(() => {
-        if (this.generation === token) { this.busy = false; this.changed(); }
+        if (this.generation === token) { this.releasing = this.busy = false; this.changed(); }
       });
     }
     this.error = this.active ? '' : 'Sharing ended. Choose a screen again to preview.';

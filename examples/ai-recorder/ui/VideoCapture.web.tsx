@@ -163,8 +163,8 @@ function Camera({ s }: { s: VideoSession }) {
   const stopped = s.stage === 'lost';
   return <Preview track={s.camera} label="Camera preview">
     <Glyph icon="camera" off />
-    <strong>{stopped ? 'Camera off' : !s.active ? 'Camera unavailable' : 'Camera paused'}</strong>
-    <span>{stopped ? 'Resume when ready.' : !s.active ? 'Choose a camera.' : s.mobile
+    <strong>{s.releasing ? 'Stopping camera…' : stopped ? 'Camera off' : !s.active ? 'Camera unavailable' : 'Camera paused'}</strong>
+    <span>{s.releasing ? 'Recording is paused.' : stopped ? 'Resume when ready.' : !s.active ? 'Choose a camera.' : s.mobile
       ? (s.mic ? 'Your mic is still recording. ' : 'Your mic is muted. ') + 'This part of the video will be black.'
       : 'The camera track is black.'}</span>
   </Preview>;
@@ -195,7 +195,7 @@ function DualPreview({ s }: { s: VideoSession }) {
         <h2><Glyph icon="screen" />Screen<small>{lost ? 'Sharing ended' : live ? 'Recording' : 'Preview'}</small></h2>
         <Preview track={s.screen} label="Screen preview">
           <Glyph icon="screen" /><strong>Screen sharing ended</strong>
-          <span>Recording is paused. Both pictures and all sound are off.</span>
+          <span>{s.releasing ? 'Recording is paused.' : 'Recording is paused. Both pictures and all sound are off.'}</span>
         </Preview>
         <div className="capture-line">
           <Glyph icon="screen" /><div>
@@ -215,7 +215,7 @@ function DualPreview({ s }: { s: VideoSession }) {
         <Camera s={s} />
         {s.active ? <>
           <div className="capture-line">
-            <Glyph icon="camera" /><div><strong>{s.camera ? 'Camera on' : lost ? 'Camera off' : 'Camera paused'}</strong>
+            <Glyph icon="camera" /><div><strong>{s.releasing ? 'Stopping camera…' : s.camera ? 'Camera on' : lost ? 'Camera off' : 'Camera paused'}</strong>
               <p>{lost ? 'Paused' : s.camera ? 'Recording' : 'Black video'}</p></div>
             {!lost && <InputAction s={s} kind="camera" />}
           </div>
@@ -257,7 +257,7 @@ function ShareDecision({ s }: { s: VideoSession }) {
       {missing ? <>
         <button disabled={s.busy} onClick={() => void s.choose()}>Try sharing again</button>
         <button disabled={s.busy} onClick={() => s.toggleAudio()}>Continue without system audio</button>
-      </> : <button className="primary" onClick={() => s.resume()}>Resume screen</button>}
+      </> : <button className="primary" disabled={s.busy} onClick={() => void s.resume()}>Resume screen</button>}
       {s.active ? <button onClick={() => void s.stop()}>Stop &amp; save</button>
         : <button className="capture-link" onClick={() => s.reset()}>Back to setup</button>}
     </div>

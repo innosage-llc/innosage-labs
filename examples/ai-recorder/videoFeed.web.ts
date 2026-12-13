@@ -104,28 +104,45 @@ function canvasFeed(width: number, height: number, onFault: () => void): Feed {
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const stream = canvas.captureStream(30);
   let player: HTMLVideoElement | undefined;
+  let settle: ((ok: boolean) => void) | undefined;
   function draw(source = player) {
     // Preserve the current share's seed while its new player is buffering.
-    if (source && (source.readyState < 2 || !source.videoWidth)) return;
+    if (source && (source.readyState < 2 || !source.videoWidth)) {
+      // The seed may predate MediaRecorder.start(). Repaint the retained
+      // pixels so a stationary share also reaches the new encoder.
+      ctx.drawImage(canvas, 0, 0);
+      return;
+    }
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!source) return;
     const w = source.videoWidth, h = source.videoHeight;
     const fit = Math.min(canvas.width / w, canvas.height / h);
     ctx.drawImage(source, (canvas.width - w * fit) / 2, (canvas.height - h * fit) / 2, w * fit, h * fit);
+    settle?.(true);
   }
   function replace(next?: MediaStreamTrack, preview?: HTMLVideoElement) {
+    settle?.(false);
     if (player) { player.pause(); player.srcObject = null; player = undefined; }
     draw();
-    if (next) {
-      if (!next.muted && preview?.srcObject instanceof MediaStream &&
-          preview.srcObject.getVideoTracks()[0] === next) draw(preview);
-      player = document.createElement('video');
-      player.muted = player.playsInline = true;
-      player.srcObject = new MediaStream([next]);
-      const pending = player;
-      void pending.play().catch(() => { if (player === pending && next.readyState === 'live') onFault(); });
-    }
+    if (!next) return;
+    const ready = new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => settle?.(false), 2500);
+      settle = ok => { clearTimeout(timer); settle = undefined; resolve(ok); };
+    });
+    if (!next.muted && preview?.srcObject instanceof MediaStream &&
+        preview.srcObject.getVideoTracks()[0] === next) draw(preview);
+    const pending = player = document.createElement('video');
+    pending.muted = pending.playsInline = true;
+    pending.srcObject = new MediaStream([next]);
+    void pending.play().then(() => {
+      if (player === pending) draw();
+    }).catch(() => {
+      if (player !== pending || next.readyState !== 'live') return;
+      if (settle) settle(false);
+      else onFault();
+    });
+    return ready;
   }
   const timer = window.setInterval(() => draw(), 1000 / 30);
   return { stream, replace, close() {

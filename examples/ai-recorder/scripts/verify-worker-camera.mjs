@@ -7,7 +7,7 @@ import { devices, webkit } from 'playwright';
 
 const url = new URL(process.argv[2]);
 assert(['127.0.0.1', 'localhost'].includes(url.hostname) && url.protocol === 'http:');
-async function fixture(context) {
+async function fixture(context, legacy = false) {
   const page = await context.newPage();
   const button = name => page.getByRole('button', { name, exact: true });
   // Make the first replacement source stay live without yielding a frame.
@@ -27,7 +27,7 @@ async function fixture(context) {
       };`;
     await route.fulfill({ response, body });
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(legacy => {
     const media = Object.getPrototypeOf(navigator.mediaDevices);
     media.enumerateDevices = async () => [];
     media.getUserMedia = async () => {
@@ -50,7 +50,20 @@ async function fixture(context) {
       stream.addTrack(dest.stream.getAudioTracks()[0]);
       return stream;
     };
-    let shareCount = 0;
+    let shareCount = legacy ? 1 : 0;
+    if (legacy) {
+      window.Worker = class extends Worker {
+        constructor(path, options) {
+          if (path.includes('recorder-video.worker')) throw Error('No frame APIs');
+          super(path, options);
+        }
+      };
+      const proto = HTMLMediaElement.prototype;
+      const state = Object.getOwnPropertyDescriptor(proto, 'readyState').get;
+      Object.defineProperty(proto, 'readyState', { get() {
+        return window.silent && this instanceof HTMLVideoElement ? 0 : state.call(this);
+      } });
+    }
     media.getDisplayMedia = async () => {
       const stream = await media.getUserMedia();
       const canvas = document.createElement('canvas');
@@ -89,7 +102,7 @@ async function fixture(context) {
         window.releasePause = () => send.call(this, data, ...rest);
       } else send.call(this, data, ...rest);
     };
-  });
+  }, legacy);
   await page.goto(url.href);
   return { page, button };
 }
@@ -138,62 +151,74 @@ try {
   console.log('PASS WebKit delayed pause, blackout, resume, MP4 download');
 } finally { await context.close(); }
 
-const desktop = await webkit.launchPersistentContext('');
-try {
-  const { page, button } = await fixture(desktop);
-  page.setDefaultTimeout(8000);
-  await button('Screen + camera').click();
-  await button('Choose screen').click();
-  await page.evaluate(() => { window.blockScreen = true; });
-  await button('Start recording').click();
-  await page.waitForFunction(() => window.opens === 2);
-  assert.equal(await page.evaluate(() => window.clones), 0);
-  await button('Close preview').click();
-  assert.equal(await page.evaluate(() => window.terminated), 2);
-
-  await button('Choose screen').click();
-  await button('Start recording').waitFor();
-  await page.waitForTimeout(800);
-  await button('Start recording').click();
-  await button('Pause camera').waitFor();
-  await page.waitForTimeout(1000);
-  await button('Stop sharing').click();
-  await page.waitForFunction(() => !!window.releasePause);
-  assert(await button('Share screen again').isDisabled());
-  await page.evaluate(() => window.releasePause());
-  await page.evaluate(() => { window.silent = true; });
-  await button('Share screen again').click();
-  await button('Resume screen').click();
-  await button('Share screen again').waitFor();
-  assert(await button('Stop and save recording').isEnabled());
-  await page.evaluate(() => { window.silent = false; });
-  await button('Share screen again').click();
-  await button('Resume screen').waitFor();
-  await page.waitForTimeout(800);
-  await page.evaluate(() => { window.holdReplacement = true; });
-  await button('Resume screen').click();
-  await page.waitForFunction(() => !!window.releaseReplacement);
-  assert(await button('Resume screen').isVisible());
-  assert.equal(await button('Stop and save recording').count(), 0);
-  assert(await button('Stop & save').isEnabled());
-  await page.evaluate(() => window.releaseReplacement());
-  await button('Resume camera').waitFor();
-  await page.waitForTimeout(1200);
-  await button('Stop and save recording').click();
-  const [zip] = await Promise.all([page.waitForEvent('download'), button('Download both').click()]);
-  const files = unzipSync(await readFile(await zip.path()));
-  for (const kind of ['screen', 'camera']) {
-    const input = files[Object.keys(files).find(k => k.endsWith('-' + kind + '.mp4'))];
-    assert(input);
-    const rgb = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf',
-      'fps=5,scale=1:1,format=rgb24', '-f', 'rawvideo', '-'], { input });
-    assert(rgb.length >= 21);
-    if (kind === 'screen') {
-      assert(rgb[6] > 180 && rgb[7] < 50);
-      assert(rgb.at(-6) < 50 && rgb.at(-5) > 180);
-    } else {
-      assert(rgb[7] > 180 && rgb.at(-5) < 8);
+for (const legacy of [false, true]) {
+  const desktop = await webkit.launchPersistentContext('');
+  try {
+    const { page, button } = await fixture(desktop, legacy);
+    page.setDefaultTimeout(8000);
+    await button('Screen + camera').click();
+    if (!legacy) {
+      await button('Choose screen').click();
+      await page.evaluate(() => { window.blockScreen = true; });
+      await button('Start recording').click();
+      await page.waitForFunction(() => window.opens === 2);
+      assert.equal(await page.evaluate(() => window.clones), 0);
+      await button('Close preview').click();
+      assert.equal(await page.evaluate(() => window.terminated), 2);
     }
-  }
-  console.log('PASS WebKit cancelled startup and delayed screen interruption');
-} finally { await desktop.close(); }
+
+    await button('Choose screen').click();
+    await button('Start recording').waitFor();
+    await page.waitForTimeout(800);
+    await button('Start recording').click();
+    await button('Pause camera').waitFor();
+    await page.waitForTimeout(1000);
+    await button('Stop sharing').click();
+    if (!legacy) {
+      await page.waitForFunction(() => !!window.releasePause);
+      assert(await button('Share screen again').isDisabled());
+      assert.equal(await page.getByText('Camera off', { exact: true }).count(), 0);
+      assert.equal(await page.getByText(/Both pictures and all sound are off/).count(), 0);
+      assert(await page.getByText('Stopping camera…').first().isVisible());
+      await page.evaluate(() => window.releasePause());
+    }
+    await page.getByText('Camera off', { exact: true }).first().waitFor();
+    await page.evaluate(() => { window.silent = true; });
+    await button('Share screen again').click();
+    await button('Resume screen').click();
+    await button('Share screen again').waitFor();
+    assert(await button('Stop and save recording').isEnabled());
+    await page.evaluate(() => { window.silent = false; });
+    await button('Share screen again').click();
+    await button('Resume screen').waitFor();
+    await page.waitForTimeout(800);
+    await page.evaluate(() => { window.holdReplacement = true; });
+    await button('Resume screen').click();
+    if (!legacy) {
+      await page.waitForFunction(() => !!window.releaseReplacement);
+      assert(await button('Resume screen').isVisible());
+      assert.equal(await button('Stop and save recording').count(), 0);
+      assert(await button('Stop & save').isEnabled());
+      await page.evaluate(() => window.releaseReplacement());
+    }
+    await button('Resume camera').waitFor();
+    await page.waitForTimeout(1200);
+    await button('Stop and save recording').click();
+    const [zip] = await Promise.all([page.waitForEvent('download'), button('Download both').click()]);
+    const files = unzipSync(await readFile(await zip.path()));
+    for (const kind of ['screen', 'camera']) {
+      const input = files[Object.keys(files).find(k => k.endsWith('-' + kind + '.mp4'))];
+      assert(input);
+      const rgb = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf',
+        'fps=5,scale=1:1,format=rgb24', '-f', 'rawvideo', '-'], { input });
+      assert(rgb.length >= 21);
+      if (kind === 'screen') {
+        assert(rgb[6] > 180 && rgb[7] < 50);
+        assert(rgb.at(-6) < 50 && rgb.at(-5) > 180);
+      } else {
+        assert(rgb[7] > 180 && rgb.at(-5) < 8);
+      }
+    }
+    console.log('PASS WebKit stills, silent reshare and retry', legacy ? 'canvas' : 'worker');
+  } finally { await desktop.close(); }
+}
