@@ -67,21 +67,43 @@ Penpot Studio
 5. **Review.** Follow the [same comparison](references/canvas.md#implementation-and-review)
    using a runtime screenshot or real export and the chosen reference. Report
    observed differences and untested behavior separately. Review alone is read-only.
-6. **Update or install.** Follow the current [Studio setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt).
-   Use the user's named local checkout when requested. For an explanation only,
-   describe the changes without running setup. Return the newly installed menu
-   even if connection verification is pending. Never select another item automatically.
-7. **Check connection.** Check for the installed kit, then follow its verification
-   procedure with the intended Penpot instance. Report whether the file and
-   page are readable and match the request. If blocked, identify the next step
-   (open the file, connect the plugin, reload, or choose 6 for missing files).
-   Skip writes, setup, design generation and credential changes.
+6. **Update or install.** Follow the current [Studio setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt)
+   or the user's named checkout. Require remote MCP on updates too, even
+   with an existing kit. For an explanation only, describe the changes without
+   running setup. Show the installed menu even if remote verification is pending.
+   Never select another item automatically.
+7. **Check connection.** Use the read-only remote check below. If the kit or
+   remote configuration is missing, suggest 6. Skip setup, credential changes,
+   design generation and writes.
+
+## Remote Penpot MCP only
+
+For all live work, confirm the remote connector for the intended site using
+its details, its HTTPS `/mcp/stream` endpoint or a session ID matched to the
+tab's built-in **MCP → Copy session ID**. A local CLI entry can coexist with
+a remote connector. Never use or troubleshoot local MCP as a Studio fallback.
+If the route is uncertain, leave live work pending and ask for the remote
+connector details or the session ID from the tab.
 
 For any **live Penpot work**, use the installed official Penpot AI Kit at
 `~/.penpot-ai-kit` or its configured `PENPOT_KIT_HOME`. Read its `AGENTS.md`
 and `skills/penpot-router/SKILL.md`. Respect a route already selected by the
 host. Follow the kit's preflight, applicable workflow and review checkpoints.
-Call `high_level_overview` once before Penpot actions in a session, then use
-read-only discovery. Match the target before any edit. If the kit or bridge is
-unavailable, offer the applicable offline critique, brief or handoff and state
-what remains unverified. Never imply you changed a file you could not access.
+Call `high_level_overview` once before Penpot actions in a session.
+
+### Read-only remote check
+
+- Ask the user to choose **MCP → Connect** in the target tab if needed.
+  With several sessions, ask which to use unless the user specified one.
+  Pass the chosen `sessionId` when supported. If the client cannot target it,
+  ask the user to leave only the intended tab connected. Never guess an ID.
+- Read `penpot.currentFile?.name` and `penpot.currentPage?.name` via `execute_code`.
+  A connected dashboard may have neither. Report the connected session and
+  ask the user to open the design file in that same tab, then retry.
+- With a page open, read `penpotUtils.shapeStructure(penpot.currentPage.root, 1)`.
+  Confirm the intended file and page are readable before reporting success.
+  Report a session ID only when confirmed. If the tool omits it, say so.
+
+Match the target before any edit. If the kit or remote connection is unavailable,
+offer the applicable offline critique, brief or handoff and state what remains
+unverified. Never imply you changed a file you could not access.
