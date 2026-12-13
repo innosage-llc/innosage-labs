@@ -36,7 +36,7 @@ internal object MeetingFiles {
   private fun mime(file: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension)
     ?: if (file.extension == "srt") "application/x-subrip" else "application/octet-stream"
 
-  fun send(host: Activity, paths: List<String>, save: Boolean, folder: String?) {
+  fun send(host: Activity, paths: List<String>, save: Boolean, folder: String?): String? {
     val root = File(host.cacheDir.canonicalFile, "meeting-shares")
     val files = paths.map {
       val uri = Uri.parse(it)
@@ -56,11 +56,20 @@ internal object MeetingFiles {
             file.inputStream().use { check(it.copyTo(out) == file.length()) }
           }
         } catch (failure: Exception) {
-          runCatching { DocumentsContract.deleteDocument(resolver, dest) }
+          val removed = runCatching { DocumentsContract.deleteDocument(resolver, dest) }.getOrDefault(false)
+          if (!removed) {
+            // Providers may rename the file on collision. Report the actual display name when available.
+            val column = android.provider.OpenableColumns.DISPLAY_NAME
+            return runCatching {
+              resolver.query(dest, arrayOf(column), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+              }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: file.name
+          }
           throw failure
         }
       }
-      return
+      return null
     }
     val streams = ArrayList(files.map { FileProvider.getUriForFile(host, host.packageName + ".recorder.meeting", it) })
     val intent = Intent(if (streams.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
@@ -72,5 +81,6 @@ internal object MeetingFiles {
     }
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     host.startActivity(Intent.createChooser(intent, "Share files"))
+    return null
   }
 }

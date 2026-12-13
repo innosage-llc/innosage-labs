@@ -3,12 +3,12 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Platform } from 'react-native';
 import { interviewAudioFilename } from './ui/interviewLibraryModel';
-import type { Source, Asset } from './meetingPackage';
+import { PartialSaveError, type Source, type Asset } from './meetingPackage';
 
 type Bridge = {
   meetingFrame(uri: string, millis: number): Promise<string>;
   copyInstructions(text: string): Promise<void>;
-  sendFiles(uris: string[], save: boolean, folder: string | null): Promise<void>;
+  sendFiles(uris: string[], save: boolean, folder: string | null): Promise<string | null | void>;
 };
 function bridge() { return requireNativeModule<Bridge>('RecorderMediaProbe'); }
 export async function openMedia(source: Source) {
@@ -61,10 +61,11 @@ export async function deliver(owner: string, assets: Asset[], save: boolean) {
       if (!target.exists || !target.size || target.size !== a.bytes) throw Error();
       uris.push(target.uri);
     }
-    await bridge().sendFiles(uris, save, folder);
+    const incomplete = await bridge().sendFiles(uris, save, folder);
+    if (incomplete) throw new PartialSaveError(incomplete);
     if (save && Platform.OS === 'android') dir.delete();
   } catch (error) {
-    if (dir.exists) dir.delete();
+    try { if (dir.exists) dir.delete(); } catch { /* Preserve the provider error. Sweep again on launch. */ }
     throw error;
   }
 }

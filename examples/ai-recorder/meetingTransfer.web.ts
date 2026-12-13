@@ -1,4 +1,4 @@
-import { transaction } from './browserDatabase.web';
+import { recorderDatabase, transaction } from './browserDatabase.web';
 import { fileNameFromURI, readMeetingEntry } from './meetingLibrary.web';
 import { openRecordingFile } from './recorderFiles.web';
 import { downloadSelection } from './videoDownload.web';
@@ -73,6 +73,22 @@ export async function frame(asset: Asset, seconds: number) {
   }
 }
 
+// Start the handoff inside the readonly transaction. An overlapping deletion
+// either committed before getKey or must wait until this synchronous callback returns.
+// The system chooser can then stay open without holding a database lock.
+async function withOwner(name: string, start: () => void | Promise<void>) {
+  const db = await recorderDatabase();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('files', 'readonly');
+    const read = tx.objectStore('files').getKey(name);
+    tx.onabort = () => reject(tx.error ?? Error('Recording unavailable'));
+    read.onsuccess = () => {
+      if (read.result !== name) return reject(Error('Recording removed'));
+      try { resolve(start()); } catch (error) { reject(error); }
+    };
+  });
+}
+
 export async function deliver(owner: string, assets: Asset[], save: boolean) {
   await checkOwner(owner);
   const files = assets.map(a => {
@@ -80,7 +96,7 @@ export async function deliver(owner: string, assets: Asset[], save: boolean) {
     const bytes = a.blob ?? (a.jpeg ? Uint8Array.from(atob(a.jpeg), c => c.charCodeAt(0)) : a.text!);
     return new File([bytes], a.name, { type });
   });
-  if (save) return downloadSelection('meeting', files.map(file => [file.name, file]), () => checkOwner(owner));
+  if (save) return downloadSelection('meeting', files.map(file => [file.name, file]), start => withOwner(owner, start));
   if (!navigator.canShare?.({ files })) throw Error();
-  await navigator.share({ files });
+  await withOwner(owner, () => navigator.share({ files }));
 }

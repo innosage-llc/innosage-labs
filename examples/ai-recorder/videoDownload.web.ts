@@ -39,10 +39,11 @@ export async function downloadVideos(name: string, videos: VideoSources, backupA
   return downloadSelection(base, files);
 }
 
-export async function downloadSelection(base: string, files: [string, Blob][], check?: () => Promise<void>) {
+export async function downloadSelection(base: string, files: [string, Blob][], start?: (download: () => void) => Promise<void>) {
   if (!files.length) throw new Error('No playable data.');
   if (files.length === 1) {
-    downloadFile(...files[0]);
+    if (start) await start(() => downloadFile(...files[0]));
+    else downloadFile(...files[0]);
     return true;
   }
   // fflate writes ZIP32. Include local headers, data descriptors, central
@@ -50,16 +51,16 @@ export async function downloadSelection(base: string, files: [string, Blob][], c
   const utf8 = new TextEncoder();
   const bytes = files.reduce((sum, [filename, blob]) =>
     sum + blob.size + 30 + 16 + 46 + 2 * utf8.encode(filename).length, 22);
-  if (bytes >= 0xffffffff) return downloadSeparately(files, check);
+  if (bytes >= 0xffffffff) return downloadSeparately(files, start);
   const zip = await archive(files);
-  if (check) await check();
-  downloadFile(base + '.zip', zip);
+  if (start) await start(() => downloadFile(base + '.zip', zip));
+  else downloadFile(base + '.zip', zip);
   return true;
 }
 
 // Each large file needs its own gesture. Closing early must not enable the
 // acknowledgement that releases an unsaved copy.
-function downloadSeparately(files: [string, Blob][], check?: () => Promise<void>) {
+function downloadSeparately(files: [string, Blob][], start?: (download: () => void) => Promise<void>) {
   return new Promise<boolean>((resolve, reject) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'capture-downloads';
@@ -73,9 +74,10 @@ function downloadSeparately(files: [string, Blob][], check?: () => Promise<void>
       button.textContent = 'Download ' + filename;
       button.onclick = async () => {
         try {
-          if (check) await check();
+          const download = () => { if (dialog.open) downloadFile(filename, blob); };
+          if (start) await start(download);
+          else download();
           if (!dialog.open) return;
-          downloadFile(filename, blob);
           started.add(filename);
           if (started.size === files.length) close.textContent = 'Done';
         } catch (error) { reject(error); dialog.close(); }

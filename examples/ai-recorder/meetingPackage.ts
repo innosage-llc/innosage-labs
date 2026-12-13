@@ -1,6 +1,12 @@
 import { recordingSubtitles } from './recordingSubtitles.ts';
 import type { SubtitleVideoTiming } from './subtitleVideoTiming.ts';
 
+export class PartialSaveError extends Error {
+  constructor(name: string) {
+    super('Saving stopped. Check the destination for an incomplete copy of “' + name + '”. Earlier files may already be saved.');
+  }
+}
+
 export type Asset = {
   name: string; label: string; bytes: number;
   kind: 'screen' | 'camera' | 'audio' | 'frame' | 'text' | 'srt' | 'edit' | 'summary';

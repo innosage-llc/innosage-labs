@@ -7,7 +7,7 @@ import { RecorderSwitch } from '../RecorderSwitch';
 import { PlaybackSeek } from '../PlaybackSeek';
 import { loadMeeting } from '../meetingData';
 import { frame, deliver, copyGuide, watchMeeting } from '../meetingTransfer';
-import { availableAssets, defaultSelection, guide, readable, selection, timeLabel, type Asset, type Source, type Meeting } from '../meetingPackage';
+import { PartialSaveError, availableAssets, defaultSelection, guide, readable, selection, timeLabel, type Asset, type Source, type Meeting } from '../meetingPackage';
 
 function size(n: number) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1000) + ' KB';
@@ -74,7 +74,8 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
     setNote('');
     try { await action(); }
     catch (error) {
-      if (!(error instanceof Error && (error.name === 'AbortError' || /cancelled|canceled/i.test(error.message)))) setNote(errorMessage);
+      if (error instanceof PartialSaveError) setNote(error.message);
+      else if (!(error instanceof Error && (error.name === 'AbortError' || /cancelled|canceled/i.test(error.message)))) setNote(errorMessage);
     } finally { working.current = false; setBusy(false); }
   }
   function share(items: Asset[], save = false) {
