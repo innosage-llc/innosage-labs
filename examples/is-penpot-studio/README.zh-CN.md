@@ -1,0 +1,92 @@
+# Penpot Studio
+
+[English](README.md) · **简体中文**
+
+**和 AI 一起练出自己的设计眼光。在 Penpot 上选好一版，再写代码。**
+
+Penpot Studio 是我在 InnoSage 为独立开发者做的设计 Skill，基于官方的 [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme)。把两版设计摆在同一张无限画布上，你先选，再听 Agent 分析取舍。把理由留在选中的画板旁，下次开新对话，编程 Agent 就能按稿实现，再把运行截图和设计稿放在一起对照。
+
+## 如何使用
+
+把下面这句话复制给能在本机运行命令的 Codex。首次安装和以后更新都用同一句。
+
+```text
+请按 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt 安装或更新 Penpot Studio 和全部必需依赖，验证后直接在当前对话显示中文菜单。
+```
+
+Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再从装好的 Skill 读出菜单。首次连接可能需要你在 Penpot 授权。还没连上也可以先选 **1**，不需要打开设计文件。
+
+1. 用录音案例练眼力
+2. 并排比较两个设计方案
+3. 继续迭代已有设计
+4. 按选定的设计稿写代码
+5. 对照设计稿检查实际效果
+6. 更新 Penpot Studio 和全部必需依赖
+7. 检查 Penpot 连接
+
+回复编号就能开始。以后输入 `$is-penpot-studio` 可以再次打开菜单，也可以直接说「用 Penpot Studio 给这份月报做两个版式」。如果 [Codex 的 Skill 列表](https://developers.openai.com/codex/skills/)里还没出现它，请重启 Codex。
+
+上面的提示词使用 `main` 分支。试用待合并的版本或本地副本时，把 GitHub 目录链接或本地路径发给 Codex，告诉它「按这个版本的 [llms.txt](llms.txt) 安装或更新，完成后显示中文菜单」。
+
+## 我为什么做这个 Skill
+
+我是 InnoSage 的创始人。做 App、给 PDF 定版式、给文章配图，我每天都在和 AI Agent 一起工作。
+
+一个人做产品，我既要提需求，也要审稿。说「我喜欢这一版」很容易。我想练的是再往前走一步，讲清楚这一版到底帮用户解决了什么。
+
+所以每次说「就用这版」，我都希望在设计稿旁边多留一句理由。下一个 Agent 能接着做，我也能回头看，哪些判断经得起使用，哪些只是当时看着顺眼。
+
+我把在 InnoSage 积累的这些做法整理成了 `$is-penpot-studio`。如果你已经在用 AI 写代码，也想练出自己的设计判断力，可以从下面这个小问题开始。
+
+## 刚才那条录音，存到哪儿了？
+
+这是 InnoSage 的 AI Recorder 在 Android 上的一次真实迭代。先看看这三张图。每一张里，你的目光最先落在哪里？
+
+| 改动前 | 点「在资料库中查看」后 | 5 秒后 |
+| --- | --- | --- |
+| <img src="https://raw.githubusercontent.com/innosage-llc/innosage-labs/6ac49f44847fd1f9508e7feb14a7f15975eb1f5c/examples/ai-recorder/docs/library-handoff/before/05-library.png" width="210" alt="旧版把导入音频做成了横跨整行的紫色按钮"> | <img src="https://raw.githubusercontent.com/innosage-llc/innosage-labs/6ac49f44847fd1f9508e7feb14a7f15975eb1f5c/examples/ai-recorder/docs/library-handoff/after/05-highlight.png" width="210" alt="刚保存的录音有文字标记和紫色轮廓，播放按钮保持待命"> | <img src="https://raw.githubusercontent.com/innosage-llc/innosage-labs/6ac49f44847fd1f9508e7feb14a7f15975eb1f5c/examples/ai-recorder/docs/library-handoff/after/05-library.png" width="210" alt="临时提示已经消失，刚保存的录音还在原处"> |
+
+原来最显眼的是「导入音频」。可刚录完一场会，我最想确认的是「刚才那条录下来了吗？」
+
+改版后，点 **View in Library** 会定位到刚保存的那条录音。五秒后，提示文字和边框消失，录音留在原位。什么时候播放，由用户决定。
+
+**值得带到下一个项目的经验，是根据用户刚做完的事，决定下一秒什么最显眼。** 如果资料库还是空的，「导入音频」反而可能值得放在第一位。
+
+[查看原始截图、代码版本和验证记录](https://github.com/innosage-llc/innosage-labs/blob/6ac49f44847fd1f9508e7feb14a7f15975eb1f5c/examples/ai-recorder/docs/library-handoff/README.md)。截图来自当时的 Android 测试，录音条目随测试增加。
+
+## 把这套方法用在自己的项目里
+
+1. **先自己选，再听 Agent 的理由。** 把同一个任务的两种方案摆在一起。各自选一版，再看它方便了谁，又让哪件事多了一步。你可以两版都不要。
+2. **让代码有一份明确的设计稿。** 在选中的画板旁写下适用平台、关键状态和选择理由。把画板链接交给编程 Agent，让它按这一版实现。
+3. **把实际效果放回画布。** 并排看设计稿和运行截图，再亲手走一遍关键操作。有差异时，判断该修正代码，还是把实际用起来更好的做法更新到设计稿里。
+4. **让下一次少走弯路。** 留下一个例子、一句理由和一个例外。下次开新对话，把这页交给 Agent，请它判断这条经验还适不适用。
+
+给 PDF 选版式时，也可以把封面、普通正文和内容最密的一页并排放，看看同一套字号和留白能不能撑住三种内容。给文章选配图，就把候选图缩到手机信息流里的大小，再看一眼，哪张还看得出主题？
+
+## 换个场景试试
+
+在 Penpot 打开一个空白文件，选 **2**，试试下面这段话。你不需要访问 InnoSage 的设计文件。
+
+> 我在做一个 PDF 导出工具。用户导出成功后，常常找不到刚生成的文件。请用同一份内容在 Penpot 上并排画两个方案。一版方便马上打开文件，另一版方便连续导出多份。等我选了，再说你的推荐和理由。先别写代码。
+
+选好后，如果手边有能运行的项目，可以接着试。
+
+> 在选中的画板旁记下我的理由。按这个方案实现，拿实际运行的截图和设计稿对照。再试一次导出失败的情况，看看用户能不能找到重试入口。如果没法运行，请标明哪些地方还没验证。
+
+再想想，保存成功的提示可以淡出，需要用户处理的错误也该淡出吗？
+
+## 依赖和使用范围
+
+Penpot Studio 由 InnoSage 维护。安装流程会检查 Git、Node.js 22 或更高版本和官方 [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme)，把 Skill 安装到当前用户的 `~/.agents/skills/is-penpot-studio/`。选 **6** 会按同一份指南检查和更新所需组件。选 **7** 只读检查 [Penpot MCP](https://help.penpot.app/mcp/) 能否访问你打开的文件。
+
+要编辑画布，请打开自己的 Penpot 文件并连接 MCP 插件。按稿写代码需要能访问相应项目，实测需要能运行它。PDF 版式和文章配图可以先在画布上定方向，最终效果要用实际导出的文件或图片来检验。
+
+官方工具包提供[从需求画出界面](https://github.com/penpot/penpot-ai-kit/blob/main/workflows/brief-to-screen/README.md)、[设计交接](https://github.com/penpot/penpot-ai-kit/blob/main/skills/penpot-document-handoff/SKILL.md)和[对照代码检查差异](https://github.com/penpot/penpot-ai-kit/blob/main/skills/penpot-design-to-code-review/SKILL.md)等能力。
+
+我会把在 InnoSage 项目里反复用得上的做法陆续补进这个 Skill。每条都带着一个真实问题、一组对照和一个例外，方便你判断哪些适合自己的产品。
+
+## 如何验证
+
+在本目录运行 `node --test setup.test.mjs`。测试使用临时用户目录，覆盖首次安装、重复运行、版本更新、双语菜单和本地修改保护。遇到手动安装或修改过的版本，安装程序会停下，方便你和[示例中的 Skill](skill/is-penpot-studio/SKILL.md) 对照。
+
+我们在 macOS 的临时目录中测试了 Penpot AI Kit 0.7.0 面向 Codex 的全局安装和项目安装。也在本机安装了 Studio，确认能通过已有的 Penpot MCP 连接读取打开的页面。首次登录、编辑画布，以及在全新 Codex 对话中执行示例提示词，尚未验证。
