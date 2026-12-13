@@ -1,0 +1,4 @@
+interface:
+  display_name: "Penpot Studio"
+  short_description: "Compare designs, build a chosen board and review the result"
+  default_prompt: "Show me the $is-penpot-studio menu."

@@ -1,0 +1,89 @@
+# Penpot Studio setup for Codex
+
+Use this guide for a requested installation, update or menu item 6. If the
+person only wants instructions, share the prompt in README.md and stop.
+Work in their language on the intended local machine under their account.
+The outcome is a verified Studio skill, the official Penpot AI Kit with its
+required dependencies, and the menu in this conversation.
+
+## 1. Resolve the sources and requirements
+
+- Check Git and Node.js on PATH. Use a trusted package manager already
+  available to the user to install or update required dependencies within
+  the requested scope. Use Node 22 or later for Studio. Check the official
+  kit's package.json for any higher requirement before running kit commands.
+  Keep shared tools compatible with other projects. Report blocked or held
+  updates. Do not upgrade unrelated software, replace the user's Codex client
+  or change system defaults.
+- For a named local copy, use that example directory. For an explicit review
+  link to the same example in innosage-llc/innosage-labs, use the exact
+  revision the user selected. Check out the named commit or resolve the
+  named branch to a commit before reading its guide. Otherwise use main.
+  These commands fetch the default version in a fresh temporary directory
+  without pulling unrelated media.
+
+      git clone --depth 1 --filter=blob:none --sparse --branch main https://github.com/innosage-llc/innosage-labs.git labs
+      git -C labs sparse-checkout set examples/is-penpot-studio
+
+- In examples/is-penpot-studio read llms.txt, README.md, setup.mjs and
+  skill/is-penpot-studio/SKILL.md. Use this same reviewed copy throughout.
+  Record its revision and flag any local changes. Use a separate fresh clone
+  of https://github.com/penpot/penpot-ai-kit.git on main for the official kit.
+  Record its revision too. Read the kit's INSTALL.md and runtime requirements.
+  Check against the fresh source on every update, even if a local copy exists.
+- Run `node setup.mjs --plan` in the Studio example. This previews the user
+  skill and lists missing kit files. Resolve ownership conflicts before making
+  changes. Never replace an unmanaged, linked or locally modified skill.
+
+## 2. Set up or refresh the official dependency
+
+Follow https://github.com/penpot/penpot-ai-kit/blob/main/INSTALL.md from the
+reviewed kit checkout. Use its client detection, manifest and dry run. Show
+the scoped plan before writing. Respect the user's existing approval and
+the official installer's confirmation steps. Combine any unresolved choices.
+
+- Target Codex. Reuse the recorded scope, project path and connection. For a
+  fresh kit, confirm global or a specific project and the desired MCP option.
+  Prefer the kit's skip-MCP mode for an existing connection. Keep secrets
+  out of chat, commands, logs and the repository. Use the client's secure
+  sign-in or local secret input. Never echo credentials. Configuration help
+  is at https://help.penpot.app/mcp/.
+- For updates, run the kit's check-updates.mjs from the fresh clone and
+  inspect its status, including updates available, missing seed or missing
+  source. Apply the kit's official update or repair path when needed.
+  The updater can affect all registered clients. Check the dry run and get
+  separate permission for changes outside the requested scope. Preserve
+  local customizations. No forced MCP overwrite, pruning or uninstall.
+- Verify the Codex placement and required skill files. Recheck the kit
+  against the same source after updating. A client reload or a pending
+  login can wait until after displaying the Studio menu. If required files
+  are still missing, report the failed step and any partial changes.
+
+## 3. Install the Studio skill and show its menu
+
+In the Studio example directory run these commands in order. For Chinese,
+append `--zh` to both. The first stages the skill and checks its contents.
+The second independently checks the installed files against this copy.
+
+    node setup.mjs --apply
+    node setup.mjs --verify
+
+The helper manages only ~/.agents/skills/is-penpot-studio/ for this user,
+including its local digest. It makes no network requests and leaves the kit
+and other skills alone. Stop on errors. Never remove a conflicting folder.
+A matching install is reused and still prints the menu.
+
+When the intended file and bridge are available, use the kit's read-only
+verification procedure. Call high_level_overview once per session before
+Penpot actions, then check the open page structure. No sample edits. If a
+login, plugin connection, client reload or file selection is pending, report
+the specific next step and leave the connection unverified. Do not delay
+the menu for that step.
+
+Report installed, updated, reused and blocked components separately. Distinguish
+local file checks from the live connection. **Show the single numbered menu
+from the successful --verify output now in the current conversation**, even
+on a no-op update. Translate if needed. Do not ask for a new chat just to see
+the menu. Handle the next choice using the installed SKILL.md and its relative
+references, even if Codex has not refreshed skill discovery. A bare
+`$is-penpot-studio` opens this menu again. Wait for the person's choice.
