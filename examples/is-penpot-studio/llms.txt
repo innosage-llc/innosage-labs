@@ -27,7 +27,8 @@ and remote verification separately, then show the menu in this conversation.
       git -C labs sparse-checkout set examples/is-penpot-studio
 
 - In examples/is-penpot-studio read llms.txt, README.md, setup.mjs and
-  skill/is-penpot-studio/SKILL.md. Use this same reviewed copy throughout.
+  skill/is-penpot-studio/SKILL.md. Review its references/connections.md and
+  scripts/inspect-tab.js before live checks. Use this same copy throughout.
   Record its revision and flag any local changes. Use a separate fresh clone
   of https://github.com/penpot/penpot-ai-kit.git on main for the official kit.
   Record its revision too. Read the kit's INSTALL.md and runtime requirements.
@@ -99,12 +100,13 @@ including its local digest. It makes no network requests and leaves the kit
 and other skills alone. Stop on errors. Never remove a conflicting folder.
 A matching install is reused and still prints the menu.
 
-Follow the installed SKILL.md's read-only remote check. Call high_level_overview
-once per session before Penpot actions, then verify the intended file, page
-and page structure through remote MCP. A connected dashboard can have no
-active file. Ask the user to open the file in that same tab and choose
-MCP → Connect if needed. If sign-in, reload, session selection or file access
-is pending, give the next step and show the menu with verification pending.
+Follow the installed SKILL.md and its references/connections.md for the same
+read-only check as option 7. Call high_level_overview once per session before
+Penpot actions. Check each connected remote tab independently. A team or
+project dashboard can pass with no file open. Verify page structure only
+for open designs. Summarize the available tabs by name without navigating
+or asking the user to pick one. If a check is pending, give the relevant
+next step and still show the menu.
 
 Report installed, updated, reused and blocked components separately. Distinguish
 local file checks from the live connection. **Show the single numbered menu

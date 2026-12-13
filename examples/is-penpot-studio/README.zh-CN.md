@@ -22,7 +22,7 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 4. 按选定的设计稿写代码
 5. 对照设计稿检查实际效果
 6. 更新 Penpot Studio 和全部必需依赖
-7. 检查 Penpot 连接
+7. 查看 Penpot 连接
 
 回复编号就能开始。以后输入 `$is-penpot-studio` 可以再次打开菜单，也可以直接说「用 Penpot Studio 给这份月报做两个版式」。如果 [Codex 的 Skill 列表](https://developers.openai.com/codex/skills/)里还没出现它，请重启 Codex。
 
@@ -77,9 +77,11 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 
 ## 依赖和使用范围
 
-Penpot Studio 由 InnoSage 维护。安装流程会检查 Git、Node.js 22 或更高版本和官方 [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme)，把 Skill 安装到当前用户的 `~/.agents/skills/is-penpot-studio/`。选 **6** 会按同一份指南检查和更新所需组件。选 **7** 只读检查 [Penpot MCP](https://help.penpot.app/mcp/) 能否访问你打开的文件。
+Penpot Studio 由 InnoSage 维护。安装流程会检查 Git、Node.js 22 或更高版本和官方 [Penpot AI Kit](https://github.com/penpot/penpot-ai-kit#readme)，把 Skill 安装到当前用户的 `~/.agents/skills/is-penpot-studio/`。选 **6** 会按同一份指南检查和更新所需组件。
 
-打开设计文件，在工具栏选择 **MCP → 连接**。如果已经在项目列表页连接，请在同一个标签页打开文件。多个标签页同时连接时，用 **MCP → Copy session ID** 告诉 Codex 要检查哪个会话。即使电脑上已经运行了本地 MCP 服务，Studio 也只使用[远程连接](https://help.penpot.app/mcp/#remote-mcp-in-3-steps)。
+在你想用的每个 [Penpot 标签页](https://help.penpot.app/mcp/#working-with-multiple-files)里选择 **MCP → 连接**。团队首页、项目文件夹和设计文件都可以同时连接。Studio 只使用[远程 MCP](https://help.penpot.app/mcp/#remote-mcp-in-3-steps)。选 **7** 可以只读查看每个标签页能访问什么。
+
+也可以直接说「列出录音项目里的文件」或「对比已打开的录音页和资料库」。Studio 会按名称匹配，有多个可能的目标时才请你选择。如果某个标签页已休眠，切回那个标签页再试一次。
 
 按稿写代码需要能访问相应项目，实测需要能运行它。PDF 版式和文章配图可以先在画布上定方向，最终效果要用实际导出的文件或图片来检验。
 
@@ -89,6 +91,6 @@ Penpot Studio 由 InnoSage 维护。安装流程会检查 Git、Node.js 22 或�
 
 ## 如何验证
 
-在本目录运行 `node --test setup.test.mjs`。测试使用临时用户目录，覆盖首次安装、重复运行、版本更新、双语菜单和本地修改保护。遇到手动安装或修改过的版本，安装程序会停下，方便你和[示例中的 Skill](skill/is-penpot-studio/SKILL.md) 对照。
+在本目录运行 `node --test`。测试使用模拟的 Penpot 标签页和临时用户目录，覆盖不同连接状态、首次安装、重复运行、版本更新、双语菜单和本地修改保护。遇到手动安装或修改过的版本，安装程序会停下，方便你和[示例中的 Skill](skill/is-penpot-studio/SKILL.md) 对照。
 
-我们在 macOS 的临时目录中测试了 Penpot AI Kit 0.7.0 面向 Codex 的全局安装和项目安装。也在本机安装了 Studio，确认能通过已有的 Penpot MCP 连接读取打开的页面。首次登录、编辑画布，以及在全新 Codex 对话中执行示例提示词，尚未验证。
+我们在 macOS 的临时目录中测试了 Penpot AI Kit 0.7.0 面向 Codex 的全局安装和项目安装，验证了打开的设计页可读，也实测了团队首页和项目文件夹同时连接的情况。要复现双标签页检查，分别连接这两个页面后选 **7**。结果应显示团队名称和项目文件数，两个标签页都应停留在原处。这一步只验证读取能力。
