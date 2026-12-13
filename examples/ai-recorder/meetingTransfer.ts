@@ -63,7 +63,10 @@ export async function deliver(owner: string, assets: Asset[], save: boolean) {
     }
     const incomplete = await bridge().sendFiles(uris, save, folder);
     if (incomplete) throw new PartialSaveError(incomplete);
-    if (save && Platform.OS === 'android') dir.delete();
+    if (save && Platform.OS === 'android') {
+      // The provider already committed all files. Cache cleanup cannot undo that result.
+      try { dir.delete(); } catch { /* The launch sweep will retry. */ }
+    }
   } catch (error) {
     try { if (dir.exists) dir.delete(); } catch { /* Preserve the provider error. Sweep again on launch. */ }
     throw error;

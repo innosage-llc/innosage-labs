@@ -40,6 +40,7 @@ test('no transcript required and unknown timing never makes a guessed SRT', () =
   assert.ok(!data.assets.some(a => a.kind === 'srt'));
   data.assets = data.assets.slice(2);
   data.original = undefined;
+  data.audioSubtitle = undefined;
   assert.deepEqual([...defaultSelection(data)], ['audio.webm']);
   assert.equal(timeLabel(3700.125), '01:01:40.125');
 });
@@ -55,4 +56,21 @@ test('audio-only export and preview use unshifted audio time without the guide',
   const movie = selection(data, chosen, false, true);
   assert.match(movie[0].text, /SRT uses movie time/);
   assert.match(movie.at(-1).text, /00:00:02,250/);
+});
+test('a legacy import without movie timing still offers SRT for extracted audio only', () => {
+  const data = meeting();
+  data.assets = data.assets.slice(2);
+  data.timing = undefined;
+  data.timingUnavailable = true;
+  addSubtitles(data);
+  const chosen = defaultSelection(data);
+  const files = selection(data, chosen, false, true);
+  assert.match(files[0].text, /Movie alignment is unknown/);
+  assert.match(files.at(-1).text, /00:00:02,000/);
+  chosen.delete('audio.webm');
+  assert.equal(selection(data, chosen, false, false).length, 0);
+  data.assets.push({ name: 'camera.mp4', kind: 'camera', label: 'Camera' });
+  chosen.add('audio.webm');
+  chosen.add('camera.mp4');
+  assert.ok(!selection(data, chosen, true, true).some(file => file.kind === 'srt'));
 });
