@@ -1,0 +1,98 @@
+import { framePump } from './public/recorder-video.worker.js';
+
+type Feed = {
+  stream: MediaStream;
+  replace(track?: MediaStreamTrack): void;
+  close(): void;
+};
+type FrameAPI = {
+  MediaStreamTrackProcessor?: unknown;
+  MediaStreamTrackGenerator?: new (options: { kind: 'video' }) => MediaStreamTrack;
+};
+
+// Never put the capture device directly in MediaRecorder. Changing its track
+// set ends the file. Keep the output stable across camera and display changes.
+export async function videoFeed(track: MediaStreamTrack, onFault: () => void): Promise<Feed> {
+  const settings = track.getSettings();
+  const w = settings.width || 1280, h = settings.height || 720;
+  const scale = Math.min(1, 1920 / Math.max(w, h), 1080 / Math.min(w, h));
+  const width = Math.max(2, Math.round(w * scale / 2) * 2);
+  const height = Math.max(2, Math.round(h * scale / 2) * 2);
+  const api = window as FrameAPI;
+  if (typeof api.MediaStreamTrackProcessor === 'function' && api.MediaStreamTrackGenerator &&
+      typeof VideoFrame === 'function' && typeof OffscreenCanvas === 'function') {
+    const output = new api.MediaStreamTrackGenerator({ kind: 'video' });
+    try {
+      const feed = framePump(output, width, height, onFault);
+      return { stream: new MediaStream([output]), replace: feed.replace,
+        close() { feed.close(); output.stop(); } };
+    } catch (error) { output.stop(); throw error; }
+  }
+  return await workerFeed(width, height, onFault) ?? canvasFeed(width, height, onFault);
+}
+
+function workerFeed(width: number, height: number, onFault: () => void) {
+  return new Promise<Feed | undefined>(resolve => {
+    let worker: Worker;
+    try { worker = new Worker('/recorder-video.worker.js', { type: 'module' }); }
+    catch { resolve(undefined); return; }
+    let output: MediaStreamTrack | undefined;
+    const timeout = setTimeout(fail, 3000);
+    function fail() {
+      clearTimeout(timeout);
+      if (output) onFault();
+      else { worker.terminate(); resolve(undefined); }
+    }
+    worker.onerror = worker.onmessageerror = fail;
+    worker.onmessage = ({ data }) => {
+      if (!data.output) return fail();
+      clearTimeout(timeout);
+      const track: MediaStreamTrack = output = data.output;
+      resolve({
+        stream: new MediaStream([track]),
+        replace(next) {
+          const input = next?.clone();
+          try { worker.postMessage({ input }, input ? [input] : []); }
+          catch { input?.stop(); onFault(); }
+        },
+        close() { worker.terminate(); track.stop(); },
+      });
+    };
+    worker.postMessage({ width, height });
+  });
+}
+
+// Older browsers without insertable video streams need a visible recording tab.
+function canvasFeed(width: number, height: number, onFault: () => void): Feed {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { alpha: false })!;
+  const stream = canvas.captureStream(30);
+  let player: HTMLVideoElement | undefined;
+  function draw() {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!player || player.readyState < 2 || !player.videoWidth) return;
+    const w = player.videoWidth, h = player.videoHeight;
+    const fit = Math.min(canvas.width / w, canvas.height / h);
+    ctx.drawImage(player, (canvas.width - w * fit) / 2, (canvas.height - h * fit) / 2, w * fit, h * fit);
+  }
+  function replace(next?: MediaStreamTrack) {
+    if (player) { player.pause(); player.srcObject = null; player = undefined; }
+    if (next) {
+      player = document.createElement('video');
+      player.muted = player.playsInline = true;
+      player.srcObject = new MediaStream([next]);
+      const pending = player;
+      void pending.play().catch(() => { if (player === pending && next.readyState === 'live') onFault(); });
+    }
+    draw();
+  }
+  const timer = window.setInterval(draw, 1000 / 30);
+  return { stream, replace, close() {
+    clearInterval(timer);
+    replace();
+    stream.getTracks().forEach(t => t.stop());
+  } };
+}

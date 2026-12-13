@@ -28,7 +28,7 @@ export class VideoSession {
   name = '';
   private selected: Partial<Record<Input, string>> = {};
   private generation = 0;
-  private encoding?: ReturnType<typeof startEncoding>;
+  private encoding?: Awaited<ReturnType<typeof startEncoding>>;
 
   constructor(readonly mobile: boolean, private changed: () => void, private saved: () => void) {
     this.systemAudio = !mobile;
@@ -209,19 +209,27 @@ export class VideoSession {
       (alive(this.mic) && alive(this.screen) && (!this.systemAudio || alive(this.sound))));
   }
 
-  start() {
+  async start() {
     if (!this.ready) return;
+    const token = ++this.generation;
+    const { camera, mic, display } = this;
+    const current = () => token === this.generation && this.camera === camera && alive(camera) &&
+      this.mic === mic && (!mic || alive(mic)) && (!display || alive(this.screen));
+    this.busy = true;
     this.error = '';
+    this.changed();
     try {
-      const encoder = startEncoding(this.camera!, this.mic, this.display, () => {
-        if (this.encoding === encoder) void this.stop(true);
-      });
-      this.encoding = encoder;
+      let owner: typeof this.encoding;
+      const encoder = await startEncoding(camera!, mic, display, () => {
+        if (owner && this.encoding === owner) void this.stop(true);
+      }, current);
+      this.encoding = owner = encoder;
       this.stage = 'live';
     } catch {
-      this.error = 'Could not start recording. Check available memory or try a different browser.';
+      if (token === this.generation) this.error = 'Could not start recording. Check available memory or try a different browser.';
+    } finally {
+      if (token === this.generation) { this.busy = false; this.changed(); }
     }
-    this.changed();
   }
 
   interrupt() {

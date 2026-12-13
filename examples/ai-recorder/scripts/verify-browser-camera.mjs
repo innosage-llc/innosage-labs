@@ -211,6 +211,8 @@ try {
   const endTimes = [];
   const zip = unzipSync(await download('Download both'));
   assert.equal(Object.keys(zip).length, 2);
+  const mp4 = await page.evaluate(() => MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E028,mp4a.40.2'));
+  if (mp4) assert(Object.keys(zip).every(name => name.endsWith('.mp4')));
   for (const [filename, bytes] of Object.entries(zip)) {
     const source = filename.includes('-camera.') ? 'camera' : 'screen';
     assert.equal(bytes.length, entries[0][source]);
@@ -218,16 +220,26 @@ try {
     await writeFile(file, bytes);
     const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]).toString();
     assert(streams.includes('video') && streams.includes('audio'));
+    if (filename.endsWith('.mp4')) {
+      const codecs = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', file]).toString();
+      assert(codecs.includes('h264') && codecs.includes('aac'));
+    } else assert(filename.endsWith('.webm'));
     const last = type => Number(execFileSync('ffprobe', ['-v', 'error', '-select_streams', type,
       '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]).toString().trim().split('\n').at(-1));
     const ends = [last('a'), last('v')];
     console.log(source, 'last audio/video timestamps', ends);
     endTimes.push(...ends);
-    const grey = ffmpeg(['-i', file, '-vf', 'fps=4,scale=1:1,format=gray', '-f', 'rawvideo', '-']);
-    console.log(source, 'frame brightness at 4 fps', [...grey]);
-    assert(grey.length >= 24 && grey[4] > 20 && grey[22] > 20);
-    if (source === 'camera') assert(grey[10] < 4 && grey.at(-2) < 4);
-    else assert(grey[10] > 20 && grey.at(-2) > 20);
+    // The fake camera can have near-zero luma and saturated green chroma.
+    // Decode all color channels before measuring visible light or privacy black.
+    const pixels = ffmpeg(['-i', file, '-vf', 'fps=4,scale=64:36,format=rgb24', '-f', 'rawvideo', '-']);
+    const stride = 64 * 36 * 3;
+    const brightness = Array.from({ length: pixels.length / stride }, (_, i) =>
+      Math.round(pixels.subarray(i * stride, (i + 1) * stride).reduce((a, b) => a + b, 0) / stride));
+    console.log(source, 'frame brightness at 4 fps', brightness);
+    assert(brightness.length >= 24 && brightness[4] > 20 && brightness[22] > 20);
+    if (source === 'camera') {
+      assert(brightness.slice(9, 17).every(v => v < 4) && brightness.at(-2) < 4);
+    } else assert(brightness[10] > 20 && brightness.at(-2) > 20);
     const pcm = ffmpeg(['-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
     function tone(frequency, start) {
       let x = 0, y = 0;
@@ -311,8 +323,21 @@ try {
   await click('Choose screen');
   await button('Start recording').waitFor();
   assert.equal(await page.evaluate(() => window.audit.display.at(-1).audio), false);
+  // Force a partial start after the first MP4 recorder is already running.
+  await page.evaluate(() => {
+    const start = MediaRecorder.prototype.start;
+    window.audit.mp4Starts = 0;
+    MediaRecorder.prototype.start = function (...args) {
+      if (this.mimeType.startsWith('video/mp4') && ++window.audit.mp4Starts === 2) {
+        MediaRecorder.prototype.start = start;
+        throw new DOMException('Second encoder unavailable', 'NotSupportedError');
+      }
+      return start.apply(this, args);
+    };
+  });
   await click('Start recording');
   await page.waitForTimeout(1400);
+  if (mp4) assert.equal(await page.evaluate(() => window.audit.mp4Starts), 2);
   await click('Stop sharing');
   await button('Share screen again').waitFor();
   await noLiveTracks();
@@ -633,11 +658,12 @@ try {
   const mobileFile = mobile.waitForEvent('download');
   await mobile.getByRole('button', { name: 'Download video' }).click();
   const camera = await mobileFile;
-  assert(camera.suggestedFilename().endsWith('-camera.webm'));
-  await camera.saveAs(join(out, 'mobile.webm'));
+  assert(/-camera[.](mp4|webm)$/.test(camera.suggestedFilename()));
+  const mobilePath = join(out, camera.suggestedFilename());
+  await camera.saveAs(mobilePath);
   // Muting the final input must leave silent samples through the last frame.
   const tail = selector => Number(execFileSync('ffprobe', ['-v', 'error', '-select_streams', selector,
-    '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', join(out, 'mobile.webm')]).toString().trim().split('\n').at(-1));
+    '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', mobilePath]).toString().trim().split('\n').at(-1));
   assert(Math.abs(tail('a') - tail('v')) < 0.25);
   await mobile.reload();
   await mobile.getByRole('button', { name: 'Menu', exact: true }).click();

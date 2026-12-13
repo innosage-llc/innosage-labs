@@ -20,6 +20,11 @@ The camera and microphone stay off until individually restored. On mobile
 Web only the camera and microphone are available. Screen recording is a
 desktop Web feature. The native apps keep their existing camera behavior.
 
+New video takes prefer MP4 with H.264 video and AAC audio, matching the
+mobile apps. If the browser cannot start that format, the whole take falls
+back to WebM where supported. Existing files retain their bytes and format.
+Check the receiving app's attachment support before sharing a large take.
+
 Stop and save creates one Library entry. Open it to play the video. Switch
 between Screen and Camera on desktop without resetting the playhead.
 Transcription uses the separate audio mix after confirmation. The original
@@ -31,7 +36,15 @@ take in memory for retry or backup until you leave the page. Keep the tab
 open. This version buffers media locally and has no crash recovery or
 guarantee for long sessions, sleeping devices or throttled background tabs.
 
+On supported browsers, camera and screen frames drive recording independently
+of preview timers, up to 30 fps. A still window may produce few changes.
+Keep Recorder visible on older browsers without video frame processing.
+Keep the computer awake. Recording cannot continue through OS suspension.
+
 To verify a local export, serve it on loopback and run
+`node scripts/verify-background-recording.mjs http://127.0.0.1:PORT/`
+with Chrome (set `CHROME` for a custom executable). It checks decoded motion
+from two synthetic sources while the Recorder tab is hidden. Then run
 `node scripts/verify-browser-camera.mjs http://127.0.0.1:PORT/ /tmp/new-camera-run`.
 The script uses Playwright, Chrome, FFmpeg and ffprobe. It opens its own
 synthetic tab, fake devices and disposable browser context. Inspect the
