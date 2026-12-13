@@ -17,6 +17,14 @@ The `testflight` iOS and `playstore` Android build profiles use Production Free 
 
 Existing Android development and service-selection builds keep their configured services.
 
+## Send to AI
+
+Open a recording in Library and choose **More recording actions → Send to AI**. On native camera builds you can also use **Send to AI** directly in video detail. Review the selection, including any sound in the video. Screen and camera may contain the same mix. Switching off the standalone audio does not mute video. Original subtitles and transcript text are separate choices. A saved revision or summary can contain the same information.
+
+Preview **meeting.txt** to see the selected file index and optional timecoded original. **Copy instructions** copies the reading guidance only. Add a frame from a saved video with the time slider. Check the preview before sharing. Choose **Share files** and select a compatible destination. No request goes to an AI service from Recorder. The destination controls processing and retention. Check the attachments there before asking a question.
+
+If a destination rejects mixed files, try **Share text & images** or save the files and attach them in the same conversation. Web downloads multiple files as a ZIP when possible. Extract them before uploading individually. Use a folder with enough free space. Native sharing stages temporary copies, pruned after 24 hours on launch or another handoff. If saving stops midway, some copies may already exist. Local deletion does not remove external copies.
+
 ## Share a saved recording
 
 In the Android or iOS Library, find a saved or imported recording and tap

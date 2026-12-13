@@ -1,0 +1,69 @@
+import { requireNativeModule, requireOptionalNativeModule } from 'expo';
+import { Directory, File, Paths } from 'expo-file-system';
+import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
+import { Platform } from 'react-native';
+import { interviewAudioFilename } from './ui/interviewLibraryModel';
+import type { Source, Asset } from './meetingPackage';
+
+type Bridge = {
+  meetingFrame(uri: string, millis: number): Promise<string>;
+  copyInstructions(text: string): Promise<void>;
+  sendFiles(uris: string[], save: boolean, folder: string | null): Promise<void>;
+};
+function bridge() { return requireNativeModule<Bridge>('RecorderMediaProbe'); }
+export async function openMedia(source: Source) {
+  const assets: Asset[] = [];
+  const clip = source.clip;
+  const recording = clip ? new File(Paths.document, 'recorder-interview-audio', interviewAudioFilename(clip.id))
+    : new File(source.uri!);
+  if (clip) {
+    const uri = await requireOptionalNativeModule<{ savedVideoUri(id: string): Promise<string | null> }>('RecorderInterview')?.savedVideoUri(clip.id);
+    if (!uri) throw Error();
+    const video = new File(uri);
+    if (video.name !== clip.id || !video.exists || !video.size) throw Error();
+    assets.push({ kind: 'camera', name: 'camera.mp4', bytes: video.size, uri,
+      label: clip.hasAudio === false ? 'Camera · silent' : clip.hasAudio ? 'Camera · includes audio' : 'Camera · may include audio' });
+  }
+  if (recording.exists && recording.size) assets.push({ kind: 'audio', name: 'audio.m4a',
+    label: clip ? 'Extracted audio' : 'Audio', uri: recording.uri, bytes: recording.size });
+  if (!assets.length) throw Error();
+  return { owner: recording.name, recording, assets };
+}
+export function copyGuide(text: string) { return bridge().copyInstructions(text); }
+export function frame(asset: Asset, seconds: number) { return bridge().meetingFrame(asset.uri!, Math.round(seconds * 1000)); }
+
+function cache() { return new Directory(Paths.cache, 'meeting-shares'); }
+const key = (name: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, name);
+export async function clearMeetingShares(owner?: string) {
+  const root = cache();
+  if (!root.exists) return;
+  const prefix = owner ? await key(owner) + '-' : undefined;
+  for (const dir of root.list()) {
+    if (dir instanceof Directory && (prefix ? dir.name.startsWith(prefix)
+      : (dir.info().modificationTime ?? 0) < Date.now() - 86400000)) dir.delete();
+  }
+}
+
+export async function deliver(owner: string, assets: Asset[], save: boolean) {
+  let folder: string | null = null;
+  if (save && Platform.OS === 'android') folder = (await Directory.pickDirectoryAsync()).uri;
+  await clearMeetingShares();
+  const dir = new Directory(cache(), await key(owner) + '-' + randomUUID());
+  dir.create({ intermediates: true });
+  try {
+    const uris: string[] = [];
+    for (const a of assets) {
+      const target = new File(dir, a.name);
+      if (a.uri) await new File(a.uri).copy(target);
+      else if (a.jpeg) await target.write(a.jpeg, { encoding: 'base64' });
+      else await target.write(a.text!);
+      if (!target.exists || !target.size || target.size !== a.bytes) throw Error();
+      uris.push(target.uri);
+    }
+    await bridge().sendFiles(uris, save, folder);
+    if (save && Platform.OS === 'android') dir.delete();
+  } catch (error) {
+    if (dir.exists) dir.delete();
+    throw error;
+  }
+}

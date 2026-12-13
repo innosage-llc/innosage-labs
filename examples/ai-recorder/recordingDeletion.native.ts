@@ -1,3 +1,4 @@
+import { clearMeetingShares } from './meetingTransfer';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { interviewAudioFilename } from './ui/interviewLibraryModel';
@@ -51,7 +52,7 @@ export async function deleteLocalRecording(recording: File, recordings: Director
 export async function deleteLocalVideoData(id: string) {
   const name = interviewAudioFilename(id);
   const directory = new Directory(Paths.document, 'recorder-interview-audio');
-  if (!directory.exists) return;
+  if (!directory.exists) return clearMeetingShares(name);
   await removeOwnedData(new File(directory, name), directory, 'Camera video', true);
 }
 
@@ -65,6 +66,7 @@ async function removeOwnedData(recording: File, recordings: Directory, label: st
     }
     await forgetLocalAudioShares(recording, (await marker.text()) || recording.name);
     await forgetLocalTranscriptShares(recording.name);
+    await clearMeetingShares(recording.name);
     await forgetDraftDocuments(recording);
     await removeOperation(recording);
     const summary = new File(recordings, recording.name + '.summary.json');

@@ -7,6 +7,7 @@ import { interviewAudioFilename } from './ui/interviewLibraryModel.ts';
 function fixture() {
   const files = new Map();
   const removedKeys = [];
+  const clearedMeetings = [];
   const clearedShares = [];
   const clearedCaptureNames = [];
   let failMetadata = false;
@@ -43,6 +44,7 @@ function fixture() {
     './draftDocumentStore': { forgetDraftDocuments: async file => clearedDrafts.push(file.name) },
     './ProClient': { forgetLocalProSession: async () => assert.fail('no Pro session present') },
     './finalizedCapture': { forgetLocalCapture: name => clearedCaptureNames.push(name) },
+    './meetingTransfer': { clearMeetingShares: async name => clearedMeetings.push(name) },
     './transcriptTransfer': { forgetLocalTranscriptShares: async () => {} },
     './recordingShare': { forgetLocalAudioShares: async (file, label) => clearedShares.push([file.name, label]) },
   };
@@ -56,7 +58,7 @@ function fixture() {
     return dependencies[id];
   }, module, module.exports);
   return {
-    File, Directory, document, library, removedKeys, clearedShares, clearedCaptureNames, clearedDrafts,
+    File, Directory, document, library, removedKeys, clearedMeetings, clearedShares, clearedCaptureNames, clearedDrafts,
     failMetadata: value => { failMetadata = value; },
     ...module.exports,
   };
@@ -76,6 +78,7 @@ test('removes only the selected recording and the associated local data', async 
   assert.ok(sidecars.every(file => !file.exists));
   assert.equal(other.exists, true);
   assert.deepEqual(f.removedKeys, ['transcription.selected.m4a']);
+  assert.deepEqual(f.clearedMeetings, ['selected.m4a']);
   assert.deepEqual(f.clearedShares, [['selected.m4a', 'Selected recording']]);
   assert.deepEqual(f.clearedCaptureNames, ['selected.m4a']);
   assert.deepEqual(f.clearedDrafts, ['selected.m4a']);

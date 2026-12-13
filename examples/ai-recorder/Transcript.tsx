@@ -42,6 +42,7 @@ import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTime
 import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
 import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-content';
+import { MeetingShare } from './ui/MeetingShare';
 import { RecordingActionButton, RecordingDetailTabs, RecordingEmptyState, recordingProvenance, type RecordingPane, type RecordingWorkspace } from './ui/recording-workspace';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { publicStore, stagingInterviewBridge } from './ReleaseMode';
@@ -183,6 +184,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const readingPosition = useRef(0);
   const freshPosition = useRef(0);
   const recordingUri = recording.uri;
+  const [sending, setSending] = useState(false);
   const original = new File(recording.parentDirectory, recording.name + '.original.txt');
   const summaryFile = new File(recording.parentDirectory, recording.name + '.summary.json');
   const revision = new File(recording.parentDirectory, recording.name + '.revision.txt');
@@ -1072,6 +1074,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
     const info = { label: 'Recording info', disabled: !canGoBack, onPress: () => { workspace.pause(); setShowInfo(true); } };
     readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: workspace.web || narrow ? undefined : audio };
+    readerControls.more.push({ label: 'Send to AI', disabled: audio.disabled,
+      onPress: () => { workspace.pause(); setSending(true); } });
     const browserShare = pane === 'transcript' && existing?.share && existing.readShareMarkdown;
     if (browserShare && existing?.share) {
       if (narrow) readerControls.overflowShare = { label: existing.share.label, disabled: existing.share.disabled, readMarkdown: browserShare };
@@ -1255,8 +1259,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       disabled={!canGoBack || !!workspace.disabled || !!workspace.share.disabled} onDelete={workspace.remove} /> : null}
     {workspace?.message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onErrorContainer, backgroundColor: palette.errorContainer }}>{workspace.message}</Text> : null}
   </ScrollView>;
+  const sendSheet = sending && workspace ? <MeetingShare source={{ uri: recording.uri, clip: workspace.clip,
+    duration: workspace.clip ? workspace.clip.durationMs / 1000 : recordingSummary?.durationSeconds ?? workspace.duration }}
+    close={() => setSending(false)} /> : null;
   if (workspace?.web) {
     return <>
+      {sendSheet}
       {workspace.web.renderDetail({
         title: workspaceVisible ? recordingTitle : showInfo ? 'Recording info' : screenTitle,
         onBack: requestClose, backLabel: webBackLabel, backDisabled: webBackDisabled,
@@ -1288,6 +1296,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }
   return (
     <Modal onRequestClose={requestClose}>
+      {sendSheet}
       {iosEditing ? <SafeAreaView style={{ flex: 1, backgroundColor: palette.background }}>
         <AppHeader title={screenTitle} onBack={requestClose} backLabel="Cancel editing" backDisabled={!canGoBack}
           leadingText="Cancel" confirmAction={{ label: 'Save', accessibilityLabel: 'Save revision',

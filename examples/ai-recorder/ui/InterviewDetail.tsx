@@ -1,3 +1,4 @@
+import { MeetingShare } from './MeetingShare';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ActionButton } from './ActionButton';
@@ -23,6 +24,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved 
   onRemoved: () => void;
   prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>;
 }) {
+  const [sending, setSending] = useState(false);
   const [image, setImage] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -95,6 +97,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved 
         {note ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onErrorContainer }]}>{note}</Text> : null}
         <ActionButton title="Play video" icon="play_arrow" variant="tonal" disabled={busy} onPress={() => run(false)} />
         <ActionButton title="Share video" icon="share" variant="tonal" disabled={busy} onPress={() => run(true)} />
+        <ActionButton title="Send to AI" variant="tonal" disabled={busy} onPress={() => setSending(true)} />
         <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>Transcript</Text>
         <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
           {clip.hasAudio === false ? 'No audio to transcribe.' : prepareAudio
@@ -106,6 +109,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved 
         <RecordingDeleteAction label="Camera video" disabled={busy} onDelete={() => { void remove(); }} />
       </ScrollView>
     </DetailShell>
+    {sending && <MeetingShare source={{ clip, duration: clip.durationMs / 1000 }} close={() => setSending(false)} />}
   </Modal>;
 }
 

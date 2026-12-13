@@ -1,3 +1,4 @@
+import { clearMeetingShares } from './meetingTransfer';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -85,7 +86,7 @@ function summarizeRecordings(files: File[]): RecordingSummary[] {
 }
 
 function RecorderScreen() {
-  useEffect(() => { pruneTranscriptShareCache(); }, []);
+  useEffect(() => { pruneTranscriptShareCache(); void clearMeetingShares().catch(() => {}); }, []);
   const { mode, palette, spacing, typography } = useTheme();
   const [destination, setDestination] = useState<RootDestination>('record');
   const [showPro, setShowPro] = useState(false);
@@ -691,6 +692,7 @@ function RecorderScreen() {
         onDeletionPending={refreshDetail}
         onCopyRecording={activeVideoAudio ? undefined : text => copyForTranscript(detailFile, text)}
         workspace={{
+          clip: activeVideoAudio?.clip,
           player: <CompactRecordingPlayer title={detailRecording.label} seek={seek}
             duration={detailRecording.durationSeconds} playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
             disabled={phase !== 'idle'} onToggle={() => { void togglePlayback(detailFile); }} />,

@@ -15,6 +15,19 @@ import java.io.File
 class RecorderMediaProbeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderMediaProbe")
+    AsyncFunction("meetingFrame") Coroutine { uri: String, ms: Long ->
+      withContext(Dispatchers.IO) { MeetingFiles.frame(requireNotNull(appContext.reactContext).filesDir, uri, ms) }
+    }
+    AsyncFunction("copyInstructions") Coroutine { text: String ->
+      withContext(Dispatchers.Main) {
+        val clipboard = requireNotNull(appContext.reactContext).getSystemService(android.content.ClipboardManager::class.java)
+        requireNotNull(clipboard).setPrimaryClip(android.content.ClipData.newPlainText("Instructions", text))
+      }
+    }
+    AsyncFunction("sendFiles") Coroutine { paths: List<String>, save: Boolean, folder: String? ->
+      val host = requireNotNull(appContext.currentActivity)
+      withContext(if (save) Dispatchers.IO else Dispatchers.Main) { MeetingFiles.send(host, paths, save, folder) }
+    }
     AsyncFunction("decodedSamples") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {
         val source = Uri.parse(uri)

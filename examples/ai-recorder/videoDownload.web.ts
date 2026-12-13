@@ -36,6 +36,10 @@ export async function downloadVideos(name: string, videos: VideoSources, backupA
     if (blob?.size) files.push([base + '-' + source + (blob.type.startsWith('video/mp4') ? '.mp4' : '.webm'), blob]);
   }
   if (backupAudio?.size) files.push([name, backupAudio]);
+  return downloadSelection(base, files);
+}
+
+export async function downloadSelection(base: string, files: [string, Blob][]) {
   if (!files.length) throw new Error('No playable data.');
   if (files.length === 1) {
     downloadFile(...files[0]);
