@@ -213,7 +213,7 @@ try {
   const zip = unzipSync(await download('Download both'));
   assert.equal(Object.keys(zip).length, 2);
   function checkContainer(filename, bytes) {
-    const meta = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries',
+    const meta = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_packets', '-show_entries',
       'format=format_name:stream=codec_name,codec_type', '-of', 'json', 'pipe:0'], { input: bytes }));
     const formats = meta.format.format_name.split(',');
     const codec = kind => meta.streams.find(stream => stream.codec_type === kind)?.codec_name;
