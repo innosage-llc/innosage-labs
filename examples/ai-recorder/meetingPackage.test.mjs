@@ -43,3 +43,16 @@ test('no transcript required and unknown timing never makes a guessed SRT', () =
   assert.deepEqual([...defaultSelection(data)], ['audio.webm']);
   assert.equal(timeLabel(3700.125), '01:01:40.125');
 });
+test('audio-only export and preview use unshifted audio time without the guide', () => {
+  const data = meeting();
+  addSubtitles(data);
+  const chosen = new Set(['subtitles.srt', 'audio.webm']);
+  const audio = selection(data, chosen, false, true);
+  assert.match(audio[0].text, /SRT uses audio time/);
+  assert.ok(!audio[0].text.includes(guide));
+  assert.match(audio.at(-1).text, /00:00:02,000/);
+  chosen.add('camera.webm');
+  const movie = selection(data, chosen, false, true);
+  assert.match(movie[0].text, /SRT uses movie time/);
+  assert.match(movie.at(-1).text, /00:00:02,250/);
+});

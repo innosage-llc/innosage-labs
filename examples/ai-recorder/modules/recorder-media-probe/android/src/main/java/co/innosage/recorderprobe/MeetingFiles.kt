@@ -51,7 +51,14 @@ internal object MeetingFiles {
       val resolver = host.contentResolver
       for (file in files) {
         val dest = requireNotNull(DocumentsContract.createDocument(resolver, parent, mime(file), file.name))
-        requireNotNull(resolver.openOutputStream(dest)).use { out -> file.inputStream().use { it.copyTo(out) } }
+        try {
+          requireNotNull(resolver.openOutputStream(dest)).use { out ->
+            file.inputStream().use { check(it.copyTo(out) == file.length()) }
+          }
+        } catch (failure: Exception) {
+          runCatching { DocumentsContract.deleteDocument(resolver, dest) }
+          throw failure
+        }
       }
       return
     }

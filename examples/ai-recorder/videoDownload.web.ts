@@ -39,7 +39,7 @@ export async function downloadVideos(name: string, videos: VideoSources, backupA
   return downloadSelection(base, files);
 }
 
-export async function downloadSelection(base: string, files: [string, Blob][]) {
+export async function downloadSelection(base: string, files: [string, Blob][], check?: () => Promise<void>) {
   if (!files.length) throw new Error('No playable data.');
   if (files.length === 1) {
     downloadFile(...files[0]);
@@ -50,14 +50,16 @@ export async function downloadSelection(base: string, files: [string, Blob][]) {
   const utf8 = new TextEncoder();
   const bytes = files.reduce((sum, [filename, blob]) =>
     sum + blob.size + 30 + 16 + 46 + 2 * utf8.encode(filename).length, 22);
-  if (bytes >= 0xffffffff) return downloadSeparately(files);
-  downloadFile(base + '.zip', await archive(files));
+  if (bytes >= 0xffffffff) return downloadSeparately(files, check);
+  const zip = await archive(files);
+  if (check) await check();
+  downloadFile(base + '.zip', zip);
   return true;
 }
 
 // Each large file needs its own gesture. Closing early must not enable the
 // acknowledgement that releases an unsaved copy.
-function downloadSeparately(files: [string, Blob][]) {
+function downloadSeparately(files: [string, Blob][], check?: () => Promise<void>) {
   return new Promise<boolean>((resolve, reject) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'capture-downloads';
@@ -69,8 +71,10 @@ function downloadSeparately(files: [string, Blob][]) {
     for (const [filename, blob] of files) {
       const button = document.createElement('button');
       button.textContent = 'Download ' + filename;
-      button.onclick = () => {
+      button.onclick = async () => {
         try {
+          if (check) await check();
+          if (!dialog.open) return;
           downloadFile(filename, blob);
           started.add(filename);
           if (started.size === files.length) close.textContent = 'Done';

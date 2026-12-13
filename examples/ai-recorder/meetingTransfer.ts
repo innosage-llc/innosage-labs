@@ -29,6 +29,7 @@ export async function openMedia(source: Source) {
   if (!assets.length) throw Error();
   return { owner: recording.name, recording, assets };
 }
+export function watchMeeting(_source: Source, _invalidate: () => void) { return () => {}; }
 export function copyGuide(text: string) { return bridge().copyInstructions(text); }
 export function frame(asset: Asset, seconds: number) { return bridge().meetingFrame(asset.uri!, Math.round(seconds * 1000)); }
 

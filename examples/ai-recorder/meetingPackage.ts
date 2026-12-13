@@ -4,7 +4,7 @@ import type { SubtitleVideoTiming } from './subtitleVideoTiming.ts';
 export type Asset = {
   name: string; label: string; bytes: number;
   kind: 'screen' | 'camera' | 'audio' | 'frame' | 'text' | 'srt' | 'edit' | 'summary';
-  uri?: string; blob?: Blob; text?: string; jpeg?: string;
+  uri?: string; blob?: Blob; text?: string; jpeg?: string; audioClock?: boolean;
 };
 export type Source = { uri?: string; clip?: { id: string; hasAudio?: boolean }; duration?: number };
 export type Meeting = {
@@ -37,8 +37,18 @@ export function defaultSelection(data: Meeting) {
     || (a.kind === 'audio' && !video)).map(a => a.name));
 }
 
+// An exported movie and its extracted audio can have different time origins.
+export function availableAssets(data: Meeting, chosen: Set<string>) {
+  const audioSelected = data.assets.some(a => a.kind === 'audio' && chosen.has(a.name));
+  if (!data.original || !data.timing || !audioSelected ||
+      data.assets.some(a => (a.kind === 'screen' || a.kind === 'camera') && chosen.has(a.name))) return data.assets;
+  const original = data.original;
+  return data.assets.map(a => a.kind !== 'srt' ? a :
+    ({ ...documentAsset(a.name, 'Subtitles · audio time', 'srt', recordingSubtitles(original)), audioClock: true }));
+}
+
 export function selection(data: Meeting, chosen: Set<string>, includeGuide: boolean, transcript: boolean) {
-  const files = data.assets.filter(a => chosen.has(a.name));
+  const files = availableAssets(data, chosen).filter(a => chosen.has(a.name));
   const original = transcript ? data.original : undefined;
   const parts: string[] = [];
   if (includeGuide) {
@@ -47,12 +57,15 @@ export function selection(data: Meeting, chosen: Set<string>, includeGuide: bool
     if (files.length) parts.push('Selected files\n' + files.map(a => a.name + ' — ' + a.label).join('\n'));
     if (views.length > 1) parts.push('Screen and camera share a timeline and mix. Count shared audio once.');
     if (files.some(a => a.kind === 'frame')) parts.push('Frame names use the selected position in the named video (HH-MM-SS-mmm).');
-    if (original || files.some(a => a.kind === 'srt')) {
-      parts.push(data.timingUnavailable ? 'Original timing relative to video is unknown.'
-        : data.timing ? 'Original transcript times are relative to audio. Add ' + data.timing.offsetMs + ' ms for movie time. SRT uses movie time.'
-        : 'Times are relative to the start of the recording.');
-    }
     parts.push(guide);
+  }
+  if (original || (includeGuide && files.some(a => a.kind === 'srt'))) {
+    if (data.timingUnavailable) parts.push('Original timing relative to video is unknown.');
+    else if (data.timing) {
+      parts.push('Original transcript times use audio time. Add ' + data.timing.offsetMs + ' ms for movie time.');
+      const subtitles = files.find(a => a.kind === 'srt');
+      if (subtitles) parts.push(subtitles.audioClock ? 'SRT uses audio time.' : 'SRT uses movie time.');
+    } else parts.push('Times are relative to the start of the recording.');
   }
   if (original) parts.push('Original transcript\n' + original);
   if (parts.length) files.unshift(documentAsset('meeting.txt', 'Meeting text', 'text', parts.join('\n\n')));

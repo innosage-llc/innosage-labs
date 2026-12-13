@@ -6,8 +6,8 @@ import { useTheme } from './theme';
 import { RecorderSwitch } from '../RecorderSwitch';
 import { PlaybackSeek } from '../PlaybackSeek';
 import { loadMeeting } from '../meetingData';
-import { frame, deliver, copyGuide } from '../meetingTransfer';
-import { defaultSelection, guide, readable, selection, timeLabel, type Asset, type Source, type Meeting } from '../meetingPackage';
+import { frame, deliver, copyGuide, watchMeeting } from '../meetingTransfer';
+import { availableAssets, defaultSelection, guide, readable, selection, timeLabel, type Asset, type Source, type Meeting } from '../meetingPackage';
 
 function size(n: number) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1000) + ' KB';
@@ -27,6 +27,8 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
   const working = useRef(false);
   const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const initial = useRef(source);
+  const onRemove = useRef(close);
+  useEffect(() => watchMeeting(initial.current, () => onRemove.current()), []);
   useEffect(() => {
     let current = true;
     setNote('');
@@ -137,7 +139,7 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
             {data.original ? toggle('Original transcript', 'Include in meeting.txt', original, setOriginal)
               : <Text style={hint}>No original transcript available. You can still share the recording.</Text>}
             {text && <ActionButton title="Preview meeting.txt" variant="text" disabled={busy} onPress={() => changePage(text)} />}
-            {data.assets.map(a => <View key={a.name}>
+            {availableAssets(data, chosen).map(a => <View key={a.name}>
               {toggle(a.label, a.name + ' · ' + size(a.bytes), chosen.has(a.name), value => choose(a.name, value))}
               {(a.text || a.jpeg) && <ActionButton title={'Preview ' + a.name} variant="text" disabled={busy} onPress={() => changePage(a)} />}
             </View>)}

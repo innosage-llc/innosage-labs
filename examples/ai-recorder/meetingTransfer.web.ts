@@ -1,4 +1,5 @@
-import { readMeetingEntry } from './meetingLibrary.web';
+import { transaction } from './browserDatabase.web';
+import { fileNameFromURI, readMeetingEntry } from './meetingLibrary.web';
 import { openRecordingFile } from './recorderFiles.web';
 import { downloadSelection } from './videoDownload.web';
 import type { Asset, Source } from './meetingPackage';
@@ -18,6 +19,24 @@ export async function openMedia(source: Source) {
     blob: content, bytes: content.size });
   if (!assets.length) throw Error();
   return { recording, owner: name, assets };
+}
+
+async function checkOwner(name: string) {
+  if (await transaction('files', 'readonly', store => store.getKey(name)) !== name) throw Error('Recording removed');
+}
+
+export function watchMeeting(source: Source, invalidate: () => void) {
+  const name = fileNameFromURI(source.uri!);
+  let active = true;
+  const check = () => { void checkOwner(name).catch(() => { if (active) invalidate(); }); };
+  let channel: BroadcastChannel | undefined;
+  try {
+    channel = new BroadcastChannel('recorder-local-deletions');
+    channel.onmessage = event => { if (event.data === name) check(); };
+  } catch { /* Older browsers recheck on focus and every handoff. */ }
+  window.addEventListener('focus', check);
+  check();
+  return () => { active = false; channel?.close(); window.removeEventListener('focus', check); };
 }
 
 export function copyGuide(text: string) { return navigator.clipboard.writeText(text); }
@@ -54,13 +73,14 @@ export async function frame(asset: Asset, seconds: number) {
   }
 }
 
-export async function deliver(_owner: string, assets: Asset[], save: boolean) {
+export async function deliver(owner: string, assets: Asset[], save: boolean) {
+  await checkOwner(owner);
   const files = assets.map(a => {
     const type = a.blob?.type.split(';')[0] || (a.jpeg ? 'image/jpeg' : a.kind === 'srt' ? 'application/x-subrip' : 'text/plain');
     const bytes = a.blob ?? (a.jpeg ? Uint8Array.from(atob(a.jpeg), c => c.charCodeAt(0)) : a.text!);
     return new File([bytes], a.name, { type });
   });
-  if (save) return downloadSelection('meeting', files.map(file => [file.name, file]));
+  if (save) return downloadSelection('meeting', files.map(file => [file.name, file]), () => checkOwner(owner));
   if (!navigator.canShare?.({ files })) throw Error();
   await navigator.share({ files });
 }
