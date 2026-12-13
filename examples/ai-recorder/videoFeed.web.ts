@@ -104,26 +104,30 @@ function canvasFeed(width: number, height: number, onFault: () => void): Feed {
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const stream = canvas.captureStream(30);
   let player: HTMLVideoElement | undefined;
-  function draw() {
+  function draw(source = player) {
+    // Preserve the current share's seed while its new player is buffering.
+    if (source && (source.readyState < 2 || !source.videoWidth)) return;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (!player || player.readyState < 2 || !player.videoWidth) return;
-    const w = player.videoWidth, h = player.videoHeight;
+    if (!source) return;
+    const w = source.videoWidth, h = source.videoHeight;
     const fit = Math.min(canvas.width / w, canvas.height / h);
-    ctx.drawImage(player, (canvas.width - w * fit) / 2, (canvas.height - h * fit) / 2, w * fit, h * fit);
+    ctx.drawImage(source, (canvas.width - w * fit) / 2, (canvas.height - h * fit) / 2, w * fit, h * fit);
   }
-  function replace(next?: MediaStreamTrack) {
+  function replace(next?: MediaStreamTrack, preview?: HTMLVideoElement) {
     if (player) { player.pause(); player.srcObject = null; player = undefined; }
+    draw();
     if (next) {
+      if (!next.muted && preview?.srcObject instanceof MediaStream &&
+          preview.srcObject.getVideoTracks()[0] === next) draw(preview);
       player = document.createElement('video');
       player.muted = player.playsInline = true;
       player.srcObject = new MediaStream([next]);
       const pending = player;
       void pending.play().catch(() => { if (player === pending && next.readyState === 'live') onFault(); });
     }
-    draw();
   }
-  const timer = window.setInterval(draw, 1000 / 30);
+  const timer = window.setInterval(() => draw(), 1000 / 30);
   return { stream, replace, close() {
     clearInterval(timer);
     replace();

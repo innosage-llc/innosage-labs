@@ -82,8 +82,8 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
       if (!current() || incomplete || signal.aborted) throw Error('Preview closed');
     }
     // Do not clone either device while the other worker is still opening.
-    feeds.forEach((feed, index) => feed.replace(sources[index], index === 1 ? preview : undefined));
-    if (incomplete) throw Error('Video source unavailable');
+    await Promise.all(feeds.map((feed, index) => feed.replace(sources[index], index === 1 ? preview : undefined)));
+    if (!current() || signal.aborted || incomplete) throw Error('Video source unavailable');
     const [cameraFeed, screenFeed] = feeds;
     const streams = feeds.map(feed => new MediaStream([
       ...feed.stream.getVideoTracks(), ...audio.stream.getAudioTracks(),
@@ -151,8 +151,8 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
         mix();
         return Promise.all([cameraFeed.replace(), screenFeed?.replace()]);
       },
-      resume(display: MediaStream, preview?: HTMLVideoElement) {
-        screenFeed?.replace(display.getVideoTracks()[0], preview);
+      screen: screenFeed?.replace,
+      resume(display: MediaStream) {
         mix(display.getAudioTracks()[0]);
         encoders.forEach(({ recorder }) => recorder.resume());
         since = performance.now();

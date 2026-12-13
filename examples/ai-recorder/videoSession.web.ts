@@ -273,6 +273,8 @@ export class VideoSession {
     let blackout: Promise<unknown> | undefined;
     if (this.stage === 'live') {
       try { blackout = this.encoding!.pause(); } catch { void this.stop(true); return; }
+    } else if (this.stage === 'ready' && this.busy) {
+      blackout = Promise.resolve(this.encoding?.screen?.());
     }
     this.release();
     this.stage = this.active ? 'lost' : 'setup';
@@ -289,12 +291,27 @@ export class VideoSession {
     this.changed();
   }
 
-  resume() {
-    if (this.stage !== 'ready' || !this.encoding || !this.display) return;
-    if (!alive(this.screen) || (this.systemAudio && !alive(this.sound))) return this.interrupt();
-    try { this.encoding.resume(this.display, this.screenPreview); this.setPreview(); } catch { void this.stop(true); return; }
-    this.stage = 'live';
+  async resume() {
+    if (this.busy || this.stage !== 'ready' || !this.encoding || !this.display) return;
+    const { encoding, display, generation } = this;
+    const available = () => alive(this.screen) && (!this.systemAudio || alive(this.sound));
+    if (!available()) return this.interrupt();
+    this.busy = true;
     this.changed();
+    try {
+      // Stop is still available while attaching. In that case save only the
+      // paused take. A stale worker acknowledgement must never resume it.
+      await encoding.screen?.(display.getVideoTracks()[0], this.screenPreview);
+      if (this.generation !== generation || this.encoding !== encoding) return;
+      if (!available()) return this.interrupt();
+      encoding.resume(display);
+      this.setPreview();
+      this.stage = 'live';
+      this.busy = false;
+      this.changed();
+    } catch {
+      if (this.encoding === encoding && this.generation === generation) void this.stop(true);
+    }
   }
 
   async stop(fault = false) {

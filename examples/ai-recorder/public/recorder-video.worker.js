@@ -34,7 +34,7 @@ export function framePump(generator, width, height, fault) {
     try { await writer.write(frame); } finally { frame.close(); }
   }
 
-  async function pump(reader) {
+  async function pump(reader, ready) {
     let next = 0;
     while (current === reader) {
       const { done, value } = await reader.read();
@@ -45,11 +45,14 @@ export function framePump(generator, width, height, fault) {
         if (now + 3 < next) continue;
         next = Math.max(next + 1000 / 30, now);
         await write(value);
+        ready();
       } finally { value.close(); }
     }
   }
 
+  let attached;
   function detach() {
+    attached?.();
     clearInterval(heartbeat);
     held?.close();
     held = undefined;
@@ -70,7 +73,12 @@ export function framePump(generator, width, height, fault) {
     }
     // Never borrow a still from a previous source. A matching preview can
     // supply the first visible picture until the next source change.
-    if (seed) void write(seed).catch(fail).finally(() => seed.close());
+    const started = new Promise(resolve => {
+      const timeout = setTimeout(() => { fail(); resolve(); }, 2500);
+      attached = () => { clearTimeout(timeout); resolve(); };
+    });
+    const ready = attached;
+    if (seed) void write(seed).then(ready, fail).finally(() => seed.close());
     const processor = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 });
     const reader = current = processor.readable.getReader();
     // A still window may stop producing frames altogether. Keep its last
@@ -81,7 +89,8 @@ export function framePump(generator, width, height, fault) {
         void write(held).catch(fail);
       }
     }, 250);
-    void pump(reader).catch(() => { if (current === reader) fail(); });
+    void pump(reader, ready).catch(() => { if (current === reader) fail(); });
+    return started;
   }
   return { replace, close() {
     closed = true;

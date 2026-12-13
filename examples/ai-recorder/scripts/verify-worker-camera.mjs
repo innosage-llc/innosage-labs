@@ -62,6 +62,10 @@ async function fixture(context) {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (data, ...rest) {
       if (data?.width && ++window.opens === 2 && window.blockScreen) return;
+      if (data?.input && window.holdReplacement) {
+        window.releaseReplacement = () => send.call(this, data, ...rest);
+        return;
+      }
       if (data?.input) window.clones++;
       if (data?.sequence && !data.input && !window.releasePause) {
         window.releasePause = () => send.call(this, data, ...rest);
@@ -137,7 +141,13 @@ try {
   await button('Share screen again').click();
   await button('Resume screen').waitFor();
   await page.waitForTimeout(800);
+  await page.evaluate(() => { window.holdReplacement = true; });
   await button('Resume screen').click();
+  await page.waitForFunction(() => !!window.releaseReplacement);
+  assert(await button('Resume screen').isVisible());
+  assert.equal(await button('Stop and save recording').count(), 0);
+  assert(await button('Stop & save').isEnabled());
+  await page.evaluate(() => window.releaseReplacement());
   await button('Resume camera').waitFor();
   await page.waitForTimeout(1200);
   await button('Stop and save recording').click();

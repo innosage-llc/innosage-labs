@@ -199,6 +199,7 @@ try {
   await click('Share screen again');
   await heading('Screen ready to resume');
   await click('Resume screen');
+  await button('Resume camera').waitFor();
   assert(await button('Resume camera').isVisible() && await button('Unmute mic').isVisible());
   await page.waitForTimeout(1200);
   await click('Stop and save recording');
