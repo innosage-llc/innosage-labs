@@ -38,10 +38,24 @@ const key = (name: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, na
 export async function clearMeetingShares(owner?: string) {
   const root = cache();
   if (!root.exists) return;
-  const prefix = owner ? await key(owner) + '-' : undefined;
-  for (const dir of root.list()) {
-    if (dir instanceof Directory && (prefix ? dir.name.startsWith(prefix)
-      : (dir.info().modificationTime ?? 0) < Date.now() - 86400000)) dir.delete();
+  if (owner !== undefined) {
+    // Explicit recording deletion must surface any cleanup failure.
+    const prefix = await key(owner) + '-';
+    for (const dir of root.list()) {
+      if (dir instanceof Directory && dir.name.startsWith(prefix)) dir.delete();
+    }
+    return;
+  }
+  // Age-based cleanup is opportunistic. Retry inaccessible entries on the next sweep.
+  const cutoff = Date.now() - 86400000;
+  let entries;
+  try { entries = root.list(); } catch { return; }
+  for (const dir of entries) {
+    if (!(dir instanceof Directory)) continue;
+    try {
+      const modified = dir.info().modificationTime;
+      if (modified != null && modified < cutoff) dir.delete();
+    } catch { continue; }
   }
 }
 
