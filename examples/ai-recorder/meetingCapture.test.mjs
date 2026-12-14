@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { captureDevices } from './captureDevices.web.ts';
 import { meetingCaptureSupported, startMeetingCapture } from './meetingCapture.web.ts';
 
-test('legacy browser copies retain their label and omit an unverified capture time', async () => {
+test('browser copies retain provenance and unverified imported audio does not leave its video', async () => {
   const timestamp = Date.UTC(2026, 11, 3, 7, 37, 42);
   const name = `Recording-${timestamp}-first.m4a`;
   const content = new Blob(['synthetic audio'], { type: 'audio/mp4' });
@@ -15,9 +15,12 @@ test('legacy browser copies retain their label and omit an unverified capture ti
     add: (value, key) => rows.set(key, value),
   };
   globalThis.recorderLibraryTestStore = store;
+  const oldRange = globalThis.IDBKeyRange;
+  globalThis.IDBKeyRange = { bound: (lower, upper) => [lower, upper] };
   const hooks = registerHooks({
     resolve(specifier, context, next) {
-      if (specifier === './audioShareFilename') return next('./audioShareFilename.ts', context);
+      if (['./audioShareFilename', './meetingLibrary.web', './recorderFiles.web', './videoDownload.web',
+        './browserUploadAudio.web'].includes(specifier)) return next(specifier + '.ts', context);
       if (specifier !== './browserDatabase.web') return next(specifier, context);
       return {
         url: 'data:text/javascript,' + encodeURIComponent('export const transaction = async (_, mode, action) => action(globalThis.recorderLibraryTestStore); export const recorderDatabase = () => {};'),
@@ -26,7 +29,7 @@ test('legacy browser copies retain their label and omit an unverified capture ti
     },
   });
   try {
-    const { copyMeetingForTranscription, listMeetings, readMeetingAudio, recordingPrefix, saveMeeting } = await import('./meetingLibrary.web.ts');
+    const { copyMeetingForTranscription, importedAudioKey, listMeetings, readMeetingAudio, recordingPrefix, saveMeeting } = await import('./meetingLibrary.web.ts');
     const [legacy] = await listMeetings();
     assert.equal(legacy.recordedAt, undefined);
     assert.equal(legacy.label, new Date(timestamp).toLocaleString());
@@ -62,9 +65,47 @@ test('legacy browser copies retain their label and omit an unverified capture ti
     assert.equal(row(audioCopy).videoKind, undefined);
     assert.equal(row(audioCopy).label, captured.label);
     assert.equal(await readMeetingAudio(dual), content);
+
+    const { openMedia } = await import('./meetingTransfer.web.ts');
+    const imported = `Import-${timestamp}-edited.m4a`;
+    const uri = recordingPrefix + imported;
+    const original = new Blob(['original video'], { type: 'video/mp4' });
+    const source = { name: imported, content, videos: { camera: original }, label: 'edited.mp4' };
+    rows.set(imported, source);
+    const count = rows.size;
+    await assert.rejects(() => copyMeetingForTranscription(uri), /Prepare audio for export/);
+    await assert.rejects(() => readMeetingAudio(uri), /Prepare audio for export/);
+    const stale = await openMedia({ uri });
+    assert.equal(rows.size, count);
+    assert.equal(rows.get(imported), source);
+    assert.equal(stale.recording.size, 0);
+    assert.equal(await stale.recording.text(), '');
+    assert.deepEqual(stale.assets.map(asset => [asset.kind, asset.blob]), [['camera', original]]);
+
+    const derivativeKey = importedAudioKey(imported);
+    const derived = new Blob(['verified audio'], {type:'audio/mp4'});
+    rows.set(derivativeKey, { name: derivativeKey, content: derived, audioEditPolicy: 1 });
+    const checked = await openMedia({ uri });
+    assert.equal(rows.get(imported), source);
+    assert.equal(checked.recording.size, derived.size);
+    assert.equal(await checked.recording.text(), 'verified audio');
+    assert.ok(!checked.recording.parentDirectory.list().some(file => file.name === derivativeKey));
+    assert.throws(() => new checked.recording.constructor(checked.recording.parentDirectory, derivativeKey), /Unknown local recording/);
+    assert.ok(derivativeKey > imported + '.' && derivativeKey < imported + '.\uffff');
+    assert.equal((await listMeetings()).some(recording => recording.uri.endsWith(derivativeKey)), false);
+    assert.deepEqual(checked.assets.map(asset => [asset.kind, asset.blob]), [['camera', original], ['audio', derived]]);
+    const checkedCopy = await copyMeetingForTranscription(uri);
+    assert.equal(await readMeetingAudio(checkedCopy), derived);
+    rows.delete(derivativeKey);
+    rows.set(imported, { ...source, audioEditPolicy: 1 });
+    assert.equal(await readMeetingAudio(uri), content); // prior verified rows are still recognized
+    rows.set(imported, { ...source, videos: { camera } });
+    assert.equal(await readMeetingAudio(uri), content); // existing WebM does not require the AAC marker
   } finally {
     hooks.deregister();
     delete globalThis.recorderLibraryTestStore;
+    if (oldRange === undefined) delete globalThis.IDBKeyRange;
+    else globalThis.IDBKeyRange = oldRange;
   }
 });
 

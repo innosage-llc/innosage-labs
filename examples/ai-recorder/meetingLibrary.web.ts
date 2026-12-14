@@ -1,12 +1,47 @@
-import type { ImportSelection } from './libraryImport';
-import { subtitleBlobMedia } from './subtitleVideo.ts';
+import { importLibraryMedia as runImport, type ImportSelection } from './libraryImport.ts';
+import { renderEditedAudio, unsupportedCodec } from './editedAudio.web.ts';
+import { subtitleMediaMessage } from './subtitleMediaErrors.ts';
+import { AudioStorageError, subtitleBlobMedia } from './subtitleVideo.ts';
 import { withBrowserAudioStage } from './subtitleAudioStage.web.ts';
 import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
 export type VideoSources = { camera: Blob; screen?: Blob };
-type AudioEntry = { originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
+type AudioEntry = { originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; audioEditPolicy?: 1; audioRecoveryFor?: string; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
+export type RecordingAudioProof = Pick<AudioEntry, 'name' | 'videos' | 'content' | 'audioEditPolicy'>;
+export type RecordingRow = Omit<AudioEntry, 'content'> & { content: Blob | string };
+// Keep this private derivative in the existing owner deletion range. A tab
+// running an older app version still deletes it with the original. This is
+// neither a visible recording nor one of the recognized document suffixes.
+export const importedAudioKey = (name: string) => name + '.prepared-audio';
+export function verifiedImportedAudio(owner: Pick<AudioEntry, 'name' | 'videos'>, audio?: RecordingRow): audio is AudioEntry {
+  return owner.name.startsWith('Import-') && !!owner.videos?.camera?.size &&
+    audio?.name === importedAudioKey(owner.name) && audio.content instanceof Blob &&
+    !!audio.content.size && (owner.videos.camera.type === 'video/webm' || audio.audioEditPolicy === 1);
+}
+export function readRecordingRows(name: string): Promise<RecordingRow[]> {
+  // Owns one readonly snapshot: the main record, its visible documents and the
+  // companion, if any. An in-flight deletion cannot split the two reads.
+  return transaction('files', 'readonly', store =>
+    store.getAll(IDBKeyRange.bound(name, name + '.\uffff')));
+}
+export function effectiveRecording(rows: ReadonlyMap<string, RecordingRow>, name: string): AudioEntry | undefined {
+  const row = rows.get(name);
+  if (!(row?.content instanceof Blob)) return;
+  const original = { ...row, content: row.content };
+  const audio = rows.get(importedAudioKey(name));
+  if (!verifiedImportedAudio(original, audio)) return original;
+  return { ...original, content: audio.content, audioEditPolicy: audio.audioEditPolicy,
+    audioDurationMillis: audio.audioDurationMillis, subtitleOffsetMs: audio.subtitleOffsetMs,
+    subtitleVideoDurationMs: audio.subtitleVideoDurationMs };
+}
+export const unverifiedVideoAudio = 'Prepare audio for export from the original video first. Nothing will be uploaded.';
+export function canUseSavedAudio(row: RecordingAudioProof) {
+  if (!row.content.size) return false;
+  return !row.videos || !row.name.startsWith('Import-') ||
+    (!!row.videos.camera?.size && (row.videos.camera.type === 'video/webm' || row.audioEditPolicy === 1));
+}
 export const recordingPrefix = 'recorder-local:/recordings/';
 // The original release uses timestamp and UUID names. Imported display names never become keys.
 const audioName = /^(?:Recording|Import)-\d+-[a-zA-Z0-9-]+\.(?:m4a|webm|ogg)(?=\.|$)/;
@@ -39,6 +74,7 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
       const videoKind: RecordingSummary['videoKind'] = entry.videos ? (entry.videos.screen ? 'screen-camera' : 'camera') : undefined;
       return { uri: recordingPrefix + name, videoKind,
         smallerVideo: !!videoKind && !!entry.originalVideoBytes,
+        ...(entry.audioRecoveryFor ? { recoveryAudioCopy: true } : {}),
         label: videoKind && name.startsWith('Import-') && label ? label
           : videoKind === 'screen-camera' ? 'Screen + camera' : videoKind === 'camera' ? 'Camera video'
           : label || new Date(storageTime).toLocaleString(),
@@ -48,13 +84,18 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
 }
 export async function readMeetingEntry(uri: string, { playback = false } = {}): Promise<AudioEntry> {
   const name = fileNameFromURI(uri);
-  const entry = await transaction('files', 'readonly', files => files.get(name));
+  const rows = await readRecordingRows(name);
+  const entry = effectiveRecording(new Map(rows.map(row => [row.name, row])), name);
   if (!(entry?.content instanceof Blob) || (!entry.content.size && !(playback && entry.videos))) {
     throw new Error('This recording is unavailable in this browser.');
   }
   return entry;
 }
-export async function readMeetingAudio(uri: string) { return (await readMeetingEntry(uri)).content; }
+export async function readMeetingAudio(uri: string) {
+  const row = await readMeetingEntry(uri);
+  if (!canUseSavedAudio(row)) throw new Error(unverifiedVideoAudio);
+  return row.content;
+}
 
 // A muted, detached decoder keeps the current Library player untouched.
 export async function probeAudio(file: Blob, signal: AbortSignal) {
@@ -173,26 +214,42 @@ export async function canTranscribeVideoAudio(file: Blob, signal: AbortSignal) {
   } finally { input.dispose(); }
 }
 
-function selectedMedia(file: globalThis.File): ImportSelection {
-  let content = file.slice(0, file.size, 'audio/mp4');
+function selectedMedia(file: globalThis.File, rendered?: Awaited<ReturnType<typeof renderEditedAudio>>): ImportSelection {
+  let content = rendered?.audio ?? file.slice(0, file.size, 'audio/mp4');
   return {
-    name: file.name,
-    media: subtitleBlobMedia(file),
+    // The coordinator verifies the derived M4A, not the original movie.
+    name: rendered ? 'rendered.m4a' : file.name,
+    media: subtitleBlobMedia(rendered?.audio ?? file),
     withAudioStage: (run, signal) => withBrowserAudioStage(audio => { content = audio; }, run, signal),
     probe: (_video, signal) => probeAudio(content, signal),
     async commit(name, video, durationMillis, signal) {
       const entry: AudioEntry = {
         name, content, durationMillis, label: file.name, recordedAt: null,
-        subtitleOffsetMs: video?.offsetMs, subtitleVideoDurationMs: video?.durationMs,
+        subtitleOffsetMs: (rendered ?? video)?.offsetMs, subtitleVideoDurationMs: (rendered ?? video)?.durationMs,
       };
       await transaction('files', 'readwrite', files => files.add(entry, name), signal);
     },
   };
 }
 
-export async function pickBrowserImport(input: HTMLInputElement, signal: AbortSignal) {
-  const file = await pickBrowserFile(input, signal);
-  return file && selectedMedia(file);
+// Classify before the fast path: even a sub-packet trim could expose
+// hidden sound if packet-copied. One picker, cancellation owner and commit.
+export async function importLibraryMedia({ input, ...options }: Omit<Parameters<typeof runImport>[0], 'pick'> & {
+  input: HTMLInputElement;
+}): ReturnType<typeof runImport> {
+  let reason: unknown;
+  const result = await runImport({ ...options, pick: async signal => {
+    const file = await pickBrowserFile(input, signal);
+    if (!file || !file.size || !/\.(mp4|mov)$/i.test(file.name)) return file && selectedMedia(file);
+    try { return selectedMedia(file, await renderEditedAudio(file, signal)); }
+    catch (error) { reason = error; throw error; }
+  } });
+  if (result?.kind !== 'unavailable' || !reason) return result;
+  if (reason instanceof AudioStorageError || (reason instanceof DOMException && reason.name === 'QuotaExceededError')) {
+    return { kind: 'saveFailed', message: 'Could not import the audio. Check available storage and try again.' };
+  }
+  const message = reason instanceof Error && reason.message === unsupportedCodec ? unsupportedCodec : subtitleMediaMessage(reason);
+  return { kind: 'videoError', message };
 }
 
 export function pickBrowserFile(input: HTMLInputElement, signal: AbortSignal) {
@@ -295,6 +352,7 @@ export async function saveVideoItem(label: string, camera: Blob, durationMillis:
 
 export async function copyMeetingForTranscription(uri: string, plainRevision?: string) {
   const source = await readMeetingEntry(uri);
+  if (!canUseSavedAudio(source)) throw new Error(unverifiedVideoAudio);
   const name = 'Recording-' + Date.now() + '-' + crypto.randomUUID() + source.name.slice(source.name.lastIndexOf('.'));
   await transaction('files', 'readwrite', files => {
     const added = files.add({

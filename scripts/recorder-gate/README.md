@@ -49,7 +49,7 @@ expected outcome. The ordinary candidate command below runs both stages.
 Single-platform startup diagnostics alone leave the journey unverified.
 
 Use a fresh, task-owned Android emulator with an empty Library, SDK platform
-35 and build tools 36.0.0 installed. The test installs a locally signed helper
+35, build tools 36.0.0 and local FFmpeg on PATH. The test installs a locally signed helper
 to simulate a failed save, removes it and its Downloads fixtures, and restores
 the emulator’s airplane mode. It checks that Android has no default network
 before a cold launch and after playback. The successful recording remains for inspection.
@@ -65,7 +65,13 @@ completed cases. Keep the build evidence with the change.
 
 The same pickers also import the synthetic MOV and fragmented MP4. Inspect
 the saved movie start and duration in each local store, then check that the
-original M4A is still unchanged.
+original M4A is still unchanged. On Android, decode the synthetic derivatives
+as raw AAC without container edits or shortened packet durations. The old
+MOV offset (1,936 ms) plus its three original cues must exactly match the
+new offset plus the saved cues: 2,250, 3,250 and 4,250 ms. The Apple fixture
+must retain all three cues within 1 ms of 300, 1,300 and 2,300 ms; the
+partial head and tail controls must decode to silence, even outside playback.
+Only the four named test derivatives are read from the empty gate emulator.
 
 ## Candidate and commands
 

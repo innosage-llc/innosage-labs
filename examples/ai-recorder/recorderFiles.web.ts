@@ -1,8 +1,9 @@
 import { transaction } from './browserDatabase.web';
-import { fileNameFromURI, recordingName, recordingPrefix } from './meetingLibrary.web';
+import { canUseSavedAudio, effectiveRecording, fileNameFromURI, importedAudioKey, readRecordingRows,
+  recordingName, recordingPrefix, type RecordingRow } from './meetingLibrary.web';
 import { browserUploadAudio } from './browserUploadAudio.web';
 
-type Entry = { name: string; content: Blob | string; videos?: unknown };
+type Entry = RecordingRow;
 
 class RecordingDirectory {
   constructor(readonly name: string, readonly entries: Map<string, Entry>) {}
@@ -11,14 +12,15 @@ class RecordingDirectory {
 
 export async function openRecordingFile(uri: string) {
   const name = fileNameFromURI(uri);
-  const rows: Entry[] = await transaction('files', 'readonly', store =>
-    store.getAll(IDBKeyRange.bound(name, name + '.\uffff')));
-  const entries = new Map(rows.filter(row => row.name === name || row.name.startsWith(name + '.')).map(row => [row.name, row]));
-  const entry = entries.get(name);
-  const audio = entry?.content;
-  if (!(audio instanceof Blob)) throw new Error('The recording is no longer in Library.');
+  const rows = new Map((await readRecordingRows(name)).map(row => [row.name, row]));
+  const entry = effectiveRecording(rows, name);
+  if (!entry) throw new Error('The recording is no longer in Library.');
+  const entries = new Map([...rows].filter(([key]) => key !== importedAudioKey(name)
+    && (key === name || key.startsWith(name + '.'))));
+  const localAudio = canUseSavedAudio(entry) ? entry.content : new Blob([], { type: entry.content.type });
+  entries.set(name, { ...entry, content: localAudio });
   const directory = new RecordingDirectory(name, entries);
-  const bytes = await browserUploadAudio(audio).catch(error => {
+  const bytes = await browserUploadAudio(localAudio).catch(error => {
     // A failed audio remux must not hide this video's saved documents.
     // A zero-length payload cannot be submitted as an audio recording.
     if (!entry?.videos) throw error;
@@ -31,7 +33,8 @@ export class File extends Blob {
   readonly uri: string;
   constructor(readonly parentDirectory: RecordingDirectory, readonly name: string, bytes?: Blob) {
     const parent = parentDirectory.name;
-    if (recordingName(name) !== parent || name.includes('/') || (name !== parent && !name.startsWith(parent + '.'))) {
+    if (name === importedAudioKey(parent) || recordingName(name) !== parent ||
+      name.includes('/') || (name !== parent && !name.startsWith(parent + '.'))) {
       throw new Error('Unknown local recording.');
     }
     const entry = bytes ?? parentDirectory.entries.get(name)?.content;
@@ -40,8 +43,11 @@ export class File extends Blob {
   }
   get exists() { return this.parentDirectory.entries.has(this.name); }
   async textIfPresent() {
-    const row: Entry | undefined = await transaction('files', 'readonly', store => store.get(this.name));
+    const row = this.name === this.parentDirectory.name
+      ? effectiveRecording(new Map((await readRecordingRows(this.name)).map(row => [row.name, row])), this.name)
+      : await transaction<Entry | undefined>('files', 'readonly', store => store.get(this.name));
     if (!row) return undefined;
+    if (row.content instanceof Blob && !canUseSavedAudio({ ...row, content: row.content })) return '';
     return typeof row.content === 'string' ? row.content : row.content.text();
   }
   async text() {

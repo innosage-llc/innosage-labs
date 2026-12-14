@@ -4,6 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { requireNativeModule } from 'expo';
 import type { ImportSelection, ExtractedAudio } from './libraryImport';
 import { extractSubtitleAudio, type AudioStage, type SubtitleMedia } from './subtitleVideo';
+import { renderNativeEdit } from './nativeEditedAudio';
 import { interviewAudioFilename } from './ui/interviewLibraryModel';
 
 const offsetFile = (audio: File) => new File(audio.parentDirectory, audio.name + '.subtitle-offset-ms');
@@ -180,7 +181,7 @@ function selectedImport(directory: Directory, asset: { name: string; uri: string
     get media() { return nativeMedia(cached); },
     withAudioStage: run => withNativeStage((stage, source) => {
       extracted = source;
-      return run(stage);
+      return run(stage, signal => renderNativeEdit(nativeMedia(cached), cached.uri, source.uri, stage, signal));
     }),
     async probe(_video, signal) {
       signal.throwIfAborted();
