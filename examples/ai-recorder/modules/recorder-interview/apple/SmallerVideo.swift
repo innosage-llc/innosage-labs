@@ -86,6 +86,9 @@ final class SmallerVideoJob {
     guard (1...4096).contains(width), (1...4096).contains(height) else { throw SmallerVideoFailure.unavailable }
     let reader = try AVAssetReader(asset: movie)
     let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
+    // The default 600 Hz movie clock can move a delayed AAC edit by more
+    // than a millisecond. Use the capture clock for the MP4 edit list.
+    writer.movieTimeScale = 60_000
     let videoRead = AVAssetReaderTrackOutput(track: video, outputSettings: [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     ])

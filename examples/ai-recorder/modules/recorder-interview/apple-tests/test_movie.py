@@ -126,6 +126,9 @@ class MovieTest(unittest.TestCase):
                         "-crf", "12", "-c:a", "aac", "-b:a", "96k", movie])
             video, audio = probe(movie)
             self.assertLess(float(video["duration"]), float(audio["duration"]) - 0.1)
+            delayed = root / "delayed.mp4"
+            check_call(["ffmpeg", "-v", "error", "-i", movie, "-itsoffset", "0.120", "-i", movie,
+                        "-map", "0:v", "-map", "1:a", "-c", "copy", "-use_editlist", "1", delayed])
 
             def sound_hash(path, codec):
                 return check_output(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
@@ -138,6 +141,21 @@ class MovieTest(unittest.TestCase):
             self.assertAlmostEqual(float(saved["duration"]), 10, delta=0.001)
             self.assertEqual(saved["nb_frames"], audio["nb_frames"])
             self.assertEqual([sound_hash(copy, codec) for codec in ("copy", "pcm_s16le")], source)
+
+            # A delayed first sample needs a precise MP4 edit across the same sparse tail.
+            with TemporaryDirectory() as second:
+                folder = Path(second)
+                (folder / "Saved").mkdir()
+                shifted = delayed.rename(folder / "Saved" / movie.name)
+                _, expected = probe(shifted)
+                self.assertGreater(float(expected["start_time"]), 0.09)
+                payload = sound_hash(shifted, "copy")
+                result = Path(check_output([executable, folder, shifted.name, "smaller"],
+                                           text=True, timeout=60).strip())
+                actual, = (t for t in probe(result) if t["codec_type"] == "audio")
+                for key in ("start_time", "duration"):
+                    self.assertAlmostEqual(float(actual[key]), float(expected[key]), delta=0.001)
+                self.assertEqual(sound_hash(result, "copy"), payload)
 
     def check_long_camera_audio(self, executable, root, directory):
         # Loop encoded packets at the camera's 96 kb/s to cross the old 48 MiB cap.
