@@ -200,6 +200,14 @@ public final class InterviewStoreTest {
                 && StopHandoff.unclaimed().durationMs == 7400, "snapshot and stale ID do not consume a commit");
         check(StopHandoff.claim(FIRST) && !StopHandoff.claim(FIRST) && StopHandoff.unclaimed() == null,
                 "the remounted consumer can claim a commit exactly once");
+
+        StopHandoff.reportFailure(SECOND, "Incomplete sources");
+        check(StopHandoff.unclaimed() == null && !StopHandoff.claimFailure(FIRST)
+                && StopHandoff.unclaimedFailure().id.equals(SECOND)
+                && StopHandoff.unclaimedFailure().message.equals("Incomplete sources"),
+                "a failed stop survives until a replacement sees the idle snapshot, never as a commit");
+        check(StopHandoff.claimFailure(SECOND) && !StopHandoff.claimFailure(SECOND)
+                && StopHandoff.unclaimedFailure() == null, "the exact terminal outcome is surfaced once");
     }
 
     private static void storageFailure(File files) throws Exception {

@@ -19,6 +19,27 @@ public final class TimelineTest {
         check(stopped.getCount() == 0 && old.isCancelled() && !stale.get(),
                 "independent cutoff stops only this recording while the caller is blocked");
 
+        var stopCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var lateHandle = new CameraDeadline(1);
+        lateHandle.stop();
+        lateHandle.attach(stopCalls::incrementAndGet, 20);
+        lateHandle.stop();
+        check(stopCalls.get() == 1, "a late handle after Pause must stop immediately and exactly once");
+        var expiry = new CameraDeadline(10);
+        expiry.attach(stopCalls::incrementAndGet, 300_008);
+        check(expiry.closed() && stopCalls.get() == 2, "late start after deadline needs no UI callback");
+        var running = new CameraDeadline(299_960);
+        var cut = new java.util.concurrent.CountDownLatch(1);
+        running.attach(cut::countDown, 299_965);
+        check(cut.await(2, java.util.concurrent.TimeUnit.SECONDS) && running.closed(),
+                "pre-armed deadline stops the attached writer on a blocked UI");
+        // Start dispatched at 360ms, UI receives it only after the full duration.
+        var delayed = SessionTimeline.capturedClip(new File("delayed"), 360, 300_010, 300_530);
+        check(delayed != null && delayed.startMs == 360 && delayed.endMs == 300_000,
+                "queued Start retains real footage up to the elapsed deadline");
+        check(SessionTimeline.capturedClip(new File("late"), 300_010, 500, 300_510) == null,
+                "a timestamp beyond the cut cannot authorize even one picture");
+
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);
         var b = new SessionTimeline.Segment(new File("b.mp4"), 8000, 11990);
         var pieces = SessionTimeline.plan(12000, List.of(b, a));
@@ -44,6 +65,6 @@ public final class TimelineTest {
         gate.closed();
         int next = gate.open(true);
         check(gate.accepts(next) && next != opening, "explicit resume uses a new generation");
-        System.out.println("Timeline/camera gate: all 15 assertions passed");
+        System.out.println("Timeline/camera gate: all 20 assertions passed");
     }
 }

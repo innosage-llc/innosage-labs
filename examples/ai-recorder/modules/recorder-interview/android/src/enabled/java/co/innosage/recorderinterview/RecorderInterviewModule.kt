@@ -60,6 +60,7 @@ class RecorderInterviewModule : Module() {
     Constant("enabled") { enabled() }
 
     Function("claimVideoCommit") { id: String -> StopHandoff.claim(id) }
+    Function("claimVideoFailure") { id: String -> StopHandoff.claimFailure(id) }
     AsyncFunction("snapshot") { current()?.snapshot()?.let { withEpoch(it) } }.runOnQueue(Queues.MAIN)
     AsyncFunction("start") { mic: Boolean, epoch: Int ->
       if (epoch == sensorEpoch) current()?.begin(mic)

@@ -27,6 +27,8 @@ type Snapshot = {
   canRetry: boolean;
   committedId: string | null;
   committedDurationMs: number;
+  failureId: string | null;
+  failureMessage: string | null;
 };
 
 type InterviewModule = SavedVideoService & {
@@ -34,6 +36,7 @@ type InterviewModule = SavedVideoService & {
   enabled: boolean;
   snapshot(): Promise<Snapshot | null>;
   claimVideoCommit(id: string): boolean;
+  claimVideoFailure(id: string): boolean;
   pauseCamera(): Promise<void>;
   leaveVideoMode(): Promise<void>;
   start(mic: boolean, epoch: number): Promise<void>;
@@ -50,6 +53,7 @@ const AndroidCameraPreview = native?.enabled
 
 const initial: Snapshot = {
   phase: 'idle', sensorEpoch: 0, elapsedMs: 0, camera: 'Off', mic: 'Off', preview: false,
+  failureId: null, failureMessage: null,
   cameraBusy: false, note: '', canRetry: false, committedId: null, committedDurationMs: 0,
 };
 const cam = PermissionsAndroid.PERMISSIONS.CAMERA;
@@ -79,7 +83,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   eligibility.current = enabled;
   const onSaved = useRef(onCommitted);
   onSaved.current = onCommitted;
-  const ownRecording = useRef(false);
   const retryDeferred = useRef(false);
   const confirming = useRef(false);
 
@@ -95,7 +98,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     };
     const apply = (value: Snapshot) => {
       if (!mounted) return;
-      const previous = latestSnapshot.current;
       latestSnapshot.current = value;
       setSnapshot(value);
       if (value.committedId) {
@@ -107,7 +109,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         if (isInterviewVideo(clip) && service.claimVideoCommit(clip.id)) {
           setVideos(items => mergeInterviews(items, [clip]));
           refresh();
-          ownRecording.current = false;
           releaseClaim();
           confirming.current = false;
           setTerminalFailure(false);
@@ -117,9 +118,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           setPreviewLaidOut(false);
           onSaved.current(clip);
         }
-      } else if (ownRecording.current && previous.phase !== 'idle' && value.phase === 'idle' && !value.canRetry) {
-        // An irrecoverable failure never becomes a successful Library handoff.
-        setTerminalFailure(true);
       }
       if (!value.canRetry) retryDeferred.current = false;
       if ((value.canRetry || value.phase === 'saving') && !retryDeferred.current
@@ -127,7 +125,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         // A stopped take can survive process restart; reopening this screen never restarts sensors.
         claim.current = interlock.tryClaim();
         if (claim.current !== null) {
-          ownRecording.current = true;
           setSelected(true);
         }
       }
@@ -159,8 +156,21 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     if (enabled && (snapshot.canRetry || snapshot.phase === 'saving') && !retryDeferred.current && claim.current === null) {
       claim.current = interlock.tryClaim();
       if (claim.current !== null) {
-        ownRecording.current = true;
         setSelected(true);
+      }
+    }
+    // A replacement Activity may first see only the final idle snapshot.
+    // Consume the pending error only after a screen can actually display it.
+    if (enabled && snapshot.phase === 'idle' && snapshot.failureId && !snapshot.canRetry && native?.enabled) {
+      const owner = claim.current ?? interlock.tryClaim();
+      if (owner !== null) {
+        if (native.claimVideoFailure(snapshot.failureId)) {
+          claim.current = owner;
+          autoOpen.current = null;
+          setSelected(true);
+          setTerminalFailure(true);
+          setNotice(snapshot.failureMessage ?? 'No new MP4 saved.');
+        } else if (claim.current === null) interlock.release(owner);
       }
     }
     if (!enabled && snapshot.phase === 'idle' && !snapshot.canRetry) {
@@ -170,7 +180,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       setReadyMic(true);
       setNotice('');
     }
-  }, [enabled, snapshot.phase, snapshot.canRetry, interlock]);
+  }, [enabled, snapshot.phase, snapshot.canRetry, snapshot.failureId, snapshot.failureMessage, interlock]);
 
   useEffect(() => {
     if (!enabled || !selected || !previewLaidOut || inFlight || busy.current || !view.current) return;
@@ -229,7 +239,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     const owned = claim.current;
     autoOpen.current = null;
     setPreviewLaidOut(false);
-    ownRecording.current = false;
     setSelected(false);
     setReadyMic(true);
     setNotice('');
@@ -277,7 +286,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       try {
         if (latestSnapshot.current.canRetry) {
           retryDeferred.current = false;
-          ownRecording.current = true;
           setSelected(true);
           keep = true;
           return;
@@ -335,7 +343,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       }
       if (!gestureIsCurrent(gesture)) return;
       beforeStart();
-      ownRecording.current = true;
       await service.start(readyMic, gesture.nativeEpoch);
     });
   }

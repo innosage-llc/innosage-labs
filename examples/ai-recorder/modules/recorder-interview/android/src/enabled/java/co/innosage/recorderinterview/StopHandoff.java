@@ -20,7 +20,28 @@ final class StopHandoff {
     }
     private static Commit pending;
 
+    // An irrecoverable stop has no ready journal. Its first observer might
+    // mount only after the original Activity and JS hook have both gone away.
+    static final class Failure {
+        final String id, message;
+        Failure(String id, String message) { this.id = id; this.message = message; }
+    }
+    private static Failure failure;
+
+    static synchronized void reportFailure(String id, String message) {
+        failure = new Failure(id, message);
+    }
+
+    static synchronized Failure unclaimedFailure() { return failure; }
+
+    static synchronized boolean claimFailure(String id) {
+        if (failure == null || !failure.id.equals(id)) return false;
+        failure = null;
+        return true;
+    }
+
     static synchronized void publish(String id, long durationMs) {
+        failure = null;
         pending = new Commit(id, durationMs);
     }
 

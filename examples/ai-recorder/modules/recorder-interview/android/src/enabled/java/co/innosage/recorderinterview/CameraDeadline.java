@@ -13,6 +13,43 @@ final class CameraDeadline {
     });
     static { timer.setRemoveOnCancelPolicy(true); }
 
+    private final ScheduledFuture<?> scheduled;
+    private boolean closed;
+    private Runnable stopRecording;
+
+    // Arm before CameraX can begin writing. Pause, Stop or expiry can race
+    // prepare/start. Whichever arrives first, the handle is closed exactly once.
+    CameraDeadline(long elapsedMs) {
+        scheduled = arm(elapsedMs, this::stop);
+    }
+
+    synchronized boolean closed() { return closed; }
+
+    void attach(Runnable stop, long elapsedMs) {
+        synchronized (this) {
+            if (!closed && remaining(elapsedMs) > 0) {
+                stopRecording = stop;
+                return;
+            }
+            closed = true;
+        }
+        scheduled.cancel(false);
+        stop.run();
+    }
+
+    void stop() {
+        Runnable handle;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            handle = stopRecording;
+            stopRecording = null;
+        }
+        // Expiry can race with constructor assignment for a zero-length budget.
+        if (scheduled != null) scheduled.cancel(false);
+        if (handle != null) handle.run();
+    }
+
     static long remaining(long elapsedMs) {
         return SessionTimeline.CAPTURE_LIMIT_MS - SessionTimeline.captureMillis(elapsedMs);
     }
