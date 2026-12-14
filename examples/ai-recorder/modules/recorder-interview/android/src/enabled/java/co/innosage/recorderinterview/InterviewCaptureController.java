@@ -53,7 +53,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     // Only touched by the main-thread controller. An Activity replacement cannot
     // race the verify/remux worker for the same durable draft.
     private static final HashSet<String> exportsInFlight = new HashSet<>();
-    private static boolean scannedInterrupted;
     // Only one controller captures. A replacement waits for a stopped take,
     // never alongside it. This slot contains no strong Activity reference.
     private static StopHandoff pendingStop;
@@ -68,9 +67,9 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private final DisplayManager displays;
     private Phase phase = Phase.READY;
     private boolean foreground, destroyed, previewPlaying, micArmed, canRetry;
-    private long startMs, stoppedMs, lastCommittedDuration;
+    private long startMs, stoppedMs;
     private File sessionDir, audioFile;
-    private String outputId, lastCommittedId;
+    private String outputId;
     private boolean journaled, portrait;
     private int takeRotation = -1;
     private String cameraText = "Off", micText = "Off", note = "";
@@ -132,10 +131,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         this.onChange = onChange;
         foreground = host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
         store = new InterviewStore(host.getFilesDir());
-        if (!scannedInterrupted) {
-            scannedInterrupted = true;
-            store.pruneInterruptedCaptures();
-        }
         displays = host.getSystemService(DisplayManager.class);
         if (displays != null) displays.registerDisplayListener(displayChanges, handler);
         if (pendingStop != null) {
@@ -150,7 +145,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             if (store.findSaved(retained.id) != null) {
                 // The app stopped after the atomic commit but before scratch cleanup. The Library
                 // already sees the file; a second commit or duplicate row would be wrong.
-                store.clearDraft(retained.directory);
+                store.clearCommittedDraft(retained.directory, retained.id);
             } else {
                 restoreDraft(retained, true);
                 note = "This take is still on this device and has not been added to Library.";
@@ -174,17 +169,14 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (destroyed || pendingStop != take) return;
         pendingStop = null;
         if (take.draft != null) restoreDraft(take.draft, take.journaled);
-        if (take.published) {
-            lastCommittedId = take.id;
-            lastCommittedDuration = take.durationMs;
-        }
+        if (take.published) StopHandoff.publish(take.id, take.durationMs);
         phase = Phase.READY;
         note = take.note;
         redraw();
     }
 
     private void transferStop(boolean saved, String message) {
-        var source = !saved && audioFile != null && audioFile.isFile() && sessionDir != null
+        var source = !saved && store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId)
                 ? new InterviewStore.Draft(sessionDir, audioFile, stoppedMs, clips, outputId, portrait) : null;
         detachedStop.complete(source, journaled, saved, message);
     }
@@ -219,12 +211,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         handler.removeCallbacks(tick);
         if (displays != null) displays.unregisterDisplayListener(displayChanges);
         if (gate.wanted() || gate.closing()) disableCamera();
-        // An explicitly stopped, durably journaled export may safely finish without the
-        // old Activity. It uses no sensors; its output ID stays locked until verification ends.
-        if (phase != Phase.SAVING && !canRetry && sessionDir != null) {
-            store.clearDraft(sessionDir);
-            sessionDir = null;
-        }
         detachHardwareObserver();
         if (detachedStop != null && phase == Phase.SAVING) maybeExport();
         viewport = null;
@@ -242,8 +228,9 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 ("Opening".equals(cameraText) && !previewPlaying));
         result.put("note", note);
         result.put("canRetry", canRetry);
-        result.put("committedId", lastCommittedId);
-        result.put("committedDurationMs", lastCommittedDuration);
+        var pending = StopHandoff.unclaimed();
+        result.put("committedId", pending == null ? null : pending.id);
+        result.put("committedDurationMs", pending == null ? 0L : pending.durationMs);
         return result;
     }
 
@@ -357,10 +344,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     void leaveVideoMode() {
         if (phase != Phase.READY || canRetry) return;
         disableCamera();
-        if (!canRetry && sessionDir != null) {
-            store.clearDraft(sessionDir);
-            sessionDir = null;
-        }
+        sessionDir = null; // Dropping UI ownership never discards an incomplete take.
         note = "";
         redraw();
     }
@@ -449,7 +433,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         } catch (IOException failure) {
             note = "Could not start a private local session."; redraw(); return;
         }
-        if (sessionDir != null) store.clearDraft(sessionDir);
         sessionDir = nextDir;
         outputId = "interview-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date())
                 + "-" + UUID.randomUUID().toString().substring(0, 8) + ".mp4";
@@ -578,10 +561,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (!micText.equals("Off")) micText = "Closing";
         disableCamera();
         cutSegment();
-        try { store.markStopped(sessionDir); }
-        catch (IOException | SecurityException ignored) {
-            Log.w(TAG, "Could not mark stopped take; still attempting the full journal");
-        }
         note = stoppedMs == SessionTimeline.CAPTURE_LIMIT_MS
                 ? "Five-minute limit reached. Saving the local MP4…"
                 : "Finishing and checking one local MP4…";
@@ -626,7 +605,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             exporter = SessionExport.start(host.getApplicationContext(), sessionDir, audioFile, stoppedMs, clips, portrait, result, (mp4, error) -> {
                 exportsInFlight.remove(id);
                 if (destroyed) {
-                    if (error == null) store.clearDraft(sessionDir);
+                    if (error == null) store.clearCommittedDraft(sessionDir, id);
                     transferStop(error == null, error == null ? missingSource : error);
                     return;
                 }
@@ -641,9 +620,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     }
 
     private void committed(File mp4) {
-        lastCommittedId = mp4.getName();
-        lastCommittedDuration = stoppedMs;
-        store.clearDraft(sessionDir);
+        StopHandoff.publish(mp4.getName(), stoppedMs);
+        store.clearCommittedDraft(sessionDir, mp4.getName());
         sessionDir = null;
         audioFile = null;
         outputId = null;
@@ -654,7 +632,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
 
     private void fail(String error) {
         // Never show half-written output. A verified set of private sources can be retried.
-        canRetry = audioFile != null && audioFile.isFile() && sessionDir != null && sessionDir.isDirectory();
+        canRetry = store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId);
         String message = error + " No new MP4 saved." + (canRetry && !journaled ? " Keep the app open to retry." : "");
         if (destroyed) {
             if (detachedStop != null) transferStop(false, message);

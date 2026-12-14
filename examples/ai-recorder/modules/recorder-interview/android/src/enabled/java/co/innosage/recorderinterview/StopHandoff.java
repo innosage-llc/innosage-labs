@@ -10,6 +10,29 @@ import java.lang.ref.WeakReference;
 final class StopHandoff {
     interface Receiver { void acceptStop(StopHandoff take); }
 
+    // A replacement React screen has no record of the old hook's ownership.
+    // Leave its completion pending until a mounted screen claims the exact ID;
+    // ordinary snapshots, app resumes and stale callbacks cannot replay it.
+    static final class Commit {
+        final String id;
+        final long durationMs;
+        Commit(String id, long durationMs) { this.id = id; this.durationMs = durationMs; }
+    }
+    private static Commit pending;
+
+    static synchronized void publish(String id, long durationMs) {
+        pending = new Commit(id, durationMs);
+    }
+
+    static synchronized Commit unclaimed() { return pending; }
+
+    // Called by a synchronous Expo function on the JS runtime thread.
+    static synchronized boolean claim(String id) {
+        if (pending == null || !pending.id.equals(id)) return false;
+        pending = null;
+        return true;
+    }
+
     final String id;
     final long durationMs;
     private WeakReference<Receiver> next = new WeakReference<>(null);

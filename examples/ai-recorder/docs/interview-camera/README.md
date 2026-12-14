@@ -18,9 +18,12 @@ video without microphone input. Opening a saved video never submits it.
 
 If Android recreates the screen during capture or just after Stop, Recorder
 closes the inputs. After both sources finish, use **Retry save** to finish the
-same take. An export already underway can finish without a duplicate. If the
-entire process dies before the timing journal is ready, the original stopped
-sources remain private; Recorder cannot reconstruct missing pause times.
+same take. An export already underway opens Library once when it finishes.
+If storage fills up or the process dies before the timing journal is ready,
+Recorder keeps incomplete sources private, even after a restart. **Retry save**
+is available only with complete audio, camera chunks and known pause times.
+If the app asks you to keep it open, free space without closing it, then retry.
+After a restart, a missing timeline cannot be safely reconstructed.
 
 To make subtitles, open **Library → Camera video → Transcribe audio**. This
 prepares a local audio copy with the original movie timing. If Android stops

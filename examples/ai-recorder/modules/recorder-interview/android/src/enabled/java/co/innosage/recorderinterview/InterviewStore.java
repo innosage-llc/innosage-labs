@@ -23,7 +23,6 @@ final class InterviewStore {
     private static final Pattern WORK = Pattern.compile("draft-[a-f0-9]{32}");
     private static final Pattern CLIP = Pattern.compile("part-[0-9]{3}\\.mp4");
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
-    private static final String STOPPED = "stopped.pending";
     private static final int MAGIC = 0x52434431; // RCD1
     private static final int MAX_CLIPS = 999;
     // Keep valid legacy manifests readable, including their original timeline.
@@ -78,13 +77,6 @@ final class InterviewStore {
         File file = new File(drafts, "draft-" + UUID.randomUUID().toString().replace("-", ""));
         require(file.mkdir() && ownsDraft(file), "Could not create interview draft");
         return file;
-    }
-
-    // Stop is explicit. If the process dies before both inputs finish, keep
-    // the private sources but never infer privacy boundaries from raw files.
-    void markStopped(File directory) throws IOException {
-        require(ownsDraft(directory) && new File(directory, STOPPED).createNewFile(),
-                "Could not mark stopped interview");
     }
 
     void writeReady(File directory, File audio, long durationMillis, List<SessionTimeline.Segment> clips,
@@ -156,45 +148,33 @@ final class InterviewStore {
         return newest;
     }
 
-    /** At fresh process startup only: no live encoder can still own one of these.
-     * A stopped take with a durable manifest stays available for an explicit retry. */
-    void pruneInterruptedCaptures() {
-        if (!realDirectory(drafts)) return;
-        File[] directories = drafts.listFiles(this::ownsDraft);
-        if (directories == null) return;
-        for (File directory : directories) {
-            if (!Files.exists(new File(directory, READY).toPath(), LinkOption.NOFOLLOW_LINKS)
-                    && !regular(new File(directory, STOPPED))
-                    && !legacyOverrun(new File(directory, SPEECH))) {
-                clearDraft(directory);
-            }
-        }
-    }
-
-    // Older builds could finish a WAV after a long sleep, then fail before writing
-    // the journal. Preserve those sources privately. Without the cut timestamps it
-    // would be unsafe to guess which camera intervals to show or publish a video.
-    private static boolean legacyOverrun(File wave) {
-        if (!readableSource(wave) || wave.length() <= 44 + MAX_DURATION_MS * SessionTimeline.AUDIO_RATE / 1000 * 2) {
+    // No marker can be relied upon when storage is full. An unjournaled
+    // directory may contain the only originals, even if WAV finalization
+    // failed. Startup and navigation never delete such sources.
+    boolean canRetry(File directory, File audio, long duration, List<SessionTimeline.Segment> clips, String id) {
+        try {
+            validate(directory, audio, duration, clips, id);
+            return true;
+        } catch (IOException | SecurityException incomplete) {
             return false;
         }
-        try (var in = new DataInputStream(new FileInputStream(wave))) {
-            // The legacy writer stored only the low 32 bits after an unbounded sleep.
-            return in.readInt() == 0x52494646 && Integer.reverseBytes(in.readInt()) == (int) (wave.length() - 8)
-                    && in.readInt() == 0x57415645; // finalized RIFF/WAVE, not a placeholder
-        } catch (IOException unavailable) {
-            return true; // Do not destroy a potentially complete take on a transient read failure.
-        }
     }
 
-    void clearDraft(File directory) {
-        if (!ownsDraft(directory)) return;
+    void clearCommittedDraft(File directory, String id) {
+        if (!ownsDraft(directory) || findSaved(id) == null) return;
+        File manifest = new File(directory, READY);
+        if (!readableSource(manifest) || manifest.length() > MAX_MANIFEST_BYTES) return;
+        try (var in = new DataInputStream(new FileInputStream(manifest))) {
+            if (in.readInt() != MAGIC || !id.equals(in.readUTF())) return;
+        } catch (IOException | SecurityException unreadable) {
+            return;
+        }
         File[] entries = directory.listFiles();
         if (entries == null) return;
         for (File file : entries) {
             String name = file.getName();
             if (regular(file) && (matches(CLIP, name) || name.equals(SPEECH) || name.equals(READY) ||
-                    name.equals(STAGING) || name.equals(STOPPED) || name.equals("composing.mp4") || name.equals("blackout-verified.mp4") ||
+                    name.equals(STAGING) || name.equals("composing.mp4") || name.equals("blackout-verified.mp4") ||
                     name.equals("synthetic-black.png"))) file.delete();
         }
         directory.delete(); // Fails harmlessly if an unrelated item remains.
@@ -206,6 +186,20 @@ final class InterviewStore {
         require(ownedSource(directory, audio, SPEECH), "Invalid interview audio");
         require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && clips.size() <= MAX_CLIPS,
                 "Invalid interview timeline");
+        // MicrophoneTrack writes this exact mono PCM header only after all
+        // samples (including intentional silence) have reached the private WAV.
+        long bytes = duration * SessionTimeline.AUDIO_RATE / 1000 * 2;
+        require(audio.length() == bytes + 44, "Incomplete interview audio");
+        try (var in = new DataInputStream(new FileInputStream(audio))) {
+            require(in.readInt() == 0x52494646 && Integer.reverseBytes(in.readInt()) == bytes + 36
+                    && in.readInt() == 0x57415645 && in.readInt() == 0x666d7420
+                    && Integer.reverseBytes(in.readInt()) == 16 && Integer.reverseBytes(in.readInt()) == 0x00010001
+                    && Integer.reverseBytes(in.readInt()) == SessionTimeline.AUDIO_RATE
+                    && Integer.reverseBytes(in.readInt()) == SessionTimeline.AUDIO_RATE * 2
+                    && Integer.reverseBytes(in.readInt()) == 0x00100002
+                    && in.readInt() == 0x64617461 && Integer.reverseBytes(in.readInt()) == bytes,
+                    "Unfinished interview audio");
+        }
         var seen = new HashSet<String>();
         for (SessionTimeline.Segment clip : clips) {
             require(clip != null && clip.file != null && matches(CLIP, clip.file.getName()) &&

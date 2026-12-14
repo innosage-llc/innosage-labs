@@ -59,6 +59,7 @@ class RecorderInterviewModule : Module() {
     Events("captureChanged")
     Constant("enabled") { enabled() }
 
+    Function("claimVideoCommit") { id: String -> StopHandoff.claim(id) }
     AsyncFunction("snapshot") { current()?.snapshot()?.let { withEpoch(it) } }.runOnQueue(Queues.MAIN)
     AsyncFunction("start") { mic: Boolean, epoch: Int ->
       if (epoch == sensorEpoch) current()?.begin(mic)
@@ -108,7 +109,7 @@ class RecorderInterviewModule : Module() {
     AsyncFunction("removeVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false
       val files = appContext.reactContext?.filesDir ?: return@AsyncFunction false
-      InterviewStore(files).removeSaved(id)
+      InterviewStore(files).removeSaved(id).also { removed -> if (removed) StopHandoff.claim(id) }
     }
     AsyncFunction("playVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false

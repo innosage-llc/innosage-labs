@@ -33,6 +33,7 @@ type InterviewModule = SavedVideoService & {
   addListener(event: 'captureChanged', listener: (value: Snapshot) => void): { remove(): void };
   enabled: boolean;
   snapshot(): Promise<Snapshot | null>;
+  claimVideoCommit(id: string): boolean;
   pauseCamera(): Promise<void>;
   leaveVideoMode(): Promise<void>;
   start(mic: boolean, epoch: number): Promise<void>;
@@ -79,7 +80,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   const onSaved = useRef(onCommitted);
   onSaved.current = onCommitted;
   const ownRecording = useRef(false);
-  const seenExport = useRef<string | null>(null);
   const confirming = useRef(false);
 
   useEffect(() => {
@@ -97,31 +97,30 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       const previous = latestSnapshot.current;
       latestSnapshot.current = value;
       setSnapshot(value);
-      if (value.committedId && value.committedId !== seenExport.current) {
-        seenExport.current = value.committedId;
+      if (value.committedId) {
         const clip: InterviewVideo = {
           id: value.committedId, createdAt: Date.now(), durationMs: value.committedDurationMs,
         };
-        if (isInterviewVideo(clip)) {
+        // Activity recreation can replace this hook during export. Ownership
+        // of the pending commit lives with the process, not a stale hook ref.
+        if (isInterviewVideo(clip) && service.claimVideoCommit(clip.id)) {
           setVideos(items => mergeInterviews(items, [clip]));
           refresh();
-          if (ownRecording.current) {
-            ownRecording.current = false;
-            releaseClaim();
-            confirming.current = false;
-            setTerminalFailure(false);
-            setNotice('');
-            setReadyMic(true);
-            setSelected(false);
-            setPreviewLaidOut(false);
-            onSaved.current(clip);
-          }
+          ownRecording.current = false;
+          releaseClaim();
+          confirming.current = false;
+          setTerminalFailure(false);
+          setNotice('');
+          setReadyMic(true);
+          setSelected(false);
+          setPreviewLaidOut(false);
+          onSaved.current(clip);
         }
       } else if (ownRecording.current && previous.phase !== 'idle' && value.phase === 'idle' && !value.canRetry) {
         // An irrecoverable failure never becomes a successful Library handoff.
         setTerminalFailure(true);
       }
-      if (value.canRetry && eligibility.current && claim.current === null) {
+      if ((value.canRetry || value.phase === 'saving') && eligibility.current && claim.current === null) {
         // A stopped take can survive process restart; reopening this screen never restarts sensors.
         claim.current = interlock.tryClaim();
         if (claim.current !== null) {
@@ -154,7 +153,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   }, [interlock]);
 
   useEffect(() => {
-    if (enabled && snapshot.canRetry && claim.current === null) {
+    if (enabled && (snapshot.canRetry || snapshot.phase === 'saving') && claim.current === null) {
       claim.current = interlock.tryClaim();
       if (claim.current !== null) {
         ownRecording.current = true;
