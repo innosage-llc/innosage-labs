@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 
 /** Private finalized MP4 index and recoverable, opt-in retry sources. No disk mutation on read. */
 final class InterviewStore {
-    private static final Pattern SAVED = Pattern.compile("interview-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\\.mp4");
+    private static final Pattern SAVED = Pattern.compile("interview-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\\.(?:mp4|mov)");
     private static final Pattern WORK = Pattern.compile("draft-[a-f0-9]{32}");
     private static final Pattern CLIP = Pattern.compile("part-[0-9]{3}\\.mp4");
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
@@ -192,7 +192,7 @@ final class InterviewStore {
 
     private void validate(File directory, File audio, long duration, List<SessionTimeline.Segment> clips,
             String id) throws IOException {
-        require(ownsDraft(directory) && matches(SAVED, id), "Invalid interview draft or identity");
+        require(ownsDraft(directory) && matches(SAVED, id) && id.endsWith(".mp4"), "Invalid interview draft or identity");
         require(ownedSource(directory, audio, SPEECH), "Invalid interview audio");
         // Legacy zero-clip journals have no evidence of any camera picture.
         // Leave the original WAV, parts and journal private; never synthesize

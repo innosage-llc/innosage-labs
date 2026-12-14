@@ -4,6 +4,7 @@ import type { CaptureInterlock } from './interviewCaptureGuard';
 import type { InterviewVideo } from './interviewLibraryModel';
 
 export type InterviewVideoControls = {
+  importVideo?: (cacheName: string, label: string) => Promise<InterviewVideo | null>;
   acknowledgeCommit?: (id: string) => void;
   retrySave?: { busy: boolean; run(): void };
   prepareSavedAudio?: (id: string) => Promise<string | null>;

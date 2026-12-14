@@ -6,6 +6,20 @@ import { handoffReducer, initialHandoff } from './libraryHandoff.ts';
 const earlier = { id: 'interview-20261211-011001-ab234567.mp4', createdAt: 1000, durationMs: 12600 };
 const later = { id: 'interview-20261211-013000-ab234567.mp4', createdAt: 2000, durationMs: 12300 };
 
+test('import names label real videos without becoming storage keys or capture dates', () => {
+  for (const id of ['interview-20261211-011001-ab234567.mov', 'ACF40B09-7096-436D-915C-14270FBB7FCD.mov']) {
+    const clip = { ...earlier, id, importName: 'My meeting.MOV' };
+    assert.deepEqual(mergeInterviews([], [clip]), [clip]);
+    const row = interviewSummary(clip);
+    assert.equal(row.label, clip.importName);
+    assert.equal(row.uri, interviewKey(id));
+    assert.equal(row.recordedAt, undefined);
+    assert.equal(row.videoKind, 'camera');
+    assert.equal(interviewAudioFilename(id), id.slice(0, -4) + '.m4a');
+    assert.throws(() => interviewAudioFilename('../' + id));
+  }
+});
+
 test('separate local video keys keep older items and deduplicate an export refresh', () => {
   const rows = mergeInterviews([earlier, later], [earlier, later, { ...later, id: '../unsafe.mp4' }]);
   assert.deepEqual(rows, [later, earlier]);

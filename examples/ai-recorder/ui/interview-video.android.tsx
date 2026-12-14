@@ -434,6 +434,11 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   </View> : null;
 
   return {
+    importVideo: service.importVideo && (async (cacheName, label) => {
+      const clip = await service.importVideo!(cacheName, label);
+      if (clip) setVideos(items => mergeInterviews(items, [clip]));
+      return clip;
+    }),
     acknowledgeCommit: id => { service.claimVideoCommit(id); },
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
     detail: (clip, closeDetail, onCopy, prepareAudio) =>

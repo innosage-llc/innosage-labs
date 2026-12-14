@@ -90,14 +90,16 @@ class RecorderInterviewModule : Module() {
         job.start(bits) { result -> conversion = null; promise.resolve(result) }
       }
     }.runOnQueue(Queues.MAIN)
+    AsyncFunction("importVideo") { cacheName: String, label: String ->
+      if (!enabled()) return@AsyncFunction null
+      val context = appContext.reactContext ?: return@AsyncFunction null
+      VideoImport.save(context, cacheName, label)
+    }
     AsyncFunction("listVideos") {
       if (!enabled()) return@AsyncFunction emptyList<Map<String, Any>>()
-      val files = appContext.reactContext?.filesDir ?: return@AsyncFunction emptyList<Map<String, Any>>()
-      val sizes = appContext.reactContext?.getSharedPreferences("interview-copy-sizes", 0)
-      InterviewStore(files).savedFiles().mapNotNull { file ->
-        val duration = SessionExport.duration(file)
-        if (duration <= 0) null else mapOf("id" to file.name, "createdAt" to file.lastModified(), "durationMs" to duration,
-          "sizeBytes" to file.length(), "originalVideoBytes" to (sizes?.getLong(file.name, 0L) ?: 0L))
+      val context = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any>>()
+      InterviewStore(context.filesDir).savedFiles().mapNotNull { file ->
+        VideoImport.entry(context, file)
       }
     }
     AsyncFunction("videoPoster") { id: String ->
@@ -131,6 +133,7 @@ class RecorderInterviewModule : Module() {
       InterviewStore(files).removeSaved(id).also { removed ->
         if (removed) {
           appContext.reactContext?.getSharedPreferences("interview-copy-sizes", 0)?.edit()?.remove(id)?.apply()
+          appContext.reactContext?.getSharedPreferences("interview-imports", 0)?.edit()?.remove(id)?.apply()
           StopHandoff.claim(id)
         }
       }
@@ -152,10 +155,10 @@ class RecorderInterviewModule : Module() {
       if (host.isFinishing || host.isDestroyed) return@AsyncFunction false
       try {
         val uri = FileProvider.getUriForFile(host, host.packageName + ".recorder.interview", file)
-        val target = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
-        target.clipData = ClipData.newRawUri("Interview MP4", uri)
+        val target = Intent(Intent.ACTION_SEND).setType(if (file.extension == "mov") "video/quicktime" else "video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
+        target.clipData = ClipData.newRawUri("Local video", uri)
         target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        host.startActivity(Intent.createChooser(target, "Share this local MP4"))
+        host.startActivity(Intent.createChooser(target, "Share this local video"))
         true
       } catch (_: ActivityNotFoundException) { false }
         catch (_: SecurityException) { false }

@@ -1,6 +1,6 @@
 import type { RecordingSummary } from './recording-display';
 
-export type InterviewVideo = { id: string; createdAt: number; durationMs: number; hasAudio?: boolean; sizeBytes?: number; originalVideoBytes?: number };
+export type InterviewVideo = { importName?: string; id: string; createdAt: number; durationMs: number; hasAudio?: boolean; sizeBytes?: number; originalVideoBytes?: number };
 // The public profile is also used by Play. Only a native camera-enabled build
 // can open a saved video; the local-only preview must never acquire a service.
 export function allowsInterviewAudio({ platform, camera, publicStore, stagingBridge }: {
@@ -11,10 +11,10 @@ export function allowsInterviewAudio({ platform, camera, publicStore, stagingBri
   return platform === 'android' && publicStore !== stagingBridge;
 }
 
-const videoId = /^interview-\d{8}-\d{6}-[0-9a-f]{8}\.mp4(?![\s\S])/;
+const videoId = /^interview-\d{8}-\d{6}-[0-9a-f]{8}\.(?:mp4|mov)(?![\s\S])/;
 
 // iPhone stores canonical UUID basenames in its private Saved directory.
-const appleId = /^[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\.mp4(?![\s\S])/;
+const appleId = /^[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\.(?:mp4|mov)(?![\s\S])/;
 const validId = (id: string) => typeof id === 'string' && (videoId.test(id) || appleId.test(id));
 
 export function interviewAudioFilename(id: string) {
@@ -35,11 +35,11 @@ export function interviewKey(id: string) {
 export function interviewSummary(video: InterviewVideo): RecordingSummary {
   return {
     uri: interviewKey(video.id),
-    label: video.originalVideoBytes ? 'Smaller copy' : 'Camera video',
+    label: video.importName ?? (video.originalVideoBytes ? 'Smaller copy' : 'Camera video'),
     smallerVideo: !!video.originalVideoBytes,
     videoKind: 'camera',
     createdAt: video.createdAt,
-    recordedAt: video.createdAt,
+    recordedAt: video.importName ? undefined : video.createdAt,
     durationSeconds: video.durationMs / 1000,
   };
 }

@@ -12,9 +12,6 @@ type LibraryItem =
   | { kind: 'day'; key: string; date: Date | undefined }
   | { kind: 'recording'; key: string; recording: RecordingSummary };
 
-// WebM is also used by the browser's audio recorder.
-const videoFilename = /\.(mp4|mov|m4v)$/i;
-
 export const LibraryTabBarHeightContext = createContext(0);
 
 export type LibraryViewHandle = {
@@ -149,7 +146,8 @@ export function LibraryView({
 
         const { uri, label } = item.recording;
         const { title, time, duration } = libraryRecordingMetadata(item.recording);
-        const video = !!item.recording.videoKind || videoFilename.test(label.trim()) || videoFilename.test(uri);
+        // Import audio retains the source movie's display name even when only audio was saved.
+        const video = !!item.recording.videoKind;
         const highlighted = uri === highlightedUri;
         const metadata = ([
           highlighted
