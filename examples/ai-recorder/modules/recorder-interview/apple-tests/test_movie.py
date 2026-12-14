@@ -31,6 +31,7 @@ class MovieTest(unittest.TestCase):
             check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift", "apple/SmallerVideo.swift",
                         "apple-tests/MovieTest.swift", "-o", executable], cwd=ROOT)
             self.check_smaller_copy(executable)
+            self.check_audio_tail(executable)
             sound, silent, muted = check_output([executable, temp], text=True, timeout=45).splitlines()
             self.assertEqual(set((Path(temp) / "Saved").glob("*.mp4")), {Path(sound), Path(silent), Path(muted)})
             self.assertGreater(Path(sound).stat().st_size, 256 * 1024 ** 2)
@@ -110,6 +111,51 @@ class MovieTest(unittest.TestCase):
             self.assertEqual((video["width"], video["height"]), (640, 360))
             self.assertLess(int(video["nb_frames"]), 75)
             self.assertAlmostEqual(float(video["duration"]), 5, delta=0.05)
+
+    def check_audio_tail(self, executable):
+        # The last black picture ends before the last AAC packet. AVFoundation
+        # can report a movie duration shorter than the audio track in this case.
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Saved").mkdir()
+            movie = root / "Saved" / (str(uuid4()).upper() + ".mp4")
+            check_call(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=10",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
+                        "-vf", "select='if(lt(t,2),1,not(mod(n,6)))',drawbox=enable='gte(t,2)':color=black:t=fill",
+                        "-fps_mode", "vfr", "-c:v", "libx264", "-g", "30", "-preset", "ultrafast",
+                        "-crf", "12", "-c:a", "aac", "-b:a", "96k", movie])
+            video, audio = probe(movie)
+            self.assertLess(float(video["duration"]), float(audio["duration"]) - 0.1)
+            delayed = root / "delayed.mp4"
+            check_call(["ffmpeg", "-v", "error", "-i", movie, "-itsoffset", "0.120", "-i", movie,
+                        "-map", "0:v", "-map", "1:a", "-c", "copy", "-use_editlist", "1", delayed])
+
+            def sound_hash(path, codec):
+                return check_output(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
+                                     "-c:a", codec, "-f", "hash", "-hash", "sha256", "-"])
+
+            source = [sound_hash(movie, codec) for codec in ("copy", "pcm_s16le")]
+            copy = Path(check_output([executable, root, movie.name, "smaller"], text=True, timeout=60).strip())
+            tracks = probe(copy)
+            saved, = (t for t in tracks if t["codec_type"] == "audio")
+            self.assertAlmostEqual(float(saved["duration"]), 10, delta=0.001)
+            self.assertEqual(saved["nb_frames"], audio["nb_frames"])
+            self.assertEqual([sound_hash(copy, codec) for codec in ("copy", "pcm_s16le")], source)
+
+            # A delayed first sample needs a precise MP4 edit across the same sparse tail.
+            with TemporaryDirectory() as second:
+                folder = Path(second)
+                (folder / "Saved").mkdir()
+                shifted = delayed.rename(folder / "Saved" / movie.name)
+                _, expected = probe(shifted)
+                self.assertGreater(float(expected["start_time"]), 0.09)
+                payload = sound_hash(shifted, "copy")
+                result = Path(check_output([executable, folder, shifted.name, "smaller"],
+                                           text=True, timeout=60).strip())
+                actual, = (t for t in probe(result) if t["codec_type"] == "audio")
+                for key in ("start_time", "duration"):
+                    self.assertAlmostEqual(float(actual[key]), float(expected[key]), delta=0.001)
+                self.assertEqual(sound_hash(result, "copy"), payload)
 
     def check_long_camera_audio(self, executable, root, directory):
         # Loop encoded packets at the camera's 96 kb/s to cross the old 48 MiB cap.
