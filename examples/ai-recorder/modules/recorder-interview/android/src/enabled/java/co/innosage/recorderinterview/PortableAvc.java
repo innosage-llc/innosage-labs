@@ -112,12 +112,13 @@ final class PortableAvc {
                     long pts=info.presentationTimeUs;
                     if(info.size>0 && pts>=0 && pts<endUs && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
                         blackThrough(pts);
-                        if(partIndex<timeline.size()&&!timeline.get(partIndex).black()&&pts>lastPts){
+                        long videoPts = PortableRules.videoTimestampUs(pts);
+                        if(partIndex<timeline.size()&&!timeline.get(partIndex).black()&&videoPts>lastPts){
                             long slot=PortableRules.activeSlot(pts,timeline.get(partIndex).startMs);
                             if(slot>activeSlot){activeSlot=slot;
                             try(Image im=dec.getOutputImage(index)){
                                 if(im==null||im.getFormat()!=ImageFormat.YUV_420_888)throw new IOException("No normalized decoder image");
-                                frame(im,pts);
+                                frame(im,videoPts);
                             }}
                         }
                     }
@@ -169,7 +170,11 @@ final class PortableAvc {
             if(from>limit)return;
             if(part.black()){
                 long t;while((t=from+nextBlackIndex*1_000_000L/30)<to&&t<=limit){
-                    if(t>lastPts){frame(null,t);black++;}nextBlackIndex++;
+                    long videoPts = PortableRules.videoTimestampUs(t);
+                    if (videoPts <= lastPts) throw new IOException("Non-monotonic privacy sample");
+                    frame(null,videoPts);
+                    black++;
+                    nextBlackIndex++;
                 }
             }
             if(limit<to)return;
@@ -224,6 +229,8 @@ final class PortableAvc {
             }else if(i>=0){
                 try{
                     if(encInfo.size>0&&(encInfo.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
+                        if (encInfo.presentationTimeUs % 1000L != 0)
+                            throw new IOException("Encoder changed the video clock");
                         audioThrough(encInfo.presentationTimeUs);mux.writeSampleData(outVideo,enc.getOutputBuffer(i),encInfo);
                     }
                     encDone|=(encInfo.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;

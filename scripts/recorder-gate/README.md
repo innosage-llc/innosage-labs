@@ -6,6 +6,38 @@ All CI, builds and startup observations run on the local Mac. GitHub supplies PR
 
 **Implementation checkpoint, not runtime qualification:** offline fixtures, product typecheck/tests, Web export, Swift typecheck and generated Xcode test-target inspection have been exercised. Actual Android/iOS/Web startup green/red observations, screenshots and a first Founder preview are still NOT RUN. Do not merge this implementation until those results and independent exact-head review are available.
 
+## Android GitHub Camera check
+
+For the two GitHub IDs only, `:app:assembleRelease` checks the unsigned APK
+after packaging and before signing. The Expo app config installs the hook in
+the app build file, not in the camera module. In a disposable release rehearsal,
+exclude `innosage-recorder-interview` from Android Expo autolinking and keep
+the correct Preview ID: the packaged APK must still run and fail
+`:app:verifyGitHubCamera` before the publisher can copy it.
+A missing camera permission, required camera
+hardware, missing native bridge, wrong ID, changed minimum SDK or unsafe sharing
+provider fails the build. This does not require signing keys or a phone.
+With Python 3, `JAVA_HOME` and `ANDROID_HOME` (including `cmdline-tools/latest`)
+set, run the fixtures or check both downloaded APKs from the Labs root:
+
+```sh
+python3 -IB -m unittest discover -s scripts/recorder-gate -p test_github_camera.py
+python3 -IB scripts/recorder-gate/github_camera.py co.innosage.labs.airecorder.preview ai-recorder-preview-arm64.apk
+python3 -IB scripts/recorder-gate/github_camera.py co.innosage.labs.airecorder.github ai-recorder-release-arm64.apk
+```
+
+The Gradle check reads the configured application ID; it cannot know which
+lane the publisher intended. Before signing, the publisher must separately
+read each unsigned file’s manifest and compare it with the fixed output map
+(`preview.apk` → `co.innosage.labs.airecorder.preview`, `github.apk` →
+`co.innosage.labs.airecorder.github`). Test a failed first rewrite with the
+stock Play ID and a failed second rewrite with Preview in the Release slot.
+Both must fail independently of Gradle. Recheck identity after signing.
+
+This is a packaging guard, not a signature check or substitute for testing
+[Add camera → pause/resume → save → Library](../../examples/ai-recorder/docs/interview-camera/README.md)
+on Android 10 or later. Play, non-GitHub builds, and iOS are not selected.
+
 ## Library Import
 
 For changes to the Recorder entry points, UI, Import logic, adapters, dependencies

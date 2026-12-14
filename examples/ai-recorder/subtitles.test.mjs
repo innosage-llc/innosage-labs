@@ -36,7 +36,22 @@ test('clamp timed speech to the movie end and discard cues outside it', () => {
 
 import { readFile } from 'node:fs/promises';
 import { BufferSource, Input, MP4 } from 'mediabunny';
-import { extractSubtitleAudio, maxVideoBytes } from './subtitleVideo.ts';
+import { extractSubtitleAudio as remux } from './subtitleVideo.ts';
+import { readMovieTimeline } from './subtitleMovieTimeline.ts';
+
+// In-memory fixture only. Production writes directly to its private stage.
+async function extractSubtitleAudio(media, signal, origin) {
+  const data = Buffer.alloc(64 * 1024);
+  let buffer;
+  const timing = await remux(media, {
+    async write(position, bytes) {
+      assert.ok(position + bytes.length <= data.length);
+      data.set(bytes, position);
+    },
+    async finish(size) { buffer = data.subarray(0, size); },
+  }, signal, origin);
+  return { buffer, ...timing };
+}
 
 test('extract AAC only and retain the MOV presentation offset measured by ffprobe', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
@@ -80,10 +95,12 @@ test('retain speech in fragments beyond the initial header duration', async () =
   ]);
 });
 
-test('reject video without audio, oversized video, and cancellation', async () => {
+test('reject video without audio, invalid source lengths, and cancellation', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/no-audio.mp4', import.meta.url));
   await assert.rejects(extractSubtitleAudio({ size: bytes.length, read: async (start, end) => bytes.subarray(start, end) }), /no audio track/);
-  await assert.rejects(extractSubtitleAudio({size: maxVideoBytes + 1, read: async () => bytes}), /256 MiB/);
+  for (const size of [0, -1, NaN, 2.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(extractSubtitleAudio({ size, read: async () => assert.fail('invalid length was read') }), /non-empty/);
+  }
   await assert.rejects(extractSubtitleAudio({size: bytes.length, read: async () => bytes}, AbortSignal.abort()), /abort/i);
 });
 
@@ -93,24 +110,55 @@ test('clip retained negative AAC priming without losing later speech', () => {
     '1\n00:00:00,000 --> 00:00:00,236\ncafé\n\n2\n00:00:00,436 --> 00:00:00,686\n你好\n');
 });
 
-test('a large app-owned camera movie can be remuxed without buffering the video', async () => {
+test('picker and camera both seek past 4 GiB to remux AAC without buffering the movie', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
-  // A sparse ISO free box models a large video without allocating a large test fixture.
-  const header = Buffer.alloc(8);
-  header.writeUInt32BE(maxVideoBytes, 0);
+  // Insert an extended-size free box before the trailing movie index. The media
+  // offsets stay valid, but finding the timing now requires a 64-bit seek.
+  const index = bytes.indexOf('moov') - 4;
+  assert.ok(index > bytes.indexOf('mdat'));
+  const gap = 2 ** 32;
+  const header = Buffer.alloc(16);
+  header.writeUInt32BE(1, 0);
   header.write('free', 4);
-  const prefix = Buffer.concat([bytes, header]);
+  header.writeBigUInt64BE(BigInt(gap), 8);
+  const prefix = Buffer.concat([bytes.subarray(0, index), header]);
+  let totalRead = 0;
   const media = {
-    size: bytes.length + maxVideoBytes,
+    size: bytes.length + gap,
     async read(start, end) {
-      assert.ok(end - start < 8 * 1024 * 1024);
+      totalRead += end - start;
+      assert.ok(totalRead < 1024 * 1024);
       const block = Buffer.alloc(end - start);
       if (start < prefix.length) prefix.copy(block, 0, start, Math.min(prefix.length, end));
+      if (end > index + gap) bytes.copy(block, Math.max(0, index + gap - start), Math.max(index, start - gap), end - gap);
       return block;
     },
   };
-  await assert.rejects(extractSubtitleAudio(media), /256 MiB/);
-  const result = await extractSubtitleAudio(media, undefined, 'camera');
-  assert.equal(result.offsetMs, 1936);
-  assert.equal(result.durationMs, 6000);
+  for (const origin of [undefined, 'camera']) {
+    totalRead = 0;
+    const result = await extractSubtitleAudio(media, undefined, origin);
+    assert.equal(result.offsetMs, 1936);
+    assert.equal(result.durationMs, 6000);
+    assert.ok(result.buffer.byteLength > 0 && result.buffer.byteLength < bytes.length);
+  }
+});
+
+test('scan more than 4096 boxes and skip large index padding without reading it', async () => {
+  const pad = 64 * 1024 * 1024;
+  const header = Buffer.alloc(16);
+  header.writeUInt32BE(pad);
+  header.write('moov', 4);
+  header.writeUInt32BE(pad - 8, 8);
+  header.write('free', 12);
+  const small = Buffer.alloc(8);
+  small.writeUInt32BE(8);
+  small.write('free', 4);
+  const timeline = await readMovieTimeline(async (start, end) => {
+    assert.ok(end - start <= 16);
+    return start < pad ? header.subarray(start) : small;
+  }, pad + 4097 * 8);
+  assert.equal(timeline.fragmented, false);
+  const bad = Buffer.from(small);
+  bad.writeUInt32BE(4);
+  await assert.rejects(readMovieTimeline(async () => bad, 8), /unsupported/);
 });

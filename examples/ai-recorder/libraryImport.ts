@@ -1,4 +1,4 @@
-import { extractSubtitleAudio, type SubtitleMedia } from './subtitleVideo.ts';
+import { AudioStorageError, extractSubtitleAudio, type AudioStage, type SubtitleMedia } from './subtitleVideo.ts';
 import { subtitleMediaMessage } from './subtitleMediaErrors.ts';
 import type { CapturePhase } from './ui/navigation';
 
@@ -6,6 +6,7 @@ export type ExtractedAudio = Awaited<ReturnType<typeof extractSubtitleAudio>>;
 export type ImportSelection = {
   name: string;
   media: SubtitleMedia;
+  withAudioStage<T>(use: (stage: AudioStage) => Promise<T>, signal: AbortSignal): Promise<T>;
   // Decode a bounded sample independently of the user's player. If supplied,
   // inspect the remuxed M4A and preserve its movie timing when committing.
   probe(video: ExtractedAudio | undefined, signal: AbortSignal): Promise<{ decoded: boolean; durationMillis?: number }>;
@@ -79,23 +80,33 @@ export async function importLibraryMedia({ attempt, pick, uuid, setBusy }: Impor
     if (!selection || signal.aborted) return cancelled;
     const { name, media } = selection;
     if (!media.size || !/\.(m4a|mp4|mov)$/i.test(name)) return { kind: 'unsupported', message: errors.unsupported };
-    let video: ExtractedAudio | undefined;
+    const selected = selection;
+    const save = async (video?: ExtractedAudio): Promise<ImportResult> => {
+      signal.throwIfAborted();
+      const evidence = await selected.probe(video, signal);
+      signal.throwIfAborted();
+      if (!evidence.decoded) return { kind: 'malformed', message: errors.malformed };
+      const id = 'Import-' + Date.now() + '-' + uuid() + '.m4a';
+      saving = true;
+      await selected.commit(id, video, evidence.durationMillis, signal);
+      return { kind: 'saved', id, message: importSaved };
+    };
     if (/\.m4a$/i.test(name)) {
       const issue = await checkM4a(media, signal);
       signal.throwIfAborted();
       if (issue) return { kind: issue, message: errors[issue] };
-    } else {
-      try { video = await extractSubtitleAudio(media, signal); }
-      catch (error) { return signal.aborted ? cancelled : { kind: 'videoError', message: subtitleMediaMessage(error) }; }
+      return await save();
     }
-    signal.throwIfAborted();
-    const evidence = await selection.probe(video, signal);
-    signal.throwIfAborted();
-    if (!evidence.decoded) return { kind: 'malformed', message: errors.malformed };
-    const id = 'Import-' + Date.now() + '-' + uuid() + '.m4a';
     saving = true;
-    await selection.commit(id, video, evidence.durationMillis, signal);
-    return { kind: 'saved', id, message: importSaved };
+    return await selected.withAudioStage<ImportResult>(async stage => {
+      let video: ExtractedAudio;
+      try { video = await extractSubtitleAudio(media, stage, signal); }
+      catch (error) {
+        if (error instanceof AudioStorageError) throw error;
+        return signal.aborted ? cancelled : { kind: 'videoError', message: subtitleMediaMessage(error) };
+      }
+      return save(video);
+    }, signal);
   } catch {
     if (signal.aborted) return cancelled;
     const kind = saving ? 'saveFailed' : 'unavailable';

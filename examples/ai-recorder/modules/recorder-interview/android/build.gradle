@@ -19,13 +19,33 @@ if (mainCamera) {
     throw new GradleException('The internal main camera module requires the exact Staging debug lane.')
   }
 }
-def enabled = legacyPreview || mainCamera
+// The GitHub builder assigns its IDs *after* Expo prebuild. React's root plugin
+// evaluates :app first; use its actual DSL value, not app.json or a JS-only flag.
+// The Play ID shares the Production Free profile, but must still link the stub.
+def appId = project(':app').android.defaultConfig.applicationId
+def githubApk = appId in ['co.innosage.labs.airecorder.preview', 'co.innosage.labs.airecorder.github']
+if (githubApk) {
+  def production = new groovy.json.JsonSlurper().parse(file('../../../recorder-free-targets.json')).production
+  if (legacyPreview || mainCamera || mainCommit ||
+      System.getenv('EXPO_PUBLIC_RECORDER_ANDROID_STORE') != '1' ||
+      System.getenv('EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL') != production ||
+      System.getenv('EXPO_PUBLIC_RECORDER_GATEWAY_URL') ||
+      System.getenv('EXPO_PUBLIC_RECORDER_INTERVIEW_STAGING_BRIDGE') == '1' ||
+      System.getenv('RECORDER_STAGING_ANDROID_RELEASE') == '1' ||
+      System.getenv('RECORDER_PARITY_ANDROID_RELEASE') == '1') {
+    throw new GradleException('The GitHub camera APK requires the Production Free Android profile.')
+  }
+}
+def enabled = legacyPreview || mainCamera || githubApk
 def mainPackage = mainCamera ? 'co.innosage.labs.airecorder.main.c' + mainCommit.substring(0, 12) : ''
 
 android {
   namespace 'co.innosage.recorderinterview'
   buildFeatures { buildConfig true }
-  defaultConfig { buildConfigField 'String', 'RECORDER_MAIN_CAMERA_PACKAGE', '"' + mainPackage + '"' }
+  defaultConfig {
+    buildConfigField 'String', 'RECORDER_MAIN_CAMERA_PACKAGE', '"' + mainPackage + '"'
+    buildConfigField 'String', 'RECORDER_GITHUB_CAMERA_PACKAGE', '"' + (githubApk ? appId : '') + '"'
+  }
   sourceSets.main.java.srcDir enabled ? 'src/enabled/java' : 'src/disabled/java'
   if (enabled) {
     sourceSets.main.res.srcDir 'src/enabled/res'

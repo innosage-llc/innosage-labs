@@ -1,8 +1,12 @@
 # AI Recorder
 
-A native iPhone and Android recorder built with Expo. Recordings are AAC in an M4A container. Finished files
+A native iPhone and Android recorder built with Expo. Audio recordings are AAC in an M4A container. Finished files
 are stored in the app's documents directory and available for offline playback
 after reopening the app.
+
+On Android 10+ in the GitHub APKs and on [internal TestFlight](docs/platform-parity.md),
+choose **Record → Add camera** to capture a local MP4. See the
+[Android camera guide](docs/interview-camera/README.md).
 
 For recording a remote meeting in a desktop browser using a headset, see the [web recording guide](docs/web-hosting.md).
 
@@ -330,9 +334,11 @@ M4A, or an MP4 or MOV with supported AAC audio. Recorder keeps the M4A bytes
 or extracts audio and subtitle timing from the video. It shows the source
 filename in Library. On Web, reopen in the same browser profile and origin.
 
-Import stays local. Open the recording to play it. Sending it for transcription
-requires a separate action and the selected service's limits apply. If a save
-fails, check storage and choose the file again.
+Import stays local, with no app-imposed file size limit. Allow space for
+temporary files and the saved audio. Large media indexes still need memory.
+Sending audio for transcription requires a separate action. The selected
+service’s limits apply then, and the audio stays playable even if the service
+cannot accept it. If a save fails, check storage and choose the file again.
 
 ### Meeting Essentials
 

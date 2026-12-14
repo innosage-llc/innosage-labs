@@ -8,24 +8,25 @@ type MovieTimeline = {
 
 const unsupported = 'This video uses an unsupported audio edit timeline.';
 
-async function boxes(read: ReadRange, start: number, end: number): Promise<Box[]> {
-  const result: Box[] = [];
+// Traverse siblings lazily. Large fragmented recordings can have many moof/mdat
+// pairs. Validate progress and parent bounds without retaining all their headers.
+async function* boxes(read: ReadRange, parent?: Pick<Box, 'start' | 'end'>): AsyncGenerator<Box> {
+  if (!parent) return;
+  let { start, end } = parent;
   while (start + 8 <= end) {
     const bytes = await read(start, Math.min(start + 16, end));
     const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const size32 = header.getUint32(0);
     const headerLength = size32 === 1 ? 16 : 8;
     const size = size32 === 1 ? Number(header.getBigUint64(8)) : size32 || end - start;
-    if (!Number.isSafeInteger(size) || size < headerLength || size > end - start ||
-        result.length >= 4096) throw new Error(unsupported);
-    result.push({ type: String.fromCharCode(...bytes.subarray(4, 8)), start: start + headerLength, end: start + size });
+    if (!Number.isSafeInteger(size) || size < headerLength || size > end - start) throw new Error(unsupported);
+    yield { type: String.fromCharCode(...bytes.subarray(4, 8)), start: start + headerLength, end: start + size };
     start += size;
   }
-  return result;
 }
 
-async function children(read: ReadRange, box?: Box) {
-  return box ? boxes(read, box.start, box.end) : [];
+async function child(read: ReadRange, parent: Box | undefined, type: string) {
+  for await (const box of boxes(read, parent)) if (box.type === type) return box;
 }
 
 async function mediaDuration(read: ReadRange, box: Box): Promise<{start: number; end: number}> {
@@ -67,22 +68,25 @@ async function movieClock(read: ReadRange, header?: Box) {
 
 /** The demuxer handles one forward edit with optional initial silence. Refuse timelines it approximates. */
 export async function readMovieTimeline(read: ReadRange, size: number): Promise<MovieTimeline> {
-  const root = await boxes(read, 0, size);
-  const movie = await children(read, root.find(box => box.type === 'moov'));
-  const clock = await movieClock(read, movie.find(box => box.type === 'mvhd'));
+  let movie: Box | undefined;
+  let fragmented = false;
+  for await (const box of boxes(read, { start: 0, end: size })) {
+    if (box.type === 'moov') movie ??= box;
+    if (box.type === 'moof') fragmented = true;
+  }
+  const clock = await movieClock(read, await child(read, movie, 'mvhd'));
   const timing = {
     durationMs: clock?.durationMs,
-    fragmented: root.some(box => box.type === 'moof') || movie.some(box => box.type === 'mvex'),
+    fragmented: fragmented || !!await child(read, movie, 'mvex'),
   };
-  for (const track of movie.filter(box => box.type === 'trak')) {
-    const nodes = await children(read, track);
-    const media = await children(read, nodes.find(box => box.type === 'mdia'));
-    const handler = media.find(box => box.type === 'hdlr');
+  for await (const track of boxes(read, movie)) {
+    if (track.type !== 'trak') continue;
+    const media = await child(read, track, 'mdia');
+    const handler = await child(read, media, 'hdlr');
     if (!handler || handler.end - handler.start < 12) continue;
     const kind = await read(handler.start + 8, handler.start + 12);
     if (String.fromCharCode(...kind) !== 'soun') continue;
-    const edits = await children(read, nodes.find(box => box.type === 'edts'));
-    const list = edits.find(box => box.type === 'elst');
+    const list = await child(read, await child(read, track, 'edts'), 'elst');
     if (!list) break;
     if (!clock) throw new Error(unsupported);
     const { start, end } = await mediaDuration(read, list);

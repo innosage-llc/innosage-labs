@@ -18,20 +18,30 @@ export function recorderDatabase() {
 }
 
 export async function transaction<T>(storeName: 'files' | 'settings', mode: IDBTransactionMode,
-  run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  run: (store: IDBObjectStore) => IDBRequest<T>, signal?: AbortSignal): Promise<T> {
   const db = await recorderDatabase();
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, mode);
+    const cancel = () => {
+      try { tx.abort(); } catch { /* Already committing: the transaction result wins. */ }
+    };
+    const cleanup = () => signal?.removeEventListener('abort', cancel);
+    signal?.addEventListener('abort', cancel);
     let request: IDBRequest<T>;
     try {
       request = run(tx.objectStore(storeName));
     } catch (error) {
       // A synchronous error scheduling a later operation must roll back prior writes.
-      tx.abort();
+      cleanup();
+      cancel();
       reject(error);
       return;
     }
-    tx.oncomplete = () => resolve(request.result);
-    tx.onabort = () => reject(tx.error ?? request.error ?? new Error('Browser storage operation failed.'));
+    tx.oncomplete = () => { cleanup(); resolve(request.result); };
+    tx.onabort = () => {
+      cleanup();
+      reject(signal?.reason ?? tx.error ?? request.error ?? new Error('Browser storage operation failed.'));
+    };
   });
 }

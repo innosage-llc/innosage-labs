@@ -13,6 +13,9 @@ function setup(name = 'tone.M4A', bytes = tone) {
   const busy = [], committed = [], probed = [];
   const selection = {
     name, media: subtitleBlobMedia(new Blob([bytes])),
+    withAudioStage(run) {
+      return run({ async write() {}, async finish(size) { selection.size = size; } });
+    },
     async probe(video) { probed.push(video); return { decoded: true, durationMillis: 3000 }; },
     async commit(id, video, duration) { committed.push({ id, video, duration }); },
     dispose() { selection.disposed = true; },
@@ -105,8 +108,30 @@ test('MOV and fragmented MP4 pass the same extracted audio and timing through de
     assert.equal((await f.run()).kind, 'saved');
     const video = f.committed[0].video;
     assert.equal(video, f.probed[0]);
-    assert.ok(video.buffer.byteLength > 0);
+    assert.ok(f.selection.size > 0);
+    assert.ok(!('buffer' in video));
     assert.equal(video.durationMs, duration);
     if (name.endsWith('.mov')) assert.equal(video.offsetMs, 1936);
   }
+});
+
+test('stage failure or cancellation leaves no recording; a retry publishes once', async () => {
+  const f = setup('tones.mov', movie('three-tones.mov'));
+  const stage = f.selection.withAudioStage;
+  for (const failAt of ['write', 'finish', 'cancel']) {
+    f.selection.withAudioStage = async run => run({
+      async write() {
+        if (failAt === 'cancel') f.options.attempt.current.abort();
+        if (failAt === 'write') throw new Error('No space');
+      },
+      async finish() { if (failAt === 'finish') throw new Error('No space'); },
+    });
+    assert.equal((await f.run()).kind, failAt === 'cancel' ? 'cancelled' : 'saveFailed');
+    assert.deepEqual(f.probed, []);
+    assert.deepEqual(f.committed, []);
+    assert.equal(f.options.attempt.current, null);
+  }
+  f.selection.withAudioStage = stage;
+  assert.equal((await f.run()).kind, 'saved');
+  assert.equal(f.committed.length, 1);
 });

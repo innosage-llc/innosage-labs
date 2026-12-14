@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ProServiceError } from './ProClient.ts';
+import { ProServiceError, PRO_SOURCE_LIMIT } from './ProClient.ts';
 import { NoTranscribedSpeech } from './transcriptCompletion.ts';
 import { freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
 import { readFile } from 'node:fs/promises';
@@ -245,21 +245,22 @@ test('a surviving saved edit opens locally without starting or restoring a provi
   assert.match(component, /if \(!publicStore && \(readerOpen \|\| revisionOnly\)\) \{\s*readerControls\.share = [^\n]+exportTranscript\(false\)/);
 });
 
-test('Free submission checks known limits and binds access before upload', async () => {
+test('explicit submission checks known tier limits before access or upload, not on local import', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
     const dependencies = {
-      service, connecting: false, publicStore, stagingInterviewBridge, supportsPro: !publicStore, usePro: false, serviceReady: true,
+      service, connecting: false, publicStore, stagingInterviewBridge, supportsPro: !publicStore, usePro, serviceReady: true,
+      PRO_SOURCE_LIMIT, proClient: { profile: async () => { events.push('profile'); return undefined; } },
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers,
-      committedResult: async () => undefined, recording: { size },
+      committedResult: async () => undefined, recording: Object.freeze({ size, name: 'Import-1234-fixture.m4a' }),
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       gatewayAvailable: id => id === service && available, freeRecordingLimit,
       recordingDurationMillis: async () => duration,
@@ -282,6 +283,12 @@ test('Free submission checks known limits and binds access before upload', async
     }
     assert.deepEqual((await run({ service, size: 50_000_001 })).events, ['This recording is larger than the Free limit of 50 MB.']);
     assert.deepEqual((await run({ service, duration: 900_001 })).events, ['This recording is longer than the Free limit of 15 minutes.']);
+    assert.deepEqual((await run({ service, usePro: true, size: PRO_SOURCE_LIMIT + 1 })).events,
+      ['This recording is larger than the Pro limit of 512 MiB.']);
+    assert.deepEqual((await run({ service, usePro: true, duration: 14_400_001 })).events,
+      ['This recording is longer than the Pro limit of 4 hours.']);
+    assert.deepEqual((await run({ service, usePro: true, size: PRO_SOURCE_LIMIT, duration: 14_400_000 })).events,
+      ['profile', 'Configure your InnoSage Pro API key first.']);
     assert.deepEqual((await run({ service, available: false })).events, ['Free transcription is unavailable for this environment in this build.']);
     const fresh = await run({ service });
     const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...fresh.guest };
@@ -324,7 +331,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
-      committedResult: async () => undefined, recording: { size: 1234 },
+      committedResult: async () => undefined, recording: { size: 1234 }, PRO_SOURCE_LIMIT,
+      recordingDurationMillis: async () => undefined,
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       proClient: {
         workerURL: 'https://worker.test',

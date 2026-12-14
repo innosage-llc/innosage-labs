@@ -128,3 +128,23 @@ test('only an explicit, commit-bound internal main Android build can enable the 
   checkConfig({ RECORDER_ANDROID_MAIN_COMMIT: sha }, () =>
     assert.throws(() => appConfig({ config: base }), /camera|Camera/));
 });
+
+test('the app installs its GitHub APK check even when the camera library is not linked', async () => {
+  const config = checkConfig({
+    EXPO_PUBLIC_RECORDER_ANDROID_STORE: '1',
+    EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL: production,
+  }, () => appConfig({ config: base }));
+  const path = './plugins/withGitHubCameraGate';
+  assert.ok(config.plugins.includes(path));
+  // Exercise the actual app mod on a Gradle file with no camera dependency.
+  const mod = require(path)({ name: 'Fixture', slug: 'fixture' }).mods.android.appBuildGradle;
+  const apply = (contents, language = 'groovy') => mod({
+    modRequest: { platform: 'android', modName: 'appBuildGradle' }, modResults: { language, contents },
+  });
+  const blank = 'android { defaultConfig { applicationId "co.innosage.labs.airecorder" } }';
+  const { modResults: { contents } } = await apply(blank);
+  assert.match(contents, /android\.defaultConfig\.applicationId in \['co\.innosage\.labs\.airecorder\.preview', 'co\.innosage\.labs\.airecorder\.github'\]/);
+  assert.match(contents, /apply from: rootProject\.file\('.*recorder-gate\/github-camera\.gradle'\)/);
+  assert.equal((await apply(contents)).modResults.contents, contents);
+  await assert.rejects(apply(blank, 'kotlin'), /requires a Groovy app/);
+});

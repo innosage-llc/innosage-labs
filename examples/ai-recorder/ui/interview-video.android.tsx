@@ -27,12 +27,17 @@ type Snapshot = {
   canRetry: boolean;
   committedId: string | null;
   committedDurationMs: number;
+  failureId: string | null;
+  failureMessage: string | null;
 };
 
 type InterviewModule = SavedVideoService & {
   addListener(event: 'captureChanged', listener: (value: Snapshot) => void): { remove(): void };
   enabled: boolean;
   snapshot(): Promise<Snapshot | null>;
+  hasVideoCommit(id: string): boolean;
+  claimVideoCommit(id: string): boolean;
+  claimVideoFailure(id: string): boolean;
   pauseCamera(): Promise<void>;
   leaveVideoMode(): Promise<void>;
   start(mic: boolean, epoch: number): Promise<void>;
@@ -49,6 +54,7 @@ const AndroidCameraPreview = native?.enabled
 
 const initial: Snapshot = {
   phase: 'idle', sensorEpoch: 0, elapsedMs: 0, camera: 'Off', mic: 'Off', preview: false,
+  failureId: null, failureMessage: null,
   cameraBusy: false, note: '', canRetry: false, committedId: null, committedDurationMs: 0,
 };
 const cam = PermissionsAndroid.PERMISSIONS.CAMERA;
@@ -76,10 +82,10 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   const claim = useRef<symbol | null>(null);
   const eligibility = useRef(enabled);
   eligibility.current = enabled;
+  const offered = useRef<string | null>(null);
   const onSaved = useRef(onCommitted);
   onSaved.current = onCommitted;
-  const ownRecording = useRef(false);
-  const seenExport = useRef<string | null>(null);
+  const retryDeferred = useRef(false);
   const confirming = useRef(false);
 
   useEffect(() => {
@@ -94,38 +100,34 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     };
     const apply = (value: Snapshot) => {
       if (!mounted) return;
-      const previous = latestSnapshot.current;
       latestSnapshot.current = value;
       setSnapshot(value);
-      if (value.committedId && value.committedId !== seenExport.current) {
-        seenExport.current = value.committedId;
+      if (value.committedId) {
         const clip: InterviewVideo = {
           id: value.committedId, createdAt: Date.now(), durationMs: value.committedDurationMs,
         };
-        if (isInterviewVideo(clip)) {
+        // Activity recreation can replace this hook during export. Ownership
+        // of the pending commit lives with the process, not a stale hook ref.
+        if (isInterviewVideo(clip) && offered.current !== clip.id && service.hasVideoCommit(clip.id)) {
+          offered.current = clip.id;
           setVideos(items => mergeInterviews(items, [clip]));
           refresh();
-          if (ownRecording.current) {
-            ownRecording.current = false;
-            releaseClaim();
-            confirming.current = false;
-            setTerminalFailure(false);
-            setNotice('');
-            setReadyMic(true);
-            setSelected(false);
-            setPreviewLaidOut(false);
-            onSaved.current(clip);
-          }
+          releaseClaim();
+          confirming.current = false;
+          setTerminalFailure(false);
+          setNotice('');
+          setReadyMic(true);
+          setSelected(false);
+          setPreviewLaidOut(false);
+          onSaved.current(clip);
         }
-      } else if (ownRecording.current && previous.phase !== 'idle' && value.phase === 'idle' && !value.canRetry) {
-        // An irrecoverable failure never becomes a successful Library handoff.
-        setTerminalFailure(true);
       }
-      if (value.canRetry && eligibility.current && claim.current === null) {
+      if (!value.canRetry) retryDeferred.current = false;
+      if ((value.canRetry || value.phase === 'saving') && !retryDeferred.current
+        && eligibility.current && claim.current === null) {
         // A stopped take can survive process restart; reopening this screen never restarts sensors.
         claim.current = interlock.tryClaim();
         if (claim.current !== null) {
-          ownRecording.current = true;
           setSelected(true);
         }
       }
@@ -154,11 +156,24 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   }, [interlock]);
 
   useEffect(() => {
-    if (enabled && snapshot.canRetry && claim.current === null) {
+    if (enabled && (snapshot.canRetry || snapshot.phase === 'saving') && !retryDeferred.current && claim.current === null) {
       claim.current = interlock.tryClaim();
       if (claim.current !== null) {
-        ownRecording.current = true;
         setSelected(true);
+      }
+    }
+    // A replacement Activity may first see only the final idle snapshot.
+    // Consume the pending error only after a screen can actually display it.
+    if (enabled && snapshot.phase === 'idle' && snapshot.failureId && !snapshot.canRetry && native?.enabled) {
+      const owner = claim.current ?? interlock.tryClaim();
+      if (owner !== null) {
+        if (native.claimVideoFailure(snapshot.failureId)) {
+          claim.current = owner;
+          autoOpen.current = null;
+          setSelected(true);
+          setTerminalFailure(true);
+          setNotice(snapshot.failureMessage ?? 'No new MP4 saved.');
+        } else if (claim.current === null) interlock.release(owner);
       }
     }
     if (!enabled && snapshot.phase === 'idle' && !snapshot.canRetry) {
@@ -168,7 +183,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       setReadyMic(true);
       setNotice('');
     }
-  }, [enabled, snapshot.phase, snapshot.canRetry, interlock]);
+  }, [enabled, snapshot.phase, snapshot.canRetry, snapshot.failureId, snapshot.failureMessage, interlock]);
 
   useEffect(() => {
     if (!enabled || !selected || !previewLaidOut || inFlight || busy.current || !view.current) return;
@@ -219,12 +234,14 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   }
 
   function leave() {
-    if (latestSnapshot.current.phase !== 'idle' || latestSnapshot.current.canRetry) return;
+    if (latestSnapshot.current.phase !== 'idle' || busy.current) return;
+    // Keep the frozen private draft reachable from Record without forcing
+    // another encoder attempt or blocking audio and the rest of Library.
+    retryDeferred.current = latestSnapshot.current.canRetry;
     appEpoch.current++;
     const owned = claim.current;
     autoOpen.current = null;
     setPreviewLaidOut(false);
-    ownRecording.current = false;
     setSelected(false);
     setReadyMic(true);
     setNotice('');
@@ -239,7 +256,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
 
   function back() {
     const state = latestSnapshot.current;
-    if (state.phase === 'saving' || state.canRetry) return; // retain pending sources; no accidental discard
+    if (state.phase === 'saving') return;
     if (state.phase === 'idle') { leave(); return; }
     if (confirming.current) return;
     confirming.current = true;
@@ -271,7 +288,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       let keep = false;
       try {
         if (latestSnapshot.current.canRetry) {
-          ownRecording.current = true;
+          retryDeferred.current = false;
           setSelected(true);
           keep = true;
           return;
@@ -329,7 +346,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       }
       if (!gestureIsCurrent(gesture)) return;
       beforeStart();
-      ownRecording.current = true;
       await service.start(readyMic, gesture.nativeEpoch);
     });
   }
@@ -368,7 +384,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         <Text style={[styles.privacyCopy, { fontSize: 13 }]}>This part of the video will be black.</Text>
       </> : null}
   </View> : null;
-  const displayNote = notice || (!snapshot.preview && !live ? snapshot.note : '');
+  const displayNote = notice || (!live ? snapshot.note : '');
 
   const immersive = visible ? saving || recovering ? <View testID="interview-save-screen" style={[
     styles.finish, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 24, backgroundColor: palette.background },
@@ -383,9 +399,10 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           : 'No new recording was added to Library.'}
     </Text>
     {!saving && <Text style={[typography.dayLabel, { color: palette.muted, textAlign: 'center' }]}>{notice || snapshot.note}</Text>}
-    {!saving && snapshot.canRetry ? <ActionButton title="Retry save" disabled={inFlight}
-      onPress={() => command(() => service.retrySave())} />
-      : !saving ? <ActionButton title="Back to Record" onPress={leave} /> : null}
+    {!saving && snapshot.canRetry && <ActionButton title="Retry save" disabled={inFlight}
+      onPress={() => command(() => service.retrySave())} />}
+    {!saving && <ActionButton title="Back to Record" variant={snapshot.canRetry ? 'text' : 'tonal'}
+      disabled={inFlight} onPress={leave} />}
   </View> : <View testID="interview-immersive" style={styles.camera}>
     <StatusBar barStyle="light-content" />
     <AndroidCameraPreview ref={view} onLayout={() => setPreviewLaidOut(true)} style={StyleSheet.absoluteFill} />
@@ -409,11 +426,15 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     <ActionButton title={snapshot.canRetry ? 'Retry pending save' : 'Add camera'} variant="tonal" fullWidth={false}
       disabled={inFlight} onPress={addCamera} />
     {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant }]}>{notice}</Text> : null}
+    {!snapshot.canRetry && !notice && <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
+      Rear camera · Up to 5 min · Saved on this device
+    </Text>}
     {cameraSettings ? <ActionButton title="Open Android settings" variant="text" fullWidth={false}
       onPress={() => { void Linking.openSettings().catch(() => setNotice('Open Settings → Apps → Permissions.')); }} /> : null}
   </View> : null;
 
   return {
+    acknowledgeCommit: id => { service.claimVideoCommit(id); },
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
     detail: (clip, closeDetail, prepareAudio) =>
       <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}

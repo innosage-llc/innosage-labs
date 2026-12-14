@@ -398,3 +398,42 @@ test('retrying a failed local audio commit uses the same finalized source exactl
   assert.equal(f.session.getSnapshot().savedUri, 'saved:one');
   assert.equal(f.calls.filter(call => call === 'record').length, 1);
 });
+
+test('Android Library consumes each ordinary or retried audio save once across screen replacement', async () => {
+  const f = fixture({
+    save: async url => {
+      if (url === 'two') throw new Error('full');
+      return 'saved:' + url;
+    },
+    retrySave: async url => 'saved:' + url,
+  });
+  const { session } = f;
+  const claim = () => {
+    const { saveVersion, savedUri } = session.getSnapshot();
+    return session.claimAndroidLibrarySave(saveVersion, savedUri);
+  };
+  const detach = session.subscribe(() => {});
+  await session.start();
+  f.finish('one');
+  await flush();
+  assert.equal(session.claimAndroidLibrarySave(1, 'other'), false);
+  assert.equal(session.hasAndroidLibrarySave(1, 'saved:one'), true);
+  detach(); // unmount after requesting Library, before React commits
+  const replace = session.subscribe(() => {});
+  assert.equal(session.hasAndroidLibrarySave(1, 'saved:one'), true);
+  assert.equal(claim(), true);
+  replace();
+  session.subscribe(() => {});
+  assert.equal(claim(), false, 'do not replay the previous success after remount');
+  await session.start();
+  f.finish('two');
+  await flush();
+  assert.equal(session.canRetrySave(), true);
+  assert.equal(claim(), false, 'failed saves never navigate');
+  await session.retryLastSave();
+  assert.equal(session.claimAndroidLibrarySave(1, 'saved:one'), false);
+  assert.equal(session.hasAndroidLibrarySave(2, 'saved:two'), true);
+  assert.equal(session.hasAndroidLibrarySave(2, 'saved:two'), true, 'an interrupted render leaves Retry pending');
+  assert.equal(claim(), true, 'a replacement may handle an outstanding retry');
+  assert.equal(claim(), false);
+});
