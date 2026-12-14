@@ -114,6 +114,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private static final class Take {
         final File file;
         final CameraDeadline deadline;
+        boolean cameraFault;
         long start = -1, cut = Long.MAX_VALUE;
         Take(File file, long elapsedMs) {
             this.file = file;
@@ -325,9 +326,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 });
             } catch (Exception failure) {
                 Log.w(TAG, "Could not open a new camera session", failure);
-                disableCamera();
-                note = "Camera did not open. You can record without it.";
-                redraw();
+                cameraFailed("Camera did not open. You can record without it.");
             }
         }, host.getMainExecutor());
     }
@@ -337,9 +336,21 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (gate.closing() && state.getType() == CameraState.Type.CLOSED) {
             confirmCameraOff();
         } else if (gate.wanted() && state.getError() != null) {
-            note = "Camera interrupted. Resume only after checking the scene.";
-            if (phase == Phase.CAPTURING) missingSource = "Camera interrupted; unavailable time is black.";
+            cameraFailed("Camera interrupted. Resume only after checking the scene.");
+        }
+    }
+
+    private void cameraFailed(String previewMessage) {
+        if (phase == Phase.CAPTURING) {
+            // Latch the fault before closing the deadline. A worker which
+            // never got to start() must not report a deliberate camera pause.
+            if (take != null) take.cameraFault = true;
+            videoFailure = "The camera was interrupted during capture.";
+            finishRecording();
+        } else {
             disableCamera();
+            note = previewMessage;
+            redraw();
         }
     }
 
@@ -544,7 +555,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private void segmentNotStarted(Take candidate, MissingCause cause) {
         if (take != candidate) return;
         candidate.deadline.stop();
-        segmentMissing(candidate, cause, 0, "The camera could not start a video segment.");
+        segmentMissing(candidate, candidate.cameraFault ? MissingCause.HARDWARE_FAILED : cause,
+                0, "The camera could not start a video segment.");
         take = null;
         redraw();
         maybeExport();
@@ -584,28 +596,19 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         long millis = finalized.getRecordingStats().getRecordedDurationNanos() / 1_000_000L;
         long cut = Math.min(at, candidate.cut);
         var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis, cut);
-        if (finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE) {
-            // A nonempty output can still lack its MP4 index. Do not make a
-            // corrupt source a durable Retry save or manufacture a black take.
-            if (phase == Phase.CAPTURING) finishRecording();
-            else if (gate.wanted()) disableCamera();
-            new Thread(() -> {
-                boolean usable = clip != null && SessionExport.readableVideo(candidate.file, clip.endMs - clip.startMs);
-                handler.post(() -> {
-                    if (take != candidate) return;
-                    if (usable) clips.add(clip);
-                    else segmentMissing(candidate, MissingCause.STORAGE_FAILED, millis,
-                            "Storage ran out before camera capture finished.");
-                    take = null;
-                    maybeExport();
-                });
-            }, "recorder-storage-check").start();
-            return;
-        }
         boolean accepted = !finalized.hasError()
                 || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
                 || finalized.getError() == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED;
-        if (accepted && clip != null && candidate.file.length() > 0) {
+        if (finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE) {
+            // A readable prefix and CameraX stats can both end before the
+            // actual camera cut. Never journal or publish a storage-failed
+            // source. Export failure *after* verified capture can still retry.
+            segmentMissing(candidate, MissingCause.STORAGE_FAILED, millis,
+                    "Storage ran out before camera capture finished.");
+        } else if (candidate.cameraFault) {
+            segmentMissing(candidate, MissingCause.HARDWARE_FAILED, millis,
+                    "The camera was interrupted during capture.");
+        } else if (accepted && clip != null && candidate.file.length() > 0) {
             clips.add(clip);
         } else {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());

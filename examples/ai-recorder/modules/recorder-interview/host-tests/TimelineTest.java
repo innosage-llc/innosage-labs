@@ -38,6 +38,25 @@ public final class TimelineTest {
         }), "writer admission attempted");
         check(serviced.await(2, java.util.concurrent.TimeUnit.SECONDS) && cancelled.get() && !wrote.get(),
                 "late attachment cancels a pending writer before it can emit a picture");
+
+        // Attach in time. A blocked executor can resume after expiry even
+        // when the independent timer has not had a chance to run yet.
+        var queued = new CameraDeadline(1);
+        var stops = new java.util.concurrent.atomic.AtomicInteger();
+        var drained = new java.util.concurrent.CountDownLatch(1);
+        clock.set(295_000);
+        check(tasks.start(queued, clock::get, budget -> () -> stops::incrementAndGet),
+                "a pending writer has a timely handle");
+        check(!queued.closed() && stops.get() == 0, "attached while still in budget");
+        clock.set(300_000);
+        tasks.execute(() -> {
+            if (stops.get() != 1) wrote.set(true);
+            drained.countDown();
+        });
+        check(drained.await(2, java.util.concurrent.TimeUnit.SECONDS) && !wrote.get() && queued.closed(),
+                "queued activation observes expiry before CameraX can write; cleanup still drains");
+        queued.stop();
+        check(stops.get() == 1, "no double cancellation after the timer catches up");
     }
 
     public static void main(String[] args) throws Exception {
@@ -105,20 +124,11 @@ public final class TimelineTest {
                 "a user pause during a re-arm before the limit does not end the interview");
         check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 5001, Long.MAX_VALUE)
                 == SessionTimeline.MissingSegment.KEEP_PRIVATE, "unexpected start failure is not a deadline skip");
-        var shortTrack = new SessionTimeline.VideoCoverage(1000, 300_000, 30);
-        var truncated = new SessionTimeline.VideoCoverage(1000, 1_000_000, 30);
-        for (long pts : new long[]{0, 33_333, 66_666, 266_667}) {
-            shortTrack.add(pts);
-            truncated.add(pts);
-        }
-        check(!shortTrack.complete() && !truncated.complete(), "a readable prefix cannot vouch for the whole take");
-        var complete = new SessionTimeline.VideoCoverage(1000, 1_000_000, 30);
-        complete.add(0);
-        check(!complete.complete(), "a single frame is not two verified endpoints");
-        for (int i = 1; i < 28; i++) complete.add(i * 1_000_000L / 30);
-        complete.add(966_666);
-        complete.add(933_333);
-        check(complete.complete(), "allow reordered final pictures within one frame of the required span");
+        check(SessionTimeline.missingSegment(List.of(a), MissingCause.HARDWARE_FAILED, 0, 0, 5001, 5000)
+                == SessionTimeline.MissingSegment.KEEP_PRIVATE, "same worker ordering as Pause, but a hardware fault");
+        check(SessionTimeline.missingSegment(List.of(a), MissingCause.STORAGE_FAILED, 8192, 2000, 8000, 8000)
+                == SessionTimeline.MissingSegment.KEEP_PRIVATE,
+                "a readable two-second prefix and matching statistics cannot prove an eight-second take");
         var pieces = SessionTimeline.plan(12000, List.of(b, a));
         check(pieces.size() == 5, "initial, intersegment, and trailing black");
         check(pieces.get(0).black() && pieces.get(0).durationMs() == 20, "initial black");

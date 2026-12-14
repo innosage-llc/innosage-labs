@@ -28,7 +28,6 @@ import androidx.media3.transformer.VideoEncoderSettings;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
 
@@ -163,57 +162,6 @@ final class SessionExport {
             }
         } finally { black.recycle(); }
         return file;
-    }
-
-    // Only for an output CameraX flagged as a storage failure. The full
-    // composition and blackout checks still run before any movie is published.
-    static boolean readableVideo(File file, long requiredMs) {
-        if (file.length() == 0 || requiredMs <= 0) return false;
-        var extractor = new MediaExtractor();
-        try {
-            extractor.setDataSource(file.getAbsolutePath());
-            int video = -1;
-            for (int i = 0; i < extractor.getTrackCount(); i++) {
-                String mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
-                if (mime == null || !mime.startsWith("video/")) continue;
-                if (video != -1) return false;
-                video = i;
-            }
-            if (video < 0) return false;
-            MediaFormat track = extractor.getTrackFormat(video);
-            int fps = track.containsKey(MediaFormat.KEY_FRAME_RATE) ? track.getInteger(MediaFormat.KEY_FRAME_RATE) : 30;
-            if (fps < 15 || fps > 120 || !track.containsKey(MediaFormat.KEY_DURATION)) return false;
-            var coverage = new SessionTimeline.VideoCoverage(requiredMs, track.getLong(MediaFormat.KEY_DURATION), fps);
-            extractor.selectTrack(video);
-            int samples = 0;
-            ByteBuffer buffer = ByteBuffer.allocateDirect(1 << 20);
-            do {
-                long pts = extractor.getSampleTime(), bytes = extractor.getSampleSize();
-                if (pts < 0 || bytes <= 0 || bytes > (4 << 20)) return false;
-                if (samples == 0 && (extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) == 0) return false;
-                if (bytes > buffer.capacity()) buffer = ByteBuffer.allocateDirect(4 << 20);
-                buffer.clear();
-                if (extractor.readSampleData(buffer, 0) != bytes) return false;
-                coverage.add(pts);
-                samples++;
-            } while (extractor.advance());
-            if (!coverage.complete()) return false;
-            try (var reader = new MediaMetadataRetriever()) {
-                reader.setDataSource(file.getAbsolutePath());
-                // A closest-time lookup can return the same surviving picture
-                // twice. Require distinct indexed endpoints of the sampled track.
-                if (Integer.parseInt(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT))
-                        != samples) return false;
-                for (int index : new int[] {0, samples - 1}) {
-                    Bitmap frame = reader.getFrameAtIndex(index);
-                    if (frame == null) return false;
-                    frame.recycle();
-                }
-                return true;
-            }
-        } catch (RuntimeException | IOException invalid) {
-            return false;
-        } finally { extractor.release(); }
     }
 
     static long duration(File file) {

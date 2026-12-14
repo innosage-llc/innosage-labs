@@ -33,11 +33,20 @@ final class CameraDeadline {
         });
         private final ReentrantReadWriteLock admission = new ReentrantReadWriteLock(true);
 
+        // Published to readers by admission's write lock. Recorder may
+        // queue activation well before a worker becomes runnable.
+        private Runnable beforeWork = () -> {};
+
         @Override public void execute(Runnable task) {
             pool.execute(() -> {
                 var read = admission.readLock();
                 read.lock();
-                try { task.run(); }
+                try {
+                    beforeWork.run();
+                    // CameraX also dispatches its own cleanup here. Cancel
+                    // pending activation, never drop or reorder its tasks.
+                    task.run();
+                }
                 finally { read.unlock(); }
             });
         }
@@ -61,6 +70,7 @@ final class CameraDeadline {
                     // activation task can run until a late handle is stopped.
                     Runnable stop = invoke.get();
                     deadline.attach(stop, clock.getAsLong());
+                    beforeWork = () -> deadline.beforeWorker(clock);
                     return true;
                 }
                 throw new IllegalStateException("Camera preparation missed its duration budget");
@@ -92,14 +102,18 @@ final class CameraDeadline {
         stop.run();
     }
 
-    void stop() {
-        Runnable handle;
-        synchronized (this) {
-            if (closed) return;
-            closed = true;
-            handle = stopRecording;
-            stopRecording = null;
-        }
+    // A delayed timer must not allow a queued Recorder to activate on
+    // wake. Synchronize with cancellation all the way through stop() so
+    // even the closed-but-not-yet-cancelled window cannot admit work.
+    private synchronized void beforeWorker(LongSupplier clock) {
+        if (!closed && remaining(clock.getAsLong()) == 0) stop();
+    }
+
+    synchronized void stop() {
+        if (closed) return;
+        closed = true;
+        Runnable handle = stopRecording;
+        stopRecording = null;
         // Expiry can race with constructor assignment for a zero-length budget.
         if (scheduled != null) scheduled.cancel(false);
         if (handle != null) handle.run();

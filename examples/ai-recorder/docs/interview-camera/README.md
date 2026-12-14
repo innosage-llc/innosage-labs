@@ -12,8 +12,9 @@ If Android returns to Record after granting permission, tap **Add camera** again
 Recording uses the rear camera, needs at least 512 MiB free to start, and stops
 at five minutes, even if the phone sleeps across the limit. Saving may finish
 after wake; time with both inputs off stays black and silent. Each camera part
-gets only the remaining time. A separate timer stops the writer if the screen
-freezes. Android releases the preview on the UI thread: wait for the camera
+gets only the remaining time. A separate timer requests writer stop if the screen
+freezes, and queued camera work rechecks the deadline on wake. Android scheduling
+is not real-time. The preview closes on the UI thread: wait for the camera
 indicator to turn off before exposing anything sensitive. Finalizing a long
 take can require more free space.
 Denying camera access leaves audio recording available; **Mute mic** allows a
@@ -25,6 +26,9 @@ same take. An export already underway opens Library once when it finishes.
 If storage fills up or the process dies before the timing journal is ready,
 Recorder keeps incomplete sources private, even after a restart. **Retry save**
 is available only with complete audio, camera chunks and known pause times.
+If CameraX runs out of space during capture or reports a camera fault, a partial
+clip cannot prove what was recorded. Recorder keeps it private and offers
+**Back to Record**, not a misleading save or retry.
 If the app asks you to keep it open, free space without closing it, then retry.
 After a restart, a missing timeline cannot be safely reconstructed. Use
 **Back to Record** to leave a pending save without deleting its sources.
