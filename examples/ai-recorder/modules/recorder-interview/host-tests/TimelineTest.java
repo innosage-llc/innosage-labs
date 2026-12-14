@@ -7,6 +7,39 @@ import java.util.List;
 public final class TimelineTest {
     static void check(boolean pass, String rule) { if (!pass) throw new AssertionError(rule); }
 
+    private static void writerAdmission() throws Exception {
+        var tasks = new CameraDeadline.WriterTasks();
+        var clock = new java.util.concurrent.atomic.AtomicLong(295_000);
+        var before = new CameraDeadline(clock.get());
+        check(!tasks.start(before, clock::get, remaining -> {
+            clock.set(300_001);
+            before.stop();
+            return () -> { throw new AssertionError("submitted after pre-start cutoff"); };
+        }), "a cut at the last preparation boundary prevents start");
+
+        clock.set(295_000);
+        var delayed = new CameraDeadline(clock.get());
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var wrote = new java.util.concurrent.atomic.AtomicBoolean();
+        var serviced = new java.util.concurrent.CountDownLatch(1);
+        check(tasks.start(delayed, clock::get, budget -> {
+            if (budget == 5000) clock.set(299_000);
+            return () -> {
+                check(budget <= 1000, "a slow preparation cannot leave the old five-second budget");
+                tasks.execute(() -> {
+                    if (!cancelled.get()) wrote.set(true);
+                    serviced.countDown();
+                });
+                // CameraX has queued activation; start has not returned a handle.
+                clock.set(300_001);
+                delayed.stop();
+                return () -> cancelled.set(true);
+            };
+        }), "writer admission attempted");
+        check(serviced.await(2, java.util.concurrent.TimeUnit.SECONDS) && cancelled.get() && !wrote.get(),
+                "late attachment cancels a pending writer before it can emit a picture");
+    }
+
     public static void main(String[] args) throws Exception {
         check(CameraDeadline.remaining(0) == 300_000 && CameraDeadline.remaining(295_000) == 5000
                 && CameraDeadline.remaining(305_000) == 0, "resume uses only the original remaining budget");
@@ -41,6 +74,7 @@ public final class TimelineTest {
         check(SessionTimeline.capturedClip(new File("late"), 300_010, 500, 300_510) == null,
                 "a timestamp beyond the cut cannot authorize even one picture");
 
+        writerAdmission();
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);
         var b = new SessionTimeline.Segment(new File("b.mp4"), 8000, 11990);
         for (long cutMs : new long[] { Long.MAX_VALUE, 300_000 }) {
@@ -71,6 +105,20 @@ public final class TimelineTest {
                 "a user pause during a re-arm before the limit does not end the interview");
         check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 5001, Long.MAX_VALUE)
                 == SessionTimeline.MissingSegment.KEEP_PRIVATE, "unexpected start failure is not a deadline skip");
+        var shortTrack = new SessionTimeline.VideoCoverage(1000, 300_000, 30);
+        var truncated = new SessionTimeline.VideoCoverage(1000, 1_000_000, 30);
+        for (long pts : new long[]{0, 33_333, 66_666, 266_667}) {
+            shortTrack.add(pts);
+            truncated.add(pts);
+        }
+        check(!shortTrack.complete() && !truncated.complete(), "a readable prefix cannot vouch for the whole take");
+        var complete = new SessionTimeline.VideoCoverage(1000, 1_000_000, 30);
+        complete.add(0);
+        check(!complete.complete(), "a single frame is not two verified endpoints");
+        for (int i = 1; i < 28; i++) complete.add(i * 1_000_000L / 30);
+        complete.add(966_666);
+        complete.add(933_333);
+        check(complete.complete(), "allow reordered final pictures within one frame of the required span");
         var pieces = SessionTimeline.plan(12000, List.of(b, a));
         check(pieces.size() == 5, "initial, intersegment, and trailing black");
         check(pieces.get(0).black() && pieces.get(0).durationMs() == 20, "initial black");

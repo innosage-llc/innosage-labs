@@ -1,8 +1,14 @@
 package co.innosage.recorderinterview;
 
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.LongFunction;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /** One monotonic stop per segment. The timer retains only its own recording. */
 final class CameraDeadline {
@@ -12,6 +18,55 @@ final class CameraDeadline {
         return thread;
     });
     static { timer.setRemoveOnCancelPolicy(true); }
+
+    /**
+     * CameraX 1.5.1 posts activation to Recorder's executor; stop() can cancel
+     * a pending recording before that activation runs. Hold only this writer's
+     * tasks until its handle is attached to the deadline, or cancelled. No
+     * main-thread lock, detached timer or promise of real-time sensor closure.
+     */
+    static final class WriterTasks implements Executor {
+        private static final Executor pool = Executors.newFixedThreadPool(4, task -> {
+            Thread thread = new Thread(task, "recorder-camera-worker");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private final ReentrantReadWriteLock admission = new ReentrantReadWriteLock(true);
+
+        @Override public void execute(Runnable task) {
+            pool.execute(() -> {
+                var read = admission.readLock();
+                read.lock();
+                try { task.run(); }
+                finally { read.unlock(); }
+            });
+        }
+
+        // Called only on the independent start worker, never on CameraX or
+        // main. prepare() binds immutable duration options. Refresh any stale
+        // budget; a slow first preparation must not extend a late resume.
+        boolean start(CameraDeadline deadline, LongSupplier clock, LongFunction<Supplier<Runnable>> prepare) {
+            var barrier = admission.writeLock();
+            barrier.lock();
+            try {
+                for (long reserve : new long[] {0, 1, 5, 33}) {
+                    long left = remaining(clock.getAsLong());
+                    if (left == 0 || deadline.closed()) return false;
+                    long budget = Math.max(1, left - reserve);
+                    var invoke = prepare.apply(budget);
+                    long available = remaining(clock.getAsLong());
+                    if (available == 0 || deadline.closed()) return false;
+                    if (budget > available) continue;
+                    // Even if the caller is descheduled inside start(), no
+                    // activation task can run until a late handle is stopped.
+                    Runnable stop = invoke.get();
+                    deadline.attach(stop, clock.getAsLong());
+                    return true;
+                }
+                throw new IllegalStateException("Camera preparation missed its duration budget");
+            } finally { barrier.unlock(); }
+        }
+    }
 
     private final ScheduledFuture<?> scheduled;
     private boolean closed;

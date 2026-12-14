@@ -45,6 +45,33 @@ final class SessionTimeline {
         return cut == Long.MAX_VALUE ? MissingSegment.KEEP_PRIVATE : MissingSegment.PAUSED;
     }
 
+    // Only for CameraX's insufficient-storage outcome. The container's
+    // duration can outlive its readable video. Accept at most the final
+    // sample's own frame period and use PTS extrema, not decode order.
+    static final class VideoCoverage {
+        private final long requiredUs, durationUs, frameUs;
+        private long first = Long.MAX_VALUE, last = -1;
+        private int samples;
+
+        VideoCoverage(long requiredMs, long durationUs, int fps) {
+            this.requiredUs = requiredMs * 1000;
+            this.durationUs = durationUs;
+            this.frameUs = (1_000_000L + fps - 1) / fps;
+        }
+
+        void add(long ptsUs) {
+            first = Math.min(first, ptsUs);
+            last = Math.max(last, ptsUs);
+            samples++;
+        }
+
+        boolean complete() {
+            return requiredUs > 0 && durationUs >= requiredUs && samples >= 2
+                    && first >= 0 && first < frameUs && last > first && last <= durationUs
+                    && last - first >= requiredUs - frameUs;
+        }
+    }
+
     static final class Segment {
         final File file;
         final long startMs, endMs;

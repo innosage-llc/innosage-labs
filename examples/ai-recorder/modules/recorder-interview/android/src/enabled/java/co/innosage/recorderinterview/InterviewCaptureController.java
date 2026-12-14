@@ -82,6 +82,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private Preview preview;
     private PreviewView previewSurface;
     private VideoCapture<Recorder> capture;
+    private CameraDeadline.WriterTasks writerTasks;
     private Observer<CameraState> hardwareObserver;
     private FrameLayout viewport;
 
@@ -296,7 +297,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 viewport.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
                 preview = new Preview.Builder().build();
                 preview.setSurfaceProvider(view.getSurfaceProvider());
-                capture = VideoCapture.withOutput(new Recorder.Builder().setQualitySelector(
+                writerTasks = new CameraDeadline.WriterTasks();
+                capture = VideoCapture.withOutput(new Recorder.Builder().setExecutor(writerTasks).setQualitySelector(
                         QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))).build());
                 int rotation = currentRotation();
                 int outputRotation = phase == Phase.CAPTURING && takeRotation >= 0 ? takeRotation : rotation;
@@ -510,31 +512,27 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         cameraText = "Starting";
         final long origin = startMs;
         final var recorder = capture.getOutput();
+        final var tasks = writerTasks;
         final var context = host.getApplicationContext();
         // Neither starting the writer nor attaching its pre-armed deadline may
         // wait for the UI thread. Only the controller thread can change state.
         new Thread(() -> {
             try {
-                long remaining = CameraDeadline.remaining(SystemClock.elapsedRealtime() - origin);
-                if (remaining == 0 || next.deadline.closed()) {
-                    handler.post(() -> segmentNotStarted(next, MissingCause.SKIPPED_BEFORE_START));
-                    return;
-                }
-                var options = new FileOutputOptions.Builder(next.file).setDurationLimitMillis(remaining).build();
-                var pending = recorder.prepareRecording(context, options);
-                if (next.deadline.closed() || CameraDeadline.remaining(SystemClock.elapsedRealtime() - origin) == 0) {
-                    handler.post(() -> segmentNotStarted(next, MissingCause.SKIPPED_BEFORE_START));
-                    return;
-                }
-                var recording = pending.start(Runnable::run, event -> {
-                    // Stamp at CameraX dispatch, not whenever a stalled main
-                    // queue eventually processes Start. No Activity work here.
-                    if (event instanceof VideoRecordEvent.Start || event instanceof VideoRecordEvent.Finalize) {
-                        long at = SystemClock.elapsedRealtime() - origin;
-                        handler.post(() -> cameraEvent(next, event, at));
-                    }
+                boolean submitted = tasks.start(next.deadline, () -> SystemClock.elapsedRealtime() - origin, budget -> {
+                    var options = new FileOutputOptions.Builder(next.file).setDurationLimitMillis(budget).build();
+                    var pending = recorder.prepareRecording(context, options);
+                    return () -> {
+                        var recording = pending.start(Runnable::run, event -> {
+                            // Stamp at CameraX dispatch, not UI delivery.
+                            if (event instanceof VideoRecordEvent.Start || event instanceof VideoRecordEvent.Finalize) {
+                                long at = SystemClock.elapsedRealtime() - origin;
+                                handler.post(() -> cameraEvent(next, event, at));
+                            }
+                        });
+                        return recording::stop;
+                    };
                 });
-                next.deadline.attach(recording::stop, SystemClock.elapsedRealtime() - origin);
+                if (!submitted) handler.post(() -> segmentNotStarted(next, MissingCause.SKIPPED_BEFORE_START));
             } catch (RuntimeException broken) {
                 Log.w(TAG, "Could not start local segment", broken);
                 handler.post(() -> segmentNotStarted(next, MissingCause.START_FAILED));
@@ -592,7 +590,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             if (phase == Phase.CAPTURING) finishRecording();
             else if (gate.wanted()) disableCamera();
             new Thread(() -> {
-                boolean usable = clip != null && SessionExport.readableVideo(candidate.file);
+                boolean usable = clip != null && SessionExport.readableVideo(candidate.file, clip.endMs - clip.startMs);
                 handler.post(() -> {
                     if (take != candidate) return;
                     if (usable) clips.add(clip);
