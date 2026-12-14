@@ -1,5 +1,5 @@
 import { recorderDatabase, transaction } from './browserDatabase.web';
-import { fileNameFromURI, readMeetingEntry } from './meetingLibrary.web';
+import { canUseSavedAudio, fileNameFromURI, readMeetingEntry } from './meetingLibrary.web';
 import { openRecordingFile } from './recorderFiles.web';
 import { downloadSelection } from './videoDownload.web';
 import type { Asset, Source } from './meetingPackage';
@@ -7,7 +7,8 @@ import type { Asset, Source } from './meetingPackage';
 export async function openMedia(source: Source) {
   const uri = source.uri!;
   const recording = await openRecordingFile(uri);
-  const { name, content, videos } = await readMeetingEntry(uri, { playback: true });
+  const entry = await readMeetingEntry(uri, { playback: true });
+  const { name, content, videos } = entry;
   const assets: Asset[] = [];
   for (const kind of ['screen', 'camera'] as const) {
     const blob = videos?.[kind];
@@ -15,7 +16,7 @@ export async function openMedia(source: Source) {
     assets.push({ kind, blob, name: kind + (blob.type.startsWith('video/mp4') ? '.mp4' : blob.type === 'video/quicktime' ? '.mov' : '.webm'),
       label: (kind === 'screen' ? 'Screen' : 'Camera') + ' · includes audio', bytes: blob.size });
   }
-  if (content.size) assets.push({ kind: 'audio', name: 'audio.' + name.split('.').pop(), label: 'Audio',
+  if (canUseSavedAudio(entry)) assets.push({ kind: 'audio', name: 'audio.' + name.split('.').pop(), label: 'Audio',
     blob: content, bytes: content.size });
   if (!assets.length) throw Error();
   return { recording, owner: name, assets };

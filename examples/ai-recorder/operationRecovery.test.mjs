@@ -6,6 +6,33 @@ import { freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } from './operationRecovery.ts';
+import { confirmRecoveryCopyUpload, localAudioRecoveryPolicy } from './localAudioRecoveryPolicy.ts';
+
+test('legacy imported audio recovery distinguishes known reservations, ambiguous providers and terminal jobs', () => {
+  const base = { unverified: true, loading: false, bound: true, openAI: false, earlierService: false,
+    statusUnknown: false, terminal: false, complete: false, unsavedResult: false };
+  const policy = patch => localAudioRecoveryPolicy({ ...base, ...patch });
+  // Free and Pro use the same observed status contract. A stale RESERVED
+  // read with an unknown current status does not clear the in-place hold.
+  assert.deepEqual(policy({ state: 'RESERVED' }), { blocked: true, copy: 'reserved' });
+  assert.deepEqual(policy({ state: 'RESERVED', statusUnknown: true }), { blocked: true });
+  for (const state of ['UPLOADING', 'QUEUED', 'PROCESSING', undefined]) {
+    assert.deepEqual(policy({ state }), { blocked: true });
+  }
+  assert.deepEqual(policy({ openAI: true }), { blocked: true, copy: 'unconfirmed' });
+  assert.deepEqual(policy({ openAI: true, statusUnknown: true }), { blocked: true, copy: 'unconfirmed' });
+  assert.deepEqual(policy({ openAI: true, unsavedResult: true }), { blocked: true });
+  assert.deepEqual(policy({ openAI: true, bound: false }), { blocked: false });
+  assert.deepEqual(policy({ earlierService: true, bound: false }), { blocked: true, copy: 'unconfirmed' });
+  assert.deepEqual(policy({ terminal: true }), { blocked: false });
+  assert.deepEqual(policy({ complete: true }), { blocked: false });
+  assert.deepEqual(policy({ unverified: false, state: 'RESERVED' }), { blocked: true });
+  assert(confirmRecoveryCopyUpload(true, undefined, false, false));
+  assert(confirmRecoveryCopyUpload(true, 'new-copy-id', true, false));
+  assert(confirmRecoveryCopyUpload(true, 'openai-copy-id', false, true));
+  assert(!confirmRecoveryCopyUpload(true, 'confirmed-same-service-id', false, false));
+  assert(!confirmRecoveryCopyUpload(false, undefined, false, true));
+});
 
 test('the deadline rejects a status read even if its transport ignores cancellation', async () => {
   const owner = new AbortController();
@@ -248,7 +275,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 test('explicit submission checks known tier limits before access or upload, not on local import', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false, rejectBoundAudio = false }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
@@ -261,9 +288,15 @@ test('explicit submission checks known tier limits before access or upload, not 
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
-      paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers,
+      paidOperation: resumed && usePro ? { lane: 'pro', id: operationId, sourceBytes: size } : undefined,
+      job: state ? { state } : undefined, identifySpeakers,
       recording, unsavedOpenAI: undefined, committedResult: async () => undefined,
-      workspace: preparedSize === undefined ? undefined : { web: { prepareAudio: async () => { events.push('extract'); return audio; } } },
+      workspace: preparedSize === undefined ? undefined : { web: { prepareAudio: async (_signal, resumeBoundAudio) => {
+        events.push('extract');
+        assert.equal(resumeBoundAudio, !!resumed && state === 'RESERVED');
+        if (rejectBoundAudio && resumeBoundAudio) throw new Error('Existing audio operation is bound.');
+        return audio;
+      } } },
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       gatewayAvailable: id => id === service && available, freeRecordingLimit,
       recordingDurationMillis: async file => { assert.equal(file, audio); return duration; },
@@ -304,6 +337,9 @@ test('explicit submission checks known tier limits before access or upload, not 
     assert.deepEqual((await run({ service, state: 'QUEUED', resumed: true, preparedSize: 1234 })).events, []);
     const retry = await run({ service, state: 'RESERVED', resumed: true });
     assert.deepEqual(retry.events, ['restore', ['save', retry.prior], ['upload', retry.prior]]);
+    const legacyPaid = await run({ service, state: 'RESERVED', resumed: true, usePro: true,
+      preparedSize: 1234, rejectBoundAudio: true });
+    assert.deepEqual(legacyPaid.events, ['extract', 'Existing audio operation is bound.']);
   }
   const publicUpload = await run({ service: 'production', publicStore: true });
   const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...publicUpload.guest };
@@ -314,6 +350,59 @@ test('explicit submission checks known tier limits before access or upload, not 
   const bridge = await run({ service: 'staging', stagingInterviewBridge: true });
   const stageOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...bridge.guest };
   assert.deepEqual(bridge.events, ['guest', ['save', stageOperation], ['upload', stageOperation]]);
+});
+
+test('verified offline recovery copy is idempotent and never changes the reserved original', async () => {
+  const component = await readFile(new URL('./importedVideoAudio.web.ts', import.meta.url), 'utf8');
+  const body = component.slice(component.indexOf('export async function makeVerifiedAudioRecoveryCopy')).replace('export ', '');
+  const sourceName = 'Import-1234-old-fixture.m4a';
+  const original = { name: sourceName, label: 'Reserved.mov', durationMillis: 3000,
+    content: new Blob(['reserved old bytes']), videos: { camera: new Blob(['original video']) } };
+  const copyName = 'Recording-1234-old-fixture-verified-audio.m4a';
+  const rows = new Map([[sourceName, original], [sourceName + '.original.txt', { content: 'Existing result' }]]);
+  const safe = new Blob(['verified visible audio']);
+  let derives = 0;
+  let deleteBeforeSave = false;
+  const dependencies = {
+    readMeetingEntry: async () => original, recordingPrefix: 'recorder-local:/recordings/',
+    missingVideo: 'Missing original', storageError: 'Could not save audio',
+    deriveImportedAudio: async camera => {
+      assert.equal(camera, original.videos.camera);
+      derives++;
+      if (deleteBeforeSave) rows.delete(sourceName);
+      return { content: safe, audioDurationMillis: 1000, subtitleOffsetMs: 250, subtitleVideoDurationMs: 3000 };
+    },
+    transaction: async (_store, _mode, action, signal) => {
+      const pending = [];
+      const files = {
+        get(name) { const request = { result: rows.get(name) }; pending.push(request); return request; },
+        add(value, name) { assert(!rows.has(name)); rows.set(name, value); },
+        transaction: { abort() { throw new Error('aborted'); } },
+      };
+      signal.throwIfAborted();
+      const result = action(files);
+      while (pending.length) pending.shift().onsuccess?.();
+      return result.result;
+    },
+  };
+  const copy = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
+  const signal = new AbortController().signal;
+  const first = await copy('source', signal);
+  assert.deepEqual(await copy('source', signal), first);
+  assert.equal(derives, 1);
+  assert.equal(first.uri, dependencies.recordingPrefix + copyName);
+  assert.equal(rows.get(sourceName), original);
+  assert.equal(rows.get(sourceName + '.original.txt').content, 'Existing result');
+  assert.deepEqual(rows.get(copyName), { name: copyName, label: 'Reserved (verified audio).m4a',
+    content: safe, audioDurationMillis: 1000, durationMillis: 1000, subtitleOffsetMs: 250,
+    subtitleVideoDurationMs: 3000, recordedAt: null, audioRecoveryFor: sourceName });
+  rows.set(copyName, { name: copyName, content: original.content });
+  await assert.rejects(() => copy('source', signal), /Could not save audio/);
+  assert.equal(rows.get(copyName).content, original.content);
+  rows.delete(copyName);
+  deleteBeforeSave = true;
+  await assert.rejects(() => copy('source', signal), /Could not save audio/);
+  assert.equal(rows.has(copyName), false);
 });
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
@@ -424,7 +513,23 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
     await restore();
     assert.deepEqual(events, committed ? ['result', 'ready'] : ['read-job', 'offer-copy', 'blocked']);
   }
-  assert.match(component, /: earlierServiceJob \? \(\s*<RetranscribeAction earlierService[^>]*onPress=\{\(\) => prepareCopy\(\)\}/);
+  const copyBranch = component.slice(component.indexOf(': earlierServiceJob ? ('), component.indexOf(') : isOpenAI ? (', component.indexOf(': earlierServiceJob ? (')));
+  assert.match(copyBranch, /onCopyRecording \? <RetranscribeAction earlierService[^>]*onPress=\{\(\) => prepareCopy\(\)\} \/> : null/);
+  const prepare = component.slice(component.indexOf('async function prepareCopy('), component.indexOf('  const canGoBack'));
+  for (const allowed of [false, true]) {
+    const copies = [];
+    const dependencies = {
+      onCopyRecording: allowed ? async revision => { copies.push(revision); } : undefined,
+      copying: { current: false }, exportPending: { current: false }, workspace: undefined,
+      busy: false, summaryLocked: false, dirty: false, editingReader: false, showOriginal: false, showSummaryTools: false,
+      setPreparingCopy() {}, setMessage() {},
+    };
+    const openCopy = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(prepare) + ')')(...Object.values(dependencies));
+    // No job/submit dependencies are available to the earlier-service action.
+    await openCopy();
+    assert.deepEqual(copies, allowed ? [undefined] : []);
+    assert.equal(dependencies.copying.current, false);
+  }
 });
 
 test('pending deletion leaves transcript restore and submission in local recovery', async () => {

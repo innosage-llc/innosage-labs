@@ -7,6 +7,7 @@ import { recordingButtonSizing } from './recording-button-sizing';
 import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 import type { ReaderControls } from './reader-controls';
+import type { LocalAudioCopy } from '../localAudioRecoveryPolicy';
 
 export type RecordingPane = 'transcript' | 'summary';
 export type WebRecordingNavigation = {
@@ -17,7 +18,8 @@ export type WebRecordingNavigation = {
 };
 
 export type WebRecordingPresentation = {
-  prepareAudio?(signal: AbortSignal): Promise<import('../recorderFiles').File>;
+  prepareAudio?(signal: AbortSignal, resumeBoundAudio: boolean): Promise<import('../recorderFiles').File>;
+  audioNeedsProof?: boolean;
   registerNavigation(navigation: WebRecordingNavigation): () => void;
   renderDetail(props: {
     title: string;
@@ -25,6 +27,7 @@ export type WebRecordingPresentation = {
     backLabel: string;
     backDisabled?: boolean;
     readerControls?: ReaderControls;
+    localAudioOperation?: { id?: string; blocked: boolean; copy?: LocalAudioCopy };
     workspaceHeader?: { metadata: string; player: ReactNode; share: RecordingWorkspace['share'] };
     children: ReactNode;
   }): ReactNode;

@@ -5,8 +5,10 @@ import { audioShareFilename } from './audioShareFilename';
 import { openBrowserRecording } from './browserRecording.web';
 import { downloadSelection, downloadVideos } from './videoDownload.web';
 import { SmallerVideo, VideoPreview, videoSize } from './ui/SmallerVideo.web';
-import { prepareImportedAudio } from './importedVideoAudio.web';
-import { canTranscribeVideoAudio, readMeetingEntry, recordingPrefix, type VideoSources } from './meetingLibrary.web';
+import { boundAudioMessage, makeVerifiedAudioRecoveryCopy, prepareImportedAudio } from './importedVideoAudio.web';
+import { canTranscribeVideoAudio, canUseSavedAudio, readMeetingEntry, recordingPrefix, unverifiedVideoAudio, type VideoSources } from './meetingLibrary.web';
+import { runRecordingSubmit } from './recordingSubmit.web';
+import type { LocalAudioCopy } from './localAudioRecoveryPolicy';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
 import { WebRecordingDetailShell, WebRecordingTabs, WebVideoPreview } from './ui/web-recording-detail.web';
@@ -35,6 +37,7 @@ type DetailProps = {
   onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
   registerNavigation: WebRecordingPresentation['registerNavigation'];
   onVideoSaved(uri: string): Promise<void>;
+  onLibraryRefresh(): Promise<void>;
 };
 
 export function BrowserRecordingDetail(props: DetailProps) {
@@ -45,17 +48,26 @@ export function BrowserRecordingDetail(props: DetailProps) {
 
 // Imported videos play their embedded sound against the movie clock. Local
 // audio preparation belongs to the explicit submission, never to playback.
-function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
+function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, onCopy, onDelete, onVideoSaved,
+  onLibraryRefresh, registerNavigation }: DetailProps) {
   const [entry, setEntry] = useState<Awaited<ReturnType<typeof readMeetingEntry>>>();
   const [file, setFile] = useState<File>();
   const [error, setError] = useState('');
+  const [audioNotice, setAudioNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [audioPreparing, setAudioPreparing] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const player = useRef<HTMLVideoElement>(null);
-  const locked = disabled || deleting || busy;
+  const audioRepair = useRef<AbortController | undefined>(undefined);
+  const locked = disabled || deleting || busy || audioPreparing;
   const backLabel = 'Back to Library';
   const source = entry?.videos?.camera;
   function pause() { player.current?.pause(); }
+  useEffect(() => () => {
+    const controller = audioRepair.current;
+    audioRepair.current = undefined;
+    controller?.abort();
+  }, []);
   useEffect(() => {
     if (!file) return registerNavigation({
       canSwitch: () => !locked, backLabel, backDisabled: locked,
@@ -66,7 +78,7 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
     let current = true;
     void Promise.all([readMeetingEntry(recording.uri, { playback: true }), openBrowserRecording(recording.uri)])
       .then(([saved, local]) => {
-        if (!saved.videos?.camera.size) throw Error();
+        if (!saved.videos?.camera?.size) throw Error();
         if (current) { setEntry(saved); setFile(local); }
       }).catch(() => { if (current) setError('Could not open the saved video.'); });
     return () => { current = false; };
@@ -84,6 +96,41 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
     setError('');
     void downloadSelection(name, [[name, blob]]).catch(() => setError('Download failed. Please try again.'));
   }
+  const verifiedAudio = canUseSavedAudio(entry);
+  async function repairAudio(operation: { id?: string; blocked: boolean; copy?: LocalAudioCopy }) {
+    if (!entry || locked || (operation.blocked && !operation.copy) || audioRepair.current) return;
+    const controller = new AbortController();
+    audioRepair.current = controller;
+    setAudioPreparing(true);
+    setError('');
+    setAudioNotice('');
+    pause();
+    try {
+      if (operation.copy) {
+        // A fresh local row is the only safe route for an already-bound upload.
+        // The UI does not open or transcribe the copy on the user's behalf.
+        const copy = await makeVerifiedAudioRecoveryCopy(recording.uri, controller.signal);
+        await onLibraryRefresh().catch(() => {});
+        if (!controller.signal.aborted) setAudioNotice(copy.label + ' is saved in Library. Your previous transcription was not changed.');
+        return;
+      }
+      const held = await runRecordingSubmit('transcription.' + entry.name, operation.id, async () => {
+        const prepared = await prepareImportedAudio(recording.uri, controller.signal);
+        const local = await openBrowserRecording(recording.uri);
+        controller.signal.throwIfAborted();
+        setEntry(prepared);
+        setFile(local);
+      });
+      if (!held && !controller.signal.aborted) setError(boundAudioMessage);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not prepare audio on this device.');
+    } finally {
+      if (audioRepair.current === controller) {
+        audioRepair.current = undefined;
+        setAudioPreparing(false);
+      }
+    }
+  }
   const preview = <div className="recorder-imported-video">
     <VideoPreview file={source} player={player} />
     <div role="status">{entry.originalVideoBytes
@@ -91,7 +138,7 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
       : 'Original ' + recording.label.split('.').pop()?.toUpperCase() + ' · ' + videoSize(source.size)}</div>
   </div>;
   return <Transcript recording={file} recordingTitle={recording.label} recordingSummary={recording}
-    onClose={onBack} backLabel={backLabel} onCopyRecording={entry.content.size ? onCopy : undefined}
+    onClose={onBack} backLabel={backLabel} onCopyRecording={verifiedAudio ? onCopy : undefined}
     audioSubmissionBlocked={locked} workspace={{
       player: preview, pause, duration: entry.audioDurationMillis ? entry.audioDurationMillis / 1000 : recording.durationSeconds,
       seekTo: time => {
@@ -104,12 +151,12 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
       remove: () => { pause(); onDelete(); }, disabled: locked, message: message || error,
       web: {
         registerNavigation,
-        async prepareAudio(signal) {
+        audioNeedsProof: !verifiedAudio,
+        async prepareAudio(signal, resumeBoundAudio) {
           pause();
-          const prepared = await prepareImportedAudio(recording.uri, signal);
+          const prepared = await prepareImportedAudio(recording.uri, signal, resumeBoundAudio);
           signal.throwIfAborted();
-          setEntry(previous => previous && { ...previous, content: prepared.content,
-            audioDurationMillis: prepared.audioDurationMillis, subtitleOffsetMs: prepared.subtitleOffsetMs });
+          setEntry(prepared);
           return openBrowserRecording(recording.uri);
         },
         renderTabs: props => <WebRecordingTabs {...props} />,
@@ -117,9 +164,24 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
           videoActions={<>
             <SmallerVideo source={source} title={recording.label} duration={recording.durationSeconds}
               disabled={props.workspaceHeader?.share.disabled} pause={pause} onBusy={setBusy} onSaved={onVideoSaved} />
-            {entry.content.size > 0 && <ActionButton title="Download audio" variant="outlined" icon="download"
+            {verifiedAudio ? <ActionButton title="Download audio" variant="outlined" icon="download"
               fullWidth={false} disabled={props.workspaceHeader?.share.disabled}
-              onPress={() => download(recording.label.replace(/\.[^.]+$/, '.m4a'), entry.content)} />}
+              onPress={() => download(recording.label.replace(/\.[^.]+$/, '.m4a'), entry.content)} />
+              : props.localAudioOperation && (entry.content.size > 0 || props.localAudioOperation.copy) ? <>
+                <p>{props.localAudioOperation.copy === 'reserved'
+                  ? 'This reserved transcription cannot resume with verified audio. Create a local copy instead; nothing is uploaded.'
+                  : props.localAudioOperation.copy === 'unconfirmed'
+                    ? 'The app cannot verify whether the earlier submission succeeded. Create a local copy without changing that submission or uploading anything.'
+                    : props.localAudioOperation.blocked ? boundAudioMessage : unverifiedVideoAudio}</p>
+                {audioPreparing ? <ActionButton title="Cancel audio preparation" variant="outlined" fullWidth={false}
+                  onPress={() => audioRepair.current?.abort()} />
+                  : <ActionButton title={props.localAudioOperation.copy ? 'Create verified audio copy' : 'Prepare audio for export'}
+                    variant="outlined" fullWidth={false}
+                    disabled={props.workspaceHeader?.share.disabled ||
+                      (props.localAudioOperation.blocked && !props.localAudioOperation.copy)}
+                    onPress={() => { if (props.localAudioOperation) void repairAudio(props.localAudioOperation); }} />}
+                {audioNotice ? <p role="status">{audioNotice}</p> : null}
+              </> : null}
           </>} />,
       },
     }} />;

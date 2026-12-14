@@ -22,7 +22,18 @@ try {
   ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=16',
     '-f', 'lavfi', '-i', 'sine=frequency=620:sample_rate=48000:duration=16',
     '-vf', "drawbox=enable='between(t,2,12)':x=0:y=0:w=iw:h=ih:c=black:t=fill",
-    '-c:v', 'libx264', '-profile:v', 'baseline', '-crf', '8', '-g', '30', '-c:a', 'aac', '-b:a', '96k', source);
+    // The test below requires bit-identical AAC. Edited AAC is a separate
+    // local-render scenario in library-import-edits-web.mjs. The no-edit AAC
+    // stream includes one priming packet. Trim 1024 input samples and
+    // offset input PTS so the first encoded AAC packet begins at zero
+    // without shifting AVC. Both unedited tracks must end at exactly 16s.
+    '-af', 'atrim=end_sample=766976,asetpts=PTS+1024',
+    '-c:v', 'libx264', '-profile:v', 'baseline', '-crf', '8', '-g', '30', '-c:a', 'aac', '-b:a', '96k', '-use_editlist', '0', source);
+  const fixtureClocks = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries',
+    'stream=codec_type,start_time,duration:format=duration', '-of', 'json', source], {encoding:'utf8'}));
+  assert.deepEqual(fixtureClocks.streams.map(x=>[x.codec_type,x.start_time,x.duration]),
+    [['video','0.000000','16.000000'],['audio','0.000000','16.000000']]);
+  assert.equal(fixtureClocks.format.duration,'16.000000');
   const page = await browser.newPage({ acceptDownloads: true });
   page.setDefaultTimeout(20000);
   const errors = [];
@@ -175,7 +186,8 @@ try {
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, ...args) {
-      if (this.name === 'files' && value.videos && value.content.size) {
+      if (this.name === 'files' && ((value.videos && value.content.size) ||
+        (value.name?.endsWith('.prepared-audio') && value.content.size))) {
         IDBObjectStore.prototype.put = put;
         throw new DOMException('Test quota', 'QuotaExceededError');
       }
