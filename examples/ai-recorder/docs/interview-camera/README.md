@@ -16,6 +16,12 @@ take can require more free space.
 Denying camera access leaves audio recording available; **Mute mic** allows a
 video without microphone input. Opening a saved video never submits it.
 
+If Android recreates the screen during capture or just after Stop, Recorder
+closes the inputs. After both sources finish, use **Retry save** to finish the
+same take. An export already underway can finish without a duplicate. If the
+entire process dies before the timing journal is ready, the original stopped
+sources remain private; Recorder cannot reconstruct missing pause times.
+
 To make subtitles, open **Library → Camera video → Transcribe audio**. This
 prepares a local audio copy with the original movie timing. If Android stops
 during preparation, reopen the video and tap **Transcribe audio** again.

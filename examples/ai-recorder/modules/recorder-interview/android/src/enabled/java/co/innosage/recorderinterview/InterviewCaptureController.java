@@ -47,13 +47,17 @@ import java.util.function.Consumer;
 
 /** Main-thread controller. The Android lifecycle, not the JS wall clock, owns sensor closure. */
 @UnstableApi
-final class InterviewCaptureController {
+final class InterviewCaptureController implements StopHandoff.Receiver {
     private static final String TAG = "RecorderInterview";
     private enum Phase { READY, CAPTURING, SAVING }
     // Only touched by the main-thread controller. An Activity replacement cannot
     // race the verify/remux worker for the same durable draft.
     private static final HashSet<String> exportsInFlight = new HashSet<>();
     private static boolean scannedInterrupted;
+    // Only one controller captures. A replacement waits for a stopped take,
+    // never alongside it. This slot contains no strong Activity reference.
+    private static StopHandoff pendingStop;
+    private StopHandoff detachedStop;
 
     private final ComponentActivity host;
     private final Consumer<Map<String, Object>> onChange;
@@ -134,6 +138,13 @@ final class InterviewCaptureController {
         }
         displays = host.getSystemService(DisplayManager.class);
         if (displays != null) displays.registerDisplayListener(displayChanges, handler);
+        if (pendingStop != null) {
+            phase = Phase.SAVING;
+            stoppedMs = pendingStop.durationMs;
+            note = "Finishing the stopped recording…";
+            pendingStop.attach(this);
+            return;
+        }
         var retained = store.recover();
         if (retained != null) {
             if (store.findSaved(retained.id) != null) {
@@ -141,17 +152,41 @@ final class InterviewCaptureController {
                 // already sees the file; a second commit or duplicate row would be wrong.
                 store.clearDraft(retained.directory);
             } else {
-                sessionDir = retained.directory;
-                audioFile = retained.audio;
-                clips.addAll(retained.clips);
-                stoppedMs = retained.durationMillis;
-                outputId = retained.id;
-                portrait = retained.portrait;
-                journaled = true;
-                canRetry = true;
+                restoreDraft(retained, true);
                 note = "This take is still on this device and has not been added to Library.";
             }
         }
+    }
+
+    private void restoreDraft(InterviewStore.Draft retained, boolean durable) {
+        sessionDir = retained.directory;
+        audioFile = retained.audio;
+        clips.clear();
+        clips.addAll(retained.clips);
+        stoppedMs = retained.durationMillis;
+        outputId = retained.id;
+        portrait = retained.portrait;
+        journaled = durable;
+        canRetry = true;
+    }
+
+    @Override public void acceptStop(StopHandoff take) {
+        if (destroyed || pendingStop != take) return;
+        pendingStop = null;
+        if (take.draft != null) restoreDraft(take.draft, take.journaled);
+        if (take.published) {
+            lastCommittedId = take.id;
+            lastCommittedDuration = take.durationMs;
+        }
+        phase = Phase.READY;
+        note = take.note;
+        redraw();
+    }
+
+    private void transferStop(boolean saved, String message) {
+        var source = !saved && audioFile != null && audioFile.isFile() && sessionDir != null
+                ? new InterviewStore.Draft(sessionDir, audioFile, stoppedMs, clips, outputId, portrait) : null;
+        detachedStop.complete(source, journaled, saved, message);
     }
 
     ComponentActivity activity() { return host; }
@@ -170,11 +205,19 @@ final class InterviewCaptureController {
         redraw();
     }
     void dispose() {
+        if (destroyed) return;
         destroyed = true;
         foreground = false;
+        if (pendingStop != null) pendingStop.detach(this);
+        // Teardown during capture also closes both inputs into a private retry
+        // draft. It never starts an export on behalf of an absent Activity.
+        if (phase == Phase.CAPTURING) finishRecording();
+        if (sessionDir != null && (phase == Phase.SAVING || (canRetry && !journaled))) {
+            detachedStop = pendingStop = new StopHandoff(outputId, stoppedMs);
+            if (canRetry) transferStop(false, note);
+        }
         handler.removeCallbacks(tick);
         if (displays != null) displays.unregisterDisplayListener(displayChanges);
-        if (phase == Phase.CAPTURING && microphone != null) microphone.finish(elapsed());
         if (gate.wanted() || gate.closing()) disableCamera();
         // An explicitly stopped, durably journaled export may safely finish without the
         // old Activity. It uses no sensors; its output ID stays locked until verification ends.
@@ -183,6 +226,7 @@ final class InterviewCaptureController {
             sessionDir = null;
         }
         detachHardwareObserver();
+        if (detachedStop != null && phase == Phase.SAVING) maybeExport();
         viewport = null;
         host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -440,7 +484,7 @@ final class InterviewCaptureController {
                 redraw();
             }
             @Override public void finished(File file, String error) {
-                if (sessionDir != run || destroyed) return;
+                if (sessionDir != run || (destroyed && detachedStop == null)) return;
                 if (error != null) {
                     if (phase == Phase.CAPTURING) {
                         phase = Phase.SAVING;
@@ -534,6 +578,10 @@ final class InterviewCaptureController {
         if (!micText.equals("Off")) micText = "Closing";
         disableCamera();
         cutSegment();
+        try { store.markStopped(sessionDir); }
+        catch (IOException | SecurityException ignored) {
+            Log.w(TAG, "Could not mark stopped take; still attempting the full journal");
+        }
         note = stoppedMs == SessionTimeline.CAPTURE_LIMIT_MS
                 ? "Five-minute limit reached. Saving the local MP4…"
                 : "Finishing and checking one local MP4…";
@@ -542,7 +590,8 @@ final class InterviewCaptureController {
     }
 
     private void maybeExport() {
-        if (destroyed || phase != Phase.SAVING || take != null || gate.closing() || audioFile == null || exporter != null) return;
+        if ((destroyed && detachedStop == null) || phase != Phase.SAVING || take != null ||
+                (!destroyed && gate.closing()) || audioFile == null || exporter != null) return;
         Log.i(TAG, "session_timeline_ms=" + stoppedMs);
         for (SessionTimeline.Part part : SessionTimeline.plan(stoppedMs, clips)) {
             Log.i(TAG, (part.black() ? "black " : "video ") + part.startMs + " " + part.endMs);
@@ -555,6 +604,12 @@ final class InterviewCaptureController {
             if (!journaled) {
                 store.writeReady(sessionDir, audioFile, stoppedMs, clips, outputId, portrait);
                 journaled = true;
+            }
+            if (destroyed) {
+                // A stopped take finishes journaling even if its Activity vanished
+                // before camera or WAV finalization. The new Activity offers Retry.
+                transferStop(false, "The stopped take is still on this device. Retry save to add it to Library.");
+                return;
             }
             if (!exportsInFlight.add(id)) {
                 fail("This take is still finishing. Try again shortly.");
@@ -572,6 +627,7 @@ final class InterviewCaptureController {
                 exportsInFlight.remove(id);
                 if (destroyed) {
                     if (error == null) store.clearDraft(sessionDir);
+                    transferStop(error == null, error == null ? missingSource : error);
                     return;
                 }
                 if (error != null) { fail(error); return; }
@@ -599,7 +655,12 @@ final class InterviewCaptureController {
     private void fail(String error) {
         // Never show half-written output. A verified set of private sources can be retried.
         canRetry = audioFile != null && audioFile.isFile() && sessionDir != null && sessionDir.isDirectory();
-        ready(error + " No new MP4 saved." + (canRetry && !journaled ? " Keep the app open to retry." : ""));
+        String message = error + " No new MP4 saved." + (canRetry && !journaled ? " Keep the app open to retry." : "");
+        if (destroyed) {
+            if (detachedStop != null) transferStop(false, message);
+            return;
+        }
+        ready(message);
     }
 
     void retrySave() {

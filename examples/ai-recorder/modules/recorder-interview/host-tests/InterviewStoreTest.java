@@ -93,6 +93,7 @@ public final class InterviewStoreTest {
                     && outside.exists() && Files.isSymbolicLink(linked.toPath()) && newerCommit.exists(),
                     "deletion preserves other videos, partials, symlinks and drafts");
             delayedWake(Files.createDirectory(temp.resolve("delayed-wake")).toFile());
+            replacedActivity(Files.createDirectory(temp.resolve("replaced-activity")).toFile());
             System.out.println("InterviewStoreTest passed");
         } finally {
             try (var tree = Files.walk(temp)) {
@@ -148,6 +149,50 @@ public final class InterviewStoreTest {
         store.pruneInterruptedCaptures();
         check(priorClip.isFile() && priorWave.isFile() && store.recover().directory.equals(dir),
                 "keep pre-fix overrun sources, never invent missing privacy boundaries");
+    }
+
+    private static void replacedActivity(File files) throws Exception {
+        var store = new InterviewStore(files);
+        File dir = store.newDraftDirectory();
+        File audio = put(new File(dir, "speech.wav"));
+        File clip = put(new File(dir, "part-001.mp4"));
+        store.markStopped(dir);
+        var pending = new StopHandoff(FIRST, 7400);
+        StopHandoff.Receiver destroyed = result -> { throw new AssertionError("stale Activity received a save"); };
+        pending.attach(destroyed);
+        pending.detach(destroyed);
+        var replacement = new InterviewStore(files);
+        replacement.pruneInterruptedCaptures();
+        check(replacement.recover() == null && audio.isFile() && clip.isFile(),
+                "before finalization: keep stopped sources, but never present a guessed timeline");
+
+        var results = new java.util.ArrayList<StopHandoff>();
+        StopHandoff.Receiver next = results::add;
+        pending.attach(next);
+        check(results.isEmpty(), "replacement waits through both callbacks");
+        var clips = List.of(new SessionTimeline.Segment(clip, 50, 4300));
+        store.writeReady(dir, audio, 7400, clips, FIRST, true);
+        var draft = new InterviewStore.Draft(dir, audio, 7400, clips, FIRST, true);
+        pending.complete(draft, true, false, "Retry save");
+        pending.complete(draft, true, false, "Repeat");
+        pending.attach(next);
+        check(results.size() == 1 && results.get(0).draft == draft && !pending.published
+                && pending.journaled && pending.note.equals("Retry save"), "exactly one retry for the old take");
+        var cold = new InterviewStore(files);
+        cold.pruneInterruptedCaptures();
+        var recovered = cold.recover();
+        check(recovered.id.equals(FIRST) && recovered.durationMillis == 7400 && recovered.audio.equals(audio)
+                && recovered.clips.size() == 1 && recovered.clips.get(0).endMs == 4300
+                && cold.savedFiles().length == 0, "cold reopen preserves the privacy cut and original ID");
+
+        var exporting = new StopHandoff(FIRST, 7400);
+        put(store.outputFor(FIRST));
+        store.clearDraft(dir);
+        exporting.complete(null, true, true, "Saved");
+        exporting.attach(next);
+        check(results.size() == 2 && results.get(1).published && results.get(1).draft == null
+                && !dir.exists() && cold.recover() == null && cold.savedFiles().length == 1,
+                "already-committed MP4 before reattachment stays single and needs no retry");
     }
 
     private static File put(File file) throws IOException {

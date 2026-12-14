@@ -23,6 +23,7 @@ final class InterviewStore {
     private static final Pattern WORK = Pattern.compile("draft-[a-f0-9]{32}");
     private static final Pattern CLIP = Pattern.compile("part-[0-9]{3}\\.mp4");
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
+    private static final String STOPPED = "stopped.pending";
     private static final int MAGIC = 0x52434431; // RCD1
     private static final int MAX_CLIPS = 999;
     // Keep valid legacy manifests readable, including their original timeline.
@@ -77,6 +78,13 @@ final class InterviewStore {
         File file = new File(drafts, "draft-" + UUID.randomUUID().toString().replace("-", ""));
         require(file.mkdir() && ownsDraft(file), "Could not create interview draft");
         return file;
+    }
+
+    // Stop is explicit. If the process dies before both inputs finish, keep
+    // the private sources but never infer privacy boundaries from raw files.
+    void markStopped(File directory) throws IOException {
+        require(ownsDraft(directory) && new File(directory, STOPPED).createNewFile(),
+                "Could not mark stopped interview");
     }
 
     void writeReady(File directory, File audio, long durationMillis, List<SessionTimeline.Segment> clips,
@@ -156,6 +164,7 @@ final class InterviewStore {
         if (directories == null) return;
         for (File directory : directories) {
             if (!Files.exists(new File(directory, READY).toPath(), LinkOption.NOFOLLOW_LINKS)
+                    && !regular(new File(directory, STOPPED))
                     && !legacyOverrun(new File(directory, SPEECH))) {
                 clearDraft(directory);
             }
@@ -185,7 +194,7 @@ final class InterviewStore {
         for (File file : entries) {
             String name = file.getName();
             if (regular(file) && (matches(CLIP, name) || name.equals(SPEECH) || name.equals(READY) ||
-                    name.equals(STAGING) || name.equals("composing.mp4") || name.equals("blackout-verified.mp4") ||
+                    name.equals(STAGING) || name.equals(STOPPED) || name.equals("composing.mp4") || name.equals("blackout-verified.mp4") ||
                     name.equals("synthetic-black.png"))) file.delete();
         }
         directory.delete(); // Fails harmlessly if an unrelated item remains.
