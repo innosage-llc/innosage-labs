@@ -1,6 +1,6 @@
 import type { RecordingSummary } from './recording-display';
 
-export type InterviewVideo = { id: string; createdAt: number; durationMs: number; hasAudio?: boolean };
+export type InterviewVideo = { id: string; createdAt: number; durationMs: number; hasAudio?: boolean; sizeBytes?: number; originalVideoBytes?: number };
 // The public profile is also used by Play. Only a native camera-enabled build
 // can open a saved video; the local-only preview must never acquire a service.
 export function allowsInterviewAudio({ platform, camera, publicStore, stagingBridge }: {
@@ -35,7 +35,8 @@ export function interviewKey(id: string) {
 export function interviewSummary(video: InterviewVideo): RecordingSummary {
   return {
     uri: interviewKey(video.id),
-    label: 'Camera video',
+    label: video.originalVideoBytes ? 'Smaller copy' : 'Camera video',
+    smallerVideo: !!video.originalVideoBytes,
     videoKind: 'camera',
     createdAt: video.createdAt,
     recordedAt: video.createdAt,

@@ -436,8 +436,9 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   return {
     acknowledgeCommit: id => { service.claimVideoCommit(id); },
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
-    detail: (clip, closeDetail, prepareAudio) =>
+    detail: (clip, closeDetail, onCopy, prepareAudio) =>
       <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}
+        onCreated={copy => { setVideos(items => mergeInterviews(items, [copy])); onCopy(copy); }}
         onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); closeDetail(); }} />,
   };
 }

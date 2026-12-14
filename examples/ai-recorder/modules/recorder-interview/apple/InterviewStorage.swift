@@ -16,6 +16,25 @@ struct SavedInterview {
 
   var id: String { url.lastPathComponent }
 
+  private static let sourceSizeKey = "co.innosage.recorder.sourceBytes"
+
+  static func markCopy(of size: Int64, at file: URL) throws {
+    var bytes = size.littleEndian
+    guard setxattr(file.path, sourceSizeKey, &bytes, 8, 0, XATTR_NOFOLLOW) == 0 else {
+      throw InterviewFailure.storage
+    }
+  }
+
+  var entry: [String: Any] {
+    var fields: [String: Any] = ["id": id, "createdAt": createdAt, "durationMs": durationMs, "hasAudio": hasAudio]
+    if let size = try? Self.regularSize(url) { fields["sizeBytes"] = size }
+    var bytes: Int64 = 0
+    if getxattr(url.path, Self.sourceSizeKey, &bytes, 8, 0, XATTR_NOFOLLOW) == 8 {
+      fields["originalVideoBytes"] = Int64(littleEndian: bytes)
+    }
+    return fields
+  }
+
   // A muted camera still writes AAC silence to preserve the movie clock. Keep
   // the actual capture result on the same inode through save, retry and removal.
   private static let microphoneKey = "co.innosage.recorder.microphone"
@@ -192,6 +211,34 @@ struct InterviewStorage {
     defer { Self.gate.withLock { _ = Self.busy.remove(id) } }
     guard let video = await savedVideo(id), video.hasAudio else { return nil }
     return try await video.prepareAudio(in: audioFolder(documents)).absoluteString
+  }
+
+  // A partial conversion must never surface as a camera take awaiting recovery.
+  func smallerCopy(_ id: String, bitsPerPixel: Double, job: SmallerVideoJob) async throws -> SavedInterview {
+    guard Self.validID(id), Self.gate.withLock({ Self.busy.insert(id).inserted }) else {
+      throw SmallerVideoFailure.unavailable
+    }
+    defer { Self.gate.withLock { _ = Self.busy.remove(id) } }
+    guard let source = await savedVideo(id), let bytes = try SavedInterview.regularSize(source.url) else {
+      throw SmallerVideoFailure.unavailable
+    }
+    let file = newFile()
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("smaller-" + file.lastPathComponent)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    try await job.encode(source.url, to: temporary, bitsPerPixel: bitsPerPixel)
+    guard let amount = try SavedInterview.regularSize(temporary), amount > 0, amount < bytes else {
+      throw SmallerVideoFailure.notSmaller
+    }
+    try SavedInterview.markAudio(source.hasAudio, at: temporary)
+    try SavedInterview.markCopy(of: bytes, at: temporary)
+    try job.update(100)
+    let target = saved.appendingPathComponent(file.lastPathComponent)
+    try FileManager.default.moveItem(at: temporary, to: target)
+    guard let copy = await savedVideo(target.lastPathComponent) else {
+      try? FileManager.default.removeItem(at: target)
+      throw InterviewFailure.storage
+    }
+    return copy
   }
 
   // The JS deletion owner removes the transcript and derivative first. Only

@@ -28,8 +28,9 @@ class MovieTest(unittest.TestCase):
     def test_privacy_intervals_and_recovery(self):
         with TemporaryDirectory() as temp:
             executable = Path(temp) / "MovieTest"
-            check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift",
+            check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift", "apple/SmallerVideo.swift",
                         "apple-tests/MovieTest.swift", "-o", executable], cwd=ROOT)
+            self.check_smaller_copy(executable)
             sound, silent, muted = check_output([executable, temp], text=True, timeout=45).splitlines()
             self.assertEqual(set((Path(temp) / "Saved").glob("*.mp4")), {Path(sound), Path(silent), Path(muted)})
             self.assertGreater(Path(sound).stat().st_size, 256 * 1024 ** 2)
@@ -84,6 +85,31 @@ class MovieTest(unittest.TestCase):
                 else:
                     self.assertGreater(rms, 5000)
 
+
+    def check_smaller_copy(self, executable):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Saved").mkdir()
+            movie = root / "Saved" / (str(uuid4()).upper() + ".mp4")
+            check_call(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=5",
+                        "-f", "lavfi", "-i", "sine=frequency=550:sample_rate=48000:duration=5",
+                        "-vf", "drawbox=c=black:t=fill:enable='between(t,1,4)'", "-c:v", "libx264",
+                        "-crf", "12", "-g", "30", "-bf", "0", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", movie])
+            size = movie.stat().st_size
+            def pcm(path):
+                return check_output(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "s16le", "-"])
+
+            audio = pcm(movie)
+            copy = Path(check_output([executable, root, movie.name, "smaller"], text=True, timeout=60).strip())
+            self.assertFalse(movie.exists())
+            self.assertLess(copy.stat().st_size, size)
+            self.assertEqual(pcm(copy), audio)
+            self.assertEqual(list((root / "Pending").iterdir()), [])
+            tracks = probe(copy)
+            video, = (t for t in tracks if t["codec_type"] == "video")
+            self.assertEqual((video["width"], video["height"]), (640, 360))
+            self.assertLess(int(video["nb_frames"]), 75)
+            self.assertAlmostEqual(float(video["duration"]), 5, delta=0.05)
 
     def check_long_camera_audio(self, executable, root, directory):
         # Loop encoded packets at the camera's 96 kb/s to cross the old 48 MiB cap.

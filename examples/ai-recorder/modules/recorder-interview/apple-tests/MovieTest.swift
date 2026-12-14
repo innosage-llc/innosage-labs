@@ -7,12 +7,46 @@ struct MovieTest {
   static func main() async throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     if CommandLine.arguments.count == 4 {
+      if CommandLine.arguments[3] == "smaller" {
+        try await checkSmaller(root, id: CommandLine.arguments[2])
+        return
+      }
       try await checkSavedAudio(root, id: CommandLine.arguments[2], fixture: CommandLine.arguments[3])
       return
     }
     let files = try record(root)
     try await checkLibrary(root, files: files)
     for file in files { print(file.path) }
+  }
+
+  static func checkSmaller(_ root: URL, id: String) async throws {
+    let storage = try InterviewStorage(root: root)
+    let original = await storage.savedVideo(id)!
+    let cancelled = SmallerVideoJob()
+    cancelled.cancel()
+    do {
+      _ = try await storage.smallerCopy(id, bitsPerPixel: 2, job: cancelled)
+      fatalError("cancelled job wrote a recording")
+    } catch SmallerVideoFailure.cancelled {}
+    let before = try await storage.savedVideos()
+    precondition(before.count == 1)
+    let job = SmallerVideoJob()
+    let copy = try await storage.smallerCopy(id, bitsPerPixel: 2, job: job)
+    let reopened = try InterviewStorage(root: root)
+    let items = try await reopened.savedVideos()
+    let saved = items.first { $0.id == copy.id }!
+    precondition(items.count == 2 && saved.id != id && job.progress == 100)
+    precondition(saved.hasAudio && abs(saved.durationMs - original.durationMs) < 50)
+    precondition(saved.entry["originalVideoBytes"] as? Int64 == original.entry["sizeBytes"] as? Int64)
+    let documents = root.appendingPathComponent("Extraction", isDirectory: true)
+    let derived = try await reopened.prepareAudio(saved.id, documents: documents)
+    precondition(derived != nil)
+    let pending = try reopened.pendingFile()
+    precondition(pending == nil)
+    let removed = try reopened.removeVideo(id)
+    let remaining = await reopened.savedVideo(saved.id)
+    precondition(removed && remaining != nil)
+    print(saved.url.path)
   }
 
   static func checkSavedAudio(_ root: URL, id: String, fixture: String) async throws {

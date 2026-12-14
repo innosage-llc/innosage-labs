@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { interviewKey, interviewSummary, mergeInterviews } from './interviewLibraryModel.ts';
+import { interviewAudioFilename, interviewKey, interviewSummary, mergeInterviews } from './interviewLibraryModel.ts';
 import { handoffReducer, initialHandoff } from './libraryHandoff.ts';
 
 const earlier = { id: 'interview-20261211-011001-ab234567.mp4', createdAt: 1000, durationMs: 12600 };
@@ -64,4 +64,22 @@ test('camera audio requires a native video and an approved service lane', async 
   assert.equal(allowsInterviewAudio({ ...native, platform: 'ios' }), true, 'internal iOS');
   assert.equal(allowsInterviewAudio({ ...native, platform: 'ios', publicStore: true }), false, 'public iOS');
   assert.equal(allowsInterviewAudio({ ...native, platform: 'web' }), false, 'not native');
+});
+
+test('smaller copies are distinct, independently transcribable Library videos on both native platforms', () => {
+  for (const [sourceId, copyId] of [
+    [earlier.id, later.id],
+    ['EE339BC9-9CD9-437E-8553-71FE242B48B0.mp4', '07EFC931-D41D-438D-BF0B-EA14DDCC0B53.mp4'],
+  ]) {
+    const source = { ...earlier, id: sourceId, sizeBytes: 4_000_000 };
+    const copy = { ...source, id: copyId, createdAt: 2000, originalVideoBytes: source.sizeBytes, sizeBytes: 800_000 };
+    const rows = mergeInterviews([source], [source, copy]).map(interviewSummary);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].label, 'Smaller copy');
+    assert.equal(rows[0].smallerVideo, true);
+    assert.equal(rows[1].label, 'Camera video');
+    assert.equal(rows[0].durationSeconds, rows[1].durationSeconds);
+    assert.notEqual(rows[0].uri, rows[1].uri);
+    assert.notEqual(interviewAudioFilename(copy.id), interviewAudioFilename(source.id));
+  }
 });

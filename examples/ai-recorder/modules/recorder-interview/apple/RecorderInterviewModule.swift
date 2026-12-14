@@ -7,6 +7,8 @@ import UIKit
 
 public final class RecorderInterviewModule: Module {
   private var presenting = false
+  private let exportLock = NSLock()
+  private var conversion: (String, SmallerVideoJob)?
 
   private static var enabled: Bool {
     let info = Bundle.main.infoDictionary
@@ -71,8 +73,29 @@ public final class RecorderInterviewModule: Module {
     AsyncFunction("listVideos") { () async throws -> [[String: Any]] in
       guard Self.enabled else { return [] }
       let videos = try await InterviewStorage().savedVideos()
-      return videos.map { ["id": $0.id, "createdAt": $0.createdAt,
-                           "durationMs": $0.durationMs, "hasAudio": $0.hasAudio] }
+      return videos.map { $0.entry }
+    }
+
+    Function("smallerVideoProgress") { (id: String) -> Int in
+      self.exportLock.withLock { self.conversion?.0 == id ? self.conversion?.1.progress ?? 0 : 0 }
+    }
+    Function("cancelSmallerVideo") { (id: String) in
+      self.exportLock.withLock { if self.conversion?.0 == id { self.conversion?.1.cancel() } }
+    }
+    AsyncFunction("createSmallerVideo") { (id: String, bitsPerPixel: Double) async -> [String: Any] in
+      let job = SmallerVideoJob()
+      guard Self.enabled, self.exportLock.withLock({
+        if self.conversion != nil { return false }
+        self.conversion = (id, job)
+        return true
+      }) else { return ["error": "unavailable"] }
+      defer { self.exportLock.withLock { self.conversion = nil } }
+      do {
+        let copy = try await InterviewStorage().smallerCopy(id, bitsPerPixel: bitsPerPixel, job: job)
+        return copy.entry
+      } catch SmallerVideoFailure.cancelled { return ["error": "cancelled"] }
+      catch SmallerVideoFailure.notSmaller { return ["error": "notSmaller"] }
+      catch { return ["error": "failed"] }
     }
 
     // A finished, unpublished take needs disk access only. Neither query nor
