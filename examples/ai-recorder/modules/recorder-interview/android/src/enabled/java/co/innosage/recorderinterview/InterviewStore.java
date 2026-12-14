@@ -119,33 +119,40 @@ final class InterviewStore {
         Draft newest = null;
         long newestTime = Long.MIN_VALUE;
         for (File directory : directories) {
-            File ready = new File(directory, READY);
-            if (!readableSource(ready) || ready.length() > MAX_MANIFEST_BYTES) continue;
-            try (var in = new DataInputStream(new FileInputStream(ready))) {
-                require(in.readInt() == MAGIC, "Unknown interview manifest");
-                String id = in.readUTF();
-                long duration = in.readLong();
-                boolean portrait = in.readBoolean();
-                int size = in.readInt();
-                require(size >= 0 && size <= MAX_CLIPS, "Invalid interview clip count");
-                var clips = new ArrayList<SessionTimeline.Segment>(size);
-                for (int i = 0; i < size; i++) {
-                    String name = in.readUTF();
-                    require(matches(CLIP, name), "Invalid interview clip name");
-                    clips.add(new SessionTimeline.Segment(new File(directory, name), in.readLong(), in.readLong()));
-                }
-                require(in.read() == -1, "Unexpected trailing interview manifest data");
-                File audio = new File(directory, SPEECH);
-                validate(directory, audio, duration, clips, id);
-                long timestamp = ready.lastModified();
+            try {
+                Draft draft = readReady(directory);
+                long timestamp = new File(directory, READY).lastModified();
                 if (newest == null || timestamp > newestTime || (timestamp == newestTime &&
                         directory.getName().compareTo(newest.directory.getName()) > 0)) {
-                    newest = new Draft(directory, audio, duration, clips, id, portrait);
+                    newest = draft;
                     newestTime = timestamp;
                 }
             } catch (IOException | SecurityException ignored) { /* A corrupt draft never masks a valid draft. */ }
         }
         return newest;
+    }
+
+    private Draft readReady(File directory) throws IOException {
+        File ready = new File(directory, READY);
+        require(readableSource(ready) && ready.length() <= MAX_MANIFEST_BYTES, "Invalid or missing journal");
+        try (var in = new DataInputStream(new FileInputStream(ready))) {
+            require(in.readInt() == MAGIC, "Unknown interview manifest");
+            String id = in.readUTF();
+            long duration = in.readLong();
+            boolean portrait = in.readBoolean();
+            int size = in.readInt();
+            require(size >= 0 && size <= MAX_CLIPS, "Invalid interview clip count");
+            var clips = new ArrayList<SessionTimeline.Segment>(size);
+            for (int i = 0; i < size; i++) {
+                String name = in.readUTF();
+                require(matches(CLIP, name), "Invalid interview clip name");
+                clips.add(new SessionTimeline.Segment(new File(directory, name), in.readLong(), in.readLong()));
+            }
+            require(in.read() == -1, "Unexpected trailing interview manifest data");
+            File audio = new File(directory, SPEECH);
+            validate(directory, audio, duration, clips, id);
+            return new Draft(directory, audio, duration, clips, id, portrait);
+        }
     }
 
     // No marker can be relied upon when storage is full. An unjournaled
@@ -162,10 +169,13 @@ final class InterviewStore {
 
     void clearCommittedDraft(File directory, String id) {
         if (!ownsDraft(directory) || findSaved(id) == null) return;
-        File manifest = new File(directory, READY);
-        if (!readableSource(manifest) || manifest.length() > MAX_MANIFEST_BYTES) return;
-        try (var in = new DataInputStream(new FileInputStream(manifest))) {
-            if (in.readInt() != MAGIC || !id.equals(in.readUTF())) return;
+        // CameraX may leave a nonempty file even on failure. A verified
+        // movie does not prove that an unjournaled part was included in it.
+        var included = new HashSet<File>();
+        try {
+            Draft draft = readReady(directory);
+            if (!id.equals(draft.id)) return;
+            for (var clip : draft.clips) included.add(clip.file);
         } catch (IOException | SecurityException unreadable) {
             return;
         }
@@ -173,7 +183,7 @@ final class InterviewStore {
         if (entries == null) return;
         for (File file : entries) {
             String name = file.getName();
-            if (regular(file) && (matches(CLIP, name) || name.equals(SPEECH) || name.equals(READY) ||
+            if (regular(file) && (included.contains(file) || name.equals(SPEECH) || name.equals(READY) ||
                     name.equals(STAGING) || name.equals("composing.mp4") || name.equals("blackout-verified.mp4") ||
                     name.equals("synthetic-black.png"))) file.delete();
         }

@@ -522,8 +522,12 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (!(event instanceof VideoRecordEvent.Finalize)) return;
         var finalized = (VideoRecordEvent.Finalize) event;
         long millis = finalized.getRecordingStats().getRecordedDurationNanos() / 1_000_000L;
-        if (candidate.start >= 0 && millis > 0 && candidate.file.length() > 0
-                && (!finalized.hasError() || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)) {
+        // CameraX documents an output when space runs out after Start. It
+        // must still have a bounded interval and pass normal decode checks.
+        boolean hasOutput = !finalized.hasError()
+                || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
+                || finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE;
+        if (hasOutput && candidate.start >= 0 && millis > 0 && candidate.file.length() > 0) {
             // Source-inactive finalization may arrive without an explicit cut.
             var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis,
                     candidate.cut == Long.MAX_VALUE ? elapsed() : candidate.cut);

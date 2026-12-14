@@ -73,11 +73,13 @@ public final class InterviewStoreTest {
             rejects(() -> store.writeReady(draft, audio, 3100,
                     List.of(new SessionTimeline.Segment(sourceLink, 0, 100)), FIRST, true));
             var synthetic = put(new File(draft, "synthetic-black.png"));
+            var failedPart = put(new File(draft, "part-003.mp4"));
             store.clearCommittedDraft(files, FIRST);
             store.clearCommittedDraft(draft, SECOND);
             check(audio.isFile() && clip.isFile(), "a different committed ID cannot release this draft");
             store.clearCommittedDraft(draft, FIRST);
             check(!audio.exists() && !clip.exists() && !synthetic.exists() && !olderCommit.exists(), "known cleanup");
+            check(failedPart.exists(), "never sweep an unjournaled camera output even after successful export");
             check(first.exists() && second.exists() && unknown.exists() && outside.exists() &&
                     Files.isSymbolicLink(sourceLink.toPath()) && newer.exists(), "unrelated and symlink preserved");
 
