@@ -545,13 +545,27 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private void segmentNotStarted(Take candidate) {
         if (take != candidate) return;
         candidate.deadline.stop();
+        segmentMissing(candidate, 0, "The camera could not start a video segment.");
         take = null;
-        if (candidate.cut == Long.MAX_VALUE || candidate.file.length() > 0 || clips.isEmpty()) {
-            videoFailure = "The camera could not start a video segment.";
-            finishRecording();
-        }
         redraw();
         maybeExport();
+    }
+
+    private void segmentMissing(Take candidate, long millis, String reason) {
+        // Keep take attached until the stop path has finished changing state.
+        // If Stop already ran, maybeExport resumes below after take is cleared.
+        switch (SessionTimeline.missingSegment(clips, candidate.start >= 0, candidate.file.length(), millis,
+                elapsed(), candidate.cut)) {
+            case KEEP_PRIVATE:
+                videoFailure = reason;
+                finishRecording();
+                return;
+            case FINISH:
+                finishRecording();
+                return;
+            case PAUSED:
+                return; // already stopped or explicitly paused before any writer output
+        }
     }
 
     private void cameraEvent(Take candidate, VideoRecordEvent event, long at) {
@@ -582,7 +596,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 handler.post(() -> {
                     if (take != candidate) return;
                     if (usable) clips.add(clip);
-                    else videoFailure = "Storage ran out before camera capture finished.";
+                    else segmentMissing(candidate, millis, "Storage ran out before camera capture finished.");
                     take = null;
                     maybeExport();
                 });
@@ -594,13 +608,9 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 || finalized.getError() == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED;
         if (accepted && clip != null && candidate.file.length() > 0) {
             clips.add(clip);
-        } else if (candidate.file.length() > 0 || millis > 0 || clips.isEmpty()
-                || candidate.cut == Long.MAX_VALUE) {
-            // Missing timing or unusable media is not an intentional blackout.
-            // Never replace captured footage with a successful all-black save.
-            videoFailure = "A camera segment could not be verified.";
+        } else {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());
-            finishRecording(); // keep take attached until this event is handled
+            segmentMissing(candidate, millis, "A camera segment could not be verified.");
         }
         take = null;
         if (gate.wanted() && phase == Phase.CAPTURING) {

@@ -24,6 +24,21 @@ final class SessionTimeline {
         return startMs >= 0 && startMs < endMs ? new Segment(file, startMs, endMs) : null;
     }
 
+    enum MissingSegment { KEEP_PRIVATE, FINISH, PAUSED }
+
+    // Only an empty re-arm may be omitted. Neither the order of the stop
+    // tick and the worker callback nor a late handle can discard the earlier
+    // verified camera parts. A started writer with zero valid frames is still
+    // a failed capture: never announce that gap as an ordinary privacy pause.
+    static MissingSegment missingSegment(List<Segment> prior, boolean started, long bytes, long recordedMs,
+            long elapsed, long cut) {
+        if (prior.isEmpty() || started || bytes != 0 || recordedMs != 0) return MissingSegment.KEEP_PRIVATE;
+        if (elapsed >= CAPTURE_LIMIT_MS) return MissingSegment.FINISH;
+        // Without a deadline or a user/lifecycle cut this was an unexpected
+        // start failure, not an authorized camera-off interval.
+        return cut == Long.MAX_VALUE ? MissingSegment.KEEP_PRIVATE : MissingSegment.PAUSED;
+    }
+
     static final class Segment {
         final File file;
         final long startMs, endMs;

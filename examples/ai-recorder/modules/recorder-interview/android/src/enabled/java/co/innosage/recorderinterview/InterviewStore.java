@@ -141,7 +141,7 @@ final class InterviewStore {
             long duration = in.readLong();
             boolean portrait = in.readBoolean();
             int size = in.readInt();
-            require(size >= 0 && size <= MAX_CLIPS, "Invalid interview clip count");
+            require(size > 0 && size <= MAX_CLIPS, "Invalid interview clip count");
             var clips = new ArrayList<SessionTimeline.Segment>(size);
             for (int i = 0; i < size; i++) {
                 String name = in.readUTF();
@@ -194,7 +194,11 @@ final class InterviewStore {
             String id) throws IOException {
         require(ownsDraft(directory) && matches(SAVED, id), "Invalid interview draft or identity");
         require(ownedSource(directory, audio, SPEECH), "Invalid interview audio");
-        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && clips.size() <= MAX_CLIPS,
+        // Legacy zero-clip journals have no evidence of any camera picture.
+        // Leave the original WAV, parts and journal private; never synthesize
+        // an entire movie of black in response to Retry save.
+        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && !clips.isEmpty()
+                        && clips.size() <= MAX_CLIPS,
                 "Invalid interview timeline");
         // MicrophoneTrack writes this exact mono PCM header only after all
         // samples (including intentional silence) have reached the private WAV.

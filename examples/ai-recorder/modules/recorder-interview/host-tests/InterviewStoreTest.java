@@ -52,11 +52,31 @@ public final class InterviewStoreTest {
 
             var newer = store.newDraftDirectory();
             var newerAudio = wave(new File(newer, "speech.wav"), 3000);
-            store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false);
+            rejects(() -> store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false));
+            check(!store.canRetry(newer, newerAudio, 3000, List.of(), SECOND), "zero-clip journal cannot be retried");
+            var newerClip = put(new File(newer, "part-001.mp4"));
+            store.writeReady(newer, newerAudio, 3000,
+                    List.of(new SessionTimeline.Segment(newerClip, 20, 1900)), SECOND, false);
             File olderCommit = new File(draft, "ready.bin");
             File newerCommit = new File(newer, "ready.bin");
             check(olderCommit.setLastModified(1000) && newerCommit.setLastModified(2000), "draft times fixture");
-            check(restarted.recover().id.equals(SECOND), "most recent valid wins; all-black supported");
+            check(restarted.recover().id.equals(SECOND), "most recent valid draft wins");
+            // Exact historical RCD1 layout with no clips and valid WAV, plus
+            // an unindexed private part whose cut cannot be reconstructed.
+            try (var out = new java.io.DataOutputStream(Files.newOutputStream(newerCommit.toPath()))) {
+                out.writeInt(0x52434431);
+                out.writeUTF(SECOND);
+                out.writeLong(3000);
+                out.writeBoolean(false);
+                out.writeInt(0);
+            }
+            var legacyBytes = Files.readAllBytes(newerCommit.toPath());
+            var cold = new InterviewStore(files);
+            check(cold.recover().id.equals(FIRST), "skip legacy zero-clip draft without hiding valid footage");
+            cold.clearCommittedDraft(newer, SECOND);
+            check(newerAudio.isFile() && newerClip.isFile()
+                    && java.util.Arrays.equals(legacyBytes, Files.readAllBytes(newerCommit.toPath())),
+                    "retain incomplete legacy sources and exact journal even when the ID has a saved file");
             Files.writeString(newerCommit.toPath(), "malformed");
             check(restarted.recover().id.equals(FIRST), "skip malformed ready without deleting");
             check(newerCommit.exists() && first.exists(), "no auto deletion on read after promotion");
