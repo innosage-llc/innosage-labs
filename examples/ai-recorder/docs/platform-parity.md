@@ -31,6 +31,8 @@ Update its row and tests together. Record the expected outcome here and attach a
 | [Library Import](../libraryImport.ts) · [#146](https://github.com/innosage-llc/innosage-labs/issues/146) · [tests](../libraryImport.test.mjs) | [Library → Import audio → system picker](../App.tsx) | [Library → Import audio → Files](../App.tsx) | [Library → Import audio → file chooser](../App.web.tsx) | One picker. Quiet cancel. Reject malformed or undecodable M4A. A failed write leaves no row. Retry saves one original with the same bytes and ID after offline reopen. MP4/MOV keep extracted audio and movie timing. |
 | [Library order](../ui/recording-display.ts) · [tests](../ui/libraryHandoff.test.mjs) | Library list | Library list | Library list | Newest first, unknown dates last. Break ties by stable recording URI on every platform. |
 
+**[Large video import](../subtitleVideo.ts)** ([tests](../subtitles.test.mjs)) uses the same Library picker on Android, iOS and Web. Read MP4/MOV by range without a source file size cap. Native pickers need cache space for the original. Limit each contiguous movie index payload to 48 MiB and extracted AAC to 48 MiB and 800,000 packets. Import never submits audio. Transcription limits are separate.
+
 For example, a new Rename action belongs in each Library. Change the display name once in shared logic. Preserve the recording ID, audio, saved edits and results. Each platform can place the action in its usual menu.
 
 ## Verification and review

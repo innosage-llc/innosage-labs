@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { open as openFile, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { noPlayableSamples, unreadablePayload } from './fixtures/library-import.mjs';
@@ -63,11 +63,12 @@ try {
   await first.element().dispatchEvent('cancel');
   await action.waitFor();
   assert.equal(choosers, 1);
-  const select = async (name, buffer, mimeType = 'audio/mp4') => {
+  const choose = async file => {
     const next = page.waitForEvent('filechooser');
     await action.click();
-    await (await next).setFiles({name, mimeType, buffer});
+    await (await next).setFiles(file);
   };
+  const select = (name, buffer, mimeType = 'audio/mp4') => choose({name, mimeType, buffer});
   async function saved(active = page) {
     return active.evaluate(async () => {
       const db = await new Promise(resolve => { const req = indexedDB.open('innosage.audio-recorder'); req.onsuccess = () => resolve(req.result); });
@@ -132,8 +133,33 @@ try {
     assert.equal(stored.subtitleOffsetMs, offset);
     assert.equal(stored.subtitleVideoDurationMs, duration);
   }
+  // A real, sparse picker file exercises the Blob adapter beyond the former
+  // 256 MiB limit without checking in or allocating hundreds of MiB.
+  const largePath = join(out, 'large-tones.mov');
+  const large = await openFile(largePath, 'wx');
+  try {
+    const mov = await readFile(new URL('../test-fixtures/subtitles/three-tones.mov', import.meta.url));
+    const gap = 320 * 1024 * 1024;
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(gap);
+    header.write('free', 4);
+    await large.writeFile(Buffer.concat([mov, header]));
+    await large.truncate(mov.length + gap);
+    await page.evaluate(() => { window.failImport = true; });
+    await choose(largePath);
+    await page.getByText('Could not import the audio. Check available storage and try again.', {exact:true}).waitFor();
+    assert.equal((await saved()).length, 3);
+    await choose(largePath);
+    await page.getByRole('button', {name: /^large-tones/}).waitFor();
+  } finally {
+    await large.close();
+    await unlink(largePath);
+  }
   const withMovies = await saved();
-  assert.equal(withMovies.length, 3);
+  assert.equal(withMovies.length, 4);
+  const storedMovie = withMovies.find(row => row.label === 'large-tones.mov');
+  assert.equal(storedMovie.subtitleOffsetMs, 1936);
+  assert.equal(storedMovie.subtitleVideoDurationMs, 6000);
   assert.deepEqual(withMovies.find(row => row.name === id), rows[0]);
   await page.close();
   const cold = await context.newPage();
@@ -154,5 +180,5 @@ try {
   assert.deepEqual(await saved(cold), withMovies);
   assert.deepEqual(outbound, []);
   await writeFile(join(out,'library-web.json'), JSON.stringify({id, sha256:digest, chooserCount:choosers,
-    artifact:server.artifact.sha256, browser:browser.version(), autoplayDenied:true, cancelWithDetail:true, cases:['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4']}));
+    artifact:server.artifact.sha256, browser:browser.version(), autoplayDenied:true, cancelWithDetail:true, cases:['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4', 'large-mov-retry']}));
 } finally { await browser.close(); await server.close(); }

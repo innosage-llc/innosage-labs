@@ -5,7 +5,7 @@ export function subtitleBlobMedia(blob: Blob): SubtitleMedia {
   return { size: blob.size, read: async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer()) };
 }
 
-export const maxVideoBytes = 256 * 1024 * 1024;
+// Only the remuxed AAC is accumulated in memory, not the source video.
 const maxAudioBytes = 48 * 1024 * 1024;
 
 /** Remux AAC and retain the movie's timing for subtitle export. */
@@ -13,9 +13,11 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
   const { Input, CustomSource, MP4, QTFF, Output, Mp4OutputFormat, BufferTarget,
     EncodedAudioPacketSource, EncodedPacketSink } = await import('mediabunny');
   const { size } = media;
-  // Recorder controls its own MP4s and reads them by range. The import limit protects
-  // external picker inputs. Both paths retain the packet count and AAC byte limits.
-  if (!Number.isSafeInteger(size) || size <= 0 || (origin !== 'camera' && size > maxVideoBytes)) throw new Error('Choose a video up to 256 MiB.');
+  if (!Number.isSafeInteger(size) || size <= 0) {
+    throw new Error(origin === 'camera' ? 'This local video is not available.' : 'Choose a non-empty M4A, MP4 or MOV file.');
+  }
+  // Seek through both picker files and camera recordings. Movie size is not
+  // a proxy for AAC size, and transcription limits apply only on submission.
   const read = (start: number, end: number) => {
     signal?.throwIfAborted();
     return media.read(start, end);

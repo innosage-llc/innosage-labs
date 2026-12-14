@@ -36,7 +36,7 @@ test('clamp timed speech to the movie end and discard cues outside it', () => {
 
 import { readFile } from 'node:fs/promises';
 import { BufferSource, Input, MP4 } from 'mediabunny';
-import { extractSubtitleAudio, maxVideoBytes } from './subtitleVideo.ts';
+import { extractSubtitleAudio } from './subtitleVideo.ts';
 
 test('extract AAC only and retain the MOV presentation offset measured by ffprobe', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
@@ -80,10 +80,12 @@ test('retain speech in fragments beyond the initial header duration', async () =
   ]);
 });
 
-test('reject video without audio, oversized video, and cancellation', async () => {
+test('reject video without audio, invalid source lengths, and cancellation', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/no-audio.mp4', import.meta.url));
   await assert.rejects(extractSubtitleAudio({ size: bytes.length, read: async (start, end) => bytes.subarray(start, end) }), /no audio track/);
-  await assert.rejects(extractSubtitleAudio({size: maxVideoBytes + 1, read: async () => bytes}), /256 MiB/);
+  for (const size of [0, -1, NaN, 2.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(extractSubtitleAudio({ size, read: async () => assert.fail('invalid length was read') }), /non-empty/);
+  }
   await assert.rejects(extractSubtitleAudio({size: bytes.length, read: async () => bytes}, AbortSignal.abort()), /abort/i);
 });
 
@@ -93,24 +95,50 @@ test('clip retained negative AAC priming without losing later speech', () => {
     '1\n00:00:00,000 --> 00:00:00,236\ncafé\n\n2\n00:00:00,436 --> 00:00:00,686\n你好\n');
 });
 
-test('a large app-owned camera movie can be remuxed without buffering the video', async () => {
+test('picker and camera both seek past 4 GiB to remux AAC without buffering the movie', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
-  // A sparse ISO free box models a large video without allocating a large test fixture.
-  const header = Buffer.alloc(8);
-  header.writeUInt32BE(maxVideoBytes, 0);
+  // Insert an extended-size free box before the trailing movie index. The media
+  // offsets stay valid, but finding the timing now requires a 64-bit seek.
+  const index = bytes.indexOf('moov') - 4;
+  assert.ok(index > bytes.indexOf('mdat'));
+  const gap = 2 ** 32;
+  const header = Buffer.alloc(16);
+  header.writeUInt32BE(1, 0);
   header.write('free', 4);
-  const prefix = Buffer.concat([bytes, header]);
+  header.writeBigUInt64BE(BigInt(gap), 8);
+  const prefix = Buffer.concat([bytes.subarray(0, index), header]);
+  let totalRead = 0;
   const media = {
-    size: bytes.length + maxVideoBytes,
+    size: bytes.length + gap,
     async read(start, end) {
-      assert.ok(end - start < 8 * 1024 * 1024);
+      totalRead += end - start;
+      assert.ok(totalRead < 1024 * 1024);
       const block = Buffer.alloc(end - start);
       if (start < prefix.length) prefix.copy(block, 0, start, Math.min(prefix.length, end));
+      if (end > index + gap) bytes.copy(block, Math.max(0, index + gap - start), Math.max(index, start - gap), end - gap);
       return block;
     },
   };
-  await assert.rejects(extractSubtitleAudio(media), /256 MiB/);
-  const result = await extractSubtitleAudio(media, undefined, 'camera');
-  assert.equal(result.offsetMs, 1936);
-  assert.equal(result.durationMs, 6000);
+  for (const origin of [undefined, 'camera']) {
+    totalRead = 0;
+    const result = await extractSubtitleAudio(media, undefined, origin);
+    assert.equal(result.offsetMs, 1936);
+    assert.equal(result.durationMs, 6000);
+    assert.ok(result.buffer.byteLength > 0 && result.buffer.byteLength < bytes.length);
+  }
+});
+
+test('reject oversized contiguous indexes before the demuxer allocates them', async () => {
+  for (const type of ['moov', 'moof', 'mfra']) {
+    const header = Buffer.alloc(16);
+    header.writeUInt32BE(64 * 1024 * 1024);
+    header.write(type, 4);
+    await assert.rejects(extractSubtitleAudio({
+      size: header.readUInt32BE(0),
+      async read(start, end) {
+        assert.deepEqual([start, end], [0, 16]);
+        return header;
+      },
+    }), /too much metadata/);
+  }
 });

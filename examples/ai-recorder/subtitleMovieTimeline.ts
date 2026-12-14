@@ -7,6 +7,7 @@ type MovieTimeline = {
 };
 
 const unsupported = 'This video uses an unsupported audio edit timeline.';
+const maxIndexBytes = 48 * 1024 * 1024;
 
 async function boxes(read: ReadRange, start: number, end: number): Promise<Box[]> {
   const result: Box[] = [];
@@ -68,6 +69,11 @@ async function movieClock(read: ReadRange, header?: Box) {
 /** The demuxer handles one forward edit with optional initial silence. Refuse timelines it approximates. */
 export async function readMovieTimeline(read: ReadRange, size: number): Promise<MovieTimeline> {
   const root = await boxes(read, 0, size);
+  // The demuxer requests each movie/fragment index as one contiguous buffer.
+  // Check these before it allocates; media data and padding are skipped by size.
+  if (root.some(box => ['moov', 'moof', 'mfra'].includes(box.type) && box.end - box.start > maxIndexBytes)) {
+    throw new Error('This video has too much metadata to process on this device.');
+  }
   const movie = await children(read, root.find(box => box.type === 'moov'));
   const clock = await movieClock(read, movie.find(box => box.type === 'mvhd'));
   const timing = {
