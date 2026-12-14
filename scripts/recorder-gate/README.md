@@ -21,6 +21,14 @@ python3 -IB scripts/recorder-gate/github_camera.py co.innosage.labs.airecorder.p
 python3 -IB scripts/recorder-gate/github_camera.py co.innosage.labs.airecorder.github ai-recorder-release-arm64.apk
 ```
 
+The Gradle check reads the configured application ID; it cannot know which
+lane the publisher intended. Before signing, the publisher must separately
+read each unsigned file’s manifest and compare it with the fixed output map
+(`preview.apk` → `co.innosage.labs.airecorder.preview`, `github.apk` →
+`co.innosage.labs.airecorder.github`). Test a failed first rewrite with the
+stock Play ID and a failed second rewrite with Preview in the Release slot.
+Both must fail independently of Gradle. Recheck identity after signing.
+
 This is a packaging guard, not a signature check or substitute for testing
 [Add camera → pause/resume → save → Library](../../examples/ai-recorder/docs/interview-camera/README.md)
 on Android 10 or later. Play, non-GitHub builds, and iOS are not selected.

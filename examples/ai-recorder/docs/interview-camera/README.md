@@ -4,7 +4,7 @@ The Record screen starts audio-only. On Android 10+ in the GitHub Release or Pre
 
 **Pause camera** closes the camera and clears the preview. Wait for **Camera paused** before showing sensitive material. The microphone is independent, and leaving the foreground turns both inputs off without restarting either on return. **Resume camera** only reopens the camera. **Stop & save** makes one complete local H.264/AAC MP4; deliberately paused camera intervals stay as pure black at their actual times.
 
-Both completed audio and video take you to the new item in the on-device Library. Previously committed videos stay available, and each item can play locally or explicitly open the Android share sheet. Recorder does not upload a take, and does not depend on a share-sheet destination to store it. Existing audio import and transcription are unchanged.
+Saving either audio or video opens the on-device Library, even if you never opened the camera. Previously committed videos stay available, and each item can play locally or explicitly open the Android share sheet. Recorder does not upload a take, and does not depend on a share-sheet destination to store it. Existing audio import and transcription are unchanged.
 
 ## GitHub APKs
 
@@ -15,7 +15,10 @@ Denying camera access leaves audio recording available; **Mute mic** allows a
 video without microphone input. Opening a saved video never submits it.
 
 To make subtitles, open **Library → Camera video → Transcribe audio**. This
-prepares a local audio copy with the original movie timing. Only confirming
+prepares a local audio copy with the original movie timing. If Android stops
+during preparation, reopen the video and tap **Transcribe audio** again.
+Recorder retries only the incomplete copy; it keeps the original video,
+any finished copy and your transcript. Only confirming
 **Send audio and transcribe** sends audio to Production Free. The MP4 stays
 on the device. A network error does not remove it. After transcription use
 **More recording actions → Save subtitles (.srt)**.
