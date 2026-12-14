@@ -6,7 +6,10 @@ export type ExtractedAudio = Awaited<ReturnType<typeof extractSubtitleAudio>>;
 export type ImportSelection = {
   name: string;
   media: SubtitleMedia;
-  withAudioStage<T>(use: (stage: AudioStage) => Promise<T>, signal: AbortSignal): Promise<T>;
+  // Native pickers may render a sample-accurate edit into this same private
+  // stage. An undefined result keeps packet copy; a failed render never falls back.
+  withAudioStage<T>(use: (stage: AudioStage, render?: (signal: AbortSignal) => Promise<ExtractedAudio | undefined>)
+    => Promise<T>, signal: AbortSignal): Promise<T>;
   // Decode a bounded sample independently of the user's player. If supplied,
   // inspect the remuxed M4A and preserve its movie timing when committing.
   probe(video: ExtractedAudio | undefined, signal: AbortSignal): Promise<{ decoded: boolean; durationMillis?: number }>;
@@ -98,9 +101,9 @@ export async function importLibraryMedia({ attempt, pick, uuid, setBusy }: Impor
       return await save();
     }
     saving = true;
-    return await selected.withAudioStage<ImportResult>(async stage => {
+    return await selected.withAudioStage<ImportResult>(async (stage, render) => {
       let video: ExtractedAudio;
-      try { video = await extractSubtitleAudio(media, stage, signal); }
+      try { video = await render?.(signal) ?? await extractSubtitleAudio(media, stage, signal); }
       catch (error) {
         if (error instanceof AudioStorageError) throw error;
         return signal.aborted ? cancelled : { kind: 'videoError', message: subtitleMediaMessage(error) };

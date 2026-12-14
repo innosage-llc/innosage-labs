@@ -174,3 +174,13 @@ test('each Library entry reaches the same Import decision and its local adapter'
     assert.ok(files.has(resolve(root, platform === 'web' ? 'meetingLibrary.web.ts' : 'nativeSubtitleMedia.ts')));
   }
 });
+
+test('Android picker renderer stays out of browser and Apple module graphs', () => {
+  const adapter = resolve(root, 'nativeEditedAudio.android.ts');
+  const packets = resolve(root, 'androidEditPackets.ts');
+  for (const platform of ['android', 'ios', 'web']) {
+    const files = graph(platform);
+    assert.equal(files.has(adapter), platform === 'android');
+    assert.equal(files.has(packets), platform === 'android');
+  }
+});

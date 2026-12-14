@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { importLibraryMedia } from './libraryImport.ts';
 import { interviewAudioFilename } from './ui/interviewLibraryModel.ts';
+import { renderNativeEdit as defaultRender } from './nativeEditedAudio.ts';
 
 const clip = 'interview-20261211-173000-c6800001.mp4';
 const name = interviewAudioFilename(clip);
@@ -81,6 +82,7 @@ function launch(files = new Map(), extraction = async () => ({
       assert.equal(Buffer.from(files.get(uri)).subarray(4, 8).toString(), 'ftyp');
       return 1024;
     } }) },
+    './nativeEditedAudio': { renderNativeEdit: defaultRender },
     './subtitleVideo': { extractSubtitleAudio: async (_media, stage, signal, origin) => {
       assert.equal(origin, 'camera');
       const { buffer, ...timing } = await extraction();

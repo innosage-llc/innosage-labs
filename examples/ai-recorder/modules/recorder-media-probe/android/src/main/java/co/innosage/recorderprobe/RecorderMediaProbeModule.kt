@@ -13,8 +13,55 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 class RecorderMediaProbeModule : Module() {
+  private val editLock = Any()
+  @Volatile private var edit: Pair<String, EditedAudio>? = null
+
+  private fun active(target: String): EditedAudio = requireNotNull(edit?.takeIf { it.first == target }).second
+
+  private fun closeEdit(target: String?) {
+    synchronized(editLock) {
+      val current = edit ?: return
+      if (target == null || current.first == target) {
+        edit = null
+        current.second.close()
+      }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("RecorderMediaProbe")
+    AsyncFunction("beginAudioEdit") Coroutine { target: String, rate: Int, channels: Int, config: ByteArray ->
+      withContext(Dispatchers.IO) {
+        val uri = Uri.parse(target)
+        val file = File(requireNotNull(uri.path)).canonicalFile
+        val cache = requireNotNull(appContext.reactContext).cacheDir.canonicalFile
+        require(uri.scheme == "file" && file.parentFile == File(cache, "recorder-audio-stage") &&
+          Regex("""[a-f0-9-]{36}\.pending\.m4a""", RegexOption.IGNORE_CASE).matches(file.name))
+        synchronized(editLock) {
+          check(edit == null)
+          edit = target to EditedAudio(file, rate, channels, config)
+        }
+      }
+    }
+    AsyncFunction("appendAudioEdit") Coroutine { target: String, chunk: ByteArray ->
+      withContext(Dispatchers.IO) { synchronized(editLock) { active(target).append(chunk) } }
+    }
+    AsyncFunction("finishAudioEdit") Coroutine { target: String ->
+      withContext(Dispatchers.IO) {
+        synchronized(editLock) {
+          val session = active(target)
+          mapOf("size" to session.finish(), "frames" to session.frames, "firstUs" to session.firstUs)
+        }
+      }
+    }
+    Function("cancelAudioEdit") { target: String -> edit?.takeIf { it.first == target }?.second?.cancel() }
+    AsyncFunction("closeAudioEdit") Coroutine { target: String ->
+      withContext(Dispatchers.IO) { closeEdit(target) }
+    }
+    OnDestroy {
+      edit?.second?.cancel()
+      closeEdit(null)
+    }
     AsyncFunction("meetingFrame") Coroutine { uri: String, ms: Long ->
       withContext(Dispatchers.IO) { MeetingFiles.frame(requireNotNull(appContext.reactContext).filesDir, uri, ms) }
     }

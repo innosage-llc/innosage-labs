@@ -3,6 +3,11 @@ import AVFoundation
 import ExpoModulesCore
 
 public class RecorderMediaProbeModule: Module {
+  // The picker serializes through disposal. Cancellation is scoped to that
+  // operation's unique pending URI, including a cancel before native dispatch.
+  private let editLock = NSLock()
+  private var cancelledEdit: String?
+
   public func definition() -> ModuleDefinition {
     Name("RecorderMediaProbe")
     AsyncFunction("meetingFrame") { (uri: String, ms: Int) -> String in
@@ -16,6 +21,24 @@ public class RecorderMediaProbeModule: Module {
         try MeetingFiles.present(uris, save: save, from: self.appContext?.utilities?.currentViewController())
       }
     }.runOnQueue(.main)
+    Function("cancelEditedAudio") { (target: String) in
+      self.editLock.withLock { self.cancelledEdit = target }
+    }
+    AsyncFunction("renderEditedAudio") { (source: String, target: String, start: Double, end: Double) async -> [String: Any] in
+      guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+      else { return ["error": "storage"] }
+      do {
+        let bytes = try await EditedMovie.render(source, target: target, cache: cache, start: start, end: end) {
+          try Task.checkCancellation()
+          if self.editLock.withLock({ self.cancelledEdit == target }) { throw CancellationError() }
+        }
+        return ["bytes": bytes]
+      } catch let failure as EditedMovie.Failure {
+        return ["error": failure.rawValue]
+      } catch {
+        return ["error": "timeline"]
+      }
+    }
     AsyncFunction("decodedSamples") { (uri: String) -> Int in
       guard let url = URL(string: uri), url.isFileURL,
             let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
