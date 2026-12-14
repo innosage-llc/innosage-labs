@@ -6,9 +6,48 @@ import ImageIO
 struct MovieTest {
   static func main() async throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    if CommandLine.arguments.count == 4 {
+      try await checkSavedAudio(root, id: CommandLine.arguments[2], fixture: CommandLine.arguments[3])
+      return
+    }
     let files = try record(root)
     try await checkLibrary(root, files: files)
     for file in files { print(file.path) }
+  }
+
+  static func checkSavedAudio(_ root: URL, id: String, fixture: String) async throws {
+    let storage = try InterviewStorage(root: root)
+    let documents = root.appendingPathComponent("Extraction", isDirectory: true)
+    guard let clip = await storage.savedVideo(id), clip.hasAudio,
+          SavedInterview.capturedAudio(clip.url) == nil else { fatalError("missing legacy video") }
+    if fixture == "over-duration" {
+      precondition(clip.durationMs > 14_400_000)
+      do {
+        _ = try await storage.prepareAudio(id, documents: documents)
+        fatalError("accepted an over-duration movie")
+      } catch InterviewAudioFailure.tooLong { return }
+    }
+    guard let uri = try await storage.prepareAudio(id, documents: documents),
+          let audio = URL(string: uri) else { fatalError("could not open legacy video") }
+    let movie = SavedInterview.asset(clip.url)
+    let track = try await movie.loadTracks(withMediaType: .audio).first!
+    let segments = try await track.load(.segments)
+    let start = segments.last!.timeMapping.target.start
+    if fixture == "delayed" {
+      precondition(segments.count == 2 && segments[0].isEmpty && start.seconds > 0)
+    } else {
+      let bytes = try await track.load(.totalSampleDataLength)
+      precondition(fixture == "long" && bytes > 48 * 1024 * 1024 && start == .zero)
+    }
+    let end = try await movie.load(.duration)
+    let duration = try await SavedInterview.asset(audio).load(.duration)
+    precondition(abs((start + duration - end).seconds) < (fixture == "delayed" ? 0.001 : 0.025))
+    let metadata = try Data(contentsOf: audio.appendingPathExtension("subtitle-offset-ms"))
+    let timing = try JSONDecoder().decode([String: Int].self, from: metadata)
+    precondition(timing["offsetMs"] == Int((start.seconds * 1000).rounded()))
+    precondition(timing["durationMs"] == Int(clip.durationMs))
+    let reopened = try await InterviewStorage(root: root).prepareAudio(id, documents: documents)
+    precondition(reopened == uri)
   }
 
   static func record(_ root: URL) throws -> [URL] {

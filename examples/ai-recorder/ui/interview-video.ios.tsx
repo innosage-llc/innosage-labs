@@ -7,7 +7,7 @@ import type { CaptureInterlock } from './interviewCaptureGuard';
 
 // The disabled module exposes access() only. Listing never requests capture permissions.
 const bridge = requireOptionalNativeModule<SavedVideoService & {
-  prepareAudio(id: string): Promise<string | null>;
+  prepareAudio(id: string): Promise<{ uri: string } | { error: 'timeline' | 'tooLarge' | 'tooLong' | 'export' | 'unavailable' }>;
   pendingVideo(): Promise<string | null>;
   retrySaveVideo(id: string): Promise<boolean>;
   access(): object | null;
@@ -54,7 +54,15 @@ export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, i
           .finally(() => { setSaving(false); interlock.release(claim); });
       },
     } : undefined,
-    prepareSavedAudio: id => saved.prepareAudio(id),
+    async prepareSavedAudio(id) {
+      const result = await saved.prepareAudio(id);
+      if ('uri' in result) return result.uri;
+      if (result.error === 'timeline') throw new Error('This video uses an unsupported audio edit timeline.');
+      if (result.error === 'tooLarge') throw new Error('The audio track exceeds the 512 MiB limit. Choose a shorter video.');
+      if (result.error === 'tooLong') throw new Error('This video exceeds the 4-hour transcription limit.');
+      if (result.error === 'export') throw new Error('Could not export audio. Check available storage and try again.');
+      return null;
+    },
     selected: false, phase: 'idle', videos, error, immersive: null, readyAccessory: null,
     back: () => {}, leave: () => {},
     detail: (clip, close, prepareAudio) =>

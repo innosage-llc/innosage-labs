@@ -9,6 +9,7 @@ from pathlib import Path
 from subprocess import check_call, check_output
 from tempfile import TemporaryDirectory
 import unittest
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,6 +45,17 @@ class MovieTest(unittest.TestCase):
             def pcm_from_start(path):
                 return check_output(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "s16le", "-"])
             self.assertEqual(pcm_from_start(derived), pcm_from_start(sound))
+            # Simulate a saved pre-marker movie with a leading empty edit.
+            legacy = Path(temp) / "Saved" / (str(uuid4()).upper() + ".mp4")
+            check_call(["ffmpeg", "-v", "error", "-i", sound, "-itsoffset", "0.120", "-i", sound,
+                        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-use_editlist", "1", legacy])
+            original = legacy.read_bytes()
+            check_call([executable, temp, legacy.name, "delayed"], timeout=30)
+            self.assertEqual(legacy.read_bytes(), original)
+            prepared = directory / legacy.with_suffix(".m4a").name
+            self.assertEqual([s["codec_name"] for s in probe(prepared)], ["aac"])
+            self.assertTrue(any(pcm_from_start(prepared)))
+            self.check_long_camera_audio(executable, Path(temp), directory)
             self.assertEqual(derived.with_suffix(".m4a.name").read_text(), Path(sound).name)
             timing = json.loads(derived.with_suffix(".m4a.subtitle-offset-ms").read_text())
             self.assertEqual(timing["offsetMs"], 0)
@@ -71,6 +83,32 @@ class MovieTest(unittest.TestCase):
                     self.assertLess(rms, 3)
                 else:
                     self.assertGreater(rms, 5000)
+
+
+    def check_long_camera_audio(self, executable, root, directory):
+        # Loop encoded packets at the camera's 96 kb/s to cross the old 48 MiB cap.
+        sample = root / "sample.aac"
+        check_call(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=550:sample_rate=48000:duration=10", "-c:a", "aac", "-b:a", "96k", sample])
+        movie = root / "Saved" / (str(uuid4()).upper() + ".mp4")
+        check_call(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=1",
+                    "-stream_loop", "-1", "-i", sample, "-t", "4500", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-c:a", "copy", "-bsf:a", "aac_adtstoasc", movie])
+        check_call([executable, root, movie.name, "long"], timeout=90)
+        audio = directory / movie.with_suffix(".m4a").name
+        self.assertGreater(audio.stat().st_size, 48 * 1024 ** 2)
+        self.assertEqual([s["codec_name"] for s in probe(audio)], ["aac"])
+
+        def audio_hash(path):
+            return check_output(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
+                                 "-c:a", "copy", "-f", "hash", "-hash", "sha256", "-"])
+
+        self.assertEqual(audio_hash(movie), audio_hash(audio))
+        over = root / "Saved" / (str(uuid4()).upper() + ".mp4")
+        check_call(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=1/60",
+                    "-i", sample, "-t", "14460", "-c:v", "libx264", "-c:a", "copy", over])
+        check_call([executable, root, over.name, "over-duration"], timeout=30)
+        self.assertFalse(list(directory.glob(f"*{over.stem}*")))
 
 
 if __name__ == "__main__":
