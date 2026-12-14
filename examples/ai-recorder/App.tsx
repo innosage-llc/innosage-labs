@@ -22,7 +22,7 @@ import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { useRecordCamera } from './ui/record-camera';
 import { RecordView } from './ui/record-view';
 import { useInterviewVideo } from './ui/interview-video';
-import { interviewAudioFilename, interviewKey, interviewSummary, type InterviewVideo } from './ui/interviewLibraryModel';
+import { allowsInterviewAudio, interviewAudioFilename, interviewKey, interviewSummary, type InterviewVideo } from './ui/interviewLibraryModel';
 import { createCaptureInterlock } from './ui/interviewCaptureGuard';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
@@ -47,8 +47,6 @@ import { deleteLocalRecording, recordingDeletionPending, recoverRecordingDeletio
 // Web launch/navigation is supported; native filesystem capture/import is not.
 // Never construct the native Directory at Web module initialization.
 const recordings = Platform.OS === 'web' ? undefined : new Directory(Paths.document, 'recordings');
-const interviewAudio = (stagingInterviewBridge || (Platform.OS === 'ios' && !publicStore))
-  ? new Directory(Paths.document, 'recorder-interview-audio') : undefined;
 
 function listRecordings() {
   if (!recordings?.exists) return [];
@@ -152,7 +150,12 @@ function RecorderScreen() {
   const [captureInterlock] = useState(createCaptureInterlock);
   const audioClaim = useRef<symbol | null>(null);
   const interview = useInterviewVideo(destination === 'record' && phase === 'idle', parkPlayback, captureInterlock, videoCommitted, destination === 'library');
-  const verificationHandoff = Platform.OS === 'android' && interview !== undefined;
+  const androidCameraHandoff = Platform.OS === 'android' && interview !== undefined;
+  const allowVideoAudio = allowsInterviewAudio({
+    platform: Platform.OS, camera: !!interview, publicStore, stagingBridge: stagingInterviewBridge,
+  });
+  const interviewAudio = useMemo(() => allowVideoAudio
+    ? new Directory(Paths.document, 'recorder-interview-audio') : undefined, [allowVideoAudio]);
   const videos = interview?.videos;
   const librarySummaries = useMemo(() => videos?.length ? [...summaries, ...videos.map(interviewSummary)] : summaries, [summaries, videos]);
   useEffect(() => {
@@ -177,7 +180,7 @@ function RecorderScreen() {
   });
   const audioSaved = camera?.audioSaved;
   const canNavigate = !interviewBusy && !camera?.busy && canSwitchDestination(phase);
-  const retryAudio = (verificationHandoff || !!camera) && session.canRetrySave();
+  const retryAudio = (androidCameraHandoff || !!camera) && session.canRetrySave();
   const library = useRef<LibraryViewHandle>(null);
   const [serviceLabel, setServiceLabel] = useState<string>();
   const [serviceState, setServiceState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -239,10 +242,11 @@ function RecorderScreen() {
   const lastHandedOffAudio = useRef(0);
   useEffect(() => {
     if (!capture.savedUri || capture.phase !== 'idle' || capture.saveVersion <= lastHandedOffAudio.current) return;
+    if (androidCameraHandoff && !session.hasAndroidLibrarySave(capture.saveVersion, capture.savedUri)) return;
     lastHandedOffAudio.current = capture.saveVersion;
     const committed = listRecordings();
     setFiles(committed);
-    if (verificationHandoff) {
+    if (androidCameraHandoff) {
       if (committed.some(file => file.uri === capture.savedUri && file.exists)) {
         dispatchHandoff({ type: 'committed', uri: capture.savedUri });
         setDetailUri(undefined);
@@ -259,7 +263,7 @@ function RecorderScreen() {
     } else {
       dispatchHandoff({ type: 'saved', uri: capture.savedUri });
     }
-  }, [capture.savedUri, capture.saveVersion, capture.phase, verificationHandoff, setMessage, audioSaved]);
+  }, [capture.savedUri, capture.saveVersion, capture.phase, androidCameraHandoff, setMessage, audioSaved, session]);
   const { durationMillis } = useAudioRecorderState(recorder, 500);
 
   useEffect(() => {
@@ -357,6 +361,22 @@ function RecorderScreen() {
     setMessage('');
     setDestination('library');
   }
+
+  // A navigation request is not a committed screen. Keep the process-owned
+  // result pending until the destination mounted with that exact recording.
+  // A replacement screen can still pick it up if the old render was aborted.
+  useEffect(() => {
+    const uri = handoff.request?.uri;
+    if (!androidCameraHandoff || destination !== 'library' || !uri || !library.current
+        || interview?.selected || !librarySummaries.some(item => item.uri === uri)) return;
+    if (uri === capture.savedUri) {
+      session.claimAndroidLibrarySave(capture.saveVersion, uri);
+    } else {
+      const saved = videos?.find(item => interviewKey(item.id) === uri);
+      if (saved) interview?.acknowledgeCommit?.(saved.id);
+    }
+  }, [androidCameraHandoff, destination, handoff.request, librarySummaries, capture.savedUri,
+    capture.saveVersion, capture.phase, session, videos, interview]);
 
   useEffect(() => {
     const request = handoff.request;
@@ -625,7 +645,7 @@ function RecorderScreen() {
     return () => subscription.remove();
   }, [destination, phase, canNavigate, interview]);
 
-  const showSavedFeedback = !verificationHandoff && hasSavedFeedback(phase, handoff.savedUri, message);
+  const showSavedFeedback = !androidCameraHandoff && hasSavedFeedback(phase, handoff.savedUri, message);
   const positiveNotice = showSavedFeedback || message === 'Audio saved to Library.' || message === 'Video saved to Library.'
     || message === importSaved
     || message === 'Recording deleted from this device.';
@@ -718,8 +738,8 @@ function RecorderScreen() {
         phase={phase}
         message={message}
         durationMillis={durationMillis}
-        savedUri={verificationHandoff ? undefined : handoff.savedUri}
-        savedRecording={verificationHandoff ? undefined : summaries.find(item => item.uri === handoff.savedUri)}
+        savedUri={androidCameraHandoff ? undefined : handoff.savedUri}
+        savedRecording={androidCameraHandoff ? undefined : summaries.find(item => item.uri === handoff.savedUri)}
         cameraHome={phase === 'idle' && !retryAudio ? camera?.home : undefined}
         readyAccessory={retryAudio
           ? <ActionButton title="Retry save" onPress={retryAudioSave} />

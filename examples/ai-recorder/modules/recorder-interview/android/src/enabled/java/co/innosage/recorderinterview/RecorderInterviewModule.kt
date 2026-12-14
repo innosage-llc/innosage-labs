@@ -29,6 +29,8 @@ class RecorderInterviewModule : Module() {
   private fun enabled(): Boolean {
     val context = appContext.reactContext ?: return false
     if (Build.VERSION.SDK_INT < 29) return false
+    val githubPackage = BuildConfig.RECORDER_GITHUB_CAMERA_PACKAGE
+    if (githubPackage.isNotEmpty()) return context.packageName == githubPackage
     val mainPackage = BuildConfig.RECORDER_MAIN_CAMERA_PACKAGE
     if (mainPackage.isEmpty()) return context.packageName == "co.innosage.labs.airecorder.cameraverify"
     return context.packageName == mainPackage &&
@@ -57,6 +59,9 @@ class RecorderInterviewModule : Module() {
     Events("captureChanged")
     Constant("enabled") { enabled() }
 
+    Function("hasVideoCommit") { id: String -> StopHandoff.hasCommit(id) }
+    Function("claimVideoCommit") { id: String -> StopHandoff.claim(id) }
+    Function("claimVideoFailure") { id: String -> StopHandoff.claimFailure(id) }
     AsyncFunction("snapshot") { current()?.snapshot()?.let { withEpoch(it) } }.runOnQueue(Queues.MAIN)
     AsyncFunction("start") { mic: Boolean, epoch: Int ->
       if (epoch == sensorEpoch) current()?.begin(mic)
@@ -106,7 +111,7 @@ class RecorderInterviewModule : Module() {
     AsyncFunction("removeVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false
       val files = appContext.reactContext?.filesDir ?: return@AsyncFunction false
-      InterviewStore(files).removeSaved(id)
+      InterviewStore(files).removeSaved(id).also { removed -> if (removed) StopHandoff.claim(id) }
     }
     AsyncFunction("playVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false

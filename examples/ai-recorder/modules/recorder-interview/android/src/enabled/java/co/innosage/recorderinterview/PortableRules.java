@@ -19,6 +19,12 @@ final class PortableRules {
     static boolean aacLc(ByteBuffer asc) {
         return asc != null && asc.remaining() >= 2 && ((asc.get(asc.position()) & 255) >>> 3) == 2;
     }
+    // MPEG4Writer can smooth duration changes below 100 µs, shifting an exact
+    // blackout boundary. Project each absolute picture time onto the same ms
+    // clock as SessionTimeline: adjacent deltas are now equal or >= 1 ms apart.
+    // Floor, never round, so a picture stays inside its original [start,end).
+    static long videoTimestampUs(long ptsUs) { return ptsUs / 1000L * 1000L; }
+
     // At most one original picture per 30fps slot per live span. Separate privacy boundary
     // timestamps are never quantized or elided, even for sub-frame camera startup/shutdown.
     static long activeSlot(long ptsUs, long startMs) {

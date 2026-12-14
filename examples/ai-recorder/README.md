@@ -1,8 +1,12 @@
 # AI Recorder
 
-A native iPhone and Android recorder built with Expo. Recordings are AAC in an M4A container. Finished files
+A native iPhone and Android recorder built with Expo. Audio recordings are AAC in an M4A container. Finished files
 are stored in the app's documents directory and available for offline playback
 after reopening the app.
+
+On Android 10+ in the GitHub APKs and on [internal TestFlight](docs/platform-parity.md),
+choose **Record → Add camera** to capture a local MP4. See the
+[Android camera guide](docs/interview-camera/README.md).
 
 For recording a remote meeting in a desktop browser using a headset, see the [web recording guide](docs/web-hosting.md).
 

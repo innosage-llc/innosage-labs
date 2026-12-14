@@ -1,6 +1,16 @@
 import type { RecordingSummary } from './recording-display';
 
 export type InterviewVideo = { id: string; createdAt: number; durationMs: number; hasAudio?: boolean };
+// The public profile is also used by Play. Only a native camera-enabled build
+// can open a saved video; the local-only preview must never acquire a service.
+export function allowsInterviewAudio({ platform, camera, publicStore, stagingBridge }: {
+  platform: string; camera: boolean; publicStore: boolean; stagingBridge: boolean;
+}) {
+  if (!camera) return false;
+  if (platform === 'ios') return !publicStore && !stagingBridge;
+  return platform === 'android' && publicStore !== stagingBridge;
+}
+
 const videoId = /^interview-\d{8}-\d{6}-[0-9a-f]{8}\.mp4(?![\s\S])/;
 
 // iPhone stores canonical UUID basenames in its private Saved directory.

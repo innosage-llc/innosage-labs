@@ -1,0 +1,17 @@
+// Check the actual unsigned file consumed by the GitHub packager, independently
+// of the module's enabled flag. Never require publisher inputs for other builds.
+def recorderApp = project(':app')
+def packageId = recorderApp.android.defaultConfig.applicationId
+if (packageId in ['co.innosage.labs.airecorder.preview', 'co.innosage.labs.airecorder.github']) {
+  def checker = rootProject.file('../../../scripts/recorder-gate/github_camera.py')
+  def apk = recorderApp.layout.buildDirectory.file('outputs/apk/release/app-release-unsigned.apk')
+  def gate = recorderApp.tasks.register('verifyGitHubCamera', Exec) {
+    dependsOn ':app:packageRelease'
+    // No task outputs: check every assembly, even when Gradle reuses the APK.
+    commandLine 'python3', '-IB', checker, packageId, apk.get().asFile
+  }
+  // AGP may register the variant task after evaluating the app build file.
+  recorderApp.tasks.configureEach { task ->
+    if (task.name == 'assembleRelease') task.dependsOn gate
+  }
+}
