@@ -20,6 +20,22 @@ struct MovieTest {
   }
 
   static func checkSmaller(_ root: URL, id: String) async throws {
+    let profiles = try [1.5, 2, 2.5].map { try SmallerVideoJob.compressionOptions($0, pixels: 1280 * 720) }
+    let qualities = profiles.map { $0[0].1[AVVideoQualityKey] as! Double }
+    precondition(qualities[0] < qualities[1] && qualities[1] == 0.50 && qualities[1] < qualities[2])
+    precondition(profiles[1].map { $0.0 } == [.hevc, .hevc, .h264])
+    precondition(profiles[1][0].1[AVVideoAverageBitRateKey] == nil)
+    precondition(profiles[1][1].1[AVVideoAverageBitRateKey] as? Int == 1_843_200)
+    let start = CMTime(value: 120, timescale: 1000)
+    let full = CMTimeRange(start: start, duration: CMTime(value: 8, timescale: 1))
+    try SmallerVideoJob.validateAudio(full, full)
+    for bad in [CMTimeRange(start: .zero, duration: full.duration),
+                CMTimeRange(start: start, duration: full.duration - CMTime(value: 1024, timescale: 48000))] {
+      do {
+        try SmallerVideoJob.validateAudio(full, bad)
+        fatalError("accepted a shifted or truncated AAC track")
+      } catch SmallerVideoFailure.encoder {}
+    }
     let storage = try InterviewStorage(root: root)
     let original = await storage.savedVideo(id)!
     let cancelled = SmallerVideoJob()

@@ -42,15 +42,44 @@ final class SmallerVideoJob {
     return true
   }
 
+  // The shared profile value is also the fallback bitrate multiplier. A quality
+  // target lets the encoder spend fewer bytes on low-motion camera intervals.
+  static func compressionOptions(_ profile: Double, pixels: Int) throws -> [(AVVideoCodecType, [String: Any])] {
+    let quality: Double
+    switch profile {
+    case 2.5: quality = 0.60
+    case 2: quality = 0.50
+    case 1.5: quality = 0.43
+    default: throw SmallerVideoFailure.unavailable
+    }
+    let rate = [AVVideoAverageBitRateKey: Int(Double(pixels) * profile)]
+    return [(.hevc, [AVVideoQualityKey: quality]), (.hevc, rate), (.h264, rate)]
+  }
+
+  static func validateAudio(_ original: CMTimeRange, _ copy: CMTimeRange) throws {
+    // Allow container timebase rounding, but never a missing AAC frame.
+    guard copy.isValid, copy.duration.seconds > 0,
+          abs(copy.start.seconds - original.start.seconds) <= 0.001,
+          abs(copy.end.seconds - original.end.seconds) <= 0.001
+    else { throw SmallerVideoFailure.encoder }
+  }
+
   func encode(_ source: URL, to destination: URL, bitsPerPixel: Double) async throws {
-    guard [1.5, 2, 2.5].contains(bitsPerPixel) else { throw SmallerVideoFailure.unavailable }
     let movie = SavedInterview.asset(source)
     let tracks = try await movie.load(.tracks)
     let pictures = tracks.filter { $0.mediaType == .video }
     let sounds = tracks.filter { $0.mediaType == .audio }
-    let duration = try await movie.load(.duration)
+    var duration = try await movie.load(.duration)
     guard pictures.count == 1, sounds.count <= 1, duration.isNumeric, duration.seconds > 0
     else { throw SmallerVideoFailure.unavailable }
+    // A sparse video track can make the movie duration end before the last
+    // AAC packet. Ending the writer there silently trims the sound.
+    let audioRange = try await sounds.first?.load(.timeRange)
+    if let audioRange {
+      guard audioRange.isValid, audioRange.end.isNumeric, audioRange.duration.seconds > 0
+      else { throw SmallerVideoFailure.unavailable }
+      duration = CMTimeMaximum(duration, audioRange.end)
+    }
     let video = pictures[0]
     let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
     let width = Int(size.width), height = Int(size.height)
@@ -62,13 +91,13 @@ final class SmallerVideoJob {
     ])
     videoRead.alwaysCopiesSampleData = false
     let videoWrite: AVAssetWriterInput = try {
-      for codec in [AVVideoCodecType.hevc, .h264] {
+      for (codec, target) in try Self.compressionOptions(bitsPerPixel, pixels: width * height) {
+        var properties = target
+        properties[AVVideoAllowFrameReorderingKey] = false
+        properties[AVVideoMaxKeyFrameIntervalDurationKey] = 2
         let settings: [String: Any] = [
           AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height,
-          AVVideoCompressionPropertiesKey: [
-            AVVideoAverageBitRateKey: Int(Double(width * height) * bitsPerPixel),
-            AVVideoAllowFrameReorderingKey: false, AVVideoMaxKeyFrameIntervalDurationKey: 2
-          ]
+          AVVideoCompressionPropertiesKey: properties
         ]
         if writer.canApply(outputSettings: settings, forMediaType: .video) {
           return AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -153,5 +182,8 @@ final class SmallerVideoJob {
           try await outputVideo.load(.naturalSize) == size,
           outputTracks.filter({ $0.mediaType == .audio }).count == sounds.count
     else { throw SmallerVideoFailure.encoder }
+    if let audioRange, let outputAudio = outputTracks.first(where: { $0.mediaType == .audio }) {
+      try Self.validateAudio(audioRange, try await outputAudio.load(.timeRange))
+    }
   }
 }
