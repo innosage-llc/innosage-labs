@@ -30,7 +30,7 @@ import { initialService, clientForService, clientForOperation, selectedService, 
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
 import { permitsSavedProRecovery, serviceForWorker, type ServiceId } from './ServiceConfig';
-import { forgetProNoSpeech, proNoSpeechKey, ProServiceError, type ProOperation } from './ProClient';
+import { forgetProNoSpeech, proNoSpeechKey, PRO_SOURCE_LIMIT, ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
 import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
@@ -659,6 +659,14 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       if (startingPro) {
         if (!supportsPro) throw new Error('Pro uploads are unavailable on this device.');
         if (!proClient) throw new Error('Pro is not configured for this build.');
+        // Check the audio, never the size or timeline of its source movie.
+        // The service still owns unknown durations and per-session limits.
+        if (recording.size > PRO_SOURCE_LIMIT) throw new KnownServiceFailure('This recording is larger than the Pro limit of 512 MiB.');
+        const duration = await recordingDurationMillis(recording).catch(() => undefined);
+        controller.signal.throwIfAborted();
+        if (duration !== undefined && Number.isFinite(duration) && duration > 4 * 60 * 60_000) {
+          throw new KnownServiceFailure('This recording is longer than the Pro limit of 4 hours.');
+        }
         const profile = await proClient.profile();
         if (!profile) throw new Error('Configure your InnoSage Pro API key first.');
         controller.signal.throwIfAborted();

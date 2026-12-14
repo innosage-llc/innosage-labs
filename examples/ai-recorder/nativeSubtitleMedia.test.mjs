@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { importLibraryMedia } from './libraryImport.ts';
 import { interviewAudioFilename } from './ui/interviewLibraryModel.ts';
 
 const clip = 'interview-20261211-173000-c6800001.mp4';
@@ -14,16 +15,36 @@ const script = ts.transpileModule(source, {
 function launch(files = new Map(), extraction = async () => ({
   buffer: new Uint8Array([1, 2, 3]).buffer, offsetMs: 80, durationMs: 6800,
 })) {
-  let moveReplyLost = false;
+  let moveReplyLost = false, diskFull = false;
   class Entry {
     constructor(parent, basename) { this.uri = basename ? parent.uri + '/' + basename : parent; }
     get name() { return this.uri.split('/').at(-1); }
     get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
   }
-  class Directory extends Entry { create() {} }
+  class Directory extends Entry {
+    create() {}
+    list() { return [...files.keys()].filter(uri => uri.startsWith(this.uri + '/')).map(uri => new File(uri)); }
+  }
   class File extends Entry {
     get exists() { return files.has(this.uri); }
     get size() { return files.get(this.uri)?.length; }
+    create() { files.set(this.uri, new Uint8Array(0)); }
+    open(mode) {
+      const file = this;
+      if (mode === 'r') return { offset: 0, close() {}, async readBytes(length) {
+        return files.get(file.uri).subarray(this.offset, this.offset + length);
+      } };
+      assert.equal(mode, 'rw');
+      return { offset: 0, close() {}, async writeBytes(bytes) {
+        if (diskFull) throw new Error('disk full');
+        const output = new Uint8Array(Math.max(file.size, this.offset + bytes.length));
+        output.set(files.get(file.uri));
+        output.set(bytes, this.offset);
+        this.offset += bytes.length;
+        files.set(file.uri, output);
+      } };
+    }
+    async copy(target) { assert.ok(!target.exists); files.set(target.uri, files.get(this.uri).slice()); }
     async write(value) { files.set(this.uri, value); }
     delete() { files.delete(this.uri); }
     async move(target) {
@@ -35,13 +56,29 @@ function launch(files = new Map(), extraction = async () => ({
     }
   }
   const document = new Directory('file:///documents');
+  const cache = new Directory('file:///cache');
   const dir = new Directory(document, 'recorder-interview-audio');
   const video = new File(document, clip);
   if (!video.exists) files.set(video.uri, 'original mp4');
+  const picker = 'file:///cache/media.mov';
+  const library = new Directory(document, 'recordings');
   const deps = {
-    'expo-file-system': { File, Directory, Paths: { document } },
-    'expo-document-picker': {}, 'expo-crypto': {}, expo: {},
-    './subtitleVideo': { extractSubtitleAudio: extraction },
+    'expo-file-system': { File, Directory, Paths: { document, cache }, FileMode: { ReadWrite: 'rw', ReadOnly: 'r' } },
+    'expo-document-picker': { getDocumentAsync: async () => ({ assets: [{ name: 'media.mov', uri: picker }] }) },
+    'expo-crypto': { randomUUID: () => crypto.randomUUID() },
+    expo: { requireNativeModule: () => ({ async decodedSamples(uri) {
+      assert.ok(uri.startsWith('file:///cache/recorder-audio-stage/'));
+      assert.equal(Buffer.from(files.get(uri)).subarray(4, 8).toString(), 'ftyp');
+      return 1024;
+    } }) },
+    './subtitleVideo': { extractSubtitleAudio: async (_media, stage, signal, origin) => {
+      assert.equal(origin, 'camera');
+      const { buffer, ...timing } = await extraction();
+      await stage.write(0, new Uint8Array(buffer.byteLength));
+      await stage.write(0, new Uint8Array(buffer));
+      await stage.finish(buffer.byteLength);
+      return timing;
+    } },
     './ui/interviewLibraryModel': { interviewAudioFilename },
   };
   const api = {};
@@ -51,6 +88,12 @@ function launch(files = new Map(), extraction = async () => ({
   }, api);
   return {
     loseMoveReply() { moveReplyLost = true; },
+    async importMovie(full) {
+      diskFull = full;
+      files.set(picker, readFileSync(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url)));
+      return importLibraryMedia({ attempt: { current: null }, setBusy() {}, uuid: () => 'fixture',
+        pick: () => api.pickNativeImport(library) });
+    },
     files, video, dir, path: new File(dir, name).uri,
     prepare: (signal = new AbortController().signal, directory = dir, filename = name) =>
       api.extractInterviewAudio(video, clip, directory, filename, signal),
@@ -66,6 +109,7 @@ for (const state of [[], ['.pending'], ['.pending', '.subtitle-offset-ms'],
     for (const key of keep) files.set(key, 'preserve');
     await launch(files).prepare();
     assert.equal(files.get(video.uri), 'original mp4');
+    assert.ok(![...files.keys()].some(uri => uri.startsWith('file:///cache/recorder-audio-stage/')));
     assert.deepEqual(files.get(path), new Uint8Array([1, 2, 3]));
     assert.equal(files.get(path + '.name'), clip);
     assert.deepEqual(JSON.parse(files.get(path + '.subtitle-offset-ms')), { offsetMs: 80, durationMs: 6800 });
@@ -121,4 +165,31 @@ test('a deletion started during extraction prevents publishing a derivative', as
   await assert.rejects(f.prepare());
   assert.equal(f.files.get(f.path + '.delete-pending'), 'in progress');
   assert.ok(!f.files.has(f.path));
+});
+
+test('a new extraction reclaims an interrupted private stage, not unrelated cache files', async () => {
+  const f = launch(new Map(), async () => { throw new Error('interrupted'); });
+  const stage = 'file:///cache/recorder-audio-stage/';
+  const stale = stage + crypto.randomUUID() + '.pending.m4a';
+  f.files.set(stale, 'temporary');
+  f.files.set(stage + 'other.m4a', 'keep');
+  await assert.rejects(f.prepare(), /interrupted/);
+  assert.ok(!f.files.has(stale));
+  assert.equal(f.files.get(stage + 'other.m4a'), 'keep');
+  assert.deepEqual([...f.files.keys()].filter(uri => uri.endsWith('.pending.m4a')), []);
+  assert.ok(!f.files.has(f.path));
+});
+
+test('native picker uses the real remux, cleans failed cache writes, and retries to one row', async () => {
+  const f = launch();
+  const before = new Map(f.files);
+  assert.equal((await f.importMovie(true)).kind, 'saveFailed');
+  assert.deepEqual(f.files, before);
+  const saved = await f.importMovie(false);
+  assert.equal(saved.kind, 'saved');
+  const path = 'file:///documents/recordings/' + saved.id;
+  assert.ok(f.files.get(path).length > 0);
+  assert.equal(f.files.get(path + '.name'), 'media.mov');
+  assert.deepEqual(JSON.parse(f.files.get(path + '.subtitle-offset-ms')), { offsetMs: 1936, durationMs: 6000 });
+  assert.equal(f.files.size, before.size + 3);
 });

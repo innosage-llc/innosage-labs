@@ -3,7 +3,7 @@ import { getDocumentAsync } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { requireNativeModule } from 'expo';
 import type { ImportSelection, ExtractedAudio } from './libraryImport';
-import { extractSubtitleAudio, type SubtitleMedia } from './subtitleVideo';
+import { extractSubtitleAudio, type AudioStage, type SubtitleMedia } from './subtitleVideo';
 import { interviewAudioFilename } from './ui/interviewLibraryModel';
 
 const offsetFile = (audio: File) => new File(audio.parentDirectory, audio.name + '.subtitle-offset-ms');
@@ -34,8 +34,45 @@ function nativeMedia(file: File): SubtitleMedia {
   };
 }
 
+// The native probe accepts cache files only. Keep a private, seekable stage
+// through verification and commit; a failed or cancelled operation publishes nothing.
+const activeStages = new Set<string>();
+async function withNativeStage<T>(run: (stage: AudioStage, source: File) => Promise<T>): Promise<T> {
+  const directory = new Directory(Paths.cache, 'recorder-audio-stage');
+  directory.create({ idempotent: true });
+  for (const entry of directory.list()) {
+    if (entry instanceof File && /^[a-f0-9-]{36}\.pending\.m4a$/i.test(entry.name) && !activeStages.has(entry.uri)) {
+      try { entry.delete(); } catch { /* Only stale private stages are candidates. */ }
+    }
+  }
+  const file = new File(directory, randomUUID() + '.pending.m4a');
+  file.create();
+  activeStages.add(file.uri);
+  let handle: ReturnType<File['open']> | undefined;
+  try {
+    handle = file.open(FileMode.ReadWrite);
+    return await run({
+      async write(position, data) {
+        handle!.offset = position;
+        // Send only the populated portion of the final chunk over the bridge.
+        await handle!.writeBytes(data.byteLength === data.buffer.byteLength ? data : data.slice());
+        if (handle!.offset !== position + data.byteLength) throw new Error('Incomplete audio write.');
+      },
+      async finish(size) {
+        handle!.close();
+        handle = undefined;
+        if (!size || file.size !== size) throw new Error('Incomplete audio.');
+      },
+    }, file);
+  } finally {
+    try { handle?.close(); } catch { /* Do not obscure the original error. */ }
+    activeStages.delete(file.uri);
+    try { if (file.exists) file.delete(); } catch { /* Reclaim on the next attempt. */ }
+  }
+}
+
 /** Only the last rename publishes the audio. Never move the user's source or the picker object. */
-async function commitAudio(directory: Directory, name: string, label: string, source: File | Uint8Array,
+async function commitAudio(directory: Directory, name: string, label: string, source: File,
   video: ExtractedAudio | undefined, signal?: AbortSignal) {
   directory.create({ idempotent: true });
   const audio = new File(directory, name);
@@ -44,9 +81,8 @@ async function commitAudio(directory: Directory, name: string, label: string, so
   const offset = offsetFile(audio);
   if (audio.exists || pending.exists || title.exists || offset.exists) throw new Error('Recording ID in use.');
   try {
-    if (source instanceof File) await source.copy(pending);
-    else await pending.write(source);
-    if (!pending.size || pending.size !== (source instanceof File ? source.size : source.byteLength)) {
+    await source.copy(pending);
+    if (!pending.size || pending.size !== source.size) {
       throw new Error('Incomplete audio copy.');
     }
     signal?.throwIfAborted();
@@ -74,19 +110,17 @@ export async function pickNativeImport(directory: Directory): Promise<ImportSele
   return {
     name: asset.name,
     get media() { return nativeMedia(cached); },
-    async probe(video, signal) {
-      if (video) {
-        extracted = new File(Paths.cache, randomUUID() + '.m4a');
-        await extracted.write(new Uint8Array(video.buffer));
-      }
+    withAudioStage: run => withNativeStage((stage, source) => {
+      extracted = source;
+      return run(stage);
+    }),
+    async probe(_video, signal) {
       signal.throwIfAborted();
       const probe = requireNativeModule<{ decodedSamples(uri: string): Promise<number> }>('RecorderMediaProbe');
       return { decoded: (await probe.decodedSamples((extracted ?? cached).uri)) > 0 };
     },
     commit: (id, video, _duration, signal) => commitAudio(directory, id, asset.name, extracted ?? cached, video, signal),
-    dispose() {
-      try { if (extracted?.exists) extracted.delete(); } finally { if (cached.exists) cached.delete(); }
-    },
+    dispose() { if (cached.exists) cached.delete(); },
   };
 }
 
@@ -106,17 +140,19 @@ export async function extractInterviewAudio(file: File, label: string, directory
     signal.throwIfAborted();
     if (deleting.exists) throw new Error('Finish deleting this recording first.');
     if (audio.exists) return;
-    const video = await extractSubtitleAudio(nativeMedia(file), signal, 'camera');
-    signal.throwIfAborted();
-    if (deleting.exists || !file.exists) throw new Error('This local video is not available.');
-    if (audio.exists) return;
-    // Exact ID, private camera directory, no published file. Never sweep the
-    // directory, touch transcription state, or reuse this path for imports.
-    for (const suffix of ['.pending', '.subtitle-offset-ms', '.name']) {
-      const stale = new File(directory, name + suffix);
-      if (stale.exists) stale.delete();
-    }
-    await commitAudio(directory, name, label, new Uint8Array(video.buffer), video, signal);
+    await withNativeStage(async (stage, source) => {
+      const video = await extractSubtitleAudio(nativeMedia(file), stage, signal, 'camera');
+      signal.throwIfAborted();
+      if (deleting.exists || !file.exists) throw new Error('This local video is not available.');
+      if (audio.exists) return;
+      // Exact ID, private camera directory, no published file. Never sweep the
+      // directory, touch transcription state, or reuse this path for imports.
+      for (const suffix of ['.pending', '.subtitle-offset-ms', '.name']) {
+        const stale = new File(directory, name + suffix);
+        if (stale.exists) stale.delete();
+      }
+      await commitAudio(directory, name, label, source, video, signal);
+    });
   } finally {
     preparing.delete(audio.uri);
   }

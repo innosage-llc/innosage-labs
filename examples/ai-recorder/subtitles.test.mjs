@@ -36,7 +36,22 @@ test('clamp timed speech to the movie end and discard cues outside it', () => {
 
 import { readFile } from 'node:fs/promises';
 import { BufferSource, Input, MP4 } from 'mediabunny';
-import { extractSubtitleAudio } from './subtitleVideo.ts';
+import { extractSubtitleAudio as remux } from './subtitleVideo.ts';
+import { readMovieTimeline } from './subtitleMovieTimeline.ts';
+
+// In-memory fixture only. Production writes directly to its private stage.
+async function extractSubtitleAudio(media, signal, origin) {
+  const data = Buffer.alloc(64 * 1024);
+  let buffer;
+  const timing = await remux(media, {
+    async write(position, bytes) {
+      assert.ok(position + bytes.length <= data.length);
+      data.set(bytes, position);
+    },
+    async finish(size) { buffer = data.subarray(0, size); },
+  }, signal, origin);
+  return { buffer, ...timing };
+}
 
 test('extract AAC only and retain the MOV presentation offset measured by ffprobe', async () => {
   const bytes = await readFile(new URL('./test-fixtures/subtitles/three-tones.mov', import.meta.url));
@@ -128,17 +143,22 @@ test('picker and camera both seek past 4 GiB to remux AAC without buffering the 
   }
 });
 
-test('reject oversized contiguous indexes before the demuxer allocates them', async () => {
-  for (const type of ['moov', 'moof', 'mfra']) {
-    const header = Buffer.alloc(16);
-    header.writeUInt32BE(64 * 1024 * 1024);
-    header.write(type, 4);
-    await assert.rejects(extractSubtitleAudio({
-      size: header.readUInt32BE(0),
-      async read(start, end) {
-        assert.deepEqual([start, end], [0, 16]);
-        return header;
-      },
-    }), /too much metadata/);
-  }
+test('scan more than 4096 boxes and skip large index padding without reading it', async () => {
+  const pad = 64 * 1024 * 1024;
+  const header = Buffer.alloc(16);
+  header.writeUInt32BE(pad);
+  header.write('moov', 4);
+  header.writeUInt32BE(pad - 8, 8);
+  header.write('free', 12);
+  const small = Buffer.alloc(8);
+  small.writeUInt32BE(8);
+  small.write('free', 4);
+  const timeline = await readMovieTimeline(async (start, end) => {
+    assert.ok(end - start <= 16);
+    return start < pad ? header.subarray(start) : small;
+  }, pad + 4097 * 8);
+  assert.equal(timeline.fragmented, false);
+  const bad = Buffer.from(small);
+  bad.writeUInt32BE(4);
+  await assert.rejects(readMovieTimeline(async () => bad, 8), /unsupported/);
 });

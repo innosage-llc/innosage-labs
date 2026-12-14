@@ -5,12 +5,17 @@ export function subtitleBlobMedia(blob: Blob): SubtitleMedia {
   return { size: blob.size, read: async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer()) };
 }
 
-// Only the remuxed AAC is accumulated in memory, not the source video.
-const maxAudioBytes = 48 * 1024 * 1024;
+// A private, seekable file is needed because the muxer patches the MP4 header.
+// The adapter owns the stage until the local commit or rollback completes.
+export type AudioStage = {
+  write(position: number, data: Uint8Array<ArrayBuffer>): Promise<void>;
+  finish(size: number): Promise<void>;
+};
+export class AudioStorageError extends Error {}
 
 /** Remux AAC and retain the movie's timing for subtitle export. */
-export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortSignal, origin: 'import' | 'camera' = 'import') {
-  const { Input, CustomSource, MP4, QTFF, Output, Mp4OutputFormat, BufferTarget,
+export async function extractSubtitleAudio(media: SubtitleMedia, stage: AudioStage, signal?: AbortSignal, origin: 'import' | 'camera' = 'import') {
+  const { Input, CustomSource, MP4, QTFF, Output, Mp4OutputFormat, StreamTarget,
     EncodedAudioPacketSource, EncodedPacketSink } = await import('mediabunny');
   const { size } = media;
   if (!Number.isSafeInteger(size) || size <= 0) {
@@ -24,7 +29,30 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
   };
   const { audioBounds: bounds, durationMs, fragmented } = await readMovieTimeline(read, size);
   const endTime = bounds?.end;
-  const source = new CustomSource({ getSize: () => size, read });
+  // Long stretches of consecutive AAC packets should not cross the file-system
+  // bridge once per packet. Sparse audio in high-bitrate video still seeks.
+  let lastEnd = -1;
+  let sequential = 0;
+  let windowStart = 0;
+  let window: Uint8Array | undefined;
+  const source = new CustomSource({
+    getSize: () => size,
+    // Cache one read-ahead window, not a separate entry per tiny AAC packet.
+    maxCacheSize: 0,
+    async read(start, end) {
+      signal?.throwIfAborted();
+      sequential = start === lastEnd ? sequential + 1 : 0;
+      lastEnd = end;
+      if (window && start >= windowStart && end <= windowStart + window.length) {
+        return window.subarray(start - windowStart, end - windowStart);
+      }
+      if (sequential < 3 || end - start >= 65536) return read(start, end);
+      const block = await read(start, Math.min(size, start + 65536));
+      window = block;
+      windowStart = start;
+      return block.subarray(0, end - start);
+    },
+  });
   const input = new Input({ formats: [MP4, QTFF], source });
   try {
     const tracks = await input.getAudioTracks();
@@ -52,30 +80,39 @@ export async function extractSubtitleAudio(media: SubtitleMedia, signal?: AbortS
     if (bounds && first.timestamp + first.duration + 0.002 < bounds.start) {
       throw new Error('This video uses an unsupported audio edit timeline.');
     }
-    const target = new BufferTarget();
-    const output = new Output({ target, format: new Mp4OutputFormat() });
+    let sizeWritten = 0;
+    // Backpressure bounds queued media. Only the sample tables scale with time;
+    // never accumulate the full AAC or video payload in a JS buffer.
+    const target = new StreamTarget(new WritableStream({
+      async write({ position, data }) {
+        signal?.throwIfAborted();
+        try { await stage.write(position, data); }
+        catch { throw new AudioStorageError('Could not write extracted audio.'); }
+        sizeWritten = Math.max(sizeWritten, position + data.byteLength);
+      },
+    }), { chunked: true, chunkSize: 512 * 1024 });
+    const output = new Output({ target, format: new Mp4OutputFormat({ fastStart: false }) });
     const packets = new EncodedAudioPacketSource('aac');
     output.addAudioTrack(packets);
     await output.start();
     try {
-      let bytes = 0;
-      let count = 0;
+      let wrotePacket = false;
       for await (const packet of sink.packets(first)) {
         signal?.throwIfAborted();
         if (endTime !== undefined && packet.timestamp >= endTime) break;
-        bytes += packet.byteLength;
-        if (bytes > maxAudioBytes || ++count > 800000) {
-          throw new Error('The extracted audio is too large. Choose a shorter video.');
-        }
         await packets.add(packet.clone({ timestamp: packet.timestamp - first.timestamp,
           duration: endTime === undefined ? packet.duration : Math.min(packet.duration, endTime - packet.timestamp) }),
-          count === 1 ? { decoderConfig: config } : undefined);
+          wrotePacket ? undefined : { decoderConfig: config });
+        wrotePacket = true;
       }
       signal?.throwIfAborted();
-      if (!count) throw new Error('The audio track is empty.');
+      if (!wrotePacket) throw new Error('The audio track is empty.');
       packets.close();
       await output.finalize();
-      return { buffer: target.buffer!, offsetMs: Math.round(first.timestamp * 1000), durationMs: movieDurationMs };
+      signal?.throwIfAborted();
+      try { await stage.finish(sizeWritten); }
+      catch { throw new AudioStorageError('Could not finalize extracted audio.'); }
+      return { offsetMs: Math.round(first.timestamp * 1000), durationMs: movieDurationMs };
     } catch (error) {
       if (output.state === 'started') await output.cancel();
       throw error;
