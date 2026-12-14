@@ -218,6 +218,8 @@ public final class InterviewStoreTest {
         StopHandoff.publish(FIRST, 7400);
         check(StopHandoff.unclaimed().id.equals(FIRST) && !StopHandoff.claim(SECOND)
                 && StopHandoff.unclaimed().durationMs == 7400, "snapshot and stale ID do not consume a commit");
+        check(StopHandoff.hasCommit(FIRST) && !StopHandoff.hasCommit(SECOND) && StopHandoff.hasCommit(FIRST),
+                "an unmounted render did not consume the Library destination");
         check(StopHandoff.claim(FIRST) && !StopHandoff.claim(FIRST) && StopHandoff.unclaimed() == null,
                 "the remounted consumer can claim a commit exactly once");
 

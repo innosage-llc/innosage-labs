@@ -417,8 +417,12 @@ test('Android Library consumes each ordinary or retried audio save once across s
   f.finish('one');
   await flush();
   assert.equal(session.claimAndroidLibrarySave(1, 'other'), false);
+  assert.equal(session.hasAndroidLibrarySave(1, 'saved:one'), true);
+  detach(); // unmount after requesting Library, before React commits
+  const replace = session.subscribe(() => {});
+  assert.equal(session.hasAndroidLibrarySave(1, 'saved:one'), true);
   assert.equal(claim(), true);
-  detach();
+  replace();
   session.subscribe(() => {});
   assert.equal(claim(), false, 'do not replay the previous success after remount');
   await session.start();
@@ -428,6 +432,8 @@ test('Android Library consumes each ordinary or retried audio save once across s
   assert.equal(claim(), false, 'failed saves never navigate');
   await session.retryLastSave();
   assert.equal(session.claimAndroidLibrarySave(1, 'saved:one'), false);
+  assert.equal(session.hasAndroidLibrarySave(2, 'saved:two'), true);
+  assert.equal(session.hasAndroidLibrarySave(2, 'saved:two'), true, 'an interrupted render leaves Retry pending');
   assert.equal(claim(), true, 'a replacement may handle an outstanding retry');
   assert.equal(claim(), false);
 });

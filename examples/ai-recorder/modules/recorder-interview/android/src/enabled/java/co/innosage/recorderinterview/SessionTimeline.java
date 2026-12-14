@@ -24,8 +24,20 @@ final class SessionTimeline {
         return startMs >= 0 && startMs < endMs ? new Segment(file, startMs, endMs) : null;
     }
 
-    enum MissingCause { SKIPPED_BEFORE_START, START_FAILED, HARDWARE_FAILED, STORAGE_FAILED, FINALIZE_FAILED }
+    // Compare dispatch time against an independently requested cut, not a
+    // timestamp inferred later by handling an unexpected source failure.
+    static boolean requestedCut(long dispatchedAt, long cut) {
+        return dispatchedAt >= CAPTURE_LIMIT_MS || (cut >= 0 && cut <= dispatchedAt);
+    }
+
+    enum MissingCause { SKIPPED_BEFORE_START, CANCELLED_PENDING, START_FAILED, HARDWARE_FAILED, STORAGE_FAILED, FINALIZE_FAILED }
     enum MissingSegment { KEEP_PRIVATE, FINISH, PAUSED }
+
+    static MissingCause emptyFinalization(boolean noValidData, boolean cancelledPending, long start,
+            long dispatchedAt, long cut) {
+        return noValidData && cancelledPending && start < 0 && requestedCut(dispatchedAt, cut)
+                ? MissingCause.CANCELLED_PENDING : MissingCause.FINALIZE_FAILED;
+    }
 
     // Only an empty re-arm may be omitted. Neither the order of the stop
     // tick and the worker callback nor a late handle can discard the earlier
@@ -35,8 +47,9 @@ final class SessionTimeline {
             long elapsed, long cut) {
         // Never infer intent from a cut stamped by error handling, nor from
         // the UI clock after a delayed exception. Only the producer can say
-        // that an explicit cut/deadline prevented the call to start().
-        if (cause != MissingCause.SKIPPED_BEFORE_START || prior.isEmpty() || bytes != 0 || recordedMs != 0) {
+        // that an explicit cut/deadline prevented activation.
+        boolean cancelled = cause == MissingCause.SKIPPED_BEFORE_START || cause == MissingCause.CANCELLED_PENDING;
+        if (!cancelled || prior.isEmpty() || bytes != 0 || recordedMs != 0) {
             return MissingSegment.KEEP_PRIVATE;
         }
         if (elapsed >= CAPTURE_LIMIT_MS) return MissingSegment.FINISH;

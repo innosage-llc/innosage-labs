@@ -11,7 +11,7 @@ final class StopHandoff {
     interface Receiver { void acceptStop(StopHandoff take); }
 
     // A replacement React screen has no record of the old hook's ownership.
-    // Leave its completion pending until a mounted screen claims the exact ID;
+    // Leave its completion pending until Library has mounted with this exact ID;
     // ordinary snapshots, app resumes and stale callbacks cannot replay it.
     static final class Commit {
         final String id;
@@ -47,9 +47,14 @@ final class StopHandoff {
 
     static synchronized Commit unclaimed() { return pending; }
 
-    // Called by a synchronous Expo function on the JS runtime thread.
+    // Non-consuming read while React schedules navigation. If it unmounts
+    // before Library commits, the next screen can still see the same item.
+    static synchronized boolean hasCommit(String id) {
+        return pending != null && pending.id.equals(id);
+    }
+
     static synchronized boolean claim(String id) {
-        if (pending == null || !pending.id.equals(id)) return false;
+        if (!hasCommit(id)) return false;
         pending = null;
         return true;
     }

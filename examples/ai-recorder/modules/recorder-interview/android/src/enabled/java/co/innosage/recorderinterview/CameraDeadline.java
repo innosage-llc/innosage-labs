@@ -80,6 +80,7 @@ final class CameraDeadline {
 
     private final ScheduledFuture<?> scheduled;
     private boolean closed;
+    private boolean admittedWork, cancelledBeforeWork;
     private Runnable stopRecording;
 
     // Arm before CameraX can begin writing. Pause, Stop or expiry can race
@@ -89,6 +90,7 @@ final class CameraDeadline {
     }
 
     synchronized boolean closed() { return closed; }
+    synchronized boolean cancelledBeforeActivation() { return cancelledBeforeWork; }
 
     void attach(Runnable stop, long elapsedMs) {
         synchronized (this) {
@@ -96,6 +98,8 @@ final class CameraDeadline {
                 stopRecording = stop;
                 return;
             }
+            // Admission still holds the write lock. No activation was possible.
+            cancelledBeforeWork = true;
             closed = true;
         }
         scheduled.cancel(false);
@@ -107,6 +111,7 @@ final class CameraDeadline {
     // even the closed-but-not-yet-cancelled window cannot admit work.
     private synchronized void beforeWorker(LongSupplier clock) {
         if (!closed && remaining(clock.getAsLong()) == 0) stop();
+        if (!closed) admittedWork = true;
     }
 
     synchronized void stop() {
@@ -116,7 +121,12 @@ final class CameraDeadline {
         stopRecording = null;
         // Expiry can race with constructor assignment for a zero-length budget.
         if (scheduled != null) scheduled.cancel(false);
-        if (handle != null) handle.run();
+        if (handle != null) {
+            // Once any CameraX work was admitted we can no longer prove
+            // activation was prevented. Never guess from an empty file alone.
+            cancelledBeforeWork = !admittedWork;
+            handle.run();
+        }
     }
 
     static long remaining(long elapsedMs) {

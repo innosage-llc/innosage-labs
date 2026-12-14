@@ -592,12 +592,15 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             return;
         }
         var finalized = (VideoRecordEvent.Finalize) event;
+        // Finalize itself must never create proof of a pending cancellation.
+        boolean cancelledPending = candidate.deadline.cancelledBeforeActivation();
         candidate.deadline.stop();
         long millis = finalized.getRecordingStats().getRecordedDurationNanos() / 1_000_000L;
         long cut = Math.min(at, candidate.cut);
         var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis, cut);
         boolean accepted = !finalized.hasError()
-                || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
+                || (finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
+                        && SessionTimeline.requestedCut(at, candidate.cut))
                 || finalized.getError() == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED;
         if (finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE) {
             // A readable prefix and CameraX stats can both end before the
@@ -612,7 +615,10 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             clips.add(clip);
         } else {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());
-            segmentMissing(candidate, MissingCause.FINALIZE_FAILED, millis, "A camera segment could not be verified.");
+            var cause = SessionTimeline.emptyFinalization(
+                    finalized.getError() == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA,
+                    cancelledPending, candidate.start, at, candidate.cut);
+            segmentMissing(candidate, cause, millis, "A camera segment could not be verified.");
         }
         take = null;
         if (gate.wanted() && phase == Phase.CAPTURING) {

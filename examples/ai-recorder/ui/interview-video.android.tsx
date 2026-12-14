@@ -35,6 +35,7 @@ type InterviewModule = SavedVideoService & {
   addListener(event: 'captureChanged', listener: (value: Snapshot) => void): { remove(): void };
   enabled: boolean;
   snapshot(): Promise<Snapshot | null>;
+  hasVideoCommit(id: string): boolean;
   claimVideoCommit(id: string): boolean;
   claimVideoFailure(id: string): boolean;
   pauseCamera(): Promise<void>;
@@ -81,6 +82,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   const claim = useRef<symbol | null>(null);
   const eligibility = useRef(enabled);
   eligibility.current = enabled;
+  const offered = useRef<string | null>(null);
   const onSaved = useRef(onCommitted);
   onSaved.current = onCommitted;
   const retryDeferred = useRef(false);
@@ -106,7 +108,8 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         };
         // Activity recreation can replace this hook during export. Ownership
         // of the pending commit lives with the process, not a stale hook ref.
-        if (isInterviewVideo(clip) && service.claimVideoCommit(clip.id)) {
+        if (isInterviewVideo(clip) && offered.current !== clip.id && service.hasVideoCommit(clip.id)) {
+          offered.current = clip.id;
           setVideos(items => mergeInterviews(items, [clip]));
           refresh();
           releaseClaim();
@@ -431,6 +434,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   </View> : null;
 
   return {
+    acknowledgeCommit: id => { service.claimVideoCommit(id); },
     selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
     detail: (clip, closeDetail, prepareAudio) =>
       <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}

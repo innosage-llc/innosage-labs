@@ -59,6 +59,7 @@ class RecorderInterviewModule : Module() {
     Events("captureChanged")
     Constant("enabled") { enabled() }
 
+    Function("hasVideoCommit") { id: String -> StopHandoff.hasCommit(id) }
     Function("claimVideoCommit") { id: String -> StopHandoff.claim(id) }
     Function("claimVideoFailure") { id: String -> StopHandoff.claimFailure(id) }
     AsyncFunction("snapshot") { current()?.snapshot()?.let { withEpoch(it) } }.runOnQueue(Queues.MAIN)

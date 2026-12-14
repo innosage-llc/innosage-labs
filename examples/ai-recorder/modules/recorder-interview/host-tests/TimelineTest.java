@@ -55,6 +55,8 @@ public final class TimelineTest {
         });
         check(drained.await(2, java.util.concurrent.TimeUnit.SECONDS) && !wrote.get() && queued.closed(),
                 "queued activation observes expiry before CameraX can write; cleanup still drains");
+        check(queued.cancelledBeforeActivation() && delayed.cancelledBeforeActivation(),
+                "both delayed-queue and delayed-handle cancellations have proof before activation");
         queued.stop();
         check(stops.get() == 1, "no double cancellation after the timer catches up");
     }
@@ -129,6 +131,23 @@ public final class TimelineTest {
         check(SessionTimeline.missingSegment(List.of(a), MissingCause.STORAGE_FAILED, 8192, 2000, 8000, 8000)
                 == SessionTimeline.MissingSegment.KEEP_PRIVATE,
                 "a readable two-second prefix and matching statistics cannot prove an eight-second take");
+        check(!SessionTimeline.requestedCut(6000, Long.MAX_VALUE) && !SessionTimeline.requestedCut(6000, 6001)
+                && SessionTimeline.requestedCut(6000, 6000) && SessionTimeline.requestedCut(300_000, Long.MAX_VALUE),
+                "source-inactive requires a pre-existing cut or deadline, not a later error callback");
+        var noStart = SessionTimeline.emptyFinalization(true, true, -1, 300_001, Long.MAX_VALUE);
+        check(noStart == MissingCause.CANCELLED_PENDING
+                && SessionTimeline.missingSegment(List.of(a), noStart, 0, 0, 300_002, Long.MAX_VALUE)
+                    == SessionTimeline.MissingSegment.FINISH
+                && SessionTimeline.missingSegment(List.of(a), noStart, 1, 0, 300_002, Long.MAX_VALUE)
+                    == SessionTimeline.MissingSegment.KEEP_PRIVATE
+                && SessionTimeline.missingSegment(List.of(), noStart, 0, 0, 300_002, Long.MAX_VALUE)
+                    == SessionTimeline.MissingSegment.KEEP_PRIVATE, "retain prior clip only after proven empty cancellation");
+        check(SessionTimeline.emptyFinalization(true, true, -1, 6500, 6400) == MissingCause.CANCELLED_PENDING
+                && SessionTimeline.emptyFinalization(true, true, 6100, 6500, 6400) == MissingCause.FINALIZE_FAILED
+                && SessionTimeline.emptyFinalization(true, false, -1, 6500, 6400) == MissingCause.FINALIZE_FAILED
+                && SessionTimeline.emptyFinalization(false, true, -1, 6500, 6400) == MissingCause.FINALIZE_FAILED
+                && SessionTimeline.emptyFinalization(true, true, -1, 6300, 6400) == MissingCause.FINALIZE_FAILED,
+                "no empty skip for an admitted recording, different fault or late cut");
         var pieces = SessionTimeline.plan(12000, List.of(b, a));
         check(pieces.size() == 5, "initial, intersegment, and trailing black");
         check(pieces.get(0).black() && pieces.get(0).durationMs() == 20, "initial black");

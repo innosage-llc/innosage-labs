@@ -242,7 +242,7 @@ function RecorderScreen() {
   const lastHandedOffAudio = useRef(0);
   useEffect(() => {
     if (!capture.savedUri || capture.phase !== 'idle' || capture.saveVersion <= lastHandedOffAudio.current) return;
-    if (androidCameraHandoff && !session.claimAndroidLibrarySave(capture.saveVersion, capture.savedUri)) return;
+    if (androidCameraHandoff && !session.hasAndroidLibrarySave(capture.saveVersion, capture.savedUri)) return;
     lastHandedOffAudio.current = capture.saveVersion;
     const committed = listRecordings();
     setFiles(committed);
@@ -361,6 +361,22 @@ function RecorderScreen() {
     setMessage('');
     setDestination('library');
   }
+
+  // A navigation request is not a committed screen. Keep the process-owned
+  // result pending until the destination mounted with that exact recording.
+  // A replacement screen can still pick it up if the old render was aborted.
+  useEffect(() => {
+    const uri = handoff.request?.uri;
+    if (!androidCameraHandoff || destination !== 'library' || !uri || !library.current
+        || interview?.selected || !librarySummaries.some(item => item.uri === uri)) return;
+    if (uri === capture.savedUri) {
+      session.claimAndroidLibrarySave(capture.saveVersion, uri);
+    } else {
+      const saved = videos?.find(item => interviewKey(item.id) === uri);
+      if (saved) interview?.acknowledgeCommit?.(saved.id);
+    }
+  }, [androidCameraHandoff, destination, handoff.request, librarySummaries, capture.savedUri,
+    capture.saveVersion, capture.phase, session, videos, interview]);
 
   useEffect(() => {
     const request = handoff.request;

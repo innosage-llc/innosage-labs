@@ -148,10 +148,14 @@ export class CaptureSession {
 
   // The Android camera lanes navigate to Library on each audio save. A
   // replacement screen may observe the same idle snapshot, not a new save.
-  claimAndroidLibrarySave(version: number, uri: string) {
+  hasAndroidLibrarySave(version: number, uri: string) {
     const state = this.snapshot;
-    if (state.phase !== 'idle' || state.savedUri !== uri || version !== state.saveVersion
-        || version <= this.androidLibraryVersion) return false;
+    return state.phase === 'idle' && state.savedUri === uri && version === state.saveVersion
+      && version > this.androidLibraryVersion;
+  }
+
+  claimAndroidLibrarySave(version: number, uri: string) {
+    if (!this.hasAndroidLibrarySave(version, uri)) return false;
     this.androidLibraryVersion = version;
     return true;
   }
