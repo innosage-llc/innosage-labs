@@ -196,7 +196,9 @@ test('Android store profile is production-only and independent of the internal A
     for (const name of inputs) delete process.env[name];
     assert.deepEqual(configureApp({ config }), config);
     Object.assign(process.env, profile.env);
-    assert.deepEqual(configureApp({ config }), { ...config, platforms: ['android'] });
+    assert.deepEqual(configureApp({ config }), {
+      ...config, platforms: ['android'], plugins: ['./plugins/withGitHubCameraGate'],
+    });
     for (const name of inputs.slice(2)) {
       process.env[name] = '1';
       assert.throws(() => configureApp({ config }), /requires Production Free only/);
