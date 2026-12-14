@@ -1,0 +1,15 @@
+1
+00:00:00,100 --> 00:00:00,900
+We are looking at invoice 42.
+
+2
+00:00:01,000 --> 00:00:04,000
+I clicked this and then got that error.
+
+3
+00:00:04,500 --> 00:00:07,000
+What about this one?
+
+4
+00:00:07,500 --> 00:00:08,900
+Correction: it only happens after lunch.
