@@ -1,5 +1,6 @@
 import type { ImportSelection } from './libraryImport';
 import { subtitleBlobMedia } from './subtitleVideo.ts';
+import { withBrowserAudioStage } from './subtitleAudioStage.web.ts';
 import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
@@ -175,19 +176,14 @@ function selectedMedia(file: globalThis.File): ImportSelection {
   return {
     name: file.name,
     media: subtitleBlobMedia(file),
-    probe(video, signal) {
-      if (video) content = new Blob([video.buffer], { type: 'audio/mp4' });
-      return probeAudio(content, signal);
-    },
+    withAudioStage: (run, signal) => withBrowserAudioStage(audio => { content = audio; }, run, signal),
+    probe: (_video, signal) => probeAudio(content, signal),
     async commit(name, video, durationMillis, signal) {
       const entry: AudioEntry = {
         name, content, durationMillis, label: file.name, recordedAt: null,
         subtitleOffsetMs: video?.offsetMs, subtitleVideoDurationMs: video?.durationMs,
       };
-      await transaction('files', 'readwrite', files => {
-        signal.throwIfAborted();
-        return files.add(entry, name);
-      });
+      await transaction('files', 'readwrite', files => files.add(entry, name), signal);
     },
   };
 }

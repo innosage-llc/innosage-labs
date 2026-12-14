@@ -334,9 +334,11 @@ M4A, or an MP4 or MOV with supported AAC audio. Recorder keeps the M4A bytes
 or extracts audio and subtitle timing from the video. It shows the source
 filename in Library. On Web, reopen in the same browser profile and origin.
 
-Import stays local. Open the recording to play it. Sending it for transcription
-requires a separate action and the selected service's limits apply. If a save
-fails, check storage and choose the file again.
+Import stays local, with no app-imposed file size limit. Allow space for
+temporary files and the saved audio. Large media indexes still need memory.
+Sending audio for transcription requires a separate action. The selected
+service’s limits apply then, and the audio stays playable even if the service
+cannot accept it. If a save fails, check storage and choose the file again.
 
 ### Meeting Essentials
 
