@@ -29,6 +29,8 @@ class RecorderInterviewModule : Module() {
   private fun enabled(): Boolean {
     val context = appContext.reactContext ?: return false
     if (Build.VERSION.SDK_INT < 29) return false
+    val githubPackage = BuildConfig.RECORDER_GITHUB_CAMERA_PACKAGE
+    if (githubPackage.isNotEmpty()) return context.packageName == githubPackage
     val mainPackage = BuildConfig.RECORDER_MAIN_CAMERA_PACKAGE
     if (mainPackage.isEmpty()) return context.packageName == "co.innosage.labs.airecorder.cameraverify"
     return context.packageName == mainPackage &&

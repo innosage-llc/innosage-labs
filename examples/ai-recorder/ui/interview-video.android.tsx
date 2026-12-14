@@ -368,7 +368,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         <Text style={[styles.privacyCopy, { fontSize: 13 }]}>This part of the video will be black.</Text>
       </> : null}
   </View> : null;
-  const displayNote = notice || (!snapshot.preview && !live ? snapshot.note : '');
+  const displayNote = notice || (!live ? snapshot.note : '');
 
   const immersive = visible ? saving || recovering ? <View testID="interview-save-screen" style={[
     styles.finish, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 24, backgroundColor: palette.background },
@@ -409,6 +409,9 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     <ActionButton title={snapshot.canRetry ? 'Retry pending save' : 'Add camera'} variant="tonal" fullWidth={false}
       disabled={inFlight} onPress={addCamera} />
     {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant }]}>{notice}</Text> : null}
+    {!snapshot.canRetry && !notice && <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
+      Rear camera · Up to 5 min · Saved on this device
+    </Text>}
     {cameraSettings ? <ActionButton title="Open Android settings" variant="text" fullWidth={false}
       onPress={() => { void Linking.openSettings().catch(() => setNotice('Open Settings → Apps → Permissions.')); }} /> : null}
   </View> : null;

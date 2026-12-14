@@ -52,3 +52,16 @@ test('saved iPhone movies, including silent ones, have one Library row and stabl
     assert.throws(() => interviewAudioFilename(invalid));
   }
 });
+
+test('camera audio requires a native video and an approved service lane', async () => {
+  const { allowsInterviewAudio } = await import('./interviewLibraryModel.ts');
+  const native = { platform: 'android', camera: true, publicStore: false, stagingBridge: false };
+  assert.equal(allowsInterviewAudio({ ...native, publicStore: true }), true, 'GitHub or Preview');
+  assert.equal(allowsInterviewAudio({ ...native, publicStore: true, camera: false }), false, 'Play or unsupported Android');
+  assert.equal(allowsInterviewAudio(native), false, 'local camera verification');
+  assert.equal(allowsInterviewAudio({ ...native, stagingBridge: true }), true, 'explicit Staging preview');
+  assert.equal(allowsInterviewAudio({ ...native, stagingBridge: true, publicStore: true }), false, 'mixed profiles');
+  assert.equal(allowsInterviewAudio({ ...native, platform: 'ios' }), true, 'internal iOS');
+  assert.equal(allowsInterviewAudio({ ...native, platform: 'ios', publicStore: true }), false, 'public iOS');
+  assert.equal(allowsInterviewAudio({ ...native, platform: 'web' }), false, 'not native');
+});
