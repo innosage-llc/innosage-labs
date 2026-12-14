@@ -95,7 +95,7 @@ final class MicrophoneTrack {
                         if (min < 0) throw new IllegalStateException("Audio configuration unavailable");
                         recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, RATE,
                                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                                Math.max(min * 2, CHUNK * 4));
+                                Math.max(min * 2, SessionTimeline.LIVE_BUFFER_FRAMES * 2));
                         if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
                             throw new IllegalStateException("Microphone unavailable");
                         }
@@ -133,6 +133,13 @@ final class MicrophoneTrack {
                 int count;
                 if (recorder != null) {
                     count = recorder.read(pcm, 0, CHUNK, AudioRecord.READ_BLOCKING);
+                    long now = elapsed();
+                    if (request == active && finishMs == Long.MAX_VALUE && now < SessionTimeline.CAPTURE_LIMIT_MS
+                            && !SessionTimeline.livePcmContinuous(samples, now)) {
+                        // Leave the incomplete source private. Do not pad an
+                        // untrusted timeline into a seemingly valid WAV.
+                        throw new IOException("Live microphone continuity lost");
+                    }
                     if (count <= 0) {
                         close(recorder);
                         recorder = null;

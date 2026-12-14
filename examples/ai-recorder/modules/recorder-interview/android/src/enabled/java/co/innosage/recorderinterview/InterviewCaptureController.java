@@ -115,7 +115,10 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         final File file;
         final CameraDeadline deadline;
         boolean cameraFault;
-        long start = -1, cut = Long.MAX_VALUE;
+        long start = -1;
+        // Main writes once. The CameraX callback must observe the cut at
+        // dispatch, not from a handler which can run after a later Pause.
+        volatile long cut = Long.MAX_VALUE;
         Take(File file, long elapsedMs) {
             this.file = file;
             deadline = new CameraDeadline(elapsedMs);
@@ -377,6 +380,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (!gate.wanted() && !gate.closing()) return;
         if (gate.closing()) return;
         gate.stop(); // reject pending preview/open/start callbacks before any UI or driver shutdown.
+        cutSegment();
         previewPlaying = false;
         cameraText = "Closing…";
         if (phase == Phase.CAPTURING) note = "Wait for Camera: Off before showing sensitive material.";
@@ -387,7 +391,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             previewSurface = null;
         }
         if (preview != null) preview.setSurfaceProvider(null);
-        cutSegment();
         if (provider != null && preview != null && capture != null) provider.unbind(preview, capture);
         preview = null;
         capture = null;
@@ -536,8 +539,9 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                         var recording = pending.start(Runnable::run, event -> {
                             // Stamp at CameraX dispatch, not UI delivery.
                             if (event instanceof VideoRecordEvent.Start || event instanceof VideoRecordEvent.Finalize) {
+                                long cutAtDispatch = next.cut;
                                 long at = SystemClock.elapsedRealtime() - origin;
-                                handler.post(() -> cameraEvent(next, event, at));
+                                handler.post(() -> cameraEvent(next, event, at, cutAtDispatch));
                             }
                         });
                         return recording::stop;
@@ -578,7 +582,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         }
     }
 
-    private void cameraEvent(Take candidate, VideoRecordEvent event, long at) {
+    private void cameraEvent(Take candidate, VideoRecordEvent event, long at, long cutAtDispatch) {
         if (take != candidate) return;
         if (event instanceof VideoRecordEvent.Start) {
             // A queued Start still describes actual pre-cut footage. Never use
@@ -600,7 +604,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis, cut);
         boolean accepted = !finalized.hasError()
                 || (finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
-                        && SessionTimeline.requestedCut(at, candidate.cut))
+                        && SessionTimeline.requestedCut(at, cutAtDispatch))
                 || finalized.getError() == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED;
         if (finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE) {
             // A readable prefix and CameraX stats can both end before the
@@ -617,7 +621,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());
             var cause = SessionTimeline.emptyFinalization(
                     finalized.getError() == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA,
-                    cancelledPending, candidate.start, at, candidate.cut);
+                    cancelledPending, candidate.start, at, cutAtDispatch);
             segmentMissing(candidate, cause, millis, "A camera segment could not be verified.");
         }
         take = null;
@@ -629,17 +633,24 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         maybeExport();
     }
 
-    private void cutSegment() {
+    private void markCut(long at) {
         if (take != null && take.cut == Long.MAX_VALUE) {
-            take.cut = phase == Phase.SAVING ? stoppedMs : elapsed();
-            Log.i(TAG, "video_cut elapsed_ms=" + take.cut);
-            take.deadline.stop();
+            take.cut = at;
+            Log.i(TAG, "video_cut elapsed_ms=" + at);
         }
+    }
+
+    private void cutSegment() {
+        if (take == null) return;
+        markCut(elapsed());
+        take.deadline.stop();
     }
 
     void finishRecording() {
         if (phase != Phase.CAPTURING) return;
-        stoppedMs = Math.max(100, elapsed());
+        long at = elapsed();
+        markCut(at); // Output padding must not change the actual camera boundary.
+        stoppedMs = Math.max(100, at);
         phase = Phase.SAVING;
         microphone.finish(stoppedMs);
         micArmed = false;

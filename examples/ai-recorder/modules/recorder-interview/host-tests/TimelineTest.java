@@ -131,6 +131,26 @@ public final class TimelineTest {
         check(SessionTimeline.missingSegment(List.of(a), MissingCause.STORAGE_FAILED, 8192, 2000, 8000, 8000)
                 == SessionTimeline.MissingSegment.KEEP_PRIVATE,
                 "a readable two-second prefix and matching statistics cannot prove an eight-second take");
+        // Both events happened at 41 ms, before the minimum output duration.
+        // The first callback is delivered after Stop but dispatched before it.
+        long actualCut = Long.MAX_VALUE;
+        long beforeStop = actualCut;
+        actualCut = 41;
+        long afterStop = actualCut;
+        check(!SessionTimeline.requestedCut(41, beforeStop) && SessionTimeline.requestedCut(41, afterStop)
+                && !SessionTimeline.requestedCut(41, Math.max(100, actualCut)),
+                "callback ordering is independent of the minimum MP4 duration and rounded clock");
+        check(SessionTimeline.emptyFinalization(true, true, -1, 41, beforeStop) == MissingCause.FINALIZE_FAILED
+                && SessionTimeline.emptyFinalization(true, true, -1, 41, afterStop) == MissingCause.CANCELLED_PENDING,
+                "a later cut cannot excuse an earlier empty finalization in the same millisecond");
+        long firstBlock = SessionTimeline.captureSamples(20);
+        check(SessionTimeline.livePcmContinuous(0, 20) && SessionTimeline.livePcmContinuous(firstBlock, 520)
+                && !SessionTimeline.livePcmContinuous(firstBlock, 521)
+                && !SessionTimeline.livePcmContinuous(0, 2000), "bound first and subsequent live reads by audio capacity");
+        long speechMarker = -1;
+        if (SessionTimeline.livePcmContinuous(firstBlock, 2040)) speechMarker = firstBlock;
+        check(speechMarker == -1 && SessionTimeline.livePcmContinuous(SessionTimeline.captureSamples(2020), 2040),
+                "never place speech at 20 ms after a two-second stall; an explicit re-arm anchors at 2020 ms");
         check(!SessionTimeline.requestedCut(6000, Long.MAX_VALUE) && !SessionTimeline.requestedCut(6000, 6001)
                 && SessionTimeline.requestedCut(6000, 6000) && SessionTimeline.requestedCut(300_000, Long.MAX_VALUE),
                 "source-inactive requires a pre-existing cut or deadline, not a later error callback");

@@ -10,6 +10,14 @@ final class SessionTimeline {
     // elapsed-realtime cutoff, irrespective of when Android next dispatches a tick.
     static final long CAPTURE_LIMIT_MS = 5 * 60_000L;
     static final int AUDIO_RATE = 48_000;
+    static final int LIVE_BUFFER_FRAMES = AUDIO_RATE / 2;
+
+    // A blocking read (including the first) must still fit inside the
+    // requested mono buffer. Once the writer falls farther behind, blindly
+    // appending can put late speech into a gap and a padded WAV can hide it.
+    static boolean livePcmContinuous(long written, long nowMs) {
+        return captureSamples(nowMs) - written <= LIVE_BUFFER_FRAMES;
+    }
 
     static long captureMillis(long elapsedMs) {
         return Math.min(CAPTURE_LIMIT_MS, Math.max(0, elapsedMs));
@@ -24,10 +32,10 @@ final class SessionTimeline {
         return startMs >= 0 && startMs < endMs ? new Segment(file, startMs, endMs) : null;
     }
 
-    // Compare dispatch time against an independently requested cut, not a
-    // timestamp inferred later by handling an unexpected source failure.
-    static boolean requestedCut(long dispatchedAt, long cut) {
-        return dispatchedAt >= CAPTURE_LIMIT_MS || (cut >= 0 && cut <= dispatchedAt);
+    // A cut stamped after dispatch cannot explain an interrupted source,
+    // even if both operations happen in the same elapsed millisecond.
+    static boolean requestedCut(long dispatchedAt, long cutAtDispatch) {
+        return dispatchedAt >= CAPTURE_LIMIT_MS || (cutAtDispatch >= 0 && cutAtDispatch <= dispatchedAt);
     }
 
     enum MissingCause { SKIPPED_BEFORE_START, CANCELLED_PENDING, START_FAILED, HARDWARE_FAILED, STORAGE_FAILED, FINALIZE_FAILED }
