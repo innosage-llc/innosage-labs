@@ -144,6 +144,21 @@ public final class TimelineTest {
                 && SessionTimeline.emptyFinalization(true, true, -1, 41, afterStop) == MissingCause.CANCELLED_PENDING,
                 "a later cut cannot excuse an earlier empty finalization in the same millisecond");
         long firstBlock = SessionTimeline.captureSamples(20);
+        // The first 20 ms of PCM is good. A prompt ERROR_DEAD_OBJECT
+        // (-6) or empty blocking read is not a deliberate silence interval.
+        for (int count : new int[]{-6, 0}) {
+            check(SessionTimeline.failedLiveRead(count, firstBlock, 40, true, false),
+                    "unexpected live read failure must not become a normal padded WAV");
+            check(!SessionTimeline.failedLiveRead(count, firstBlock, 40, false, false),
+                    "mute supersedes the in-flight read");
+            check(!SessionTimeline.failedLiveRead(count, firstBlock, 40, true, true),
+                    "Stop supersedes the in-flight read");
+            check(!SessionTimeline.failedLiveRead(count, firstBlock, 300_000, true, false),
+                    "expiry discards an in-flight read");
+        }
+        check(!SessionTimeline.failedLiveRead(960, firstBlock, 40, true, false)
+                && SessionTimeline.failedLiveRead(960, firstBlock, 2040, true, false),
+                "ordinary live PCM passes, a discontinuity remains terminal");
         check(SessionTimeline.livePcmContinuous(0, 20) && SessionTimeline.livePcmContinuous(firstBlock, 520)
                 && !SessionTimeline.livePcmContinuous(firstBlock, 521)
                 && !SessionTimeline.livePcmContinuous(0, 2000), "bound first and subsequent live reads by audio capacity");

@@ -134,17 +134,14 @@ final class MicrophoneTrack {
                 if (recorder != null) {
                     count = recorder.read(pcm, 0, CHUNK, AudioRecord.READ_BLOCKING);
                     long now = elapsed();
-                    if (request == active && finishMs == Long.MAX_VALUE && now < SessionTimeline.CAPTURE_LIMIT_MS
-                            && !SessionTimeline.livePcmContinuous(samples, now)) {
+                    if (SessionTimeline.failedLiveRead(count, samples, now, request == active, finishMs != Long.MAX_VALUE)) {
                         // Leave the incomplete source private. Do not pad an
                         // untrusted timeline into a seemingly valid WAV.
                         throw new IOException("Live microphone continuity lost");
                     }
                     if (count <= 0) {
-                        close(recorder);
+                        close(recorder); // superseded by mute, Stop or the deadline
                         recorder = null;
-                        denied = snapshot;
-                        state(snapshot, "Unavailable");
                         continue;
                     }
                     count = (int) Math.min(count, MAX_SAMPLES - samples);

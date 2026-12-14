@@ -27,6 +27,13 @@ final class SessionTimeline {
         return captureMillis(elapsedMs) * AUDIO_RATE / 1000;
     }
 
+    // An intentional mute, Stop or cutoff invalidates an outstanding read.
+    // A failure on a still-live input, even a prompt one, is not silence.
+    static boolean failedLiveRead(int count, long written, long nowMs, boolean sameRequest, boolean stopping) {
+        return sameRequest && !stopping && nowMs < CAPTURE_LIMIT_MS
+                && (count <= 0 || !livePcmContinuous(written, nowMs));
+    }
+
     static Segment capturedClip(File file, long startMs, long recordedMs, long cutMs) {
         long endMs = Math.min(captureMillis(cutMs), startMs + recordedMs);
         return startMs >= 0 && startMs < endMs ? new Segment(file, startMs, endMs) : null;
