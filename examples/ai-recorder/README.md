@@ -29,6 +29,16 @@ Preview **meeting.txt** to see the selected file index and optional timecoded or
 
 If a destination rejects mixed files, try **Share text & images** or save the files and attach them in the same conversation. Web downloads multiple files as a ZIP when possible. Extract them before uploading individually. Use a folder with enough free space. Native sharing stages temporary copies, pruned after 24 hours on launch or another handoff. If saving stops midway, some copies may already exist. Local deletion does not remove external copies.
 
+### Make a smaller video on Web
+
+Open **Library → Import video**, pick an MP4, MOV or WebM, then select **Create smaller video**. Leave the tab open. Compare the sizes, play the result and choose **Download smaller MP4** before closing. This temporary import stays on the device and adds no Library entry. **Import audio** remains the way to save audio for transcription. For saved camera takes, use **Send to AI → Create smaller video**. **Use original video** restores the original selection.
+
+The copy keeps the duration and display resolution. Only repeated, completely black frames are eligible for skipping. The player holds black while sound continues. Recorder prefers HEVC if the browser can play, decode and encode it, with H.264 as the alternative. It tries to copy compatible AAC packets and otherwise encodes AAC locally. Re-encoding can lose detail. Savings depend on the source and the device. An already compact video may have no smaller copy. Check that the destination accepts your MP4.
+
+Use desktop Chrome with local video encoding. One video and up to one audio track are supported. Multiple cuts, some edited timelines and unsupported codecs can prevent conversion. Extra metadata and subtitle tracks are excluded. Cancel or close to discard work. The original stays untouched.
+
+With Chrome and ffmpeg installed, run `node scripts/verify-smaller-video.mjs http://127.0.0.1:8081/` against a served export. The check generates a movie, cancels and retries, downloads it, checks playback across a black interval and compares the AAC bytes.
+
 ## Share a saved recording
 
 In the Android or iOS Library, find a saved or imported recording and tap

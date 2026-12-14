@@ -1,0 +1,80 @@
+// Run with a disposable Chrome profile against a served Web export.
+// The only input is generated locally. Block all uploads, including on Staging.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+
+const target = new URL(process.argv[2]);
+assert(['127.0.0.1', 'localhost', 'recorder-staging.innosage.co'].includes(target.hostname));
+const folder = await mkdtemp(join(tmpdir(), 'recorder-smaller-'));
+const source = join(folder, 'sample.mp4');
+const output = join(folder, 'copy.mp4');
+const ffmpeg = (...args) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', ...args], { encoding: 'utf8' });
+const audioHash = file => ffmpeg('-i', file, '-map', '0:a', '-c', 'copy', '-f', 'hash', '-hash', 'sha256', '-');
+const browser = await chromium.launch({ channel: 'chrome' });
+try {
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=16',
+    '-f', 'lavfi', '-i', 'sine=frequency=620:sample_rate=48000:duration=16',
+    '-vf', "drawbox=enable='between(t,2,12)':x=0:y=0:w=iw:h=ih:c=black:t=fill",
+    '-c:v', 'libx264', '-profile:v', 'baseline', '-crf', '8', '-g', '30', '-c:a', 'aac', '-b:a', '96k', source);
+  const page = await browser.newPage({ acceptDownloads: true });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const request = route.request();
+    if (['GET', 'HEAD'].includes(request.method()) && new URL(request.url()).origin === target.origin) {
+      return route.continue();
+    }
+    errors.push(request.method() + ' ' + new URL(request.url()).origin);
+    return route.abort();
+  });
+  await page.goto(target.href);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Library').click();
+  const picker = page.waitForEvent('filechooser');
+  await button('Import video').click();
+  await (await picker).setFiles(source);
+  const dialog = page.getByRole('dialog', { name: 'Smaller video' });
+  await button('Create smaller video').click();
+  await button('Cancel conversion').click();
+  await button('Create smaller video').click();
+  await button('Download smaller MP4').or(dialog.getByRole('alert')).waitFor({ timeout: 90000 });
+  assert.equal(await dialog.getByRole('alert').count(), 0, await dialog.innerText());
+  const download = page.waitForEvent('download');
+  await button('Download smaller MP4').click();
+  await (await download).saveAs(output);
+  const before = statSync(source).size;
+  const after = statSync(output).size;
+  assert(after < before);
+  assert.equal(audioHash(output), audioHash(source));
+  const preview = await dialog.locator('video').evaluate(async video => {
+    video.muted = true;
+    await video.play();
+    video.pause();
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const visible = [];
+    for (const at of [1, 2.1, 11.9, 12.1, 15.8]) {
+      await new Promise((resolve, reject) => {
+        video.onseeked = resolve;
+        video.onerror = () => reject(video.error);
+        video.currentTime = at;
+      });
+      ctx.drawImage(video, 0, 0, 64, 36);
+      visible.push(ctx.getImageData(0, 0, 64, 36).data.some((value, i) => i % 4 !== 3 && value > 80));
+    }
+    return [video.videoWidth, video.videoHeight, Math.round(video.duration * 100), visible];
+  });
+  assert.deepEqual(preview, [640, 360, 1600, [true, false, false, true, true]]);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByText('No recordings yet').waitFor();
+  assert.deepEqual(errors, []);
+  console.log({ before, after, preview, audio: 'identical AAC', errors });
+} finally {
+  await browser.close();
+  await rm(folder, { recursive: true, force: true });
+}

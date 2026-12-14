@@ -67,7 +67,7 @@ async function movieClock(read: ReadRange, header?: Box) {
 }
 
 /** The demuxer handles one forward edit with optional initial silence. Refuse timelines it approximates. */
-export async function readMovieTimeline(read: ReadRange, size: number): Promise<MovieTimeline> {
+export async function readMovieTimeline(read: ReadRange, size: number, includeVideo = false): Promise<MovieTimeline> {
   let movie: Box | undefined;
   let fragmented = false;
   for await (const box of boxes(read, { start: 0, end: size })) {
@@ -75,7 +75,7 @@ export async function readMovieTimeline(read: ReadRange, size: number): Promise<
     if (box.type === 'moof') fragmented = true;
   }
   const clock = await movieClock(read, await child(read, movie, 'mvhd'));
-  const timing = {
+  const timing: MovieTimeline = {
     durationMs: clock?.durationMs,
     fragmented: fragmented || !!await child(read, movie, 'mvex'),
   };
@@ -85,12 +85,17 @@ export async function readMovieTimeline(read: ReadRange, size: number): Promise<
     const handler = await child(read, media, 'hdlr');
     if (!handler || handler.end - handler.start < 12) continue;
     const kind = await read(handler.start + 8, handler.start + 12);
-    if (String.fromCharCode(...kind) !== 'soun') continue;
+    const type = String.fromCharCode(...kind);
+    if (type !== 'soun' && !(includeVideo && type === 'vide')) continue;
     const list = await child(read, await child(read, track, 'edts'), 'elst');
-    if (!list) break;
+    if (!list) {
+      if (!includeVideo) break;
+      continue;
+    }
     if (!clock) throw new Error(unsupported);
     const { start, end } = await mediaDuration(read, list);
-    return { ...timing, audioBounds: { start: start / clock.scale, end: end / clock.scale } };
+    if (type === 'soun') timing.audioBounds = { start: start / clock.scale, end: end / clock.scale };
+    if (!includeVideo) break;
   }
   return timing;
 }

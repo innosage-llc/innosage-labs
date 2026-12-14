@@ -1,6 +1,7 @@
 import { useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from 'react';
 import { ActivityIndicator, FlatList } from 'react-native';
 import type { AppHeaderProps } from './AppChrome';
+import { ImportVideo } from './SmallerVideo.web';
 import { ActionButton } from './ActionButton';
 import { LibraryRecordingIcon } from './library-icons';
 import type { CapturePhase } from './navigation';
@@ -69,11 +70,12 @@ export function WebLibraryWorkspace({
     title={importAction.label}
     icon="download" onPress={importAction.onPress} disabled={importAction.disabled} fullWidth={false} variant="outlined"
   /> : null;
+  const videoImport = <ImportVideo disabled={disabled || rowChangesBlocked || !!importAction?.disabled} />;
   return <div data-testid="web-library-workspace" className={'recorder-library' + (detail ? ' recorder-library--detail' : '')}>
     <section ref={pane} tabIndex={-1} className="recorder-library-list" aria-labelledby="recorder-library-title">
-      <header className="recorder-library-header">
+      <header className="recorder-library-header" data-imports={!empty}>
         <h1 id="recorder-library-title">Library</h1>
-        {empty ? null : importButton}
+        {!empty && <div className="recorder-library-imports"><div className="recorder-wide-root-header">{importButton}</div>{videoImport}</div>}
       </header>
       {notice ? <div className="recorder-library-notice">{notice}</div> : null}
       {status === 'loading' ? <div role="status" className="recorder-library-empty">
@@ -87,10 +89,11 @@ export function WebLibraryWorkspace({
         <div className="recorder-library-empty">
           <span className="recorder-library-empty-icon" aria-hidden="true"><RecorderGlyph name="audio_file" /></span>
           <h2>No recordings yet</h2>
-          <p>Record a conversation or import an audio file.<br />You’ll find it here, in this browser.</p>
+          <p>Record or import audio to keep in this browser.<br />Import a video to make a smaller MP4.</p>
           <div className="recorder-library-empty-actions">
             <ActionButton title="Record audio" icon="mic" onPress={onRecord} disabled={!recordEnabled} variant="primary" fullWidth={false} />
             {importButton}
+            {videoImport}
           </div>
         </div>
       </div> : <FlatList testID="web-library-scroll" style={{ flex: 1, minHeight: 0 }} ref={list} data={items}

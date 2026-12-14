@@ -407,8 +407,8 @@
   .recorder-compact-title { flex: 1; margin: 0; font-size: 23px; font-weight: 600; }
   .recorder-library { --library-gutter:16px; --library-top:14px; --library-bottom: 0px; padding-inline-end: 16px; }
   .recorder-library--detail .recorder-library-list { inset-inline-end: 16px; }
-  .recorder-library-header { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
-  .recorder-library-header [role="button"] { display: none; }
+  .recorder-library-header[data-imports="true"] { justify-content: flex-end; margin: 0 0 12px; min-height: 0; }
+  .recorder-library-header h1, .recorder-library-header[data-imports="false"] { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
   .recorder-library-empty { padding-block-start: 50px; }
   .recorder-library-day { display: flex; padding-inline: 0; }
   .recorder-library-day > span { display: none; }
@@ -525,3 +525,39 @@
   background: var(--carbon-surface-low);
   color: var(--carbon-ink-muted);
 }
+
+.recorder-library-imports,
+.recorder-video-dialog header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recorder-video-dialog {
+  box-sizing: border-box;
+  width: min(540px, calc(100% - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border: 0;
+  border-radius: 18px;
+  padding: clamp(16px, 4vw, 28px);
+  background: var(--carbon-bg);
+  color: var(--carbon-ink);
+  text-align: start;
+}
+.recorder-video-dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.recorder-video-dialog h2 { margin: 0; font-size: 24px; }
+.recorder-video-dialog header { margin-block-end: 16px; }
+.recorder-smaller-video {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  color: var(--carbon-ink);
+  line-height: 1.4;
+}
+.recorder-smaller-video span { font-size: 14px; color: var(--carbon-ink-muted); }
+.recorder-smaller-video video { width: 100%; max-height: 38dvh; background: black; border-radius: 8px; }
+.recorder-smaller-video progress { width: 100%; accent-color: var(--carbon-ink); }
