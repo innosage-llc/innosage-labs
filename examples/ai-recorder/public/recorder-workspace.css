@@ -548,8 +548,35 @@
   font-size: 14px;
 }
 .recorder-imported-video video { width: 100%; max-height: clamp(168px, 28dvh, 380px); background: black; border-radius: 8px; }
-@media (max-width: 359px) {
-  .recorder-imported-video video { max-height: 145px; }
+/* Keep Transcribe audio in view below a video with a long filename. */
+@media (min-width: 768px) and (max-width: 1879px) {
+  .recorder-library--detail:has(.recorder-imported-video) { --library-top: 16px; }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-back { padding-block: 0 8px; }
+}
+@media (min-width: 1880px) {
+  .recorder-library-detail:has(.recorder-imported-video) { margin-block-start: clamp(0px, 100dvh - 820px, 90px); }
+}
+@media (max-height: 820px) {
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-title { font-size: 26px; }
+  .recorder-imported-video video { max-height: clamp(128px, 100dvh - 568px, 28dvh); }
+}
+@media (max-height: 690px) {
+  .recorder-library--detail:has(.recorder-imported-video) { --library-top: 4px; --library-bottom: 0px; }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-context { display: none; }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-title {
+    padding-inline-end: 92px;
+    font-size: 22px;
+    -webkit-line-clamp: 1;
+  }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-meta { margin-block: 8px; }
+  .recorder-imported-video video { max-height: clamp(96px, 100dvh - 472px, 28dvh); }
+}
+@media (max-width: 420px) {
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-share {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-share > [role="button"] { height: 100%; }
 }
 .recorder-smaller-dialog {
   box-sizing: border-box;

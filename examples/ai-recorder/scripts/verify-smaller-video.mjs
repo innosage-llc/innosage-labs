@@ -93,6 +93,19 @@ try {
   assert.equal(await row.count(), 0);
   await choose();
   await button('Transcribe audio').waitFor();
+  // A visible DOM node may still be clipped by the recording panel.
+  for (const [width, height] of [[1910, 850], [1366, 768], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    const visible = await button('Transcribe audio').evaluate(element => new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        resolve(entry.intersectionRatio);
+      });
+      observer.observe(element);
+    }));
+    assert(visible >= 0.99, 'Transcribe audio clipped at ' + width + ' × ' + height);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByRole('tab', { name: 'Summary' }).click();
   await button('Go to Transcript').click();
   await button('Transcribe audio').waitFor();
