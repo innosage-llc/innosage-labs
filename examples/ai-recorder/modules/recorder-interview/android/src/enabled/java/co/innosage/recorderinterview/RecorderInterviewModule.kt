@@ -22,6 +22,7 @@ import java.io.ByteArrayOutputStream
 class RecorderInterviewModule : Module() {
   private var controller: InterviewCaptureController? = null
   private var sensorEpoch = 0
+  @Volatile private var conversion: SmallerVideoJob? = null
   private var playback: InterviewPlayback? = null
 
   private fun withEpoch(state: Map<String, Any>) = state + ("sensorEpoch" to sensorEpoch)
@@ -48,6 +49,7 @@ class RecorderInterviewModule : Module() {
   }
 
   private fun dispose() {
+    conversion?.cancel()
     playback?.close()
     playback = null
     controller?.dispose()
@@ -76,12 +78,26 @@ class RecorderInterviewModule : Module() {
     AsyncFunction("leaveVideoMode") { controller?.leaveVideoMode(); Unit }.runOnQueue(Queues.MAIN)
     AsyncFunction("retrySave") { controller?.retrySave(); Unit }.runOnQueue(Queues.MAIN)
     // Library callers use a validated basename; no filesystem paths or URI grants cross this API.
+    Function("smallerVideoProgress") { id: String -> conversion?.takeIf { it.id == id }?.progress ?: 0 }
+    Function("cancelSmallerVideo") { id: String -> conversion?.takeIf { it.id == id }?.cancel(); Unit }
+    AsyncFunction("createSmallerVideo") { id: String, bits: Double, promise: expo.modules.kotlin.Promise ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null || !enabled() || conversion != null) {
+        promise.resolve(mapOf("error" to "unavailable"))
+      } else {
+        val job = SmallerVideoJob(id, context)
+        conversion = job
+        job.start(bits) { result -> conversion = null; promise.resolve(result) }
+      }
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("listVideos") {
       if (!enabled()) return@AsyncFunction emptyList<Map<String, Any>>()
       val files = appContext.reactContext?.filesDir ?: return@AsyncFunction emptyList<Map<String, Any>>()
+      val sizes = appContext.reactContext?.getSharedPreferences("interview-copy-sizes", 0)
       InterviewStore(files).savedFiles().mapNotNull { file ->
         val duration = SessionExport.duration(file)
-        if (duration <= 0) null else mapOf("id" to file.name, "createdAt" to file.lastModified(), "durationMs" to duration)
+        if (duration <= 0) null else mapOf("id" to file.name, "createdAt" to file.lastModified(), "durationMs" to duration,
+          "sizeBytes" to file.length(), "originalVideoBytes" to (sizes?.getLong(file.name, 0L) ?: 0L))
       }
     }
     AsyncFunction("videoPoster") { id: String ->
@@ -111,7 +127,13 @@ class RecorderInterviewModule : Module() {
     AsyncFunction("removeVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false
       val files = appContext.reactContext?.filesDir ?: return@AsyncFunction false
-      InterviewStore(files).removeSaved(id).also { removed -> if (removed) StopHandoff.claim(id) }
+      if (conversion?.id == id) return@AsyncFunction false
+      InterviewStore(files).removeSaved(id).also { removed ->
+        if (removed) {
+          appContext.reactContext?.getSharedPreferences("interview-copy-sizes", 0)?.edit()?.remove(id)?.apply()
+          StopHandoff.claim(id)
+        }
+      }
     }
     AsyncFunction("playVideo") { id: String ->
       if (!enabled()) return@AsyncFunction false

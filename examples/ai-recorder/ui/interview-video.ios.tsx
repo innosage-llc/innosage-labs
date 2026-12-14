@@ -65,8 +65,9 @@ export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, i
     },
     selected: false, phase: 'idle', videos, error, immersive: null, readyAccessory: null,
     back: () => {}, leave: () => {},
-    detail: (clip, close, prepareAudio) =>
+    detail: (clip, close, onCopy, prepareAudio) =>
       <InterviewDetail key={clip.id} clip={clip} close={close} service={saved} prepareAudio={prepareAudio}
+        onCreated={copy => { setVideos(items => mergeInterviews(items, [copy])); onCopy(copy); }}
         onRemoved={() => { setVideos(items => items.filter(item => item.id !== clip.id)); close(); }} />,
   };
 }

@@ -13,7 +13,7 @@ export type InterviewVideoControls = {
   videos: InterviewVideo[];
   immersive: ReactNode;
   readyAccessory: ReactNode;
-  detail: (clip: InterviewVideo, close: () => void,
+  detail: (clip: InterviewVideo, close: () => void, onCopy: (copy: InterviewVideo) => void,
     prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>) => ReactNode;
   back: () => void;
   leave: () => void;

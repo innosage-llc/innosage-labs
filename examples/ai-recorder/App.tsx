@@ -198,7 +198,6 @@ function RecorderScreen() {
   const detailRecording = activeVideoAudio ? {
     ...interviewSummary(activeVideoAudio.clip),
     uri: activeVideoAudio.file.uri,
-    label: 'Camera video',
   } : summaries.find(recording => recording.uri === detailUri);
   const detailFile = activeVideoAudio?.file ?? files.find(file => file.uri === detailUri);
   const detailDeletePending = !!detailFile && recordingDeletionPending(detailFile);
@@ -686,7 +685,7 @@ function RecorderScreen() {
             disabled={phase !== 'idle' || interview.retrySave.busy} onPress={interview.retrySave.run} />
         </View> : null}
       {videoDetail && interview ? interview.detail(videoDetail, () => setVideoDetailId(undefined),
-        interviewAudio ? prepareInterviewAudio : undefined) : null}
+        copy => setVideoDetailId(copy.id), interviewAudio ? prepareInterviewAudio : undefined) : null}
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
         <Modal onRequestClose={closeDeletionRecovery}>
           <DetailShell title={detailRecording.label} compactBack compactRecording backLabel="Back to Library"

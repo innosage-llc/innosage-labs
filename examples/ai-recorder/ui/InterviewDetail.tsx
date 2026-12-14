@@ -1,6 +1,7 @@
 import { MeetingShare } from './MeetingShare';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmallerVideo, videoSize } from './SmallerVideo';
 import { ActionButton } from './ActionButton';
 import { deleteLocalVideoData } from '../recordingDeletion';
 import { RecordingDeleteAction } from './RecordingDeleteAction';
@@ -11,6 +12,9 @@ import { useTheme } from './theme';
 import type { InterviewVideo } from './interviewLibraryModel';
 
 export type SavedVideoService = {
+  createSmallerVideo(id: string, bits: number): Promise<InterviewVideo | { error: string }>;
+  smallerVideoProgress(id: string): number;
+  cancelSmallerVideo(id: string): void;
   removeVideo(id: string): Promise<boolean>;
   listVideos(): Promise<InterviewVideo[]>;
   videoPoster(id: string): Promise<string | null>;
@@ -19,11 +23,13 @@ export type SavedVideoService = {
   savedVideoUri(id: string): Promise<string | null>;
 };
 
-export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved }: {
+export function InterviewDetail({ clip, close, service, prepareAudio, onCreated, onRemoved }: {
   clip: InterviewVideo; close: () => void; service: SavedVideoService;
   onRemoved: () => void;
+  onCreated: (copy: InterviewVideo) => void;
   prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>;
 }) {
+  const [converting, setConverting] = useState(false);
   const [sending, setSending] = useState(false);
   const [image, setImage] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -81,9 +87,15 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved 
       if (mounted.current) setNote('This local video is not available.');
     }).finally(() => { action.current = false; if (mounted.current) setBusy(false); });
   }
-  const closeDetail = () => { if (!action.current) close(); };
+  const closeDetail = () => {
+    if (busy || action.current) return;
+    if (converting) setConverting(false);
+    else close();
+  };
+  const title = clip.originalVideoBytes ? 'Smaller copy' : 'Camera video';
   return <Modal onRequestClose={closeDetail}>
-    <DetailShell title="Camera video" backLabel="Back to Library" compactBack onBack={closeDetail} backDisabled={busy}>
+    {converting ? <SmallerVideo clip={clip} service={service} close={closeDetail} onCreated={onCreated}
+      busy={busy} setBusy={setBusy} /> : <DetailShell title={title} backLabel="Back to Library" compactBack onBack={closeDetail} backDisabled={busy}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
         <Pressable style={styles.poster} accessibilityRole="button" accessibilityLabel="Play video" disabled={busy}
           testID="interview-play" onPress={() => run(false)}>
@@ -91,13 +103,18 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved 
           <View style={styles.play}><RecorderGlyph name="play_arrow" color="#FFFFFF" /></View>
         </Pressable>
         <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
-          Original MP4 · On this device · {formatRecordingTime(clip.durationMs / 1000)}
+          {clip.originalVideoBytes ? 'Smaller MP4' : 'Original MP4'} · On this device · {formatRecordingTime(clip.durationMs / 1000)}
         </Text>
+        {clip.sizeBytes ? <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
+          {clip.originalVideoBytes ? videoSize(clip.originalVideoBytes) + ' → ' + videoSize(clip.sizeBytes)
+            + ' · ' + Math.round(100 * (1 - clip.sizeBytes / clip.originalVideoBytes)) + '% smaller' : videoSize(clip.sizeBytes)}
+        </Text> : null}
         <Text style={[typography.dayLabel, { color: palette.muted }]}>{when.toLocaleDateString()} · {recordingTimeLabel(when, 'second')}</Text>
         {note ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onErrorContainer }]}>{note}</Text> : null}
         <ActionButton title="Play video" icon="play_arrow" variant="tonal" disabled={busy} onPress={() => run(false)} />
         <ActionButton title="Share video" icon="share" variant="tonal" disabled={busy} onPress={() => run(true)} />
         <ActionButton title="Send to AI" variant="tonal" disabled={busy} onPress={() => setSending(true)} />
+        <ActionButton title="Smaller video" variant="outlined" disabled={busy} onPress={() => setConverting(true)} />
         <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>Transcript</Text>
         <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
           {clip.hasAudio === false ? 'No audio to transcribe.' : prepareAudio
@@ -106,9 +123,9 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onRemoved 
         </Text>
         {prepareAudio && clip.hasAudio !== false ?
           <ActionButton title="Transcribe audio" variant="primary" disabled={busy} onPress={() => { void openAudio(); }} /> : null}
-        <RecordingDeleteAction label="Camera video" disabled={busy} onDelete={() => { void remove(); }} />
+        <RecordingDeleteAction label={title} disabled={busy} onDelete={() => { void remove(); }} />
       </ScrollView>
-    </DetailShell>
+    </DetailShell>}
     {sending && <MeetingShare source={{ clip, duration: clip.durationMs / 1000 }} close={() => setSending(false)} />}
   </Modal>;
 }
