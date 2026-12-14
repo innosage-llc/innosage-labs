@@ -67,6 +67,7 @@ type Props = {
   stagingAudioOnly?: boolean;
   showEmptyState?: boolean;
   webLibrary?: boolean;
+  importedVideo?: boolean;
   usePro: boolean;
   canChoosePro: boolean;
   proDenied: boolean;
@@ -96,7 +97,7 @@ type Props = {
 
 export function InnoSageTranscriptAction({
   loading, serviceReady, canUseFree, supportsPro, publicMode = false, stagingAudioOnly = false,
-  showEmptyState, webLibrary, usePro,
+  showEmptyState, webLibrary, importedVideo, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
   retryingRecovery, onRetryRecovery, confirmRestart,
@@ -154,6 +155,17 @@ export function InnoSageTranscriptAction({
     </View>
   ) : null;
   if (showEmptyState && !hasOperation && !busy && !proDenied && canUpload && !stagingAudioOnly) {
+    if (importedVideo) return <View style={{ gap: spacing.md }}>
+      <View style={{ gap: spacing.xs }}>
+        <Text accessibilityRole="header" style={[typography.recordingEmptyHeading, { color: palette.onSurface }]}>No transcript yet</Text>
+        <Text style={body}>Only audio is sent for transcription.</Text>
+      </View>
+      <View style={[row, { flexWrap: 'wrap' }]}>
+        <ActionButton title="Transcribe audio" variant="primary" fullWidth={false} onPress={onTranscribe} />
+        <Text style={[typography.dayLabel, { color: palette.secondary }]}>{[environment, plan, limit].filter(Boolean).join(' · ')}</Text>
+      </View>
+      {options}
+    </View>;
     return <RecordingEmptyState kind="transcript" webLibrary={webLibrary} onAction={onTranscribe}>
       {options ? <View style={{ width: '100%', maxWidth: 284, marginTop: spacing.md }}>
         <Text style={[typography.dayLabel, { color: palette.secondary }]}>
@@ -195,7 +207,8 @@ export function InnoSageTranscriptAction({
 
       {canUpload ? (
         <View style={{ gap: spacing.sm }}>
-          <Text style={body}>Send a copy of this recording to InnoSage for transcription. The original stays on this device.</Text>
+          <Text style={body}>{importedVideo ? 'Only audio is sent for transcription.'
+            : 'Send a copy of this recording to InnoSage for transcription. The original stays on this device.'}</Text>
           <Text style={[typography.dayLabel, { color: palette.muted }]}>
             {[environment, publicMode ? undefined : plan, limit].filter(Boolean).join(' · ')}
           </Text>

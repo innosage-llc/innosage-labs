@@ -29,6 +29,22 @@ Preview **meeting.txt** to see the selected file index and optional timecoded or
 
 If a destination rejects mixed files, try **Share text & images** or save the files and attach them in the same conversation. Web downloads multiple files as a ZIP when possible. Extract them before uploading individually. Use a folder with enough free space. Native sharing stages temporary copies, pruned after 24 hours on launch or another handoff. If saving stops midway, some copies may already exist. Local deletion does not remove external copies.
 
+### Transcribe or make a smaller video on Web
+
+Open **Library → Import video** and choose a playable MP4, MOV or WebM. Recorder saves the original in this browser with its embedded sound and opens it in the recording detail view. Videos saved on earlier versions open here too. Clearing site data removes Library items. Keep your own backup.
+
+Choose **Transcript → Transcribe audio** to extract a separate M4A on this device and send only the audio to the configured transcription service. The video stays local. **Download audio** becomes available after extraction. Reopening the item reuses its audio and saved transcript. Select a timestamp to seek the video or open **Summary** to work with the transcript. A silent or unsupported track leaves the video playable.
+
+Extraction supports one AAC track in MP4 or MOV and one Opus track in WebM when the browser can decode the audio. Service limits apply to the extracted audio. Free allows up to 15 minutes and 50 MB. For longer interviews, configure InnoSage Pro in Settings and choose Pro before transcribing (up to 4 hours and 512 MiB).
+
+To save space when sharing, choose **Smaller video**. Keep **Balanced** or select **Higher detail** or **Smaller file**, then click **Create smaller video**. Leave the tab open. Recorder saves and opens a new **Smaller copy** entry ending in `-smaller.mp4`. It has its own playback, transcript, summary, download and sharing actions. Removing either item leaves the other intact. Keep enough browser storage for both videos and any extracted audio. For screen and camera recordings, conversion uses the camera view.
+
+All three settings keep the full duration and display resolution. Recorder holds black between repeated solid black pictures while the sound continues. It prefers locally playable HEVC, with H.264 as the alternative. The settings change only the video encoding. Recorder tries to copy compatible AAC packets and otherwise encodes AAC locally. Re-encoding can lose detail. Savings depend on the source and device. An already compact video may have no smaller copy. Check that the destination accepts your MP4.
+
+Use desktop Chrome with local video encoding. Conversion supports one video and up to one audio track. Multiple cuts, some edited timelines and unsupported codecs can prevent conversion. Extra metadata and subtitle tracks are excluded from the smaller copy. Cancelling conversion leaves the original in Library.
+
+With Chrome and FFmpeg installed, run `node scripts/verify-smaller-video.mjs http://127.0.0.1:8081/` against a served export. The check uses generated media and intercepts transcription requests. It covers storage failures, cancellation, playback across a black interval, AAC equality, sharing, audio-only uploads, transcript seeking, persistence and independent deletion.
+
 ## Share a saved recording
 
 In the Android or iOS Library, find a saved or imported recording and tap

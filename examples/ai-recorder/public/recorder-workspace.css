@@ -407,8 +407,8 @@
   .recorder-compact-title { flex: 1; margin: 0; font-size: 23px; font-weight: 600; }
   .recorder-library { --library-gutter:16px; --library-top:14px; --library-bottom: 0px; padding-inline-end: 16px; }
   .recorder-library--detail .recorder-library-list { inset-inline-end: 16px; }
-  .recorder-library-header { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
-  .recorder-library-header [role="button"] { display: none; }
+  .recorder-library-header[data-imports="true"] { justify-content: flex-end; margin: 0 0 12px; min-height: 0; }
+  .recorder-library-header h1, .recorder-library-header[data-imports="false"] { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
   .recorder-library-empty { padding-block-start: 50px; }
   .recorder-library-day { display: flex; padding-inline: 0; }
   .recorder-library-day > span { display: none; }
@@ -525,3 +525,97 @@
   background: var(--carbon-surface-low);
   color: var(--carbon-ink-muted);
 }
+
+.recorder-library-imports,
+.recorder-detail-share:has(.recorder-smaller-dialog) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recorder-detail-shell:has(.recorder-imported-video) { overflow: auto; }
+.recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-body { min-height: 300px; }
+.recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-meta { margin-block: 8px 14px; }
+.recorder-detail-share:has(.recorder-smaller-dialog) { justify-content: flex-start; margin-block: 8px; gap: 8px; }
+.recorder-imported-video {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-inline: 24px;
+  color: var(--carbon-ink-muted);
+  font-size: 14px;
+}
+.recorder-imported-video video { width: 100%; max-height: clamp(168px, 28dvh, 380px); background: black; border-radius: 8px; }
+/* Keep Transcribe audio in view below a video with a long filename. */
+@media (min-width: 768px) and (max-width: 1879px) {
+  .recorder-library--detail:has(.recorder-imported-video) { --library-top: 16px; }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-back { padding-block: 0 8px; }
+}
+@media (min-width: 1880px) {
+  .recorder-library-detail:has(.recorder-imported-video) { margin-block-start: clamp(0px, 100dvh - 820px, 90px); }
+}
+@media (max-height: 820px) {
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-title { font-size: 26px; }
+  .recorder-imported-video video { max-height: clamp(128px, 100dvh - 568px, 28dvh); }
+}
+@media (max-height: 690px) {
+  .recorder-library--detail:has(.recorder-imported-video) { --library-top: 4px; --library-bottom: 0px; }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-context { display: none; }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-title {
+    padding-inline-end: 92px;
+    font-size: 22px;
+    -webkit-line-clamp: 1;
+  }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-meta { margin-block: 8px; }
+  .recorder-imported-video video { max-height: clamp(96px, 100dvh - 472px, 28dvh); }
+}
+@media (max-width: 420px) {
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-share {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+  .recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-share > [role="button"] { height: 100%; }
+}
+.recorder-smaller-dialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--carbon-border);
+  border-radius: 16px;
+  background: var(--carbon-bg);
+  color: var(--carbon-ink);
+}
+.recorder-smaller-dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.recorder-smaller-dialog h2 { margin: 0; font-size: 1.25rem; }
+.recorder-smaller-video {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  color: var(--carbon-ink);
+  line-height: 1.4;
+}
+.recorder-smaller-video span { font-size: 14px; color: var(--carbon-ink-muted); }
+.recorder-smaller-video progress { width: 100%; accent-color: var(--carbon-ink); }
+.recorder-video-profile {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 15px;
+}
+.recorder-video-profile select {
+  min-height: 44px;
+  border: 1px solid var(--carbon-border);
+  border-radius: 8px;
+  padding: 0 12px;
+  background: var(--carbon-bg);
+  color: var(--carbon-ink);
+  font: inherit;
+}
+.recorder-video-profile select:focus-visible { outline: 2px solid var(--carbon-focus); }

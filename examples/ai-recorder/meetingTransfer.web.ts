@@ -12,7 +12,7 @@ export async function openMedia(source: Source) {
   for (const kind of ['screen', 'camera'] as const) {
     const blob = videos?.[kind];
     if (!blob?.size) continue;
-    assets.push({ kind, blob, name: kind + (blob.type.startsWith('video/mp4') ? '.mp4' : '.webm'),
+    assets.push({ kind, blob, name: kind + (blob.type.startsWith('video/mp4') ? '.mp4' : blob.type === 'video/quicktime' ? '.mov' : '.webm'),
       label: (kind === 'screen' ? 'Screen' : 'Camera') + ' · includes audio', bytes: blob.size });
   }
   if (content.size) assets.push({ kind: 'audio', name: 'audio.' + name.split('.').pop(), label: 'Audio',

@@ -365,13 +365,13 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       throw new ProServiceError('Reopen this recording to check its latest saved transcription. Your audio wasn’t sent again.', 'recovery_unavailable');
   }
 
-  async function fetchJob(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void): Promise<Job> {
+  async function fetchJob(free: FreeOperation | LegacyFreeOperation | undefined, upload: File | undefined, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void): Promise<Job> {
     signal?.throwIfAborted();
     assertRecordingAvailable();
     if (paid) {
       if (publicStore || (upload && !supportsPro)) throw new Error('Pro uploads are unavailable on this device.');
       const operationClient = clientForOperation(paid);
-      if (upload) return operationClient.upload(paid, recording.name, recording, () => hashRecording(recording, signal), signal, onTransfer);
+      if (upload) return operationClient.upload(paid, recording.name, upload, () => hashRecording(upload, signal), signal, onTransfer);
       if (!requireOriginalProSession(paid)) return operationClient.read(paid, recording.name, signal);
       await assertSavedProBinding(paid, signal);
       return operationClient.readExistingOperation(paid, recording.name, signal);
@@ -382,7 +382,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     });
     signal?.throwIfAborted();
     assertRecordingAvailable();
-    return requestGuestJob(guest, { ...free, accountScope: guest.accountScope }, upload ? recording : undefined, signal);
+    return requestGuestJob(guest, { ...free, accountScope: guest.accountScope }, upload, signal);
   }
 
   function cleanupCompleted(paid: ProOperation, lifetime: AbortSignal | undefined) {
@@ -444,7 +444,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     return local;
   }
 
-  async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: boolean, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
+  async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: File | undefined, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
     const result = await fetchJob(free, upload, signal, paid, onTransfer);
     return finishObservation(result, free, paid, signal);
   }
@@ -475,7 +475,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     if (statusRead.current && !statusRead.current.controller.signal.aborted) return statusRead.current;
     const controller = new AbortController();
     const result = readOperationWithDeadline(
-      signal => fetchJob(freeOperation, false, signal, paidOperation), controller.signal,
+      signal => fetchJob(freeOperation, undefined, signal, paidOperation), controller.signal,
     ).then(async observation => {
       const signal = controller.signal;
       if (!paidOperation || !requireOriginalProSession(paidOperation))
@@ -609,7 +609,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     }
   }
   async function submitCurrent() {
-    if (connecting || !serviceReady || submission.current || busy) return;
+    if (connecting || !serviceReady || submission.current || busy || workspace?.disabled) return;
     if (!canAccessRecording()) return;
     if (publicStore && (service !== 'production' || usePro || identifySpeakers)) return;
     if (stagingInterviewBridge && (service !== 'staging' || usePro || identifySpeakers)) return;
@@ -634,8 +634,17 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         await showCompletion(alreadySaved);
         return;
       }
+      // Only an explicit submission can prepare an imported movie. Recovery
+      // and status reads never extract or resend audio. Keep the same key.
+      const prepare = workspace?.web?.prepareAudio;
+      const audio = prepare && !unsavedOpenAI ? await prepare(controller.signal) : recording;
+      controller.signal.throwIfAborted();
+      assertRecordingAvailable();
+      if (audio.uri !== recording.uri || (prepare && !unsavedOpenAI && !audio.size)) {
+        throw new Error('Reopen the recording before transcribing.');
+      }
       if (isOpenAI) {
-        if (recording.size <= 0 || recording.size >= openAIMaxBytes) {
+        if (!unsavedOpenAI && (audio.size <= 0 || audio.size >= openAIMaxBytes)) {
           throw new Error('Choose a non-empty M4A recording smaller than 25 MB.');
         }
         const id = operation ?? randomUUID();
@@ -644,7 +653,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         assertRecordingAvailable();
         setOperation(id);
         openAIRequestStarted = !unsavedOpenAI;
-        const transcript = unsavedOpenAI ?? await openAIAccess.transcribe(recording, controller.signal);
+        const transcript = unsavedOpenAI ?? await openAIAccess.transcribe(audio, controller.signal);
         setUnsavedOpenAI(transcript);
         try {
           await persistResult({ state: 'COMPLETED', transcript });
@@ -661,8 +670,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         if (!proClient) throw new Error('Pro is not configured for this build.');
         // Check the audio, never the size or timeline of its source movie.
         // The service still owns unknown durations and per-session limits.
-        if (recording.size > PRO_SOURCE_LIMIT) throw new KnownServiceFailure('This recording is larger than the Pro limit of 512 MiB.');
-        const duration = await recordingDurationMillis(recording).catch(() => undefined);
+        if (audio.size > PRO_SOURCE_LIMIT) throw new KnownServiceFailure('This recording is larger than the Pro limit of 512 MiB.');
+        const duration = await recordingDurationMillis(audio).catch(() => undefined);
         controller.signal.throwIfAborted();
         if (duration !== undefined && Number.isFinite(duration) && duration > 4 * 60 * 60_000) {
           throw new KnownServiceFailure('This recording is longer than the Pro limit of 4 hours.');
@@ -674,13 +683,13 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         const accountScope = await proClient.identity(profile.key, controller.signal);
         controller.signal.throwIfAborted();
         paid = { lane: 'pro', id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`,
-          identifySpeakers, workerURL: proClient.workerURL, accountScope, sourceBytes: recording.size };
+          identifySpeakers, workerURL: proClient.workerURL, accountScope, sourceBytes: audio.size };
         freshPaid = paid;
       } else if (!paid) {
         if (!gatewayAvailable(service)) throw new KnownServiceFailure('Free transcription is unavailable for this environment in this build.');
-        const sizeLimit = freeRecordingLimit(recording.size);
+        const sizeLimit = freeRecordingLimit(audio.size);
         if (sizeLimit) throw new KnownServiceFailure(sizeLimit);
-        const limit = freeRecordingLimit(recording.size, await recordingDurationMillis(recording).catch(() => undefined));
+        const limit = freeRecordingLimit(audio.size, await recordingDurationMillis(audio).catch(() => undefined));
         if (limit) throw new KnownServiceFailure(limit);
         const existing = terminalJob ? undefined : freeOperation;
         controller.signal.throwIfAborted();
@@ -706,7 +715,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       const timeout = paid ? undefined : setTimeout(() => controller.abort(), 60_000);
       try {
         serviceRequestStarted = true;
-        await request(free, true, controller.signal, paid, () => { paidTransferStarted = true; });
+        await request(free, audio, controller.signal, paid, () => { paidTransferStarted = true; });
         setStatusUnknown(false);
       } finally {
         clearTimeout(timeout);
@@ -773,7 +782,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             await showCompletion(local);
             return;
           }
-          return retrySavedHandoff(attempt => fetchJob(undefined, false, attempt, paidOperation), signal);
+          return retrySavedHandoff(attempt => fetchJob(undefined, undefined, attempt, paidOperation), signal);
         }, lifetime, 24_000);
         if (!result || lifetime.aborted) return;
         const observed = await finishObservation(result, undefined, paidOperation, lifetime);
@@ -1022,7 +1031,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     : tone === 'error' ? palette.onErrorContainer : palette.onSurface;
   const readerOpen = complete && !editingReader && !showOriginal && !showSummaryTools;
   const canGenerateSubtitleTiming = !!onCopyRecording && (readerOpen || (revisionOnly && !revisionReadFailed))
-    && !canExportSubtitles && recording.exists && recording.size > 0;
+    && !canExportSubtitles && recording.exists && (recording.size > 0 || !!workspace?.web?.prepareAudio);
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
   const checkedMessage = observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
   let readerControls: ReaderControls | undefined;
@@ -1212,6 +1221,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             stagingAudioOnly={stagingInterviewBridge}
             showEmptyState={emptyWorkspace}
             webLibrary={!!workspace?.web}
+            importedVideo={!!workspace?.web?.prepareAudio}
             usePro={usePro}
             canChoosePro={canChangeInnoSagePlan}
             proDenied={proDenied}

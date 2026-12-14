@@ -17,6 +17,7 @@ export type WebRecordingNavigation = {
 };
 
 export type WebRecordingPresentation = {
+  prepareAudio?(signal: AbortSignal): Promise<import('../recorderFiles').File>;
   registerNavigation(navigation: WebRecordingNavigation): () => void;
   renderDetail(props: {
     title: string;
@@ -54,7 +55,8 @@ export function recordingProvenance(recording?: RecordingSummary, presentation?:
   const label = date?.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   if (presentation === 'web-library') {
     const imported = !recorded && recording?.uri.startsWith('recorder-local:/recordings/Import-');
-    return [imported ? (label ? 'Imported ' + label : 'Imported') : label,
+    const origin = recording?.smallerVideo ? 'Created' : imported ? 'Imported' : undefined;
+    return [[origin, label].filter(Boolean).join(' '),
       recorded && recordingTimeLabel(recorded, 'minute'), 'On this device'].filter(Boolean).join(' · ');
   }
   return [label, date && recordingTimeLabel(date, 'minute'), 'On this device'].filter(Boolean).join(' · ');

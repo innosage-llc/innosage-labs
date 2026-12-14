@@ -3,8 +3,10 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { audioShareFilename } from './audioShareFilename';
 import { openBrowserRecording } from './browserRecording.web';
-import { downloadVideos } from './videoDownload.web';
-import { canTranscribeVideoAudio, readMeetingEntry, type VideoSources } from './meetingLibrary.web';
+import { downloadSelection, downloadVideos } from './videoDownload.web';
+import { SmallerVideo, VideoPreview, videoSize } from './ui/SmallerVideo.web';
+import { prepareImportedAudio } from './importedVideoAudio.web';
+import { canTranscribeVideoAudio, readMeetingEntry, recordingPrefix, type VideoSources } from './meetingLibrary.web';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
 import { WebRecordingDetailShell, WebRecordingTabs, WebVideoPreview } from './ui/web-recording-detail.web';
@@ -28,11 +30,102 @@ export function downloadRecordingBlob(url: string, filename: string) {
   finally { link.remove(); }
 }
 
-export function BrowserRecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, registerNavigation }: {
+type DetailProps = {
   recording: RecordingSummary; disabled: boolean; deleting: boolean; message: string; editCopy?: boolean;
   onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
   registerNavigation: WebRecordingPresentation['registerNavigation'];
-}) {
+  onVideoSaved(uri: string): Promise<void>;
+};
+
+export function BrowserRecordingDetail(props: DetailProps) {
+  const { recording } = props;
+  return recording.videoKind && recording.uri.startsWith(recordingPrefix + 'Import-')
+    ? <ImportedVideoDetail {...props} /> : <RecordingDetail {...props} />;
+}
+
+// Imported videos play their embedded sound against the movie clock. Local
+// audio preparation belongs to the explicit submission, never to playback.
+function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
+  const [entry, setEntry] = useState<Awaited<ReturnType<typeof readMeetingEntry>>>();
+  const [file, setFile] = useState<File>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const player = useRef<HTMLVideoElement>(null);
+  const locked = disabled || deleting || busy;
+  const backLabel = 'Back to Library';
+  const source = entry?.videos?.camera;
+  function pause() { player.current?.pause(); }
+  useEffect(() => {
+    if (!file) return registerNavigation({
+      canSwitch: () => !locked, backLabel, backDisabled: locked,
+      back: () => { if (!locked) onBack(); },
+    });
+  });
+  useEffect(() => {
+    let current = true;
+    void Promise.all([readMeetingEntry(recording.uri, { playback: true }), openBrowserRecording(recording.uri)])
+      .then(([saved, local]) => {
+        if (!saved.videos?.camera.size) throw Error();
+        if (current) { setEntry(saved); setFile(local); }
+      }).catch(() => { if (current) setError('Could not open the saved video.'); });
+    return () => { current = false; };
+  }, [recording.uri, attempt]);
+  if (!source || !file || !entry) return <WebRecordingDetailShell title={recording.label} backLabel={backLabel}
+    backDisabled={locked} onBack={onBack}>
+    {error ? <div className="recorder-imported-video">
+      <div role="alert">{error}</div>
+      <ActionButton title="Try again" onPress={() => { setError(''); setAttempt(value => value + 1); }} />
+      <RecordingDeleteAction label={recording.label} disabled={locked} onDelete={onDelete} />
+    </div> : <ActivityIndicator accessibilityLabel="Opening saved video" />}
+  </WebRecordingDetailShell>;
+
+  function download(name: string, blob: Blob) {
+    setError('');
+    void downloadSelection(name, [[name, blob]]).catch(() => setError('Download failed. Please try again.'));
+  }
+  const preview = <div className="recorder-imported-video">
+    <VideoPreview file={source} player={player} />
+    <div role="status">{entry.originalVideoBytes
+      ? videoSize(entry.originalVideoBytes) + ' → ' + videoSize(source.size) + ' · ' + Math.round((1 - source.size / entry.originalVideoBytes) * 100) + '% smaller'
+      : 'Original ' + recording.label.split('.').pop()?.toUpperCase() + ' · ' + videoSize(source.size)}</div>
+  </div>;
+  return <Transcript recording={file} recordingTitle={recording.label} recordingSummary={recording}
+    onClose={onBack} backLabel={backLabel} onCopyRecording={entry.content.size ? onCopy : undefined}
+    audioSubmissionBlocked={locked} workspace={{
+      player: preview, pause, duration: entry.audioDurationMillis ? entry.audioDurationMillis / 1000 : recording.durationSeconds,
+      seekTo: time => {
+        const video = player.current;
+        if (video && Number.isFinite(video.duration)) {
+          video.currentTime = Math.max(0, Math.min(video.duration, time + (entry.subtitleOffsetMs ?? 0) / 1000));
+        }
+      },
+      share: { label: entry.originalVideoBytes ? 'Download smaller MP4' : 'Download original', icon: 'download', disabled: locked, onPress: () => download(recording.label, source) },
+      remove: () => { pause(); onDelete(); }, disabled: locked, message: message || error,
+      web: {
+        registerNavigation,
+        async prepareAudio(signal) {
+          pause();
+          const prepared = await prepareImportedAudio(recording.uri, signal);
+          signal.throwIfAborted();
+          setEntry(previous => previous && { ...previous, content: prepared.content,
+            audioDurationMillis: prepared.audioDurationMillis, subtitleOffsetMs: prepared.subtitleOffsetMs });
+          return openBrowserRecording(recording.uri);
+        },
+        renderTabs: props => <WebRecordingTabs {...props} />,
+        renderDetail: props => <WebRecordingDetailShell {...props}
+          videoActions={<>
+            <SmallerVideo source={source} title={recording.label} duration={recording.durationSeconds}
+              disabled={props.workspaceHeader?.share.disabled} pause={pause} onBusy={setBusy} onSaved={onVideoSaved} />
+            {entry.content.size > 0 && <ActionButton title="Download audio" variant="outlined" icon="download"
+              fullWidth={false} disabled={props.workspaceHeader?.share.disabled}
+              onPress={() => download(recording.label.replace(/\.[^.]+$/, '.m4a'), entry.content)} />}
+          </>} />,
+      },
+    }} />;
+}
+
+function RecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
   const { palette, spacing, typography } = useTheme();
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState('');
@@ -48,6 +141,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   const [downloadUrl, setDownloadUrl] = useState<string>();
   const [video, setVideo] = useState<{ name: string; sources: VideoSources; audio: HTMLAudioElement }>();
   const [downloading, setDownloading] = useState(false);
+  const [converting, setConverting] = useState(false);
   const [shareError, setShareError] = useState('');
   const original = useRef<Blob | null>(null);
   const audio = useRef<HTMLAudioElement | undefined>(undefined);
@@ -174,7 +268,7 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
   }, [recording.uri, recording.durationSeconds, recording.videoKind, audioAttempt]);
 
   const duration = mediaDuration ?? (mediaReady ? usableDuration(recording.durationSeconds) : undefined);
-  const pending = disabled || deleting;
+  const pending = disabled || deleting || converting;
   const failedAudio = audioUnavailable || (!!recording.videoKind && file?.size === 0);
   const blockAudioSubmission = !!recording.videoKind && (!audioVerified || !mediaReady || failedAudio);
   const audioNotice = failedAudio ? 'Transcription is unavailable because the separate audio track could not be opened.'
@@ -274,7 +368,12 @@ export function BrowserRecordingDetail({ recording, disabled, deleting, message,
         duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
         share,
         remove, disabled: pending, message: localMessage || audioNotice,
-        web: { registerNavigation, renderDetail: props => <WebRecordingDetailShell {...props} />, renderTabs: props => <WebRecordingTabs {...props} /> },
+        web: { registerNavigation, renderTabs: props => <WebRecordingTabs {...props} />,
+          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={video &&
+            <SmallerVideo source={video.sources.camera} title={title} duration={recording.durationSeconds}
+              cameraOnly={!!video.sources.screen} disabled={props.workspaceHeader?.share.disabled}
+              pause={() => audio.current?.pause()} onBusy={setConverting} onSaved={onVideoSaved} />} />,
+        },
       }} />;
   }
   return <WebRecordingDetailShell title={title} backLabel="Back to Library" onBack={close} backDisabled={deleting}

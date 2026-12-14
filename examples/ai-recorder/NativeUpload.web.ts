@@ -5,7 +5,8 @@ import { fetch } from './recorderHttp.web';
 
 export const supportsProUpload = webServiceEnvironment() !== undefined;
 export async function recordingDurationMillis(file: { uri: string }) {
-  return (await readMeetingEntry(file.uri)).durationMillis;
+  const entry = await readMeetingEntry(file.uri);
+  return entry.audioDurationMillis ?? entry.durationMillis;
 }
 export async function uploadRecording(url: string, file: Blob, headers: Record<string, string>, signal?: AbortSignal) {
   const dest = new URL(url);

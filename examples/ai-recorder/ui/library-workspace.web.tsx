@@ -19,6 +19,7 @@ type Props = {
   selectedUri?: string;
   rowChangesBlocked: boolean;
   importAction?: AppHeaderProps['libraryImport'];
+  onImportVideo(): void;
   onOpenRecording(uri: string): void;
   onRecord(): void;
   recordEnabled: boolean;
@@ -29,7 +30,7 @@ type Props = {
 
 export function WebLibraryWorkspace({
   ref, recordings, status, phase, highlightedUri, selectedUri, rowChangesBlocked, importAction,
-  onOpenRecording, onRecord, recordEnabled, onRetry, detail, notice,
+  onImportVideo, onOpenRecording, onRecord, recordEnabled, onRetry, detail, notice,
 }: Props) {
   const { palette } = useTheme();
   const items = useMemo(() => webLibraryItems(recordings), [recordings]);
@@ -69,11 +70,13 @@ export function WebLibraryWorkspace({
     title={importAction.label}
     icon="download" onPress={importAction.onPress} disabled={importAction.disabled} fullWidth={false} variant="outlined"
   /> : null;
+  const videoImport = <ActionButton title="Import video" variant="outlined" fullWidth={false}
+    onPress={onImportVideo} disabled={disabled || rowChangesBlocked || !!importAction?.disabled} />;
   return <div data-testid="web-library-workspace" className={'recorder-library' + (detail ? ' recorder-library--detail' : '')}>
     <section ref={pane} tabIndex={-1} className="recorder-library-list" aria-labelledby="recorder-library-title">
-      <header className="recorder-library-header">
+      <header className="recorder-library-header" data-imports={!empty}>
         <h1 id="recorder-library-title">Library</h1>
-        {empty ? null : importButton}
+        {!empty && <div className="recorder-library-imports"><div className="recorder-wide-root-header">{importButton}</div>{videoImport}</div>}
       </header>
       {notice ? <div className="recorder-library-notice">{notice}</div> : null}
       {status === 'loading' ? <div role="status" className="recorder-library-empty">
@@ -87,10 +90,11 @@ export function WebLibraryWorkspace({
         <div className="recorder-library-empty">
           <span className="recorder-library-empty-icon" aria-hidden="true"><RecorderGlyph name="audio_file" /></span>
           <h2>No recordings yet</h2>
-          <p>Record a conversation or import an audio file.<br />You’ll find it here, in this browser.</p>
+          <p>Record or import audio and video to keep in this browser.<br />You can make a smaller copy of a saved video.</p>
           <div className="recorder-library-empty-actions">
             <ActionButton title="Record audio" icon="mic" onPress={onRecord} disabled={!recordEnabled} variant="primary" fullWidth={false} />
             {importButton}
+            {videoImport}
           </div>
         </div>
       </div> : <FlatList testID="web-library-scroll" style={{ flex: 1, minHeight: 0 }} ref={list} data={items}
@@ -107,6 +111,7 @@ export function WebLibraryWorkspace({
           </div>;
           const { uri, label } = item.recording;
           const { title, time, duration, imported } = webLibraryMetadata(item.recording);
+          const origin = item.recording.smallerVideo ? 'Smaller copy' : imported ? 'Imported' : undefined;
           const selected = selectedUri === uri;
           const isBlocked = !selected && rowChangesBlocked;
           return <button type="button" ref={node => {
@@ -115,13 +120,13 @@ export function WebLibraryWorkspace({
             data-highlighted={highlightedUri === uri || undefined}
             aria-current={selected ? 'true' : undefined}
             aria-disabled={isBlocked || undefined} disabled={disabled}
-            aria-label={[label, time && 'Recorded at ' + time, imported && 'Imported', duration && 'Duration ' + duration].filter(Boolean).join(', ')}
+            aria-label={[label, time && 'Recorded at ' + time, origin, duration && 'Duration ' + duration].filter(Boolean).join(', ')}
             onClick={() => { if (!isBlocked) onOpenRecording(uri); }}>
             <span className="recorder-library-recording" aria-hidden="true">
               <LibraryRecordingIcon video={!!item.recording.videoKind} /><span title={title}>{title}</span>
             </span>
             <span className="recorder-library-meta" aria-hidden="true">
-              {time ? <><RecorderGlyph name="recording_clock" />{time}</> : imported ? 'Imported' : null}
+              {time ? <><RecorderGlyph name="recording_clock" />{time}</> : origin}
             </span>
             <span className="recorder-library-meta" aria-hidden="true">
               {duration ? <><RecorderGlyph name="audio_note" />{duration}</> : null}
