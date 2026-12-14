@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { VideoSources } from '../meetingLibrary.web';
 import { ActionButton } from './ActionButton';
 import { ReaderHeaderActions } from './AppChrome.web';
 import type { WebRecordingPresentation, RecordingPane } from './recording-workspace';
 
 export function WebRecordingDetailShell({
-  title, onBack, backLabel, backDisabled, workspaceHeader, children, readerControls,
-}: Parameters<WebRecordingPresentation['renderDetail']>[0]) {
+  title, onBack, backLabel, backDisabled, workspaceHeader, children, readerControls, videoActions,
+}: Parameters<WebRecordingPresentation['renderDetail']>[0] & { videoActions?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   const mainView = !!workspaceHeader;
@@ -32,6 +32,7 @@ export function WebRecordingDetailShell({
         <div className="recorder-detail-share">
           <ActionButton title={workspaceHeader.share.label} icon={workspaceHeader.share.icon ?? "share"}
             disabled={workspaceHeader.share.disabled} onPress={workspaceHeader.share.onPress} variant="outlined" fullWidth={false} />
+          {videoActions}
         </div>
       </> : null}
     </div>

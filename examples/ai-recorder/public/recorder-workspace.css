@@ -527,7 +527,7 @@
 }
 
 .recorder-library-imports,
-.recorder-imported-actions {
+.recorder-detail-share:has(.recorder-smaller-dialog) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -536,16 +536,34 @@
 }
 
 .recorder-detail-shell:has(.recorder-imported-video) { overflow: auto; }
-.recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-body { flex: none; }
+.recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-body { min-height: 300px; }
+.recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-meta { margin-block: 8px 14px; }
+.recorder-detail-share:has(.recorder-smaller-dialog) { justify-content: flex-start; margin-block: 8px; gap: 8px; }
 .recorder-imported-video {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 12px 24px 24px;
+  gap: 10px;
+  padding-inline: 24px;
+  color: var(--carbon-ink-muted);
+  font-size: 14px;
+}
+.recorder-imported-video video { width: 100%; max-height: clamp(168px, 28dvh, 380px); background: black; border-radius: 8px; }
+@media (max-width: 359px) {
+  .recorder-imported-video video { max-height: 145px; }
+}
+.recorder-smaller-dialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--carbon-border);
+  border-radius: 16px;
+  background: var(--carbon-bg);
   color: var(--carbon-ink);
 }
-.recorder-imported-actions { justify-content: flex-start; }
-.recorder-imported-video > [role="button"] { align-self: flex-start; }
+.recorder-smaller-dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.recorder-smaller-dialog h2 { margin: 0; font-size: 1.25rem; }
 .recorder-smaller-video {
   display: flex;
   flex-direction: column;
@@ -555,7 +573,6 @@
   line-height: 1.4;
 }
 .recorder-smaller-video span { font-size: 14px; color: var(--carbon-ink-muted); }
-.recorder-smaller-video video { width: 100%; max-height: 38dvh; background: black; border-radius: 8px; }
 .recorder-smaller-video progress { width: 100%; accent-color: var(--carbon-ink); }
 .recorder-video-profile {
   display: flex;

@@ -401,6 +401,18 @@ function RecorderWebScreen() {
     setLibraryNotice({ text: result.message, tone: result.kind === 'saved' ? 'success' : 'error' });
   }
 
+  async function openSmallerVideo(uri: string) {
+    const requestId = ++selectionRequest.current;
+    try { await refresh(); }
+    catch {
+      setLibraryNotice({ text: 'Smaller video saved. Reopen Library to refresh the list.', tone: 'info' });
+      return;
+    }
+    if (requestId !== selectionRequest.current) return;
+    setLibraryNotice({ text: 'Smaller video saved as a new recording.', tone: 'success' });
+    showRecording(uri);
+  }
+
   async function copyRecordingForTranscript(sourceUri: string, plainRevision?: string) {
     const requestId = ++selectionRequest.current;
     const newUri = await copyMeetingForTranscription(sourceUri, plainRevision);
@@ -714,7 +726,7 @@ function RecorderWebScreen() {
           </View> : undefined}
           detail={selectedRecording ? <BrowserRecordingDetail key={selectedRecording.uri} recording={selectedRecording}
             disabled={phase !== 'idle' || importing} deleting={deleting} message={detailError} editCopy={editDetailCopy}
-            onBack={closePlayback} registerNavigation={registerDetailNavigation}
+            onBack={closePlayback} onVideoSaved={openSmallerVideo} registerNavigation={registerDetailNavigation}
             onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
             onDelete={() => { void handleDeleteRecording(selectedRecording); }} /> : undefined}
         />

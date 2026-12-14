@@ -248,11 +248,13 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 test('explicit submission checks known tier limits before access or upload, not on local import', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
+    const recording = Object.freeze({ size, name: 'Import-1234-fixture.m4a', uri: 'recorder-local:/recordings/Import-1234-fixture.m4a' });
+    const audio = preparedSize === undefined ? recording : { ...recording, size: preparedSize };
     const dependencies = {
       service, connecting: false, publicStore, stagingInterviewBridge, supportsPro: !publicStore, usePro, serviceReady: true,
       PRO_SOURCE_LIMIT, proClient: { profile: async () => { events.push('profile'); return undefined; } },
@@ -260,15 +262,16 @@ test('explicit submission checks known tier limits before access or upload, not 
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: undefined, job: state ? { state } : undefined, identifySpeakers,
-      committedResult: async () => undefined, recording: Object.freeze({ size, name: 'Import-1234-fixture.m4a' }),
+      recording, unsavedOpenAI: undefined, committedResult: async () => undefined,
+      workspace: preparedSize === undefined ? undefined : { web: { prepareAudio: async () => { events.push('extract'); return audio; } } },
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       gatewayAvailable: id => id === service && available, freeRecordingLimit,
-      recordingDurationMillis: async () => duration,
+      recordingDurationMillis: async file => { assert.equal(file, audio); return duration; },
       connectGateway: async id => { assert.equal(id, service); events.push('guest'); return guest; },
       restoreGateway: async existing => { assert.deepEqual(existing, prior); events.push('restore'); return guest; },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
       SecureStore: { setItemAsync: async (_key, value) => { events.push(['save', JSON.parse(value)]); } },
-      request: async (operation, upload) => { assert.equal(upload, true); events.push(['upload', operation]); },
+      request: async (operation, upload) => { assert.equal(upload, audio); events.push(['upload', operation]); },
       setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {}, setJob() {}, setStatusUnknown() {},
       setMessage: message => { if (message) events.push(message); },
       KnownServiceFailure, ProServiceError, NoTranscribedSpeech, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
@@ -293,6 +296,12 @@ test('explicit submission checks known tier limits before access or upload, not 
     const fresh = await run({ service });
     const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...fresh.guest };
     assert.deepEqual(fresh.events, ['guest', ['save', freshOperation], ['upload', freshOperation]]);
+    assert.deepEqual((await run({ service, size: 372_000_000, preparedSize: 1234 })).events, ['extract', ...fresh.events]);
+    assert.deepEqual((await run({ service, size: 0, preparedSize: 50_000_001 })).events,
+      ['extract', 'This recording is larger than the Free limit of 50 MB.']);
+    assert.deepEqual((await run({ service, size: 0, preparedSize: PRO_SOURCE_LIMIT + 1, usePro: true })).events,
+      ['extract', 'This recording is larger than the Pro limit of 512 MiB.']);
+    assert.deepEqual((await run({ service, state: 'QUEUED', resumed: true, preparedSize: 1234 })).events, []);
     const retry = await run({ service, state: 'RESERVED', resumed: true });
     assert.deepEqual(retry.events, ['restore', ['save', retry.prior], ['upload', retry.prior]]);
   }
@@ -331,7 +340,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
-      committedResult: async () => undefined, recording: { size: 1234 }, PRO_SOURCE_LIMIT,
+      workspace: undefined, committedResult: async () => undefined, recording: { size: 1234 }, PRO_SOURCE_LIMIT,
       recordingDurationMillis: async () => undefined,
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       proClient: {
@@ -342,7 +351,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
       SecureStore: { setItemAsync: async (_key, value) => { saved.push(JSON.parse(value)); } },
       request: async (_free, upload, _signal, paid, onTransfer) => {
-        assert.equal(upload, true);
+        assert.equal(upload, dependencies.recording);
         assert.equal(paid.id, saved.at(-1).id);
         if (stage === 'after-transfer') onTransfer();
         throw denied;
@@ -595,7 +604,7 @@ test('the UI retry button coalesces double taps, ignores a closing screen and ne
       readOperationWithDeadline,retrySavedHandoff,committedResult:async()=>undefined,
       operationKey:'synthetic',runRecordingSubmit:async(_key,id,action)=>{assert.equal(id,paid.id);await action();return true;},
       assertSavedProBinding:async(op,signal)=>{assert.equal(op,paid);signal.throwIfAborted();},
-      fetchJob:async(free,upload,signal,operation)=>{state.reads++;assert.equal(upload,false);assert.equal(operation,paid);return result.promise;},
+      fetchJob:async(free,upload,signal,operation)=>{state.reads++;assert.equal(upload,undefined);assert.equal(operation,paid);return result.promise;},
       finishObservation:async job=>{state.finished++;return job;},
     };
     const retry = new Function(...Object.keys(deps),'return ('+stripTypeScriptTypes(handler)+')')(...Object.values(deps));

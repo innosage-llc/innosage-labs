@@ -1,5 +1,6 @@
 export type RecordingSummary = {
   videoKind?: 'camera' | 'screen-camera';
+  smallerVideo?: boolean;
   uri: string;
   label: string;
   /** Local recording or import timestamp, in epoch milliseconds. */

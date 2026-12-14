@@ -6,7 +6,7 @@ import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
 export type VideoSources = { camera: Blob; screen?: Blob };
-type AudioEntry = { videos?: VideoSources; name: string; content: Blob; durationMillis?: number; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
+type AudioEntry = { originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
 export const recordingPrefix = 'recorder-local:/recordings/';
 // The original release uses timestamp and UUID names. Imported display names never become keys.
 const audioName = /^(?:Recording|Import)-\d+-[a-zA-Z0-9-]+\.(?:m4a|webm|ogg)(?=\.|$)/;
@@ -38,6 +38,7 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
       const recordedAt = entry.recordedAt ?? undefined;
       const videoKind: RecordingSummary['videoKind'] = entry.videos ? (entry.videos.screen ? 'screen-camera' : 'camera') : undefined;
       return { uri: recordingPrefix + name, videoKind,
+        smallerVideo: !!videoKind && !!entry.originalVideoBytes,
         label: videoKind && name.startsWith('Import-') && label ? label
           : videoKind === 'screen-camera' ? 'Screen + camera' : videoKind === 'camera' ? 'Camera video'
           : label || new Date(storageTime).toLocaleString(),
@@ -56,7 +57,7 @@ export async function readMeetingEntry(uri: string, { playback = false } = {}): 
 export async function readMeetingAudio(uri: string) { return (await readMeetingEntry(uri)).content; }
 
 // A muted, detached decoder keeps the current Library player untouched.
-async function probeAudio(file: Blob, signal: AbortSignal) {
+export async function probeAudio(file: Blob, signal: AbortSignal) {
   const player = new Audio();
   player.muted = true;
   const url = URL.createObjectURL(file);
@@ -272,11 +273,16 @@ export async function saveImportedVideo(file: globalThis.File, signal: AbortSign
   signal.throwIfAborted();
   const camera = new Blob(parts, { type: mime });
   if (camera.size !== file.size) throw new Error('Could not read the entire video. Try importing it again.');
-  // The internal recording ID names the standalone audio slot. Leave it
-  // empty so importing never duplicates audio or makes video uploadable.
+  return saveVideoItem(file.name, camera, durationMillis, signal);
+}
+
+// Each generated file has its own immutable movie, document namespace and
+// local audio slot. A copy never inherits a transcript or an upload operation.
+export async function saveVideoItem(label: string, camera: Blob, durationMillis: number | undefined,
+  signal: AbortSignal, originalVideoBytes?: number) {
   const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
   const entry: AudioEntry = {
-    name, label: file.name, recordedAt: null, durationMillis, videos: { camera },
+    name, label, recordedAt: null, durationMillis, videos: { camera }, originalVideoBytes,
     content: new Blob([], { type: 'audio/mp4' }),
   };
   try {
@@ -293,6 +299,7 @@ export async function copyMeetingForTranscription(uri: string, plainRevision?: s
   await transaction('files', 'readwrite', files => {
     const added = files.add({
       ...source, videos: undefined, name, recordedAt: source.recordedAt ?? null,
+      durationMillis: source.audioDurationMillis ?? source.durationMillis,
       label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
     }, name);
     if (plainRevision !== undefined) {

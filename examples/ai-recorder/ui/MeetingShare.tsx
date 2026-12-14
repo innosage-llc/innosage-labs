@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { SmallerVideo } from './SmallerVideo';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
 import { RecorderSwitch } from '../RecorderSwitch';
@@ -14,12 +13,9 @@ function size(n: number) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1000) + ' KB';
 }
 
-export function MeetingShare({ source, close, initialCameraCopy }: {
-  source: Source; close(): void; initialCameraCopy?: Blob;
-}) {
+export function MeetingShare({ source, close }: { source: Source; close(): void }) {
   const { palette, typography } = useTheme();
   const [data, setData] = useState<Meeting>();
-  const [cameraCopy, setCameraCopy] = useState<Blob | undefined>(initialCameraCopy);
   const [chosen, setChosen] = useState(new Set<string>());
   const [instructions, setInstructions] = useState(true);
   const [original, setOriginal] = useState(false);
@@ -39,22 +35,13 @@ export function MeetingShare({ source, close, initialCameraCopy }: {
     void loadMeeting(initial.current).then(result => {
       if (!current) return;
       setData(result);
-      const selected = defaultSelection(result);
-      const camera = result.assets.find(a => a.kind === 'camera');
-      if (initialCameraCopy && camera && selected.delete(camera.name)) selected.add('camera-smaller.mp4');
-      setChosen(selected);
+      setChosen(defaultSelection(result));
       setOriginal(!!result.original);
     }).catch(() => { if (current) setNote('Could not open local files. Check the recording and try again.'); });
     return () => { current = false; };
   }, [retry]);
 
-  const camera = data?.assets.find(a => a.kind === 'camera');
-  const sharing = cameraCopy && data ? {
-    ...data, assets: data.assets.map(a => a === camera ? {
-      ...a, blob: cameraCopy, name: 'camera-smaller.mp4', bytes: cameraCopy.size, label: 'Smaller camera video',
-    } : a),
-  } : data;
-  const files = sharing ? selection(sharing, chosen, instructions, original) : [];
+  const files = data ? selection(data, chosen, instructions, original) : [];
   const light = readable(files);
   const text = files.find(item => item.kind === 'text');
   const views = data?.assets.filter(a => a.kind === 'camera' || a.kind === 'screen') ?? [];
@@ -153,14 +140,7 @@ export function MeetingShare({ source, close, initialCameraCopy }: {
             {data.original ? toggle('Original transcript', 'Include in meeting.txt', original, setOriginal)
               : <Text style={hint}>No original transcript available. You can still share the recording.</Text>}
             {text && <ActionButton title="Preview meeting.txt" variant="text" disabled={busy} onPress={() => changePage(text)} />}
-            {web && camera?.blob && chosen.has(cameraCopy ? 'camera-smaller.mp4' : camera.name) && <SmallerVideo source={camera.blob} result={cameraCopy} disabled={busy}
-              onBusy={value => { working.current = value; setBusy(value); }}
-              onChange={copy => {
-                setCameraCopy(copy);
-                choose(copy ? camera.name : 'camera-smaller.mp4', false);
-                choose(copy ? 'camera-smaller.mp4' : camera.name, true);
-              }} />}
-            {availableAssets(sharing!, chosen).map(a => <View key={a.name}>
+            {availableAssets(data, chosen).map(a => <View key={a.name}>
               {toggle(a.label, a.name + ' · ' + size(a.bytes), chosen.has(a.name), value => choose(a.name, value))}
               {(a.text || a.jpeg) && <ActionButton title={'Preview ' + a.name} variant="text" disabled={busy} onPress={() => changePage(a)} />}
             </View>)}
