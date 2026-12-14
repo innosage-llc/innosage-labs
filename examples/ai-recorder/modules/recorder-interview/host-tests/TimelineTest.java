@@ -1,5 +1,6 @@
 package co.innosage.recorderinterview;
 
+import co.innosage.recorderinterview.SessionTimeline.MissingCause;
 import java.io.File;
 import java.util.List;
 
@@ -43,22 +44,32 @@ public final class TimelineTest {
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);
         var b = new SessionTimeline.Segment(new File("b.mp4"), 8000, 11990);
         for (long cutMs : new long[] { Long.MAX_VALUE, 300_000 }) {
+            // Even when failure has caused the UI to stamp a cut, or the
+            // callback runs after the deadline, it cannot become a skip.
+            for (var failure : List.of(MissingCause.START_FAILED, MissingCause.STORAGE_FAILED, MissingCause.FINALIZE_FAILED)) {
+                for (long delivered : new long[] { 299_999, 300_001 }) {
+                    check(SessionTimeline.missingSegment(List.of(a), failure, 0, 0, delivered, cutMs)
+                            == SessionTimeline.MissingSegment.KEEP_PRIVATE, "failed re-arm never becomes a skip: " + failure);
+                }
+                check(SessionTimeline.missingSegment(List.of(a), failure, 0, 0, 5001, 5000)
+                        == SessionTimeline.MissingSegment.KEEP_PRIVATE, "failure-induced cut is not a privacy pause");
+            }
             // The 250 ms tick can run before or after the worker skips a re-arm.
-            check(SessionTimeline.missingSegment(List.of(a), false, 0, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 300_001, cutMs)
                     == SessionTimeline.MissingSegment.FINISH, "deadline skip never poisons prior footage");
             var retained = SessionTimeline.plan(300_000, List.of(a));
             check(retained.get(1).file == a.file && retained.get(2).black() && retained.get(2).startMs == 4000
                     && retained.get(2).endMs == 300_000, "retain A, with a black tail through cutoff");
-            check(SessionTimeline.missingSegment(List.of(), false, 0, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(), MissingCause.SKIPPED_BEFORE_START, 0, 0, 300_001, cutMs)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "no valid video never becomes a black success");
-            check(SessionTimeline.missingSegment(List.of(a), true, 0, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(a), MissingCause.FINALIZE_FAILED, 0, 0, 300_001, cutMs)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "a started writer with zero valid data cannot commit");
-            check(SessionTimeline.missingSegment(List.of(a), false, 42, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 42, 0, 300_001, cutMs)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "unverified bytes cannot be treated as an empty skip");
         }
-        check(SessionTimeline.missingSegment(List.of(a), false, 0, 0, 5001, 5000) == SessionTimeline.MissingSegment.PAUSED,
+        check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 5001, 5000) == SessionTimeline.MissingSegment.PAUSED,
                 "a user pause during a re-arm before the limit does not end the interview");
-        check(SessionTimeline.missingSegment(List.of(a), false, 0, 0, 5001, Long.MAX_VALUE)
+        check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 5001, Long.MAX_VALUE)
                 == SessionTimeline.MissingSegment.KEEP_PRIVATE, "unexpected start failure is not a deadline skip");
         var pieces = SessionTimeline.plan(12000, List.of(b, a));
         check(pieces.size() == 5, "initial, intersegment, and trailing black");

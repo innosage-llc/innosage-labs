@@ -32,6 +32,7 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.Observer;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.transformer.Transformer;
+import co.innosage.recorderinterview.SessionTimeline.MissingCause;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
@@ -516,13 +517,13 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             try {
                 long remaining = CameraDeadline.remaining(SystemClock.elapsedRealtime() - origin);
                 if (remaining == 0 || next.deadline.closed()) {
-                    handler.post(() -> segmentNotStarted(next));
+                    handler.post(() -> segmentNotStarted(next, MissingCause.SKIPPED_BEFORE_START));
                     return;
                 }
                 var options = new FileOutputOptions.Builder(next.file).setDurationLimitMillis(remaining).build();
                 var pending = recorder.prepareRecording(context, options);
                 if (next.deadline.closed() || CameraDeadline.remaining(SystemClock.elapsedRealtime() - origin) == 0) {
-                    handler.post(() -> segmentNotStarted(next));
+                    handler.post(() -> segmentNotStarted(next, MissingCause.SKIPPED_BEFORE_START));
                     return;
                 }
                 var recording = pending.start(Runnable::run, event -> {
@@ -536,26 +537,25 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 next.deadline.attach(recording::stop, SystemClock.elapsedRealtime() - origin);
             } catch (RuntimeException broken) {
                 Log.w(TAG, "Could not start local segment", broken);
-                handler.post(() -> segmentNotStarted(next));
+                handler.post(() -> segmentNotStarted(next, MissingCause.START_FAILED));
             }
         }, "recorder-camera-start").start();
         redraw();
     }
 
-    private void segmentNotStarted(Take candidate) {
+    private void segmentNotStarted(Take candidate, MissingCause cause) {
         if (take != candidate) return;
         candidate.deadline.stop();
-        segmentMissing(candidate, 0, "The camera could not start a video segment.");
+        segmentMissing(candidate, cause, 0, "The camera could not start a video segment.");
         take = null;
         redraw();
         maybeExport();
     }
 
-    private void segmentMissing(Take candidate, long millis, String reason) {
+    private void segmentMissing(Take candidate, MissingCause cause, long millis, String reason) {
         // Keep take attached until the stop path has finished changing state.
         // If Stop already ran, maybeExport resumes below after take is cleared.
-        switch (SessionTimeline.missingSegment(clips, candidate.start >= 0, candidate.file.length(), millis,
-                elapsed(), candidate.cut)) {
+        switch (SessionTimeline.missingSegment(clips, cause, candidate.file.length(), millis, elapsed(), candidate.cut)) {
             case KEEP_PRIVATE:
                 videoFailure = reason;
                 finishRecording();
@@ -596,7 +596,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 handler.post(() -> {
                     if (take != candidate) return;
                     if (usable) clips.add(clip);
-                    else segmentMissing(candidate, millis, "Storage ran out before camera capture finished.");
+                    else segmentMissing(candidate, MissingCause.STORAGE_FAILED, millis,
+                            "Storage ran out before camera capture finished.");
                     take = null;
                     maybeExport();
                 });
@@ -610,7 +611,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             clips.add(clip);
         } else {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());
-            segmentMissing(candidate, millis, "A camera segment could not be verified.");
+            segmentMissing(candidate, MissingCause.FINALIZE_FAILED, millis, "A camera segment could not be verified.");
         }
         take = null;
         if (gate.wanted() && phase == Phase.CAPTURING) {
