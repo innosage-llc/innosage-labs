@@ -43,6 +43,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
 import java.util.function.Consumer;
 
 /** Main-thread controller. The Android lifecycle, not the JS wall clock, owns sensor closure. */
@@ -70,7 +71,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private long startMs, stoppedMs;
     private File sessionDir, audioFile;
     private String outputId;
-    private boolean journaled, portrait;
+    private boolean journaled, portrait, incompleteVideo;
     private int takeRotation = -1;
     private String cameraText = "Off", micText = "Off", note = "";
     private String missingSource = "";
@@ -112,6 +113,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private static final class Take {
         final File file;
         Recording recording;
+        ScheduledFuture<?> cutoff;
         long start = -1, cut = Long.MAX_VALUE;
         Take(File file) { this.file = file; }
     }
@@ -175,8 +177,12 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         redraw();
     }
 
+    private boolean retryable() {
+        return !incompleteVideo && store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId);
+    }
+
     private void transferStop(boolean saved, String message) {
-        var source = !saved && store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId)
+        var source = !saved && retryable()
                 ? new InterviewStore.Draft(sessionDir, audioFile, stoppedMs, clips, outputId, portrait) : null;
         detachedStop.complete(source, journaled, saved, message);
     }
@@ -446,6 +452,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         clips.clear();
         attempts = 0;
         missingSource = "";
+        incompleteVideo = false;
         phase = Phase.CAPTURING;
         startMs = SystemClock.elapsedRealtime();
         audioFile = null;
@@ -492,14 +499,23 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private void startSegment() {
         if (finishIfExpired() || phase != Phase.CAPTURING || !gate.wanted() || !foreground ||
                 !previewPlaying || take != null || capture == null) return;
+        final long remaining = CameraDeadline.remaining(elapsed());
+        if (remaining == 0) { finishRecording(); return; } // zero means unlimited to CameraX
         final Take next = new Take(new File(sessionDir, String.format(Locale.ROOT, "part-%03d.mp4", ++attempts)));
         take = next;
         cameraText = "Starting";
         try {
-            next.recording = capture.getOutput()
-                    .prepareRecording(host, new FileOutputOptions.Builder(next.file).build())
-                    .start(host.getMainExecutor(), event -> cameraEvent(next, event));
+            var options = new FileOutputOptions.Builder(next.file).setDurationLimitMillis(remaining).build();
+            var pending = capture.getOutput().prepareRecording(host, options);
+            if (CameraDeadline.remaining(elapsed()) == 0) {
+                take = null;
+                finishRecording();
+                return;
+            }
+            next.recording = pending.start(host.getMainExecutor(), event -> cameraEvent(next, event));
+            next.cutoff = CameraDeadline.arm(elapsed(), next.recording::stop);
         } catch (RuntimeException broken) {
+            if (next.recording != null) next.recording.stop();
             Log.w(TAG, "Could not start local segment", broken);
             take = null;
             missingSource = "A video segment could not start.";
@@ -521,19 +537,34 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         }
         if (!(event instanceof VideoRecordEvent.Finalize)) return;
         var finalized = (VideoRecordEvent.Finalize) event;
+        if (candidate.cutoff != null) candidate.cutoff.cancel(false);
         long millis = finalized.getRecordingStats().getRecordedDurationNanos() / 1_000_000L;
-        // CameraX documents an output when space runs out after Start. It
-        // must still have a bounded interval and pass normal decode checks.
-        boolean hasOutput = !finalized.hasError()
-                || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
-                || finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE;
-        if (hasOutput && candidate.start >= 0 && millis > 0 && candidate.file.length() > 0) {
-            // Source-inactive finalization may arrive without an explicit cut.
-            var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis,
-                    candidate.cut == Long.MAX_VALUE ? elapsed() : candidate.cut);
-            if (clip != null) clips.add(clip);
+        long cut = candidate.cut == Long.MAX_VALUE ? elapsed() : candidate.cut;
+        var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis, cut);
+        if (finalized.getError() == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE) {
+            // A nonempty output can still lack its MP4 index. Do not make a
+            // corrupt source a durable Retry save or manufacture a black take.
+            if (phase == Phase.CAPTURING) finishRecording();
+            else if (gate.wanted()) disableCamera();
+            new Thread(() -> {
+                boolean usable = clip != null && SessionExport.readableVideo(candidate.file);
+                handler.post(() -> {
+                    if (take != candidate) return;
+                    if (usable) clips.add(clip);
+                    else incompleteVideo = true;
+                    take = null;
+                    maybeExport();
+                });
+            }, "recorder-storage-check").start();
+            return;
         }
-        if (finalized.hasError()) {
+        if (clip != null && candidate.file.length() > 0
+                && (!finalized.hasError()
+                    || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
+                    || finalized.getError() == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED)) {
+            clips.add(clip);
+        }
+        if (finalized.hasError() && finalized.getError() != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED) {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());
             if (candidate.cut == Long.MAX_VALUE || finalized.getError() != VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE) {
                 missingSource = "Video was interrupted; missing time is shown in black.";
@@ -552,6 +583,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (take != null && take.cut == Long.MAX_VALUE) {
             take.cut = phase == Phase.SAVING ? stoppedMs : elapsed();
             Log.i(TAG, "video_cut elapsed_ms=" + take.cut);
+            if (take.cutoff != null) take.cutoff.cancel(false);
             if (take.recording != null) take.recording.stop();
         }
     }
@@ -575,6 +607,10 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private void maybeExport() {
         if ((destroyed && detachedStop == null) || phase != Phase.SAVING || take != null ||
                 (!destroyed && gate.closing()) || audioFile == null || exporter != null) return;
+        if (incompleteVideo) {
+            fail("Storage ran out before camera capture finished. Incomplete files stay private on this device.");
+            return;
+        }
         Log.i(TAG, "session_timeline_ms=" + stoppedMs);
         for (SessionTimeline.Part part : SessionTimeline.plan(stoppedMs, clips)) {
             Log.i(TAG, (part.black() ? "black " : "video ") + part.startMs + " " + part.endMs);
@@ -636,7 +672,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
 
     private void fail(String error) {
         // Never show half-written output. A verified set of private sources can be retried.
-        canRetry = store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId);
+        canRetry = retryable();
         String message = error + " No new MP4 saved." + (canRetry && !journaled ? " Keep the app open to retry." : "");
         if (destroyed) {
             if (detachedStop != null) transferStop(false, message);

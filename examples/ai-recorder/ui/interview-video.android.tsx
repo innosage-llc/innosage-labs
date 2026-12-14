@@ -80,6 +80,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   const onSaved = useRef(onCommitted);
   onSaved.current = onCommitted;
   const ownRecording = useRef(false);
+  const retryDeferred = useRef(false);
   const confirming = useRef(false);
 
   useEffect(() => {
@@ -120,7 +121,9 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         // An irrecoverable failure never becomes a successful Library handoff.
         setTerminalFailure(true);
       }
-      if ((value.canRetry || value.phase === 'saving') && eligibility.current && claim.current === null) {
+      if (!value.canRetry) retryDeferred.current = false;
+      if ((value.canRetry || value.phase === 'saving') && !retryDeferred.current
+        && eligibility.current && claim.current === null) {
         // A stopped take can survive process restart; reopening this screen never restarts sensors.
         claim.current = interlock.tryClaim();
         if (claim.current !== null) {
@@ -153,7 +156,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   }, [interlock]);
 
   useEffect(() => {
-    if (enabled && (snapshot.canRetry || snapshot.phase === 'saving') && claim.current === null) {
+    if (enabled && (snapshot.canRetry || snapshot.phase === 'saving') && !retryDeferred.current && claim.current === null) {
       claim.current = interlock.tryClaim();
       if (claim.current !== null) {
         ownRecording.current = true;
@@ -218,7 +221,10 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   }
 
   function leave() {
-    if (latestSnapshot.current.phase !== 'idle' || latestSnapshot.current.canRetry) return;
+    if (latestSnapshot.current.phase !== 'idle' || busy.current) return;
+    // Keep the frozen private draft reachable from Record without forcing
+    // another encoder attempt or blocking audio and the rest of Library.
+    retryDeferred.current = latestSnapshot.current.canRetry;
     appEpoch.current++;
     const owned = claim.current;
     autoOpen.current = null;
@@ -238,7 +244,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
 
   function back() {
     const state = latestSnapshot.current;
-    if (state.phase === 'saving' || state.canRetry) return; // retain pending sources; no accidental discard
+    if (state.phase === 'saving') return;
     if (state.phase === 'idle') { leave(); return; }
     if (confirming.current) return;
     confirming.current = true;
@@ -270,6 +276,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       let keep = false;
       try {
         if (latestSnapshot.current.canRetry) {
+          retryDeferred.current = false;
           ownRecording.current = true;
           setSelected(true);
           keep = true;
@@ -382,9 +389,10 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           : 'No new recording was added to Library.'}
     </Text>
     {!saving && <Text style={[typography.dayLabel, { color: palette.muted, textAlign: 'center' }]}>{notice || snapshot.note}</Text>}
-    {!saving && snapshot.canRetry ? <ActionButton title="Retry save" disabled={inFlight}
-      onPress={() => command(() => service.retrySave())} />
-      : !saving ? <ActionButton title="Back to Record" onPress={leave} /> : null}
+    {!saving && snapshot.canRetry && <ActionButton title="Retry save" disabled={inFlight}
+      onPress={() => command(() => service.retrySave())} />}
+    {!saving && <ActionButton title="Back to Record" variant={snapshot.canRetry ? 'text' : 'tonal'}
+      disabled={inFlight} onPress={leave} />}
   </View> : <View testID="interview-immersive" style={styles.camera}>
     <StatusBar barStyle="light-content" />
     <AndroidCameraPreview ref={view} onLayout={() => setPreviewLaidOut(true)} style={StyleSheet.absoluteFill} />

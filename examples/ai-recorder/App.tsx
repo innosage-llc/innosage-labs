@@ -242,6 +242,7 @@ function RecorderScreen() {
   const lastHandedOffAudio = useRef(0);
   useEffect(() => {
     if (!capture.savedUri || capture.phase !== 'idle' || capture.saveVersion <= lastHandedOffAudio.current) return;
+    if (androidCameraHandoff && !session.claimAndroidLibrarySave(capture.saveVersion, capture.savedUri)) return;
     lastHandedOffAudio.current = capture.saveVersion;
     const committed = listRecordings();
     setFiles(committed);
@@ -262,7 +263,7 @@ function RecorderScreen() {
     } else {
       dispatchHandoff({ type: 'saved', uri: capture.savedUri });
     }
-  }, [capture.savedUri, capture.saveVersion, capture.phase, androidCameraHandoff, setMessage, audioSaved]);
+  }, [capture.savedUri, capture.saveVersion, capture.phase, androidCameraHandoff, setMessage, audioSaved, session]);
   const { durationMillis } = useAudioRecorderState(recorder, 500);
 
   useEffect(() => {

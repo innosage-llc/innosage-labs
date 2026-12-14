@@ -6,7 +6,19 @@ import java.util.List;
 public final class TimelineTest {
     static void check(boolean pass, String rule) { if (!pass) throw new AssertionError(rule); }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        check(CameraDeadline.remaining(0) == 300_000 && CameraDeadline.remaining(295_000) == 5000
+                && CameraDeadline.remaining(305_000) == 0, "resume uses only the original remaining budget");
+        var stopped = new java.util.concurrent.CountDownLatch(1);
+        var stale = new java.util.concurrent.atomic.AtomicBoolean();
+        var old = CameraDeadline.arm(299_500, () -> stale.set(true));
+        old.cancel(false);
+        var now = CameraDeadline.arm(299_965, stopped::countDown);
+        // Hold the caller (the UI callback thread) through the deadline.
+        now.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        check(stopped.getCount() == 0 && old.isCancelled() && !stale.get(),
+                "independent cutoff stops only this recording while the caller is blocked");
+
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);
         var b = new SessionTimeline.Segment(new File("b.mp4"), 8000, 11990);
         var pieces = SessionTimeline.plan(12000, List.of(b, a));
@@ -32,6 +44,6 @@ public final class TimelineTest {
         gate.closed();
         int next = gate.open(true);
         check(gate.accepts(next) && next != opening, "explicit resume uses a new generation");
-        System.out.println("Timeline/camera gate: all 13 assertions passed");
+        System.out.println("Timeline/camera gate: all 15 assertions passed");
     }
 }

@@ -164,6 +164,25 @@ final class SessionExport {
         return file;
     }
 
+    // Only for an output CameraX flagged as a storage failure. The full
+    // composition and blackout checks still run before any movie is published.
+    static boolean readableVideo(File file) {
+        if (file.length() == 0) return false;
+        try (var reader = new MediaMetadataRetriever()) {
+            reader.setDataSource(file.getAbsolutePath());
+            long duration = Long.parseLong(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+            if (duration <= 0) return false;
+            for (long t : new long[] {0, (duration - 1) * 1000}) {
+                Bitmap frame = reader.getScaledFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST, 32, 32);
+                if (frame == null) return false;
+                frame.recycle();
+            }
+            return true;
+        } catch (RuntimeException | IOException invalid) {
+            return false;
+        }
+    }
+
     static long duration(File file) {
         try (var metadata = new MediaMetadataRetriever()) {
             metadata.setDataSource(file.getAbsolutePath());

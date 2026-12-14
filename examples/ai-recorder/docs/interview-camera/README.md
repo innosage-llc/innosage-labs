@@ -11,7 +11,10 @@ Saving either audio or video opens the on-device Library, even if you never open
 If Android returns to Record after granting permission, tap **Add camera** again.
 Recording uses the rear camera, needs at least 512 MiB free to start, and stops
 at five minutes, even if the phone sleeps across the limit. Saving may finish
-after wake; time with both inputs off stays black and silent. Finalizing a long
+after wake; time with both inputs off stays black and silent. Each camera part
+gets only the remaining time. A separate timer stops the writer if the screen
+freezes. Android releases the preview on the UI thread: wait for the camera
+indicator to turn off before exposing anything sensitive. Finalizing a long
 take can require more free space.
 Denying camera access leaves audio recording available; **Mute mic** allows a
 video without microphone input. Opening a saved video never submits it.
@@ -23,7 +26,9 @@ If storage fills up or the process dies before the timing journal is ready,
 Recorder keeps incomplete sources private, even after a restart. **Retry save**
 is available only with complete audio, camera chunks and known pause times.
 If the app asks you to keep it open, free space without closing it, then retry.
-After a restart, a missing timeline cannot be safely reconstructed.
+After a restart, a missing timeline cannot be safely reconstructed. Use
+**Back to Record** to leave a pending save without deleting its sources.
+**Retry pending save** returns to that take without enabling either sensor.
 
 To make subtitles, open **Library → Camera video → Transcribe audio**. This
 prepares a local audio copy with the original movie timing. If Android stops
