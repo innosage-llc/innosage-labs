@@ -26,10 +26,17 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const request = route.request();
-    if (['GET', 'HEAD'].includes(request.method()) && new URL(request.url()).origin === target.origin) {
-      return route.continue();
-    }
-    errors.push(request.method() + ' ' + new URL(request.url()).origin);
+    const url = new URL(request.url());
+    if (['GET', 'HEAD'].includes(request.method()) && url.origin === target.origin) return route.continue();
+    // Staging injects these scripts independently of Recorder. Block them and
+    // their exact beacon routes as well as all other outbound traffic.
+    const edge = target.hostname === 'recorder-staging.innosage.co' && (
+      (request.method() === 'GET' && url.origin === 'https://static.cloudflareinsights.com' &&
+        url.pathname.startsWith('/beacon.min.js/')) ||
+      (request.method() === 'POST' && url.origin === target.origin &&
+        (url.pathname === '/cdn-cgi/rum' || url.pathname.startsWith('/cdn-cgi/challenge-platform/')))
+    );
+    if (!edge) errors.push(request.method() + ' ' + url.origin);
     return route.abort();
   });
   await page.goto(target.href);
