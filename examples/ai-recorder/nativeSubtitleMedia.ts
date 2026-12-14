@@ -4,6 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { requireNativeModule } from 'expo';
 import type { ImportSelection, ExtractedAudio } from './libraryImport';
 import { extractSubtitleAudio, type SubtitleMedia } from './subtitleVideo';
+import { interviewAudioFilename } from './ui/interviewLibraryModel';
 
 const offsetFile = (audio: File) => new File(audio.parentDirectory, audio.name + '.subtitle-offset-ms');
 
@@ -54,6 +55,9 @@ async function commitAudio(directory: Directory, name: string, label: string, so
     signal?.throwIfAborted();
     await pending.move(audio);
   } catch (error) {
+    // A native move may have committed before its result reached JS. Never
+    // remove the timing or label belonging to a published recording.
+    if (audio.exists) throw error;
     for (const file of [new File(directory, name + '.pending'), title, offset]) {
       try { if (file.exists) file.delete(); } catch { /* Continue rolling back the other files. */ }
     }
@@ -86,8 +90,34 @@ export async function pickNativeImport(directory: Directory): Promise<ImportSele
   };
 }
 
-// Interview clips already belong to Recorder. Read them in place and keep their stable derivative ID.
+// Only the final move publishes a camera derivative. A terminated process can
+// leave the preceding three writes behind. A concurrent writer is not stale.
+const preparing = new Set<string>();
 export async function extractInterviewAudio(file: File, label: string, directory: Directory, name: string, signal: AbortSignal) {
-  const video = await extractSubtitleAudio(nativeMedia(file), signal, 'camera');
-  await commitAudio(directory, name, label, new Uint8Array(video.buffer), video, signal);
+  if (!file.exists || file.name !== label || name !== interviewAudioFilename(label) ||
+      directory.uri !== new Directory(Paths.document, 'recorder-interview-audio').uri) {
+    throw new Error('This local video is not available.');
+  }
+  const audio = new File(directory, name);
+  const deleting = new File(directory, name + '.delete-pending');
+  if (preparing.has(audio.uri)) throw new Error('Audio preparation is already in progress.');
+  preparing.add(audio.uri);
+  try {
+    signal.throwIfAborted();
+    if (deleting.exists) throw new Error('Finish deleting this recording first.');
+    if (audio.exists) return;
+    const video = await extractSubtitleAudio(nativeMedia(file), signal, 'camera');
+    signal.throwIfAborted();
+    if (deleting.exists || !file.exists) throw new Error('This local video is not available.');
+    if (audio.exists) return;
+    // Exact ID, private camera directory, no published file. Never sweep the
+    // directory, touch transcription state, or reuse this path for imports.
+    for (const suffix of ['.pending', '.subtitle-offset-ms', '.name']) {
+      const stale = new File(directory, name + suffix);
+      if (stale.exists) stale.delete();
+    }
+    await commitAudio(directory, name, label, new Uint8Array(video.buffer), video, signal);
+  } finally {
+    preparing.delete(audio.uri);
+  }
 }

@@ -34,7 +34,7 @@ public final class InterviewStoreTest {
             rejects(() -> restarted.outputFor(linked.getName()));
 
             var draft = store.newDraftDirectory();
-            var audio = put(new File(draft, "speech.wav"));
+            var audio = wave(new File(draft, "speech.wav"), 3000);
             var clip = put(new File(draft, "part-001.mp4"));
             var clips = List.of(new SessionTimeline.Segment(clip, 200, 2100));
             check(restarted.recover() == null, "abandoned or partial draft is not ready");
@@ -43,6 +43,7 @@ public final class InterviewStoreTest {
             rejects(() -> store.writeReady(draft, outside, 3000, clips, FIRST, true));
             rejects(() -> store.writeReady(draft, audio, 2000, clips, FIRST, true));
             store.writeReady(draft, audio, 3000, clips, FIRST, true);
+            wave(audio, 3100);
             store.writeReady(draft, audio, 3100, clips, FIRST, true);
             var ready = restarted.recover();
             check(ready != null && ready.id.equals(FIRST) && ready.audio.equals(audio) &&
@@ -50,12 +51,32 @@ public final class InterviewStoreTest {
                     ready.clips.size() == 1 && ready.clips.get(0).endMs == 2100, "readback of all fields");
 
             var newer = store.newDraftDirectory();
-            var newerAudio = put(new File(newer, "speech.wav"));
-            store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false);
+            var newerAudio = wave(new File(newer, "speech.wav"), 3000);
+            rejects(() -> store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false));
+            check(!store.canRetry(newer, newerAudio, 3000, List.of(), SECOND), "zero-clip journal cannot be retried");
+            var newerClip = put(new File(newer, "part-001.mp4"));
+            store.writeReady(newer, newerAudio, 3000,
+                    List.of(new SessionTimeline.Segment(newerClip, 20, 1900)), SECOND, false);
             File olderCommit = new File(draft, "ready.bin");
             File newerCommit = new File(newer, "ready.bin");
             check(olderCommit.setLastModified(1000) && newerCommit.setLastModified(2000), "draft times fixture");
-            check(restarted.recover().id.equals(SECOND), "most recent valid wins; all-black supported");
+            check(restarted.recover().id.equals(SECOND), "most recent valid draft wins");
+            // Exact historical RCD1 layout with no clips and valid WAV, plus
+            // an unindexed private part whose cut cannot be reconstructed.
+            try (var out = new java.io.DataOutputStream(Files.newOutputStream(newerCommit.toPath()))) {
+                out.writeInt(0x52434431);
+                out.writeUTF(SECOND);
+                out.writeLong(3000);
+                out.writeBoolean(false);
+                out.writeInt(0);
+            }
+            var legacyBytes = Files.readAllBytes(newerCommit.toPath());
+            var cold = new InterviewStore(files);
+            check(cold.recover().id.equals(FIRST), "skip legacy zero-clip draft without hiding valid footage");
+            cold.clearCommittedDraft(newer, SECOND);
+            check(newerAudio.isFile() && newerClip.isFile()
+                    && java.util.Arrays.equals(legacyBytes, Files.readAllBytes(newerCommit.toPath())),
+                    "retain incomplete legacy sources and exact journal even when the ID has a saved file");
             Files.writeString(newerCommit.toPath(), "malformed");
             check(restarted.recover().id.equals(FIRST), "skip malformed ready without deleting");
             check(newerCommit.exists() && first.exists(), "no auto deletion on read after promotion");
@@ -63,19 +84,22 @@ public final class InterviewStoreTest {
             File interrupted = store.newDraftDirectory();
             put(new File(interrupted, "speech.wav"));
             var unrelated = put(new File(interrupted, "unrelated.txt"));
-            restarted.pruneInterruptedCaptures();
-            check(!new File(interrupted, "speech.wav").exists() && unrelated.exists()
-                    && restarted.recover().id.equals(FIRST), "cold prune deletes only owned unjournaled media");
+            check(new File(interrupted, "speech.wav").exists() && unrelated.exists()
+                    && new InterviewStore(files).recover().id.equals(FIRST), "never delete sources without timing");
 
             File unknown = put(new File(draft, "do-not-delete"));
             var sourceLink = new File(draft, "part-002.mp4");
             Files.createSymbolicLink(sourceLink.toPath(), outside.toPath());
-            rejects(() -> store.writeReady(draft, audio, 3000,
+            rejects(() -> store.writeReady(draft, audio, 3100,
                     List.of(new SessionTimeline.Segment(sourceLink, 0, 100)), FIRST, true));
             var synthetic = put(new File(draft, "synthetic-black.png"));
-            store.clearDraft(files);
-            store.clearDraft(draft);
+            var failedPart = put(new File(draft, "part-003.mp4"));
+            store.clearCommittedDraft(files, FIRST);
+            store.clearCommittedDraft(draft, SECOND);
+            check(audio.isFile() && clip.isFile(), "a different committed ID cannot release this draft");
+            store.clearCommittedDraft(draft, FIRST);
             check(!audio.exists() && !clip.exists() && !synthetic.exists() && !olderCommit.exists(), "known cleanup");
+            check(failedPart.exists(), "never sweep an unjournaled camera output even after successful export");
             check(first.exists() && second.exists() && unknown.exists() && outside.exists() &&
                     Files.isSymbolicLink(sourceLink.toPath()) && newer.exists(), "unrelated and symlink preserved");
 
@@ -92,12 +116,169 @@ public final class InterviewStoreTest {
             check(List.of(store.savedFiles()).equals(List.of(second)) && partial.exists() && empty.exists()
                     && outside.exists() && Files.isSymbolicLink(linked.toPath()) && newerCommit.exists(),
                     "deletion preserves other videos, partials, symlinks and drafts");
+            delayedWake(Files.createDirectory(temp.resolve("delayed-wake")).toFile());
+            replacedActivity(Files.createDirectory(temp.resolve("replaced-activity")).toFile());
+            storageFailure(Files.createDirectory(temp.resolve("storage-failure")).toFile());
             System.out.println("InterviewStoreTest passed");
         } finally {
             try (var tree = Files.walk(temp)) {
                 for (Path p : tree.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
         }
+    }
+
+    private static void delayedWake(File files) throws Exception {
+        var store = new InterviewStore(files);
+        File dir = store.newDraftDirectory();
+        File audio = wave(new File(dir, "speech.wav"), 300_000);
+        File clip = put(new File(dir, "part-001.mp4"));
+        long wakeMs = 906_000;
+        long cutoff = SessionTimeline.captureMillis(wakeMs);
+        check(cutoff == 300_000 && SessionTimeline.captureMillis(299_999) == 299_999
+                && SessionTimeline.captureMillis(300_000) == cutoff && SessionTimeline.captureMillis(-1) == 0,
+                "late timer and normal stop use the same bounded clock");
+        check(SessionTimeline.captureSamples(wakeMs) == 14_400_000 && SessionTimeline.captureSamples(500) == 24_000,
+                "WAV timeline and silence cannot grow past five minutes");
+        var interrupted = SessionTimeline.capturedClip(clip, 20, wakeMs, 298_750);
+        check(interrupted.endMs == 298_750, "camera cut before sleep wins");
+        var late = SessionTimeline.capturedClip(clip, 20, wakeMs, Long.MAX_VALUE);
+        check(late.endMs == cutoff && SessionTimeline.capturedClip(clip, cutoff, 10, wakeMs) == null,
+                "an uncut finalization cannot cross the deadline or open a late interval");
+        // Original bug: elapsed realtime > 305 seconds was passed directly to writeReady.
+        rejects(() -> store.writeReady(dir, audio, wakeMs, List.of(interrupted), FIRST, true));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            store.writeReady(dir, audio, cutoff, List.of(interrupted), FIRST, true);
+            var reopened = new InterviewStore(files);
+            var ready = reopened.recover();
+            check(ready != null && ready.durationMillis == cutoff && ready.id.equals(FIRST)
+                    && ready.audio.equals(audio) && ready.clips.get(0).file.equals(clip)
+                    && reopened.savedFiles().length == 0, "retry and cold reopen keep original sources private");
+            var plan = SessionTimeline.plan(ready.durationMillis, ready.clips);
+            check(plan.size() == 3 && plan.get(2).black() && plan.get(2).startMs == 298_750
+                    && plan.get(2).endMs == cutoff, "only the remaining 1250 ms are black after sleep");
+        }
+        wave(audio, 304_000);
+        store.writeReady(dir, audio, 304_000, List.of(late), FIRST, true);
+        check(new InterviewStore(files).recover().durationMillis == 304_000, "do not truncate old ready drafts");
+
+        File prior = store.newDraftDirectory();
+        File priorClip = put(new File(prior, "part-001.mp4"));
+        File priorWave = new File(prior, "speech.wav");
+        try (var out = new java.io.RandomAccessFile(priorWave, "rw")) {
+            int bytes = 306_000 * 96;
+            out.writeBytes("RIFF");
+            out.writeInt(Integer.reverseBytes(bytes + 36));
+            out.writeBytes("WAVE");
+            out.setLength(bytes + 44L);
+        }
+        check(priorClip.isFile() && priorWave.isFile() && store.recover().directory.equals(dir),
+                "keep pre-fix overrun sources, never invent missing privacy boundaries");
+    }
+
+    private static void replacedActivity(File files) throws Exception {
+        var store = new InterviewStore(files);
+        File dir = store.newDraftDirectory();
+        File audio = wave(new File(dir, "speech.wav"), 7400);
+        File clip = put(new File(dir, "part-001.mp4"));
+        var pending = new StopHandoff(FIRST, 7400);
+        StopHandoff.Receiver destroyed = result -> { throw new AssertionError("stale Activity received a save"); };
+        pending.attach(destroyed);
+        pending.detach(destroyed);
+        var replacement = new InterviewStore(files);
+        check(replacement.recover() == null && audio.isFile() && clip.isFile(),
+                "before finalization: keep stopped sources, but never present a guessed timeline");
+
+        var results = new java.util.ArrayList<StopHandoff>();
+        StopHandoff.Receiver next = results::add;
+        pending.attach(next);
+        check(results.isEmpty(), "replacement waits through both callbacks");
+        var clips = List.of(new SessionTimeline.Segment(clip, 50, 4300));
+        store.writeReady(dir, audio, 7400, clips, FIRST, true);
+        var draft = new InterviewStore.Draft(dir, audio, 7400, clips, FIRST, true);
+        pending.complete(draft, true, false, "Retry save");
+        pending.complete(draft, true, false, "Repeat");
+        pending.attach(next);
+        check(results.size() == 1 && results.get(0).draft == draft && !pending.published
+                && pending.journaled && pending.note.equals("Retry save"), "exactly one retry for the old take");
+        var cold = new InterviewStore(files);
+        var recovered = cold.recover();
+        check(recovered.id.equals(FIRST) && recovered.durationMillis == 7400 && recovered.audio.equals(audio)
+                && recovered.clips.size() == 1 && recovered.clips.get(0).endMs == 4300
+                && cold.savedFiles().length == 0, "cold reopen preserves the privacy cut and original ID");
+
+        var exporting = new StopHandoff(FIRST, 7400);
+        put(store.outputFor(FIRST));
+        store.clearCommittedDraft(dir, FIRST);
+        exporting.complete(null, true, true, "Saved");
+        exporting.attach(next);
+        check(results.size() == 2 && results.get(1).published && results.get(1).draft == null
+                && !dir.exists() && cold.recover() == null && cold.savedFiles().length == 1,
+                "already-committed MP4 before reattachment stays single and needs no retry");
+
+        StopHandoff.publish(FIRST, 7400);
+        check(StopHandoff.unclaimed().id.equals(FIRST) && !StopHandoff.claim(SECOND)
+                && StopHandoff.unclaimed().durationMs == 7400, "snapshot and stale ID do not consume a commit");
+        check(StopHandoff.hasCommit(FIRST) && !StopHandoff.hasCommit(SECOND) && StopHandoff.hasCommit(FIRST),
+                "an unmounted render did not consume the Library destination");
+        check(StopHandoff.claim(FIRST) && !StopHandoff.claim(FIRST) && StopHandoff.unclaimed() == null,
+                "the remounted consumer can claim a commit exactly once");
+
+        StopHandoff.reportFailure(SECOND, "Incomplete sources");
+        check(StopHandoff.unclaimed() == null && !StopHandoff.claimFailure(FIRST)
+                && StopHandoff.unclaimedFailure().id.equals(SECOND)
+                && StopHandoff.unclaimedFailure().message.equals("Incomplete sources"),
+                "a failed stop survives until a replacement sees the idle snapshot, never as a commit");
+        check(StopHandoff.claimFailure(SECOND) && !StopHandoff.claimFailure(SECOND)
+                && StopHandoff.unclaimedFailure() == null, "the exact terminal outcome is surfaced once");
+    }
+
+    private static void storageFailure(File files) throws Exception {
+        var store = new InterviewStore(files);
+        File dir = store.newDraftDirectory();
+        File clip = put(new File(dir, "part-001.mp4"));
+        var clips = List.of(new SessionTimeline.Segment(clip, 10, 1250));
+        File audio = put(new File(dir, "speech.wav"));
+        check(!store.canRetry(dir, null, 2000, clips, FIRST) && !store.canRetry(dir, audio, 2000, clips, FIRST),
+                "no retry after an interrupted WAV write");
+        try (var raw = new java.io.RandomAccessFile(audio, "rw")) { raw.setLength(44 + 2000 * 96); }
+        check(!store.canRetry(dir, audio, 2000, clips, FIRST), "length alone cannot certify completion");
+        store.clearCommittedDraft(dir, FIRST);
+        check(new InterviewStore(files).recover() == null && audio.exists() && clip.exists(),
+                "retain originals even if Stop cannot write a marker or finish the WAV");
+
+        wave(audio, 2000);
+        File busy = Files.createDirectory(dir.toPath().resolve("ready.pending")).toFile();
+        rejects(() -> store.writeReady(dir, audio, 2000, clips, FIRST, true));
+        check(store.canRetry(dir, audio, 2000, clips, FIRST) && !store.canRetry(dir, audio, 1999, clips, FIRST),
+                "only the complete original timeline can retry while the process survives");
+        var cold = new InterviewStore(files);
+        cold.clearCommittedDraft(dir, FIRST);
+        check(cold.recover() == null && cold.savedFiles().length == 0 && audio.isFile() && clip.isFile(),
+                "cold open retains unjournaled sources and never guesses the cuts or creates a Library item");
+        Files.delete(busy.toPath());
+        store.writeReady(dir, audio, 2000, clips, FIRST, true);
+        cold.clearCommittedDraft(dir, FIRST);
+        check(cold.recover().id.equals(FIRST) && audio.isFile() && clip.isFile(),
+                "even the complete journal needs a committed output before cleanup");
+        Files.move(clip.toPath(), new File(dir, "unavailable").toPath());
+        check(!store.canRetry(dir, audio, 2000, clips, FIRST) && cold.recover() == null && audio.isFile(),
+                "unknown or absent camera chunks never become a black-only retry");
+    }
+
+    private static File wave(File file, int durationMs) throws IOException {
+        try (var out = new java.io.RandomAccessFile(file, "rw")) {
+            int bytes = durationMs * 96;
+            out.setLength(44L + bytes);
+            out.writeBytes("RIFF");
+            out.writeInt(Integer.reverseBytes(bytes + 36));
+            out.writeBytes("WAVEfmt ");
+            for (int word : new int[] {16, 0x00010001, 48000, 96000, 0x00100002}) {
+                out.writeInt(Integer.reverseBytes(word));
+            }
+            out.writeBytes("data");
+            out.writeInt(Integer.reverseBytes(bytes));
+        }
+        return file;
     }
 
     private static File put(File file) throws IOException {

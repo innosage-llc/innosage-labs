@@ -25,6 +25,7 @@ final class InterviewStore {
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
     private static final int MAGIC = 0x52434431; // RCD1
     private static final int MAX_CLIPS = 999;
+    // Keep valid legacy manifests readable, including their original timeline.
     private static final long MAX_DURATION_MS = 305_000, MAX_MANIFEST_BYTES = 64 * 1024;
     private final File exports, drafts;
 
@@ -118,28 +119,12 @@ final class InterviewStore {
         Draft newest = null;
         long newestTime = Long.MIN_VALUE;
         for (File directory : directories) {
-            File ready = new File(directory, READY);
-            if (!readableSource(ready) || ready.length() > MAX_MANIFEST_BYTES) continue;
-            try (var in = new DataInputStream(new FileInputStream(ready))) {
-                require(in.readInt() == MAGIC, "Unknown interview manifest");
-                String id = in.readUTF();
-                long duration = in.readLong();
-                boolean portrait = in.readBoolean();
-                int size = in.readInt();
-                require(size >= 0 && size <= MAX_CLIPS, "Invalid interview clip count");
-                var clips = new ArrayList<SessionTimeline.Segment>(size);
-                for (int i = 0; i < size; i++) {
-                    String name = in.readUTF();
-                    require(matches(CLIP, name), "Invalid interview clip name");
-                    clips.add(new SessionTimeline.Segment(new File(directory, name), in.readLong(), in.readLong()));
-                }
-                require(in.read() == -1, "Unexpected trailing interview manifest data");
-                File audio = new File(directory, SPEECH);
-                validate(directory, audio, duration, clips, id);
-                long timestamp = ready.lastModified();
+            try {
+                Draft draft = readReady(directory);
+                long timestamp = new File(directory, READY).lastModified();
                 if (newest == null || timestamp > newestTime || (timestamp == newestTime &&
                         directory.getName().compareTo(newest.directory.getName()) > 0)) {
-                    newest = new Draft(directory, audio, duration, clips, id, portrait);
+                    newest = draft;
                     newestTime = timestamp;
                 }
             } catch (IOException | SecurityException ignored) { /* A corrupt draft never masks a valid draft. */ }
@@ -147,26 +132,58 @@ final class InterviewStore {
         return newest;
     }
 
-    /** At fresh process startup only: no live encoder can still own one of these.
-     * A stopped take with a durable manifest stays available for an explicit retry. */
-    void pruneInterruptedCaptures() {
-        if (!realDirectory(drafts)) return;
-        File[] directories = drafts.listFiles(this::ownsDraft);
-        if (directories == null) return;
-        for (File directory : directories) {
-            if (!Files.exists(new File(directory, READY).toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                clearDraft(directory);
+    private Draft readReady(File directory) throws IOException {
+        File ready = new File(directory, READY);
+        require(readableSource(ready) && ready.length() <= MAX_MANIFEST_BYTES, "Invalid or missing journal");
+        try (var in = new DataInputStream(new FileInputStream(ready))) {
+            require(in.readInt() == MAGIC, "Unknown interview manifest");
+            String id = in.readUTF();
+            long duration = in.readLong();
+            boolean portrait = in.readBoolean();
+            int size = in.readInt();
+            require(size > 0 && size <= MAX_CLIPS, "Invalid interview clip count");
+            var clips = new ArrayList<SessionTimeline.Segment>(size);
+            for (int i = 0; i < size; i++) {
+                String name = in.readUTF();
+                require(matches(CLIP, name), "Invalid interview clip name");
+                clips.add(new SessionTimeline.Segment(new File(directory, name), in.readLong(), in.readLong()));
             }
+            require(in.read() == -1, "Unexpected trailing interview manifest data");
+            File audio = new File(directory, SPEECH);
+            validate(directory, audio, duration, clips, id);
+            return new Draft(directory, audio, duration, clips, id, portrait);
         }
     }
 
-    void clearDraft(File directory) {
-        if (!ownsDraft(directory)) return;
+    // No marker can be relied upon when storage is full. An unjournaled
+    // directory may contain the only originals, even if WAV finalization
+    // failed. Startup and navigation never delete such sources.
+    boolean canRetry(File directory, File audio, long duration, List<SessionTimeline.Segment> clips, String id) {
+        try {
+            validate(directory, audio, duration, clips, id);
+            return true;
+        } catch (IOException | SecurityException incomplete) {
+            return false;
+        }
+    }
+
+    void clearCommittedDraft(File directory, String id) {
+        if (!ownsDraft(directory) || findSaved(id) == null) return;
+        // CameraX may leave a nonempty file even on failure. A verified
+        // movie does not prove that an unjournaled part was included in it.
+        var included = new HashSet<File>();
+        try {
+            Draft draft = readReady(directory);
+            if (!id.equals(draft.id)) return;
+            for (var clip : draft.clips) included.add(clip.file);
+        } catch (IOException | SecurityException unreadable) {
+            return;
+        }
         File[] entries = directory.listFiles();
         if (entries == null) return;
         for (File file : entries) {
             String name = file.getName();
-            if (regular(file) && (matches(CLIP, name) || name.equals(SPEECH) || name.equals(READY) ||
+            if (regular(file) && (included.contains(file) || name.equals(SPEECH) || name.equals(READY) ||
                     name.equals(STAGING) || name.equals("composing.mp4") || name.equals("blackout-verified.mp4") ||
                     name.equals("synthetic-black.png"))) file.delete();
         }
@@ -177,8 +194,26 @@ final class InterviewStore {
             String id) throws IOException {
         require(ownsDraft(directory) && matches(SAVED, id), "Invalid interview draft or identity");
         require(ownedSource(directory, audio, SPEECH), "Invalid interview audio");
-        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && clips.size() <= MAX_CLIPS,
+        // Legacy zero-clip journals have no evidence of any camera picture.
+        // Leave the original WAV, parts and journal private; never synthesize
+        // an entire movie of black in response to Retry save.
+        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && !clips.isEmpty()
+                        && clips.size() <= MAX_CLIPS,
                 "Invalid interview timeline");
+        // MicrophoneTrack writes this exact mono PCM header only after all
+        // samples (including intentional silence) have reached the private WAV.
+        long bytes = duration * SessionTimeline.AUDIO_RATE / 1000 * 2;
+        require(audio.length() == bytes + 44, "Incomplete interview audio");
+        try (var in = new DataInputStream(new FileInputStream(audio))) {
+            require(in.readInt() == 0x52494646 && Integer.reverseBytes(in.readInt()) == bytes + 36
+                    && in.readInt() == 0x57415645 && in.readInt() == 0x666d7420
+                    && Integer.reverseBytes(in.readInt()) == 16 && Integer.reverseBytes(in.readInt()) == 0x00010001
+                    && Integer.reverseBytes(in.readInt()) == SessionTimeline.AUDIO_RATE
+                    && Integer.reverseBytes(in.readInt()) == SessionTimeline.AUDIO_RATE * 2
+                    && Integer.reverseBytes(in.readInt()) == 0x00100002
+                    && in.readInt() == 0x64617461 && Integer.reverseBytes(in.readInt()) == bytes,
+                    "Unfinished interview audio");
+        }
         var seen = new HashSet<String>();
         for (SessionTimeline.Segment clip : clips) {
             require(clip != null && clip.file != null && matches(CLIP, clip.file.getName()) &&

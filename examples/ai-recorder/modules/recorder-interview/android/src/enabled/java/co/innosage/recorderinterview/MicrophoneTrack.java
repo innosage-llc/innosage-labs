@@ -18,7 +18,8 @@ final class MicrophoneTrack {
         void finished(File wave, String error);
     }
 
-    private static final int RATE = 48_000;
+    private static final int RATE = SessionTimeline.AUDIO_RATE;
+    private static final long MAX_SAMPLES = SessionTimeline.captureSamples(SessionTimeline.CAPTURE_LIMIT_MS);
     private static final int CHUNK = RATE / 50;
     private final long startMs;
     private final File file;
@@ -48,7 +49,15 @@ final class MicrophoneTrack {
 
     void finish(long durationMs) {
         set(false);
-        finishMs = Math.max(1, durationMs);
+        finishMs = Math.max(1, SessionTimeline.captureMillis(durationMs));
+    }
+
+    private long elapsed() {
+        return SessionTimeline.captureMillis(SystemClock.elapsedRealtime() - startMs);
+    }
+
+    private boolean beforeDeadline() {
+        return finishMs == Long.MAX_VALUE && elapsed() < SessionTimeline.CAPTURE_LIMIT_MS;
     }
 
     private void state(Request associated, String value) {
@@ -70,7 +79,8 @@ final class MicrophoneTrack {
                 long end = finishMs;
                 if (end != Long.MAX_VALUE && samples >= end * RATE / 1000) break;
                 Request snapshot = request;
-                boolean live = end == Long.MAX_VALUE && snapshot.enabled;
+                // Drop a late read and release the mic even before the main thread wakes.
+                boolean live = snapshot.enabled && samples < MAX_SAMPLES && beforeDeadline();
                 if (recorder != null && (!live || snapshot != active)) {
                     close(recorder);
                     recorder = null;
@@ -85,11 +95,11 @@ final class MicrophoneTrack {
                         if (min < 0) throw new IllegalStateException("Audio configuration unavailable");
                         recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, RATE,
                                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                                Math.max(min * 2, CHUNK * 4));
+                                Math.max(min * 2, SessionTimeline.LIVE_BUFFER_FRAMES * 2));
                         if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
                             throw new IllegalStateException("Microphone unavailable");
                         }
-                        if (snapshot != request || finishMs != Long.MAX_VALUE) {
+                        if (snapshot != request || !beforeDeadline()) {
                             close(recorder);
                             recorder = null;
                             continue;
@@ -98,9 +108,14 @@ final class MicrophoneTrack {
                         if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                             throw new IllegalStateException("Microphone did not start");
                         }
+                        if (snapshot != request || !beforeDeadline()) {
+                            close(recorder);
+                            recorder = null;
+                            continue;
+                        }
                         active = snapshot;
                         // Time spent arming the device is silence, not shifted speech.
-                        long startedSamples = Math.max(samples, (SystemClock.elapsedRealtime() - startMs) * RATE / 1000);
+                        long startedSamples = Math.max(samples, SessionTimeline.captureSamples(elapsed()));
                         if (startedSamples > samples) {
                             wave.setLength(44 + startedSamples * 2);
                             wave.seek(44 + startedSamples * 2);
@@ -118,14 +133,19 @@ final class MicrophoneTrack {
                 int count;
                 if (recorder != null) {
                     count = recorder.read(pcm, 0, CHUNK, AudioRecord.READ_BLOCKING);
+                    long now = elapsed();
+                    if (SessionTimeline.failedLiveRead(count, samples, now, request == active, finishMs != Long.MAX_VALUE)) {
+                        // Leave the incomplete source private. Do not pad an
+                        // untrusted timeline into a seemingly valid WAV.
+                        throw new IOException("Live microphone continuity lost");
+                    }
                     if (count <= 0) {
-                        close(recorder);
+                        close(recorder); // superseded by mute, Stop or the deadline
                         recorder = null;
-                        denied = snapshot;
-                        state(snapshot, "Unavailable");
                         continue;
                     }
-                    if (request == active && snapshot.enabled && finishMs == Long.MAX_VALUE) {
+                    count = (int) Math.min(count, MAX_SAMPLES - samples);
+                    if (request == active && snapshot.enabled && beforeDeadline()) {
                         for (int i = 0; i < count; ++i) {
                             bytes[2 * i] = (byte) pcm[i];
                             bytes[2 * i + 1] = (byte) (pcm[i] >>> 8);
@@ -135,8 +155,8 @@ final class MicrophoneTrack {
                     }
                     Arrays.fill(pcm, 0, count, (short) 0);
                 } else {
-                    long elapsed = finishMs == Long.MAX_VALUE ? SystemClock.elapsedRealtime() - startMs : finishMs;
-                    count = (int) Math.max(0, Math.min(CHUNK, elapsed * RATE / 1000 - samples));
+                    long target = SessionTimeline.captureSamples(end == Long.MAX_VALUE ? elapsed() : end);
+                    count = (int) Math.max(0, Math.min(CHUNK, target - samples));
                     if (count == 0) { SystemClock.sleep(8); continue; }
                     Arrays.fill(bytes, 0, count * 2, (byte) 0);
                 }

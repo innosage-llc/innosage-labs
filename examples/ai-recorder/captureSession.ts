@@ -40,6 +40,7 @@ export class CaptureSession {
   private enrollment?: EnrollmentCapture;
   private finishedUrls = new Set<string>();
   private pendingSave?: string;
+  private androidLibraryVersion = 0;
   // Keep the completion subscription with the owner, including between screen mounts.
   private completionSubscription;
 
@@ -143,6 +144,20 @@ export class CaptureSession {
       this.setMessage('Could not stop the recording.');
       this.setPhase(this.recorder.getStatus().isRecording ? 'recording' : 'idle');
     }
+  }
+
+  // The Android camera lanes navigate to Library on each audio save. A
+  // replacement screen may observe the same idle snapshot, not a new save.
+  hasAndroidLibrarySave(version: number, uri: string) {
+    const state = this.snapshot;
+    return state.phase === 'idle' && state.savedUri === uri && version === state.saveVersion
+      && version > this.androidLibraryVersion;
+  }
+
+  claimAndroidLibrarySave(version: number, uri: string) {
+    if (!this.hasAndroidLibrarySave(version, uri)) return false;
+    this.androidLibraryVersion = version;
+    return true;
   }
 
   canRetrySave() { return this.snapshot.phase === 'idle' && this.pendingSave !== undefined; }
