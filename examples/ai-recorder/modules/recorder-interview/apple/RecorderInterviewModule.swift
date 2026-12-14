@@ -70,6 +70,10 @@ public final class RecorderInterviewModule: Module {
     }
 
     // Saved recordings remain available if capture permissions are later revoked.
+    AsyncFunction("importVideo") { (cacheName: String, label: String) async throws -> [String: Any]? in
+      guard Self.enabled else { return nil }
+      return try await InterviewStorage().importVideo(cacheName, label: label)?.entry
+    }
     AsyncFunction("listVideos") { () async throws -> [[String: Any]] in
       guard Self.enabled else { return [] }
       let videos = try await InterviewStorage().savedVideos()

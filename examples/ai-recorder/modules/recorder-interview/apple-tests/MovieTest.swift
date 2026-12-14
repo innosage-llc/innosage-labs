@@ -7,6 +7,19 @@ struct MovieTest {
   static func main() async throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     if CommandLine.arguments.count == 4 {
+      if CommandLine.arguments[3] == "import" {
+        let store = try InterviewStorage(root: root)
+        let leaf = CommandLine.arguments[2]
+        let invalid = try await store.importVideo("../" + leaf, label: "Name.mov", cache: root)
+        precondition(invalid == nil)
+        let imported = try await store.importVideo(leaf, label: "Name.mov", cache: root)
+        let restored = try await InterviewStorage(root: root).savedVideos()
+        precondition(restored.count == 1 && restored[0].id == imported?.id)
+        precondition(restored[0].entry["importName"] as? String == "Name.mov")
+        precondition(restored[0].hasAudio)
+        print(restored[0].url.path)
+        return
+      }
       if CommandLine.arguments[3] == "smaller" {
         try await checkSmaller(root, id: CommandLine.arguments[2])
         return

@@ -12,6 +12,7 @@ import { useTheme } from './theme';
 import type { InterviewVideo } from './interviewLibraryModel';
 
 export type SavedVideoService = {
+  importVideo?(cacheName: string, label: string): Promise<InterviewVideo | null>;
   createSmallerVideo(id: string, bits: number): Promise<InterviewVideo | { error: string }>;
   smallerVideoProgress(id: string): number;
   cancelSmallerVideo(id: string): void;
@@ -82,7 +83,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
     setNote('');
     const work = share ? service.shareVideo(clip.id) : service.playVideo(clip.id);
     void work.then(ok => {
-      if (mounted.current && !ok) setNote(share ? 'Could not share this local MP4.' : 'Could not play this local MP4.');
+      if (mounted.current && !ok) setNote(share ? 'Could not share this local video.' : 'Could not play this local video.');
     }).catch(() => {
       if (mounted.current) setNote('This local video is not available.');
     }).finally(() => { action.current = false; if (mounted.current) setBusy(false); });
@@ -92,7 +93,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
     if (converting) setConverting(false);
     else close();
   };
-  const title = clip.originalVideoBytes ? 'Smaller copy' : 'Camera video';
+  const title = clip.importName ?? (clip.originalVideoBytes ? 'Smaller copy' : 'Camera video');
   return <Modal onRequestClose={closeDetail}>
     {converting ? <SmallerVideo clip={clip} service={service} close={closeDetail} onCreated={onCreated}
       busy={busy} setBusy={setBusy} /> : <DetailShell title={title} backLabel="Back to Library" compactBack onBack={closeDetail} backDisabled={busy}>
@@ -103,7 +104,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
           <View style={styles.play}><RecorderGlyph name="play_arrow" color="#FFFFFF" /></View>
         </Pressable>
         <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
-          {clip.originalVideoBytes ? 'Smaller MP4' : 'Original MP4'} · On this device · {formatRecordingTime(clip.durationMs / 1000)}
+          {clip.originalVideoBytes ? 'Smaller MP4' : clip.id.endsWith('.mov') ? 'Original MOV' : 'Original MP4'} · On this device · {formatRecordingTime(clip.durationMs / 1000)}
         </Text>
         {clip.sizeBytes ? <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
           {clip.originalVideoBytes ? videoSize(clip.originalVideoBytes) + ' → ' + videoSize(clip.sizeBytes)
@@ -118,7 +119,7 @@ export function InterviewDetail({ clip, close, service, prepareAudio, onCreated,
         <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>Transcript</Text>
         <Text style={[typography.body, { color: palette.onSurfaceVariant }]}>
           {clip.hasAudio === false ? 'No audio to transcribe.' : prepareAudio
-            ? 'Prepare audio on this device. Only audio is sent when you confirm. The original MP4 stays here.'
+            ? 'Prepare audio on this device. Only audio is sent when you confirm. The original video stays here.'
             : 'Transcription is unavailable in this build.'}
         </Text>
         {prepareAudio && clip.hasAudio !== false ?

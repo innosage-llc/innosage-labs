@@ -30,7 +30,7 @@ export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, i
       if (active) setError('Could not check for unsaved video. Reopen Library to try again.');
     });
     void saved.listVideos().then(entries => {
-      if (active) setVideos(mergeInterviews([], entries));
+      if (active) setVideos(items => mergeInterviews(items, entries));
     }).catch(() => {
       if (active) setError('Could not load camera videos. Reopen Library to try again.');
     });
@@ -39,6 +39,11 @@ export function useInterviewVideo(_enabled: boolean, _beforeStart: () => void, i
 
   if (!saved) return undefined;
   return {
+    importVideo: saved.importVideo && (async (cacheName, label) => {
+      const clip = await saved.importVideo!(cacheName, label);
+      if (clip) setVideos(items => mergeInterviews(items, [clip]));
+      return clip;
+    }),
     retrySave: pending ? {
       busy: saving,
       run() {

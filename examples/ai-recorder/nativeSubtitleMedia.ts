@@ -145,7 +145,7 @@ function recoverPicker(marker: File) {
   marker.delete();
 }
 
-export async function pickNativeImport(directory: Directory): Promise<ImportSelection | undefined> {
+export async function pickNativeImport(directory: Directory, videoOnly = false): Promise<(ImportSelection & { cacheName: string }) | undefined> {
   if (directory.uri !== new Directory(Paths.document, 'recordings').uri || picking) throw new Error('Import unavailable.');
   const marker = new File(Paths.document, 'recorder-import-picker-v1.json');
   picking = true;
@@ -164,7 +164,7 @@ export async function pickNativeImport(directory: Directory): Promise<ImportSele
     recoverPending(directory);
     recoverPicker(marker);
     await marker.write(JSON.stringify(pickerCopies().map(file => file.name)));
-    const selection = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+    const selection = await getDocumentAsync({ type: videoOnly ? ['video/mp4', 'video/quicktime'] : '*/*', copyToCacheDirectory: true });
     if (!selection.canceled) return selectedImport(directory, selection.assets[0], release);
   } catch (error) {
     release(true);
@@ -173,11 +173,11 @@ export async function pickNativeImport(directory: Directory): Promise<ImportSele
   release();
 }
 
-function selectedImport(directory: Directory, asset: { name: string; uri: string }, release: (retry?: boolean) => void): ImportSelection {
+function selectedImport(directory: Directory, asset: { name: string; uri: string }, release: (retry?: boolean) => void): ImportSelection & { cacheName: string } {
   const cached = new File(asset.uri);
   let extracted: File | undefined;
   return {
-    name: asset.name,
+    name: asset.name, cacheName: cached.name,
     get media() { return nativeMedia(cached); },
     withAudioStage: run => withNativeStage((stage, source) => {
       extracted = source;

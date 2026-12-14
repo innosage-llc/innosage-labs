@@ -16,6 +16,7 @@ struct SavedInterview {
 
   var id: String { url.lastPathComponent }
 
+  fileprivate static let importKey = "co.innosage.recorder.importName"
   private static let sourceSizeKey = "co.innosage.recorder.sourceBytes"
 
   static func markCopy(of size: Int64, at file: URL) throws {
@@ -28,6 +29,12 @@ struct SavedInterview {
   var entry: [String: Any] {
     var fields: [String: Any] = ["id": id, "createdAt": createdAt, "durationMs": durationMs, "hasAudio": hasAudio]
     if let size = try? Self.regularSize(url) { fields["sizeBytes"] = size }
+    var name = [UInt8](repeating: 0, count: 1024)
+    let count = getxattr(url.path, Self.importKey, &name, 1024, 0, XATTR_NOFOLLOW)
+    if count > 0 {
+      fields["importName"] = String(decoding: name.prefix(count), as: UTF8.self)
+      return fields
+    }
     var bytes: Int64 = 0
     if getxattr(url.path, Self.sourceSizeKey, &bytes, 8, 0, XATTR_NOFOLLOW) == 8 {
       fields["originalVideoBytes"] = Int64(littleEndian: bytes)
@@ -154,10 +161,10 @@ struct InterviewStorage {
     try dir.setResourceValues(options)
   }
 
-  // Only files created by newFile(). The bridge accepts opaque names, never paths
+  // Captures, smaller copies and imports use generated names. The bridge accepts opaque names, never paths
   // or arbitrary file URLs. Check the directory and leaf without following links.
   private static func validID(_ id: String) -> Bool {
-    id.utf8.count == 40 && id.hasSuffix(".mp4") &&
+    id.utf8.count == 40 && (id.hasSuffix(".mp4") || id.hasSuffix(".mov")) &&
       UUID(uuidString: String(id.dropLast(4)))?.uuidString == String(id.dropLast(4))
   }
 
@@ -169,6 +176,37 @@ struct InterviewStorage {
           info[.referenceCount] as? Int == 1,
           let createdAt = info[.creationDate] as? Date else { return nil }
     return (url, createdAt)
+  }
+
+  // The picker already made an independent cache copy. Never accept an arbitrary path.
+  func importVideo(_ cacheName: String, label: String, cache: URL? = nil) async throws -> SavedInterview? {
+    let ext = String(cacheName.suffix(4)).lowercased()
+    guard cacheName.utf8.count == 40, [".mp4", ".mov"].contains(ext),
+          UUID(uuidString: String(cacheName.dropLast(4)))?.uuidString == String(cacheName.dropLast(4)).uppercased(),
+          label.lowercased().hasSuffix(ext), label.utf8.count <= 1024 else { return nil }
+    let base = try cache ?? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                    appropriateFor: nil, create: false)
+    let picker = base.appendingPathComponent("DocumentPicker", isDirectory: true)
+    let source = picker.appendingPathComponent(cacheName)
+    guard Self.isDirectory(picker), let size = try SavedInterview.regularSize(source), size > 0 else { return nil }
+    let asset = SavedInterview.asset(source)
+    let (playable, duration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
+    guard playable, duration.isNumeric, duration.seconds > 0,
+          tracks.contains(where: { $0.mediaType == .video }) else { return nil }
+    try Self.createDirectory(saved)
+    let to = saved.appendingPathComponent(UUID().uuidString + ext)
+    let audio = tracks.contains { $0.mediaType == .audio }
+    try SavedInterview.markAudio(audio, at: source)
+    let name = Array(label.utf8)
+    guard setxattr(source.path, SavedInterview.importKey, name, name.count, 0, XATTR_NOFOLLOW) == 0
+    else { throw InterviewFailure.storage }
+    try FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: source.path)
+    try FileManager.default.moveItem(at: source, to: to)
+    guard let imported = await savedVideo(to.lastPathComponent) else {
+      try? FileManager.default.removeItem(at: to)
+      throw InterviewFailure.storage
+    }
+    return imported
   }
 
   func savedVideo(_ id: String) async -> SavedInterview? {
@@ -279,6 +317,7 @@ struct InterviewStorage {
   }
 
   private func valid(_ file: URL) -> Bool {
+    guard file.pathExtension == "mp4" else { return false }
     let asset = SavedInterview.asset(file)
     return asset.isReadable && asset.duration.isNumeric && asset.duration.seconds > 0 &&
       !asset.tracks(withMediaType: .video).isEmpty

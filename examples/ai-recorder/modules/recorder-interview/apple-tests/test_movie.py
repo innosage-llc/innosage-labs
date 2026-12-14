@@ -31,6 +31,16 @@ class MovieTest(unittest.TestCase):
             check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift", "apple/SmallerVideo.swift",
                         "apple-tests/MovieTest.swift", "-o", executable], cwd=ROOT)
             self.check_smaller_copy(executable)
+            with TemporaryDirectory() as cache:
+                picker = Path(cache) / "DocumentPicker"
+                picker.mkdir()
+                name = str(uuid4()) + ".MOV"
+                original = (Path(__file__).resolve().parents[3] / "test-fixtures/subtitles/three-tones.mov").read_bytes()
+                (picker / name).write_bytes(original)
+                saved = Path(check_output([executable, cache, name, "import"], text=True).strip())
+                self.assertEqual(saved.suffix, ".mov")
+                self.assertEqual(saved.read_bytes(), original)
+                self.assertFalse((picker / name).exists())
             self.check_audio_tail(executable)
             sound, silent, muted = check_output([executable, temp], text=True, timeout=45).splitlines()
             self.assertEqual(set((Path(temp) / "Saved").glob("*.mp4")), {Path(sound), Path(silent), Path(muted)})

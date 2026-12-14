@@ -171,6 +171,6 @@ internal class SmallerVideoJob(val id: String, private val context: Context) {
       throw e
     }
     return mapOf("id" to name, "createdAt" to destination.lastModified(), "durationMs" to duration,
-      "sizeBytes" to destination.length(), "originalVideoBytes" to bytes)
+      "sizeBytes" to destination.length(), "originalVideoBytes" to bytes, "hasAudio" to VideoImport.hasAudio(destination))
   }
 }

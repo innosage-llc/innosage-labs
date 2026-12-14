@@ -97,6 +97,7 @@ function RecorderScreen() {
     return durationSeconds === undefined ? summary : { ...summary, durationSeconds };
   }), [fileSummaries, recordingDurations]);
   const session = getCaptureSession();
+  const [savingVideo, setSavingVideo] = useState(false);
   const importAttempt = useRef<AbortController | null>(null);
   useEffect(() => () => importAttempt.current?.abort(), []);
   const capture = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -454,6 +455,40 @@ function RecorderScreen() {
     setMessage(result.message);
   }
 
+  async function importVideo() {
+    if (!recordings || !interview?.importVideo || session.getSnapshot().phase !== 'idle' || importAttempt.current) return;
+    const controller = new AbortController();
+    importAttempt.current = controller;
+    setCapturePhase('importing');
+    setMessage('');
+    dispatchHandoff({ type: 'reset' });
+    let selection: Awaited<ReturnType<typeof pickNativeImport>>;
+    try {
+      selection = await pickNativeImport(recordings, true);
+      if (!selection || controller.signal.aborted) return;
+      if (!/\.(mp4|mov)$/i.test(selection.name) || !selection.media.size) {
+        setMessage('Choose a playable MP4 or MOV video.');
+        return;
+      }
+      // The picker has already copied the file. The private move is the commit point.
+      setSavingVideo(true);
+      const clip = await interview.importVideo(selection.cacheName, selection.name);
+      if (!clip) {
+        setMessage('Could not open this video. Choose a playable MP4 or MOV.');
+        return;
+      }
+      parkPlayback();
+      setVideoDetailId(clip.id);
+    } catch {
+      if (!controller.signal.aborted) setMessage('Could not import the video. Check available storage and try again.');
+    } finally {
+      try { selection?.dispose?.(); } catch { /* The picker copy may already have moved. */ }
+      importAttempt.current = null;
+      setSavingVideo(false);
+      setCapturePhase('idle');
+    }
+  }
+
   async function prepareInterviewAudio(clip: InterviewVideo, source: string) {
     if (!interviewAudio || clip.hasAudio === false || (stagingInterviewBridge && !gatewayAvailable('staging'))) {
       throw new Error('Audio transcription is not available for this recording.');
@@ -664,7 +699,8 @@ function RecorderScreen() {
     void finishSeek();
   }
   const libraryImport = libraryImportAction(phase, !recordings, importAudio, () => importAttempt.current?.abort());
-  const emptyLibraryImport = Platform.OS === 'ios' && librarySummaries.length === 0;
+  const videoImport = !!interview?.importVideo;
+  const emptyLibraryImport = !videoImport && Platform.OS === 'ios' && librarySummaries.length === 0;
   const deletingDetail = phase === 'deleting';
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };
 
@@ -673,7 +709,15 @@ function RecorderScreen() {
 
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
-      libraryImport={emptyLibraryImport ? undefined : libraryImport}>
+      libraryImport={videoImport || emptyLibraryImport ? undefined : libraryImport}>
+      {destination === 'library' && videoImport ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.lg, gap: spacing.sm, paddingBottom: spacing.sm }}>
+          <ActionButton title={savingVideo ? 'Saving video…' : libraryImport.label} variant="outlined" fullWidth={false}
+            disabled={savingVideo || libraryImport.disabled} onPress={libraryImport.onPress} />
+          {!libraryImport.importing && <ActionButton title="Import video" variant="outlined" fullWidth={false}
+            disabled={libraryImport.disabled} onPress={importVideo} />}
+        </View>
+      ) : null}
       {destination === 'library' && interview?.error ?
         <Text accessibilityRole="alert" style={[typography.body, { color: palette.onErrorContainer, padding: spacing.md }]}>
           {interview.error}

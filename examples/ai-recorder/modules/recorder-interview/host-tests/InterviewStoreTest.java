@@ -19,6 +19,11 @@ public final class InterviewStoreTest {
             var store = new InterviewStore(alias.toFile());
             store.prepare();
             check(store.recover() == null && store.savedFiles().length == 0, "empty store");
+            String movie = "interview-20261211-150000-f0000001.mov";
+            File imported = put(store.outputFor(movie));
+            check(store.savedFiles().length == 1 && imported.equals(store.findSaved(movie)), "restore imported MOV");
+            check(store.findSaved("../" + movie) == null && store.findSaved("picker.mov") == null, "reject external paths");
+            check(store.removeSaved(movie) && store.savedFiles().length == 0, "remove imported MOV");
             File first = put(store.outputFor(FIRST));
             File second = put(store.outputFor(SECOND));
             check(first.setLastModified(1000) && second.setLastModified(2000), "saved ordering fixture");
