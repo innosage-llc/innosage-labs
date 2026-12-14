@@ -1,7 +1,6 @@
 import { useImperativeHandle, useMemo, useRef, type ReactNode, type Ref } from 'react';
 import { ActivityIndicator, FlatList } from 'react-native';
 import type { AppHeaderProps } from './AppChrome';
-import { ImportVideo } from './SmallerVideo.web';
 import { ActionButton } from './ActionButton';
 import { LibraryRecordingIcon } from './library-icons';
 import type { CapturePhase } from './navigation';
@@ -20,6 +19,7 @@ type Props = {
   selectedUri?: string;
   rowChangesBlocked: boolean;
   importAction?: AppHeaderProps['libraryImport'];
+  onImportVideo(): void;
   onOpenRecording(uri: string): void;
   onRecord(): void;
   recordEnabled: boolean;
@@ -30,7 +30,7 @@ type Props = {
 
 export function WebLibraryWorkspace({
   ref, recordings, status, phase, highlightedUri, selectedUri, rowChangesBlocked, importAction,
-  onOpenRecording, onRecord, recordEnabled, onRetry, detail, notice,
+  onImportVideo, onOpenRecording, onRecord, recordEnabled, onRetry, detail, notice,
 }: Props) {
   const { palette } = useTheme();
   const items = useMemo(() => webLibraryItems(recordings), [recordings]);
@@ -70,7 +70,8 @@ export function WebLibraryWorkspace({
     title={importAction.label}
     icon="download" onPress={importAction.onPress} disabled={importAction.disabled} fullWidth={false} variant="outlined"
   /> : null;
-  const videoImport = <ImportVideo disabled={disabled || rowChangesBlocked || !!importAction?.disabled} />;
+  const videoImport = <ActionButton title="Import video" variant="outlined" fullWidth={false}
+    onPress={onImportVideo} disabled={disabled || rowChangesBlocked || !!importAction?.disabled} />;
   return <div data-testid="web-library-workspace" className={'recorder-library' + (detail ? ' recorder-library--detail' : '')}>
     <section ref={pane} tabIndex={-1} className="recorder-library-list" aria-labelledby="recorder-library-title">
       <header className="recorder-library-header" data-imports={!empty}>
@@ -89,7 +90,7 @@ export function WebLibraryWorkspace({
         <div className="recorder-library-empty">
           <span className="recorder-library-empty-icon" aria-hidden="true"><RecorderGlyph name="audio_file" /></span>
           <h2>No recordings yet</h2>
-          <p>Record or import audio to keep in this browser.<br />Import a video to make a smaller MP4.</p>
+          <p>Record or import audio and video to keep in this browser.<br />You can make a smaller copy of a saved video.</p>
           <div className="recorder-library-empty-actions">
             <ActionButton title="Record audio" icon="mic" onPress={onRecord} disabled={!recordEnabled} variant="primary" fullWidth={false} />
             {importButton}

@@ -3,8 +3,10 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { audioShareFilename } from './audioShareFilename';
 import { openBrowserRecording } from './browserRecording.web';
-import { downloadVideos } from './videoDownload.web';
-import { canTranscribeVideoAudio, readMeetingEntry, type VideoSources } from './meetingLibrary.web';
+import { downloadSelection, downloadVideos } from './videoDownload.web';
+import { SmallerVideo } from './ui/SmallerVideo.web';
+import { MeetingShare } from './ui/MeetingShare';
+import { canTranscribeVideoAudio, readMeetingEntry, recordingPrefix, type VideoSources } from './meetingLibrary.web';
 import { Transcript } from './Transcript';
 import { ActionButton } from './ui/ActionButton';
 import { WebRecordingDetailShell, WebRecordingTabs, WebVideoPreview } from './ui/web-recording-detail.web';
@@ -28,11 +30,64 @@ export function downloadRecordingBlob(url: string, filename: string) {
   finally { link.remove(); }
 }
 
-export function BrowserRecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, registerNavigation }: {
+type DetailProps = {
   recording: RecordingSummary; disabled: boolean; deleting: boolean; message: string; editCopy?: boolean;
   onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
   registerNavigation: WebRecordingPresentation['registerNavigation'];
-}) {
+};
+
+export function BrowserRecordingDetail(props: DetailProps) {
+  const { recording } = props;
+  return recording.videoKind && recording.uri.startsWith(recordingPrefix + 'Import-')
+    ? <ImportedVideoDetail {...props} /> : <RecordingDetail {...props} />;
+}
+
+// Video imports keep their embedded audio and playback clock. There is no
+// standalone transcription file or second full-size copy in the Library.
+function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, onDelete, registerNavigation }: DetailProps) {
+  const [source, setSource] = useState<Blob>();
+  const [result, setResult] = useState<Blob>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const locked = disabled || deleting || busy || sending;
+  const backLabel = 'Back to Library';
+  useEffect(() => registerNavigation({
+    canSwitch: () => !locked, backLabel, backDisabled: locked,
+    back: () => { if (!locked) onBack(); },
+  }));
+  useEffect(() => {
+    let current = true;
+    void readMeetingEntry(recording.uri, { playback: true }).then(entry => {
+      if (!entry.videos?.camera.size) throw Error();
+      if (current) setSource(entry.videos.camera);
+    }).catch(() => { if (current) setError('Could not open the saved video. Reopen Library to try again.'); });
+    return () => { current = false; };
+  }, [recording.uri]);
+
+  return <WebRecordingDetailShell title={recording.label} backLabel={backLabel} backDisabled={locked} onBack={onBack}>
+    <div className="recorder-imported-video" ref={body}>
+      {source ? <>
+        <SmallerVideo source={source} filename={recording.label} result={result} disabled={locked}
+          onBusy={setBusy} onChange={setResult} />
+        <div className="recorder-imported-actions">
+          <ActionButton title="Download original" icon="download" variant="outlined" fullWidth={false} disabled={locked}
+            onPress={() => { void downloadSelection(recording.label, [[recording.label, source]])
+              .catch(() => setError('Download failed. Please try again.')); }} />
+          <ActionButton title="Send to AI" variant="outlined" fullWidth={false} disabled={locked}
+            onPress={() => { body.current?.querySelector('video')?.pause(); setSending(true); }} />
+        </div>
+        {sending && <MeetingShare source={{ uri: recording.uri, duration: recording.durationSeconds }}
+          initialCameraCopy={result} close={() => setSending(false)} />}
+      </> : !error && <ActivityIndicator accessibilityLabel="Opening saved video" />}
+      {(message || error) && <div role="alert">{message || error}</div>}
+      <RecordingDeleteAction label={recording.label} disabled={locked} onDelete={onDelete} />
+    </div>
+  </WebRecordingDetailShell>;
+}
+
+function RecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, registerNavigation }: DetailProps) {
   const { palette, spacing, typography } = useTheme();
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState('');

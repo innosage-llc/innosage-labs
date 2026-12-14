@@ -4,6 +4,15 @@ import { readMovieTimeline } from './subtitleMovieTimeline';
 
 export class SmallerVideoError extends Error {}
 
+// Quantizers are codec-specific. Fall back to a bitrate on encoders without
+// quantizer control. No preset changes resolution, timing or audio settings.
+const profiles = {
+  detail:   { hevc: 25, avc: 25, bitsPerPixel: 2.5 },
+  balanced: { hevc: 32, avc: 28, bitsPerPixel: 2.0 },
+  small:    { hevc: 35, avc: 31, bitsPerPixel: 1.5 },
+};
+export type VideoProfile = keyof typeof profiles;
+
 const unsupported = 'This browser cannot convert this video. Try the original file in the latest desktop Chrome.';
 const incomplete = 'The full recording could not be verified. Your original is unchanged.';
 
@@ -24,7 +33,9 @@ function movieTarget(signal: AbortSignal) {
   };
 }
 
-export async function createSmallerVideo(source: Blob, signal: AbortSignal, progress: (fraction: number) => void) {
+export async function createSmallerVideo(
+  source: Blob, signal: AbortSignal, progress: (fraction: number) => void, profile: VideoProfile = 'balanced',
+) {
   const { Input, BlobSource, MP4, QTFF, WEBM, Output, Mp4OutputFormat, StreamTarget, Conversion, Quality, canEncodeVideo, canDecodeVideo } =
     await import('mediabunny');
   signal.throwIfAborted();
@@ -64,7 +75,9 @@ export async function createSmallerVideo(source: Blob, signal: AbortSignal, prog
       target: new StreamTarget(target.stream, { chunked: true, chunkSize: 1024 * 1024 }),
     });
     const channels = audio[0] ? await audio[0].getNumberOfChannels() : 0;
-    const quality = new Quality({ quantizer: 25, bitrate: Math.round(width * height * 2.5) });
+    const selected = profiles[profile];
+    const bitrate = Math.round(width * height * selected.bitsPerPixel);
+    const quality = new Quality({ quantizer: selected.hevc, bitrate });
     const hevc = document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L120.B0"') &&
       await canDecodeVideo('hevc') && await canEncodeVideo('hevc', { width, height, quality });
     const videoEnd = Math.min(end, await video.computeDuration());
@@ -72,7 +85,9 @@ export async function createSmallerVideo(source: Blob, signal: AbortSignal, prog
     const conversion = await Conversion.init({
       input, output, tracks: 'primary', tags: {}, trim: { start: 0, end },
       video: {
-        codec: hevc ? 'hevc' : 'avc', quality, keyFrameInterval: 5, process: sparseBlackFrames(videoEnd),
+        codec: hevc ? 'hevc' : 'avc',
+        quality: hevc ? quality : new Quality({ quantizer: selected.avc, bitrate }),
+        keyFrameInterval: 5, process: sparseBlackFrames(videoEnd),
       },
       audio: aac ? { codec: 'aac' } : { codec: 'aac', quality: new Quality({ bitrate: channels > 1 ? 192_000 : 128_000 }) },
     });

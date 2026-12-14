@@ -10,6 +10,8 @@ import {
   copyMeetingForTranscription,
   deleteMeeting,
   pickBrowserImport,
+  pickBrowserFile,
+  saveImportedVideo,
 } from './meetingLibrary.web';
 import { importLibraryMedia, libraryImportAction } from './libraryImport';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
@@ -295,6 +297,10 @@ function RecorderWebScreen() {
       });
       return;
     }
+    showRecording(uri);
+  }
+
+  function showRecording(uri: string) {
     ++selectionRequest.current;
     dispatchHandoff({ type: 'leave' });
     setNotice('');
@@ -345,6 +351,38 @@ function RecorderWebScreen() {
   function handleAcknowledgeUnsavedCopy() {
     setDownloadedUnsavedCopy(false);
     acknowledgeDownloadedCopy();
+  }
+
+  async function handleVideoImport() {
+    if (phase !== 'idle' || importAttempt.current || deletingRef.current ||
+        (selectedUri && !detailNavigation.current?.canSwitch())) return;
+    const controller = new AbortController();
+    importAttempt.current = controller;
+    setImporting(true);
+    setLibraryNotice(undefined);
+    try {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm';
+      const file = await pickBrowserFile(input, controller.signal);
+      if (!file || controller.signal.aborted) return;
+      setLibraryNotice({ text: 'Saving the original video in this browser…', tone: 'info' });
+      const uri = await saveImportedVideo(file, controller.signal);
+      try { await refresh(); }
+      catch {
+        setLibraryNotice({ text: 'Video saved. Reopen Library to refresh the list.', tone: 'info' });
+        return;
+      }
+      setLibraryNotice(undefined);
+      showRecording(uri);
+    } catch (error) {
+      setLibraryNotice(controller.signal.aborted ? undefined : {
+        text: error instanceof Error ? error.message : 'Could not import this video.', tone: 'error',
+      });
+    } finally {
+      importAttempt.current = null;
+      setImporting(false);
+    }
   }
 
   async function handleImportPress() {
@@ -666,7 +704,7 @@ function RecorderWebScreen() {
           ref={library} recordings={recordings} status={libraryStatus}
           phase={importing || deleting ? 'importing' : phase}
           highlightedUri={handoff.request?.located ? handoff.request.uri : undefined}
-          selectedUri={selectedRecording?.uri} importAction={libraryImport}
+          selectedUri={selectedRecording?.uri} importAction={libraryImport} onImportVideo={handleVideoImport}
           rowChangesBlocked={!!selectedUri && detailControls.locked}
           onOpenRecording={openRecording} onRecord={() => navigate('record')}
           recordEnabled={phase === 'idle' && !libraryActionBusy}

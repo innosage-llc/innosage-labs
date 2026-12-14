@@ -14,10 +14,12 @@ function size(n: number) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1000) + ' KB';
 }
 
-export function MeetingShare({ source, close }: { source: Source; close(): void }) {
+export function MeetingShare({ source, close, initialCameraCopy }: {
+  source: Source; close(): void; initialCameraCopy?: Blob;
+}) {
   const { palette, typography } = useTheme();
   const [data, setData] = useState<Meeting>();
-  const [cameraCopy, setCameraCopy] = useState<Blob>();
+  const [cameraCopy, setCameraCopy] = useState<Blob | undefined>(initialCameraCopy);
   const [chosen, setChosen] = useState(new Set<string>());
   const [instructions, setInstructions] = useState(true);
   const [original, setOriginal] = useState(false);
@@ -37,7 +39,10 @@ export function MeetingShare({ source, close }: { source: Source; close(): void 
     void loadMeeting(initial.current).then(result => {
       if (!current) return;
       setData(result);
-      setChosen(defaultSelection(result));
+      const selected = defaultSelection(result);
+      const camera = result.assets.find(a => a.kind === 'camera');
+      if (initialCameraCopy && camera && selected.delete(camera.name)) selected.add('camera-smaller.mp4');
+      setChosen(selected);
       setOriginal(!!result.original);
     }).catch(() => { if (current) setNote('Could not open local files. Check the recording and try again.'); });
     return () => { current = false; };

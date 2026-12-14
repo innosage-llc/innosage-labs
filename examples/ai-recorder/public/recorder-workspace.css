@@ -527,7 +527,7 @@
 }
 
 .recorder-library-imports,
-.recorder-video-dialog header {
+.recorder-imported-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -535,21 +535,17 @@
   gap: 12px;
 }
 
-.recorder-video-dialog {
-  box-sizing: border-box;
-  width: min(540px, calc(100% - 24px));
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
-  border: 0;
-  border-radius: 18px;
-  padding: clamp(16px, 4vw, 28px);
-  background: var(--carbon-bg);
+.recorder-detail-shell:has(.recorder-imported-video) { overflow: auto; }
+.recorder-detail-shell:has(.recorder-imported-video) .recorder-detail-body { flex: none; }
+.recorder-imported-video {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px 24px 24px;
   color: var(--carbon-ink);
-  text-align: start;
 }
-.recorder-video-dialog::backdrop { background: rgb(0 0 0 / 42%); }
-.recorder-video-dialog h2 { margin: 0; font-size: 24px; }
-.recorder-video-dialog header { margin-block-end: 16px; }
+.recorder-imported-actions { justify-content: flex-start; }
+.recorder-imported-video > [role="button"] { align-self: flex-start; }
 .recorder-smaller-video {
   display: flex;
   flex-direction: column;
@@ -561,3 +557,21 @@
 .recorder-smaller-video span { font-size: 14px; color: var(--carbon-ink-muted); }
 .recorder-smaller-video video { width: 100%; max-height: 38dvh; background: black; border-radius: 8px; }
 .recorder-smaller-video progress { width: 100%; accent-color: var(--carbon-ink); }
+.recorder-video-profile {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 15px;
+}
+.recorder-video-profile select {
+  min-height: 44px;
+  border: 1px solid var(--carbon-border);
+  border-radius: 8px;
+  padding: 0 12px;
+  background: var(--carbon-bg);
+  color: var(--carbon-ink);
+  font: inherit;
+}
+.recorder-video-profile select:focus-visible { outline: 2px solid var(--carbon-focus); }

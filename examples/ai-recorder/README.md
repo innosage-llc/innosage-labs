@@ -31,13 +31,15 @@ If a destination rejects mixed files, try **Share text & images** or save the fi
 
 ### Make a smaller video on Web
 
-Open **Library → Import video**, pick an MP4, MOV or WebM, then select **Create smaller video**. Leave the tab open. Compare the sizes, play the result and choose **Download smaller MP4** before closing. This temporary import stays on the device and adds no Library entry. **Import audio** remains the way to save audio for transcription. For saved camera takes, use **Send to AI → Create smaller video**. **Use original video** restores the original selection.
+Open **Library → Import video** and choose a playable MP4, MOV or WebM. Recorder saves the original in this browser under the file name, including its embedded sound. Keep enough browser storage for the entire source. Clearing site data removes the Library copy. Keep your own backup. Use **Import audio** separately to prepare audio for transcription.
 
-The copy keeps the duration and display resolution. Only repeated, completely black frames are eligible for skipping. The player holds black while sound continues. Recorder prefers HEVC if the browser can play, decode and encode it, with H.264 as the alternative. It tries to copy compatible AAC packets and otherwise encodes AAC locally. Re-encoding can lose detail. Savings depend on the source and the device. An already compact video may have no smaller copy. Check that the destination accepts your MP4.
+The saved video opens automatically. Keep **Balanced** or choose **Higher detail** or **Smaller file**, then click **Create smaller video**. Leave the tab open. Check playback and sizes before you choose **Download smaller MP4** or **Send to AI**. **Back to original** lets you try another setting. Only the original persists after leaving. For a camera take captured in Recorder, use **Send to AI → Create smaller video**.
 
-Use desktop Chrome with local video encoding. One video and up to one audio track are supported. Multiple cuts, some edited timelines and unsupported codecs can prevent conversion. Extra metadata and subtitle tracks are excluded. Cancel or close to discard work. The original stays untouched.
+All three settings keep the full duration and display resolution. Recorder holds black between repeated solid black pictures while the sound continues. It prefers locally playable HEVC, with H.264 as the alternative. The settings change only the video encoding. Recorder tries to copy compatible AAC packets and otherwise encodes AAC locally. Re-encoding can lose detail. Savings depend on the source and device. An already compact video may have no smaller copy. Check that the destination accepts your MP4.
 
-With Chrome and ffmpeg installed, run `node scripts/verify-smaller-video.mjs http://127.0.0.1:8081/` against a served export. The check generates a movie, cancels and retries, downloads it, checks playback across a black interval and compares the AAC bytes.
+Use desktop Chrome with local video encoding. Conversion supports one video and up to one audio track. Multiple cuts, some edited timelines and unsupported codecs can prevent conversion. Extra metadata and subtitle tracks are excluded from the smaller copy. Cancelling conversion leaves the original in Library.
+
+With Chrome and FFmpeg installed, run `node scripts/verify-smaller-video.mjs http://127.0.0.1:8081/` against a served export. The check generates a movie, simulates a storage failure, retries import and removes the picker file. It verifies the saved bytes after reload, conversion cancellation and retry, playback across a black interval, AAC equality, the selected sharing ZIP and deletion from Library.
 
 ## Share a saved recording
 

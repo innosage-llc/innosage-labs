@@ -38,7 +38,8 @@ export async function listMeetings(): Promise<RecordingSummary[]> {
       const recordedAt = entry.recordedAt ?? undefined;
       const videoKind: RecordingSummary['videoKind'] = entry.videos ? (entry.videos.screen ? 'screen-camera' : 'camera') : undefined;
       return { uri: recordingPrefix + name, videoKind,
-        label: videoKind === 'screen-camera' ? 'Screen + camera' : videoKind === 'camera' ? 'Camera video'
+        label: videoKind && name.startsWith('Import-') && label ? label
+          : videoKind === 'screen-camera' ? 'Screen + camera' : videoKind === 'camera' ? 'Camera video'
           : label || new Date(storageTime).toLocaleString(),
         createdAt: storageTime, recordedAt,
         durationSeconds: durationMillis === undefined ? undefined : durationMillis / 1000 };
@@ -188,8 +189,13 @@ function selectedMedia(file: globalThis.File): ImportSelection {
   };
 }
 
-export function pickBrowserImport(input: HTMLInputElement, signal: AbortSignal) {
-  return new Promise<ImportSelection | undefined>((resolve, reject) => {
+export async function pickBrowserImport(input: HTMLInputElement, signal: AbortSignal) {
+  const file = await pickBrowserFile(input, signal);
+  return file && selectedMedia(file);
+}
+
+export function pickBrowserFile(input: HTMLInputElement, signal: AbortSignal) {
+  return new Promise<globalThis.File | undefined>((resolve, reject) => {
     const cleanup = () => {
       input.removeEventListener('change', change);
       input.removeEventListener('cancel', cancel);
@@ -199,7 +205,7 @@ export function pickBrowserImport(input: HTMLInputElement, signal: AbortSignal) 
     const change = () => {
       const file = input.files?.[0];
       cleanup();
-      resolve(file && selectedMedia(file));
+      resolve(file);
     };
     const cancel = () => { cleanup(); resolve(undefined); };
     input.value = '';
@@ -209,6 +215,76 @@ export function pickBrowserImport(input: HTMLInputElement, signal: AbortSignal) 
     try { input.click(); }
     catch (error) { cleanup(); reject(error); }
   });
+}
+
+// Accept a video only after the browser has loaded an actual picture. Keep
+// the original container and its embedded sound under one Library key.
+export async function saveImportedVideo(file: globalThis.File, signal: AbortSignal) {
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  const mime = extension === 'mp4' ? 'video/mp4' : extension === 'mov' ? 'video/quicktime'
+    : extension === 'webm' ? 'video/webm' : undefined;
+  const invalid = 'Choose a playable MP4, MOV or WebM video.';
+  if (!file.size || !mime) throw new Error(invalid);
+  signal.throwIfAborted();
+  const player = document.createElement('video');
+  const url = URL.createObjectURL(file);
+  let durationMillis: number | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      function fail() {
+        cleanup();
+        reject(new Error(invalid));
+      }
+      function cleanup() {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', fail);
+        player.onloadeddata = player.onerror = null;
+      }
+      const timer = setTimeout(fail, 20000);
+      player.muted = true;
+      player.playsInline = true;
+      player.preload = 'auto';
+      player.onloadeddata = () => {
+        if (!player.videoWidth || !player.videoHeight) return fail();
+        cleanup();
+        if (Number.isFinite(player.duration)) durationMillis = Math.round(player.duration * 1000);
+        resolve();
+      };
+      player.onerror = fail;
+      signal.addEventListener('abort', fail, { once: true });
+      player.src = url;
+    });
+  } finally {
+    player.removeAttribute('src');
+    player.load();
+    URL.revokeObjectURL(url);
+  }
+  signal.throwIfAborted();
+  // A File or a slice of it can retain a path to the picker file even after
+  // IndexedDB commits. Snapshot bounded pieces so moving it cannot break playback.
+  const parts: Blob[] = [];
+  const chunkSize = 4 * 1024 * 1024;
+  for (let start = 0; start < file.size; start += chunkSize) {
+    signal.throwIfAborted();
+    const bytes = await file.slice(start, start + chunkSize).arrayBuffer();
+    parts.push(new Blob([bytes]));
+  }
+  signal.throwIfAborted();
+  const camera = new Blob(parts, { type: mime });
+  if (camera.size !== file.size) throw new Error('Could not read the entire video. Try importing it again.');
+  // The internal recording ID names the standalone audio slot. Leave it
+  // empty so importing never duplicates audio or makes video uploadable.
+  const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
+  const entry: AudioEntry = {
+    name, label: file.name, recordedAt: null, durationMillis, videos: { camera },
+    content: new Blob([], { type: 'audio/mp4' }),
+  };
+  try {
+    await transaction('files', 'readwrite', files => files.add(entry, name), signal);
+  } catch {
+    throw new Error('Could not save the video in this browser. Check available storage and try again.');
+  }
+  return recordingPrefix + name;
 }
 
 export async function copyMeetingForTranscription(uri: string, plainRevision?: string) {
