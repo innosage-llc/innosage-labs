@@ -54,7 +54,10 @@ module.exports = ({ config }) => {
         process.env.EXPO_PUBLIC_RECORDER_PRODUCTION_GATEWAY_URL !== production) {
       throw new Error('A public store build requires Production Free only and a single platform.');
     }
-    if (androidStore) return { ...config, platforms: ['android'] };
+    if (androidStore) return {
+      ...config, platforms: ['android'],
+      plugins: [...(config.plugins ?? []), './plugins/withGitHubCameraGate'],
+    };
   }
   if (iosStore || internalTestFlight) {
     return {

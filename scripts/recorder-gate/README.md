@@ -9,7 +9,12 @@ All CI, builds and startup observations run on the local Mac. GitHub supplies PR
 ## Android GitHub Camera check
 
 For the two GitHub IDs only, `:app:assembleRelease` checks the unsigned APK
-after packaging and before signing. A missing camera permission, required camera
+after packaging and before signing. The Expo app config installs the hook in
+the app build file, not in the camera module. In a disposable release rehearsal,
+exclude `innosage-recorder-interview` from Android Expo autolinking and keep
+the correct Preview ID: the packaged APK must still run and fail
+`:app:verifyGitHubCamera` before the publisher can copy it.
+A missing camera permission, required camera
 hardware, missing native bridge, wrong ID, changed minimum SDK or unsafe sharing
 provider fails the build. This does not require signing keys or a phone.
 With Python 3, `JAVA_HOME` and `ANDROID_HOME` (including `cmdline-tools/latest`)

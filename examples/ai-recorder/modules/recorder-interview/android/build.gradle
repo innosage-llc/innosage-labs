@@ -63,8 +63,3 @@ if (enabled) {
     implementation 'androidx.media3:media3-effect:1.9.1'
   }
 }
-
-// Fail closed on the bytes that would be signed, independently of enabled.
-if (githubApk) {
-  apply from: rootProject.file('../../../scripts/recorder-gate/github-camera.gradle')
-}

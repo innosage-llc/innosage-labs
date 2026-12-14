@@ -10,5 +10,8 @@ if (packageId in ['co.innosage.labs.airecorder.preview', 'co.innosage.labs.airec
     // No task outputs: check every assembly, even when Gradle reuses the APK.
     commandLine 'python3', '-IB', checker, packageId, apk.get().asFile
   }
-  recorderApp.tasks.named('assembleRelease').configure { dependsOn gate }
+  // AGP may register the variant task after evaluating the app build file.
+  recorderApp.tasks.configureEach { task ->
+    if (task.name == 'assembleRelease') task.dependsOn gate
+  }
 }
