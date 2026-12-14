@@ -20,6 +20,7 @@ try {
     outbound.push(route.request().url()); return route.abort();
   });
   await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined });
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
       if (this.muted && !this.isConnected && window.probeMode) {
@@ -38,6 +39,16 @@ try {
       if (window.failImport && this.name === 'files' && value.content instanceof Blob && /^Import-/.test(key)) {
         window.failImport = false;
         this.transaction.abort();
+      }
+      if (window.cancelAt && this.name === 'files' && /^Import-/.test(key)) {
+        // Exercise the real UI at the last abortable request and at the
+        // first irrevocable point, before the application sees completion.
+        const [target, event] = window.cancelAt === 'before' ? [request, 'success'] : [this.transaction, 'complete'];
+        target.addEventListener(event, () => {
+          const button = [...document.querySelectorAll('button, [role="button"]')]
+            .find(el => (el.getAttribute('aria-label') ?? el.textContent) === 'Cancel import');
+          if (button) { window.cancelAt = undefined; button.click(); }
+        }, { once: true });
       }
       return request;
     };
@@ -91,6 +102,11 @@ try {
   await page.getByText('Choose a playable audio-only M4A file.', {exact:true}).waitFor();
   assert.deepEqual(await saved(), []);
   const label = 'Library tone.m4a';
+  await page.evaluate(() => { window.cancelAt = 'before'; });
+  await select(label, audio);
+  await action.waitFor();
+  assert.equal(await page.evaluate(() => window.cancelAt), undefined);
+  assert.deepEqual(await saved(), []);
   await page.evaluate(() => { window.failImport = true; });
   await select(label, audio);
   await page.getByText('Could not import the audio. Check available storage and try again.', {exact:true}).waitFor();
@@ -99,8 +115,10 @@ try {
   await select('BlockedDamaged.m4a', unreadablePayload(audio));
   await page.getByText('Choose a playable audio-only M4A file.', {exact:true}).waitFor({timeout: 16000});
   assert.deepEqual(await saved(), []);
+  await page.evaluate(() => { window.cancelAt = 'after'; });
   await select(label, audio);
   await page.getByRole('button', {name: /^Library tone/}).waitFor({timeout: 16000});
+  assert.equal(await page.evaluate(() => window.cancelAt), undefined);
   assert.equal(await page.evaluate(() => window.probeAttempts), 2);
   await page.evaluate(() => { window.probeMode = undefined; });
   const rows = await saved();
@@ -123,6 +141,39 @@ try {
   await page.evaluate(() => { window.probeMode = undefined; });
   await button('Back to Library').click();
   await page.setViewportSize({width: 1440, height: 900});
+  async function stages() {
+    return page.evaluate(async () => {
+      const db = await new Promise(resolve => { const req = indexedDB.open('innosage.audio-recorder'); req.onsuccess = () => resolve(req.result); });
+      try {
+        const keys = await new Promise(resolve => {
+          const req = db.transaction('settings').objectStore('settings').getAllKeys();
+          req.onsuccess = () => resolve(req.result);
+        });
+        return keys.filter(key => String(key).startsWith('recorder:import-stage:'));
+      } finally { db.close(); }
+    });
+  }
+  // Closing a tab without running finally must not leave blobs behind.
+  // Another tab in the middle of its own import must retain its blobs.
+  const tones = await readFile(new URL('../test-fixtures/subtitles/three-tones.mov', import.meta.url));
+  const held = await context.newPage();
+  await held.goto(server.url);
+  await held.getByRole('button', { name: 'Library', exact: true }).click();
+  await held.evaluate(() => { window.probeMode = 'hold'; });
+  const picker = held.waitForEvent('filechooser');
+  await held.getByRole('button', { name: 'Import audio' }).click();
+  await (await picker).setFiles({ name: 'Held.mov', mimeType: 'video/quicktime', buffer: tones });
+  await held.waitForFunction(() => window.probeAttempts === 1);
+  const active = await stages();
+  assert.ok(active.length > 0);
+  await page.evaluate(() => { window.cancelAt = 'before'; });
+  await select('Cancel.mov', tones, 'video/quicktime');
+  await action.waitFor();
+  assert.equal(await page.evaluate(() => window.cancelAt), undefined);
+  assert.deepEqual(await stages(), active);
+  assert.deepEqual(await saved(), rows);
+  await held.close();
+  assert.deepEqual(await stages(), active);
   for (const [name, type, offset, duration] of [
     ['three-tones.mov', 'video/quicktime', 1936, 6000],
     ['fragmented-short-header.mp4', 'video/mp4', 0, 2021],
@@ -132,6 +183,7 @@ try {
     const stored = (await saved()).find(row => row.label === name);
     assert.equal(stored.subtitleOffsetMs, offset);
     assert.equal(stored.subtitleVideoDurationMs, duration);
+    assert.deepEqual(await stages(), []);
   }
   // A real, sparse picker file exercises the Blob adapter beyond the former
   // 256 MiB limit without checking in or allocating hundreds of MiB.
@@ -180,5 +232,6 @@ try {
   assert.deepEqual(await saved(cold), withMovies);
   assert.deepEqual(outbound, []);
   await writeFile(join(out,'library-web.json'), JSON.stringify({id, sha256:digest, chooserCount:choosers,
-    artifact:server.artifact.sha256, browser:browser.version(), autoplayDenied:true, cancelWithDetail:true, cases:['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4', 'large-mov-retry']}));
+    artifact:server.artifact.sha256, browser:browser.version(), autoplayDenied:true, cancelWithDetail:true, cases:['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4', 'large-mov-retry',
+      'cancel-before-commit', 'cancel-after-commit', 'active-tab-preserved', 'abandoned-stage-recovery']}));
 } finally { await browser.close(); await server.close(); }

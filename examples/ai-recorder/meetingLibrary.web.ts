@@ -183,10 +183,7 @@ function selectedMedia(file: globalThis.File): ImportSelection {
         name, content, durationMillis, label: file.name, recordedAt: null,
         subtitleOffsetMs: video?.offsetMs, subtitleVideoDurationMs: video?.durationMs,
       };
-      await transaction('files', 'readwrite', files => {
-        signal.throwIfAborted();
-        return files.add(entry, name);
-      });
+      await transaction('files', 'readwrite', files => files.add(entry, name), signal);
     },
   };
 }

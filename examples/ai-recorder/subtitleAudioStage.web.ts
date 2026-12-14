@@ -3,16 +3,46 @@ import { transaction } from './browserDatabase.web';
 
 type Run<T> = (stage: AudioStage) => Promise<T>;
 type Ready = (file: Blob) => void;
+const stages = 'recorder:import-stage:';
+const rangeFor = (prefix: string) => IDBKeyRange.bound(prefix, prefix + '\uffff');
+
+// An open, empty IndexedDB database acts as a per-attempt lease, even in
+// browsers without Web Locks. Deleting that database is blocked while the
+// owner is alive (including a suspended tab); a crash releases its connection.
+// Never infer abandonment from a timeout or remove another writer's chunks.
+function releaseLease(id: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const request = indexedDB.deleteDatabase(stages + id);
+    // A third tab can queue behind a blocked delete. In doubt skip cleanup;
+    // the timer can never grant permission to delete staged data.
+    const skip = setTimeout(() => resolve(false), 500);
+    request.onblocked = request.onerror = () => { clearTimeout(skip); resolve(false); };
+    request.onsuccess = () => { clearTimeout(skip); resolve(true); };
+  });
+}
+
+async function reclaimInterruptedStages() {
+  const keys = await transaction('settings', 'readonly', store => store.getAllKeys(rangeFor(stages)));
+  const owners = new Set<string>();
+  for (const key of keys) {
+    const id = String(key).slice(stages.length).match(/^([a-f0-9-]{36}):\d{16}$/i)?.[1];
+    if (id) owners.add(id);
+  }
+  for (const id of owners) {
+    if (await releaseLease(id)) {
+      await transaction('settings', 'readwrite', store => store.delete(rangeFor(stages + id + ':')));
+    }
+  }
+}
 
 // File slices backed by a temporary filesystem path can become unreadable even
 // after IndexedDB commits if the path is removed. Stage immutable Blobs instead.
 // Reassemble Blob references (including later header patches), not JS bytes.
 // Staging keys are never visible to the Library or transcription paths.
 async function withChunks<T>(id: string, ready: Ready, run: Run<T>) {
-  const prefix = 'recorder:import-stage:' + id + ':';
-  const range = IDBKeyRange.bound(prefix, prefix + '\uffff');
+  const prefix = stages + id + ':';
+  const range = rangeFor(prefix);
   const clear = () => transaction('settings', 'readwrite', store => store.delete(range));
-  await clear();
   let count = 0;
   try {
     return await run({
@@ -44,10 +74,20 @@ async function withChunks<T>(id: string, ready: Ready, run: Run<T>) {
   } finally { await clear().catch(() => {}); }
 }
 
-// Hold the lock through decode AND the IndexedDB commit. A new tab can then
-// reclaim an interrupted stage, never another active writer's private chunks.
-export function withBrowserAudioStage<T>(ready: Ready, run: Run<T>, signal: AbortSignal): Promise<T> {
-  return navigator.locks
-    ? navigator.locks.request('recorder:import-stage', { signal }, () => withChunks('import-v1', ready, run))
-    : withChunks(crypto.randomUUID(), ready, run);
+export async function withBrowserAudioStage<T>(ready: Ready, run: Run<T>, signal: AbortSignal): Promise<T> {
+  await reclaimInterruptedStages();
+  signal.throwIfAborted();
+  const id = crypto.randomUUID();
+  const lease = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(stages + id);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    signal.throwIfAborted();
+    return await withChunks(id, ready, run);
+  } finally {
+    lease.close();
+    await releaseLease(id).catch(() => {});
+  }
 }
