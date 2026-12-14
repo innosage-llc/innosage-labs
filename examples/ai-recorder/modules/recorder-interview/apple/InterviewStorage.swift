@@ -4,6 +4,10 @@ import ImageIO
 import UniformTypeIdentifiers
 import Darwin
 
+enum InterviewAudioFailure: Error {
+  case timeline, tooLarge, tooLong
+}
+
 struct SavedInterview {
   let url: URL
   let createdAt: Double
@@ -246,7 +250,9 @@ struct InterviewStorage {
 }
 
 private extension SavedInterview {
-  static let maxAudioBytes: Int64 = 48 * 1024 * 1024
+  // Camera AAC is copied to disk by AVFoundation. Match PRO_SOURCE_LIMIT in
+  // ProClient.ts here. Each service still checks its own limits on submission.
+  static let maxAudioBytes: Int64 = 512 * 1024 * 1024
 
   static func regularSize(_ url: URL) throws -> Int64? {
     do {
@@ -257,11 +263,29 @@ private extension SavedInterview {
     } catch CocoaError.fileReadNoSuchFile { return nil }
   }
 
-  // Recorder writes a single continuous AAC track starting at movie time 0.
-  // AVFoundation preserves encoder priming as an edit, so unlike raw packet
-  // remuxing, the exported audio presentation time already matches the movie.
+  // The target clock includes a possible leading gap. The source clock can
+  // include AAC encoder priming, which must never shift the subtitles.
+  static func audioRange(_ edits: [AVAssetTrackSegment], movieDuration: CMTime) throws -> CMTimeRange {
+    guard let edit = edits.last, !edit.isEmpty, edits.count <= 2,
+          movieDuration.isNumeric, movieDuration > .zero else { throw InterviewAudioFailure.timeline }
+    let mapping = edit.timeMapping
+    let target = mapping.target
+    guard target.start.isNumeric, target.start >= .zero, movieDuration > target.start,
+          target.duration.isNumeric, target.duration > .zero,
+          (0...0.05).contains(mapping.source.start.seconds),
+          mapping.source.duration == target.duration,
+          abs(target.end.seconds - movieDuration.seconds) <= 0.1
+    else { throw InterviewAudioFailure.timeline }
+    if edits.count == 2 {
+      let gap = edits[0]
+      guard gap.isEmpty, gap.timeMapping.target.start == .zero,
+            gap.timeMapping.target.end == target.start else { throw InterviewAudioFailure.timeline }
+    }
+    return CMTimeRange(start: target.start, end: min(target.end, movieDuration))
+  }
+
   func prepareAudio(in folder: URL) async throws -> URL {
-    guard durationMs <= 4 * 60 * 60 * 1000 else { throw InterviewFailure.storage }
+    guard durationMs <= 4 * 60 * 60 * 1000 else { throw InterviewAudioFailure.tooLong }
     let name = url.deletingPathExtension().lastPathComponent + ".m4a"
     let audio = folder.appendingPathComponent(name)
     let title = audio.appendingPathExtension("name")
@@ -276,16 +300,12 @@ private extension SavedInterview {
     let source = Self.asset(url)
     let tracks = try await source.loadTracks(withMediaType: .audio)
     guard tracks.count == 1, let track = tracks.first else { throw InterviewFailure.storage }
-    let (range, edits, bytes, formats) = try await track.load(.timeRange, .segments, .totalSampleDataLength,
-                                                           .formatDescriptions)
-    guard bytes > 0, bytes <= Self.maxAudioBytes, formats.count == 1,
-          CMFormatDescriptionGetMediaSubType(formats[0]) == kAudioFormatMPEG4AAC,
-          range.start == .zero, abs(range.duration.seconds * 1000 - durationMs) <= 100,
-          edits.count == 1, let edit = edits.first, !edit.isEmpty,
-          edit.timeMapping.target.start == .zero,
-          (0...0.05).contains(edit.timeMapping.source.start.seconds),
-          edit.timeMapping.source.duration == edit.timeMapping.target.duration
+    let (edits, bytes, formats) = try await track.load(.segments, .totalSampleDataLength, .formatDescriptions)
+    guard bytes <= Self.maxAudioBytes else { throw InterviewAudioFailure.tooLarge }
+    guard bytes > 0, formats.count == 1,
+          CMFormatDescriptionGetMediaSubType(formats[0]) == kAudioFormatMPEG4AAC
     else { throw InterviewFailure.storage }
+    let range = try Self.audioRange(edits, movieDuration: await source.load(.duration))
 
     // A previous interruption may have left unpublished files. Never overwrite
     // a published derivative, and never follow a link for any of its sidecars.
@@ -314,11 +334,13 @@ private extension SavedInterview {
       guard session.status == .completed else { throw InterviewFailure.storage }
     }
     let (duration, exported) = try await Self.asset(pending).load(.duration, .tracks)
-    guard let size = try Self.regularSize(pending), size > 0, size <= Self.maxAudioBytes,
+    guard let size = try Self.regularSize(pending), size > 0,
           exported.count == 1, exported.first?.mediaType == .audio,
           abs(duration.seconds - range.duration.seconds) < 0.025 else { throw InterviewFailure.storage }
+    guard size <= Self.maxAudioBytes else { throw InterviewAudioFailure.tooLarge }
     try Task.checkCancellation()
-    let metadata = try JSONSerialization.data(withJSONObject: ["offsetMs": 0, "durationMs": durationMs])
+    let offsetMs = (range.start.seconds * 1000).rounded()
+    let metadata = try JSONSerialization.data(withJSONObject: ["offsetMs": offsetMs, "durationMs": durationMs])
     try metadata.write(to: timing, options: .withoutOverwriting)
     try Data(id.utf8).write(to: title, options: .withoutOverwriting)
     try FileManager.default.moveItem(at: pending, to: audio)

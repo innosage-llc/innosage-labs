@@ -99,9 +99,20 @@ public final class RecorderInterviewModule: Module {
       return try? await InterviewStorage().savedVideoUri(id)
     }
 
-    AsyncFunction("prepareAudio") { (id: String) async throws -> String? in
-      guard Self.enabled else { return nil }
-      return try await InterviewStorage().prepareAudio(id)
+    AsyncFunction("prepareAudio") { (id: String) async -> [String: String] in
+      guard Self.enabled else { return ["error": "unavailable"] }
+      do {
+        guard let uri = try await InterviewStorage().prepareAudio(id) else { return ["error": "unavailable"] }
+        return ["uri": uri]
+      } catch InterviewAudioFailure.timeline {
+        return ["error": "timeline"]
+      } catch InterviewAudioFailure.tooLarge {
+        return ["error": "tooLarge"]
+      } catch InterviewAudioFailure.tooLong {
+        return ["error": "tooLong"]
+      } catch {
+        return ["error": "export"]
+      }
     }
 
     AsyncFunction("removeVideo") { (id: String) throws -> Bool in
