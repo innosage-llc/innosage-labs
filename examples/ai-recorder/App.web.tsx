@@ -9,11 +9,11 @@ import { useMeetingAudio } from './useMeetingAudio.web';
 import {
   copyMeetingForTranscription,
   deleteMeeting,
-  pickBrowserImport,
+  importLibraryMedia,
   pickBrowserFile,
   saveImportedVideo,
 } from './meetingLibrary.web';
-import { importLibraryMedia, libraryImportAction } from './libraryImport';
+import { libraryImportAction } from './libraryImport';
 import { DeviceVoiceSettings } from './DeviceVoiceScreens';
 import { ProSettings } from './ProSettings.web';
 import { BrowserRecordingDetail, downloadRecordingBlob } from './browser-recording-detail.web';
@@ -390,7 +390,7 @@ function RecorderWebScreen() {
     if (!input || phase !== 'idle' || deletingRef.current || (selectedUri && !detailNavigation.current?.canSwitch())) return;
     setLibraryNotice(undefined);
     const result = await importLibraryMedia({
-      attempt: importAttempt, pick: signal => pickBrowserImport(input, signal),
+      attempt: importAttempt, input,
       uuid: () => crypto.randomUUID(), setBusy: setImporting,
     });
     if (!result || result.kind === 'cancelled') return;
@@ -726,7 +726,7 @@ function RecorderWebScreen() {
           </View> : undefined}
           detail={selectedRecording ? <BrowserRecordingDetail key={selectedRecording.uri} recording={selectedRecording}
             disabled={phase !== 'idle' || importing} deleting={deleting} message={detailError} editCopy={editDetailCopy}
-            onBack={closePlayback} onVideoSaved={openSmallerVideo} registerNavigation={registerDetailNavigation}
+            onBack={closePlayback} onVideoSaved={openSmallerVideo} onLibraryRefresh={refresh} registerNavigation={registerDetailNavigation}
             onCopy={revision => copyRecordingForTranscript(selectedRecording.uri, revision)}
             onDelete={() => { void handleDeleteRecording(selectedRecording); }} /> : undefined}
         />

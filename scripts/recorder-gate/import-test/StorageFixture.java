@@ -29,10 +29,12 @@ public class StorageFixture extends Instrumentation {
               !Arrays.equals(java.nio.file.Files.readAllBytes(dir.toPath()), sentinel) || !dir.delete())
             throw new Exception("Unexpected fixture state");
           break;
+        case "movieProof":
         case "inspect":
           File[] files = dir.listFiles();
           if (files != null) {
             result.putString("count", Integer.toString(files.length));
+            long proofBytes = 0;
             for (File file : files) {
               if (!file.getName().endsWith(".m4a")) continue;
               File timing = new File(dir, file.getName() + ".subtitle-offset-ms");
@@ -40,6 +42,15 @@ public class StorageFixture extends Instrumentation {
                 String name = new String(java.nio.file.Files.readAllBytes(new File(dir, file.getName() + ".name").toPath()), "UTF-8");
                 if (file.length() == 0) throw new Exception("Empty movie derivative");
                 result.putString(name.split("[.]")[0], new String(java.nio.file.Files.readAllBytes(timing.toPath()), "UTF-8"));
+                // Only four small, named gate fixtures. Never return the rest
+                // of the Library, and bound the test-only Binder response.
+                if ("movieProof".equals(args.getString("mode")) &&
+                    name.matches("Labs146Movie[.]mov|Labs146(Head|Tail|Apple)[.]mp4")) {
+                  proofBytes += file.length();
+                  if (proofBytes > 256 * 1024) throw new Exception("Unexpected fixture size");
+                  result.putString("raw" + name.split("[.]")[0], android.util.Base64.encodeToString(
+                      java.nio.file.Files.readAllBytes(file.toPath()), android.util.Base64.NO_WRAP));
+                }
                 continue;
               }
               MessageDigest hash = MessageDigest.getInstance("SHA-256");

@@ -47,6 +47,7 @@ import { RecordingActionButton, RecordingDetailTabs, RecordingEmptyState, record
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
 import { publicStore, stagingInterviewBridge } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
+import { confirmRecoveryCopyUpload, localAudioRecoveryPolicy } from './localAudioRecoveryPolicy';
 
 const supportsPro = supportsProUpload && !publicStore && !stagingInterviewBridge;
 function allowSavedProRecovery(service: ServiceId) {
@@ -537,7 +538,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           : 'Still in progress. You can return to the recording and check again later.';
         setMessage(message, 'info', observation);
       } else if (observation.state === 'RESERVED') {
-        setMessage('This operation is ready to retry.', 'info', observation);
+        setMessage(workspace?.web?.audioNeedsProof
+          ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
+          : 'This operation is ready to retry.', 'info', observation);
       } else {
         setMessage('This operation has ended.', 'error', observation);
       }
@@ -599,14 +602,23 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       await cleanupNoSpeech(paidOperation, restoreLifetime.current?.signal);
       return;
     }
-    try {
-      if (!await runRecordingSubmit(operationKey, operation, submitCurrent)) {
-        setMessage('This recording already has a transcription in another tab. Checking its saved status.', 'info');
-        setRestoreAttempt(value => value + 1);
+    async function submitWithLock() {
+      try {
+        if (!await runRecordingSubmit(operationKey, operation, submitCurrent)) {
+          setMessage('This recording already has a transcription in another tab. Checking its saved status.', 'info');
+          setRestoreAttempt(value => value + 1);
+        }
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'Could not open the saved transcription.');
       }
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not open the saved transcription.');
     }
+    if (!unsavedOpenAI && confirmRecoveryCopyUpload(!!recordingSummary?.recoveryAudioCopy, operation, operationEnded, isOpenAI)) {
+      confirmRecorderAction('Start a separate transcription?',
+        'The earlier submission may have succeeded. Sending this copy can duplicate the work or incur another charge. The earlier submission is not changed.',
+        'Send audio', () => { void submitWithLock(); });
+      return;
+    }
+    await submitWithLock();
   }
   async function submitCurrent() {
     if (connecting || !serviceReady || submission.current || busy || workspace?.disabled) return;
@@ -637,7 +649,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       // Only an explicit submission can prepare an imported movie. Recovery
       // and status reads never extract or resend audio. Keep the same key.
       const prepare = workspace?.web?.prepareAudio;
-      const audio = prepare && !unsavedOpenAI ? await prepare(controller.signal) : recording;
+      const audio = prepare && !unsavedOpenAI ? await prepare(controller.signal, !!operation && !terminalJob) : recording;
       controller.signal.throwIfAborted();
       assertRecordingAvailable();
       if (audio.uri !== recording.uri || (prepare && !unsavedOpenAI && !audio.size)) {
@@ -1033,7 +1045,10 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const canGenerateSubtitleTiming = !!onCopyRecording && (readerOpen || (revisionOnly && !revisionReadFailed))
     && !canExportSubtitles && recording.exists && (recording.size > 0 || !!workspace?.web?.prepareAudio);
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
-  const checkedMessage = observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
+  const reservedAudioBlocked = job?.state === 'RESERVED' && !!workspace?.web?.audioNeedsProof;
+  const checkedMessage = reservedAudioBlocked
+    ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
+    : observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
   let readerControls: ReaderControls | undefined;
   const showSavedSummaryAction = (summaryAvailable || summaryNeedsRecovery) && (readerOpen || revisionOnly || (!complete && !workspace));
   if (readerOpen || revisionOnly || showSavedSummaryAction) {
@@ -1138,7 +1153,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     </View> : null}
   </View> : null;
   const OpenAIActionButton = workspaceVisible ? RecordingActionButton : ActionButton;
-  const openAIAction = isOpenAI ? <>
+  const openAIAction = isOpenAI && operation && !unsavedOpenAI && workspace?.web?.audioNeedsProof
+    ? <Text style={[typography.body, { color: palette.text }]}>The earlier OpenAI request has no verifiable status here. Create a verified audio copy on this device instead of retrying that request.</Text>
+    : isOpenAI ? <>
     {unsavedOpenAI ? <Text style={[typography.body, { color: palette.text }]}>Your transcript is ready. Retry saving it to this device.</Text> : <>
       <Text style={[typography.body, { color: palette.text }]}>Send this M4A to OpenAI using your project quota. The recording must be under 25 MB.</Text>
       <Text style={[typography.dayLabel, { color: palette.muted }]}>If the connection drops, OpenAI can’t confirm the status here. Retrying may send the audio twice.</Text>
@@ -1208,7 +1225,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           </>
         ) : audioSubmissionBlocked && !unsavedOpenAI &&
           (!operation || operationEnded || job?.state === 'RESERVED' || earlierServiceJob || isOpenAI) ? null : earlierServiceJob ? (
-          <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} />
+          onCopyRecording ? <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} /> : null
         ) : isOpenAI ? (
           emptyWorkspace ? <RecordingEmptyState kind="transcript">{openAIAction}</RecordingEmptyState> : openAIAction
         ) : (
@@ -1227,7 +1244,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             proDenied={proDenied}
             isProduction={service === 'production'}
             hasOperation={!!operation}
-            jobState={job && (stateLabels[job.state] ?? job.state)}
+            jobState={reservedAudioBlocked ? 'Original upload reserved' : job && (stateLabels[job.state] ?? job.state)}
             operationEnded={operationEnded}
             operationPending={!!operation && (!job || pending.has(job.state))}
             statusUnknown={statusUnknown}
@@ -1287,6 +1304,13 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         title: workspaceVisible ? recordingTitle : showInfo ? 'Recording info' : screenTitle,
         onBack: requestClose, backLabel: webBackLabel, backDisabled: webBackDisabled,
         readerControls: showInfo ? undefined : readerControls,
+        localAudioOperation: workspace.web.prepareAudio ? {
+          id: operation, ...localAudioRecoveryPolicy({
+            unverified: !!workspace.web.audioNeedsProof, loading: connecting || busy, bound: !!operation,
+            openAI: isOpenAI, earlierService: earlierServiceJob, statusUnknown, terminal: operationEnded,
+            complete, unsavedResult: !!unsavedOpenAI, state: job?.state,
+          }),
+        } : undefined,
         workspaceHeader: workspaceVisible ? {
           metadata: recordingProvenance(recordingSummary, 'web-library'),
           player: pane === 'transcript' ? workspace.player : null,

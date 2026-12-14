@@ -18,7 +18,10 @@ function movie(directory, name, hours) {
   ffmpeg('-f', 'lavfi', '-i', 'color=black:size=96x96:rate=1/8:duration=8',
     '-f', 'lavfi', '-i', hours === 1 ? 'sine=frequency=440:sample_rate=48000:duration=8' : 'anullsrc=r=48000:cl=mono:d=8',
     '-c:v', 'libx264', '-threads:v', '1', '-c:a', 'aac', '-threads:a', '1', '-b:a', '128k', '-t', '8', seed);
-  ffmpeg('-stream_loop', '-1', '-i', seed, '-c', 'copy', '-t', String(hours * 3600), file);
+  // This regression asserts packet-copy identity and bitrate. Do not let
+  // ffmpeg add a priming trim: edited movies require local PCM rendering
+  // and are covered separately by library-import-edits-web.mjs.
+  ffmpeg('-stream_loop', '-1', '-i', seed, '-c', 'copy', '-t', String(hours * 3600), '-use_editlist', '0', file);
   const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a',
     '-show_entries', 'stream=duration,nb_frames:format=duration', '-of', 'json', file]));
   return { file, duration: Math.round(probe.format.duration * 1000),

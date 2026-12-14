@@ -11,6 +11,9 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
+sys.dont_write_bytecode = True
+from movie_audio import verify_movies
+
 serial, app, out, apk = sys.argv[1:]
 app, out, apk = map(Path, (app, out, apk))
 here = Path(__file__).resolve().parent
@@ -112,14 +115,25 @@ fixtures = [(valid, label), (out/'bad.m4a', 'Labs146Bad.m4a'), (out/'forged.m4a'
             (out/'damaged.m4a', 'Labs146Damaged.m4a'),
             (app/'test-fixtures/subtitles/three-tones.mov', 'Labs146Movie.mov'),
             (app/'test-fixtures/subtitles/fragmented-short-header.mp4', 'Labs146Clip.mp4')]
+subtitles = app / 'test-fixtures/subtitles'
+edits = [(subtitles/'recorder-priming.mp4', 'Labs146Apple.mp4'),
+         (subtitles/'packet-head.mp4', 'Labs146Head.mp4'),
+         (subtitles/'packet-tail.mp4', 'Labs146Tail.mp4')]
 fixture_package = 'co.innosage.labs.importfixture'
 assert not adb('shell', 'pm', 'list', 'packages', fixture_package), 'use a fresh gate emulator'
 downloads = adb('shell', 'ls', '-1', '/sdcard/Download').splitlines()
-assert not any(name in downloads for _, name in fixtures), 'fixture name already in use'
+assert not any(name in downloads for _, name in fixtures + edits), 'fixture name already in use'
 dump_path = '/sdcard/labs85-import-' + os.urandom(8).hex() + '.xml'
 original = adb('shell', 'settings', 'get', 'global', 'airplane_mode_on')
 assert original in ('0', '1')
 created = []
+
+
+def stage(file, name):
+    path = '/sdcard/Download/' + name
+    created.append(path)
+    adb('push', file, path)
+    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + path)
 
 
 def terminate(signum, frame):
@@ -133,10 +147,7 @@ try:
     before = storage('inspect')
     assert before.get('count') == '0', before
     for file, name in fixtures:
-        path = '/sdcard/Download/' + name
-        created.append(path)
-        adb('push', file, path)
-        adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + path)
+        stage(file, name)
     # Only the emulator's networking is disabled.
     adb('shell','cmd','connectivity','airplane-mode','enable')
     assert adb('shell','settings','get','global','airplane_mode_on') == '1'
@@ -188,11 +199,24 @@ try:
         find(movie, True)
     videos = storage('inspect')
     assert videos['count'] == '8' and videos['digest'] == expected and videos['id'] == first['id'], videos
-    assert json.loads(videos['Labs146Movie']) == {'offsetMs': 1936, 'durationMs': 6000}
     assert json.loads(videos['Labs146Clip']) == {'offsetMs': 0, 'durationMs': 2021}
+    # Add each edited movie to Recent just before selecting it. Keep the
+    # original picker coverage, digest and file-count assertions above.
+    require_offline()
+    launch()
+    for file, name in edits:
+        stage(file, name)
+        select(name)
+        find(name, True)
+    require_offline()
+    final = storage('movieProof')
+    assert final['count'] == '17' and all(final[k] == videos[k] for k in ('id', 'digest', 'Labs146Movie', 'Labs146Clip'))
+    proof = verify_movies(final, subtitles)
     (out/'library-android.json').write_text(json.dumps({'id':first['id'],'sha256':expected,'airplaneMode':True,
+        'movieProof':proof,
         'noDefaultNetwork':True,'coldLaunch':True,
-        'cases':['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4']}))
+        'cases':['cancel','repeat','malformed','forged','damaged','save-failure','retry','offline-playback', 'mov', 'mp4',
+                 'movie-clock', 'apple-priming', 'hidden-head', 'hidden-tail']}))
 finally:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     try:
