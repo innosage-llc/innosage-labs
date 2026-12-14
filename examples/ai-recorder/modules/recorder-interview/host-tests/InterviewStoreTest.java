@@ -92,12 +92,62 @@ public final class InterviewStoreTest {
             check(List.of(store.savedFiles()).equals(List.of(second)) && partial.exists() && empty.exists()
                     && outside.exists() && Files.isSymbolicLink(linked.toPath()) && newerCommit.exists(),
                     "deletion preserves other videos, partials, symlinks and drafts");
+            delayedWake(Files.createDirectory(temp.resolve("delayed-wake")).toFile());
             System.out.println("InterviewStoreTest passed");
         } finally {
             try (var tree = Files.walk(temp)) {
                 for (Path p : tree.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
         }
+    }
+
+    private static void delayedWake(File files) throws Exception {
+        var store = new InterviewStore(files);
+        File dir = store.newDraftDirectory();
+        File audio = put(new File(dir, "speech.wav"));
+        File clip = put(new File(dir, "part-001.mp4"));
+        long wakeMs = 906_000;
+        long cutoff = SessionTimeline.captureMillis(wakeMs);
+        check(cutoff == 300_000 && SessionTimeline.captureMillis(299_999) == 299_999
+                && SessionTimeline.captureMillis(300_000) == cutoff && SessionTimeline.captureMillis(-1) == 0,
+                "late timer and normal stop use the same bounded clock");
+        check(SessionTimeline.captureSamples(wakeMs) == 14_400_000 && SessionTimeline.captureSamples(500) == 24_000,
+                "WAV timeline and silence cannot grow past five minutes");
+        var interrupted = SessionTimeline.capturedClip(clip, 20, wakeMs, 298_750);
+        check(interrupted.endMs == 298_750, "camera cut before sleep wins");
+        var late = SessionTimeline.capturedClip(clip, 20, wakeMs, Long.MAX_VALUE);
+        check(late.endMs == cutoff && SessionTimeline.capturedClip(clip, cutoff, 10, wakeMs) == null,
+                "an uncut finalization cannot cross the deadline or open a late interval");
+        // Original bug: elapsed realtime > 305 seconds was passed directly to writeReady.
+        rejects(() -> store.writeReady(dir, audio, wakeMs, List.of(interrupted), FIRST, true));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            store.writeReady(dir, audio, cutoff, List.of(interrupted), FIRST, true);
+            var reopened = new InterviewStore(files);
+            reopened.pruneInterruptedCaptures();
+            var ready = reopened.recover();
+            check(ready != null && ready.durationMillis == cutoff && ready.id.equals(FIRST)
+                    && ready.audio.equals(audio) && ready.clips.get(0).file.equals(clip)
+                    && reopened.savedFiles().length == 0, "retry and cold reopen keep original sources private");
+            var plan = SessionTimeline.plan(ready.durationMillis, ready.clips);
+            check(plan.size() == 3 && plan.get(2).black() && plan.get(2).startMs == 298_750
+                    && plan.get(2).endMs == cutoff, "only the remaining 1250 ms are black after sleep");
+        }
+        store.writeReady(dir, audio, 304_000, List.of(late), FIRST, true);
+        check(new InterviewStore(files).recover().durationMillis == 304_000, "do not truncate old ready drafts");
+
+        File prior = store.newDraftDirectory();
+        File priorClip = put(new File(prior, "part-001.mp4"));
+        File priorWave = new File(prior, "speech.wav");
+        try (var out = new java.io.RandomAccessFile(priorWave, "rw")) {
+            int bytes = 306_000 * 96;
+            out.writeBytes("RIFF");
+            out.writeInt(Integer.reverseBytes(bytes + 36));
+            out.writeBytes("WAVE");
+            out.setLength(bytes + 44L);
+        }
+        store.pruneInterruptedCaptures();
+        check(priorClip.isFile() && priorWave.isFile() && store.recover().directory.equals(dir),
+                "keep pre-fix overrun sources, never invent missing privacy boundaries");
     }
 
     private static File put(File file) throws IOException {

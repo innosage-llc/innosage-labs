@@ -6,6 +6,24 @@ import java.util.Comparator;
 import java.util.List;
 
 final class SessionTimeline {
+    // The scheduling clock may stop during deep sleep. Every producer uses the same
+    // elapsed-realtime cutoff, irrespective of when Android next dispatches a tick.
+    static final long CAPTURE_LIMIT_MS = 5 * 60_000L;
+    static final int AUDIO_RATE = 48_000;
+
+    static long captureMillis(long elapsedMs) {
+        return Math.min(CAPTURE_LIMIT_MS, Math.max(0, elapsedMs));
+    }
+
+    static long captureSamples(long elapsedMs) {
+        return captureMillis(elapsedMs) * AUDIO_RATE / 1000;
+    }
+
+    static Segment capturedClip(File file, long startMs, long recordedMs, long cutMs) {
+        long endMs = Math.min(captureMillis(cutMs), startMs + recordedMs);
+        return startMs >= 0 && startMs < endMs ? new Segment(file, startMs, endMs) : null;
+    }
+
     static final class Segment {
         final File file;
         final long startMs, endMs;

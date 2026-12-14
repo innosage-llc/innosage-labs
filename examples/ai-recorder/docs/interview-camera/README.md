@@ -10,7 +10,9 @@ Saving either audio or video opens the on-device Library, even if you never open
 
 If Android returns to Record after granting permission, tap **Add camera** again.
 Recording uses the rear camera, needs at least 512 MiB free to start, and stops
-and saves after five minutes. Finalizing a long take can require more free space.
+at five minutes, even if the phone sleeps across the limit. Saving may finish
+after wake; time with both inputs off stays black and silent. Finalizing a long
+take can require more free space.
 Denying camera access leaves audio recording available; **Mute mic** allows a
 video without microphone input. Opening a saved video never submits it.
 

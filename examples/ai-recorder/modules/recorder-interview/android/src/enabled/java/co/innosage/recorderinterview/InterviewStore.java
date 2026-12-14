@@ -25,6 +25,7 @@ final class InterviewStore {
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
     private static final int MAGIC = 0x52434431; // RCD1
     private static final int MAX_CLIPS = 999;
+    // Keep valid legacy manifests readable, including their original timeline.
     private static final long MAX_DURATION_MS = 305_000, MAX_MANIFEST_BYTES = 64 * 1024;
     private final File exports, drafts;
 
@@ -154,9 +155,26 @@ final class InterviewStore {
         File[] directories = drafts.listFiles(this::ownsDraft);
         if (directories == null) return;
         for (File directory : directories) {
-            if (!Files.exists(new File(directory, READY).toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.exists(new File(directory, READY).toPath(), LinkOption.NOFOLLOW_LINKS)
+                    && !legacyOverrun(new File(directory, SPEECH))) {
                 clearDraft(directory);
             }
+        }
+    }
+
+    // Older builds could finish a WAV after a long sleep, then fail before writing
+    // the journal. Preserve those sources privately. Without the cut timestamps it
+    // would be unsafe to guess which camera intervals to show or publish a video.
+    private static boolean legacyOverrun(File wave) {
+        if (!readableSource(wave) || wave.length() <= 44 + MAX_DURATION_MS * SessionTimeline.AUDIO_RATE / 1000 * 2) {
+            return false;
+        }
+        try (var in = new DataInputStream(new FileInputStream(wave))) {
+            // The legacy writer stored only the low 32 bits after an unbounded sleep.
+            return in.readInt() == 0x52494646 && Integer.reverseBytes(in.readInt()) == (int) (wave.length() - 8)
+                    && in.readInt() == 0x57415645; // finalized RIFF/WAVE, not a placeholder
+        } catch (IOException unavailable) {
+            return true; // Do not destroy a potentially complete take on a transient read failure.
         }
     }
 

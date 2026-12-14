@@ -48,7 +48,6 @@ import java.util.function.Consumer;
 /** Main-thread controller. The Android lifecycle, not the JS wall clock, owns sensor closure. */
 @UnstableApi
 final class InterviewCaptureController {
-    private static final long SESSION_LIMIT_MS = 5 * 60_000L;
     private static final String TAG = "RecorderInterview";
     private enum Phase { READY, CAPTURING, SAVING }
     // Only touched by the main-thread controller. An Activity replacement cannot
@@ -118,10 +117,7 @@ final class InterviewCaptureController {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (destroyed || phase != Phase.CAPTURING) return;
-            if (elapsed() >= SESSION_LIMIT_MS) {
-                finishRecording();
-                note = "Five-minute limit reached. Saving the local MP4…";
-            }
+            if (finishIfExpired()) return;
             redraw();
             if (phase == Phase.CAPTURING) handler.postDelayed(this, 250);
         }
@@ -161,10 +157,12 @@ final class InterviewCaptureController {
     ComponentActivity activity() { return host; }
     void onForeground() {
         foreground = true;
+        if (finishIfExpired()) return;
         redraw(); // Resuming the host never implies resuming either input.
     }
     void onBackground() {
         foreground = false;
+        if (finishIfExpired()) return;
         boolean wasTaking = phase == Phase.CAPTURING;
         if (gate.wanted() || gate.closing()) disableCamera();
         if (micArmed || (microphone != null && microphone.wanted())) micOff();
@@ -209,7 +207,7 @@ final class InterviewCaptureController {
     private boolean has(String permission) { return host.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
 
     void setMicrophone(boolean enabled) {
-        if (!foreground || phase != Phase.CAPTURING || "Closing".equals(micText)) return;
+        if (finishIfExpired() || !foreground || phase != Phase.CAPTURING || "Closing".equals(micText)) return;
         if (!enabled) micOff();
         else if (!micArmed && has(Manifest.permission.RECORD_AUDIO)) {
             micArmed = true;
@@ -228,7 +226,7 @@ final class InterviewCaptureController {
     }
 
     void openCamera(FrameLayout target) {
-        if (target == null || !target.isAttachedToWindow()) return;
+        if (finishIfExpired() || target == null || !target.isAttachedToWindow()) return;
         if (viewport != null && viewport != target && gate.wanted()) disableCamera();
         viewport = target;
         if (!foreground || phase == Phase.SAVING || canRetry) return;
@@ -246,7 +244,7 @@ final class InterviewCaptureController {
         redraw();
         var future = ProcessCameraProvider.getInstance(host);
         future.addListener(() -> {
-            if (!gate.accepts(revision) || !foreground || destroyed) return;
+            if (!gate.accepts(revision) || !foreground || destroyed || finishIfExpired()) return;
             try {
                 provider = future.get();
                 var view = new PreviewView(host);
@@ -378,7 +376,16 @@ final class InterviewCaptureController {
         bound = null;
     }
 
-    private long elapsed() { return startMs == 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - startMs); }
+    private long elapsed() {
+        return startMs == 0 ? 0 : SessionTimeline.captureMillis(SystemClock.elapsedRealtime() - startMs);
+    }
+
+    // A lifecycle, permission or camera callback can beat the delayed UI tick after sleep.
+    private boolean finishIfExpired() {
+        if (phase != Phase.CAPTURING || elapsed() < SessionTimeline.CAPTURE_LIMIT_MS) return false;
+        finishRecording();
+        return true;
+    }
 
     void begin(boolean enableMic) {
         if (!foreground || phase != Phase.READY || canRetry || gate.closing() || !gate.wanted() || !previewPlaying) return;
@@ -456,7 +463,8 @@ final class InterviewCaptureController {
     }
 
     private void startSegment() {
-        if (phase != Phase.CAPTURING || !gate.wanted() || !foreground || !previewPlaying || take != null || capture == null) return;
+        if (finishIfExpired() || phase != Phase.CAPTURING || !gate.wanted() || !foreground ||
+                !previewPlaying || take != null || capture == null) return;
         final Take next = new Take(new File(sessionDir, String.format(Locale.ROOT, "part-%03d.mp4", ++attempts)));
         take = next;
         cameraText = "Starting";
@@ -476,6 +484,7 @@ final class InterviewCaptureController {
     private void cameraEvent(Take candidate, VideoRecordEvent event) {
         if (take != candidate) return;
         if (event instanceof VideoRecordEvent.Start && candidate.cut == Long.MAX_VALUE && gate.wanted() && foreground) {
+            if (finishIfExpired()) return;
             // CameraX Start callback gives an elapsed-time anchor, not the sensor's first-frame
             // timestamp. A real clap/flash check is required before claiming accurate field sync.
             candidate.start = elapsed();
@@ -488,8 +497,10 @@ final class InterviewCaptureController {
         long millis = finalized.getRecordingStats().getRecordedDurationNanos() / 1_000_000L;
         if (candidate.start >= 0 && millis > 0 && candidate.file.length() > 0
                 && (!finalized.hasError() || finalized.getError() == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)) {
-            long end = Math.min(candidate.cut, candidate.start + millis);
-            if (end > candidate.start) clips.add(new SessionTimeline.Segment(candidate.file, candidate.start, end));
+            // Source-inactive finalization may arrive without an explicit cut.
+            var clip = SessionTimeline.capturedClip(candidate.file, candidate.start, millis,
+                    candidate.cut == Long.MAX_VALUE ? elapsed() : candidate.cut);
+            if (clip != null) clips.add(clip);
         }
         if (finalized.hasError()) {
             Log.w(TAG, "local camera finalize status=" + finalized.getError());
@@ -523,7 +534,9 @@ final class InterviewCaptureController {
         if (!micText.equals("Off")) micText = "Closing";
         disableCamera();
         cutSegment();
-        note = "Finishing and checking one local MP4…";
+        note = stoppedMs == SessionTimeline.CAPTURE_LIMIT_MS
+                ? "Five-minute limit reached. Saving the local MP4…"
+                : "Finishing and checking one local MP4…";
         redraw();
         maybeExport();
     }
