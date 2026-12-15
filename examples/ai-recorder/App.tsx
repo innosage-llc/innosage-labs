@@ -373,7 +373,7 @@ function RecorderScreen() {
       session.claimAndroidLibrarySave(capture.saveVersion, uri);
     } else {
       const saved = videos?.find(item => interviewKey(item.id) === uri);
-      if (saved) interview?.acknowledgeCommit?.(saved.id);
+      if (saved && !saved.originalVideoBytes) interview?.acknowledgeCommit?.(saved.id);
     }
   }, [androidCameraHandoff, destination, handoff.request, librarySummaries, capture.savedUri,
     capture.saveVersion, capture.phase, session, videos, interview]);
@@ -393,10 +393,11 @@ function RecorderScreen() {
 
   useEffect(() => {
     const request = handoff.request;
-    if (!request?.located) return;
+    // The copy opens in detail first. Keep its highlight until Library is visible.
+    if (!request?.located || videoDetailId || detailUri) return;
     const timer = setTimeout(() => dispatchHandoff({ type: 'expire', id: request.id }), 5000);
     return () => clearTimeout(timer);
-  }, [handoff.request]);
+  }, [handoff.request, videoDetailId, detailUri]);
 
 
   async function copyForTranscript(source: File, plainRevision?: string) {
@@ -729,7 +730,10 @@ function RecorderScreen() {
             disabled={phase !== 'idle' || interview.retrySave.busy} onPress={interview.retrySave.run} />
         </View> : null}
       {videoDetail && interview ? interview.detail(videoDetail, () => setVideoDetailId(undefined),
-        copy => setVideoDetailId(copy.id), interviewAudio ? prepareInterviewAudio : undefined) : null}
+        copy => {
+          setVideoDetailId(copy.id);
+          dispatchHandoff({ type: 'committed', uri: interviewKey(copy.id) });
+        }, interviewAudio ? prepareInterviewAudio : undefined) : null}
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
         <Modal onRequestClose={closeDeletionRecovery}>
           <DetailShell title={detailRecording.label} compactBack compactRecording backLabel="Back to Library"

@@ -76,6 +76,38 @@ final class LibraryImportTests: XCTestCase {
         }
     }
 
+    // On a fresh internal Simulator, import a high-bitrate synthetic LabsSmallerSource.mp4
+    // followed by 24 short LabsNewer.mp4 videos. The ordinary audio gate has neither.
+    func testSmallerCopyVisibleOnReturn() throws {
+        try XCTSkipUnless(matching("LabsNewer.mp4, Video recording", .button).waitForExistence(timeout: 5),
+                          "Requires the scrolled video Library fixture")
+        let source = matching("LabsSmallerSource.mp4, Video recording", .button)
+        XCTAssertFalse(source.exists && source.isHittable)
+        for _ in 0..<6 {
+            if source.exists && source.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(source.exists && source.isHittable)
+        source.tap()
+        for label in ["Smaller video", "Create smaller video"] {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 6))
+            button.tap()
+        }
+        XCTAssertTrue(matching("Smaller MP4", .staticText).waitForExistence(timeout: 45))
+        // Inspect the new copy for longer than the transient Library highlight.
+        sleep(6)
+        app.buttons["Back to Library"].firstMatch.tap()
+        let copies = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Smaller copy, Video recording'"))
+        let copy = copies.firstMatch
+        XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertGreaterThanOrEqual(copy.frame.minY, action.firstMatch.frame.maxY)
+        XCTAssertTrue(copy.label.contains("Just saved"))
+        copy.tap()
+        XCTAssertTrue(matching("Smaller MP4", .staticText).waitForExistence(timeout: 6))
+    }
+
     func testColdPlayback() {
         let row = matching(tone, .button)
         XCTAssertTrue(row.waitForExistence(timeout: 8))
