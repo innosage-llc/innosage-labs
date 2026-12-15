@@ -1,0 +1,324 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const hash = data => createHash('sha256').update(data).digest('hex')
+const png = Buffer.from('89504e470d0a1a0a', 'hex')
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const stateId = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/
+const uploadChunkSize = 256_000
+
+function field(value, name) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 180 || /[\r\n]/.test(value)) {
+    throw new Error('Expected one line of text for ' + name)
+  }
+  return value.trim()
+}
+
+function readCapture(directory, state, scale) {
+  const id = field(state.id, 'state ID')
+  if (!stateId.test(id) || id.length > 80) throw new Error('Invalid state ID: ' + id)
+  const file = realpathSync(resolve(directory, field(state.png, 'PNG path')))
+  const fromDirectory = relative(directory, file)
+  if (fromDirectory === '..' || fromDirectory.startsWith('../') || fromDirectory.startsWith('..\\') ||
+      isAbsolute(fromDirectory)) {
+    throw new Error('Keep each capture in the spec directory: ' + id)
+  }
+  const bytes = readFileSync(file)
+  if (bytes.length < 33 || !bytes.subarray(0, 8).equals(png) ||
+      bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') {
+    throw new Error('Expected a simulator PNG for ' + id)
+  }
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
+  if (!width || !height) throw new Error('Empty PNG dimensions for ' + id)
+  return {
+    state: { id, label: field(state.label, 'state label'), width, height, scale, sha256: hash(bytes) },
+    bytes,
+  }
+}
+
+export function prepareSnapshot(specPath, outputPath) {
+  const specFile = realpathSync(specPath)
+  const spec = JSON.parse(readFileSync(specFile, 'utf8'))
+  if (spec.version !== 1) throw new Error('Expected snapshot spec version 1')
+  const target = {
+    fileId: field(spec.target?.fileId, 'Penpot file ID'),
+    pageName: field(spec.target?.pageName, 'Penpot page name'),
+    pageId: spec.target?.pageId ?? null,
+  }
+  if (!uuid.test(target.fileId) || (target.pageId !== null &&
+      (typeof target.pageId !== 'string' || !uuid.test(target.pageId)))) {
+    throw new Error('Use the file ID and optional page ID of the confirmed Penpot destination')
+  }
+  const app = Object.fromEntries(['id', 'name', 'revision', 'device', 'runtime'].map(name =>
+    [name, field(spec.app?.[name], 'app ' + name)]))
+  const scale = spec.scale ?? 1
+  if (![1, 2, 3].includes(scale)) throw new Error('Use a display scale of 1, 2 or 3')
+  if (!Array.isArray(spec.states) || !spec.states.length) throw new Error('Supply at least one captured state')
+  const captures = spec.states.map(state => readCapture(dirname(specFile), state, scale))
+  const states = captures.map(capture => capture.state)
+  if (new Set(states.map(state => state.id)).size !== states.length) throw new Error('State IDs must be unique')
+  const snapshot = { target, app, capturedAt: field(spec.capturedAt, 'capture date'), states }
+  const plan = { ...snapshot, runId: hash(JSON.stringify(snapshot)) }
+  const requests = []
+  mkdirSync(outputPath)
+  try {
+    function emit(file, action, input = {}) {
+      const code = 'return await (' + executeSnapshot.toString() + ')(' +
+        [action, plan, input].map(value => JSON.stringify(value)).join(',') + ',penpot,penpotUtils,storage)\n'
+      const ascii = code.replace(/[^\x00-\x7f]/g, character =>
+        '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'))
+      writeFileSync(join(outputPath, file), ascii, { mode: 0o600, flag: 'wx' })
+      requests.push(file)
+    }
+    emit('00-preflight.js', 'preflight')
+    for (const { state, bytes } of captures) {
+      const base64 = bytes.toString('base64')
+      const uploadFile = '10-upload-' + state.id + '.js'
+      if (base64.length <= uploadChunkSize) {
+        emit(uploadFile, 'upload', { id: state.id, base64 })
+        continue
+      }
+      let parts = 0
+      for (let start = 0; start < base64.length; start += uploadChunkSize) {
+        emit('10-part-' + state.id + '-' + parts + '.js', 'part',
+          { id: state.id, index: parts, base64: base64.slice(start, start + uploadChunkSize) })
+        parts++
+      }
+      emit(uploadFile, 'upload', { id: state.id, parts })
+    }
+    emit('20-open-page.js', 'open')
+    for (const { id } of states) emit('30-board-' + id + '.js', 'board', { id })
+    emit('40-finish.js', 'finish')
+    emit('50-verify.js', 'verify')
+    const manifest = { ...plan, requests }
+    writeFileSync(join(outputPath, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
+    return manifest
+  } catch (error) {
+    rmSync(outputPath, { recursive: true })
+    throw error
+  }
+}
+
+// Stringified into each request and run by the verified remote Penpot session.
+export async function executeSnapshot(action, plan, input, penpot, penpotUtils, storage) {
+  const { app, runId, target, states } = plan
+  const namespace = 'penpot-studio'
+  const pageKey = 'ios-snapshot'
+  const boardKey = 'ios-state'
+  const imageKey = 'ios-screenshot'
+  const captionKey = 'ios-source'
+  if (penpot.currentFile?.id !== target.fileId) throw new Error('The current Penpot file changed')
+  const runs = storage.iosSnapshots ??= {}
+  const run = runs[runId] ??= { media: Object.create(null), parts: Object.create(null) }
+  const read = (shape, key) => shape?.getSharedPluginData(namespace, key)
+  const write = (shape, key, value) => shape.setSharedPluginData(namespace, key, value)
+  const metadata = page => JSON.parse(read(page, pageKey) || 'null')
+
+  function findPage() {
+    if (target.pageId) return penpotUtils.getPageById(target.pageId)
+    const matches = penpotUtils.getPages().filter(page => page.name === target.pageName)
+    if (matches.length > 1) throw new Error('Select a page by ID. More than one page has this name')
+    return matches.length ? penpotUtils.getPageById(matches[0].id) : null
+  }
+
+  function checkDestination(page) {
+    if (!page) {
+      if (target.pageId) throw new Error('The requested snapshot page was not found')
+      return null
+    }
+    const info = metadata(page)
+    if (page.name !== target.pageName || info?.appId !== app.id ||
+        (!target.pageId && info.pending !== runId && info.published !== runId)) {
+      throw new Error('Choose an existing Studio snapshot for this app by page ID, or use a new page name')
+    }
+    if (info.pending && info.pending !== runId) {
+      throw new Error('Resume the pending refresh with its original request files before starting another')
+    }
+    const savedStates = info.states ?? []
+    const omitted = savedStates.filter(saved => !states.some(state => state.id === saved.id))
+    if (omitted.length) throw new Error('Recapture the existing states: ' + omitted.map(state => state.id).join(', '))
+    const missing = savedStates.find(saved => !page.root.children.some(shape =>
+      shape.type === 'board' && shape.id === saved.boardId && read(shape, boardKey) === saved.id))
+    if (missing) throw new Error('Restore the original board on the snapshot page before refreshing: ' + missing.id)
+    return info
+  }
+
+  if (action === 'preflight') {
+    const page = findPage()
+    const info = checkDestination(page)
+    return { fileId: target.fileId, pageId: page?.id ?? null, appId: app.id,
+      published: info?.published === runId, states: states.map(state => state.id) }
+  }
+
+  if (action === 'part' || action === 'upload') {
+    const state = states.find(state => state.id === input.id)
+    if (!state) throw new Error('Unknown state in upload request')
+    if (action === 'part') {
+      if (!run.media[state.id]) (run.parts[state.id] ??= [])[input.index] = input.base64
+      return { state: state.id, part: input.index }
+    }
+    if (!run.media[state.id]) {
+      const parts = run.parts[state.id] ?? []
+      if (input.parts && Object.keys(parts).length !== input.parts) {
+        throw new Error('Send every part before uploading ' + state.id)
+      }
+      const bytes = Uint8Array.from(atob(input.base64 ?? parts.join('')), letter => letter.charCodeAt(0))
+      const media = await penpot.uploadMediaData(state.id + '.png', bytes, 'image/png')
+      if (!media?.id || media.width !== state.width || media.height !== state.height) {
+        throw new Error('Unexpected uploaded PNG for ' + state.id)
+      }
+      run.media[state.id] = media
+      delete run.parts[state.id]
+    }
+    return { staged: state.id, mediaId: run.media[state.id].id }
+  }
+
+  if (action === 'open') {
+    let page = findPage()
+    const info = checkDestination(page)
+    if (info?.published !== runId && states.some(state => !run.media[state.id])) {
+      throw new Error('Upload all verified captures before opening the snapshot page')
+    }
+    if (!page) {
+      page = penpot.createPage()
+      page.name = target.pageName
+      write(page, pageKey, JSON.stringify({ appId: app.id, pending: runId }))
+    }
+    if (penpot.currentPage?.id !== page.id) await penpot.openPage(page)
+    run.pageId = page.id
+    if (info?.published === runId) return { pageId: page.id, published: true }
+    write(page, pageKey, JSON.stringify({ ...info, appId: app.id, pending: runId }))
+    return { pageId: page.id, published: false }
+  }
+
+  const page = penpot.currentPage
+  const expectedPageId = target.pageId ?? run.pageId
+  if (!expectedPageId || page?.id !== expectedPageId) throw new Error('The current Penpot page changed')
+  const info = checkDestination(page)
+  if (info.pending !== runId && info.published !== runId) throw new Error('Open the snapshot page with this run first')
+  const children = () => page.root.children
+  const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 0.01
+  const sourceLabel = app.name + ' · iOS\n' + app.revision + ' · ' + app.device + ' · ' + app.runtime +
+    '\nCaptured ' + plan.capturedAt
+
+  function tagged(shapes, key, value) {
+    const matches = shapes.filter(shape => read(shape, key) === value)
+    if (matches.length > 1) throw new Error('Duplicate snapshot layer for ' + value)
+    return matches[0]
+  }
+
+  function receipt(state, expectedImage) {
+    const board = tagged(children(), boardKey, state.id)
+    const photo = tagged(board?.children ?? [], imageKey, state.id)
+    const image = photo?.fills?.[0]?.fillImage
+    const width = state.width / state.scale
+    const height = state.height / state.scale
+    if (board?.type !== 'board' || board.name !== state.label || !image ||
+        image.id !== expectedImage || image.width !== state.width || image.height !== state.height ||
+        !near(board.width, width) || !near(board.height, height) ||
+        !near(photo.parentX, 0) || !near(photo.parentY, 0) ||
+        !near(photo.width, width) || !near(photo.height, height)) {
+      throw new Error('Penpot read-back did not match ' + state.id)
+    }
+    return { id: state.id, boardId: board.id, imageId: image.id, sha256: state.sha256 }
+  }
+
+  function setCaption(text) {
+    let caption = tagged(children(), captionKey, app.id)
+    if (!caption) {
+      caption = penpot.createText(text)
+      caption.name = 'iOS snapshot source'
+      caption.x = 48
+      caption.y = 32
+      caption.growType = 'auto-width'
+      write(caption, captionKey, app.id)
+    } else {
+      caption.characters = text
+    }
+  }
+
+  if (action === 'board' && info.published !== runId) {
+    const state = states.find(state => state.id === input.id)
+    const media = state && run.media[state.id]
+    if (!media) throw new Error('Stage the screenshot before updating its board')
+    let board = tagged(children(), boardKey, state.id)
+    const width = state.width / state.scale
+    const height = state.height / state.scale
+    const undo = penpot.history.undoBlockBegin()
+    try {
+      if (!run.wroteBoard) {
+        setCaption(app.name + ' · iOS\nUpdating snapshot for ' + app.revision)
+        run.wroteBoard = true
+      }
+      if (!board) {
+        if (!run.grid) {
+          const bottom = Math.max(84, ...children().filter(shape => shape.type === 'board')
+            .map(shape => shape.y + shape.height))
+          run.grid = { top: bottom + 72, next: 0 }
+        }
+        const columnWidth = Math.max(...states.map(state => state.width / state.scale)) + 48
+        const rowHeight = Math.max(...states.map(state => state.height / state.scale)) + 72
+        const index = run.grid.next++
+        board = penpot.createBoard()
+        board.resize(width, height)
+        board.x = 48 + index % 4 * columnWidth
+        board.y = run.grid.top + Math.floor(index / 4) * rowHeight
+        board.clipContent = true
+        write(board, boardKey, state.id)
+      } else if (!near(board.width, width) || !near(board.height, height)) {
+        board.resize(width, height)
+      }
+      board.name = state.label
+      let photo = tagged(board.children, imageKey, state.id)
+      if (!photo) {
+        photo = penpot.createRectangle()
+        photo.name = 'Simulator screenshot'
+        board.appendChild(photo)
+        write(photo, imageKey, state.id)
+      }
+      photo.resize(width, height)
+      photo.fills = [{ fillOpacity: 1, fillImage: media }]
+      penpotUtils.setParentXY(photo, 0, 0)
+      return { state: state.id, boardId: board.id }
+    } finally {
+      penpot.history.undoBlockFinish(undo)
+    }
+  }
+
+  if (action === 'finish' && info.published !== runId) {
+    const verified = states.map(state => receipt(state, run.media[state.id]?.id))
+    setCaption(sourceLabel)
+    write(page, pageKey, JSON.stringify({ appId: app.id, published: runId, app, capturedAt: plan.capturedAt,
+      states: verified }))
+    return { pageId: page.id, states: verified.length, revision: app.revision }
+  }
+
+  if (!['board', 'finish', 'verify'].includes(action)) throw new Error('Unknown snapshot request')
+  if (info.published !== runId) throw new Error('Finish the snapshot before checking delivery')
+  if (tagged(children(), captionKey, app.id)?.characters !== sourceLabel) {
+    throw new Error('Published snapshot source label did not pass read-back')
+  }
+  const verified = states.map(state => {
+    const saved = info.states?.find(saved => saved.id === state.id)
+    const result = receipt(state, saved?.imageId)
+    if (saved?.sha256 !== state.sha256 || saved.boardId !== result.boardId) {
+      throw new Error('Published snapshot did not match ' + state.id)
+    }
+    return result
+  })
+  return { url: penpot.location.href, pageId: page.id, app, states: verified }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    if (process.argv.length !== 4) throw new Error('Usage: node ios-snapshot.mjs <spec.json> <new-request-directory>')
+    const manifest = prepareSnapshot(process.argv[2], process.argv[3])
+    console.log(JSON.stringify({ runId: manifest.runId, requests: manifest.requests }, null, 2))
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}

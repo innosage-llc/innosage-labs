@@ -23,10 +23,17 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 5. 对照设计稿检查实际效果
 6. 更新 Penpot Studio 和全部必需依赖
 7. 查看 Penpot 连接
+8. 将 iOS 应用界面快照导入 Penpot
 
 回复编号就能开始。以后输入 `$is-penpot-studio` 可以再次打开菜单，也可以直接说「用 Penpot Studio 给这份月报做两个版式」。如果 [Codex 的 Skill 列表](https://developers.openai.com/codex/skills/)里还没出现它，请重启 Codex。
 
 上面的提示词使用 `main` 分支。试用待合并的版本或本地副本时，把 GitHub 目录链接或本地路径发给 Codex，告诉它「按这个版本的 [llms.txt](llms.txt) 安装或更新，完成后显示中文菜单」。
+
+## 捕捉当前 iOS 界面
+
+选择 **8**，或直接说 **用 Penpot Studio 从最新 main 捕捉我的 iOS 应用。把收件箱空态、有内容和离线重试三个状态放到一个新的 Penpot 页面。** 可以在装有 Xcode 的 Mac 上运行模拟器版本，也可以提供可以导入的模拟器截图和对应的构建信息。之后刷新同一页面时，已有画板的链接仍可使用。[快照指南与 Recorder 示例](skill/is-penpot-studio/references/ios-snapshot.md)
+
+可以用两个不同的构建版本练习创建和刷新同一页面。[SwiftUI 验证示例](verification/README.md)
 
 ## 我为什么做这个 Skill
 

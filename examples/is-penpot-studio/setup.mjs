@@ -20,7 +20,7 @@ const required = [
 ]
 const files = [
   'SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/connections.md',
-  'references/recorder.md', 'scripts/inspect-tab.js',
+  'references/ios-snapshot.md', 'references/recorder.md', 'scripts/inspect-tab.js', 'scripts/ios-snapshot.mjs',
 ]
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
 
@@ -68,7 +68,7 @@ function menus(root) {
   const body = readFileSync(join(root, 'SKILL.md'), 'utf8')
   const blocks = [...body.matchAll(/^```text\r?\n(Penpot Studio\r?\n[\s\S]*?)\r?\n```\r?$/gm)]
   if (blocks.length !== 2 || blocks.some(match =>
-    [...match[1].matchAll(/^(\d+)\. /gm)].map(row => row[1]).join() !== '1,2,3,4,5,6,7'
+    [...match[1].matchAll(/^(\d+)\. /gm)].map(row => row[1]).join() !== '1,2,3,4,5,6,7,8'
   )) throw new Error('Incomplete Studio menus in ' + root)
   return blocks.map(match => match[1])
 }

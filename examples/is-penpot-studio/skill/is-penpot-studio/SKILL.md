@@ -1,6 +1,6 @@
 ---
 name: is-penpot-studio
-description: Use Penpot Studio to browse projects and files across connected tabs, practice design judgment, compare or refine app screens, PDF layouts and editorial images, implement a chosen board, or review a running result against it. Also handles the Penpot Studio menu, setup, updates and connection checks.
+description: Use Penpot Studio to browse connected files, compare or refine designs, implement or review a board, and capture or refresh a running iOS app in Penpot. Also handles practice, setup, updates and connection checks.
 ---
 
 # Penpot Studio
@@ -28,6 +28,7 @@ Penpot Studio
 5. Review the result against the design
 6. Update Penpot Studio and all required dependencies
 7. View Penpot connections
+8. Capture an iOS app in Penpot
 
 Reply with a number or describe your task. Try 1 without a Penpot connection.
 ```
@@ -44,6 +45,7 @@ Penpot Studio
 5. 对照设计稿检查实际效果
 6. 更新 Penpot Studio 和全部必需依赖
 7. 查看 Penpot 连接
+8. 将 iOS 应用界面快照导入 Penpot
 
 回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1。
 ```
@@ -80,6 +82,11 @@ files is read-only by default. No menu selection is required.
    and show what each tab can access. Stop after the summary. Skip navigation,
    setup, credential changes and writes. Suggest 6 only for a missing kit or
    remote configuration.
+8. **Capture iOS.** Follow [iOS app snapshots](references/ios-snapshot.md) to
+   capture selected runtime states from a Simulator build. Create a snapshot
+   page in the intended file or refresh a previous Studio snapshot in place.
+   Use the app's existing UI tests or synthetic fixtures where needed. A
+   direct request to capture or refresh an iOS app uses this route.
 
 ## Remote Penpot MCP only
 

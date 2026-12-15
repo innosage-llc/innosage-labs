@@ -23,10 +23,17 @@ Codex previews the changes, installs the official Penpot AI Kit and reads the me
 5. Review the result against the design
 6. Update Penpot Studio and all required dependencies
 7. View Penpot connections
+8. Capture an iOS app in Penpot
 
 Reply with a number. Later, type `$is-penpot-studio` to reopen the menu or go straight to a task like “Use Penpot Studio to compare two layouts for this monthly report.” If the skill doesn’t appear in the [Codex skill list](https://developers.openai.com/codex/skills/), restart Codex.
 
 The prompt uses `main`. To try a pull request or a local copy, give Codex the GitHub folder link or local path and ask it to follow [llms.txt](llms.txt) from that exact revision, then show the menu.
+
+## Capture the current iOS UI
+
+Choose **8** or ask **Use Penpot Studio to capture my iOS app from latest main. Add the empty inbox, populated inbox and offline retry to a new Penpot page.** Use a Mac with Xcode and a runnable Simulator build, or supply approved Simulator screenshots and their build details. A later run can update the same page and keep the existing board links. [Capture guide and Recorder example](skill/is-penpot-studio/references/ios-snapshot.md)
+
+Try a two-build snapshot and refresh with the [SwiftUI verification fixture](verification/README.md).
 
 ## Why I made this
 
