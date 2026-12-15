@@ -75,7 +75,10 @@ export function LibraryView({
       const index = data.findIndex(item => item.kind === 'recording' && item.recording.uri === uri);
       if (index < 0) return false;
       if (visibleUris.current.has(uri)) return true;
-      list.current.scrollToIndex({ index, animated: false, viewPosition: 0 });
+      // The first recording follows a variable-height day heading. An estimated
+      // offset for that row can leave its title above the viewport.
+      if (index === 1) list.current.scrollToOffset({ offset: 0, animated: false });
+      else list.current.scrollToIndex({ index, animated: false, viewPosition: 0 });
       return false;
     },
   }), [data]);

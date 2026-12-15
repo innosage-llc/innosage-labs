@@ -97,3 +97,14 @@ test('smaller copies are distinct, independently transcribable Library videos on
     assert.notEqual(interviewAudioFilename(copy.id), interviewAudioFilename(source.id));
   }
 });
+
+test('a repeated iOS completion and a late pre-conversion scan keep one smaller copy', () => {
+  const source = { ...earlier, id: 'EE339BC9-9CD9-437E-8553-71FE242B48B0.mp4', sizeBytes: 4_000_000 };
+  const copy = { ...source, id: '07EFC931-D41D-438D-BF0B-EA14DDCC0B53.mp4',
+    createdAt: 2000, originalVideoBytes: source.sizeBytes, sizeBytes: 800_000 };
+  const committed = mergeInterviews([source], [copy]);
+  const repeated = mergeInterviews(committed, [copy]);
+  const refreshed = mergeInterviews(repeated, [source]);
+  assert.deepEqual(refreshed, [copy, source]);
+  assert.deepEqual(mergeInterviews([], [source, copy]), refreshed);
+});
