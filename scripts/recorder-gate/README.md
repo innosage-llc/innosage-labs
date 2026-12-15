@@ -73,6 +73,36 @@ must retain all three cues within 1 ms of 300, 1,300 and 2,300 ms; the
 partial head and tail controls must decode to silence, even outside playback.
 Only the four named test derivatives are read from the empty gate emulator.
 
+### Focused iOS Smaller video checks
+
+Run these [UI tests](LibraryImportTests.swift) individually in the internal
+camera-enabled Simulator build. The ordinary audio gate has no such movies.
+Use a fresh Library for each case, import only the named fixture, and run
+`-only-testing:StartupGateUITests/LibraryImportTests/<test name>`.
+A missing fixture skips the test. Check that each selected test ran with zero skips.
+
+Generate the inputs locally with FFmpeg. These HEVC rates straddle the
+Balanced and Smaller file outcomes on the iOS 27.2 arm64 Simulator.
+Other encoders and devices can produce different byte counts.
+
+```sh
+for crf in 39 31; do
+  name=LabsCompact
+  if [ "$crf" = 31 ]; then name=LabsPreset; fi
+  ffmpeg -f lavfi -i testsrc2=s=640x360:r=30:d=6 \
+    -f lavfi -i sine=frequency=510:sample_rate=48000:duration=6 \
+    -c:v libx265 -crf "$crf" -preset fast -pix_fmt yuv420p \
+    -x265-params log-level=error:pools=4 -tag:v hvc1 -c:a aac -b:a 96k "$name.mp4"
+done
+ffmpeg -f lavfi -i testsrc2=s=1280x720:r=30:d=20 -c:v libx264 -b:v 14M LabsCancel.mp4
+```
+
+- `testNoSmallerCopyAlert` uses LabsCompact.mp4. Check dismissal, background
+  and return, the lowest setting and the original alone in Library.
+- `testSmallerFileAfterNoReduction` uses LabsPreset.mp4. Explicitly change
+  the setting, create one copy, then relaunch and play it.
+- `testCancelSmallerVideo` uses LabsCancel.mp4. Cancel without an alert or a copy.
+
 ## Candidate and commands
 
 Use Node 24 and the existing installed Xcode, CocoaPods, Android SDK/JDK and Google Chrome. This code never installs a toolchain, downloads a browser, grants microphone access, chooses a phone, signs for distribution or requests a provider. `npm ci` and Gradle are offline; missing cached inputs fail. CocoaPods uses the existing local installation with no repo update; missing pods may still need registry access and must fail under any existing network denial.

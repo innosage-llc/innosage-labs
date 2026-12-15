@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { ActionButton } from './ActionButton';
 import { ChoiceMark } from './device-voice/ChoiceMark';
 import { DetailShell } from './DetailShell';
@@ -26,17 +26,19 @@ export function SmallerVideo({ clip, service, close, onCreated, busy, setBusy }:
   const [error, setError] = useState('');
   const [percent, setPercent] = useState(0);
   const [cancelling, setCancelling] = useState(false);
-  const job = useRef(false);
+  const job = useRef<{ cancelled: boolean } | null>(null);
+  const didNotShrink = useRef(new Set<number>());
   useEffect(() => () => {
     if (job.current) {
-      job.current = false;
+      job.current = null;
       service.cancelSmallerVideo(clip.id);
     }
   }, [clip.id, service]);
 
   async function create() {
     if (job.current) return;
-    job.current = true;
+    const attempt = { cancelled: false };
+    job.current = attempt;
     setBusy(true);
     setPercent(0);
     setCancelling(false);
@@ -44,39 +46,58 @@ export function SmallerVideo({ clip, service, close, onCreated, busy, setBusy }:
     const timer = setInterval(() => {
       if (job.current) setPercent(service.smallerVideoProgress(clip.id));
     }, 350);
+    let copy: InterviewVideo | { error: string };
     try {
-      const copy = await service.createSmallerVideo(clip.id, profile.bits);
-      if (!job.current) return;
-      if ('error' in copy) {
-        if (copy.error === 'cancelled') return;
-        if (copy.error === 'notSmaller') {
-          setError('This setting did not reduce the file size. No copy was saved.');
-          return;
-        }
-        throw new Error();
-      }
-      if (copy.id === clip.id || !isInterviewVideo(copy)) throw new Error();
-      onCreated(copy);
+      copy = await service.createSmallerVideo(clip.id, profile.bits);
     } catch {
-      if (job.current) setError('Could not create a smaller video. Check device storage and try again. The original is unchanged.');
+      copy = { error: 'failed' };
     } finally {
       clearInterval(timer);
-      if (job.current) setBusy(false);
-      job.current = false;
     }
+    if (job.current !== attempt) return;
+    job.current = null;
+    setBusy(false);
+
+    if ('error' in copy) {
+      if (attempt.cancelled || copy.error === 'cancelled') return;
+      if (copy.error === 'notSmaller') {
+        didNotShrink.current.add(profile.bits);
+        const next = profiles.find(p => p.bits < profile.bits && !didNotShrink.current.has(p.bits));
+        // Present once per completed job. Selecting a preset never starts a conversion.
+        Alert.alert('No copy saved',
+          'This setting didn’t reduce the file size. Your original video is unchanged.\n\n' +
+          (next ? `“${next.label}” may save space by reducing fine detail.`
+            : 'You can still play or share the original from the video screen.'),
+          next ? [
+            { text: 'Back to settings', style: 'cancel' },
+            { text: `Select ${next.label}`, onPress: () => setProfile(next) },
+          ] : [{ text: 'OK' }],
+          { cancelable: false });
+        return;
+      }
+    } else if (copy.id !== clip.id && isInterviewVideo(copy)) {
+      onCreated(copy);
+      return;
+    }
+    setError('Could not create a smaller video. Check device storage and try again. The original is unchanged.');
   }
   const body = [typography.body, { color: palette.onSurfaceVariant }];
   return <DetailShell title="Create a smaller video" backLabel="Back to video" compactBack onBack={close} backDisabled={busy}>
     <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
       {clip.sizeBytes ? <Text style={body}>Original · {videoSize(clip.sizeBytes)}</Text> : null}
-      <Text style={body}>The new MP4 will appear as a separate recording in your Library. The original stays unchanged.</Text>
+      <Text style={body}>If the MP4 is smaller, Recorder saves it as a separate video in your Library. The original stays unchanged.</Text>
       {busy ? <>
         <Text accessibilityLiveRegion="polite" style={[typography.title, { color: palette.onSurface }]}>
           {cancelling ? 'Cancelling…' : percent === 100 ? 'Saving to Library…' : 'Creating smaller video · ' + percent + '%'}
         </Text>
         <Text style={body}>Keep Recorder open. Processing stays on this device.</Text>
         <ActionButton title="Cancel conversion" variant="outlined" disabled={cancelling || percent === 100}
-          onPress={() => { setCancelling(true); service.cancelSmallerVideo(clip.id); }} />
+          onPress={() => {
+            if (!job.current || job.current.cancelled) return;
+            job.current.cancelled = true;
+            setCancelling(true);
+            service.cancelSmallerVideo(clip.id);
+          }} />
       </> : <>
         <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>Video quality</Text>
         <View accessibilityRole="radiogroup" style={{ gap: spacing.xs }}>

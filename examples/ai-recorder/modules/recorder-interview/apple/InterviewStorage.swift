@@ -264,9 +264,7 @@ struct InterviewStorage {
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("smaller-" + file.lastPathComponent)
     defer { try? FileManager.default.removeItem(at: temporary) }
     try await job.encode(source.url, to: temporary, bitsPerPixel: bitsPerPixel)
-    guard let amount = try SavedInterview.regularSize(temporary), amount > 0, amount < bytes else {
-      throw SmallerVideoFailure.notSmaller
-    }
+    try job.checkSize(SavedInterview.regularSize(temporary), original: bytes)
     try SavedInterview.markAudio(source.hasAudio, at: temporary)
     try SavedInterview.markCopy(of: bytes, at: temporary)
     try job.update(100)

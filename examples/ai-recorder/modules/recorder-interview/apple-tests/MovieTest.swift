@@ -33,6 +33,27 @@ struct MovieTest {
   }
 
   static func checkSmaller(_ root: URL, id: String) async throws {
+    let sizeCheck = SmallerVideoJob()
+    let originalBytes: Int64 = 5_000_000_000
+    try sizeCheck.checkSize(originalBytes - 1, original: originalBytes)
+    for size in [originalBytes, originalBytes + 1] {
+      do {
+        try sizeCheck.checkSize(size, original: originalBytes)
+        fatalError("reported success without a reduction")
+      } catch SmallerVideoFailure.notSmaller {}
+    }
+    for size: Int64? in [nil, 0] {
+      do {
+        try sizeCheck.checkSize(size, original: originalBytes)
+        fatalError("accepted missing or empty output")
+      } catch SmallerVideoFailure.encoder {}
+    }
+    sizeCheck.cancel()
+    do {
+      try sizeCheck.checkSize(originalBytes, original: originalBytes)
+      fatalError("reported no reduction after cancellation")
+    } catch SmallerVideoFailure.cancelled {}
+
     let profiles = try [1.5, 2, 2.5].map { try SmallerVideoJob.compressionOptions($0, pixels: 1280 * 720) }
     let qualities = profiles.map { $0[0].1[AVVideoQualityKey] as! Double }
     precondition(qualities[0] < qualities[1] && qualities[1] == 0.50 && qualities[1] < qualities[2])

@@ -20,6 +20,13 @@ final class SmallerVideoJob {
     }
   }
 
+  func checkSize(_ candidate: Int64?, original: Int64) throws {
+    // Cancellation can arrive while the writer is finishing the MP4.
+    try update(99)
+    guard let candidate, candidate > 0 else { throw SmallerVideoFailure.encoder }
+    guard candidate < original else { throw SmallerVideoFailure.notSmaller }
+  }
+
   // Only drop repeats of exact video-range NV12 black, never a dark picture.
   // Compare only active pixels. The decoder can leave padding at row ends.
   static func black(_ image: CVPixelBuffer) -> Bool {
