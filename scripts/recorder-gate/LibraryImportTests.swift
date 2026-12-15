@@ -7,6 +7,10 @@ final class LibraryImportTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        launchLibrary()
+    }
+
+    private func launchLibrary() {
         app.launchEnvironment["RECORDER_LIBRARY_OFFLINE_RUN"] = UUID().uuidString
         app.launch()
         let tab = app.buttons.matching(NSPredicate(format: "label IN %@", ["Library", "folder"])).firstMatch
@@ -76,6 +80,110 @@ final class LibraryImportTests: XCTestCase {
         }
     }
 
+    private func openSmallerSettings(_ filename: String) throws {
+        let source = matching(filename + ", Video recording", .button)
+        try XCTSkipUnless(source.waitForExistence(timeout: 5), "Requires the internal video fixture " + filename)
+        source.tap()
+        let smaller = app.buttons["Smaller video"].firstMatch
+        XCTAssertTrue(smaller.waitForExistence(timeout: 6))
+        if !smaller.isHittable { app.swipeUp() }
+        smaller.tap()
+    }
+
+    private func startConversion() {
+        let create = app.buttons["Create smaller video"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 6))
+        create.tap()
+    }
+
+    private func capture(_ name: String) {
+        // Wait for the system foreground transition before capturing the evidence.
+        sleep(1)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    // Use a short, already compact HEVC movie. Neither Balanced nor Smaller file can shrink it.
+    func testNoSmallerCopyAlert() throws {
+        try openSmallerSettings("LabsCompact.mp4")
+        startConversion()
+        let alert = app.alerts["No copy saved"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 45))
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Your original video is unchanged'")).firstMatch.exists)
+        XCTAssertEqual(app.alerts.count, 1)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(alert.buttons["Back to settings"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(app.alerts.count, 1)
+        capture("No copy saved")
+        alert.buttons["Back to settings"].tap()
+        XCTAssertTrue(app.buttons["Create smaller video"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["Create smaller video"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(app.alerts.count, 0)
+        app.descendants(matching: .any)["Smaller file"].firstMatch.tap()
+        startConversion()
+        XCTAssertTrue(alert.waitForExistence(timeout: 45))
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'play or share'")).firstMatch.exists)
+        XCTAssertFalse(alert.buttons["Select Smaller file"].exists)
+        alert.buttons["OK"].tap()
+        app.buttons["Back to video"].firstMatch.tap()
+        app.buttons["Back to Library"].firstMatch.tap()
+        XCTAssertTrue(matching("LabsCompact.mp4, Video recording", .button).waitForExistence(timeout: 5))
+        XCTAssertFalse(matching("Smaller copy, Video recording", .button).exists)
+    }
+
+    func testCancelSmallerVideo() throws {
+        try openSmallerSettings("LabsCancel.mp4")
+        startConversion()
+        let cancel = app.buttons["Cancel conversion"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["Create smaller video"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(app.alerts.count, 0)
+        app.buttons["Back to video"].firstMatch.tap()
+        app.buttons["Back to Library"].firstMatch.tap()
+        XCTAssertFalse(matching("Smaller copy, Video recording", .button).exists)
+    }
+
+    // A middle-rate HEVC source that grows on Balanced but shrinks on Smaller file.
+    func testSmallerFileAfterNoReduction() throws {
+        try openSmallerSettings("LabsPreset.mp4")
+        startConversion()
+        let alert = app.alerts["No copy saved"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 45))
+        alert.buttons["Select Smaller file"].tap()
+        XCTAssertTrue(matching("Reduces fine detail", .staticText).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Create smaller video"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Cancel conversion"].exists)
+        XCTAssertEqual(app.alerts.count, 0)
+        startConversion()
+        XCTAssertTrue(matching("Smaller MP4", .staticText).waitForExistence(timeout: 45))
+        XCTAssertEqual(app.alerts.count, 0)
+        app.buttons["Back to Library"].firstMatch.tap()
+        let copies = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Smaller copy, Video recording'"))
+        XCTAssertTrue(copies.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertTrue(copies.firstMatch.label.contains("Just saved"))
+        capture("Smaller file saved")
+
+        app.terminate()
+        launchLibrary()
+        XCTAssertTrue(copies.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertTrue(matching("LabsPreset.mp4, Video recording", .button).exists)
+        copies.firstMatch.tap()
+        let play = app.buttons["Play video"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 6))
+        if !play.isHittable { app.swipeUp() }
+        play.tap()
+        XCTAssertTrue(app.buttons["Play/Pause"].firstMatch.wait(for: \.label, toEqual: "Pause", timeout: 5))
+        capture("Playback after relaunch")
+    }
+
     // On a fresh internal Simulator, import a high-bitrate synthetic LabsSmallerSource.mp4
     // followed by 24 short LabsNewer.mp4 videos. The ordinary audio gate has neither.
     func testSmallerCopyVisibleOnReturn() throws {
@@ -95,6 +203,7 @@ final class LibraryImportTests: XCTestCase {
             button.tap()
         }
         XCTAssertTrue(matching("Smaller MP4", .staticText).waitForExistence(timeout: 45))
+        XCTAssertEqual(app.alerts.count, 0)
         // Inspect the new copy for longer than the transient Library highlight.
         sleep(6)
         app.buttons["Back to Library"].firstMatch.tap()
