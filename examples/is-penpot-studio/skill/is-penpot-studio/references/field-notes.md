@@ -60,7 +60,9 @@ you the proposal link with a short explanation.
     Return the same page link                  Return the new board link
 ```
 
-Choose **9** to review this walkthrough in chat. For a reproducible Simulator
+Choose **Learn the Studio workflow with Field Notes** to review these
+requests in chat. To design the first feature from a brief, use the
+[blank-project example](first-feature.md). For a reproducible Simulator
 exercise, use the [Field Notes SwiftUI fixture](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-penpot-studio/verification).
 See [file index and proposal routing](canvas.md#use-the-file-index) and
 [latest-main capture](ios-snapshot.md#keep-the-latest-main-page-current) for

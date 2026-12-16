@@ -26,10 +26,17 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 8. 将 iOS 应用界面快照导入 Penpot
 9. 将 Android 应用界面快照导入 Penpot
 10. 用 Field Notes 学习快照与设计提案
+11. 设计应用或功能
 
 回复编号就能开始。以后输入 `$is-penpot-studio` 可以再次打开菜单，也可以直接说「用 Penpot Studio 给这份月报做两个版式」。如果 [Codex 的 Skill 列表](https://developers.openai.com/codex/skills/)里还没出现它，请重启 Codex。
 
 上面的提示词使用 `main` 分支。试用待合并的版本或本地副本时，把 GitHub 目录链接或本地路径发给 Codex，告诉它「按这个版本的 [llms.txt](llms.txt) 安装或更新，完成后显示中文菜单」。
+
+## 设计应用或功能
+
+选择 **11**，从需求开始设计新应用或功能，也可以把已有应用做成可编辑的 Penpot 设计稿。说明用户要完成的主要任务、目标平台和现有资料。新建设计文件时，请连接目标 Penpot 项目。已有应用可以提供具体界面、代码或 Storybook。[应用设计流程](skill/is-penpot-studio/references/app-design.md)
+
+想从空项目开始，可以试试 [Field Notes 的第一个功能](skill/is-penpot-studio/references/first-feature.md)。
 
 ## 捕捉当前应用界面
 

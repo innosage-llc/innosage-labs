@@ -29,7 +29,9 @@ Resolve the feature design page in the same file from the index and its live
 boards. A unique match is enough to proceed through the kit's review workflow.
 Ask for the page only if the request and the file leave multiple plausible
 destinations. Add the proposal beside the existing design on that feature
-page. Return the proposal board link, the change it makes and the runtime
+page. If the feature has no editable page, follow the
+[app design workflow](app-design.md#resolve-the-design-destination). Return
+the proposal board link, the change it makes and the runtime
 board it responds to. Put any commentary in the proposal or the reply.
 
 Before each design write, prepend
