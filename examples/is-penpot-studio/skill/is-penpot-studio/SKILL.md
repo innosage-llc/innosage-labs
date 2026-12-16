@@ -1,6 +1,6 @@
 ---
 name: is-penpot-studio
-description: Use Penpot Studio to browse connected files, compare or refine designs, implement or review a board, and capture or refresh a running iOS or Android app in Penpot. Also handles practice, setup, updates and connection checks.
+description: Use Penpot Studio to browse connected files, design an app or feature, compare or refine designs, implement or review a board, and capture or refresh a running iOS or Android app in Penpot. Also handles practice, setup, updates and connection checks.
 ---
 
 # Penpot Studio
@@ -31,6 +31,7 @@ Penpot Studio
 8. Capture an iOS app in Penpot
 9. Capture an Android app in Penpot
 10. Learn the Studio workflow with Field Notes
+11. Design an app or feature
 
 Reply with a number or describe your task. Try 1 or 10 without a Penpot connection.
 ```
@@ -50,6 +51,7 @@ Penpot Studio
 8. 将 iOS 应用界面快照导入 Penpot
 9. 将 Android 应用界面快照导入 Penpot
 10. 用 Field Notes 学习快照与设计提案
+11. 设计应用或功能
 
 回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1 或 10。
 ```
@@ -100,6 +102,12 @@ files is read-only by default. No menu selection is required.
    Explain how the same app file supports a runtime refresh and a design
    proposal. Show the two example requests and their destinations. This is an
    offline guide and makes no changes.
+11. **Design an app or feature.** Follow the [app design workflow](references/app-design.md)
+    for a new design from a brief or the first editable design from an app's
+    code, Storybook or approved screenshots. Direct design requests use this
+    route. Start with the user's journey and platform, resolve an editable
+    destination and use the official kit to build and review the work.
+    Return the design and handoff. Use 4 when asked to implement in code.
 
 ## Remote Penpot MCP only
 
@@ -128,7 +136,8 @@ For a capture or design task scoped to an open file, start with its
 [file index](references/canvas.md#use-the-file-index). Runtime snapshots are
 read-only evidence for design tasks. For a proposal, check the
 [matching feature page](references/canvas.md#propose-from-a-runtime-snapshot)
-in the same file before adding a board.
+in the same file before adding a board. With no editable feature page, use
+the [app design workflow](references/app-design.md#resolve-the-design-destination).
 
 Before presenting a proposal that adds or changes a control, complete the
 [control review](references/canvas.md#review-interactive-controls). Use the

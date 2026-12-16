@@ -26,10 +26,17 @@ Codex previews the changes, installs the official Penpot AI Kit and reads the me
 8. Capture an iOS app in Penpot
 9. Capture an Android app in Penpot
 10. Learn the Studio workflow with Field Notes
+11. Design an app or feature
 
 Reply with a number. Later, type `$is-penpot-studio` to reopen the menu or go straight to a task like “Use Penpot Studio to compare two layouts for this monthly report.” If the skill doesn’t appear in the [Codex skill list](https://developers.openai.com/codex/skills/), restart Codex.
 
 The prompt uses `main`. To try a pull request or a local copy, give Codex the GitHub folder link or local path and ask it to follow [llms.txt](llms.txt) from that exact revision, then show the menu.
+
+## Design an app or feature
+
+Choose **11** for a new app or feature, or to build an editable Penpot design from an existing app. Share the main user journey, target platform and the source you have. For a new file, connect the intended Penpot project. For an existing app, include the view or component and the code or Storybook reference. [App design workflow](skill/is-penpot-studio/references/app-design.md)
+
+Try a complete first feature in a blank project with the [Field Notes design example](skill/is-penpot-studio/references/first-feature.md).
 
 ## Capture the current app UI
 

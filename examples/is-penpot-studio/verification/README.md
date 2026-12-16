@@ -1,4 +1,6 @@
-# Check an iOS snapshot and refresh with Field Notes
+# Verify Penpot Studio with the example apps
+
+## iOS snapshot and refresh with Field Notes
 
 Field Notes is a small SwiftUI fixture with an empty library, a populated
 library and a note detail. It uses only synthetic content. The fixture
@@ -6,11 +8,11 @@ targets iOS 17 or newer and builds with Xcode's Simulator SDK.
 
 For the file layout and the two example Studio requests, start with the
 [Field Notes how-to](../skill/is-penpot-studio/references/field-notes.md), also
-available as menu item **9**. This two-build exercise uses a separate fixture
-snapshot page with artifact IDs. Use a verified Git commit for
-`iOS · Latest main`.
+available as **Learn the Studio workflow with Field Notes** in the menu.
+This two-build exercise uses a separate fixture snapshot page with artifact
+IDs. Use a verified Git commit for `iOS · Latest main`.
 
-## Build and capture
+### Build and capture
 
 Run from this directory with an empty temporary output directory.
 
@@ -40,7 +42,7 @@ Use a fresh install of the refresh build on the dedicated fixture
 simulator. Verify the installed executable against `Refresh.app/FieldNotes`
 when replacing the fixture in an existing Simulator.
 
-## Check the refresh
+### Check the refresh
 
 Capture the same two states. Build 2 shows **No field notes yet** and
 changes the Harbor walk time to 8:30. Relaunch with `-studioState detail`,
@@ -57,3 +59,22 @@ existing page ID. The final result should contain:
 
 Repeat preflight with the same build 2 requests. It should report an
 already published run. Open and verify again to recover the same result.
+
+## App design from a brief or source code
+
+For a blank project, follow the [Field Notes design example](../skill/is-penpot-studio/references/first-feature.md).
+In Penpot View mode, walk **Save a note** and **Retry a failed save**. Both
+paths should end at the saved list with the same observation.
+
+For an existing web app, use [Double Exposure](../../double-exposure)
+and a separate test project. From the Double Exposure directory, run
+`npm ci` and `QA_OUTPUT="$(mktemp -d)" npm run check:browser`.
+Use the app-design workflow to rebuild the angle controls as editable boards
+for 1440 × 900 and 390 × 844 viewports. Use the running app's stage as image
+artwork and compare the exported boards with the running view.
+
+At each width, use Tab to find the angle presets. Use Enter or Space to
+switch presets, then Tab to the slider and use Home and Right Arrow to reach
+1°. Check the focus ring and the angle readout. The mobile layout places the
+reveal button above the presets. The runtime keyboard order starts with the
+presets. Record the difference in the handoff.
