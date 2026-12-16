@@ -1,6 +1,6 @@
-import type { LibraryImportAction } from '../libraryImport';
+import type { LibraryPickerAction } from '../libraryImport';
 import { createContext, use, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
-import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { ActionButton } from './ActionButton';
 import { LibraryRecordingIcon } from './library-icons';
 import type { CapturePhase } from './navigation';
@@ -25,7 +25,8 @@ export type LibraryViewProps = {
   phase: CapturePhase;
   /** Most recently saved capture during the Record-to-Library handoff. */
   highlightedUri?: string;
-  importAction?: LibraryImportAction;
+  importAction: LibraryPickerAction;
+  offersVideoImport: boolean;
   onOpenRecording: (uri: string) => void;
 };
 
@@ -47,11 +48,10 @@ function groupByDay(recordings: readonly RecordingSummary[]): LibraryItem[] {
 }
 
 export function LibraryView({
-  ref, recordings, phase, highlightedUri, importAction, onOpenRecording,
+  ref, recordings, phase, highlightedUri, importAction, offersVideoImport, onOpenRecording,
 }: LibraryViewProps) {
   const { palette, spacing, typography } = useTheme();
   const { fontScale } = useWindowDimensions();
-  const ios = Platform.OS === 'ios';
   const tabBarHeight = use(LibraryTabBarHeightContext);
   const hasOverlay = tabBarHeight > 0;
   const largeText = fontScale >= 1.3;
@@ -92,7 +92,10 @@ export function LibraryView({
       automaticallyAdjustContentInsets={hasOverlay ? false : undefined}
       automaticallyAdjustsScrollIndicatorInsets={hasOverlay ? false : undefined}
       scrollIndicatorInsets={hasOverlay ? { bottom: tabBarHeight } : undefined}
-      contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg + tabBarHeight }}
+      contentContainerStyle={[
+        { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg + tabBarHeight },
+        !data.length && { flexGrow: 1, paddingTop: spacing.lg },
+      ]}
       keyExtractor={item => item.key}
       onLayout={() => { listReady.current = true; }}
       onViewableItemsChanged={onViewableItemsChanged}
@@ -100,38 +103,20 @@ export function LibraryView({
         list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
       }}
       ListEmptyComponent={
-        ios && importAction ? (
-          <View style={{ paddingTop: spacing.xxxl, paddingHorizontal: spacing.md, alignItems: 'center', gap: spacing.md }}>
-            <Text accessibilityRole="header" style={[typography.heading, { color: palette.onSurface, textAlign: 'center' }]}>
-              Your recordings live here
-            </Text>
-            <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-              Import an audio or video file, or go to Record to make your first recording.
-            </Text>
-            <View style={{ marginTop: spacing.sm, alignSelf: largeText ? 'stretch' : 'center' }}>
-              <ActionButton
-                title={importAction.label}
-                accessibilityLabel={importAction.label}
-                icon="download"
-                variant="primary"
-                fullWidth={largeText}
-                disabled={importAction.disabled}
-                onPress={importAction.onPress}
-              />
-            </View>
+        <View style={{ flex: 1, paddingHorizontal: spacing.sm, alignItems: 'center', justifyContent: 'center', gap: spacing.sm }}>
+          <LibraryRecordingIcon empty />
+          <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface, textAlign: 'center' }]}>
+            No recordings yet
+          </Text>
+          <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
+            {offersVideoImport ? 'Import M4A audio or MP4 video.' : 'Import M4A audio or extract audio from a video.'}
+          </Text>
+          <View style={{ marginTop: spacing.lg, alignSelf: largeText ? 'stretch' : 'center' }}>
+            <ActionButton title={importAction.progressLabel ?? 'Add recordings'}
+              icon={importAction.progressLabel ? undefined : 'add'} variant="primaryContainer" fullWidth={largeText}
+              disabled={importAction.disabled} onPress={importAction.onPress} />
           </View>
-        ) : (
-          <View style={{ paddingTop: spacing.xxl, gap: spacing.sm }}>
-            <Text accessibilityRole="header" style={[typography.heading, { color: palette.text }]}>
-              {Platform.OS === 'web' ? 'No recordings yet' : 'Your recordings live here'}
-            </Text>
-            <Text style={[typography.body, { color: palette.muted }]}>
-              {Platform.OS === 'web'
-                ? 'Record a meeting in this browser or import an audio or video file.'
-                : 'Make a recording or import an audio or video file. Playback and transcript choices stay on this device.'}
-            </Text>
-          </View>
-        )
+        </View>
       }
       renderItem={({ item, index }) => {
         if (item.kind === 'day') {

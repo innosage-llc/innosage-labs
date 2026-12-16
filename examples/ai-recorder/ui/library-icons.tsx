@@ -7,12 +7,13 @@ export const libraryTileSize = 48;
 const barHeights = [8.875, 14.0625, 7.5, 16.625, 10.375];
 const videoWaveformScale = 0.625;
 
-export function LibraryRecordingIcon({ video }: { video: boolean }) {
+export function LibraryRecordingIcon({ video = false, empty = false }: { video?: boolean; empty?: boolean }) {
   const { mode, palette } = useTheme();
   const neutral = mode === 'light' ? '#646464' : palette.secondary;
   const scale = video ? videoWaveformScale : 1;
   const waveformWidth = 22 * scale;
   const markSize = video ? libraryCameraGlyphSize : waveformWidth;
+  const tileSize = empty ? 64 : libraryTileSize;
   return (
     <View
       pointerEvents="none"
@@ -20,15 +21,15 @@ export function LibraryRecordingIcon({ video }: { video: boolean }) {
       importantForAccessibility="no-hide-descendants"
       aria-hidden
       style={{
-        width: libraryTileSize,
-        height: libraryTileSize,
+        width: tileSize,
+        height: tileSize,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 10,
+        borderRadius: empty ? 12 : 10,
         borderCurve: 'continuous',
-        borderWidth: 1,
+        borderWidth: empty ? 0 : 1,
         borderColor: mode === 'light' ? '#E5E5E5' : palette.outlineVariant,
-        backgroundColor: mode === 'light' ? '#FFFFFF' : palette.surface,
+        backgroundColor: empty ? palette.surfaceContainer : mode === 'light' ? '#FFFFFF' : palette.surface,
       }}
     >
       <View style={{ width: markSize, height: markSize, justifyContent: 'center', direction: 'ltr' }}>

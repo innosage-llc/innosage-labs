@@ -169,10 +169,28 @@ test('each Library entry reaches the same Import decision and its local adapter'
     assert.ok(shared, platform + ' must resolve the shared Import policy');
     assert.doesNotMatch(shared, /\bPlatform\.(OS|select)\b/);
     const entry = files.get(resolve(root, platform === 'web' ? 'App.web.tsx' : 'App.tsx'));
-    assert.match(entry, /\blibraryImportAction\s*\(/, platform + ' Import action');
+    if (platform === 'web') assert.match(entry, /\blibraryImportAction\s*\(/, 'Web import action');
+    else {
+      assert.match(entry, /\blibraryImportAction\(phase,[^\n]*\n\s*importRecordings, \(\) => importAttempt\.current\?\.abort\(\)\)/);
+      assert.match(entry, /onPress: importAction\.onPress/);
+      assert.match(entry, /disabled: savingImportedVideo \|\| importAction\.disabled/);
+      assert.match(entry, /libraryImport=\{librarySummaries.length \? libraryImport : undefined\}/);
+      assert.match(entry, /importAction=\{libraryImport\}/);
+      assert.match(entry, /pickNativeImport\(recordings, !!saveVideo\)/);
+    }
     assert.match(entry, /\bimportLibraryMedia\s*\(/, platform + ' Import handler');
     assert.ok(files.has(resolve(root, platform === 'web' ? 'meetingLibrary.web.ts' : 'nativeSubtitleMedia.ts')));
   }
+});
+
+test('iOS Library reserves the Import target on the first layout, before SwiftUI measurement', () => {
+  const shell = readFileSync(resolve(root, 'ui/RootShell.ios.tsx'), 'utf8');
+  const host = shell.match(/<Host\b([^>]*)>([\s\S]*?accessibilityLabel\('Import files'\)[\s\S]*?)<\/Host>/);
+  assert.ok(host, 'populated Library Import host');
+  assert.doesNotMatch(host[1], /\bmatchContents\b/, 'measuring the button after mount shifts the header');
+  assert.match(shell, /const importTarget = \{ width: 48, height: 48 \}/);
+  assert.match(host[1], /style=\{importTarget\}/);
+  assert.match(host[2], /frame\(importTarget\)/);
 });
 
 test('Android picker renderer stays out of browser and Apple module graphs', () => {

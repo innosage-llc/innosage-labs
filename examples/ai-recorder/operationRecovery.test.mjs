@@ -575,7 +575,8 @@ test('the plain transcript editor never overwrites a formatted Android revision 
 
 test('upgrade copies preserve the source and open either a local plain revision or a fresh upload-consent screen', async () => {
   const component = await readFile(new URL('./App.tsx', import.meta.url), 'utf8');
-  const body = component.slice(component.indexOf('async function copyForTranscript('), component.indexOf('async function importAudio()'));
+  const start = component.indexOf('async function copyForTranscript(');
+  const body = component.slice(start, component.indexOf('\n  async function ', start));
   for (const [plainRevision, failCopy] of [[undefined, false], ['', false], ['edited text', false], ['edited text', true]]) {
     const initial = { 'one.m4a': 'audio', 'one.m4a.original.txt': 'original',
       'one.m4a.speakers.json': 'speakers', 'one.m4a.subtitle-offset-ms': '1979', 'one.m4a.rich-draft': 'formatted content', 'one.m4a.job': 'old job' };

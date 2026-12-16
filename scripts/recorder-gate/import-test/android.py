@@ -93,8 +93,8 @@ def launch():
     adb('shell','am','start','-W','-n',package+'/.MainActivity')
     tap('Library')
 
-def select(filename):
-    tap('Import audio')
+def select(filename, action='Import files'):
+    tap(action)
     # DocumentsUI initially shows Recent. Downloads also covers a retained picker location.
     current = nodes()
     if not any(n.get('text') == filename for n in current):
@@ -153,31 +153,32 @@ try:
     assert adb('shell','settings','get','global','airplane_mode_on') == '1'
     require_offline()
     launch()
-    assert len([n for n in nodes() if n.get('content-desc') == 'Import audio']) == 1
-    tap('Import audio',repeat=True)
+    assert not any(n.get('content-desc') == 'Import files' for n in nodes())
+    tap('Add recordings',repeat=True)
     assert any('documentsui' in n.get('package','') for n in nodes())
     adb('shell','input','keyevent','4')
-    find('Import audio')
+    find('Add recordings')
     assert not any('Import cancelled' in n.get('text','') for n in nodes())
-    select('Labs146Bad.m4a')
+    select('Labs146Bad.m4a', 'Add recordings')
     find('Choose a playable audio-only M4A file.')
-    select(forged)
+    select(forged, 'Add recordings')
     find('Choose a playable audio-only M4A file.')
-    select('Labs146Damaged.m4a')
+    select('Labs146Damaged.m4a', 'Add recordings')
     find('Choose a playable audio-only M4A file.')
     assert storage('inspect').get('count') == '0'
     # A sentinel occupies the empty recordings path until the simulated write failure.
     storage('block')
     try:
         launch()
-        select(label)
+        select(label, 'Add recordings')
         find('Could not import the audio. Check available storage and try again.')
     finally:
         storage('unblock')
     assert storage('inspect').get('count') == '0'
     launch()
-    select(label)
+    select(label, 'Add recordings')
     find(label,True)
+    find('Import files')
     (out/'library-android.png').write_bytes(run(['adb','-s',serial,'exec-out','screencap','-p']))
     first = storage('inspect')
     expected = hashlib.sha256(valid.read_bytes()).hexdigest()

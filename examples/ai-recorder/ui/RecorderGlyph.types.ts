@@ -2,6 +2,7 @@ export type RecorderGlyphName =
   | 'mic'
   | 'folder'
   | 'settings'
+  | 'add'
   | 'download'
   | 'audio_file'
   | 'recording_clock'
@@ -31,4 +32,5 @@ export const libraryGlyphSizes: Partial<Record<RecorderGlyphName, number>> = {
 export type RecorderGlyphProps = {
   name: RecorderGlyphName;
   color?: string;
+  size?: number;
 };

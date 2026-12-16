@@ -10,7 +10,7 @@ type Props = {
   onPress: () => void;
   disabled?: boolean;
   accessibilityLabel?: string;
-  variant?: 'primary' | 'tonal' | 'outlined' | 'text';
+  variant?: 'primary' | 'primaryContainer' | 'tonal' | 'outlined' | 'text';
   destructive?: boolean;
   fullWidth?: boolean;
   icon?: RecorderGlyphName;
@@ -19,19 +19,22 @@ type Props = {
 /** Android-native Material 3 action with a consistent 48dp minimum target. */
 export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', destructive = false, fullWidth = true, icon }: Props) {
   const { palette, mode, spacing } = useTheme();
-  const Component = variant === 'primary' ? MaterialButton
+  const filledContainer = variant === 'primaryContainer';
+  const filled = variant === 'primary' || filledContainer;
+  const filledInk = filledContainer ? palette.onPrimaryContainer : palette.onPrimary;
+  const Component = filled ? MaterialButton
     : variant === 'outlined' ? OutlinedButton
       : variant === 'text' ? TextButton : FilledTonalButton;
   const contentInk = disabled
     ? palette.onSurfaceVariant
-    : variant === 'primary'
-      ? palette.onPrimary
+    : filled
+      ? filledInk
       : variant === 'tonal'
         ? palette.onSecondaryContainer
         : destructive ? palette.danger : variant === 'outlined' ? palette.onSurface : palette.primary;
-  const colors = variant === 'primary' ? {
-    containerColor: palette.primary as ColorValue,
-    contentColor: palette.onPrimary as ColorValue,
+  const colors = filled ? {
+    containerColor: (filledContainer ? palette.primaryContainer : palette.primary) as ColorValue,
+    contentColor: filledInk as ColorValue,
     disabledContainerColor: palette.surfaceContainerHigh as ColorValue,
     disabledContentColor: palette.onSurfaceVariant as ColorValue,
   } : variant === 'tonal' ? {
@@ -47,17 +50,19 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
     disabledContentColor: palette.onSurfaceVariant as ColorValue,
   };
 
+  const labelStyle = filledContainer ? { fontSize: 15, fontWeight: '500' as const } : undefined;
   return <Host matchContents={{ vertical: true, horizontal: !fullWidth }} colorScheme={mode}
     style={{ width: fullWidth ? '100%' : undefined, alignSelf: fullWidth ? 'stretch' : 'flex-start', minHeight: 48 }}>
     <Component enabled={!disabled} onClick={onPress} colors={colors}
-      modifiers={[defaultMinSize({ minHeight: 48 }), ...(fullWidth ? [fillMaxWidth()] : []), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : [])]}>
+      contentPadding={filledContainer ? { start: spacing.xxl, end: spacing.xxl, top: spacing.sm, bottom: spacing.sm } : undefined}
+      modifiers={[...(filledContainer ? [] : [defaultMinSize({ minHeight: 48 })]), ...(fullWidth ? [fillMaxWidth()] : []), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : [])]}>
       {icon ? (
         <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: spacing.sm }}>
-          <ComposeRecorderGlyph name={icon} color={contentInk} />
-          <Text>{title}</Text>
+          <ComposeRecorderGlyph name={icon} color={contentInk} size={filledContainer ? 16 : undefined} />
+          <Text style={labelStyle}>{title}</Text>
         </Row>
       ) : (
-        <Text>{title}</Text>
+        <Text style={labelStyle}>{title}</Text>
       )}
     </Component>
   </Host>;

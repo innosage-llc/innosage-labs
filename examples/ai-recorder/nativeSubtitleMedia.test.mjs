@@ -210,6 +210,19 @@ test('native picker uses the real remux, cleans failed cache writes, and retries
   assert.equal(f.files.size, before.size + 3);
 });
 
+test('a lost move reply after publishing an import reports success and retains one recording', async () => {
+  const f = launch();
+  const before = f.files.size;
+  f.loseMoveReply();
+  const result = await f.importMovie(false);
+  assert.equal(result.kind, 'saved');
+  const audio = 'file:///documents/recordings/' + result.id;
+  assert.ok(f.files.get(audio).length > 0);
+  assert.equal(f.files.get(audio + '.name'), 'media.mov');
+  assert.deepEqual(JSON.parse(f.files.get(audio + '.subtitle-offset-ms')), { offsetMs: 1936, durationMs: 6000 });
+  assert.equal(f.files.size, before + 3);
+});
+
 test('relaunch reclaims only the interrupted picker, stage and unpublished import, preserving a concurrent owner', async () => {
   const f = launch();
   const cache = 'file:///cache/DocumentPicker/';

@@ -79,9 +79,16 @@ test('a valid packet table and positive duration cannot substitute for a decoded
   assert.deepEqual(f.committed, []);
 });
 
-test('cancellation during decoding drops the selection and releases the attempt', async () => {
+test('Cancel import during decoding works with navigation locked and releases the attempt', async () => {
   const f = setup();
-  f.selection.probe = async () => { f.options.attempt.current.abort(); return { decoded: true }; };
+  f.selection.probe = async () => {
+    const action = libraryImportAction('importing', true, () => assert.fail('The import is already open'),
+      () => f.options.attempt.current.abort());
+    assert.equal(action.label, 'Cancel import');
+    assert.equal(action.disabled, false);
+    action.onPress();
+    return { decoded: true };
+  };
   assert.deepEqual(await f.run(), { kind: 'cancelled', message: '' });
   assert.deepEqual(f.committed, []);
   assert.deepEqual(f.busy, [true, false]);
@@ -100,6 +107,47 @@ test('failed write releases the slot, retry commits one original and keeps succe
   assert.match(result.id, /^Import-\d+-test-id\.m4a$/);
   assert.deepEqual(f.committed, [{ id: result.id, video: undefined, duration: 3000 }]);
   assert.deepEqual(f.busy, [true, false, true, false]);
+});
+
+test('the mobile picker saves M4A as audio and dispatches MP4 directly to the original-video adapter', async () => {
+  const audio = setup();
+  audio.options.saveVideo = () => assert.fail('M4A must use the verified audio path');
+  assert.equal((await audio.run()).kind, 'saved');
+  assert.equal(audio.committed.length, 1);
+
+  const video = setup('silent.MP4', movie('no-audio.mp4'));
+  video.selection.withAudioStage = () => assert.fail('MP4 import must keep the original video');
+  video.options.saveVideo = async selection => {
+    assert.equal(selection, video.selection);
+    return { id: 'local.mp4' };
+  };
+  assert.deepEqual(await video.run(), { kind: 'videoSaved', id: 'local.mp4', message: '' });
+  assert.deepEqual([video.committed, video.probed], [[], []]);
+  assert.equal(video.selection.disposed, true);
+});
+
+test('an invalid video or failed save leaves the picker ready to retry one video import', async () => {
+  const video = setup('movie.mp4', movie('recorder-priming.mp4'));
+  const picked = video.options.pick;
+  video.options.pick = async () => undefined;
+  video.options.saveVideo = () => assert.fail('Cancelled selection reached the video adapter');
+  assert.equal((await video.run()).kind, 'cancelled');
+  video.options.pick = picked;
+  video.options.saveVideo = async () => null;
+  assert.equal((await video.run()).kind, 'invalidVideo');
+  video.options.saveVideo = async () => { throw new Error('no space'); };
+  assert.equal((await video.run()).kind, 'videoSaveFailed');
+  const videos = [];
+  video.options.saveVideo = async ({ name }) => {
+    videos.push(name);
+    return { id: 'local.mp4' };
+  };
+  const [retry, repeat] = await Promise.all([video.run(), video.run()]);
+  assert.equal(retry.kind, 'videoSaved');
+  assert.equal(repeat, undefined);
+  assert.deepEqual(videos, ['movie.mp4']);
+  assert.deepEqual([video.committed, video.probed], [[], []]);
+  assert.equal(video.options.attempt.current, null);
 });
 
 test('MOV and fragmented MP4 pass the same extracted audio and timing through decode and save', async () => {

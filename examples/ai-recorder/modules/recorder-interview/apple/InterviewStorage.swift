@@ -190,8 +190,8 @@ struct InterviewStorage {
     let source = picker.appendingPathComponent(cacheName)
     guard Self.isDirectory(picker), let size = try SavedInterview.regularSize(source), size > 0 else { return nil }
     let asset = SavedInterview.asset(source)
-    let (playable, duration, tracks) = try await asset.load(.isPlayable, .duration, .tracks)
-    guard playable, duration.isNumeric, duration.seconds > 0,
+    guard let (playable, duration, tracks) = try? await asset.load(.isPlayable, .duration, .tracks),
+          playable, duration.isNumeric, duration.seconds > 0,
           tracks.contains(where: { $0.mediaType == .video }) else { return nil }
     try Self.createDirectory(saved)
     let to = saved.appendingPathComponent(UUID().uuidString + ext)

@@ -1,11 +1,11 @@
-import type { LibraryImportAction } from '../libraryImport';
+import type { LibraryImportAction, LibraryPickerAction } from '../libraryImport';
 // Android baseline. These are installed Material 3 components, not a custom tab bar.
 // The separate iOS candidate must supply its native adapter before enabling iOS.
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { DropdownMenu, DropdownMenuItem, Host, IconButton, NavigationBar, NavigationBarItem, Text, TopAppBar } from '@expo/ui/jetpack-compose';
-import { defaultMinSize, fillMaxWidth, height, semantics } from '@expo/ui/jetpack-compose/modifiers';
+import { DropdownMenu, DropdownMenuItem, FilledIconButton, Host, IconButton, NavigationBar, NavigationBarItem, Text, TextButton, TopAppBar } from '@expo/ui/jetpack-compose';
+import { defaultMinSize, fillMaxWidth, height, padding, semantics } from '@expo/ui/jetpack-compose/modifiers';
 import { ComposeRecorderGlyph } from './RecorderGlyph.android';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
@@ -29,6 +29,7 @@ export type AppHeaderProps = {
   leadingText?: string;
   confirmAction?: { label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean };
   libraryImport?: LibraryImportAction;
+  libraryPicker?: LibraryPickerAction;
   readerControls?: ReaderControls;
 };
 
@@ -50,8 +51,8 @@ function ReaderMenu({ commands, label = 'More transcript actions' }: { commands:
   </DropdownMenu>;
 }
 
-export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = false, quietTitle = false, compactRecording, libraryImport, readerControls }: AppHeaderProps) {
-  const { palette, mode } = useTheme();
+export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = false, quietTitle = false, compactRecording, libraryPicker, readerControls }: AppHeaderProps) {
+  const { palette, mode, spacing } = useTheme();
   const isRoot = !onBack && ['Record', 'Library', 'Settings'].includes(title);
   return <>
     <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} />
@@ -74,12 +75,18 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
             : isRoot ? <Text style={{ typography: 'headlineMedium' }}>{title}</Text>
             : quietTitle ? <Text style={{ typography: 'bodyLarge' }}>{title}</Text> : <Text>{title}</Text>}
         </TopAppBar.Title>
-        {libraryImport || readerControls ? <TopAppBar.Actions>
-          {libraryImport ? <IconButton enabled={!libraryImport.disabled} onClick={libraryImport.onPress}
-            modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }),
-              semantics({ contentDescription: libraryImport.label })]}>
-            <ComposeRecorderGlyph name="download" color={libraryImport.disabled ? palette.muted : palette.text} />
-          </IconButton> : null}
+        {libraryPicker || readerControls ? <TopAppBar.Actions>
+          {libraryPicker?.progressLabel ? <TextButton enabled={!libraryPicker.disabled} onClick={libraryPicker.onPress}
+            colors={{ contentColor: palette.primary, disabledContentColor: palette.onSurfaceVariant }}
+            modifiers={[defaultMinSize({ minHeight: 48 }), padding(0, 0, spacing.md, 0)]}>
+            <Text>{libraryPicker.progressLabel}</Text>
+          </TextButton> : libraryPicker ? <FilledIconButton enabled={!libraryPicker.disabled} onClick={libraryPicker.onPress}
+            colors={{ containerColor: palette.primaryContainer, contentColor: palette.onPrimaryContainer,
+              disabledContainerColor: palette.surfaceContainerHigh, disabledContentColor: palette.onSurfaceVariant }}
+            modifiers={[padding(0, 0, spacing.md, 0), semantics({ contentDescription: 'Import files' })]}>
+            <ComposeRecorderGlyph name="add" size={18}
+              color={libraryPicker.disabled ? palette.onSurfaceVariant : palette.onPrimaryContainer} />
+          </FilledIconButton> : null}
           {readerControls?.share ? <IconButton enabled={!readerControls.share.disabled} onClick={readerControls.share.onPress}
             modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: readerControls.share.label })]}>
             <ComposeRecorderGlyph name="share" color={palette.onSurface} />

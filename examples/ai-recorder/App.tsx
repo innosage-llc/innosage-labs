@@ -35,7 +35,7 @@ import { ThemeProvider, useTheme } from './ui/theme';
 import { selectedService } from './ProAccess';
 import { services } from './ServiceConfig';
 import { Directory, File, Paths } from 'expo-file-system';
-import { importLibraryMedia, importSaved, libraryImportAction } from './libraryImport';
+import { importLibraryMedia, importSaved, libraryImportAction, type LibraryPickerAction } from './libraryImport';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
@@ -97,8 +97,8 @@ function RecorderScreen() {
     return durationSeconds === undefined ? summary : { ...summary, durationSeconds };
   }), [fileSummaries, recordingDurations]);
   const session = getCaptureSession();
-  const [savingVideo, setSavingVideo] = useState(false);
   const importAttempt = useRef<AbortController | null>(null);
+  const [savingImportedVideo, setSavingImportedVideo] = useState(false);
   useEffect(() => () => importAttempt.current?.abort(), []);
   const capture = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const latestCapture = capture.savedUri;
@@ -436,58 +436,36 @@ function RecorderScreen() {
     setEditDetailCopy(plainRevision !== undefined);
   }
 
-  async function importAudio() {
-    if (!recordings || session.getSnapshot().phase !== 'idle') return;
+  async function importRecordings() {
+    if (!recordings || !canNavigate || session.getSnapshot().phase !== 'idle') return;
+    const saveVideo = interview?.importVideo;
     const result = await importLibraryMedia({
-      attempt: importAttempt, pick: () => pickNativeImport(recordings), uuid: randomUUID,
+      attempt: importAttempt, pick: () => pickNativeImport(recordings, !!saveVideo), uuid: randomUUID,
+      saveVideo: saveVideo && (selection => {
+        setSavingImportedVideo(true);
+        return saveVideo(selection.cacheName, selection.name);
+      }),
       setBusy(busy) {
         setCapturePhase(busy ? 'importing' : 'idle');
         if (busy) {
           dispatchHandoff({ type: 'reset' });
           setMessage('');
+        } else {
+          setSavingImportedVideo(false);
         }
       },
     });
-    if (!result) return;
+    if (!result || result.kind === 'cancelled') return;
+    if (result.kind === 'videoSaved') {
+      parkPlayback();
+      setVideoDetailId(result.id);
+      return;
+    }
     if (result.kind === 'saved') {
       try { setFiles(listRecordings()); }
       catch { setMessage('Audio imported. Reopen Library to refresh the list.'); return; }
     }
     setMessage(result.message);
-  }
-
-  async function importVideo() {
-    if (!recordings || !interview?.importVideo || session.getSnapshot().phase !== 'idle' || importAttempt.current) return;
-    const controller = new AbortController();
-    importAttempt.current = controller;
-    setCapturePhase('importing');
-    setMessage('');
-    dispatchHandoff({ type: 'reset' });
-    let selection: Awaited<ReturnType<typeof pickNativeImport>>;
-    try {
-      selection = await pickNativeImport(recordings, true);
-      if (!selection || controller.signal.aborted) return;
-      if (!/\.(mp4|mov)$/i.test(selection.name) || !selection.media.size) {
-        setMessage('Choose a playable MP4 or MOV video.');
-        return;
-      }
-      // The picker has already copied the file. The private move is the commit point.
-      setSavingVideo(true);
-      const clip = await interview.importVideo(selection.cacheName, selection.name);
-      if (!clip) {
-        setMessage('Could not open this video. Choose a playable MP4 or MOV.');
-        return;
-      }
-      parkPlayback();
-      setVideoDetailId(clip.id);
-    } catch {
-      if (!controller.signal.aborted) setMessage('Could not import the video. Check available storage and try again.');
-    } finally {
-      try { selection?.dispose?.(); } catch { /* The picker copy may already have moved. */ }
-      importAttempt.current = null;
-      setSavingVideo(false);
-      setCapturePhase('idle');
-    }
   }
 
   async function prepareInterviewAudio(clip: InterviewVideo, source: string) {
@@ -699,9 +677,13 @@ function RecorderScreen() {
     seek.onValueChange(seconds);
     void finishSeek();
   }
-  const libraryImport = libraryImportAction(phase, !recordings, importAudio, () => importAttempt.current?.abort());
-  const videoImport = !!interview?.importVideo;
-  const emptyLibraryImport = !videoImport && Platform.OS === 'ios' && librarySummaries.length === 0;
+  const importAction = libraryImportAction(phase, !recordings || !canNavigate,
+    importRecordings, () => importAttempt.current?.abort());
+  const libraryImport: LibraryPickerAction = {
+    disabled: savingImportedVideo || importAction.disabled,
+    onPress: importAction.onPress,
+    progressLabel: savingImportedVideo ? 'Saving video…' : importAction.importing ? importAction.label : undefined,
+  };
   const deletingDetail = phase === 'deleting';
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };
 
@@ -710,15 +692,7 @@ function RecorderScreen() {
 
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
-      libraryImport={videoImport || emptyLibraryImport ? undefined : libraryImport}>
-      {destination === 'library' && videoImport ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.lg, gap: spacing.sm, paddingBottom: spacing.sm }}>
-          <ActionButton title={savingVideo ? 'Saving video…' : libraryImport.label} variant="outlined" fullWidth={false}
-            disabled={savingVideo || libraryImport.disabled} onPress={libraryImport.onPress} />
-          {!libraryImport.importing && <ActionButton title="Import video" variant="outlined" fullWidth={false}
-            disabled={libraryImport.disabled} onPress={importVideo} />}
-        </View>
-      ) : null}
+      libraryImport={librarySummaries.length ? libraryImport : undefined}>
       {destination === 'library' && interview?.error ?
         <Text accessibilityRole="alert" style={[typography.body, { color: palette.onErrorContainer, padding: spacing.md }]}>
           {interview.error}
@@ -829,7 +803,8 @@ function RecorderScreen() {
       </ScrollView> : <LibraryView
         ref={library}
         recordings={librarySummaries}
-        importAction={emptyLibraryImport ? libraryImport : undefined}
+        importAction={libraryImport}
+        offersVideoImport={!!interview?.importVideo}
         phase={phase}
         highlightedUri={handoff.request?.located ? handoff.request.uri : undefined}
         onOpenRecording={openRecording}

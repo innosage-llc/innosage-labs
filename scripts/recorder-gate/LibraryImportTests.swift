@@ -18,7 +18,12 @@ final class LibraryImportTests: XCTestCase {
         tab.tap()
     }
 
-    var action: XCUIElement { app.buttons["Import audio"] }
+    var addRecordings: XCUIElement { app.buttons["Add recordings"] }
+    var importFiles: XCUIElement { app.buttons["Import files"] }
+
+    var action: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["Add recordings", "Import files"])).firstMatch
+    }
 
     func matching(_ text: String, _ type: XCUIElement.ElementType = .any) -> XCUIElement {
         app.descendants(matching: type).matching(NSPredicate(format: "label BEGINSWITH[c] %@", text)).firstMatch
@@ -40,7 +45,8 @@ final class LibraryImportTests: XCTestCase {
     }
 
     func testCancelRepeatAndReject() {
-        XCTAssertEqual(app.buttons.matching(identifier: "Import audio").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "Add recordings").count, 1)
+        XCTAssertFalse(importFiles.exists)
         XCTAssertTrue(action.isHittable)
         let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = "Library import toolbar"
@@ -71,6 +77,11 @@ final class LibraryImportTests: XCTestCase {
     func testRetry() {
         select(tone)
         XCTAssertTrue(matching(tone, .button).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tone)).count, 1)
+        XCTAssertFalse(addRecordings.exists)
+        XCTAssertTrue(importFiles.isHittable)
+        XCTAssertGreaterThanOrEqual(importFiles.frame.width, 48)
+        XCTAssertGreaterThanOrEqual(importFiles.frame.height, 48)
     }
 
     func testMovieImports() {

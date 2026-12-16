@@ -81,7 +81,8 @@ async function commitAudio(directory: Directory, name: string, label: string, so
   video: ExtractedAudio | undefined, signal?: AbortSignal) {
   directory.create({ idempotent: true });
   const audio = new File(directory, name);
-  const pendingName = name + (name.startsWith('Import-') ? '.import.pending' : '.pending');
+  const importing = name.startsWith('Import-');
+  const pendingName = name + (importing ? '.import.pending' : '.pending');
   const pending = new File(directory, pendingName);
   const title = new File(directory, name + '.name');
   const offset = offsetFile(audio);
@@ -97,9 +98,12 @@ async function commitAudio(directory: Directory, name: string, label: string, so
     signal?.throwIfAborted();
     await pending.move(audio);
   } catch (error) {
-    // A native move may have committed before its result reached JS. Never
-    // remove the timing or label belonging to a published recording.
-    if (audio.exists) throw error;
+    // A native move may have committed before its result reached JS. Keep
+    // its sidecars and acknowledge an import so the user will not retry it.
+    if (audio.exists) {
+      if (importing) return;
+      throw error;
+    }
     for (const file of [title, offset, new File(directory, pendingName)]) {
       try { if (file.exists) file.delete(); } catch { /* Continue rolling back the other files. */ }
     }
@@ -145,7 +149,7 @@ function recoverPicker(marker: File) {
   marker.delete();
 }
 
-export async function pickNativeImport(directory: Directory, videoOnly = false): Promise<(ImportSelection & { cacheName: string }) | undefined> {
+export async function pickNativeImport(directory: Directory, offersVideo = false): Promise<(ImportSelection & { cacheName: string }) | undefined> {
   if (directory.uri !== new Directory(Paths.document, 'recordings').uri || picking) throw new Error('Import unavailable.');
   const marker = new File(Paths.document, 'recorder-import-picker-v1.json');
   picking = true;
@@ -164,7 +168,10 @@ export async function pickNativeImport(directory: Directory, videoOnly = false):
     recoverPending(directory);
     recoverPicker(marker);
     await marker.write(JSON.stringify(pickerCopies().map(file => file.name)));
-    const selection = await getDocumentAsync({ type: videoOnly ? ['video/mp4', 'video/quicktime'] : '*/*', copyToCacheDirectory: true });
+    const selection = await getDocumentAsync({
+      type: offersVideo ? ['audio/mp4', 'audio/x-m4a', 'video/mp4'] : '*/*',
+      copyToCacheDirectory: true,
+    });
     if (!selection.canceled) return selectedImport(directory, selection.assets[0], release);
   } catch (error) {
     release(true);

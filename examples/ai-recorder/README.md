@@ -43,9 +43,7 @@ All three settings keep the full duration and display resolution. Recorder holds
 
 ### Keep a video in Library on mobile
 
-On camera-enabled Android GitHub APKs and internal iOS TestFlight builds, choose **Library → Import video** and select a playable MP4 or MOV. Recorder keeps a private copy of the original on your device. Allow enough space for the file and any smaller copy. Open the video to play it or choose **Transcribe audio** to prepare supported audio locally. Sending audio requires confirmation.
-
-**Import audio** keeps only the sound and timing from a movie. If you previously used that option, select the source movie again using **Import video**. Existing audio and transcripts stay in place.
+On camera-enabled Android GitHub APKs and internal iOS TestFlight builds, open **Library** and choose **Add recordings** when it’s empty or **+** when it has recordings. Select a playable MP4 in the system picker to save and open a private original on your device. Allow enough space for the file and any smaller copy. Open the video to play it or choose **Transcribe audio** to prepare supported audio locally. Sending audio requires confirmation.
 
 For imported videos and camera recordings, choose **Smaller video → Create smaller video**. If the result is smaller, it opens as **Smaller copy**. Each item has its own **Transcribe audio** action. Keep Recorder open during conversion. On iOS, Balanced uses quality-based HEVC when supported and falls back to bitrate-based encoding. Low-motion scenes can take much less space than busy scenes. Recorder holds repeated exact black frames and checks that the saved audio timeline covers the original before adding a copy. Android uses Media3 with variable bitrate. Both keep the AAC track and reject outputs that are the same size or larger, or change the resolution. Native camera capture limits still apply. Movie playback, audio extraction and compression depend on the device codecs and the file’s tracks and edits.
 
@@ -355,10 +353,12 @@ Run `npm run test:transcript` and `npm run typecheck` for local protocol checks.
 
 ### Import a recording
 
-On Android, iOS or Web, open **Library → Import audio** and choose an audio-only
-M4A, or an MP4 or MOV with supported AAC audio. Recorder keeps the M4A bytes
-or extracts audio and subtitle timing from the video. It shows the source
-filename in Library. On Web, reopen in the same browser profile and origin.
+On Android and iOS, use **Add recordings** or **+** in **Library** and choose an
+audio-only M4A. On Web, choose **Library → Import audio**. Web’s audio importer
+and native builds that import audio only can also extract sound and subtitle
+timing from an MP4 or MOV with supported AAC audio. Recorder preserves the
+original M4A bytes and displays the source filename in Library. On Web, reopen
+in the same browser profile and origin.
 
 Import stays local, with no app-imposed file size limit. Allow space for
 temporary files and the saved audio. Large media indexes still need memory.
