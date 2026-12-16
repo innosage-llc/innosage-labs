@@ -4,13 +4,13 @@ const timestamp = '(?:\\d+:)?\\d+:\\d{2}(?:\\.\\d{1,3})?';
 const timedLine = new RegExp(`^\\[(${timestamp})(?:\\s*[-–]\\s*(${timestamp}))?\\]\\s*(.*)$`);
 
 /** Only a valid source time inside this loaded recording can become a seek action. */
-export function playableTranscriptTime(timestamp: string, duration?: number) {
+export function playableTranscriptTime(timestamp: string, duration?: number, offsetMs = 0) {
   if (duration === undefined || !Number.isFinite(duration) || duration <= 0) return;
   if (!/^(?:\d+:)?\d+:[0-5]\d(?:\.\d{1,3})?$/.test(timestamp)) return;
   const [seconds, minutes, hours] = timestamp.split(':').reverse().map(Number);
   if (hours !== undefined && minutes >= 60) return;
-  const time = seconds + minutes * 60 + (hours ?? 0) * 3600;
-  if (Number.isFinite(time) && time < duration) return time;
+  const time = seconds + minutes * 60 + (hours ?? 0) * 3600 + offsetMs / 1000;
+  if (Number.isFinite(time) && time >= 0 && time < duration) return time;
 }
 
 export function transcriptReaderBlocks(text: string): TranscriptBlock[] {

@@ -6,7 +6,7 @@
 
 A saved camera take has one local Library entry. Open the entry to play the original offline. On desktop Web switch between the screen and camera at the same position. Mobile captures one camera view. [GitHub Android APKs](./interview-camera/README.md) (Android 10+) and internal iOS TestFlight builds list saved MP4s and MOVs alongside audio using the shared interview model. A silent video is still playable. When audio is available, the existing transcription flow asks for confirmation before sending audio. Keep the original video local and available if transcription fails. Confirming deletion in video detail removes local audio and transcription data as well as the video. Shared exports and service copies remain separate.
 
-Video fullscreen retains the recording and playhead when returning to detail. On Android, the native exit button announces **Exit fullscreen** in the device language.
+Video fullscreen retains the recording and playhead when returning to detail. On Android, the native exit button announces **Exit fullscreen** in the device language. Native transcript cues use the saved audio-to-movie offset to seek on the video timeline.
 
 On internal iOS builds, **Library → Camera video → Transcribe audio** prepares an audio copy on demand for both new and previously saved takes. A leading gap before continuous AAC audio becomes the subtitle offset. The copy ends within the movie’s playback range. Reopening reuses the existing audio and transcript. [Native regression](../modules/recorder-interview/apple-tests/test_movie.py)
 

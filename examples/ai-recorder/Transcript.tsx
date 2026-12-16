@@ -13,6 +13,7 @@ import { randomUUID } from 'expo-crypto';
 import { draftTranscriptMarkdown, transcriptMarkdown } from './transcriptExport';
 import { canExportRecordingSubtitles } from './recordingSubtitles';
 import { exportRecordingSubtitles } from './exportRecordingSubtitles';
+import { recordingSubtitleTiming } from './recordingSubtitleTiming';
 import { File } from './recorderFiles';
 import * as SecureStore from './credentialStore';
 import { AppHeader } from './ui/AppChrome';
@@ -469,6 +470,16 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }
 
   const complete = job?.state === 'COMPLETED';
+  const videoTimingUri = videoDetail && complete ? recordingUri : undefined;
+  const [videoTiming, setVideoTiming] = useState<{ uri: string; offsetMs: number }>();
+  useEffect(() => {
+    if (!videoTimingUri) return;
+    let current = true;
+    void recordingSubtitleTiming(recording).then(timing => {
+      if (current) setVideoTiming(timing && { uri: videoTimingUri, offsetMs: timing.offsetMs });
+    }, () => { if (current) setVideoTiming(undefined); });
+    return () => { current = false; };
+  }, [recording, videoTimingUri]);
   const canGenerateSummary = !publicStore && !stagingInterviewBridge && complete && original.exists;
   const operationEnded = terminal.has(job?.state ?? '');
   async function readCommittedRevision() {
@@ -993,7 +1004,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   function renderTimeCue(start?: string, end?: string, trusted = true) {
     if (!start) return null;
     const label = end ? `${start} – ${end}` : start;
-    const time = trusted && !showOriginal ? playableTranscriptTime(start, workspace?.duration) : undefined;
+    // Native video transcript cues use the extracted audio clock. Markers and
+    // the player already use the movie clock.
+    const videoOffset = videoTiming?.uri === recordingUri ? videoTiming.offsetMs : undefined;
+    const offsetMs = videoDetail ? videoOffset : 0;
+    const time = trusted && !showOriginal && offsetMs !== undefined
+      ? playableTranscriptTime(start, workspace?.duration, offsetMs) : undefined;
     const seek = workspace?.seekTo;
     const caption = <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{label}</Text>;
     if (time === undefined || !seek) return <View style={{
