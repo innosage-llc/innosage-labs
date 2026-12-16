@@ -100,7 +100,7 @@ test('preflight protects the destination, required states and existing board ide
   let data
   const page = {
     id: pageId, name: spec.target.pageName, root: { children: [] },
-    getSharedPluginData: () => JSON.stringify(data),
+    getSharedPluginData: (_, key) => key === 'ios-snapshot' ? JSON.stringify(data) : null,
   }
   const penpotUtils = { getPageById: id => id === pageId ? page : null }
   const preflight = penpot => executeSnapshot('preflight', plan, {}, penpot, penpotUtils, {})
@@ -147,6 +147,37 @@ test('latest-main captures use a clean checkout at the live main commit and can 
   git('-C', 'build', 'push', 'origin', 'main')
   git('-C', 'build', 'checkout', '--detach', spec.app.revision)
   assert.throws(() => recheckSnapshotSource(specPath, manifestPath), /current origin\/main commit/)
+})
+
+test('Android uses emulator density and keeps Android and iOS destinations separate', async t => {
+  const { spec, prepare, request } = sample(t)
+  spec.platform = 'android'
+  spec.scale = 2.625
+  spec.target.pageName = 'Android · Latest main'
+  assert.throws(prepare, /Supply source.checkout/)
+  spec.target.pageName = 'iOS · Latest main'
+  assert.throws(prepare, /platform must match/)
+  spec.target.pageName = 'Field Notes runtime'
+  spec.target.pageId = pageId
+  assert.throws(() => {
+    spec.scale = 0
+    prepare()
+  }, /positive Android display scale/)
+  spec.scale = 2.625
+  const manifest = prepare()
+  assert.equal(manifest.platform, 'android')
+  assert.equal(manifest.states[0].scale, 2.625)
+  const page = { id: pageId, name: spec.target.pageName, root: { children: [] } }
+  const penpot = { currentFile: { id: fileId } }
+  const storage = {}
+  const preflight = () => request('00-preflight.js')(penpot, { getPageById: () => page }, storage)
+  const data = JSON.stringify({ appId: spec.app.id })
+  page.getSharedPluginData = (_, key) => key === 'ios-snapshot' ? data : null
+  await assert.rejects(preflight(), /platform must match the existing snapshot page/)
+  page.getSharedPluginData = (_, key) => key === 'android-snapshot' ? data : null
+  assert.equal((await preflight()).pageId, pageId)
+  assert.ok(storage.androidSnapshots[manifest.runId])
+  assert.equal(storage.iosSnapshots, undefined)
 })
 
 test('adopts a legacy runtime page in place and accepts refreshes from verified main only', async t => {
@@ -227,14 +258,17 @@ test('design writes reject a snapshot, a stale tab and a different file', () => 
   const check = guard(penpot)
   assert.equal(check(fileId, pageId, 'runtime-page'), page)
   assert.throws(() => check(fileId, pageId, pageId), /feature design page/)
-  page.name = 'iOS · Latest main'
-  assert.throws(() => check(fileId, pageId), /feature design page/)
-  page.name = 'Retitled snapshot page'
-  page.getSharedPluginData = () => '{"appId":"co.example.notes"}'
-  assert.throws(() => check(fileId, pageId), /feature design page/)
-  page.getSharedPluginData = () => null
-  index.getSharedPluginData = () => pageId
-  assert.throws(() => check(fileId, pageId), /feature design page/)
+  for (const [platform, label] of [['ios', 'iOS'], ['android', 'Android']]) {
+    page.name = label + ' · Latest main'
+    assert.throws(() => check(fileId, pageId), /feature design page/)
+    page.name = 'Retitled snapshot page'
+    page.getSharedPluginData = (_, key) => key === platform + '-snapshot' ? '{"appId":"co.example.notes"}' : null
+    assert.throws(() => check(fileId, pageId), /feature design page/)
+    page.getSharedPluginData = () => null
+    index.getSharedPluginData = (_, key) => key === platform + '-runtime-page' ? pageId : null
+    assert.throws(() => check(fileId, pageId), /feature design page/)
+    index.getSharedPluginData = () => null
+  }
   assert.throws(() => check(fileId, 'different-page'), /destination changed/)
   assert.throws(() => check('different-file', pageId), /destination changed/)
 })

@@ -5,10 +5,12 @@ function assertDesignPage(fileId, pageId, snapshotPageId) {
   if (!fileId || !pageId || file?.id !== fileId || page?.id !== pageId) {
     throw new Error('The Penpot design destination changed')
   }
-  if (page.id === snapshotPageId || page.name === 'iOS · Latest main' ||
-      page.getSharedPluginData('penpot-studio', 'ios-snapshot') || file.pages.some(candidate =>
-        candidate.name === '00 · Start here' &&
-        candidate.getSharedPluginData('penpot-studio', 'ios-runtime-page') === page.id)) {
+  const runtimePlatforms = ['ios', 'android']
+  if (page.id === snapshotPageId ||
+      ['iOS · Latest main', 'Android · Latest main'].includes(page.name) ||
+      runtimePlatforms.some(platform => page.getSharedPluginData('penpot-studio', platform + '-snapshot')) ||
+      file.pages.some(candidate => candidate.name === '00 · Start here' && runtimePlatforms.some(platform =>
+        candidate.getSharedPluginData('penpot-studio', platform + '-runtime-page') === page.id))) {
     throw new Error('Select the matching feature design page for the proposal')
   }
   return page

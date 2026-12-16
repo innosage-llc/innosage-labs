@@ -1,6 +1,6 @@
 ---
 name: is-penpot-studio
-description: Use Penpot Studio to browse connected files, compare or refine designs, implement or review a board, and capture or refresh a running iOS app in Penpot. Also handles practice, setup, updates and connection checks.
+description: Use Penpot Studio to browse connected files, compare or refine designs, implement or review a board, and capture or refresh a running iOS or Android app in Penpot. Also handles practice, setup, updates and connection checks.
 ---
 
 # Penpot Studio
@@ -29,9 +29,10 @@ Penpot Studio
 6. Update Penpot Studio and all required dependencies
 7. View Penpot connections
 8. Capture an iOS app in Penpot
-9. Learn the Studio workflow with Field Notes
+9. Capture an Android app in Penpot
+10. Learn the Studio workflow with Field Notes
 
-Reply with a number or describe your task. Try 1 or 9 without a Penpot connection.
+Reply with a number or describe your task. Try 1 or 10 without a Penpot connection.
 ```
 
 ### 简体中文
@@ -47,9 +48,10 @@ Penpot Studio
 6. 更新 Penpot Studio 和全部必需依赖
 7. 查看 Penpot 连接
 8. 将 iOS 应用界面快照导入 Penpot
-9. 用 Field Notes 学习快照与设计提案
+9. 将 Android 应用界面快照导入 Penpot
+10. 用 Field Notes 学习快照与设计提案
 
-回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1 或 9。
+回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1 或 10。
 ```
 
 ## Routes
@@ -89,7 +91,12 @@ files is read-only by default. No menu selection is required.
    the verified current `origin/main` build. Add its stable link to the file
    index when first publishing it or when asked to update the index. This
    route owns writes to app snapshot pages. Direct capture requests use it too.
-9. **Field Notes guide.** Read and show the [worked example](references/field-notes.md).
+9. **Capture Android.** Follow [Android app snapshots](references/android-snapshot.md)
+   to capture selected runtime states. Refresh `Android · Latest main` in place
+   from the verified current `origin/main` build. Add its stable link to the
+   file index when first publishing it or when asked to update the index.
+   Direct Android capture requests use this route.
+10. **Field Notes guide.** Read and show the [worked example](references/field-notes.md).
    Explain how the same app file supports a runtime refresh and a design
    proposal. Show the two example requests and their destinations. This is an
    offline guide and makes no changes.
