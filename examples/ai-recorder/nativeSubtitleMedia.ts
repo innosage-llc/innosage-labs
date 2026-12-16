@@ -99,7 +99,7 @@ async function commitAudio(directory: Directory, name: string, label: string, so
   } catch (error) {
     // A native move may have committed before its result reached JS. Never
     // remove the timing or label belonging to a published recording.
-    if (audio.exists) throw error;
+    if (audio.exists) return;
     for (const file of [title, offset, new File(directory, pendingName)]) {
       try { if (file.exists) file.delete(); } catch { /* Continue rolling back the other files. */ }
     }
@@ -145,7 +145,7 @@ function recoverPicker(marker: File) {
   marker.delete();
 }
 
-export async function pickNativeImport(directory: Directory, videoOnly = false): Promise<(ImportSelection & { cacheName: string }) | undefined> {
+export async function pickNativeImport(directory: Directory, offersVideo = false): Promise<(ImportSelection & { cacheName: string }) | undefined> {
   if (directory.uri !== new Directory(Paths.document, 'recordings').uri || picking) throw new Error('Import unavailable.');
   const marker = new File(Paths.document, 'recorder-import-picker-v1.json');
   picking = true;
@@ -164,7 +164,10 @@ export async function pickNativeImport(directory: Directory, videoOnly = false):
     recoverPending(directory);
     recoverPicker(marker);
     await marker.write(JSON.stringify(pickerCopies().map(file => file.name)));
-    const selection = await getDocumentAsync({ type: videoOnly ? ['video/mp4', 'video/quicktime'] : '*/*', copyToCacheDirectory: true });
+    const selection = await getDocumentAsync({
+      type: offersVideo ? ['audio/mp4', 'audio/x-m4a', 'video/mp4'] : '*/*',
+      copyToCacheDirectory: true,
+    });
     if (!selection.canceled) return selectedImport(directory, selection.assets[0], release);
   } catch (error) {
     release(true);

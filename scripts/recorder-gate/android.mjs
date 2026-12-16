@@ -81,7 +81,7 @@ export async function androidObservation({ command, asyncCommand, output, serial
       responsive: async signal => {
         const library = xmlControl(await tree(signal), 'Library'); requireThat(library, 'Library navigation missing');
         await read(signal,'shell', 'input', 'tap', String(library.x), String(library.y));
-        requireThat((await tree(signal)).includes('Your recordings live here'), 'Library navigation did not respond');
+        requireThat((await tree(signal)).includes('No recordings yet'), 'Library navigation did not respond');
         const record = xmlControl(await tree(signal), 'Record'); requireThat(record, 'Record navigation missing');
         await read(signal,'shell', 'input', 'tap', String(record.x), String(record.y));
         return !!xmlControl(await tree(signal), 'Start recording');

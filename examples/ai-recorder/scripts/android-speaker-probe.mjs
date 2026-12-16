@@ -425,7 +425,7 @@ async function journey([adbPort, serial, avd, pid, apk, output], detail = false)
     await forceStop();
     await launch();
     const empty = await readLibrary('initial-library');
-    requireThat(empty.includes('Your recordings live here') && !playLabels(empty).length && !captureRows(empty).length,
+    requireThat(empty.includes('No recordings yet') && !playLabels(empty).length && !captureRows(empty).length,
       'Use an empty task-only Recorder Library');
     await press(adb, empty, 'Record');
     const labels = new Map();

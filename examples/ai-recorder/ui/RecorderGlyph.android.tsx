@@ -21,6 +21,7 @@ const icons = {
   mic: MicIcon,
   folder: FolderIcon,
   settings: SettingsIcon,
+  add: require('../assets/recorder-glyphs/add.android.xml'),
   download: DownloadIcon,
   audio_file: AudioFileIcon,
   recording_clock: require('../assets/recorder-glyphs/recording_clock.android.xml'),
@@ -39,14 +40,13 @@ const icons = {
   delete: DeleteIcon,
 };
 
-export function ComposeRecorderGlyph({ name, color }: RecorderGlyphProps) {
+export function ComposeRecorderGlyph({ name, color, size = libraryGlyphSizes[name] ?? 24 }: RecorderGlyphProps) {
   const { palette } = useTheme();
-  const size = libraryGlyphSizes[name] ?? 24;
   return <Icon source={icons[name]} size={size} tint={color ?? palette.onSurfaceVariant} />;
 }
 
 export function RecorderGlyph(props: RecorderGlyphProps) {
-  const size = libraryGlyphSizes[props.name];
+  const size = props.size ?? libraryGlyphSizes[props.name];
   if (size !== undefined) {
     return <Host style={{ width: size, height: size }}><ComposeRecorderGlyph {...props} /></Host>;
   }

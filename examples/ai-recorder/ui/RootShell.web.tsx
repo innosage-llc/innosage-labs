@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useWindowDimensions } from 'react-native';
+import type { LibraryImportAction } from '../libraryImport';
 import { AppHeader, RootNavigation } from './AppChrome.web';
 import { ActionButton } from './ActionButton';
 import type { RootShellProps } from './RootShell';
@@ -8,7 +9,8 @@ import type { RootDestination } from './navigation';
 const compactBreakpoint = 768;
 const titles = { record: 'Record', library: 'Library', settings: 'Settings' } as const;
 
-type Props = RootShellProps & {
+type Props = Omit<RootShellProps, 'libraryImport'> & {
+  libraryImport?: LibraryImportAction;
   compactDetailBack?: { label: string; disabled: boolean; onPress(): void };
 };
 

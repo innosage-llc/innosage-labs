@@ -2,7 +2,9 @@ import { Host } from '@expo/ui';
 import { Button as SwiftButton, HStack, Text as SwiftText } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel as a11yLabel,
+  background,
   buttonStyle,
+  contentShape,
   disabled as disabledModifier,
   fixedSize,
   font,
@@ -10,17 +12,19 @@ import {
   frame,
   multilineTextAlignment,
   padding,
+  shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 
 type Props = { title: string; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
-  variant?: 'primary' | 'tonal' | 'outlined' | 'text'; fullWidth?: boolean; icon?: RecorderGlyphName };
+  variant?: 'primary' | 'primaryContainer' | 'tonal' | 'outlined' | 'text'; fullWidth?: boolean; icon?: RecorderGlyphName };
 
 export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true, icon }: Props) {
   const { mode, palette, spacing } = useTheme();
-  const swiftStyle = variant === 'primary'
+  const filledContainer = variant === 'primaryContainer';
+  const swiftStyle = filledContainer ? 'plain' : variant === 'primary'
     ? (disabled ? 'bordered' : 'borderedProminent')
     : variant === 'text'
       ? 'borderless'
@@ -29,7 +33,7 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
     ? palette.onSurfaceVariant
     : variant === 'primary'
       ? palette.onPrimary
-      : palette.primary;
+      : filledContainer ? palette.onPrimaryContainer : palette.primary;
   return (
     <Host
       matchContents={{ vertical: true, horizontal: !fullWidth }}
@@ -48,14 +52,18 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
         <HStack
           spacing={spacing.sm}
           modifiers={[
-            padding({ horizontal: spacing.md, vertical: spacing.xs }),
-            frame({ maxWidth: fullWidth ? Infinity : undefined, minHeight: 44 }),
+            padding({ horizontal: filledContainer ? spacing.xxl : spacing.md, vertical: filledContainer ? spacing.sm : spacing.xs }),
+            frame({ maxWidth: fullWidth ? Infinity : undefined, minHeight: filledContainer ? 48 : 44 }),
+            ...(filledContainer ? [
+              background(disabled ? palette.surfaceContainerHigh : palette.primaryContainer, shapes.capsule()),
+              contentShape(shapes.capsule()),
+            ] : []),
           ]}
         >
-          {icon ? <SwiftRecorderGlyph name={icon} color={contentColor} /> : null}
+          {icon ? <SwiftRecorderGlyph name={icon} color={contentColor} size={filledContainer ? 16 : undefined} /> : null}
           <SwiftText
             modifiers={[
-              font({ textStyle: 'body', weight: variant === 'primary' ? 'semibold' : 'medium' }),
+              font({ textStyle: filledContainer ? 'subheadline' : 'body', weight: variant === 'primary' ? 'semibold' : 'medium' }),
               foregroundStyle(contentColor),
               multilineTextAlignment('center'),
               fixedSize({ horizontal: false, vertical: true }),
