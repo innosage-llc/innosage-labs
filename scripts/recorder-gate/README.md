@@ -127,9 +127,11 @@ The iOS launcher creates a fresh task-named Simulator and records its UUID
 in `simulator.json` before booting. On success and handled failure it saves
 test evidence, then shuts down and deletes that exact device once test
 process exit is verified. Pass `--keep-ios-simulator true` to the local run or
-single-platform diagnostic to retain it for debugging. Check
-`result.json` for the cleanup outcome. A hard interruption can leave the
-recorded device for a subsequent manual review.
+single-platform diagnostic to retain it for debugging. The gate clears Xcode
+intermediates, indexes, and compiler caches after verified test process exit.
+It keeps the built app, test products, logs, and `.xcresult` bundles in the
+evidence directory. Check `result.json` for the cleanup outcomes. A hard
+interruption can leave the recorded device for a subsequent manual review.
 
 Below 40 GB available on the startup disk, the iOS launcher pauses before
 creating a device. An up-to-date is-clean-my-mac installation supplies a
@@ -159,7 +161,7 @@ node scripts/auto-merge-ci.mjs --repo innosage-llc/innosage-labs --pr <PR> --hea
 
 The review receipt contains `candidate` copied exactly from the prepared manifest, `decision: "PASS"`, `role: "independent-reviewer"`, the exact resolved Sol `model`, `effort: "high"`, and SHA-256 `catalog_sha256` / `report_sha256`. The accountable V5 lead must obtain and preserve the fresh complete same-host catalog, exact route and bounded read-only independent report on that tested integration revision, not author the review themselves. The parser checks binding/completeness; it is not an authentication or model-attestation service. Keep actual review evidence with the local receipt. Repository-required human approvals and platform protections remain mandatory. Draft PRs are rejected by the merge entry point.
 
-The controller creates a clean detached task worktree, runs applicable local CI first, then all affected startup gates. Before merge it rechecks that source revision/tree, initiating checkout head and current PR head/base still match. The final request is `PUT repos/innosage-llc/innosage-labs/pulls/<PR>/merge`, with `sha=<expected PR head>` and `merge_method=squash`. Observed base drift aborts. GitHub's ordinary API provides an atomic expected-head check, not an atomic expected-base parameter; the immediately preceding base read does not eliminate that API race. No actual merge may be used as a test. Worktrees/evidence are retained; cleanup is separate.
+The controller creates a clean detached task worktree, runs applicable local CI first, then all affected startup gates. Before merge it verifies the tested revision and tree, attempts to release the detached worktree, and rechecks the initiating checkout and current PR head/base. The final request is `PUT repos/innosage-llc/innosage-labs/pulls/<PR>/merge`, with `sha=<expected PR head>` and `merge_method=squash`. Observed base drift aborts. GitHub's ordinary API provides an atomic expected-head check, not an atomic expected-base parameter; the immediately preceding base read does not eliminate that API race. No actual merge may be used as a test.
 
 ## Gate behavior and evidence
 
@@ -167,7 +169,23 @@ The controller creates a clean detached task worktree, runs applicable local CI 
 - iOS generates only ignored native project/test files, builds the Simulator Release app and UI-test bundle, checks `main.jsbundle`, installs and launches the normal bundle ID. Scoped logging begins before launch. The host uses Darwin `CLOCK_UPTIME_RAW` to match XCTest's system uptime, not a Python process-relative timestamp. An attached XCTest requires successful accessibility samples of the actual SwiftUI Record control/foreground state across five monotonic seconds. Query duration and completed-sample gaps are capped at 1.5 seconds; a runner pause or stalled query fails, and a successful query must complete the window. The host independently validates the retained sample timeline, navigates Library/Record and retains a screenshot attachment. The external driver independently checks original PID continuity and fatal logs. Xcode test output/deadlines/cleanup are bounded; missing observation markers fail.
 - Web exports production files, freezes the hashed export in memory, and serves only loopback. Clean Chromium has crash/error/rejection/resource listeners installed before navigation. External requests are blocked, no microphone permission is granted, readiness is bounded to 30 seconds including navigation, and the actual shared Record screen must remain present for five monotonic seconds. Library/Record navigation and final instance/focus/control checks establish responsiveness. Desktop and 390px screenshots are hashed. A browser timeout, white/splash page or missing entry fails.
 
-Each fresh output directory retains platform `result.json`, complete artifact-file SHA-256 manifest, input hashes, command/exit/signal/duration logs, target/runtime, observation and PNG digests. The aggregate writes `startup-gate.json`; the local command writes `local-gate.json`; merge invocation writes `merge-gate.json`. No PASS is produced for missing platform results or interrupted commands. Raw logs/device UUIDs stay local and must be redacted before sharing. A synthetic fixture PASS is not a live result.
+Each fresh output directory retains platform `result.json`, complete artifact-file SHA-256 manifest, input hashes, command/exit/signal/duration logs, target/runtime, observation and PNG digests. The tested APK is saved as `android/app-release.apk`, and the Web export stays under `web/export`. The aggregate writes `startup-gate.json`; the local command writes `local-gate.json`; merge invocation writes `merge-gate.json`. No PASS is produced for missing platform results or interrupted commands. Raw logs/device UUIDs stay local and must be redacted before sharing. A synthetic fixture PASS is not a live result.
+
+Both commands write `workspace.json` with the exact temporary checkout path and
+cleanup outcome. They release the checkout after a completed run or a handled
+failure. An unverified process exit defers cleanup and leaves the checkout for
+inspection. A dirty or locked checkout is also left for review. The receipts
+report cleanup failures separately from test results. After a hard
+interruption, use the recorded path to check ownership, Git status, and active
+processes before removing the exact detached worktree.
+
+For ad hoc native checks and archive preparation, use a disposable build job
+and a job-specific DerivedData path. A workstation with `with-build-scratch`
+can hold the build and emulator under the same lease. Save signed archives,
+APKs, `.xcresult` bundles, and test evidence outside disposable build output.
+Release the archive preparation checkout and its dependency copies once the
+archive and evidence are verified. Preserve shared toolchain caches and
+active project worktrees.
 
 Local CI selects product checks by example folder. Changes under
 `examples/ai-recorder/` run Recorder's local tests, gate fixtures, and
@@ -189,7 +207,11 @@ cannot stand in for the local checks.
 
 ## Red controls and preview
 
-After the canonical command creates/installs dependencies in its retained exact candidate worktree, single-platform diagnostics can use:
+To prepare an exact candidate checkout for red controls, run the local gate
+with `--keep-source true` and use the `source` path in `workspace.json`.
+After the diagnostics finish, verify that the checkout and its processes are
+idle, then remove that exact checkout with `git worktree remove`. The
+single-platform commands are:
 
 ```sh
 node scripts/recorder-gate/platform.mjs --platform android --source <retained-candidate-source> --candidate /tmp/labs-candidate.json --output /tmp/android-red-new --android emulator-5554 --fault terminate

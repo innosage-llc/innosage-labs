@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { REPO, sameCandidate, validateCandidate, requireThat, changedPaths, writeJSON } from './recorder-gate/core.mjs';
 import { cli, root, git, run, clean, prepare, prSnapshot, assertSnapshot, checkout, sourceIdentity, loadCandidate, outDir } from './recorder-gate/host.mjs';
 import { localCI } from './recorder-gate/local-ci.mjs';
 import { aggregate } from './recorder-gate/aggregate.mjs';
+import { withCandidateWorktree } from './recorder-gate/workspace.mjs';
 
 export function reviewGate(review, candidate) {
   requireThat(review?.decision === 'PASS' && sameCandidate(review.candidate ?? {}, candidate), 'independent review missing or stale');
@@ -29,21 +29,23 @@ export async function mergeCandidate({ candidate, review, output, targets }, dep
   const initial = deps.snapshot(candidate.repo, candidate.pr);
   requireThat(initial.draft === false, 'draft or unknown PR readiness cannot merge');
   deps.assertSnapshot(candidate, initial);
-  const source = join(mkdtempSync(join(tmpdir(), 'labs-startup-')), 'source');
   const receipt = { candidate, review, status: 'FAIL', merge_attempted: false };
   try {
-    deps.checkout(candidate, source);
-    const paths = deps.paths(candidate); receipt.paths = paths;
-    receipt.ci = await deps.ci(source, paths, output);
-    requireThat(receipt.ci?.status === 'PASS', 'applicable local CI failed');
-    deps.sourceIdentity(source, candidate);
-    receipt.startup = await deps.aggregate({ source, candidate, paths, output, targets });
-    requireThat(receipt.startup?.status === 'PASS' && sameCandidate(receipt.startup.candidate ?? {}, candidate), 'startup gate incomplete or stale');
-    // Independently validate aggregate completeness at the merge boundary.
-    const { recorderImpact, PLATFORMS, validatePlatform } = await import('./recorder-gate/core.mjs');
-    const impact = recorderImpact(paths);
-    if (impact.affected) for (const p of PLATFORMS) validatePlatform(receipt.startup.platforms?.[p], candidate, p, impact);
-    deps.sourceIdentity(source, candidate); deps.clean(); requireThat(deps.head() === candidate.head, 'local head changed during gates');
+    await withCandidateWorktree({ output, receipt }, async ({ source, deferSourceCleanup }) => {
+      deps.checkout(candidate, source);
+      const paths = deps.paths(candidate); receipt.paths = paths;
+      receipt.ci = await deps.ci(source, paths, output);
+      requireThat(receipt.ci?.status === 'PASS', 'applicable local CI failed');
+      deps.sourceIdentity(source, candidate);
+      receipt.startup = await deps.aggregate({ source, candidate, paths, output, targets, deferSourceCleanup });
+      requireThat(receipt.startup?.status === 'PASS' && sameCandidate(receipt.startup.candidate ?? {}, candidate), 'startup gate incomplete or stale');
+      // Independently validate aggregate completeness before releasing the checkout.
+      const { recorderImpact, PLATFORMS, validatePlatform } = await import('./recorder-gate/core.mjs');
+      const impact = recorderImpact(paths);
+      if (impact.affected) for (const p of PLATFORMS) validatePlatform(receipt.startup.platforms?.[p], candidate, p, impact);
+      deps.sourceIdentity(source, candidate);
+    });
+    deps.clean(); requireThat(deps.head() === candidate.head, 'local head changed during gates');
     const current = deps.snapshot(candidate.repo, candidate.pr);
     requireThat(current.draft === false, 'PR became draft or readiness is unknown');
     deps.assertSnapshot(candidate, current);

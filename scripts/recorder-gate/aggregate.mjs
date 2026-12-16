@@ -4,7 +4,7 @@ import { PLATFORMS, recorderImpact, validatePlatform, writeJSON, requireThat } f
 import { clean } from './host.mjs';
 import { platformGate } from './platform.mjs';
 
-export async function aggregate({ source, candidate, paths, output, targets }, gate = platformGate) {
+export async function aggregate({ source, candidate, paths, output, targets, deferSourceCleanup }, gate = platformGate) {
   clean(source); const impact = recorderImpact(paths);
   const receipt = { candidate, impact, status: 'FAIL', platforms: {} };
   try {
@@ -13,7 +13,7 @@ export async function aggregate({ source, candidate, paths, output, targets }, g
       for (const platform of PLATFORMS) {
         const out = join(output, platform); mkdirSync(out, { recursive: true });
         try {
-          const result = await gate({ platform, source, candidate, output: out, targets, impact });
+          const result = await gate({ platform, source, candidate, output: out, targets, impact, deferSourceCleanup });
           validatePlatform(result, candidate, platform, impact); receipt.platforms[platform] = result;
         } catch (error) { receipt.platforms[platform] = { status: 'FAIL', error: error.message }; }
       }
