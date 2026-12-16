@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BUNDLE, artifact, observe, requireThat } from './core.mjs';
@@ -8,6 +8,39 @@ export function xmlControl(xml, label) {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const node = xml.match(new RegExp(`<node\\b[^>]*(?:text|content-desc)="${escaped}"[^>]*>`));
   return node ? visibleNodeCenter(node[0]) : null;
+}
+
+function packageStamp(path) {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat && [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
+export function buildAndroidApk({ build, packaged, output, deferSourceCleanup }) {
+  const previous = packageStamp(packaged);
+  let buildFailure;
+  try {
+    build();
+  } catch (error) {
+    // An interrupted build may still be writing the APK. The driver defers
+    // worktree cleanup for that case.
+    if (error.signal || error.code === 'ETIMEDOUT') throw error;
+    const current = packageStamp(packaged);
+    if (!current || current === previous) throw error;
+    buildFailure = error;
+  }
+
+  const saved = join(output, 'app-release.apk');
+  try {
+    requireThat(lstatSync(packaged).isFile(), 'Android APK must be a regular file');
+    copyFileSync(packaged, saved, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (existsSync(packaged)) {
+      deferSourceCleanup(`Could not retain the Android APK with the evidence. ${error.message}`);
+    }
+    if (!buildFailure) throw error;
+  }
+  if (buildFailure) throw buildFailure;
+  return saved;
 }
 
 function visibleNodeCenter(node) {

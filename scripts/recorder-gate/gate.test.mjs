@@ -1,17 +1,22 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, symlinkSync, existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { REPO, observe, changedPaths, recorderImpact, validatePlatform, artifact, writeJSON } from './core.mjs';
 import { main, mergeArguments, reviewGate } from '../auto-merge-ci.mjs';
-import { captureRows, xmlControl, confirmAndroidMonitor, hasSavedRecordingFeedback } from './android.mjs';
+import { buildAndroidApk, captureRows, xmlControl, confirmAndroidMonitor, hasSavedRecordingFeedback } from './android.mjs';
 import { aggregate } from './aggregate.mjs';
 import { run, integrationRevision, sourceIdentity } from './host.mjs';
 import { releaseConfig } from './web-release-config.mjs';
 import { criticalHTTP } from './web.mjs';
 import { platformGate } from './platform.mjs';
 import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
+import { releaseXcodeCaches, withCandidateWorktree } from './workspace.mjs';
+
+const fixtureRoot = mkdtempSync(join(tmpdir(), 'recorder-gate-fixtures-'));
+const fixtureDirectory = name => mkdtempSync(join(fixtureRoot, name));
+after(() => rmSync(fixtureRoot, { recursive: true, force: true }));
 
 const c = { repo: REPO, pr: 101, head: 'a'.repeat(40), base: 'b'.repeat(40), tested: 'c'.repeat(40), tree: 'd'.repeat(40) };
 const review = { candidate: c, decision: 'PASS', role: 'independent-reviewer', model: 'gpt-6.1-sol', effort: 'high', catalog_sha256: 'e'.repeat(64), report_sha256: 'f'.repeat(64) };
@@ -150,7 +155,7 @@ for (const failure of ['dead', 'restart', 'fatal', 'background', 'control disapp
 });
 
 test('artifact digest covers content and names, rejects symlinks and empty files', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'gate-artifact-')); writeFileSync(join(dir, 'a'), 'bundle');
+  const dir = fixtureDirectory('gate-artifact-'); writeFileSync(join(dir, 'a'), 'bundle');
   const first = artifact(dir).sha256; writeFileSync(join(dir, 'a'), 'changed'); assert.notEqual(artifact(dir).sha256, first);
   symlinkSync('a', join(dir, 'link')); assert.throws(() => artifact(dir), /symlink/);
 });
@@ -161,7 +166,7 @@ test('Android accessibility requires actual labelled control with positive visib
 });
 
 async function fixture(change = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'labs-merge-spy-')); const output = join(dir, 'evidence'); mkdirSync(output);
+  const dir = fixtureDirectory('labs-merge-spy-'); const output = join(dir, 'evidence'); mkdirSync(output);
   const cp = join(dir, 'candidate.json'), rp = join(dir, 'review.json'); writeJSON(cp, c); writeJSON(rp, review);
   const calls = []; const events = []; let snapshots = 0;
   const deps = {
@@ -181,6 +186,8 @@ async function fixture(change = {}) {
 }
 test('actual CLI controller makes exactly one repository/head-guarded merge request after gates', async () => {
   const f = await fixture(); assert.ifError(f.error); assert.deepEqual(f.events,['ci','platforms','merge']); assert.deepEqual(f.calls,[['api','--method','PUT',`repos/${REPO}/pulls/101/merge`,'-f',`sha=${c.head}`,'-f','merge_method=squash']]);
+  assert.equal(f.receipt.workspace.cleanup, 'removed');
+  assert.equal(existsSync(dirname(f.receipt.workspace.source)), false);
 });
 for (const platform of ['android','ios','web']) for (const kind of ['failed','missing','stale','incomplete']) test(`merge spy: zero calls for ${platform} ${kind}`, async () => {
   let result = green(platform);
@@ -192,6 +199,8 @@ for (const platform of ['android','ios','web']) for (const kind of ['failed','mi
 });
 for (const change of [{ ci:'FAIL' }, { ciThrows:true }, { aggregate:'FAIL' }, { aggregate:undefined, staleAggregate:true }, { drift:{ head:'0'.repeat(40) } }, { drift:{ base:'0'.repeat(40) } }]) test(`merge spy: zero calls for ${JSON.stringify(change)}`, async () => {
   const f = await fixture(change); assert.ok(f.error); assert.deepEqual(f.calls,[]);
+  assert.equal(f.receipt.workspace.cleanup, 'removed');
+  assert.equal(existsSync(dirname(f.receipt.workspace.source)), false);
 });
 test('unrelated change still runs applicable local CI and never bypasses a failing CI', async () => {
   const paths = ['examples/studio-workspace/src/model.ts'];
@@ -209,11 +218,159 @@ test('review receipts and platform receipts fail on stale head, wrong role and i
 });
 
 function repository() {
-  const source = mkdtempSync(join(tmpdir(),'labs-git-fixture-'));
+  const source = fixtureDirectory('labs-git-fixture-');
   const g = (...args) => run('git',['-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid',...args],{cwd:source,env:{GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}}).trim();
   g('init','-b','main');writeFileSync(join(source,'base'),'base');g('add','.');g('commit','-m','synthetic base');
   return { source,g };
 }
+
+test('candidate worktree cleanup removes ignored builds and preserves evidence and other worktrees', async () => {
+  const { source: repositoryPath, g } = repository();
+  writeFileSync(join(repositoryPath, '.gitignore'), 'build/\n');
+  g('add', '.gitignore'); g('commit', '-m', 'ignore fixture builds');
+  const output = fixtureDirectory('cleanup-evidence-');
+  const receipt = {};
+  await withCandidateWorktree({ output, receipt }, async ({ source }) => {
+    g('worktree', 'add', '--detach', source, 'HEAD');
+    mkdirSync(join(source, 'build'));
+    writeFileSync(join(source, 'build', 'object'), 'generated object');
+    writeFileSync(join(output, 'observation.json'), 'fixture evidence');
+  });
+  assert.equal(receipt.workspace.cleanup, 'removed');
+  assert.equal(existsSync(dirname(receipt.workspace.source)), false);
+  assert.equal(JSON.parse(readFileSync(join(output, 'workspace.json'), 'utf8')).cleanup, 'removed');
+  assert.equal(readFileSync(join(repositoryPath, 'base'), 'utf8'), 'base');
+  assert.equal(readFileSync(join(output, 'observation.json'), 'utf8'), 'fixture evidence');
+  assert.equal(g('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length, 1);
+});
+
+test('candidate worktree cleanup preserves unexpected local files for review', async t => {
+  const { g } = repository();
+  const output = fixtureDirectory('dirty-workspace-evidence-');
+  const receipt = {};
+  await withCandidateWorktree({ output, receipt }, async ({ source }) => {
+    g('worktree', 'add', '--detach', source, 'HEAD');
+    t.after(() => {
+      g('worktree', 'remove', '--force', source);
+      rmSync(dirname(source), { recursive: true, force: true });
+    });
+    writeFileSync(join(source, 'unexpected.txt'), 'local work');
+  });
+  assert.equal(receipt.workspace.cleanup, 'failed');
+  assert.equal(readFileSync(join(receipt.workspace.source, 'unexpected.txt'), 'utf8'), 'local work');
+});
+
+test('a partial checkout with unexpected files is retained', async t => {
+  const output = fixtureDirectory('partial-workspace-evidence-');
+  const receipt = {};
+  await assert.rejects(withCandidateWorktree({ output, receipt }, async ({ source }) => {
+    t.after(() => rmSync(dirname(source), { recursive: true, force: true }));
+    mkdirSync(source);
+    writeFileSync(join(source, 'diagnostic.log'), 'partial checkout diagnostic');
+    throw new Error('checkout failed');
+  }), /checkout failed/);
+  assert.equal(receipt.workspace.cleanup, 'failed');
+  assert.equal(readFileSync(join(receipt.workspace.source, 'diagnostic.log'), 'utf8'), 'partial checkout diagnostic');
+});
+
+test('retains Android APK bytes after cleanup on both completed and failed builds', async () => {
+  const { source: repositoryPath, g } = repository();
+  writeFileSync(join(repositoryPath, '.gitignore'), '*.apk\n');
+  g('add', '.gitignore'); g('commit', '-m', 'ignore fixture APKs');
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+  for (const failure of [null, new Error('Gradle reported failure after packaging')]) {
+    const output = fixtureDirectory('apk-evidence-');
+    const receipt = {};
+    const action = withCandidateWorktree({ output, receipt }, async ({ source, deferSourceCleanup }) => {
+      g('worktree', 'add', '--detach', source, 'HEAD');
+      const packaged = join(source, 'generated.apk');
+      buildAndroidApk({ packaged, output, deferSourceCleanup, build: () => {
+        writeFileSync(packaged, bytes);
+        if (failure) throw failure;
+      } });
+    });
+    if (failure) await assert.rejects(action, error => error === failure);
+    else await action;
+    assert.equal(receipt.workspace.cleanup, 'removed');
+    assert.equal(existsSync(receipt.workspace.source), false);
+    assert.deepEqual(readFileSync(join(output, 'app-release.apk')), bytes);
+  }
+});
+
+test('a failed Android APK copy keeps both the original APK and existing evidence', () => {
+  const source = fixtureDirectory('android-package-');
+  const output = fixtureDirectory('existing-apk-evidence-');
+  const packaged = join(source, 'generated.apk');
+  const retained = join(output, 'app-release.apk');
+  writeFileSync(retained, 'existing evidence');
+  const reasons = [];
+  assert.throws(() => buildAndroidApk({
+    packaged, output, deferSourceCleanup: reason => reasons.push(reason),
+    build: () => writeFileSync(packaged, 'generated APK'),
+  }), { code: 'EEXIST' });
+  assert.match(reasons.join('\n'), /Could not retain the Android APK/);
+  assert.equal(readFileSync(packaged, 'utf8'), 'generated APK');
+  assert.equal(readFileSync(retained, 'utf8'), 'existing evidence');
+});
+
+test('only the Android APK produced by a failed retry goes into its evidence', () => {
+  const source = fixtureDirectory('apk-retry-');
+  const output = fixtureDirectory('apk-retry-evidence-');
+  const packaged = join(source, 'generated.apk');
+  const retained = join(output, 'app-release.apk');
+  const buildFailure = new Error('Gradle reported failure');
+  const deferSourceCleanup = reason => assert.fail(reason);
+  writeFileSync(packaged, 'earlier APK');
+
+  assert.throws(() => buildAndroidApk({
+    packaged, output, deferSourceCleanup, build: () => { throw buildFailure; },
+  }), error => error === buildFailure);
+  assert.equal(existsSync(retained), false);
+  assert.equal(readFileSync(packaged, 'utf8'), 'earlier APK');
+
+  assert.throws(() => buildAndroidApk({
+    packaged, output, deferSourceCleanup, build: () => {
+      writeFileSync(packaged, 'new APK bytes');
+      throw buildFailure;
+    },
+  }), error => error === buildFailure);
+  assert.equal(readFileSync(retained, 'utf8'), 'new APK bytes');
+});
+
+test('explicit retention and interrupted CI keep candidate diagnostics available', async t => {
+  for (const keep of [true, false]) {
+    const output = fixtureDirectory('retained-workspace-');
+    const receipt = {};
+    const result = withCandidateWorktree({ output, receipt, keep }, async ({ source }) => {
+      t.after(() => rmSync(dirname(source), { recursive: true, force: true }));
+      mkdirSync(source);
+      if (!keep) throw Object.assign(new Error('interrupted'), { ciReceipt: { commands: [{ signal: 'SIGTERM' }] } });
+    });
+    if (keep) await result;
+    else await assert.rejects(result, /interrupted/);
+    assert.equal(receipt.workspace.cleanup, keep ? 'kept' : 'deferred');
+    assert.ok(existsSync(receipt.workspace.source));
+  }
+});
+
+test('Xcode cleanup keeps built apps, test products, and logs and leaves linked caches alone', () => {
+  const derived = fixtureDirectory('derived-');
+  const cache = join(derived, 'Build/Intermediates.noindex');
+  const cache2 = join(derived, 'SDKExplicitPrecompiledModules');
+  const products = join(derived, 'Build/Products');
+  const logs = join(derived, 'Logs');
+  for (const directory of [cache, cache2, products, logs]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(products, 'gate.xctestrun'), 'retained test product');
+  writeFileSync(join(logs, 'test.log'), 'retained test log');
+  releaseXcodeCaches(derived);
+  assert.equal(existsSync(cache), false);
+  assert.equal(existsSync(cache2), false);
+  assert.equal(readFileSync(join(products, 'gate.xctestrun'), 'utf8'), 'retained test product');
+  assert.equal(readFileSync(join(logs, 'test.log'), 'utf8'), 'retained test log');
+  symlinkSync(products, join(derived, 'ModuleCache.noindex'));
+  assert.throws(() => releaseXcodeCaches(derived), /Unexpected link in Xcode cache/);
+  assert.ok(existsSync(join(products, 'gate.xctestrun')));
+});
 test('exact integration commit combines base/head trees deterministically; clean wrong revision fails identity', () => {
   const {source,g}=repository();const initial=g('rev-parse','HEAD');
   g('switch','-c','topic');writeFileSync(join(source,'topic'),'topic');g('add','.');g('commit','-m','topic');const head=g('rev-parse','HEAD');
@@ -226,13 +383,13 @@ test('exact integration commit combines base/head trees deterministically; clean
 test('actual aggregator runs all three, collects failures and never accepts missing results; unrelated skip is explicit', async () => {
   const {source}=repository();
   for(const failing of [null,'android','ios','web']) {
-    const output=mkdtempSync(join(tmpdir(),'labs-aggregate-'));const called=[];
+    const output=fixtureDirectory('labs-aggregate-');const called=[];
     const action=aggregate({source,candidate:c,paths:['examples/ai-recorder/App.tsx'],output,targets:{}},async({platform})=>{called.push(platform);if(platform===failing)return undefined;return green(platform);});
     if(failing)await assert.rejects(action);else assert.equal((await action).status,'PASS');
     assert.deepEqual(called,['android','ios','web']);
     assert.equal(JSON.parse(readFileSync(join(output,'startup-gate.json'),'utf8')).status,failing?'FAIL':'PASS');
   }
-  const output=mkdtempSync(join(tmpdir(),'labs-aggregate-'));
+  const output=fixtureDirectory('labs-aggregate-');
   const result=await aggregate({source,candidate:c,paths:['examples/is-clean-my-mac/disk_watch.py','scripts/recorder-gate/core.mjs'],output},()=>{throw new Error('must skip');});
   assert.equal(result.status,'PASS');assert.equal(result.impact.affected,false);assert.match(result.impact.reason,/local CI/);
 });
@@ -254,7 +411,7 @@ test('actual platform entry points fail closed for absent native targets and una
   for(const name of ['app.json','package.json','package-lock.json'])writeFileSync(join(app,name),'{}');
   g('add','.');g('commit','-m','synthetic build inputs');const candidate={...c,tested:g('rev-parse','HEAD'),tree:g('rev-parse','HEAD^{tree}')};
   for(const platform of ['android','ios','web']) {
-    const output=mkdtempSync(join(tmpdir(),'labs-platform-missing-'));
+    const output=fixtureDirectory('labs-platform-missing-');
     await assert.rejects(platformGate({platform,source,candidate,output,targets:{}}));
     const result=JSON.parse(readFileSync(join(output,'result.json'),'utf8'));
     assert.equal(result.status,'FAIL');assert.equal(result.stage,platform==='web'?'build':'preflight');
@@ -277,7 +434,7 @@ test('asynchronous observation subprocess is cancelled by its enclosing deadline
 });
 test('compiled iOS sampling contract rejects runner pause, stalled query, disappearance, background and clock regressions',async()=>{
   const { parseAccessibility }=await import('./ios.mjs');
-  const root=new URL('.',import.meta.url).pathname;const dir=mkdtempSync(join(tmpdir(),'labs-swift-fixture-'));const exe=join(dir,'samples');
+  const root=new URL('.',import.meta.url).pathname;const dir=fixtureDirectory('labs-swift-fixture-');const exe=join(dir,'samples');
   run('xcrun',['swiftc','-module-cache-path',join(dir,'cache'),join(root,'StabilityWindow.swift'),join(root,'StabilityWindowFixture.swift'),'-o',exe]);
   assert.match(run(exe,['healthy']),/PASS healthy/);
   const healthy={ready_ms:100,stable_ms:5000,max_gap_ms:1500,observed_max_gap_ms:1000,samples_ms:[100,1100,2100,3100,4100,5100]};
@@ -311,7 +468,7 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   const { localCI } = await import('./local-ci.mjs');
   const source = '/fixture-source';
   const check = paths => {
-    const output = mkdtempSync(join(tmpdir(), 'labs-example-scope-'));
+    const output = fixtureDirectory('labs-example-scope-');
     return localCI(source, paths, output, {
       clean: () => {},
       run: (_command, _args, { onResult }) => {
@@ -369,7 +526,7 @@ test('over-budget synchronous probes and slow final probes make zero controller 
 });
 
 test('generated XCTest project has named products, startup and Settings Swift sources, application dependency and shared test scheme',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'labs-xcode-fixture-'));const project=join(dir,'AIRecorder.xcodeproj');const ruby=process.env.LABS85_RUBY??'ruby';
+  const dir=fixtureDirectory('labs-xcode-fixture-');const project=join(dir,'AIRecorder.xcodeproj');const ruby=process.env.LABS85_RUBY??'ruby';
   run(ruby,['-rxcodeproj','-e','p=Xcodeproj::Project.new(ARGV[0]);a=p.new_target(:application,"AIRecorder",:ios,"16.4");p.save;s=Xcodeproj::XCScheme.new;s.add_build_target(a);s.save_as(ARGV[0],"AIRecorder",true)',project]);
   run(ruby,[new URL('add-ios-test.rb',import.meta.url).pathname,project,new URL('StartupGateTests.swift',import.meta.url).pathname]);
   const inspected=JSON.parse(run(ruby,['-rxcodeproj','-rjson','-e','p=Xcodeproj::Project.open(ARGV[0]);t=p.targets.find{|x|x.name=="StartupGateUITests"};puts JSON.generate({products:t.build_configurations.map{|c|c.build_settings["PRODUCT_NAME"]},sources:t.source_build_phase.files_references.map(&:display_name).sort,dependencies:t.dependencies.size,scheme:File.read(File.join(ARGV[0],"xcshareddata/xcschemes/AIRecorder.xcscheme")).include?(t.uuid)})',project]));
@@ -391,7 +548,7 @@ test('iOS readiness origin is a shared kernel uptime and refuses invalid data', 
 
 
 test('a selected Staging archive promotes to its own Production Worker by commit and digest', t => {
-  const archive = mkdtempSync(join(tmpdir(), 'recorder-web-release-'));
+  const archive = fixtureDirectory('recorder-web-release-');
   t.after(() => rmSync(archive, { recursive: true, force: true }));
   const site = join(archive, 'site');
   mkdirSync(site);

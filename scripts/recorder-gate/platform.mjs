@@ -4,16 +4,17 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { artifact, sha, requireThat, writeJSON } from './core.mjs';
 import { run, runAsync, clean, cli, loadCandidate, outDir, appPath } from './host.mjs';
-import { androidObservation } from './android.mjs';
+import { androidObservation, buildAndroidApk } from './android.mjs';
 import { iosObservation } from './ios.mjs';
 import { webObservation } from './web.mjs';
 import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
+import { releaseXcodeCaches } from './workspace.mjs';
 
-export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault }) {
+export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault, deferSourceCleanup = () => {} }) {
   const receipt = { platform, candidate, status: 'FAIL', stage: 'preflight', commands: [], fault: { requested: fault ?? null, applied: false } };
   const onFault = () => { receipt.fault.applied = true; };
   const app = join(source, appPath);
-  let uuid, built;
+  let uuid, built, derived;
   let testsStopped = true;
   function command(cmd, args, options = {}) {
     const entry = { command: cmd, args: args.map(a => String(a).replaceAll(source, '<candidate>').replaceAll(output, '<evidence>')), stage: receipt.stage };
@@ -23,7 +24,10 @@ export async function platformGate({ platform, source, candidate, output, target
     let stderr = '';
     try { result = run(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
     catch (error) {
-      if (cmd === 'xcodebuild' && (error.signal || error.code === 'ETIMEDOUT')) testsStopped = false;
+      if (error.signal || error.code === 'ETIMEDOUT') {
+        deferSourceCleanup(`${platform} ${cmd} was interrupted.`);
+        if (cmd === 'xcodebuild') testsStopped = false;
+      }
       entry.exit_code = error.status ?? null;
       writeFileSync(join(output, `command-${receipt.commands.length}.log`), `${error.stdout ?? ''}\n${error.stderr ?? ''}`);
       throw error;
@@ -56,8 +60,16 @@ export async function platformGate({ platform, source, candidate, output, target
       const abi = command('adb', ['-s', targets.android, 'shell', 'getprop', 'ro.product.cpu.abi'], { timeout: 10000 }).trim();
       requireThat(['arm64-v8a', 'x86_64'].includes(abi), 'unsupported emulator ABI');
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'android', '--no-install']);
-      command('./android/gradlew', ['-p', 'android', 'app:assembleRelease', '--offline', '--no-daemon', `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false', ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : [])]);
-      built = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
+      built = buildAndroidApk({
+        packaged: join(app, 'android/app/build/outputs/apk/release/app-release.apk'),
+        output,
+        deferSourceCleanup,
+        build: () => command('./android/gradlew', [
+          '-p', 'android', 'app:assembleRelease', '--offline', '--no-daemon',
+          `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false',
+          ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : []),
+        ]),
+      });
       requireThat(/assets\/index.android.bundle/.test(command('unzip', ['-l', built])), 'embedded Android JS missing');
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await androidObservation({ command, asyncCommand, output, serial: targets.android, apk: built, fault, onFault }));
@@ -77,7 +89,7 @@ export async function platformGate({ platform, source, candidate, output, target
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
       command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift')]);
-      const derived = join(output, 'derived');
+      derived = join(output, 'derived');
       // Let Xcode embed this app’s own simulated keychain identity for the preference test.
       command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGN_IDENTITY=-']);
       built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
@@ -85,7 +97,10 @@ export async function platformGate({ platform, source, candidate, output, target
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe';
       Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app,
-        derived, fault, onFault, onCleanupUnverified: () => { testsStopped = false; } }));
+        derived, fault, onFault, onCleanupUnverified: () => {
+          testsStopped = false;
+          deferSourceCleanup('iOS test process exit was unverified.');
+        } }));
       receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
       receipt.stage = 'settings-preference';
       const settingsLog = command('xcodebuild', ['test-without-building', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder',
@@ -123,6 +138,17 @@ export async function platformGate({ platform, source, candidate, output, target
         receipt.simulator.cleanup = testsStopped ? 'failed' : 'deferred';
         receipt.cleanup_error = error.message;
         receipt.status = 'FAIL';
+      }
+    }
+    if (derived) {
+      receipt.build_cache_cleanup = testsStopped ? 'removed' : 'deferred';
+      if (testsStopped) {
+        try { releaseXcodeCaches(derived); }
+        catch (error) {
+          receipt.build_cache_cleanup = 'failed';
+          receipt.build_cache_cleanup_error = error.message;
+          console.warn(`Could not release Xcode caches at ${derived}. ${error.message}`);
+        }
       }
     }
     writeJSON(join(output, 'result.json'), receipt);
