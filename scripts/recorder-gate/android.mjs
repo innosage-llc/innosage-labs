@@ -10,14 +10,22 @@ export function xmlControl(xml, label) {
   return node ? visibleNodeCenter(node[0]) : null;
 }
 
+function packageStamp(path) {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat && [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
 export function buildAndroidApk({ build, packaged, output, deferSourceCleanup }) {
+  const previous = packageStamp(packaged);
   let buildFailure;
   try {
     build();
   } catch (error) {
     // An interrupted build may still be writing the APK. The driver defers
     // worktree cleanup for that case.
-    if (error.signal || error.code === 'ETIMEDOUT' || !existsSync(packaged)) throw error;
+    if (error.signal || error.code === 'ETIMEDOUT') throw error;
+    const current = packageStamp(packaged);
+    if (!current || current === previous) throw error;
     buildFailure = error;
   }
 

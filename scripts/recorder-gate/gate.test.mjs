@@ -313,6 +313,30 @@ test('a failed Android APK copy keeps both the original APK and existing evidenc
   assert.equal(readFileSync(retained, 'utf8'), 'existing evidence');
 });
 
+test('only the Android APK produced by a failed retry goes into its evidence', () => {
+  const source = fixtureDirectory('apk-retry-');
+  const output = fixtureDirectory('apk-retry-evidence-');
+  const packaged = join(source, 'generated.apk');
+  const retained = join(output, 'app-release.apk');
+  const buildFailure = new Error('Gradle reported failure');
+  const deferSourceCleanup = reason => assert.fail(reason);
+  writeFileSync(packaged, 'earlier APK');
+
+  assert.throws(() => buildAndroidApk({
+    packaged, output, deferSourceCleanup, build: () => { throw buildFailure; },
+  }), error => error === buildFailure);
+  assert.equal(existsSync(retained), false);
+  assert.equal(readFileSync(packaged, 'utf8'), 'earlier APK');
+
+  assert.throws(() => buildAndroidApk({
+    packaged, output, deferSourceCleanup, build: () => {
+      writeFileSync(packaged, 'new APK bytes');
+      throw buildFailure;
+    },
+  }), error => error === buildFailure);
+  assert.equal(readFileSync(retained, 'utf8'), 'new APK bytes');
+});
+
 test('explicit retention and interrupted CI keep candidate diagnostics available', async t => {
   for (const keep of [true, false]) {
     const output = fixtureDirectory('retained-workspace-');
