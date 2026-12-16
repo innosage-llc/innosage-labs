@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { CameraHome } from './record-camera';
 import type { CapturePhase } from './navigation';
 import type { CaptureInterlock } from './interviewCaptureGuard';
 import type { InterviewVideo } from './interviewLibraryModel';
@@ -14,6 +15,7 @@ export type InterviewVideoControls = {
   phase: CapturePhase;
   videos: InterviewVideo[];
   immersive: ReactNode;
+  cameraHome?: CameraHome;
   readyAccessory: ReactNode;
   detail: (clip: InterviewVideo, close: () => void, onCopy: (copy: InterviewVideo) => void,
     prepareAudio?: PrepareInterviewAudio) => ReactNode;
