@@ -202,3 +202,17 @@ test('Android picker renderer stays out of browser and Apple module graphs', () 
     assert.equal(files.has(packets), platform === 'android');
   }
 });
+
+test('camera-enabled Android uses the Record home slots without replacing Material navigation or retry', () => {
+  const android = graph('android');
+  const app = android.get(resolve(root, 'App.tsx'));
+  const camera = android.get(resolve(root, 'ui/interview-video.android.tsx'));
+  assert.ok(app.includes("phase === 'idle' && !retryAudio ? camera?.home ?? interview?.cameraHome : undefined"),
+    'only the idle screen may show the camera home');
+  assert.ok(camera.includes('Ready to record') && camera.includes('Start with audio, or add a camera.'));
+  assert.ok(camera.includes('Record audio') && camera.includes('Recordings stay on this device.'));
+  assert.ok(camera.includes('icon="library_camera"') && camera.includes('onPress={addCamera}'));
+  assert.ok(camera.includes('Retry pending save') && camera.includes('Open Android settings'));
+  assert.ok(android.has(resolve(root, 'ui/RootShell.tsx')));
+  assert.ok(!android.has(resolve(root, 'ui/RootShell.ios.tsx')));
+});

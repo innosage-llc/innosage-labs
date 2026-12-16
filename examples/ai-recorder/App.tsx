@@ -768,7 +768,7 @@ function RecorderScreen() {
         durationMillis={durationMillis}
         savedUri={androidCameraHandoff ? undefined : handoff.savedUri}
         savedRecording={androidCameraHandoff ? undefined : summaries.find(item => item.uri === handoff.savedUri)}
-        cameraHome={phase === 'idle' && !retryAudio ? camera?.home : undefined}
+        cameraHome={phase === 'idle' && !retryAudio ? camera?.home ?? interview?.cameraHome : undefined}
         readyAccessory={retryAudio
           ? <ActionButton title="Retry save" onPress={retryAudioSave} />
           : interview?.readyAccessory}
