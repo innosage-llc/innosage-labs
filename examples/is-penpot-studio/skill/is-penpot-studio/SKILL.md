@@ -29,8 +29,9 @@ Penpot Studio
 6. Update Penpot Studio and all required dependencies
 7. View Penpot connections
 8. Capture an iOS app in Penpot
+9. Learn the Studio workflow with Field Notes
 
-Reply with a number or describe your task. Try 1 without a Penpot connection.
+Reply with a number or describe your task. Try 1 or 9 without a Penpot connection.
 ```
 
 ### 简体中文
@@ -46,8 +47,9 @@ Penpot Studio
 6. 更新 Penpot Studio 和全部必需依赖
 7. 查看 Penpot 连接
 8. 将 iOS 应用界面快照导入 Penpot
+9. 用 Field Notes 学习快照与设计提案
 
-回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1。
+回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1 或 9。
 ```
 
 ## Routes
@@ -83,10 +85,14 @@ files is read-only by default. No menu selection is required.
    setup, credential changes and writes. Suggest 6 only for a missing kit or
    remote configuration.
 8. **Capture iOS.** Follow [iOS app snapshots](references/ios-snapshot.md) to
-   capture selected runtime states from a Simulator build. Create a snapshot
-   page in the intended file or refresh a previous Studio snapshot in place.
-   Use the app's existing UI tests or synthetic fixtures where needed. A
-   direct request to capture or refresh an iOS app uses this route.
+   capture selected runtime states. Refresh `iOS · Latest main` in place from
+   the verified current `origin/main` build. Add its stable link to the file
+   index when first publishing it or when asked to update the index. This
+   route owns writes to app snapshot pages. Direct capture requests use it too.
+9. **Field Notes guide.** Read and show the [worked example](references/field-notes.md).
+   Explain how the same app file supports a runtime refresh and a design
+   proposal. Show the two example requests and their destinations. This is an
+   offline guide and makes no changes.
 
 ## Remote Penpot MCP only
 
@@ -110,6 +116,12 @@ For setup verification, option 7 and live tasks, follow
 and open design are all valid connections. Match the request by name or
 link. Ask only if the target is ambiguous. Keep session IDs internal.
 Before editing, recheck the exact file, page and board in the chosen tab.
+
+For a capture or design task scoped to an open file, start with its
+[file index](references/canvas.md#use-the-file-index). Runtime snapshots are
+read-only evidence for design tasks. For a proposal, check the
+[matching feature page](references/canvas.md#propose-from-a-runtime-snapshot)
+in the same file before adding a board.
 
 If the kit or remote connection is unavailable,
 offer the applicable offline critique, brief or handoff and state what remains

@@ -4,6 +4,12 @@ Field Notes is a small SwiftUI fixture with an empty library, a populated
 library and a note detail. It uses only synthetic content. The fixture
 targets iOS 17 or newer and builds with Xcode's Simulator SDK.
 
+For the file layout and the two example Studio requests, start with the
+[Field Notes how-to](../skill/is-penpot-studio/references/field-notes.md), also
+available as menu item **9**. This two-build exercise uses a separate fixture
+snapshot page with artifact IDs. Use a verified Git commit for
+`iOS · Latest main`.
+
 ## Build and capture
 
 Run from this directory with an empty temporary output directory.

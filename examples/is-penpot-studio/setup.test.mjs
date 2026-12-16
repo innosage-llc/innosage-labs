@@ -57,13 +57,15 @@ test('installs the whole skill, shows both menus and reuses an unchanged copy', 
   const en = run(0, '--verify')
   for (const [output, doc] of [[zh, 'README.zh-CN.md'], [en, 'README.md']]) {
     const choices = output.match(/^\d+\. .+$/gm)
-    assert.equal(choices.length, 8)
-    assert.match(choices.at(-1), /^8\. (Capture an iOS app in Penpot|将 iOS 应用界面快照导入 Penpot)$/)
+    assert.equal(choices.length, 9)
+    assert.match(choices[7], /^8\. (Capture an iOS app in Penpot|将 iOS 应用界面快照导入 Penpot)$/)
+    assert.match(choices[8], /^9\. (Learn the Studio workflow with Field Notes|用 Field Notes 学习快照与设计提案)$/)
     assert.ok(read(join(import.meta.dirname, doc)).includes(choices.join('\n')))
   }
   for (const file of [
     'SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/connections.md',
-    'references/ios-snapshot.md', 'references/recorder.md', 'scripts/inspect-tab.js', 'scripts/ios-snapshot.mjs',
+    'references/field-notes.md', 'references/ios-snapshot.md', 'references/recorder.md',
+    'scripts/assert-design-page.js', 'scripts/inspect-tab.js', 'scripts/ios-snapshot.mjs',
   ]) {
     assert.equal(read(join(target, file)), read(join(source, file)))
   }
