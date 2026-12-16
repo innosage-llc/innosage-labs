@@ -2,6 +2,7 @@ export type ReaderCommand = {
   label: string;
   accessibilityLabel?: string;
   disabled?: boolean;
+  recordingAction?: 'send' | 'smaller' | 'delete';
   onPress: () => void;
 };
 

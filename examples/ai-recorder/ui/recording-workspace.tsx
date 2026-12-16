@@ -1,15 +1,19 @@
 import type { ReactNode } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { PlaybackSeek } from '../PlaybackSeek';
 import type { PlaybackSeekProps } from '../PlaybackSeek.types';
-import { PlayButton } from './RecordingDetailControls';
+import { PlayButton, PlaybackSpeed, NativeRecordingTabs } from './RecordingDetailControls';
+import { useRecordingWaveform, type RecordingSpeed } from './recording-playback';
+import type { File } from '../recorderFiles';
+import type { ReaderCommand } from './reader-controls';
 import { recordingButtonSizing } from './recording-button-sizing';
+import { ActionButton } from './ActionButton';
 import { formatRecordingTime, recordingDate, recordingTimeLabel, type RecordingSummary } from './recording-display';
 import { useTheme } from './theme';
 import type { ReaderControls } from './reader-controls';
 import type { LocalAudioCopy } from '../localAudioRecoveryPolicy';
 
-export type RecordingPane = 'transcript' | 'summary';
+export type RecordingPane = 'transcript' | 'summary' | 'markers';
 export type WebRecordingNavigation = {
   canSwitch(): boolean;
   back(): void;
@@ -49,6 +53,17 @@ export type RecordingWorkspace = {
   remove?: () => void;
   disabled?: boolean;
   message?: string;
+  native?: {
+    metadata?: string;
+    position: number;
+    currentPosition: () => number;
+    available: () => boolean;
+    smaller?: ReaderCommand;
+    video?: {
+      unavailable?: string;
+      prepareAudio?: (signal: AbortSignal, resumeBoundAudio: boolean) => Promise<File>;
+    };
+  };
   web?: WebRecordingPresentation;
 };
 
@@ -65,34 +80,44 @@ export function recordingProvenance(recording?: RecordingSummary, presentation?:
   return [label, date && recordingTimeLabel(date, 'minute'), 'On this device'].filter(Boolean).join(' · ');
 }
 
-export function RecordingDetailTabs({ pane, summary, disabled, onSelect }: {
-  pane: RecordingPane; summary: boolean; disabled: boolean; onSelect: (pane: RecordingPane) => void;
+export function RecordingDetailTabs({ pane, summary, markers = false, disabled, onSelect }: {
+  pane: RecordingPane; summary: boolean; markers?: boolean; disabled: boolean; onSelect: (pane: RecordingPane) => void;
 }) {
   const { palette, spacing, typography } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const tabs: { key: RecordingPane; title: string }[] = [{ key: 'transcript', title: 'Transcript' }];
   if (summary) tabs.push({ key: 'summary', title: 'Summary' });
-  return <View accessibilityRole="tablist" style={{
-    flexDirection: 'row', paddingHorizontal: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: palette.outlineVariant,
-  }}>
+  if (markers) tabs.push({ key: 'markers', title: 'Markers' });
+  if (Platform.OS === 'ios' && markers) return <NativeRecordingTabs pane={pane} disabled={disabled} onSelect={onSelect} />;
+  const scrollable = markers && (fontScale >= 1.35 || (width <= 360 && fontScale >= 1.15));
+  const rowStyle = {
+    marginHorizontal: markers ? spacing.lg : 0, marginVertical: markers ? 6 : 0,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.outlineVariant,
+  };
+  const row = <View accessibilityRole="tablist" style={[{
+    flexDirection: 'row', flexGrow: scrollable ? 1 : undefined, paddingHorizontal: markers ? 0 : spacing.xl,
+  }, scrollable ? undefined : rowStyle]}>
     {tabs.map(({ key, title }) => {
       const selected = pane === key;
       return <Pressable key={key} accessibilityRole="tab" accessibilityLabel={title}
         accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => onSelect(key)}
         android_ripple={{ color: palette.surfaceContainerHighest }}
         style={({ pressed }) => ({
-          flex: summary ? 1 : undefined, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+          flex: summary && !scrollable ? 1 : undefined, flexGrow: scrollable ? 1 : undefined, minWidth: 48, minHeight: 48,
+          paddingHorizontal: scrollable ? spacing.sm : spacing.md, paddingVertical: spacing.sm,
           alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? palette.surfaceContainerLow : undefined,
         })}>
-        <Text style={[typography.body, { textAlign: 'center', color: selected ? palette.onSurface : palette.secondary,
+        <Text numberOfLines={markers ? 1 : undefined} style={[typography.body, { textAlign: 'center', color: selected ? palette.onSurface : palette.secondary,
           fontWeight: selected ? '600' : '400' }]}>{title}</Text>
         {selected ? <View pointerEvents="none" style={{
-          position: 'absolute', bottom: 0, start: spacing.md, end: spacing.md, height: 3,
+          position: 'absolute', bottom: 0, width: '60%', alignSelf: 'center', height: 3,
           borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: palette.onSurface,
         }} /> : null}
       </Pressable>;
     })}
   </View>;
+  return scrollable ? <ScrollView horizontal style={[rowStyle, { flexGrow: 0 }]}
+    contentContainerStyle={{ flexGrow: 1 }}>{row}</ScrollView> : row;
 }
 
 export function RecordingActionButton({ title, variant, onPress }: {
@@ -127,15 +152,24 @@ export function RecordingActionButton({ title, variant, onPress }: {
   );
 }
 
-export function RecordingEmptyState({ kind, onAction, children, webLibrary }: {
+export function RecordingEmptyState({ kind, onAction, children, webLibrary, mobile, actionTitle, actionDisabled, video, unavailable }: {
   kind: RecordingPane; onAction?: () => void; children?: ReactNode; webLibrary?: boolean;
+  mobile?: boolean; actionTitle?: string; actionDisabled?: boolean; video?: boolean; unavailable?: string;
 }) {
   const { palette, spacing, typography } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
   const isTranscript = kind === 'transcript';
-  const artwork = isTranscript
-    ? require('../assets/recording-detail/listening.png')
+  const isMarkers = kind === 'markers';
+  const artwork = isTranscript ? require('../assets/recording-detail/listening.png')
+    : isMarkers ? require('../assets/recording-detail/markers.png')
     : require('../assets/recording-detail/summary.png');
+  const heading = isTranscript ? (webLibrary ? 'No transcript yet' : 'Read along with your recording')
+    : isMarkers ? 'Find the moments that matter' : 'Get the key points';
+  const guidance = unavailable ?? (isMarkers ? 'Save the current playback position so you can jump back to it later.'
+    : !isTranscript ? 'Create a transcript first. Then turn it into a short summary.'
+    : mobile ? (video ? "Review where the video's audio will be sent before starting transcription."
+      : 'Review where your audio will be sent before starting transcription.')
+    : webLibrary ? 'Your audio stays here until you choose to send it.' : 'Audio is sent to InnoSage when you start transcription.');
   const tight = width <= 340 || height < 660 || fontScale >= 1.3;
   return <View style={{ flexGrow: 1, justifyContent: webLibrary ? 'flex-start' : 'center', alignItems: 'center', paddingVertical: webLibrary ? spacing.sm : spacing.xl }}>
     <Image testID={`recording-${kind}-artwork`} source={artwork} resizeMode="contain" accessible={false} accessibilityElementsHidden
@@ -143,49 +177,70 @@ export function RecordingEmptyState({ kind, onAction, children, webLibrary }: {
     <Text accessibilityRole="header" style={[typography.recordingEmptyHeading, {
       color: palette.onSurface, textAlign: 'center', marginTop: 14,
     }]}>
-      {isTranscript ? webLibrary ? 'No transcript yet' : 'Read along with your recording' : 'Get the key points'}
+      {heading}
     </Text>
-    {!isTranscript || onAction ? <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: webLibrary ? 430 : 332 }]}>
-      {isTranscript ? webLibrary ? 'Your audio stays here until you choose to send it.' : 'Audio is sent to InnoSage when you start transcription.' : 'Create a transcript first. Then turn it into a short summary.'}
+    {mobile || !isTranscript || onAction ? <Text style={[typography.body, { color: palette.secondary, textAlign: 'center', marginTop: spacing.sm, maxWidth: webLibrary ? 430 : 332 }]}>
+      {guidance}
     </Text> : null}
     {onAction ? children : children ? <View style={{ width: '100%', maxWidth: 332, marginTop: spacing.md, gap: spacing.xl }}>
       {children}
     </View> : null}
     {onAction ? <View testID="compact-recording-action" style={{ maxWidth: '100%', marginTop: spacing.xl }}>
-      <RecordingActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
-        variant={isTranscript ? 'primary' : 'outlined'} />
+      {mobile ? <ActionButton title={actionTitle ?? (isTranscript ? 'Transcribe audio' : 'Go to Transcript')}
+        variant="primary" fullWidth={false} disabled={actionDisabled} onPress={onAction} />
+        : <RecordingActionButton title={isTranscript ? 'Send audio and transcribe' : 'Go to Transcript'} onPress={onAction}
+          variant={isTranscript ? 'primary' : 'outlined'} />}
     </View> : null}
   </View>;
 }
 
-export function CompactRecordingPlayer({ title, playing, duration, seek, disabled, onToggle }: {
+export function CompactRecordingPlayer({ title, playing, duration, seek, disabled, onToggle, sourceUri, speed, onSpeed }: {
   title: string; playing: boolean; duration?: number; seek?: Omit<PlaybackSeekProps, 'enabled' | 'label'>;
-  disabled: boolean; onToggle: () => void;
+  disabled: boolean; onToggle: () => void; sourceUri?: string;
+  speed?: RecordingSpeed; onSpeed?: (value: RecordingSpeed) => void;
 }) {
   const { palette, spacing, typography } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const stacked = width <= 340 || fontScale >= 1.3;
   const max = seek?.max ?? duration;
-  const total = max && Number.isFinite(max) && max > 0 ? formatRecordingTime(Math.max(1, Math.round(max))).padStart(5, '0') : '—';
-  const elapsed = formatRecordingTime(seek?.value ?? 0).padStart(5, '0');
+  const peaks = useRecordingWaveform(sourceUri);
+  const progress = seek && max ? seek.value / max : 0;
+  const peak = peaks ? Math.max(0.02, ...peaks) : 1;
+  const mobile = speed !== undefined && !!onSpeed;
+  const durationLabel = max && Number.isFinite(max) && max > 0 ? formatRecordingTime(Math.max(1, Math.round(max))) : undefined;
+  const total = (mobile ? durationLabel : durationLabel?.padStart(5, '0')) ?? '—';
+  const currentLabel = formatRecordingTime(seek?.value ?? 0);
+  const elapsed = mobile ? currentLabel : currentLabel.padStart(5, '0');
   const timeStyle = [typography.caption, { color: palette.secondary, fontVariant: ['tabular-nums' as const] }];
   return <View testID="compact-recording-player" style={{
-    flexDirection: 'row', alignItems: 'center', minHeight: 56,
-    marginHorizontal: spacing.xl, paddingHorizontal: spacing.sm, gap: spacing.md,
-    borderRadius: 10, borderCurve: 'continuous', backgroundColor: palette.surfaceContainerLow,
+    flexDirection: 'row', alignItems: 'center', minHeight: mobile ? 72 : 56,
+    marginHorizontal: mobile ? spacing.lg : spacing.xl, marginVertical: mobile ? 6 : 0,
+    paddingHorizontal: spacing.sm, gap: mobile ? spacing.xs : spacing.md,
+    borderRadius: mobile ? 16 : 10, borderCurve: 'continuous', backgroundColor: palette.surfaceContainerLow,
   }}>
-    <PlayButton playing={playing} title={title} disabled={disabled} onPress={onToggle} />
+    <PlayButton playing={playing} title={title} disabled={disabled} onPress={onToggle} recording={mobile} />
     <View style={{ flex: 1, minWidth: 0 }}>
-      {seek ? <View style={stacked ? undefined : { marginBottom: -10 }}>
-        <PlaybackSeek {...seek} enabled={!disabled} useRecordingPalette label={`Playback position for ${title}`} />
+      {seek ? <View style={!mobile && !stacked ? { marginBottom: -10 } : undefined}>
+        {mobile && peaks ? <View testID="recording-waveform" pointerEvents="none" aria-hidden style={{
+          position: 'absolute', top: 0, bottom: 0, start: 6, end: 6, gap: stacked ? 1 : 2,
+          flexDirection: 'row', alignItems: 'center',
+        }}>
+          {peaks.map((value, index) => <View key={index} style={{
+            flex: 1, height: 2 + Math.round(28 * value / peak), borderRadius: 2,
+            backgroundColor: index / peaks.length <= progress ? palette.primary : palette.secondary,
+          }} />)}
+        </View> : null}
+        <PlaybackSeek {...seek} enabled={!disabled} useRecordingPalette waveform={mobile && !!peaks}
+          label={`Playback position for ${title}`} />
       </View> : <View aria-hidden style={{ height: 25, justifyContent: 'center' }}>
         <View style={{ height: 4, backgroundColor: palette.outlineVariant, borderRadius: 2 }} />
       </View>}
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.sm,
         paddingBottom: stacked ? spacing.sm : spacing.xs }} pointerEvents="none">
-        <Text accessibilityLabel={`Elapsed ${elapsed}`} style={timeStyle}>{elapsed}</Text>
+        <Text accessibilityLabel={`Elapsed ${currentLabel.padStart(5, '0')}`} style={timeStyle}>{elapsed}</Text>
         <Text accessibilityLabel={total === '—' ? 'Duration unavailable' : `Duration ${total}`} style={timeStyle}>{total}</Text>
       </View>
     </View>
+    {mobile ? <PlaybackSpeed value={speed} onSelect={onSpeed} disabled={disabled} /> : null}
   </View>;
 }

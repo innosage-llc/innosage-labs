@@ -9,9 +9,10 @@ import { forgetLocalAudioShares } from './recordingShare';
 import { forgetLocalTranscriptShares } from './transcriptTransfer';
 import { forgetDraftDocuments } from './draftDocumentStore';
 import { forgetLocalCapture } from './finalizedCapture';
+import { recordingMarkerSuffix } from './recordingMarkers';
 
 const markerSuffix = '.delete-pending';
-const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json'];
+const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json', recordingMarkerSuffix];
 
 function verifiedName(name: string) {
   return /^[^/\\]+\.m4a$/i.test(name);

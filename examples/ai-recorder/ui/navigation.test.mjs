@@ -2,6 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatRecordingTime, knownRecordingDuration, libraryRecordingMetadata, recordingDuration, recordingTimeLabel } from './recording-display.ts';
 import { destinations, canSwitchDestination, canLeaveTranscript, canEditTranscript } from './navigation.ts';
+import { playableTranscriptTime } from './document-content.ts';
+
+test('saved movie offsets map transcript cues onto the playback clock', () => {
+  assert.equal(playableTranscriptTime('0:00.314', 6, 1936), 2.25);
+  assert.equal(playableTranscriptTime('0:03.750', 4, 250), undefined);
+  assert.equal(playableTranscriptTime('0:00.050', 4, -100), undefined);
+  assert.equal(playableTranscriptTime('0:01.250', 6), 1.25);
+});
 
 test('roots represent existing product destinations, not actions', () => {
   assert.deepEqual(destinations.map(d => d.id), ['record', 'library', 'settings']);

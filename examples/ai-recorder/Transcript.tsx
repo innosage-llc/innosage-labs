@@ -13,11 +13,12 @@ import { randomUUID } from 'expo-crypto';
 import { draftTranscriptMarkdown, transcriptMarkdown } from './transcriptExport';
 import { canExportRecordingSubtitles } from './recordingSubtitles';
 import { exportRecordingSubtitles } from './exportRecordingSubtitles';
+import { recordingSubtitleTiming } from './recordingSubtitleTiming';
 import { File } from './recorderFiles';
 import * as SecureStore from './credentialStore';
 import { AppHeader } from './ui/AppChrome';
 import { DetailShell } from './ui/DetailShell';
-import type { ReaderControls } from './ui/reader-controls';
+import type { ReaderCommand, ReaderControls } from './ui/reader-controls';
 import { ActionButton } from './ui/ActionButton';
 import { RecorderGlyph } from './ui/RecorderGlyph';
 import { canEditTranscript, canLeaveTranscript } from './ui/navigation';
@@ -45,6 +46,8 @@ import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-co
 import { MeetingShare } from './ui/MeetingShare';
 import { RecordingActionButton, RecordingDetailTabs, RecordingEmptyState, recordingProvenance, type RecordingPane, type RecordingWorkspace } from './ui/recording-workspace';
 import { RecordingDeleteAction } from './ui/RecordingDeleteAction';
+import { confirmRecordingDeletion } from './ui/recording-delete-confirmation';
+import { RecordingMarkers } from './ui/RecordingMarkers';
 import { publicStore, stagingInterviewBridge } from './ReleaseMode';
 import { recordingDeletionPending } from './recordingDeletion';
 import { confirmRecoveryCopyUpload, localAudioRecoveryPolicy } from './localAudioRecoveryPolicy';
@@ -112,6 +115,8 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
 function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose, onDeletionPending, workspace }: TranscriptProps) {
   const { palette, spacing, typography } = useTheme();
   const { width, fontScale } = useWindowDimensions();
+  const nativeDetail = workspace?.native;
+  const videoDetail = nativeDetail?.video;
   const [pane, setPane] = useState<RecordingPane>('transcript');
   const [showInfo, setShowInfo] = useState(false);
   const [openSavedInDraft, setOpenSavedInDraft] = useState(false);
@@ -465,6 +470,16 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }
 
   const complete = job?.state === 'COMPLETED';
+  const videoTimingUri = videoDetail && complete ? recordingUri : undefined;
+  const [videoTiming, setVideoTiming] = useState<{ uri: string; offsetMs: number }>();
+  useEffect(() => {
+    if (!videoTimingUri) return;
+    let current = true;
+    void recordingSubtitleTiming(recording).then(timing => {
+      if (current) setVideoTiming(timing && { uri: videoTimingUri, offsetMs: timing.offsetMs });
+    }, () => { if (current) setVideoTiming(undefined); });
+    return () => { current = false; };
+  }, [recording, videoTimingUri]);
   const canGenerateSummary = !publicStore && !stagingInterviewBridge && complete && original.exists;
   const operationEnded = terminal.has(job?.state ?? '');
   async function readCommittedRevision() {
@@ -641,14 +656,18 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     try {
       const alreadySaved = await committedResult();
       controller.signal.throwIfAborted();
-      assertRecordingAvailable();
+      const native = workspace?.native;
+      const prepareVideoAudio = native?.video?.prepareAudio;
+      if (prepareVideoAudio && !native.available()) {
+        throw new KnownServiceFailure('This local video is not available.');
+      }
+      if (!prepareVideoAudio || recording.exists) assertRecordingAvailable();
       if (alreadySaved) {
         await showCompletion(alreadySaved);
         return;
       }
-      // Only an explicit submission can prepare an imported movie. Recovery
-      // and status reads never extract or resend audio. Keep the same key.
-      const prepare = workspace?.web?.prepareAudio;
+      // Keep the same operation key when a confirmed submission prepares video audio.
+      const prepare = prepareVideoAudio ?? workspace?.web?.prepareAudio;
       const audio = prepare && !unsavedOpenAI ? await prepare(controller.signal, !!operation && !terminalJob) : recording;
       controller.signal.throwIfAborted();
       assertRecordingAvailable();
@@ -959,8 +978,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }));
 
   function selectPane(next: RecordingPane) {
-    if (next === pane || (next === 'summary' && (publicStore || stagingInterviewBridge)) || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
-    if (pane === 'transcript') workspace?.pause();
+    if (next === pane || (next === 'summary' && !nativeDetail && (publicStore || stagingInterviewBridge))
+      || exportPending.current || !canGoBack || dirty || workspace?.disabled) return;
+    if (!nativeDetail && pane === 'transcript') workspace?.pause();
     setPane(next);
   }
 
@@ -984,7 +1004,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   function renderTimeCue(start?: string, end?: string, trusted = true) {
     if (!start) return null;
     const label = end ? `${start} – ${end}` : start;
-    const time = trusted && !showOriginal ? playableTranscriptTime(start, workspace?.duration) : undefined;
+    // Native video transcript cues use the extracted audio clock. Markers and
+    // the player already use the movie clock.
+    const videoOffset = videoTiming?.uri === recordingUri ? videoTiming.offsetMs : undefined;
+    const offsetMs = videoDetail ? videoOffset : 0;
+    const time = trusted && !showOriginal && offsetMs !== undefined
+      ? playableTranscriptTime(start, workspace?.duration, offsetMs) : undefined;
     const seek = workspace?.seekTo;
     const caption = <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{label}</Text>;
     if (time === undefined || !seek) return <View style={{
@@ -1100,7 +1125,32 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     }
   }
   const workspaceVisible = !!workspace && !editingReader && !showOriginal && !showSummaryTools && !showInfo;
-  if (workspaceVisible && workspace) {
+  const nativeDocumentActions: ReaderCommand[] = [];
+  if (workspaceVisible && workspace && nativeDetail) {
+    if (pane === 'transcript' && readerControls) {
+      const edit = readerControls.bottom.find(command => command.accessibilityLabel?.startsWith('Edit'));
+      if (edit) nativeDocumentActions.push({ ...edit, label: edit.accessibilityLabel ?? edit.label });
+      if (readerControls.share) nativeDocumentActions.push(readerControls.share);
+      nativeDocumentActions.push(...readerControls.more.filter(command => command.label !== 'Summary options'));
+    }
+    const share = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
+    readerControls = {
+      menuLabel: 'More recording actions', more: [
+        { label: 'Send to AI', recordingAction: 'send', disabled: share.disabled,
+          onPress: () => { workspace.pause(); setSending(true); } },
+      ], bottom: [], share,
+    };
+    if (nativeDetail.smaller) readerControls.more.push({
+      ...nativeDetail.smaller, disabled: nativeDetail.smaller.disabled || !canGoBack || workspace.disabled,
+    });
+    if (workspace.remove) {
+      const deletion = { label: recordingTitle, disabled: !!share.disabled, onDelete: workspace.remove };
+      readerControls.more.push({
+        label: 'Delete recording', recordingAction: 'delete', disabled: deletion.disabled,
+        onPress: () => confirmRecordingDeletion(deletion),
+      });
+    }
+  } else if (workspaceVisible && workspace) {
     const existing = readerControls;
     const narrow = width <= 340 || (width < 390 && fontScale >= 1.3);
     const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
@@ -1167,6 +1217,13 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       <Text style={{ color: palette.text }}>Verify and save your OpenAI API key in Transcription service.</Text>
     )}
   </> : null;
+  const confirmOpenAITranscription = () => confirmRecorderAction(
+    'Transcribe audio?',
+    videoDetail
+      ? 'Send only this video’s audio to OpenAI using your project quota. The video stays on this device. The audio must be under 25 MB.'
+      : 'Send a copy of this audio to OpenAI using your project quota. The original stays on this device. The audio must be under 25 MB.',
+    'Send audio and transcribe', () => { void submit(); },
+  );
   const content = (
     <KeyboardAvoidingView behavior={ios ? 'padding' : 'height'} style={{ flex: 1 }}>
       {readerControls && notices ? <View style={{ alignSelf: 'center', width: '100%', maxWidth: 680,
@@ -1224,10 +1281,15 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             </> : null}
           </>
         ) : audioSubmissionBlocked && !unsavedOpenAI &&
-          (!operation || operationEnded || job?.state === 'RESERVED' || earlierServiceJob || isOpenAI) ? null : earlierServiceJob ? (
+          (!operation || operationEnded || job?.state === 'RESERVED' || earlierServiceJob || isOpenAI) ? (
+          videoDetail?.unavailable ? <RecordingEmptyState kind="transcript" mobile video unavailable={videoDetail.unavailable} /> : null
+        ) : earlierServiceJob ? (
           onCopyRecording ? <RetranscribeAction earlierService disabled={busy || preparingCopy} onPress={() => prepareCopy()} /> : null
         ) : isOpenAI ? (
-          emptyWorkspace ? <RecordingEmptyState kind="transcript">{openAIAction}</RecordingEmptyState> : openAIAction
+          emptyWorkspace ? <RecordingEmptyState kind="transcript" mobile={!!nativeDetail} video={!!videoDetail}
+            onAction={nativeDetail && openAIConfigured ? confirmOpenAITranscription : undefined}>
+            {nativeDetail && openAIConfigured ? null : openAIAction}
+          </RecordingEmptyState> : openAIAction
         ) : (
           <InnoSageTranscriptAction
             loading={connecting}
@@ -1238,7 +1300,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             stagingAudioOnly={stagingInterviewBridge}
             showEmptyState={emptyWorkspace}
             webLibrary={!!workspace?.web}
-            importedVideo={!!workspace?.web?.prepareAudio}
+            nativeDetail={!!nativeDetail}
+            importedVideo={!!videoDetail || !!workspace?.web?.prepareAudio}
             usePro={usePro}
             canChoosePro={canChangeInnoSagePlan}
             proDenied={proDenied}
@@ -1268,6 +1331,11 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             onTranscribe={submit}
           />
         )}
+        {nativeDocumentActions.length ? <View style={{ alignItems: 'flex-start' }}>
+          {nativeDocumentActions.map(command => <ActionButton key={command.label} title={command.label}
+            accessibilityLabel={command.accessibilityLabel} variant="text" fullWidth={false}
+            disabled={command.disabled} onPress={command.onPress} />)}
+        </View> : null}
       </TranscriptScroll>
     </KeyboardAvoidingView>
   );
@@ -1282,10 +1350,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         setShowSummaryTools(true);
       }} /> : null}
       <SavedSummaryReader load={summaryLoad} recordingTitle={recordingTitle} onClose={() => selectPane('transcript')} inline />
+      {nativeDetail && canGenerateSummary ? <ActionButton title="Summary options" variant="text" fullWidth={false}
+        disabled={summaryLocked} onPress={() => setShowSummaryTools(true)} /> : null}
     </> : summaryLoad.state.status === 'loading' || (connecting && !complete)
       ? <ActivityIndicator accessibilityLabel="Opening summary" color={palette.primary} />
     : canGenerateSummary ? <ActionButton title="Summarize" variant="primary" onPress={() => setShowSummaryTools(true)} />
-    : <RecordingEmptyState kind="summary" onAction={() => selectPane('transcript')} />}
+    : <RecordingEmptyState kind="summary" mobile={!!nativeDetail} onAction={() => selectPane('transcript')} />}
   </TranscriptScroll>;
   const infoContent = <ScrollView contentContainerStyle={{ padding: spacing.xl, gap: spacing.md }}>
     <Text accessibilityRole="header" selectable style={[typography.title, { color: palette.onSurface }]}>{recordingTitle}</Text>
@@ -1294,7 +1364,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       disabled={!canGoBack || !!workspace.disabled || !!workspace.share.disabled} onDelete={workspace.remove} /> : null}
     {workspace?.message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onErrorContainer, backgroundColor: palette.errorContainer }}>{workspace.message}</Text> : null}
   </ScrollView>;
-  const sendSheet = sending && workspace ? <MeetingShare source={{ uri: recording.uri, clip: workspace.clip,
+  const sendSheet = sending && workspace ? <MeetingShare source={{
+    uri: videoDetail && !recording.exists ? undefined : recording.uri, clip: workspace.clip,
     duration: workspace.clip ? workspace.clip.durationMs / 1000 : recordingSummary?.durationSeconds ?? workspace.duration }}
     close={() => setSending(false)} /> : null;
   if (workspace?.web) {
@@ -1351,13 +1422,20 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         backLabel={showInfo ? 'Back to recording' : showSummaryTools && pane === 'summary' ? 'Back to summary'
           : showOriginal || editingReader || showSummaryTools ? 'Back to transcript' : backLabel}>
         {workspaceVisible && workspace ? <>
-          <Text style={[typography.dayLabel, { color: palette.secondary, marginHorizontal: spacing.xl }]}>{recordingProvenance(recordingSummary)}</Text>
-          <RecordingDetailTabs pane={pane} summary={!publicStore && !stagingInterviewBridge} disabled={!canGoBack || !!workspace.disabled} onSelect={selectPane} />
-          {pane === 'transcript' ? workspace.player : null}
+          <Text style={[typography.dayLabel, { color: palette.secondary, marginHorizontal: spacing.xl }]}>
+            {nativeDetail?.metadata ?? recordingProvenance(recordingSummary)}
+          </Text>
+          {nativeDetail ? workspace.player : null}
+          <RecordingDetailTabs pane={pane} summary={!!nativeDetail || (!publicStore && !stagingInterviewBridge)}
+            markers={!!nativeDetail} disabled={!canGoBack || !!workspace.disabled} onSelect={selectPane} />
+          {!nativeDetail && pane === 'transcript' ? workspace.player : null}
           {workspace.message ? <Text accessibilityLiveRegion="polite" style={[typography.body, {
             color: palette.onErrorContainer, backgroundColor: palette.errorContainer, marginHorizontal: spacing.xl, padding: spacing.sm,
           }]}>{workspace.message}</Text> : null}
-          {pane === 'transcript' ? content : summaryContent}
+          {pane === 'markers' && nativeDetail ? <RecordingMarkers recording={recording} position={nativeDetail.position}
+            currentPosition={nativeDetail.currentPosition} duration={workspace.duration ?? recordingSummary?.durationSeconds}
+            disabled={!canGoBack || !!workspace.disabled} available={nativeDetail.available} seekTo={workspace.seekTo} />
+            : pane === 'summary' ? summaryContent : content}
         </> : showInfo ? infoContent : content}
       </DetailShell>}
       {showDraftEditor && editingDraft && draftDocument ? <RecorderDraftHost document={draftDocument} title={recordingTitle}

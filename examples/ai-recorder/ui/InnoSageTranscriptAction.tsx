@@ -1,6 +1,7 @@
 import { confirmRecorderAction } from '../recorderConfirm';
 import { Host, Switch } from '@expo/ui';
-import { ActivityIndicator, Platform, Pressable, Switch as NativeSwitch, Text, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Switch as NativeSwitch, Text, View } from 'react-native';
 import type { RecorderSwitchProps } from '../RecorderSwitch';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
@@ -58,6 +59,36 @@ export function SpeakerIdentificationNotice({ message }: { message: string }) {
   );
 }
 
+function TranscribeAudioPrompt({ video, description, options, submit }: {
+  video?: boolean; description: string; options?: ReactNode; submit: () => void;
+}) {
+  const { palette, spacing, typography } = useTheme();
+  const [reviewing, setReviewing] = useState(false);
+  const title = 'Transcribe audio?';
+  const send = 'Send audio and transcribe';
+  const close = () => setReviewing(false);
+  return <>
+    <RecordingEmptyState kind="transcript" mobile video={video} onAction={() => {
+      if (options) setReviewing(true);
+      else confirmRecorderAction(title, description, send, submit);
+    }} />
+    {reviewing ? <Modal transparent animationType="fade" presentationStyle="overFullScreen" onRequestClose={close}>
+      <View style={{ flex: 1, justifyContent: 'center', padding: spacing.xl, backgroundColor: '#00000080' }}>
+        <View accessibilityViewIsModal style={{ alignSelf: 'center', width: '100%', maxWidth: 420,
+          maxHeight: '85%', borderRadius: 20, backgroundColor: palette.surfaceContainer }}>
+          <ScrollView contentContainerStyle={{ padding: spacing.xl, gap: spacing.md }}>
+            <Text accessibilityRole="header" style={[typography.heading, { color: palette.onSurface }]}>{title}</Text>
+            <Text style={[typography.body, { color: palette.onSurface }]}>{description}</Text>
+            {options}
+            <ActionButton title={send} onPress={() => { close(); submit(); }} />
+            <ActionButton title="Cancel" variant="text" onPress={close} />
+          </ScrollView>
+        </View>
+      </View>
+    </Modal> : null}
+  </>;
+}
+
 type Props = {
   loading: boolean;
   serviceReady: boolean;
@@ -67,6 +98,7 @@ type Props = {
   stagingAudioOnly?: boolean;
   showEmptyState?: boolean;
   webLibrary?: boolean;
+  nativeDetail?: boolean;
   importedVideo?: boolean;
   usePro: boolean;
   canChoosePro: boolean;
@@ -97,7 +129,7 @@ type Props = {
 
 export function InnoSageTranscriptAction({
   loading, serviceReady, canUseFree, supportsPro, publicMode = false, stagingAudioOnly = false,
-  showEmptyState, webLibrary, importedVideo, usePro,
+  showEmptyState, webLibrary, nativeDetail, importedVideo, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
   retryingRecovery, onRetryRecovery, confirmRestart,
@@ -154,6 +186,12 @@ export function InnoSageTranscriptAction({
             enabled={canChooseSpeakers && canChangeOptions} onCheckedChange={onIdentifySpeakers} />}
     </View>
   ) : null;
+  const audioConsent = (importedVideo ? 'Send only this video’s audio' : 'Send a copy of this audio') +
+    ` to InnoSage ${[environment, plan].filter(Boolean).join(' ')}. ${importedVideo ? 'The video' : 'The original'} stays on this device. ${limit}.`;
+  if (nativeDetail && showEmptyState && !hasOperation && !busy && !proDenied && canUpload) {
+    return <TranscribeAudioPrompt video={importedVideo} description={audioConsent}
+      options={showProSwitch || (!publicMode && canChooseSpeakers) ? options : undefined} submit={onTranscribe} />;
+  }
   if (showEmptyState && !hasOperation && !busy && !proDenied && canUpload && !stagingAudioOnly) {
     if (importedVideo) return <View style={{ gap: spacing.md }}>
       <View style={{ gap: spacing.xs }}>
@@ -238,7 +276,7 @@ export function InnoSageTranscriptAction({
           'Start a new transcription?',
           'This starts a separate transcription and sends a new copy of this audio. Your original stays on this device.',
           'Send audio and transcribe', onTranscribe, 'Keep recording',
-        ) : onTranscribe} />
+        ) : nativeDetail ? () => confirmRecorderAction('Transcribe audio?', audioConsent, 'Send audio and transcribe', onTranscribe) : onTranscribe} />
       ) : null}
       {onConfirmStop && serviceReady && handoffUnconfirmed && !statusUnknown && !busy && !retryingRecovery ? <ActionButton
         title="Stop this transcription" variant="text" disabled={checkingStatus} onPress={() => confirmRecorderAction(
@@ -250,6 +288,6 @@ export function InnoSageTranscriptAction({
     </View>
   );
   return showEmptyState && !canUpload
-    ? <RecordingEmptyState kind="transcript" webLibrary={webLibrary}>{controls}</RecordingEmptyState>
+    ? <RecordingEmptyState kind="transcript" webLibrary={webLibrary} mobile={nativeDetail} video={importedVideo}>{controls}</RecordingEmptyState>
     : controls;
 }

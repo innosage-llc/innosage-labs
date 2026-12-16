@@ -1,7 +1,7 @@
 import { Pressable, View } from 'react-native';
 import { RecorderGlyph } from './RecorderGlyph';
 import { recordingButtonSizing } from './recording-button-sizing';
-import type { PlayButtonProps } from './RecordingDetailControls';
+import type { PlayButtonProps, RecordingSpeedProps, RecordingTabsProps } from './RecordingDetailControls';
 import { useTheme } from './theme';
 
 export function PlayButton({ playing, title, disabled, onPress }: PlayButtonProps) {
@@ -21,3 +21,7 @@ export function PlayButton({ playing, title, disabled, onPress }: PlayButtonProp
     )}
   </Pressable>;
 }
+
+export function PlaybackSpeed(_props: RecordingSpeedProps) { return null; }
+export function NativeRecordingTabs(_props: RecordingTabsProps) { return null; }
+export function VideoFullscreenButton(_props: { onPress: () => void; disabled: boolean }) { return null; }

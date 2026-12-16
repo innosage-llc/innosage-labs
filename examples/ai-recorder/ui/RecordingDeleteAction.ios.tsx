@@ -12,15 +12,10 @@ import {
   padding,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
-import { publicStore } from '../ReleaseMode';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import { useTheme } from './theme';
 
-export type RecordingDeleteActionProps = {
-  label: string;
-  disabled: boolean;
-  onDelete: () => void;
-};
+import { recordingDeleteMessage, recordingDeleteTitle, type RecordingDeleteActionProps } from './recording-delete-confirmation';
 
 export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDeleteActionProps) {
   const { mode, palette, spacing } = useTheme();
@@ -32,16 +27,12 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
     }
   }, [disabled, isPresented]);
 
-  const confirmationMessage =
-    `Delete "${label}"?\n\n` +
-    'This deletes the recording and saved Recorder data from this iPhone. Shared and service copies are separate.' +
-    (publicStore ? '' : ' Voice samples already saved to a voice profile remain there.');
   const deleteInk = disabled ? palette.onSurfaceVariant : palette.danger;
 
   return (
     <Host matchContents={{ vertical: true }} colorScheme={mode} style={{ width: '100%', minHeight: 48 }}>
       <Alert
-        title="Delete recording?"
+        title={recordingDeleteTitle}
         isPresented={isPresented}
         onIsPresentedChange={setIsPresented}
       >
@@ -70,7 +61,7 @@ export function RecordingDeleteAction({ label, disabled, onDelete }: RecordingDe
           </Button>
         </Alert.Trigger>
         <Alert.Message>
-          <Text>{confirmationMessage}</Text>
+          <Text>{recordingDeleteMessage(label)}</Text>
         </Alert.Message>
         <Alert.Actions>
           <Button

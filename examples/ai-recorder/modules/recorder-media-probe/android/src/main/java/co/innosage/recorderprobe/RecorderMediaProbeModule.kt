@@ -1,5 +1,6 @@
 package co.innosage.recorderprobe
 
+import android.app.Application
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -14,6 +15,8 @@ import java.io.File
 
 class RecorderMediaProbeModule : Module() {
   private val editLock = Any()
+  private val fullscreenAccessibility = FullscreenPlaybackAccessibility()
+  private var application: Application? = null
   @Volatile private var edit: Pair<String, EditedAudio>? = null
 
   private fun active(target: String): EditedAudio = requireNotNull(edit?.takeIf { it.first == target }).second
@@ -30,6 +33,10 @@ class RecorderMediaProbeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("RecorderMediaProbe")
+    OnCreate {
+      application = appContext.reactContext?.applicationContext as? Application
+      application?.registerActivityLifecycleCallbacks(fullscreenAccessibility)
+    }
     AsyncFunction("beginAudioEdit") Coroutine { target: String, rate: Int, channels: Int, config: ByteArray ->
       withContext(Dispatchers.IO) {
         val uri = Uri.parse(target)
@@ -59,6 +66,8 @@ class RecorderMediaProbeModule : Module() {
       withContext(Dispatchers.IO) { closeEdit(target) }
     }
     OnDestroy {
+      application?.unregisterActivityLifecycleCallbacks(fullscreenAccessibility)
+      application = null
       edit?.second?.cancel()
       closeEdit(null)
     }
@@ -74,6 +83,11 @@ class RecorderMediaProbeModule : Module() {
     AsyncFunction("sendFiles") Coroutine { paths: List<String>, save: Boolean, folder: String? ->
       val host = requireNotNull(appContext.currentActivity)
       withContext(if (save) Dispatchers.IO else Dispatchers.Main) { MeetingFiles.send(host, paths, save, folder) }
+    }
+    AsyncFunction("waveformPeaks") Coroutine { uri: String, bins: Int ->
+      withContext(Dispatchers.IO) {
+        RecordingWaveform.peaks(requireNotNull(appContext.reactContext).filesDir, uri, bins)
+      }
     }
     AsyncFunction("decodedSamples") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {
