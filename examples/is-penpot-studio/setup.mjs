@@ -19,9 +19,9 @@ const required = [
   'skills/penpot-document-handoff/SKILL.md', 'skills/penpot-design-to-code-review/SKILL.md',
 ]
 const files = [
-  'SKILL.md', 'agents/openai.yaml', 'references/canvas.md', 'references/connections.md',
+  'SKILL.md', 'agents/openai.yaml', 'references/android-snapshot.md', 'references/canvas.md', 'references/connections.md',
   'references/field-notes.md', 'references/ios-snapshot.md', 'references/recorder.md',
-  'scripts/assert-design-page.js', 'scripts/inspect-tab.js', 'scripts/ios-snapshot.mjs',
+  'scripts/app-snapshot.mjs', 'scripts/assert-design-page.js', 'scripts/inspect-tab.js', 'scripts/ios-snapshot.mjs',
 ]
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
 
@@ -69,7 +69,7 @@ function menus(root) {
   const body = readFileSync(join(root, 'SKILL.md'), 'utf8')
   const blocks = [...body.matchAll(/^```text\r?\n(Penpot Studio\r?\n[\s\S]*?)\r?\n```\r?$/gm)]
   if (blocks.length !== 2 || blocks.some(match =>
-    [...match[1].matchAll(/^(\d+)\. /gm)].map(row => row[1]).join() !== '1,2,3,4,5,6,7,8,9'
+    [...match[1].matchAll(/^(\d+)\. /gm)].map(row => row[1]).join() !== '1,2,3,4,5,6,7,8,9,10'
   )) throw new Error('Incomplete Studio menus in ' + root)
   return blocks.map(match => match[1])
 }

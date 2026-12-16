@@ -14,7 +14,7 @@ Penpot Studio 是我在 InnoSage 为独立开发者做的设计 Skill，基于�
 请按 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt 安装或更新 Penpot Studio 和全部必需依赖，验证后直接在当前对话显示中文菜单。
 ```
 
-Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再从装好的 Skill 读出菜单。Studio 只通过**远程 Penpot MCP** 操作画布。首次连接时，按 Codex 的提示登录并授权。还没连上也可以先选 **1** 或 **9**。
+Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再从装好的 Skill 读出菜单。Studio 只通过**远程 Penpot MCP** 操作画布。首次连接时，按 Codex 的提示登录并授权。还没连上也可以先选 **1** 或 **10**。
 
 1. 用录音案例练眼力
 2. 并排比较两个设计方案
@@ -24,17 +24,20 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 6. 更新 Penpot Studio 和全部必需依赖
 7. 查看 Penpot 连接
 8. 将 iOS 应用界面快照导入 Penpot
-9. 用 Field Notes 学习快照与设计提案
+9. 将 Android 应用界面快照导入 Penpot
+10. 用 Field Notes 学习快照与设计提案
 
 回复编号就能开始。以后输入 `$is-penpot-studio` 可以再次打开菜单，也可以直接说「用 Penpot Studio 给这份月报做两个版式」。如果 [Codex 的 Skill 列表](https://developers.openai.com/codex/skills/)里还没出现它，请重启 Codex。
 
 上面的提示词使用 `main` 分支。试用待合并的版本或本地副本时，把 GitHub 目录链接或本地路径发给 Codex，告诉它「按这个版本的 [llms.txt](llms.txt) 安装或更新，完成后显示中文菜单」。
 
-## 捕捉当前 iOS 界面
+## 捕捉当前应用界面
 
 选择 **8**，或直接说 **用 Penpot Studio 从 iOS 最新 main 捕捉收件箱空态、有内容和离线重试三个状态。** 可以在装有 Xcode 的 Mac 上运行模拟器版本，也可以提供经过验证的模拟器截图和构建信息。Studio 将 **iOS · Latest main** 链接放在文件索引中，之后原地刷新快照。设计提案放在对应的功能页。[快照指南与 Recorder 示例](skill/is-penpot-studio/references/ios-snapshot.md)
 
-选择 **9**，看看新应用文件如何处理快照刷新和设计提案。[Field Notes 使用示例](skill/is-penpot-studio/references/field-notes.md)
+选择 **9**，或直接说 **用 Penpot Studio 捕捉 Android 最新 main 的录制、空资料库和播放界面。** 在专用 Android 模拟器运行当前构建，也可以提供已验证的截图和构建信息。Studio 在同一文件中链接 **Android · Latest main**，以后原地刷新。[Android 快照指南与 Recorder 示例](skill/is-penpot-studio/references/android-snapshot.md)
+
+选择 **10**，看看新应用文件如何处理快照刷新和设计提案。[Field Notes 使用示例](skill/is-penpot-studio/references/field-notes.md)
 
 可以用两个不同的构建版本练习创建和刷新同一页面。[Field Notes SwiftUI 验证示例](verification/README.md)
 

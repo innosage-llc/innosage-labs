@@ -14,7 +14,7 @@ Paste this sentence into Codex where it can run commands on your computer. Use t
 Follow https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-penpot-studio/llms.txt to install or update Penpot Studio and all required dependencies, verify the setup and show me the menu in this chat.
 ```
 
-Codex previews the changes, installs the official Penpot AI Kit and reads the menu from the installed skill. Studio uses **remote Penpot MCP** for all canvas work. Sign in through Codex if prompted. You can try **1** or **9** before connecting a design file.
+Codex previews the changes, installs the official Penpot AI Kit and reads the menu from the installed skill. Studio uses **remote Penpot MCP** for all canvas work. Sign in through Codex if prompted. You can try **1** or **10** before connecting a design file.
 
 1. Practice with AI Recorder
 2. Compare two designs
@@ -24,17 +24,20 @@ Codex previews the changes, installs the official Penpot AI Kit and reads the me
 6. Update Penpot Studio and all required dependencies
 7. View Penpot connections
 8. Capture an iOS app in Penpot
-9. Learn the Studio workflow with Field Notes
+9. Capture an Android app in Penpot
+10. Learn the Studio workflow with Field Notes
 
 Reply with a number. Later, type `$is-penpot-studio` to reopen the menu or go straight to a task like “Use Penpot Studio to compare two layouts for this monthly report.” If the skill doesn’t appear in the [Codex skill list](https://developers.openai.com/codex/skills/), restart Codex.
 
 The prompt uses `main`. To try a pull request or a local copy, give Codex the GitHub folder link or local path and ask it to follow [llms.txt](llms.txt) from that exact revision, then show the menu.
 
-## Capture the current iOS UI
+## Capture the current app UI
 
 Choose **8** or ask **Use Penpot Studio to capture the empty inbox, populated inbox and offline retry from my iOS app's latest main.** Use a Mac with Xcode and a runnable Simulator build, or supply verified Simulator screenshots and their build details. Studio links **iOS · Latest main** from the file index and refreshes it in place. Proposals go to the corresponding feature design page. [Capture guide and Recorder example](skill/is-penpot-studio/references/ios-snapshot.md)
 
-Choose **9** for a short walkthrough of both requests from a new app file. [Field Notes how-to](skill/is-penpot-studio/references/field-notes.md)
+Choose **9** or ask **Use Penpot Studio to capture Android from latest main. Include Record, an empty Library and playback.** Run the build in a dedicated Android emulator or supply verified captures and their build details. Studio links **Android · Latest main** in the same file and refreshes it in place. [Android capture guide and Recorder example](skill/is-penpot-studio/references/android-snapshot.md)
+
+Choose **10** for a short walkthrough of both requests from a new app file. [Field Notes how-to](skill/is-penpot-studio/references/field-notes.md)
 
 Try two builds with the [Field Notes SwiftUI verification fixture](verification/README.md).
 
