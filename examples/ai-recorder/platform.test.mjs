@@ -183,6 +183,16 @@ test('each Library entry reaches the same Import decision and its local adapter'
   }
 });
 
+test('iOS Library reserves the Import target on the first layout, before SwiftUI measurement', () => {
+  const shell = readFileSync(resolve(root, 'ui/RootShell.ios.tsx'), 'utf8');
+  const host = shell.match(/<Host\b([^>]*)>([\s\S]*?accessibilityLabel\('Import files'\)[\s\S]*?)<\/Host>/);
+  assert.ok(host, 'populated Library Import host');
+  assert.doesNotMatch(host[1], /\bmatchContents\b/, 'measuring the button after mount shifts the header');
+  assert.match(shell, /const importTarget = \{ width: 48, height: 48 \}/);
+  assert.match(host[1], /style=\{importTarget\}/);
+  assert.match(host[2], /frame\(importTarget\)/);
+});
+
 test('Android picker renderer stays out of browser and Apple module graphs', () => {
   const adapter = resolve(root, 'nativeEditedAudio.android.ts');
   const packets = resolve(root, 'androidEditPackets.ts');
