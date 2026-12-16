@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { REPO, observe, changedPaths, recorderImpact, validatePlatform, artifact, writeJSON } from './core.mjs';
 import { main, mergeArguments, reviewGate } from '../auto-merge-ci.mjs';
-import { captureRows, xmlControl, confirmAndroidMonitor, hasSavedRecordingFeedback } from './android.mjs';
+import { buildAndroidApk, captureRows, xmlControl, confirmAndroidMonitor, hasSavedRecordingFeedback } from './android.mjs';
 import { aggregate } from './aggregate.mjs';
 import { run, integrationRevision, sourceIdentity } from './host.mjs';
 import { releaseConfig } from './web-release-config.mjs';
@@ -258,6 +258,59 @@ test('candidate worktree cleanup preserves unexpected local files for review', a
   });
   assert.equal(receipt.workspace.cleanup, 'failed');
   assert.equal(readFileSync(join(receipt.workspace.source, 'unexpected.txt'), 'utf8'), 'local work');
+});
+
+test('a partial checkout with unexpected files is retained', async t => {
+  const output = fixtureDirectory('partial-workspace-evidence-');
+  const receipt = {};
+  await assert.rejects(withCandidateWorktree({ output, receipt }, async ({ source }) => {
+    t.after(() => rmSync(dirname(source), { recursive: true, force: true }));
+    mkdirSync(source);
+    writeFileSync(join(source, 'diagnostic.log'), 'partial checkout diagnostic');
+    throw new Error('checkout failed');
+  }), /checkout failed/);
+  assert.equal(receipt.workspace.cleanup, 'failed');
+  assert.equal(readFileSync(join(receipt.workspace.source, 'diagnostic.log'), 'utf8'), 'partial checkout diagnostic');
+});
+
+test('retains Android APK bytes after cleanup on both completed and failed builds', async () => {
+  const { source: repositoryPath, g } = repository();
+  writeFileSync(join(repositoryPath, '.gitignore'), '*.apk\n');
+  g('add', '.gitignore'); g('commit', '-m', 'ignore fixture APKs');
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+  for (const failure of [null, new Error('Gradle reported failure after packaging')]) {
+    const output = fixtureDirectory('apk-evidence-');
+    const receipt = {};
+    const action = withCandidateWorktree({ output, receipt }, async ({ source, deferSourceCleanup }) => {
+      g('worktree', 'add', '--detach', source, 'HEAD');
+      const packaged = join(source, 'generated.apk');
+      buildAndroidApk({ packaged, output, deferSourceCleanup, build: () => {
+        writeFileSync(packaged, bytes);
+        if (failure) throw failure;
+      } });
+    });
+    if (failure) await assert.rejects(action, error => error === failure);
+    else await action;
+    assert.equal(receipt.workspace.cleanup, 'removed');
+    assert.equal(existsSync(receipt.workspace.source), false);
+    assert.deepEqual(readFileSync(join(output, 'app-release.apk')), bytes);
+  }
+});
+
+test('a failed Android APK copy keeps both the original APK and existing evidence', () => {
+  const source = fixtureDirectory('android-package-');
+  const output = fixtureDirectory('existing-apk-evidence-');
+  const packaged = join(source, 'generated.apk');
+  const retained = join(output, 'app-release.apk');
+  writeFileSync(retained, 'existing evidence');
+  const reasons = [];
+  assert.throws(() => buildAndroidApk({
+    packaged, output, deferSourceCleanup: reason => reasons.push(reason),
+    build: () => writeFileSync(packaged, 'generated APK'),
+  }), { code: 'EEXIST' });
+  assert.match(reasons.join('\n'), /Could not retain the Android APK/);
+  assert.equal(readFileSync(packaged, 'utf8'), 'generated APK');
+  assert.equal(readFileSync(retained, 'utf8'), 'existing evidence');
 });
 
 test('explicit retention and interrupted CI keep candidate diagnostics available', async t => {

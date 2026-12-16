@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { constants, copyFileSync, existsSync, lstatSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { artifact, sha, requireThat, writeJSON } from './core.mjs';
 import { run, runAsync, clean, cli, loadCandidate, outDir, appPath } from './host.mjs';
-import { androidObservation } from './android.mjs';
+import { androidObservation, buildAndroidApk } from './android.mjs';
 import { iosObservation } from './ios.mjs';
 import { webObservation } from './web.mjs';
 import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
@@ -60,16 +60,16 @@ export async function platformGate({ platform, source, candidate, output, target
       const abi = command('adb', ['-s', targets.android, 'shell', 'getprop', 'ro.product.cpu.abi'], { timeout: 10000 }).trim();
       requireThat(['arm64-v8a', 'x86_64'].includes(abi), 'unsupported emulator ABI');
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'android', '--no-install']);
-      command('./android/gradlew', ['-p', 'android', 'app:assembleRelease', '--offline', '--no-daemon', `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false', ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : [])]);
-      const packaged = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
-      built = join(output, 'app-release.apk');
-      try {
-        requireThat(lstatSync(packaged).isFile(), 'Android APK must be a regular file');
-        copyFileSync(packaged, built, constants.COPYFILE_EXCL);
-      } catch (error) {
-        if (existsSync(packaged)) deferSourceCleanup('Could not retain the Android APK with the evidence.');
-        throw error;
-      }
+      built = buildAndroidApk({
+        packaged: join(app, 'android/app/build/outputs/apk/release/app-release.apk'),
+        output,
+        deferSourceCleanup,
+        build: () => command('./android/gradlew', [
+          '-p', 'android', 'app:assembleRelease', '--offline', '--no-daemon',
+          `-PreactNativeArchitectures=${abi}`, '-Porg.gradle.java.installations.auto-download=false',
+          ...(process.env.LABS85_JAVA_TOOLCHAINS ? [`-Porg.gradle.java.installations.paths=${process.env.LABS85_JAVA_TOOLCHAINS}`] : []),
+        ]),
+      });
       requireThat(/assets\/index.android.bundle/.test(command('unzip', ['-l', built])), 'embedded Android JS missing');
       receipt.artifact = artifact(built);
       receipt.stage = 'launch-observe'; Object.assign(receipt, await androidObservation({ command, asyncCommand, output, serial: targets.android, apk: built, fault, onFault }));

@@ -174,8 +174,9 @@ Each fresh output directory retains platform `result.json`, complete artifact-fi
 Both commands write `workspace.json` with the exact temporary checkout path and
 cleanup outcome. They release the checkout after a completed run or a handled
 failure. An unverified process exit defers cleanup and leaves the checkout for
-inspection. A dirty or locked checkout is also left for review. The receipts
-report cleanup failures separately from test results. After a hard
+inspection. A dirty or locked checkout is also left for review. An APK
+produced before a handled build failure stays with the failure evidence.
+The receipts report cleanup failures separately from test results. After a hard
 interruption, use the recorded path to check ownership, Git status, and active
 processes before removing the exact detached worktree.
 

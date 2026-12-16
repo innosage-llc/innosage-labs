@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { requireThat, writeJSON } from './core.mjs';
@@ -27,13 +27,17 @@ export async function withCandidateWorktree({ output, receipt, keep = false }, a
       if (workspace.cleanup === 'pending') {
         // Git removes ignored build products from this clean detached checkout.
         // A dirty or locked checkout stays available for review.
-        if (existsSync(source)) requireThat(lstatSync(source).isDirectory(), 'unexpected candidate worktree path');
-        const gitFile = join(source, '.git');
-        if (existsSync(gitFile)) {
-          requireThat(lstatSync(gitFile).isFile(), 'expected a linked candidate worktree');
-          run('git', ['worktree', 'remove', source], { cwd: source });
+        if (existsSync(source)) {
+          requireThat(lstatSync(source).isDirectory(), 'unexpected candidate worktree path');
+          const gitFile = join(source, '.git');
+          if (existsSync(gitFile)) {
+            requireThat(lstatSync(gitFile).isFile(), 'expected a linked candidate worktree');
+            run('git', ['worktree', 'remove', source], { cwd: source });
+          } else {
+            rmdirSync(source);
+          }
         }
-        rmSync(directory, { recursive: true, force: true });
+        rmdirSync(directory);
         workspace.cleanup = 'removed';
       }
     } catch (error) {
