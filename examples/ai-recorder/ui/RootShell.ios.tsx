@@ -10,6 +10,8 @@ import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
 import type { RootShellProps } from './RootShell';
 import { useTheme } from './theme';
 
+// Reserve the tap target before SwiftUI measures the newly mounted Library button.
+const importTarget = { width: 48, height: 48 } as const;
 const icons = { record: 'mic', library: 'folder', settings: 'settings' } as const;
 const tabs = destinations.map(destination => ({ ...destination, icon: icons[destination.id] }));
 const TabBar = requireNativeView<ViewProps & {
@@ -30,14 +32,14 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
     <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} />
     <View style={{ minHeight: 64, flexDirection: 'row', paddingHorizontal: spacing.lg, alignItems: 'center', gap: spacing.sm }}>
       <Text accessibilityRole="header" style={{ flex: 1, fontSize: 28, lineHeight: 36, fontWeight: '400', color: palette.onSurface }}>{title}</Text>
-      {isLibrary && libraryImport ? <Host matchContents colorScheme={mode}>
+      {isLibrary && libraryImport ? <Host style={importTarget} colorScheme={mode}>
         <Button onPress={libraryImport.onPress} modifiers={[
           buttonStyle('plain'), disabled(libraryImport.disabled), accessibilityLabel('Import files'),
         ]}>
           <HStack modifiers={[
             frame({ width: 44, height: 44 }),
             background(libraryImport.disabled ? palette.surfaceContainerHigh : palette.primaryContainer, shapes.circle()),
-            frame({ width: 48, height: 48 }), contentShape(shapes.rectangle()),
+            frame(importTarget), contentShape(shapes.rectangle()),
           ]}>
             <SwiftRecorderGlyph name="add" size={20}
               color={libraryImport.disabled ? palette.onSurfaceVariant : palette.onPrimaryContainer} />
