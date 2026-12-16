@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -52,6 +52,22 @@ test('prepares an ordered request bundle and retains Unicode labels', async t =>
     { getPages: () => [] }, storage)
   assert.deepEqual(result.states, ['library.empty'])
   assert.equal(result.pageId, null)
+})
+
+test('launches each snapshot command through a linked script directory', t => {
+  const { directory, spec, specPath } = sample(t)
+  const scripts = join(import.meta.dirname, 'skill/is-penpot-studio/scripts')
+  const linked = join(directory, 'scripts')
+  symlinkSync(scripts, linked, process.platform === 'win32' ? 'junction' : 'dir')
+
+  for (const [entry, platform] of [['ios-snapshot.mjs', 'ios'], ['app-snapshot.mjs', 'android']]) {
+    writeFileSync(specPath, JSON.stringify({ ...spec, platform }))
+    const output = join(directory, platform)
+    const stdout = execFileSync(process.execPath, [join(linked, entry), specPath, output], { encoding: 'utf8' })
+    const manifest = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'))
+    assert.equal(JSON.parse(stdout).runId, manifest.runId)
+    assert.equal(manifest.platform ?? 'ios', platform)
+  }
 })
 
 test('invalid capture or duplicate state leaves the request directory absent', t => {

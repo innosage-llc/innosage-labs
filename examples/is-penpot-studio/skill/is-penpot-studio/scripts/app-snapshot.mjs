@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const hash = data => createHash('sha256').update(data).digest('hex')
 const png = Buffer.from('89504e470d0a1a0a', 'hex')
@@ -494,6 +494,16 @@ export function runSnapshotCli(args, entry) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+export function isSnapshotCli(moduleUrl) {
+  const entry = process.argv[1]
+  if (!entry) return false
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(moduleUrl))
+  } catch {
+    return false
+  }
+}
+
+if (isSnapshotCli(import.meta.url)) {
   runSnapshotCli(process.argv.slice(2), 'app-snapshot.mjs')
 }
