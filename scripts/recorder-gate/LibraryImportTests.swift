@@ -21,7 +21,9 @@ final class LibraryImportTests: XCTestCase {
     var addRecordings: XCUIElement { app.buttons["Add recordings"] }
     var importFiles: XCUIElement { app.buttons["Import files"] }
 
-    var action: XCUIElement { addRecordings.exists ? addRecordings : importFiles }
+    var action: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["Add recordings", "Import files"])).firstMatch
+    }
 
     func matching(_ text: String, _ type: XCUIElement.ElementType = .any) -> XCUIElement {
         app.descendants(matching: type).matching(NSPredicate(format: "label BEGINSWITH[c] %@", text)).firstMatch
