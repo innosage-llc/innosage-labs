@@ -79,9 +79,16 @@ test('a valid packet table and positive duration cannot substitute for a decoded
   assert.deepEqual(f.committed, []);
 });
 
-test('cancellation during decoding drops the selection and releases the attempt', async () => {
+test('Cancel import during decoding works with navigation locked and releases the attempt', async () => {
   const f = setup();
-  f.selection.probe = async () => { f.options.attempt.current.abort(); return { decoded: true }; };
+  f.selection.probe = async () => {
+    const action = libraryImportAction('importing', true, () => assert.fail('The import is already open'),
+      () => f.options.attempt.current.abort());
+    assert.equal(action.label, 'Cancel import');
+    assert.equal(action.disabled, false);
+    action.onPress();
+    return { decoded: true };
+  };
   assert.deepEqual(await f.run(), { kind: 'cancelled', message: '' });
   assert.deepEqual(f.committed, []);
   assert.deepEqual(f.busy, [true, false]);

@@ -112,7 +112,8 @@ export function LibraryView({
             {offersVideoImport ? 'Import M4A audio or MP4 video.' : 'Import M4A audio or extract audio from a video.'}
           </Text>
           <View style={{ marginTop: spacing.lg, alignSelf: largeText ? 'stretch' : 'center' }}>
-            <ActionButton title="Add recordings" icon="add" variant="primaryContainer" fullWidth={largeText}
+            <ActionButton title={importAction.progressLabel ?? 'Add recordings'}
+              icon={importAction.progressLabel ? undefined : 'add'} variant="primaryContainer" fullWidth={largeText}
               disabled={importAction.disabled} onPress={importAction.onPress} />
           </View>
         </View>
