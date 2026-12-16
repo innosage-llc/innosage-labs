@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -7,6 +8,7 @@ const hash = data => createHash('sha256').update(data).digest('hex')
 const png = Buffer.from('89504e470d0a1a0a', 'hex')
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const stateId = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/
+const gitCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const uploadChunkSize = 256_000
 
 function field(value, name) {
@@ -39,6 +41,52 @@ function readCapture(directory, state, scale) {
   }
 }
 
+function verifyMainSource(specFile, spec) {
+  if (spec.source === undefined) {
+    if (spec.target?.pageName === 'iOS · Latest main') {
+      throw new Error('Supply source.checkout for the latest-main snapshot')
+    }
+    return null
+  }
+  const checkout = resolve(dirname(specFile), field(spec.source?.checkout, 'source checkout'))
+  const revision = spec.app?.revision
+  if (typeof revision !== 'string' || !gitCommit.test(revision)) {
+    throw new Error('Use the full Git commit of the captured build')
+  }
+  function git(...args) {
+    try {
+      return execFileSync('git', ['-C', checkout, ...args], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000,
+      }).trim()
+    } catch {
+      throw new Error('Could not verify the source checkout and origin/main')
+    }
+  }
+  if (git('rev-parse', '--verify', 'HEAD') !== revision ||
+      git('ls-remote', '--exit-code', 'origin', 'refs/heads/main').split(/\s+/)[0] !== revision) {
+    throw new Error('The captured build must match checkout HEAD and the current origin/main commit')
+  }
+  if (git('status', '--porcelain', '--untracked-files=normal')) {
+    throw new Error('Use a clean source checkout for the latest-main capture')
+  }
+  return { branch: 'main', commit: revision }
+}
+
+export function recheckSnapshotSource(specPath, manifestPath) {
+  const specFile = realpathSync(specPath)
+  const spec = JSON.parse(readFileSync(specFile, 'utf8'))
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const source = verifyMainSource(specFile, spec)
+  if (!source || manifest.source?.branch !== source.branch || manifest.source.commit !== source.commit ||
+      manifest.app?.revision !== source.commit || manifest.app?.id !== spec.app?.id ||
+      manifest.target?.fileId !== spec.target?.fileId ||
+      manifest.target?.pageName !== spec.target?.pageName ||
+      manifest.target?.pageId !== (spec.target?.pageId ?? null)) {
+    throw new Error('Recheck the original spec and manifest for this latest-main snapshot')
+  }
+  return source
+}
+
 export function prepareSnapshot(specPath, outputPath) {
   const specFile = realpathSync(specPath)
   const spec = JSON.parse(readFileSync(specFile, 'utf8'))
@@ -54,13 +102,29 @@ export function prepareSnapshot(specPath, outputPath) {
   }
   const app = Object.fromEntries(['id', 'name', 'revision', 'device', 'runtime'].map(name =>
     [name, field(spec.app?.[name], 'app ' + name)]))
+  const source = verifyMainSource(specFile, spec)
   const scale = spec.scale ?? 1
   if (![1, 2, 3].includes(scale)) throw new Error('Use a display scale of 1, 2 or 3')
   if (!Array.isArray(spec.states) || !spec.states.length) throw new Error('Supply at least one captured state')
   const captures = spec.states.map(state => readCapture(dirname(specFile), state, scale))
   const states = captures.map(capture => capture.state)
   if (new Set(states.map(state => state.id)).size !== states.length) throw new Error('State IDs must be unique')
-  const snapshot = { target, app, capturedAt: field(spec.capturedAt, 'capture date'), states }
+  if (spec.target.adopt !== undefined) {
+    const { boards, captionId = null } = spec.target.adopt ?? {}
+    if (!source || !target.pageId || target.pageName !== 'iOS · Latest main') {
+      throw new Error('Adopt a verified latest-main snapshot page by its explicit page ID')
+    }
+    if (!Array.isArray(boards) || !boards.length || boards.some(entry =>
+      !states.some(state => state.id === entry?.stateId) ||
+      typeof entry?.boardId !== 'string' || !uuid.test(entry.boardId)) ||
+      new Set(boards.map(entry => entry.stateId)).size !== boards.length ||
+      new Set(boards.map(entry => entry.boardId)).size !== boards.length ||
+      (captionId !== null && (typeof captionId !== 'string' || !uuid.test(captionId)))) {
+      throw new Error('Map each existing screenshot board to a unique captured state and supply its source label ID if present')
+    }
+    target.adopt = { captionId, boards: boards.map(({ stateId, boardId }) => ({ stateId, boardId })) }
+  }
+  const snapshot = { target, app, ...(source ? { source } : {}), capturedAt: field(spec.capturedAt, 'capture date'), states }
   const plan = { ...snapshot, runId: hash(JSON.stringify(snapshot)) }
   const requests = []
   mkdirSync(outputPath)
@@ -104,13 +168,18 @@ export function prepareSnapshot(specPath, outputPath) {
 
 // Stringified into each request and run by the verified remote Penpot session.
 export async function executeSnapshot(action, plan, input, penpot, penpotUtils, storage) {
-  const { app, runId, target, states } = plan
+  const { app, runId, target, states, source } = plan
   const namespace = 'penpot-studio'
   const pageKey = 'ios-snapshot'
   const boardKey = 'ios-state'
   const imageKey = 'ios-screenshot'
   const captionKey = 'ios-source'
   if (penpot.currentFile?.id !== target.fileId) throw new Error('The current Penpot file changed')
+  const latestMain = source?.branch === 'main' && source.commit === app.revision &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.commit)
+  if ((target.pageName === 'iOS · Latest main' || target.adopt) && !latestMain) {
+    throw new Error('Publish verified latest-main captures to this snapshot page')
+  }
   const runs = storage.iosSnapshots ??= {}
   const run = runs[runId] ??= { media: Object.create(null), parts: Object.create(null) }
   const read = (shape, key) => shape?.getSharedPluginData(namespace, key)
@@ -129,13 +198,58 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
       if (target.pageId) throw new Error('The requested snapshot page was not found')
       return null
     }
-    const info = metadata(page)
-    if (page.name !== target.pageName || info?.appId !== app.id ||
-        (!target.pageId && info.pending !== runId && info.published !== runId)) {
+    const saved = metadata(page)
+    if (page.name !== target.pageName || (saved && saved.appId !== app.id) ||
+        (!target.pageId && saved?.pending !== runId && saved?.published !== runId) ||
+        (!saved && !target.adopt)) {
       throw new Error('Choose an existing Studio snapshot for this app by page ID, or use a new page name')
     }
+    const info = saved ?? { appId: app.id }
+    if (info.source?.branch === 'main' && !latestMain) {
+      throw new Error('Publish verified latest-main captures to this snapshot page')
+    }
+    if (info.adopt && JSON.stringify(info.adopt) !== JSON.stringify(target.adopt)) {
+      throw new Error('Keep the original board mapping until the first latest-main refresh is published')
+    }
+    if (target.adopt) {
+      if (!target.pageId || target.pageName !== 'iOS · Latest main' ||
+          (info.published && info.published !== runId)) {
+        throw new Error('Adopt the existing latest-main page once, then refresh by page ID')
+      }
+      if (!info.published) {
+        const children = page.root.children
+        const boards = children.filter(shape => shape.type === 'board')
+        for (const { boardId } of target.adopt.boards) {
+          const board = boards.find(shape => shape.id === boardId)
+          const photo = board?.children?.[0]
+          if (board?.children?.length !== 1 || photo.type !== 'rectangle' ||
+              !photo.fills?.[0]?.fillImage?.id) {
+            throw new Error('Adoption requires the original screenshot board and image: ' + boardId)
+          }
+        }
+        const unmapped = boards.some(board => {
+          if (target.adopt.boards.some(entry => entry.boardId === board.id)) return false
+          const id = read(board, boardKey)
+          return !info.pending || !states.some(state => state.id === id) ||
+            target.adopt.boards.some(entry => entry.stateId === id)
+        })
+        if (unmapped || children.some(shape => !['board', 'text'].includes(shape.type))) {
+          throw new Error('Map every existing screenshot board on the runtime-only page before refreshing')
+        }
+        if (target.adopt.captionId && !children.some(shape => shape.id === target.adopt.captionId && shape.type === 'text')) {
+          throw new Error('The existing snapshot source label changed')
+        }
+      }
+    }
     if (info.pending && info.pending !== runId) {
-      throw new Error('Resume the pending refresh with its original request files before starting another')
+      const supersedesPending = latestMain && info.source?.branch === 'main' &&
+        info.source.commit !== source.commit && ['preflight', 'open'].includes(action)
+      if (!supersedesPending) {
+        throw new Error('Resume the pending refresh with its original request files before starting another')
+      }
+      const touchedStates = page.root.children.filter(shape => shape.type === 'board').map(shape => read(shape, boardKey))
+      const missingStates = touchedStates.filter(id => id && !states.some(state => state.id === id))
+      if (missingStates.length) throw new Error('Recapture the existing states: ' + missingStates.join(', '))
     }
     const savedStates = info.states ?? []
     const omitted = savedStates.filter(saved => !states.some(state => state.id === saved.id))
@@ -185,12 +299,16 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
     if (!page) {
       page = penpot.createPage()
       page.name = target.pageName
-      write(page, pageKey, JSON.stringify({ appId: app.id, pending: runId }))
+      write(page, pageKey, JSON.stringify({ appId: app.id, pending: runId, ...(source ? { source } : {}) }))
     }
     if (penpot.currentPage?.id !== page.id) await penpot.openPage(page)
     run.pageId = page.id
     if (info?.published === runId) return { pageId: page.id, published: true }
-    write(page, pageKey, JSON.stringify({ ...info, appId: app.id, pending: runId }))
+    write(page, pageKey, JSON.stringify({
+      ...info, appId: app.id, pending: runId,
+      ...(source ? { source } : {}),
+      ...(target.adopt ? { adopt: target.adopt } : {}),
+    }))
     return { pageId: page.id, published: false }
   }
 
@@ -201,8 +319,9 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
   if (info.pending !== runId && info.published !== runId) throw new Error('Open the snapshot page with this run first')
   const children = () => page.root.children
   const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 0.01
-  const sourceLabel = app.name + ' · iOS\n' + app.revision + ' · ' + app.device + ' · ' + app.runtime +
-    '\nCaptured ' + plan.capturedAt
+  const sourceLabel = latestMain
+    ? 'main · ' + app.revision.slice(0, 12) + ' · ' + plan.capturedAt + '\n' + app.device + ' · ' + app.runtime
+    : app.name + ' · iOS\n' + app.revision + ' · ' + app.device + ' · ' + app.runtime + '\nCaptured ' + plan.capturedAt
 
   function tagged(shapes, key, value) {
     const matches = shapes.filter(shape => read(shape, key) === value)
@@ -228,6 +347,10 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
 
   function setCaption(text) {
     let caption = tagged(children(), captionKey, app.id)
+    if (!caption && target.adopt?.captionId) {
+      caption = children().find(shape => shape.id === target.adopt.captionId)
+      write(caption, captionKey, app.id)
+    }
     if (!caption) {
       caption = penpot.createText(text)
       caption.name = 'iOS snapshot source'
@@ -244,7 +367,9 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
     const state = states.find(state => state.id === input.id)
     const media = state && run.media[state.id]
     if (!media) throw new Error('Stage the screenshot before updating its board')
-    let board = tagged(children(), boardKey, state.id)
+    const adoptedBoardId = target.adopt?.boards.find(entry => entry.stateId === state.id)?.boardId
+    let board = adoptedBoardId ? children().find(shape => shape.id === adoptedBoardId) :
+      tagged(children(), boardKey, state.id)
     const width = state.width / state.scale
     const height = state.height / state.scale
     const undo = penpot.history.undoBlockBegin()
@@ -272,13 +397,15 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
         board.resize(width, height)
       }
       board.name = state.label
-      let photo = tagged(board.children, imageKey, state.id)
+      if (adoptedBoardId) write(board, boardKey, state.id)
+      let photo = adoptedBoardId ? board.children[0] : tagged(board.children, imageKey, state.id)
       if (!photo) {
         photo = penpot.createRectangle()
         photo.name = 'Simulator screenshot'
         board.appendChild(photo)
         write(photo, imageKey, state.id)
       }
+      if (adoptedBoardId) write(photo, imageKey, state.id)
       photo.resize(width, height)
       photo.fills = [{ fillOpacity: 1, fillImage: media }]
       penpotUtils.setParentXY(photo, 0, 0)
@@ -291,7 +418,7 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
   if (action === 'finish' && info.published !== runId) {
     const verified = states.map(state => receipt(state, run.media[state.id]?.id))
     setCaption(sourceLabel)
-    write(page, pageKey, JSON.stringify({ appId: app.id, published: runId, app, capturedAt: plan.capturedAt,
+    write(page, pageKey, JSON.stringify({ appId: app.id, published: runId, app, ...(source ? { source } : {}), capturedAt: plan.capturedAt,
       states: verified }))
     return { pageId: page.id, states: verified.length, revision: app.revision }
   }
@@ -314,9 +441,15 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    if (process.argv.length !== 4) throw new Error('Usage: node ios-snapshot.mjs <spec.json> <new-request-directory>')
-    const manifest = prepareSnapshot(process.argv[2], process.argv[3])
-    console.log(JSON.stringify({ runId: manifest.runId, requests: manifest.requests }, null, 2))
+    if (process.argv[2] === '--check-source' && process.argv.length === 5) {
+      console.log(JSON.stringify(recheckSnapshotSource(process.argv[3], process.argv[4])))
+    } else {
+      if (process.argv.length !== 4 || process.argv[2] === '--check-source') {
+        throw new Error('Usage: node ios-snapshot.mjs <spec.json> <new-request-directory> | --check-source <spec.json> <manifest.json>')
+      }
+      const manifest = prepareSnapshot(process.argv[2], process.argv[3])
+      console.log(JSON.stringify({ runId: manifest.runId, requests: manifest.requests }, null, 2))
+    }
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

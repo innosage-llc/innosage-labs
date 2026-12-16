@@ -4,6 +4,30 @@ Create a reference page from the running app or refresh a page previously
 created by Studio. Each named board holds a full-resolution screenshot.
 The page shows the tested revision, Simulator and capture date.
 
+## Keep the latest-main page current
+
+Use one `iOS · Latest main` page per app file as the runtime reference. Read
+the [file index](canvas.md#use-the-file-index) after matching the file. Give
+the first capture the standard page name and pin its page ID for every
+refresh. Reuse the existing boards by state ID. Design proposals go to the
+matching feature page in the same file.
+
+The latest-main page accepts captures from the current `origin/main` commit.
+Confirm that remote points to the app's source repository. Use a clean
+checkout at the full commit, build and run it, and record the commit of that
+build. Store the capture files and spec outside the checkout. Set
+`source.checkout` in the spec to that checkout. The generator checks both
+checkout HEAD and `origin/main`. The agent verifies that the captured app
+was built from the stated commit. Git verification alone cannot verify what
+the screenshots depict.
+
+After the first successful publish, add the stable **iOS runtime snapshot**
+link to the existing file index. Reuse an entry if it already points to the
+same page. A new app file may start with an index and its first feature page
+before it has a runnable build. Keep the source revision and capture date
+with the snapshots. For an existing file, add or repair the index entry when
+the person includes it in scope.
+
 ## Capture the requested states
 
 1. Match the Penpot destination through [Connected tabs](connections.md).
@@ -27,6 +51,17 @@ The page shows the tested revision, Simulator and capture date.
    the previous states and can add more. Report any state that is blocked
    by hardware or account access. When a required state is missing, keep
    the captured files available and leave the published revision in place.
+
+### Reuse an earlier screenshot-only page
+
+For an existing `iOS · Latest main` page without Studio metadata, adopt it
+during its first verified latest-main refresh. Resolve the exact file and
+page IDs and confirm that the page holds runtime screenshots. Map every
+existing board to a captured state in `target.adopt.boards` using
+`{ "stateId": "library.empty", "boardId": "<existing board UUID>" }`. Include
+`target.adopt.captionId` for the existing source label when present. Studio
+reuses those boards and image layers in place. After verification, omit
+`adopt` from later refresh specs and keep the page ID and state IDs.
 
 For example, capture a verified state with this command.
 
@@ -70,6 +105,16 @@ and pass a new directory for its output.
 node "$STUDIO_SKILL_DIR/scripts/ios-snapshot.mjs" snapshot.json ./penpot-requests
 ```
 
+For the permanent latest-main page, set `target.pageName` to
+`iOS · Latest main`, `app.revision` to the verified full commit and
+`source` to `{ "checkout": "<app Git checkout>" }`. This checkout path
+stays local. Immediately before publishing or resuming, check the original
+spec against its bundle again.
+
+```sh
+node "$STUDIO_SKILL_DIR/scripts/ios-snapshot.mjs" --check-source snapshot.json ./penpot-requests/manifest.json
+```
+
 ## Publish and verify
 
 - Follow the remote Penpot preflight in [the skill](../SKILL.md). Use the
@@ -89,8 +134,10 @@ node "$STUDIO_SKILL_DIR/scripts/ios-snapshot.mjs" snapshot.json ./penpot-request
   canvas after the first board write. The source label changes to the
   new revision after all boards pass read-back. If preflight reports the
   run already published, send the open and verify requests to recover
-  the result. Retain the PNGs and manifest if the remote connection or
-  file edit access is unavailable.
+  the result. If `origin/main` has advanced, capture the new commit and
+  include every published or partially added state. If the page is still
+  being adopted, keep the original board mapping. Retain the PNGs and
+  manifest if the remote connection or file edit access is unavailable.
 
 ## Example with AI Recorder
 

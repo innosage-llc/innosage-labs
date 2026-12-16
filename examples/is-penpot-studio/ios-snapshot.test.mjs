@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { executeSnapshot, prepareSnapshot } from './skill/is-penpot-studio/scripts/ios-snapshot.mjs'
+import {
+  executeSnapshot, prepareSnapshot, recheckSnapshotSource,
+} from './skill/is-penpot-studio/scripts/ios-snapshot.mjs'
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPtUAAAAASUVORK5CYII=', 'base64')
@@ -31,7 +34,7 @@ function sample(t, image = png) {
     return prepareSnapshot(specPath, output)
   }
   const request = file => new AsyncFunction('penpot', 'penpotUtils', 'storage', readFileSync(join(output, file), 'ascii'))
-  return { spec, prepare, output, request }
+  return { directory, spec, specPath, prepare, output, request }
 }
 
 test('prepares an ordered request bundle and retains Unicode labels', async t => {
@@ -112,4 +115,126 @@ test('preflight protects the destination, required states and existing board ide
   await assert.rejects(preflight(penpot), /Restore the original board/)
   data = { appId: plan.app.id, pending: plan.runId }
   assert.equal((await preflight(penpot)).pageId, pageId)
+})
+
+test('latest-main captures use a clean checkout at the live main commit and can be rechecked', t => {
+  const bundle = sample(t)
+  const { directory, spec, specPath, output, prepare } = bundle
+  const git = (...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const commit = () => git('-C', 'build', '-c', 'user.name=Studio', '-c', 'user.email=studio@example.test',
+    'commit', '--allow-empty', '-m', 'Build fixture')
+  git('init', '--bare', 'origin.git')
+  git('init', '-b', 'main', 'build')
+  git('-C', 'build', 'remote', 'add', 'origin', '../origin.git')
+  commit()
+  git('-C', 'build', 'push', 'origin', 'main')
+
+  spec.target.pageName = 'iOS · Latest main'
+  assert.throws(prepare, /Supply source.checkout/)
+  spec.source = { checkout: 'build' }
+  assert.throws(prepare, /full Git commit/)
+  spec.app.revision = git('-C', 'build', 'rev-parse', 'HEAD')
+  writeFileSync(join(directory, 'build', 'untracked.swift'), 'unverified source')
+  assert.throws(prepare, /clean source checkout/)
+  rmSync(join(directory, 'build', 'untracked.swift'))
+  const manifest = prepare()
+  const manifestPath = join(output, 'manifest.json')
+  assert.deepEqual(manifest.source, { branch: 'main', commit: spec.app.revision })
+  assert.deepEqual(recheckSnapshotSource(specPath, manifestPath), manifest.source)
+  assert.ok(!readFileSync(manifestPath, 'utf8').includes('"checkout"'))
+
+  commit()
+  git('-C', 'build', 'push', 'origin', 'main')
+  git('-C', 'build', 'checkout', '--detach', spec.app.revision)
+  assert.throws(() => recheckSnapshotSource(specPath, manifestPath), /current origin\/main commit/)
+})
+
+test('adopts a legacy runtime page in place and accepts refreshes from verified main only', async t => {
+  const { prepare } = sample(t)
+  const base = prepare()
+  const withMetadata = shape => {
+    const data = new Map()
+    return {
+      ...shape,
+      getSharedPluginData: (_, key) => data.get(key),
+      setSharedPluginData: (_, key, value) => data.set(key, value),
+    }
+  }
+  const photo = withMetadata({
+    id: 'original-photo', type: 'rectangle',
+    fills: [{ fillImage: { id: 'old-media', width: 1, height: 1 } }],
+    resize(width, height) { Object.assign(this, { width, height }) },
+  })
+  const board = withMetadata({ id: 'original-board', type: 'board', width: 1, height: 1, x: 20, y: 20,
+    name: 'Library · Empty', children: [photo] })
+  const caption = withMetadata({ id: 'original-caption', type: 'text', name: 'Capture source', characters: 'previous runtime' })
+  const page = withMetadata({ id: pageId, name: 'iOS · Latest main', root: { children: [caption, board] } })
+  const penpot = {
+    currentFile: { id: fileId },
+    currentPage: page,
+    location: { href: 'https://example.test/page' },
+    uploadMediaData: async () => ({ id: 'new-media', width: 1, height: 1 }),
+    history: { undoBlockBegin() {}, undoBlockFinish() {} },
+  }
+  const utils = {
+    getPageById: () => page,
+    setParentXY: (shape, parentX, parentY) => Object.assign(shape, { parentX, parentY }),
+  }
+  const storage = {}
+  const commit = 'e'.repeat(40)
+  const plan = {
+    ...base, app: { ...base.app, revision: commit }, source: { branch: 'main', commit },
+    target: { fileId, pageName: page.name, pageId,
+      adopt: { captionId: caption.id, boards: [{ stateId: 'library.empty', boardId: board.id }] } },
+  }
+  const run = (action, input = {}, config = plan) => executeSnapshot(action, config, input, penpot, utils, storage)
+  await assert.rejects(run('preflight', {}, { ...plan, source: undefined }), /verified latest-main captures/)
+  board.children.push({ type: 'text' })
+  await assert.rejects(run('preflight'), /original screenshot board and image/)
+  board.children.pop()
+  page.root.children.push(withMetadata({ id: 'unmapped-board', type: 'board' }))
+  await assert.rejects(run('preflight'), /Map every existing screenshot board/)
+  page.root.children.pop()
+  assert.equal((await run('preflight')).pageId, pageId)
+  await run('upload', { id: 'library.empty', base64: png.toString('base64') })
+  await run('open')
+  const newer = 'f'.repeat(40)
+  const replacement = { ...plan, runId: 'replacement', app: { ...plan.app, revision: newer },
+    source: { branch: 'main', commit: newer } }
+  assert.equal((await run('preflight', {}, replacement)).pageId, pageId)
+  await assert.rejects(run('open', {}, replacement), /Upload all verified captures/)
+  await run('upload', { id: 'library.empty', base64: png.toString('base64') }, replacement)
+  await run('open', {}, replacement)
+  await assert.rejects(run('board', { id: 'library.empty' }), /Resume the pending refresh/)
+  assert.equal((await run('board', { id: 'library.empty' }, replacement)).boardId, board.id)
+  await run('finish', {}, replacement)
+  const verified = await run('verify', {}, replacement)
+  assert.equal(verified.pageId, pageId)
+  assert.equal(verified.states[0].boardId, board.id)
+  assert.deepEqual(page.root.children, [caption, board])
+  assert.deepEqual(board.children, [photo])
+  assert.equal(photo.fills[0].fillImage.id, 'new-media')
+  assert.ok(caption.characters.includes(newer.slice(0, 12)))
+  assert.equal(JSON.parse(page.getSharedPluginData('penpot-studio', 'ios-snapshot')).app.revision, newer)
+})
+
+test('design writes reject a snapshot, a stale tab and a different file', () => {
+  const source = readFileSync(new URL('./skill/is-penpot-studio/scripts/assert-design-page.js', import.meta.url), 'utf8')
+  const guard = new Function('penpot', source + '\nreturn assertDesignPage') // The MCP prepends the same source.
+  const page = { id: pageId, name: 'Library', getSharedPluginData: () => null }
+  const index = { name: '00 · Start here', getSharedPluginData: () => null }
+  const penpot = { currentFile: { id: fileId, pages: [page, index] }, currentPage: page }
+  const check = guard(penpot)
+  assert.equal(check(fileId, pageId, 'runtime-page'), page)
+  assert.throws(() => check(fileId, pageId, pageId), /feature design page/)
+  page.name = 'iOS · Latest main'
+  assert.throws(() => check(fileId, pageId), /feature design page/)
+  page.name = 'Retitled snapshot page'
+  page.getSharedPluginData = () => '{"appId":"co.example.notes"}'
+  assert.throws(() => check(fileId, pageId), /feature design page/)
+  page.getSharedPluginData = () => null
+  index.getSharedPluginData = () => pageId
+  assert.throws(() => check(fileId, pageId), /feature design page/)
+  assert.throws(() => check(fileId, 'different-page'), /destination changed/)
+  assert.throws(() => check('different-file', pageId), /destination changed/)
 })

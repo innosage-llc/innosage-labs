@@ -82,4 +82,6 @@ ID, omit it. Recheck identities after a tab changes or reconnects.
 - **Edit.** In the same `execute_code` call as each change, check the current
   file and page IDs against the chosen ones and resolve the intended board
   in that page before writing. Stop on mismatch, rediscover and clarify any
-  changed destination. Keep the kit's approval checkpoints.
+  changed destination. For a design write, use the
+  [design page guard](canvas.md#propose-from-a-runtime-snapshot). Keep the
+  kit's approval checkpoints.
