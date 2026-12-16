@@ -6,6 +6,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
+import { Host, Icon } from '@expo/ui/jetpack-compose';
+import MobileIcon from '@expo/material-symbols/mobile.xml';
 import { ActionButton } from './ActionButton';
 import { InterviewDetail, type SavedVideoService } from './InterviewDetail';
 import { RecorderGlyph } from './RecorderGlyph';
@@ -361,6 +363,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       <View style={live ? styles.innerStop : styles.innerRecord} />
     </Pressable>
     <Text style={styles.floatLabel}>{live ? 'Stop & save' : 'Record'}</Text>
+    {!live && <Text style={styles.statusCaption}>Up to 5 min</Text>}
   </View>;
   const cameraToggle = (live || cameraOff) ? <Floating
     label={cameraOff ? (live ? 'Resume camera' : 'Open camera') : cameraClosing ? 'Closing…' : 'Pause camera'}
@@ -422,15 +425,32 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         bottom: insets.bottom + (wide ? 18 : 144) }]}>{displayNote}</Text> : null}
   </View> : null;
 
-  const readyAccessory = !visible && enabled ? <View style={{ alignItems: 'center', gap: spacing.sm }}>
-    <ActionButton title={snapshot.canRetry ? 'Retry pending save' : 'Add camera'} variant="tonal" fullWidth={false}
-      disabled={inFlight} onPress={addCamera} />
+  // A compact Compose Host aligns itself to the start. Center a content-sized
+  // wrapper instead, without changing the alignment of other Material buttons.
+  const cameraHome = enabled && !visible && !snapshot.canRetry ? {
+    heading: notice ? null : <View style={{ alignItems: 'center', gap: spacing.sm, paddingBottom: spacing.xxxl + spacing.sm }}>
+      <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface, textAlign: 'center' }]}>Ready to record</Text>
+      <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>Start with audio, or add a camera.</Text>
+    </View>,
+    actions: <View style={{ alignItems: 'center', paddingTop: spacing.md, gap: spacing.sm }}>
+      <Text style={[typography.body, { fontWeight: '600', color: palette.onSurface }]}>Record audio</Text>
+      <View style={{ marginTop: spacing.xxxl }}>
+        <ActionButton title="Add camera" icon="library_camera" fullWidth={false} disabled={inFlight} onPress={addCamera} />
+      </View>
+      {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>{notice}</Text> : null}
+      {cameraSettings ? <View><ActionButton title="Open Android settings" variant="text" fullWidth={false}
+        onPress={() => { void Linking.openSettings().catch(() => setNotice('Open Settings → Apps → Permissions.')); }} /></View> : null}
+    </View>,
+    footer: <View style={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.lg }}>
+        <Host style={{ width: 16, height: 16 }}><Icon source={MobileIcon} size={16} tint={palette.onSurfaceVariant} /></Host>
+        <Text style={[typography.dayLabel, { flexShrink: 1, color: palette.onSurfaceVariant }]}>Recordings stay on this device.</Text>
+      </View>
+    </View>,
+  } : undefined;
+  const readyAccessory = enabled && !visible && snapshot.canRetry ? <View style={{ alignSelf: 'center', gap: spacing.sm }}>
+    <ActionButton title="Retry pending save" fullWidth={false} disabled={inFlight} onPress={addCamera} />
     {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant }]}>{notice}</Text> : null}
-    {!snapshot.canRetry && !notice && <Text style={[typography.dayLabel, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-      Rear camera · Up to 5 min · Saved on this device
-    </Text>}
-    {cameraSettings ? <ActionButton title="Open Android settings" variant="text" fullWidth={false}
-      onPress={() => { void Linking.openSettings().catch(() => setNotice('Open Settings → Apps → Permissions.')); }} /> : null}
   </View> : null;
 
   return {
@@ -440,7 +460,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       return clip;
     }),
     acknowledgeCommit: id => { service.claimVideoCommit(id); },
-    selected: visible, phase: snapshot.phase, videos, immersive, readyAccessory, back, leave,
+    selected: visible, phase: snapshot.phase, videos, immersive, cameraHome, readyAccessory, back, leave,
     detail: (clip, closeDetail, onCopy, prepareAudio) =>
       <InterviewDetail key={clip.id} clip={clip} close={closeDetail} service={service} prepareAudio={prepareAudio}
         onCreated={copy => { setVideos(items => mergeInterviews(items, [copy])); onCopy(copy); }}

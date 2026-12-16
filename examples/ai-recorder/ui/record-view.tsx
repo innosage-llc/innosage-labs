@@ -132,7 +132,7 @@ export function RecordView({
               </Text>
             </View>
           ) : null}
-          {cameraHome?.heading}
+          {android && hasMessage ? null : cameraHome?.heading}
           {captureOptions ?? null}
         </View>
         {cameraHome?.blockedControl ?? <RecordControl
