@@ -171,7 +171,9 @@ test('each Library entry reaches the same Import decision and its local adapter'
     const entry = files.get(resolve(root, platform === 'web' ? 'App.web.tsx' : 'App.tsx'));
     if (platform === 'web') assert.match(entry, /\blibraryImportAction\s*\(/, 'Web import action');
     else {
-      assert.match(entry, /onPress: importRecordings/);
+      assert.match(entry, /\blibraryImportAction\(phase,[^\n]*\n\s*importRecordings, \(\) => importAttempt\.current\?\.abort\(\)\)/);
+      assert.match(entry, /onPress: importAction\.onPress/);
+      assert.match(entry, /disabled: savingImportedVideo \|\| importAction\.disabled/);
       assert.match(entry, /libraryImport=\{librarySummaries.length \? libraryImport : undefined\}/);
       assert.match(entry, /importAction=\{libraryImport\}/);
       assert.match(entry, /pickNativeImport\(recordings, !!saveVideo\)/);

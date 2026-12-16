@@ -33,7 +33,7 @@ export type ImportResult =
   | { kind: 'cancelled'; message: '' }
   | { kind: keyof typeof errors | 'videoError'; message: string };
 
-export type LibraryPickerAction = { disabled: boolean; onPress: () => void };
+export type LibraryPickerAction = { disabled: boolean; onPress: () => void; progressLabel?: string };
 
 export function libraryImportAction(phase: CapturePhase, blocked: boolean, start: () => void, cancel: () => void) {
   const importing = phase === 'importing';

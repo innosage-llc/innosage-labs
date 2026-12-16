@@ -4,7 +4,7 @@ import type { LibraryImportAction, LibraryPickerAction } from '../libraryImport'
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { DropdownMenu, DropdownMenuItem, FilledIconButton, Host, IconButton, NavigationBar, NavigationBarItem, Text, TopAppBar } from '@expo/ui/jetpack-compose';
+import { DropdownMenu, DropdownMenuItem, FilledIconButton, Host, IconButton, NavigationBar, NavigationBarItem, Text, TextButton, TopAppBar } from '@expo/ui/jetpack-compose';
 import { defaultMinSize, fillMaxWidth, height, padding, semantics } from '@expo/ui/jetpack-compose/modifiers';
 import { ComposeRecorderGlyph } from './RecorderGlyph.android';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
@@ -76,7 +76,11 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
             : quietTitle ? <Text style={{ typography: 'bodyLarge' }}>{title}</Text> : <Text>{title}</Text>}
         </TopAppBar.Title>
         {libraryPicker || readerControls ? <TopAppBar.Actions>
-          {libraryPicker ? <FilledIconButton enabled={!libraryPicker.disabled} onClick={libraryPicker.onPress}
+          {libraryPicker?.progressLabel ? <TextButton enabled={!libraryPicker.disabled} onClick={libraryPicker.onPress}
+            colors={{ contentColor: palette.primary, disabledContentColor: palette.onSurfaceVariant }}
+            modifiers={[defaultMinSize({ minHeight: 48 }), padding(0, 0, spacing.md, 0)]}>
+            <Text>{libraryPicker.progressLabel}</Text>
+          </TextButton> : libraryPicker ? <FilledIconButton enabled={!libraryPicker.disabled} onClick={libraryPicker.onPress}
             colors={{ containerColor: palette.primaryContainer, contentColor: palette.onPrimaryContainer,
               disabledContainerColor: palette.surfaceContainerHigh, disabledContentColor: palette.onSurfaceVariant }}
             modifiers={[padding(0, 0, spacing.md, 0), semantics({ contentDescription: 'Import files' })]}>

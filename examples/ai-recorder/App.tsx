@@ -35,7 +35,7 @@ import { ThemeProvider, useTheme } from './ui/theme';
 import { selectedService } from './ProAccess';
 import { services } from './ServiceConfig';
 import { Directory, File, Paths } from 'expo-file-system';
-import { importLibraryMedia, importSaved } from './libraryImport';
+import { importLibraryMedia, importSaved, libraryImportAction, type LibraryPickerAction } from './libraryImport';
 import { randomUUID } from 'expo-crypto';
 import { SettingsRow } from './ui/SettingsRow';
 import { GuestErasureSettings } from './ui/GuestErasureSettings';
@@ -98,6 +98,7 @@ function RecorderScreen() {
   }), [fileSummaries, recordingDurations]);
   const session = getCaptureSession();
   const importAttempt = useRef<AbortController | null>(null);
+  const [savingImportedVideo, setSavingImportedVideo] = useState(false);
   useEffect(() => () => importAttempt.current?.abort(), []);
   const capture = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const latestCapture = capture.savedUri;
@@ -440,12 +441,17 @@ function RecorderScreen() {
     const saveVideo = interview?.importVideo;
     const result = await importLibraryMedia({
       attempt: importAttempt, pick: () => pickNativeImport(recordings, !!saveVideo), uuid: randomUUID,
-      saveVideo: saveVideo && (selection => saveVideo(selection.cacheName, selection.name)),
+      saveVideo: saveVideo && (selection => {
+        setSavingImportedVideo(true);
+        return saveVideo(selection.cacheName, selection.name);
+      }),
       setBusy(busy) {
         setCapturePhase(busy ? 'importing' : 'idle');
         if (busy) {
           dispatchHandoff({ type: 'reset' });
           setMessage('');
+        } else {
+          setSavingImportedVideo(false);
         }
       },
     });
@@ -671,7 +677,13 @@ function RecorderScreen() {
     seek.onValueChange(seconds);
     void finishSeek();
   }
-  const libraryImport = { disabled: !recordings || !canNavigate || phase !== 'idle', onPress: importRecordings };
+  const importAction = libraryImportAction(phase, !recordings || !canNavigate,
+    importRecordings, () => importAttempt.current?.abort());
+  const libraryImport: LibraryPickerAction = {
+    disabled: savingImportedVideo || importAction.disabled,
+    onPress: importAction.onPress,
+    progressLabel: savingImportedVideo ? 'Saving video…' : importAction.importing ? importAction.label : undefined,
+  };
   const deletingDetail = phase === 'deleting';
   const closeDeletionRecovery = () => { if (!deletingDetail) closeRecording(); };
 

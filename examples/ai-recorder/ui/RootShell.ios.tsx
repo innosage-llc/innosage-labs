@@ -4,6 +4,7 @@ import { Button, HStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, background, buttonStyle, contentShape, disabled, frame, shapes } from '@expo/ui/swift-ui/modifiers';
 import { StatusBar, Text, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionButton } from './ActionButton';
 import { LibraryTabBarHeightContext } from './library-view';
 import { destinations, type RootDestination } from './navigation';
 import { SwiftRecorderGlyph } from './RecorderGlyph.ios';
@@ -32,7 +33,10 @@ export function RootShell({ selected, onSelect, enabled, libraryImport, children
     <StatusBar barStyle={mode === 'light' ? 'dark-content' : 'light-content'} />
     <View style={{ minHeight: 64, flexDirection: 'row', paddingHorizontal: spacing.lg, alignItems: 'center', gap: spacing.sm }}>
       <Text accessibilityRole="header" style={{ flex: 1, fontSize: 28, lineHeight: 36, fontWeight: '400', color: palette.onSurface }}>{title}</Text>
-      {isLibrary && libraryImport ? <Host style={importTarget} colorScheme={mode}>
+      {isLibrary && libraryImport?.progressLabel ? <View>
+        <ActionButton title={libraryImport.progressLabel} variant="text" fullWidth={false}
+          disabled={libraryImport.disabled} onPress={libraryImport.onPress} />
+      </View> : isLibrary && libraryImport ? <Host style={importTarget} colorScheme={mode}>
         <Button onPress={libraryImport.onPress} modifiers={[
           buttonStyle('plain'), disabled(libraryImport.disabled), accessibilityLabel('Import files'),
         ]}>
