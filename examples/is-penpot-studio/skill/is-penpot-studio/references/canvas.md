@@ -80,6 +80,35 @@ After the user chooses, give a recommendation with one observed benefit and
 one cost. Accept a mix or neither. If the person disagrees, keep their choice
 and your evidence distinct. If asked to decide for them, label your own choice.
 
+## Review interactive controls
+
+Use this check before showing a proposal that adds or changes a control.
+Use it when reviewing that change in a running product too.
+
+1. **Choose the pattern.** Identify the user action and its prominence.
+   Start with the app's design system. When the appropriate treatment is
+   unclear, check the current official guidance for the target platform
+   and cite the part that informed the choice. For a shared action across
+   platforms, align its label and outcome and use familiar controls on each
+   platform. [Apple buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)
+   · [Android buttons](https://developer.android.com/develop/ui/compose/components/button)
+   · [Carbon buttons](https://www.carbondesignsystem.com/building-blocks/core/components/button/guidelines)
+2. **Review the default state at the intended size.** Inspect an export or
+   the running view without hover or annotations. Look for the cue that
+   identifies the action, such as its shape, fill, or toolbar context.
+   If it reads as static content in a draft, strengthen the cue and
+   export again. Report the issue in a read-only review.
+3. **Verify what you can measure or try.** Check the label, hit area for the
+   platform, contrast in the affected themes, and the action's destination
+   or outcome. If an outline is needed to identify the control, check at
+   least 3:1 contrast against adjacent colors. Try activating it in the
+   prototype or running product when available, and report any untested
+   behavior. [WCAG non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+
+Return the visual cue, hit area, contrast, and what happened when you tried
+the action. For example, an outlined **Import** in a Library header gives
+the label a visible boundary and opens the file picker with one action.
+
 ## Leave a reusable note
 
 Include a short note in the handoff. Save it beside the chosen board or in an

@@ -123,6 +123,11 @@ read-only evidence for design tasks. For a proposal, check the
 [matching feature page](references/canvas.md#propose-from-a-runtime-snapshot)
 in the same file before adding a board.
 
+Before presenting a proposal that adds or changes a control, complete the
+[control review](references/canvas.md#review-interactive-controls). Use the
+same check for read-only reviews of changed controls. Include the evidence
+in the existing review checkpoint.
+
 If the kit or remote connection is unavailable,
 offer the applicable offline critique, brief or handoff and state what remains
 unverified. Never imply you changed a file you could not access.
