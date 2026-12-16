@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { CapturePhase } from './navigation';
 import type { CaptureInterlock } from './interviewCaptureGuard';
 import type { InterviewVideo } from './interviewLibraryModel';
+import type { PrepareInterviewAudio } from './InterviewDetail';
 
 export type InterviewVideoControls = {
   importVideo?: (cacheName: string, label: string) => Promise<InterviewVideo | null>;
@@ -15,7 +16,7 @@ export type InterviewVideoControls = {
   immersive: ReactNode;
   readyAccessory: ReactNode;
   detail: (clip: InterviewVideo, close: () => void, onCopy: (copy: InterviewVideo) => void,
-    prepareAudio?: (clip: InterviewVideo, source: string) => Promise<void>) => ReactNode;
+    prepareAudio?: PrepareInterviewAudio) => ReactNode;
   back: () => void;
   leave: () => void;
 };

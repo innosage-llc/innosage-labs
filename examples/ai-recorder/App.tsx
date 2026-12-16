@@ -24,6 +24,8 @@ import { RecordView } from './ui/record-view';
 import { useInterviewVideo } from './ui/interview-video';
 import { allowsInterviewAudio, interviewAudioFilename, interviewKey, interviewSummary, type InterviewVideo } from './ui/interviewLibraryModel';
 import { createCaptureInterlock } from './ui/interviewCaptureGuard';
+import type { RecordingSpeed } from './ui/recording-playback';
+import { recordingPlayhead } from './recordingMarkers';
 import { CompactRecordingPlayer, recordingProvenance } from './ui/recording-workspace';
 import { formatRecordingTime, type RecordingSummary } from './ui/recording-display';
 import { timestampM4AFilename } from './audioShareFilename';
@@ -192,17 +194,13 @@ function RecorderScreen() {
   const [detailUri, setDetailUri] = useState<string>();
   const [videoDetailId, setVideoDetailId] = useState<string>();
   const videoDetail = videos?.find(item => item.id === videoDetailId);
-  const [videoAudioDetail, setVideoAudioDetail] = useState<{ clip: InterviewVideo; file: File }>();
-  const activeVideoAudio = videoAudioDetail?.file.uri === detailUri ? videoAudioDetail : undefined;
   const [editDetailCopy, setEditDetailCopy] = useState(false);
   const [, refreshDetail] = useReducer((revision: number) => revision + 1, 0);
-  const detailRecording = activeVideoAudio ? {
-    ...interviewSummary(activeVideoAudio.clip),
-    uri: activeVideoAudio.file.uri,
-  } : summaries.find(recording => recording.uri === detailUri);
-  const detailFile = activeVideoAudio?.file ?? files.find(file => file.uri === detailUri);
+  const detailRecording = summaries.find(recording => recording.uri === detailUri);
+  const detailFile = files.find(file => file.uri === detailUri);
   const detailDeletePending = !!detailFile && recordingDeletionPending(detailFile);
   const [playingFile, setPlayingFile] = useState<string>();
+  const [speed, setSpeed] = useState<RecordingSpeed>(1);
   const androidPlayRequested = useRef<{ status: typeof playback; deadline: number } | undefined>(undefined);
   const [androidPlayPending, setAndroidPlayPending] = useState(false);
   const [seekPosition, setSeekPosition] = useState<number>();
@@ -301,14 +299,12 @@ function RecorderScreen() {
     dispatchHandoff({ type: 'leave' });
     setDetailUri(undefined);
     setVideoDetailId(undefined);
-    setVideoAudioDetail(undefined);
     setDestination(next);
     setMessage('');
   }
 
   function openRecording(uri: string, existingFile?: File) {
     if (session.getSnapshot().phase !== 'idle') return;
-    setVideoAudioDetail(undefined);
     const clip = videos?.find(item => interviewKey(item.id) === uri);
     if (clip) {
       parkPlayback();
@@ -345,8 +341,6 @@ function RecorderScreen() {
     pendingSeek.current = undefined;
     setSeekPosition(undefined);
     setDetailUri(undefined);
-    setVideoAudioDetail(undefined);
-    if (activeVideoAudio) setVideoDetailId(activeVideoAudio.clip.id);
     setMessage('');
   }
 
@@ -468,21 +462,23 @@ function RecorderScreen() {
     setMessage(result.message);
   }
 
-  async function prepareInterviewAudio(clip: InterviewVideo, source: string) {
+  async function prepareInterviewAudio(clip: InterviewVideo, source: string, signal: AbortSignal) {
     if (!interviewAudio || clip.hasAudio === false || (stagingInterviewBridge && !gatewayAvailable('staging'))) {
       throw new Error('Audio transcription is not available for this recording.');
     }
-    if (session.getSnapshot().phase !== 'idle' || importAttempt.current) return;
+    signal.throwIfAborted();
+    if (session.getSnapshot().phase !== 'idle' || importAttempt.current) throw new Error('Recorder is busy. Try again.');
     const name = interviewAudioFilename(clip.id);
     const file = new File(interviewAudio, name);
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.addEventListener('abort', cancel, { once: true });
     importAttempt.current = controller;
     setCapturePhase('importing');
     try {
       const video = new File(source);
       if (video.name !== clip.id || !video.exists) throw new Error('This local video is not available.');
-      // Reuse one derivative and speech operation on reopening. The MP4 branch only reads
-      // the original and commits the AAC plus its movie-time offset before opening Transcript.
+      // Reuse the derivative and its movie-time offset when resuming a saved operation.
       if (recordingDeletionPending(file)) throw new Error('Finish deleting this recording first.');
       if (!file.exists) {
         if (interview?.prepareSavedAudio) {
@@ -495,17 +491,17 @@ function RecorderScreen() {
       }
       controller.signal.throwIfAborted();
       if (!file.size) throw new Error('The audio track is empty.');
+      return file;
     } catch (error) {
-      if (controller.signal.aborted) return;
+      controller.signal.throwIfAborted();
       throw new Error(error instanceof Error && ['This local video is not available.',
         'Finish deleting this recording first.', 'Could not prepare audio from this recording.'].includes(error.message)
         ? error.message : subtitleMediaMessage(error));
     } finally {
+      signal.removeEventListener('abort', cancel);
       importAttempt.current = null;
       setCapturePhase('idle');
     }
-    openRecording(file.uri, file);
-    setVideoAudioDetail({ clip, file });
   }
 
   async function shareAudio(file: File, label: string) {
@@ -599,6 +595,8 @@ function RecorderScreen() {
     pendingSeek.current = undefined;
     setSeekPosition(undefined);
     player.replace(file.uri);
+    player.setPlaybackRate(1);
+    setSpeed(1);
     setPlayingFile(file.uri);
   }
 
@@ -674,7 +672,7 @@ function RecorderScreen() {
   } : undefined;
   function seekToTime(seconds: number) {
     if (!seek) return;
-    seek.onValueChange(seconds);
+    seek.onValueChange(recordingPlayhead(seconds, seek.max));
     void finishSeek();
   }
   const importAction = libraryImportAction(phase, !recordings || !canNavigate,
@@ -728,19 +726,28 @@ function RecorderScreen() {
         recordingTitle={detailRecording.label}
         recordingSummary={detailRecording}
         editCopy={editDetailCopy}
-        backLabel={activeVideoAudio ? 'Back to video' : 'Back to Library'}
+        backLabel="Back to Library"
         onClose={closeRecording}
         onDeletionPending={refreshDetail}
-        onCopyRecording={activeVideoAudio ? undefined : text => copyForTranscript(detailFile, text)}
+        onCopyRecording={text => copyForTranscript(detailFile, text)}
         workspace={{
-          clip: activeVideoAudio?.clip,
           player: <CompactRecordingPlayer title={detailRecording.label} seek={seek}
             duration={detailRecording.durationSeconds} playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
+            sourceUri={detailFile.uri} speed={speed} onSpeed={rate => {
+              if (!detailOwnsPlayer || phase !== 'idle') return;
+              try { player.setPlaybackRate(rate); setSpeed(rate); }
+              catch { setMessage('Could not change playback speed.'); }
+            }}
             disabled={phase !== 'idle'} onToggle={() => { void togglePlayback(detailFile); }} />,
           duration: seek?.max, seekTo: seek ? seekToTime : undefined, pause: parkPlayback,
           disabled: phase !== 'idle', message,
           share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(detailFile, detailRecording.label); } },
-          remove: activeVideoAudio ? undefined : () => { void removeRecording(detailFile, detailRecording.label); },
+          remove: () => { void removeRecording(detailFile, detailRecording.label); },
+          native: {
+            position: detailOwnsPlayer ? position : 0,
+            currentPosition: () => detailOwnsPlayer ? player.currentTime : 0,
+            available: () => detailFile.exists,
+          },
         }}
       /> : null}
       {!publicStore && !stagingInterviewBridge && showPro ? <ProSettings onClose={() => setShowPro(false)} /> : null}

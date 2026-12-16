@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { interviewAudioFilename } from './ui/interviewLibraryModel.ts';
+import { recordingMarkerSuffix } from './recordingMarkers.ts';
 
 function fixture() {
   const files = new Map();
@@ -44,6 +45,7 @@ function fixture() {
     './draftDocumentStore': { forgetDraftDocuments: async file => clearedDrafts.push(file.name) },
     './ProClient': { forgetLocalProSession: async () => assert.fail('no Pro session present') },
     './finalizedCapture': { forgetLocalCapture: name => clearedCaptureNames.push(name) },
+    './recordingMarkers': { recordingMarkerSuffix },
     './meetingTransfer': { clearMeetingShares: async name => clearedMeetings.push(name) },
     './transcriptTransfer': { forgetLocalTranscriptShares: async () => {} },
     './recordingShare': { forgetLocalAudioShares: async (file, label) => clearedShares.push([file.name, label]) },
@@ -70,7 +72,9 @@ test('removes only the selected recording and the associated local data', async 
   const other = new f.File(f.library, 'selected-extra.m4a');
   await selected.write('audio');
   await other.write('other audio');
-  const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.capture.json.pending', '.original.txt', '.speakers.json', '.summary.json.1.json', '.summary.json.2.json.pending'].map(suffix => new f.File(f.library, selected.name + suffix));
+  const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.capture.json.pending', '.original.txt', '.speakers.json',
+    '.summary.json.1.json', '.summary.json.2.json.pending', recordingMarkerSuffix, recordingMarkerSuffix + '.pending']
+    .map(suffix => new f.File(f.library, selected.name + suffix));
   for (const file of sidecars) await file.write('owned data');
   await f.deleteLocalRecording(selected, f.library, 'Selected recording');
   assert.equal(selected.exists, false);
@@ -116,7 +120,7 @@ test('camera deletion cleans only that take’s derivative and transcript, with 
     const name = interviewAudioFilename(id);
     const clip = new f.File(dir, name);
     const other = new f.File(f.library, name);
-    const files = ['', '.name', '.subtitle-offset-ms', '.revision.txt', '.original.txt', '.pending']
+    const files = ['', '.name', '.subtitle-offset-ms', '.revision.txt', '.original.txt', '.pending', recordingMarkerSuffix]
       .map(s => new f.File(dir, name + s));
     files.push(new f.File(dir, '.' + name));
     for (const file of [...files, other]) await file.write('local');
@@ -131,4 +135,14 @@ test('camera deletion cleans only that take’s derivative and transcript, with 
     assert.ok(other.exists && !f.recordingDeletionPending(clip));
     assert.ok(f.removedKeys.includes('transcription.' + name));
   }
+});
+
+test('deleting a silent movie clears its markers without an extracted audio file', async () => {
+  const f = fixture();
+  const id = 'B37399F2-94AE-4E85-BF6C-C63F0FFB22A9.mp4';
+  const dir = new f.Directory(f.document, 'recorder-interview-audio');
+  const marker = new f.File(dir, interviewAudioFilename(id) + recordingMarkerSuffix);
+  await marker.write('[{"id":"one","seconds":4.25}]');
+  await f.deleteLocalVideoData(id);
+  assert.equal(marker.exists, false);
 });

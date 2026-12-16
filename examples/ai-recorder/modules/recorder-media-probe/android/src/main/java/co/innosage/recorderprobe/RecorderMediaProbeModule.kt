@@ -75,6 +75,11 @@ class RecorderMediaProbeModule : Module() {
       val host = requireNotNull(appContext.currentActivity)
       withContext(if (save) Dispatchers.IO else Dispatchers.Main) { MeetingFiles.send(host, paths, save, folder) }
     }
+    AsyncFunction("waveformPeaks") Coroutine { uri: String, bins: Int ->
+      withContext(Dispatchers.IO) {
+        RecordingWaveform.peaks(requireNotNull(appContext.reactContext).filesDir, uri, bins)
+      }
+    }
     AsyncFunction("decodedSamples") Coroutine { uri: String ->
       withContext(Dispatchers.IO) {
         val source = Uri.parse(uri)

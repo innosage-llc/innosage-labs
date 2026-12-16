@@ -95,9 +95,11 @@ final class LibraryImportTests: XCTestCase {
         let source = matching(filename + ", Video recording", .button)
         try XCTSkipUnless(source.waitForExistence(timeout: 5), "Requires the internal video fixture " + filename)
         source.tap()
+        let menu = app.buttons["More recording actions"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 6))
+        menu.tap()
         let smaller = app.buttons["Smaller video"].firstMatch
         XCTAssertTrue(smaller.waitForExistence(timeout: 6))
-        if !smaller.isHittable { app.swipeUp() }
         smaller.tap()
     }
 
@@ -191,7 +193,7 @@ final class LibraryImportTests: XCTestCase {
         XCTAssertTrue(play.waitForExistence(timeout: 6))
         if !play.isHittable { app.swipeUp() }
         play.tap()
-        XCTAssertTrue(app.buttons["Play/Pause"].firstMatch.wait(for: \.label, toEqual: "Pause", timeout: 5))
+        XCTAssertTrue(app.buttons["Pause video"].firstMatch.waitForExistence(timeout: 5))
         capture("Playback after relaunch")
     }
 
@@ -208,7 +210,7 @@ final class LibraryImportTests: XCTestCase {
         }
         XCTAssertTrue(source.exists && source.isHittable)
         source.tap()
-        for label in ["Smaller video", "Create smaller video"] {
+        for label in ["More recording actions", "Smaller video", "Create smaller video"] {
             let button = app.buttons[label].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 6))
             button.tap()

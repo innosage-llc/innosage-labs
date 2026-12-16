@@ -275,28 +275,36 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 test('explicit submission checks known tier limits before access or upload, not on local import', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
-  const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true, publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false, rejectBoundAudio = false }) => {
+  const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true,
+    publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false,
+    rejectBoundAudio = false, nativeVideo = false, sourceAvailable = true }) => {
     const events = [];
     const operationId = 'original-operation';
     const guest = { service, accountScope: 'a'.repeat(64) };
     const prior = { lane: 'free', id: operationId, identifySpeakers: true, ...guest };
-    const recording = Object.freeze({ size, name: 'Import-1234-fixture.m4a', uri: 'recorder-local:/recordings/Import-1234-fixture.m4a' });
+    let audioExists = !nativeVideo;
+    const recording = Object.freeze({ size, name: 'Import-1234-fixture.m4a', uri: 'recorder-local:/recordings/Import-1234-fixture.m4a',
+      get exists() { return audioExists; } });
     const audio = preparedSize === undefined ? recording : { ...recording, size: preparedSize };
+    const prepareAudio = async (_signal, resumeBoundAudio) => {
+      events.push('extract');
+      assert.equal(resumeBoundAudio, !!resumed && state === 'RESERVED');
+      if (rejectBoundAudio && resumeBoundAudio) throw new Error('Existing audio operation is bound.');
+      audioExists = true;
+      return audio;
+    };
     const dependencies = {
       service, connecting: false, publicStore, stagingInterviewBridge, supportsPro: !publicStore, usePro, serviceReady: true,
       PRO_SOURCE_LIMIT, proClient: { profile: async () => { events.push('profile'); return undefined; } },
-      canAccessRecording: () => true, assertRecordingAvailable() {},
+      canAccessRecording: () => true, assertRecordingAvailable() { assert.equal(audioExists, true); },
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: resumed && usePro ? { lane: 'pro', id: operationId, sourceBytes: size } : undefined,
       job: state ? { state } : undefined, identifySpeakers,
       recording, unsavedOpenAI: undefined, committedResult: async () => undefined,
-      workspace: preparedSize === undefined ? undefined : { web: { prepareAudio: async (_signal, resumeBoundAudio) => {
-        events.push('extract');
-        assert.equal(resumeBoundAudio, !!resumed && state === 'RESERVED');
-        if (rejectBoundAudio && resumeBoundAudio) throw new Error('Existing audio operation is bound.');
-        return audio;
-      } } },
+      workspace: preparedSize === undefined ? undefined : nativeVideo
+        ? { native: { available: () => sourceAvailable, video: { prepareAudio } } }
+        : { web: { prepareAudio } },
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       gatewayAvailable: id => id === service && available, freeRecordingLimit,
       recordingDurationMillis: async file => { assert.equal(file, audio); return duration; },
@@ -330,6 +338,9 @@ test('explicit submission checks known tier limits before access or upload, not 
     const freshOperation = { lane: 'free', id: 'new-operation', identifySpeakers: false, ...fresh.guest };
     assert.deepEqual(fresh.events, ['guest', ['save', freshOperation], ['upload', freshOperation]]);
     assert.deepEqual((await run({ service, size: 372_000_000, preparedSize: 1234 })).events, ['extract', ...fresh.events]);
+    assert.deepEqual((await run({ service, nativeVideo: true, preparedSize: 1234 })).events, ['extract', ...fresh.events]);
+    assert.deepEqual((await run({ service, nativeVideo: true, preparedSize: 1234, sourceAvailable: false })).events,
+      ['This local video is not available.']);
     assert.deepEqual((await run({ service, size: 0, preparedSize: 50_000_001 })).events,
       ['extract', 'This recording is larger than the Free limit of 50 MB.']);
     assert.deepEqual((await run({ service, size: 0, preparedSize: PRO_SOURCE_LIMIT + 1, usePro: true })).events,

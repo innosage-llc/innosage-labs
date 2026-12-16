@@ -44,7 +44,7 @@ test('iOS entry graph selects native SwiftUI adapters and never imports Compose 
     assert.ok(!file.endsWith('.android.ts') && !file.endsWith('.android.tsx'));
   }
   for (const name of ['DeviceVoiceScreens.native.tsx', 'enrollmentMedia.ts', 'NativeUpload.native.ts', 'ProSettings.tsx', 'PlaybackSeek.ios.tsx', 'RecorderSwitch.ios.tsx', 'ServiceChoice.ios.tsx',
-    'ui/record-camera.ios.tsx', 'ui/interview-video.ios.tsx', 'ui/InterviewDetail.tsx', 'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RecordingDetailControls.ios.tsx', 'ui/GuestErasureSettings.ios.tsx', 'recordingDeletion.native.ts', 'ui/RootShell.ios.tsx']) {
+    'ui/record-camera.ios.tsx', 'ui/interview-video.ios.tsx', 'ui/InterviewDetail.tsx', 'ui/ActionButton.ios.tsx', 'ui/AppChrome.ios.tsx', 'ui/RecordControl.ios.tsx', 'ui/RecordingDetailControls.ios.tsx', 'ui/GuestErasureSettings.ios.tsx', 'recordingDeletion.native.ts', 'ui/recording-delete-confirmation.ts', 'ui/RootShell.ios.tsx']) {
     assert.ok(files.has(resolve(root, name)), name);
   }
 });
@@ -53,7 +53,7 @@ test('iOS seek uses a 0-to-duration range rather than SwiftUI default 0-to-1', (
   const files = graph('ios');
   const seek = files.get(resolve(root, 'PlaybackSeek.ios.tsx'));
   assert.match(seek, /<Slider \{\.\.\.props\} min=\{0\}/);
-  assert.match(seek, /enabled, label, onValueChangeFinished, \.\.\.props/);
+  assert.match(seek, /onEditingChanged=\{editing => \{ if \(!editing\) onValueChangeFinished\(\); \}\}/);
   const app = files.get(resolve(root, 'App.tsx'));
   assert.match(app, /const seek = detailOwnsPlayer[^\n]*\{\s*max: playback\.duration/);
   assert.match(app, /<CompactRecordingPlayer\b[^>]*seek=\{seek\}/);

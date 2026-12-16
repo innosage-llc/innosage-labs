@@ -2,9 +2,12 @@ import type { LibraryImportAction, LibraryPickerAction } from '../libraryImport'
 // Android baseline. These are installed Material 3 components, not a custom tab bar.
 // The separate iOS candidate must supply its native adapter before enabling iOS.
 import { StatusBar, StyleSheet, View } from 'react-native';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import MoreVert from '@expo/material-symbols/more_vert.xml';
+import Send from '@expo/material-symbols/send.xml';
+import Compress from '@expo/material-symbols/compress.xml';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { DropdownMenu, DropdownMenuItem, FilledIconButton, Host, IconButton, NavigationBar, NavigationBarItem, Text, TextButton, TopAppBar } from '@expo/ui/jetpack-compose';
+import { DropdownMenu, DropdownMenuItem, HorizontalDivider, FilledIconButton, Host, Icon, IconButton, NavigationBar, NavigationBarItem, Text, TextButton, TopAppBar } from '@expo/ui/jetpack-compose';
 import { defaultMinSize, fillMaxWidth, height, padding, semantics } from '@expo/ui/jetpack-compose/modifiers';
 import { ComposeRecorderGlyph } from './RecorderGlyph.android';
 import type { RecorderGlyphName } from './RecorderGlyph.types';
@@ -33,20 +36,31 @@ export type AppHeaderProps = {
   readerControls?: ReaderControls;
 };
 
-function ReaderMenu({ commands, label = 'More transcript actions' }: { commands: ReaderControls['more']; label?: string }) {
+function ReaderMenu({ commands, label = 'More transcript actions', recording }: { commands: ReaderControls['more']; label?: string; recording?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const { palette } = useTheme();
   return <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)} color={palette.surfaceContainer}>
     <DropdownMenu.Trigger>
       <IconButton onClick={() => setExpanded(true)} modifiers={[
         defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: label }),
-      ]}><ComposeRecorderGlyph name="more_horiz" color={palette.onSurface} /></IconButton>
+      ]}>{recording ? <Icon source={MoreVert} tint={palette.onSurface} />
+        : <ComposeRecorderGlyph name="more_horiz" color={palette.onSurface} />}</IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Items>
-      {commands.map(command => <DropdownMenuItem key={command.label} enabled={!command.disabled}
-        onClick={() => { setExpanded(false); command.onPress(); }}>
-        <DropdownMenuItem.Text><Text>{command.label}</Text></DropdownMenuItem.Text>
-      </DropdownMenuItem>)}
+      {commands.map((command, index) => {
+        const destructive = command.recordingAction === 'delete';
+        const color = command.disabled ? palette.onSurfaceVariant : destructive ? palette.danger : palette.onSurface;
+        return <Fragment key={command.label}>
+          {index > 0 && destructive ? <HorizontalDivider color={palette.outlineVariant} /> : null}
+          <DropdownMenuItem enabled={!command.disabled} onClick={() => { setExpanded(false); command.onPress(); }}>
+            {command.recordingAction ? <DropdownMenuItem.LeadingIcon>
+              {destructive ? <ComposeRecorderGlyph name="delete" color={color} /> :
+                <Icon source={command.recordingAction === 'send' ? Send : Compress} tint={color} />}
+            </DropdownMenuItem.LeadingIcon> : null}
+            <DropdownMenuItem.Text><Text color={color}>{command.label}</Text></DropdownMenuItem.Text>
+          </DropdownMenuItem>
+        </Fragment>;
+      })}
     </DropdownMenu.Items>
   </DropdownMenu>;
 }
@@ -91,7 +105,7 @@ export function AppHeader({ title, onBack, backLabel = 'Back', backDisabled = fa
             modifiers={[defaultMinSize({ minWidth: 48, minHeight: 48 }), semantics({ contentDescription: readerControls.share.label })]}>
             <ComposeRecorderGlyph name="share" color={palette.onSurface} />
           </IconButton> : null}
-          {readerControls?.more.length ? <ReaderMenu commands={readerControls.more} label={readerControls.menuLabel} /> : null}
+          {readerControls?.more.length ? <ReaderMenu commands={readerControls.more} label={readerControls.menuLabel} recording={compactRecording} /> : null}
         </TopAppBar.Actions> : null}
       </TopAppBar>
     </Host>

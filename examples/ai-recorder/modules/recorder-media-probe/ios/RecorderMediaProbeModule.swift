@@ -39,6 +39,9 @@ public class RecorderMediaProbeModule: Module {
         return ["error": "timeline"]
       }
     }
+    AsyncFunction("waveformPeaks") { (uri: String, bins: Int) -> [Double] in
+      try RecordingWaveform.peaks(uri, bins: bins)
+    }.runOnQueue(.global(qos: .utility))
     AsyncFunction("decodedSamples") { (uri: String) -> Int in
       guard let url = URL(string: uri), url.isFileURL,
             let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
