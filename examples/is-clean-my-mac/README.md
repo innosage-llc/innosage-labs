@@ -90,6 +90,72 @@ are unsupported. A crash, inherited handle or failed teardown may leave data
 under `~/Library/Caches/Disk Watch Build Scratch`. Check open files and
 owners before considering a separate cleanup. No orphan sweeper runs.
 
+## 9. Enable Mac Health Guardian
+
+After updating, try “$is-clean-my-mac enable Mac Health Guardian for seven
+days with a 20% disk reserve”. Or use the installed runtime directly.
+
+```sh
+cd "$HOME/Library/Application Support/InnoSage Disk Watch"
+python3 -B disk_watch.py guardian status
+python3 -B disk_watch.py guardian enable --trial-days 7 --reserve-percent 20
+python3 -B disk_watch.py guardian status
+python3 -B disk_watch.py history --days 1
+```
+
+Expect a registered agent and a fresh sample within a minute. If missing,
+check `launchctl print "gui/$(id -u)/co.innosage.labs.mac-guardian"`.
+A notification request cannot confirm that macOS displayed a banner.
+For continuous monitoring omit `--trial-days`. To stop early run
+`python3 -B disk_watch.py guardian disable`. To change limits disable and
+enable with the new settings. This user agent runs independently of the
+existing daily or disk-only schedule. It needs no administrator access.
+It samples on load and roughly every 15 minutes while logged in and awake.
+Sleep, logout and scheduling delays can leave gaps. At the first check
+after trial expiry it writes `guardian-trial.md` and unregisters itself.
+An ordinary install or update preserves existing schedules.
+
+| Option | Warning and critical defaults |
+| --- | --- |
+| `--free` | 15% and 7.5% of capacity remaining. Supply GB or use `--reserve-percent` with critical at half the reserve. |
+| `--loss` | 2% and 4% lost within about an hour, capped at 20 and 40 GB |
+| `--swap` | 20% and 50% of RAM, capped at 20 and 50 GB |
+| `--events` | File event daemon RSS at 3% and 10% of RAM, capped at 3 and 10 GB |
+| `--cpu` | 85% and 95% busy |
+| `--backup-hours` | 48 and 168 hours since an observable Time Machine backup |
+
+Pass pairs in warning then critical order, for example `--free 150 75 --swap 20 50`.
+Space and memory pairs use decimal GB. CPU, swap and daemon warnings
+require three spaced readings. Pressure and rapid loss can alert on the
+next sample. A category repeats after 24 hours or earlier on escalation.
+Time Machine checks do not request a mount. Missing access or an offline
+destination can leave age unknown. Verify independent backup coverage.
+
+## 10. Show health history
+
+Try `python3 -B disk_watch.py history --days 7` for the past week.
+Guardian updates a rolling 24-hour summary in `guardian-daily.md`.
+Local `guardian-history.json` holds up to 30 days or 3,000 observations,
+trimmed when sampling. Reports remain after disabling. Only aggregate
+metrics and broad process categories enter history. No cloud upload.
+Compare free space and swap allocation changes within the same interval.
+Other activity and shared files prevent exact attribution.
+
+Option 8 records up to 10,000 successful releases over 30 days in
+`.releases.json` under its private scratch root, trimmed on release.
+A bounded size check can return unknown. Other wrappers do not contribute
+release totals. A busy AVD or an inconclusive open-file check retains the
+job for review. Always stop emulators before releasing the last lease.
+
+## 11. Prepare a maintenance window
+
+Run `python3 -B disk_watch.py maintenance`. It checks live process categories,
+scratch leases and backup status. Inspect any blockers before scheduling
+downtime. Idle services can trigger a warning and remote or detached jobs
+can be missed. Confirm owners, unsaved work, remote users and service
+recovery steps independently. The command cannot authorize a restart and
+never stops workloads.
+
 ## Start with a quick review
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support

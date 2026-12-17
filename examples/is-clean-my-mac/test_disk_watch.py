@@ -788,7 +788,7 @@ class DiskWatchTests(unittest.TestCase):
             manual = show.call_args.args[0]
             self.assertTrue(manual.startswith("is-clean-my-mac user manual"))
             items = [line.split()[0] for line in manual.splitlines() if line.startswith("  ")]
-            self.assertEqual(items, ["quick", "usage", "candidates", "update", "monitor", "health", "recover", "prevent"])
+            self.assertEqual(items, ["quick", "usage", "candidates", "update", "monitor", "health", "recover", "prevent", "guardian", "history", "maintenance"])
 
     def test_update_and_install_use_the_same_verified_installer(self):
         for command in ("update", "install"):
@@ -881,7 +881,7 @@ class DiskWatchInstallTests(unittest.TestCase):
         receipt = self.data / "install-receipt.json"
         state = json.loads(receipt.read_text())
         self.assertEqual(state["revision"], self.REVISION)
-        for helper in ("mac_health.py", "build_scratch.py"):
+        for helper in ("mac_health.py", "build_scratch.py", "guardian.py"):
             self.assertEqual(setup.digest((self.data / helper).read_bytes()), state["files"][helper])
         self.assertFalse(state["daily"])
         saved_at = receipt.stat().st_mtime_ns
@@ -923,7 +923,7 @@ class DiskWatchInstallTests(unittest.TestCase):
         self.assertEqual(history.read_text(), '[{"example": true}]\n')
         self.assertIn("What's taking up space?", old_skill.read_text())
         self.assertIn("8. Prevent resource accumulation", old_skill.read_text())
-        for name in ("mac_health.py", "build_scratch.py"):
+        for name in ("mac_health.py", "build_scratch.py", "guardian.py"):
             self.assertTrue((self.data / name).is_file())
         self.assertNotEqual(runtime.read_bytes(), old_runtime)
         self.system.assert_not_called()

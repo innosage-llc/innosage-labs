@@ -1,6 +1,6 @@
 ---
 name: is-clean-my-mac
-description: Check Mac health, investigate swap or memory pressure, recover without interrupting jobs, manage disposable build scratch, reach a free-space goal on a Mac, preview low-impact cleanup, monitor free space, review disk alerts, explain usage, rank unused items, install or update is-clean-my-mac, and show its manual. Use for “my disk is nearly full”, “what can I clean up?”, “磁盘快满了，帮我快速腾空间”, “哪些东西很久没用？”, Docker cache, simulator data, “free another 10 GB”, “keep 50 GB free”, “monitor my disk”, “监控磁盘空间” or home Git growth.
+description: Enable Mac Health Guardian, show health history, check maintenance readiness, check Mac health, investigate swap or memory pressure, recover without interrupting jobs, manage disposable build scratch, reach a free-space goal on a Mac, preview low-impact cleanup, monitor free space, review disk alerts, explain usage, rank unused items, install or update is-clean-my-mac, and show its manual. Use for “my disk is nearly full”, “what can I clean up?”, “磁盘快满了，帮我快速腾空间”, “哪些东西很久没用？”, Docker cache, simulator data, “free another 10 GB”, “keep 50 GB free”, “monitor my disk”, “监控磁盘空间” or home Git growth.
 ---
 
 # is-clean-my-mac
@@ -8,7 +8,7 @@ description: Check Mac health, investigate swap or memory pressure, recover with
 ## User manual
 
 For “user manual,” “how do I use is-clean-my-mac?”, or another discovery request,
-show the eight options below, in order. Recommend starting with the first.
+show the eleven options below, in order. Recommend starting with the first.
 Wait for a choice before scanning. When the user names a task, take that route directly.
 
 | Option | Example prompt | Result |
@@ -21,6 +21,9 @@ Wait for a choice before scanning. When the user names a task, take that route d
 | **6. Check machine health** | “Why is swap high?” | Free space, RAM, pressure, swap, CPU, processes and backup configuration |
 | **7. Recover machine health** | “Recover without stopping my jobs” | Ranked, read-only recovery steps and verification |
 | **8. Prevent resource accumulation** | “Release scratch after the last build” | Check monitoring, inspect leases and opt into job-owned cleanup |
+| **9. Enable Mac Health Guardian** | “Try Guardian for seven days” | Separate 15-minute monitoring with local alerts |
+| **10. Show health history** | “What changed this week?” | Trends, data gaps and managed scratch releases |
+| **11. Prepare a maintenance window** | “Can I restart now?” | Live workload and backup checks, no restart |
 
 Treat a numbered reply as a selection from this order. For an installation
 or update request, read and follow the [agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-clean-my-mac/llms.txt).
@@ -72,6 +75,42 @@ For disposable Android jobs set ANDROID_AVD_HOME to `$BUILD_SCRATCH_AVD_HOME`
 for creation and launch. Disable snapshots, stop and wait for the emulator
 before returning. No detached consumers. Review retained entries manually
 after crashes. Never repurpose a pre-existing device or auto-delete old files.
+
+## 9. Enable Mac Health Guardian
+
+Use the installed runtime. First check `guardian status`. For an explicit
+enable request, run the following. Omit `--trial-days 7` for continuous
+operation. A numbered selection alone shows the choices and current status.
+
+```sh
+python3 -B "$HOME/Library/Application Support/InnoSage Disk Watch/disk_watch.py" guardian enable --trial-days 7
+```
+
+A separate user LaunchAgent runs at load and every 15 minutes while available.
+Verify `guardian status` and the first new reading via `history --days 1`.
+Offer `--reserve-percent 20` or `--free 150 75` for requested thresholds.
+Run `guardian enable --help` for all pairs. Use `guardian disable` only on
+request or as part of an explicitly requested profile change. Preserve any
+daily or disk-only checks. An ordinary skill update never opts users in.
+Guardian records aggregate data locally. No automatic restart, process
+termination or removal of user data. Option 8 is a separate opt-in per job.
+
+## 10. Show health history
+
+Run the installed script with `history --days 7` (1–30 days). For a daily
+review use 1. Report actual sample coverage, gaps, free space, peaks, alerts
+and measured scratch releases. Include unknown results. Never equate folder
+allocation with recovered space or attribute all disk loss to swap.
+After a trial read `guardian-trial.md` beside the installed runtime. If no
+history exists, offer option 9. Never enable sampling just to answer a query.
+
+## 11. Prepare a maintenance window
+
+Run `maintenance` for a live review. Process labels give partial evidence.
+Check service and CI owners, remote sessions, deployments, simulator use,
+backups and unsaved work. Defer on uncertainty. Explain interruption risk
+and any follow-up checks. A maintenance review never authorizes a restart,
+shutdown, job cancellation or cleanup.
 
 ## Free space quickly
 
