@@ -124,6 +124,12 @@ reduced motion, responsive layout and handoff without selection or event writes.
 Its timings start with browser navigation to an existing inventory. Measure a
 fresh scan separately using the [acceptance walkthrough](../docs/live-event-preview.md).
 
+The [photo comparison check](check_photo_focus.cjs) reports a 30-photo batch,
+a specific pair, a scene check in reverse order, a single photo and confirmation.
+It checks the eyes, scan beam and raised photo together on both sides.
+The video fixture reloads a 130-second-old review and checks the quiet state
+after 270 seconds, an explicit pause and a stalled local encode separately.
+
 ### Progress inside a video
 
 With local FFmpeg and FFprobe, run `python3 -B -m unittest discover -s tests -p test_video_progress.py -v`.

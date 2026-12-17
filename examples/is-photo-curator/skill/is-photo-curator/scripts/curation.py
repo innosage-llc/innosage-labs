@@ -382,10 +382,43 @@ def summary(s,pending=None):
     print(json.dumps(report,ensure_ascii=False),flush=True)
 
 
-def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None):
+def review_report(keys, media, data, step, focus, criterion):
+    # A working set is a batch, never a sequence of inferred pairwise comparisons.
+    if all(media[k]['video'] for k in keys):
+        if criterion or (step and step not in ('frames','moments','sound','takes','confirm')):
+            raise ValueError('未知的视频复核步骤。')
+        if focus and (len(focus)!=1 or focus[0] not in keys):
+            raise ValueError('请从当前批次指定一条视频。')
+        key = focus[0] if focus else keys[0]
+        for n, item in enumerate(data.get('video_review', {}).get('items', []), 1):
+            if item['id']==key and item.get('analysis'):
+                a = item['analysis']
+                return None, dict(id=key, number=n, stage='review', task=step,
+                                  example=len(keys)>1 and not focus, duration=a['duration'],
+                                  **vp.frame_slots(a['frames']))
+        return None, None
+    if any(media[k]['video'] for k in keys):
+        if step or focus or criterion:
+            raise ValueError('请仅在照片或视频单一批次中指定复核步骤。')
+        return None, None
+    if focus and (len(focus)>2 or len(set(focus))!=len(focus) or any(k not in keys for k in focus)):
+        raise ValueError('请从当前批次指定一张照片或两张不同的照片。')
+    if step and step not in ('inspect', 'compare', 'scene', 'confirm'):
+        raise ValueError('未知的照片复核步骤。')
+    if criterion and criterion not in ('sharpness', 'expression', 'framing', 'light', 'duplicate', 'action'):
+        raise ValueError('未知的照片对照依据。')
+    focus = focus or (keys if len(keys)<=2 else [])
+    return dict(step=step or ('compare' if len(focus)==2 else 'inspect'),
+                focus=focus, criterion=criterion), None
+
+
+def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
+        review_step=None, focus=None, criterion=None):
+    if (working and command!='curation-status') or ((review_step or focus or criterion) and not working):
+        raise ValueError('请使用 curation-status --working 指定当前批次。')
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
-            return locked_run(command,scope,audio,no_open,pause,desk,working)
+            return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion)
     except BlockingIOError:
         if command not in ('curation-status','refresh') or pause or working:
             raise
@@ -397,7 +430,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
+def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,review_step=None,focus=None,criterion=None):
     if command=='curate':
         now=time.time()
         if scope!='all' or vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists()):
@@ -431,24 +464,23 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
             keys = list(dict.fromkeys(working))
             if len(keys)>64 or any(k not in media for k in keys):
                 raise ValueError('请指定本轮正在复核的素材编号。')
-            # Report only an explicitly declared batch. Reading status, or
-            # repeating the same IDs, must not keep a stalled review looking live.
-            if s.get('working') != keys:
+            photo, clip = review_report(keys, media, data, review_step, focus, criterion)
+            # Repeating the same report must not advance its recorded time.
+            prior = {k:v for k,v in s.get('clip', {}).items() if k!='changed'}
+            if s.get('working') != keys or s.get('photo') != photo or prior != (clip or {}):
                 s.pop('clip', None)
-                if all(media[k]['video'] for k in keys):
-                    videos = data.get('video_review', {}).get('items', [])
-                    for n, item in enumerate(videos, 1):
-                        if item['id']==keys[0] and item.get('analysis'):
-                            a = item['analysis']
-                            s['clip'] = dict(id=keys[0], number=n, stage='review', changed=time.time(),
-                                             duration=a['duration'], **vp.frame_slots(a['frames']))
-                            break
+                s.pop('photo', None)
+                if photo:
+                    s['photo'] = photo
+                if clip:
+                    s['clip'] = dict(clip, changed=time.time())
                 s['working'] = keys
                 publish(s)
             print(json.dumps({'working':len(keys)}))
             return 0
         if command in ('refresh','open-curated') or pause:
             s.pop('working',None)
+            s.pop('photo',None)
             s.pop('clip',None)
     url=(HERE/'service.url').read_text('ascii').strip()
     parsed=urlsplit(url)
@@ -476,6 +508,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
     except (Exception,KeyboardInterrupt):
         s.pop('clip', None)
         s.pop('inspecting', None)
+        s.pop('working', None)
+        s.pop('photo', None)
         s['status']='blocked'
         publish(s)
         raise
@@ -505,12 +539,16 @@ if __name__=='__main__':
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
     parser.add_argument('--no-open',action='store_true')
+    parser.add_argument('--review-step')
+    parser.add_argument('--focus',nargs='+')
+    parser.add_argument('--criterion')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--pause',action='store_true')
     mode.add_argument('--working',nargs='+')
     args=parser.parse_args()
     try:
-        sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working))
+        sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
+                     args.review_step,args.focus,args.criterion))
     except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

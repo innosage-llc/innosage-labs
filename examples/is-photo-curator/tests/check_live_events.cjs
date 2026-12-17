@@ -45,6 +45,36 @@ async function check(){
           inspecting:id,updated:now,clip}));
         fs.renameSync(progress+'.new',progress);
       };
+      // Replay the quiet review from the field report, then a real media
+      // clock stall. Identical elapsed times have different meanings here.
+      const review=(age,status='review')=>{
+        const changed=Date.now()/1000-age;
+        const working=[id,(3).toString(16).padStart(20,'0')];
+        const clip={id,number:1,stage:'review',duration:14,changed,frames:[0,null,2]};
+        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working,status,updated:Date.now()/1000,clip}));
+        fs.renameSync(progress+'.new',progress);
+      };
+      review(130);
+      await page.locator('.ac-stage.review-batch:not(.holding)').waitFor();
+      await page.locator('.ac-print[data-id="'+id+'"] img').waitFor();
+      assert.match(await page.locator('.ac-message').innerText(),/复核视频.*本批 2 条/);
+      assert.match(await page.locator('.ac-clock').innerText(),/上次报告 2 分/);
+      assert.match(await page.locator('.ac-summary').innerText(),/批次示例/);
+      assert.equal(await page.locator('.ac-needle').isVisible(),false);
+      assert.equal(await page.locator('.ac-warning').innerText(),'');
+      const fixed=await page.locator('.ac-counter').innerText();
+      await page.reload();
+      await page.locator('.ac-stage.review-batch:not(.holding)').waitFor();
+      assert.ok(await page.locator('.ac-art .ac-body').evaluate(el=>el.getAnimations().some(a=>a.playState==='running')));
+      // A fresh status query does not make an old report current.
+      review(270);
+      await page.locator('.ac-banner').filter({hasText:'暂无新结果'}).waitFor();
+      assert.equal(await page.locator('.ac-counter').innerText(),fixed);
+      assert.equal(await page.locator('.ac-stage.holding').count(),0);
+      assert.doesNotMatch(await page.locator('.ac-cards').innerText(),/等待继续/);
+      review(275,'paused');
+      await page.locator('.ac-stage.holding:not(.review-batch)').waitFor();
+      assert.equal(await page.locator('.ac-video').isVisible(),false);
       report(7,35);
       await page.locator('.ac-stage.holding .ac-warning').waitFor();
       assert.match(await page.locator('.ac-clock').innerText(),/00:07 .*50%/);

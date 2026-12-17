@@ -255,7 +255,11 @@ def main():
     prepare.add_argument('--desk',choices=('events','classic','split'),default='events')
     prepare.add_argument('--visual-only', action='store_true')
     prepare.add_argument('--no-open', action='store_true')
-    status = sub.add_parser('curation-status').add_mutually_exclusive_group()
+    report = sub.add_parser('curation-status')
+    report.add_argument('--review-step', metavar='STEP')
+    report.add_argument('--focus', nargs='+', metavar='PHOTO_ID')
+    report.add_argument('--criterion', metavar='CRITERION')
+    status = report.add_mutually_exclusive_group()
     status.add_argument('--pause', action='store_true')
     status.add_argument('--working', nargs='+', metavar='MEDIA_ID')
     sub.add_parser('open-curated').add_argument('--no-open', action='store_true')
@@ -294,6 +298,13 @@ def main():
                     flags.append('--'+flag.replace('_','-'))
             if getattr(args, 'working', None):
                 flags.extend(['--working', *args.working])
+            if args.command == 'curation-status':
+                if args.review_step:
+                    flags.extend(['--review-step', args.review_step])
+                if args.focus:
+                    flags.extend(['--focus', *args.focus])
+                if args.criterion:
+                    flags.extend(['--criterion', args.criterion])
             return curation(runtime,args.command,*flags)
         if args.command == 'feedback':
             # Execute trusted installed code against the existing local desk.

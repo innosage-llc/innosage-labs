@@ -1,6 +1,7 @@
 """Optional browser regression. Only a disposable local workspace is used."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -8,9 +9,33 @@ import time
 from test_feedback import FeedbackTest, journal, workspace
 
 
+def check_photos(engine):
+    desk = FeedbackTest()
+    try:
+        desk.setUp()
+        desk.state.unlink()
+        for i in range(2, 30):
+            shutil.copy2(desk.root / f'p{i%2}.jpg', desk.root / f'p{i}.jpg')
+        command = [sys.executable, '-B', workspace.__file__, '--root', str(desk.root)]
+        subprocess.check_output([*command, 'curate', '--desk', 'events', '--visual-only', '--no-open'],
+                                timeout=60)
+        progress = journal.load(desk.runtime / 'curation-progress.json')
+        index = journal.load(desk.runtime / 'grids' / 'index.json')
+        url = desk.url + '?curating=' + progress['run']
+        before = desk.state.read_bytes()
+        subprocess.run(['node', str(Path(__file__).with_name('check_photo_focus.cjs')), engine],
+                       input=json.dumps(dict(url=url, ids=[i['id'] for i in index], command=command)),
+                       text=True, check=True, timeout=95)
+        assert desk.state.read_bytes() == before
+        assert not (desk.runtime / 'event-progress.json').exists()
+    finally:
+        desk.doCleanups()
+
+
 def check(engine):
     if engine not in ('chrome', 'webkit'):
         raise SystemExit('Choose chrome or webkit')
+    check_photos(engine)
     desk = FeedbackTest()
     try:
         desk.setUp()

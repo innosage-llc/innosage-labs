@@ -44,13 +44,6 @@
 .ac-phones,.ac-stamp,.ac-pair,.listening .ac-lens{display:none}
 .listening .ac-phones{display:block}
 .ac-art[data-mode=film] .ac-print:after{height:90%;width:2px;animation:ac-scrub 2.4s ease-in-out infinite alternate}
-.ac-art[data-mode=compare] .ac-robot{left:63px;top:-8px}
-.ac-art[data-mode=compare] .ac-pair{display:block;position:absolute;top:70px;left:12px;width:98px;height:78px;background:white;padding:4px 4px 10px;border-radius:8px;transform:rotate(-9deg);box-shadow:0 6px 18px #142c1924;animation:ac-compare 2.8s ease-in-out infinite}
-.ac-art[data-mode=compare] .ac-print{width:98px;left:168px;top:70px;height:78px}
-.ac-art[data-mode=compare]:before,.ac-art[data-mode=compare]:after{content:"";position:absolute;z-index:6;background:#fff9eb;border:1px solid #d8dfd1;border-radius:50%;width:19px;height:18px;top:113px;left:92px}
-.ac-art[data-mode=compare]:after{left:159px}
-.ac-art[data-mode=group] .ac-print:after{display:none}
-.ac-art[data-mode=compare] .ac-lens{display:none}
 .ac-art.ac-decide .ac-body{animation:ac-nod .54s ease-in-out}
 .ac-decide .ac-stamp{display:grid;place-items:center;position:absolute;z-index:6;top:85px;left:224px;width:40px;height:40px;border-radius:100%;background:#266249;color:white;border:3px solid white;font-size:23px;animation:ac-stamp .45s ease-out}
 .ac-print.ac-flying{position:fixed;z-index:11}
@@ -59,7 +52,6 @@
 @keyframes ac-stamp{from{transform:scale(2);opacity:0}75%{transform:scale(.8)}}
 @keyframes ac-dot{0%{opacity:0}30%,65%{opacity:1}100%{left:100%;opacity:0}}
 @keyframes ac-scrub{to{left:95%}}
-@keyframes ac-compare{50%{translate:4px -6px;rotate:6deg}}
 .ac-robot{position:absolute;width:159px;top:0;left:0}
 .ac-body{animation:ac-look 3.5s ease-in-out infinite;transform-origin:75px 145px}
 .ac-lens{animation:ac-lens 2.8s ease-in-out infinite;transform-origin:105px 121px}
@@ -104,7 +96,7 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .ac-wave i:nth-child(even){animation-delay:-.4s;height:13px}
 .ac-wave i:nth-child(3n){animation-delay:-.25s;height:21px}
 @keyframes ac-audio{to{transform:scaleY(.2)}}
-.ac-stage:has(~ dialog[open]) *,.ac-stage:has(~ dialog[open]) *:after{animation-play-state:paused}
+.ac-stage:has(~ dialog[open]) *,.ac-stage:has(~ dialog[open]) *:after{animation-play-state:paused!important}
 
 .ac-bar .ac-compact{margin-left:auto;font-weight:normal;text-align:right}
 
@@ -163,3 +155,104 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .ac-stage.video-step .ac-message{margin-bottom:8px}
 @keyframes ac-frame{from{opacity:.35;transform:scale(1.06)}}
 @media(max-width:580px){.ac-summary,.ac-warning:not(:empty){font-size:12px}.ac-video{margin-bottom:12px}.ac-pin:not([hidden]){flex-wrap:wrap;gap:5px}}
+
+/* A finite glance, lift and scan for a reported focus. The two prints and
+   their hands share one transform. A second poll leaves the pose alone. */
+.ac-arms{display:none}
+.ac-art[data-mode=compare] .ac-arms{display:block}
+.ac-art[data-mode=compare] .ac-robot{overflow:visible}
+.ac-sheet,.ac-art:is([data-mode=idle],[data-mode=batch]) .ac-print,
+.ac-art:is([data-mode=idle],[data-mode=batch],[data-mode=compare]) .ac-lens{display:none}
+.ac-art:is([data-mode=idle],[data-mode=batch],[data-mode=compare]) .ac-robot{left:60px;top:-8px}
+.ac-art[data-mode=compare] :is(.ac-pair,.ac-print){
+  display:block;position:absolute;top:73px;width:94px;height:75px;z-index:5;
+  padding:4px 4px 10px;background:white;border-radius:9px;overflow:visible;
+  box-shadow:0 6px 15px #142c1926;transform-origin:50% 70%
+}
+.ac-art[data-mode=compare] .ac-pair{left:-3px;transform:rotate(-8deg)}
+.ac-art[data-mode=compare] .ac-print{left:185px;transform:rotate(8deg)}
+.ac-art:is([data-mode=compare],[data-mode=close]) img{border-radius:5px}
+.ac-art[data-mode=compare] :is(.ac-pair,.ac-print):before,
+.ac-art[data-mode=batch] .ac-sheet:before,.ac-art[data-mode=batch] .ac-sheet:after{
+  content:"";position:absolute;z-index:6;width:19px;height:17px;bottom:11px;
+  border:1px solid #d8dfd1;border-radius:50%;background:#fff9eb;box-shadow:0 2px 4px #32443021
+}
+.ac-art[data-mode=compare] .ac-pair:before,.ac-sheet:before{right:-9px}
+.ac-art[data-mode=compare] .ac-print:before,.ac-sheet:after{left:-9px}
+.ac-art:is([data-mode=compare],[data-mode=close]) :is(.ac-pair,.ac-print):after{
+  content:"";display:block;position:absolute;top:6%;left:5%;width:90%;height:2px;
+  border-radius:4px;background:#fff7b7;box-shadow:0 0 4px #ffa441,0 1px 9px #fff9b3;
+  opacity:0;animation:none
+}
+.ac-art[data-mode=batch] .ac-sheet{
+  display:grid;grid-template-columns:repeat(3,1fr);position:absolute;z-index:4;
+  left:73px;bottom:5px;width:128px;gap:3px;padding:5px;background:white;border-radius:8px;
+  box-shadow:0 5px 14px #19341c2b
+}
+.ac-sheet span{height:27px;background:#e5ebe5;border-radius:3px;overflow:hidden}
+.ac-sheet img{width:100%;height:100%;object-fit:cover}
+.ac-photo-rail:not([hidden]){
+  display:flex;align-items:center;justify-content:center;gap:6px;max-width:590px;
+  margin:0 auto 16px;color:#476652;font-variant-numeric:tabular-nums
+}
+.ac-photo-rail .ac-slot{flex:0 1 58px;min-width:0;position:relative;aspect-ratio:1.14;background:#d9e4db;
+  border:2px solid white;box-shadow:0 2px 5px #1a40211c;border-radius:7px;overflow:hidden}
+.ac-slot img{display:block;position:absolute;width:100%;height:100%;object-fit:cover}
+.ac-slot b{position:absolute;bottom:0;left:0;background:#11291edb;color:white;padding:1px 4px;
+  border-radius:0 5px 0 0;font-size:11px;line-height:1.35;font-weight:500}
+.ac-slot.focus{outline:2px solid #df7829}
+.ac-slot.focus b{background:#a64c0c}
+.ac-art[data-mode=group] .ac-print:after,.ac-art.ac-decide .ac-print:after{display:none}
+.ac-art[data-gesture=compare] .ac-eyes{animation:ac-glance 5.4s ease-in-out}
+.ac-art[data-gesture=compare] .ac-body{animation:ac-turn 5.4s ease-in-out}
+.ac-art[data-gesture=compare] .ac-pair{animation:ac-left 5.4s ease-in-out}
+.ac-art[data-gesture=compare] .ac-print{animation:ac-right 5.4s ease-in-out}
+.ac-art[data-gesture=compare] .ac-pair:after{animation:ac-read 1.25s .62s ease-in-out}
+.ac-art[data-gesture=compare] .ac-print:after{animation:ac-read 1.25s 2.56s ease-in-out}
+.ac-art[data-gesture=close] .ac-eyes{animation:ac-close-eyes 3s ease-in-out}
+.ac-art[data-gesture=close] .ac-body{animation:ac-close-head 3s ease-in-out}
+.ac-art[data-gesture=close] .ac-print{animation:ac-lift 3s ease-in-out}
+.ac-art[data-gesture=close] .ac-print:after{animation:ac-read 1.6s .62s ease-in-out}
+.ac-art[data-gesture=batch] .ac-eyes{animation:ac-overview 3s ease-in-out}
+.ac-art[data-gesture=batch] .ac-sheet{animation:ac-lift 3s ease-in-out}
+@keyframes ac-glance{
+  0%,100%{transform:none}
+  5%,35%,78%,82%{transform:translate(-14px,7px)}
+  41%,71%,87%,91%{transform:translate(8px,7px)}
+}
+@keyframes ac-turn{
+  0%,3%,100%{transform:none}
+  10%,35%{transform:translate(-2px,2px) rotate(-6deg)}
+  46%,71%{transform:translate(2px,2px) rotate(6deg)}
+  82%{transform:rotate(-2deg)}90%{transform:rotate(2deg)}
+}
+@keyframes ac-left{
+  0%,6%,46%,72%,100%{transform:rotate(-8deg)}
+  13%,35%{transform:translate(-7px,-15px) rotate(-3deg) scale(1.08)}
+  81%,91%{transform:translate(12px,5px) rotate(-4deg)}
+}
+@keyframes ac-right{
+  0%,42%,100%{transform:rotate(8deg)}
+  49%,71%{transform:translate(7px,-15px) rotate(3deg) scale(1.08)}
+  81%,91%{transform:translate(-12px,5px) rotate(4deg)}
+}
+@keyframes ac-read{0%{top:7%;opacity:0}12%,86%{opacity:1}100%{top:81%;opacity:0}}
+@keyframes ac-close-eyes{8%,77%{transform:translate(7px,3px)}}
+@keyframes ac-close-head{0%,4%,100%{transform:none}16%,77%{transform:rotate(6deg)}}
+@keyframes ac-lift{0%,9%,100%{translate:0 0}22%,76%{translate:0 -7px}}
+@keyframes ac-overview{15%{transform:translate(-8px,8px)}65%{transform:translate(7px,8px)}}
+@media(max-width:580px){
+ .ac-photo-rail:not([hidden]){gap:4px}
+ .ac-photo-rail .ac-slot{border-width:1px;aspect-ratio:.78}
+ .ac-photo-rail .ac-slot.focus{min-width:34px}
+ .ac-photo-rail .ac-slot b{font-size:10px;padding:1px 2px}
+ .ac-gap{font-size:10px}
+ .ac-buddy .ac-message{white-space:normal}
+}
+
+/* Breathing and blinking communicate a responsive desk. A review report
+   carries no frame position, so keep its strip and transfer paths still. */
+.ac-stage.review-batch .ac-path:after{display:none}
+.ac-stage.review-batch .ac-clock{font-size:13px;font-weight:500;color:#526a59}
+.ac-stage.review-batch .ac-lens{animation:ac-study 4.5s ease-in-out infinite}
+@keyframes ac-study{50%{transform:translate(3px,3px) rotate(-8deg)}}

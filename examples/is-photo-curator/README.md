@@ -68,7 +68,9 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 [Watch your events take shape](docs/live-event-preview.md). During analysis, choose 5 or reopen the calendar to follow the same run. Browse provisional groups, watch reviewed thumbnails arrive and check progress while scrolling. Editing opens after verification.
 
-[Follow a long video](docs/live-event-preview.md#progress-inside-one-video). The filmstrip shows sampled frames. The timestamp and percentage track the current pass, such as creating the short preview or the full playback copy. After 30 seconds without a new reading, the assistant pauses and shows when progress last changed. You can keep browsing.
+[Follow a photo comparison](docs/live-event-preview.md#following-a-photo-comparison). The assistant holds the reported pair in order and looks at each photo in turn. A batch overview shows a contact sheet. The gesture illustrates the comparison and cannot reveal where a model is looking.
+
+[Follow a long video](docs/live-event-preview.md#progress-inside-one-video). The filmstrip shows sampled frames. The timestamp and percentage track the current pass, such as creating the short preview or the full playback copy. When a local pass has no new reading for 30 seconds, the assistant pauses and shows when progress last changed. During agent review, you can see the last reported batch and keep browsing while results arrive.
 
 Switching between Classic (1) and Event Review (5) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
 

@@ -66,7 +66,13 @@ The collection counter measures finished items. For a long clip, keep that count
 
 Use the existing work. Do not decode extra frames, replay cached steps or add model calls for animation. Reuse verified playback and filmstrip assets. The old-preview upgrade must describe playback work without implying a new review. Keep the current step visible while scrolling and respect reduced motion.
 
-For stages without a meaningful fraction, show a label instead of an invented percentage. If the same stage makes no measurable advance for 30 seconds, preserve the last result, stop suggesting forward motion and show how long ago it changed. A repeated timestamp or successful browser poll is not progress. Resume on new evidence. A missed update alone does not mean failure. Show actual failures as needing review and retain the originals. Per-video time estimates and automatic miniature playback are outside this version.
+For stages without a meaningful fraction, show a label instead of an invented percentage. If a local processing stage makes no measurable advance for 30 seconds, preserve the last result, stop suggesting forward motion and show how long ago it changed. A repeated timestamp or successful browser poll is not progress. Resume on new evidence. A missed update alone does not mean failure. Show actual failures as needing review and retain the originals. Per-video time estimates and automatic miniature playback are outside this version.
+
+### Quiet video review batches
+
+A local encoding pass has a media clock. Agent review reports discrete operations, such as checking a sheet of video frames, reviewing moments, checking sound, comparing takes or confirming recommendations. A quiet 25-video batch does not imply a pause. Label a representative filmstrip as an example unless the agent reported a particular clip. Show the time since the last report and explain that counts change when results arrive. Repeating an identical report or polling the server cannot advance that time.
+
+The assistant can breathe and blink between reports. Leave the playhead, counts and transfer animation still. After four minutes without a report, identify the last reported task and suggest checking the conversation. The browser cannot tell whether the agent is still running. A paused run, blocked run or connection loss has its own explicit state. Reopening the calendar must reconstruct this distinction.
 
 ### Verification on disposable media
 

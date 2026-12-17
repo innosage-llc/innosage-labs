@@ -17,7 +17,22 @@
 
 菜单 5、刷新和新标签页都要跟随同一轮任务。`status` 中有 `event_run` 时，用 `events` 打开已有进度，不要重新扫描。进度页显示暂定分组和已经落盘的建议。分析期间只读，暂停或中断后说明缺项并继续原任务。核验完成后才可报告能编辑。
 
-在事件模式进入 review 后，每次实际查看一批照片或视频前，用 `curation-status --working ID [ID ...]` 标记本批，Windows 用 `-Action curation-status -Extra @('--working','ID','ID')`。用网格索引或 event-plan 中的真实素材 ID，按当前查看顺序列出，最多 64 个。不要传文件名、路径、网格序号或未查看的整份清单。单独标记一张照片表示查看，一组照片表示对照。准备预览和声音时由本机自动报告进度。
+在事件模式进入 review 后，每次实际查看一批照片或视频前，用 `curation-status --working ID [ID ...]` 标记本批，Windows 用 `-Action curation-status -Extra @('--working','ID','ID')`。用网格索引或 event-plan 中的真实素材 ID，按当前查看顺序列出，最多 64 个。不要传文件名、路径、网格序号或未查看的整份清单。单张、双张、整批照片的报告方式如下。准备预览和声音时由本机自动报告进度。
+
+### 照片复核的实时画面
+
+在原有的 `curation-status --working` 命令里一并报告当前步骤。保留本批全部 ID 和原顺序。下例的 A、B、C、D 均替换成网格索引对应的真实 ID。
+
+- 查看整页网格用 `curation-status --working A B C D --review-step inspect`。只知整批时只显示片单，不挑任意两张代表对比。
+- 实际单独放大 C 时用 `curation-status --working A B C D --review-step inspect --focus C`。
+- 确实在对照 C 与 A 时用 `curation-status --working A B C D --review-step compare --focus C A`。左右顺序由报告决定。恰好只看两张时 `--working C A` 也可以。仅在确有依据时附加 `--criterion`，可选 sharpness、expression、framing、light、duplicate、action。
+- 核对场景边界或组内连贯性时用 `--review-step scene`，确认建议时用 `--review-step confirm`。当已有复核操作明确涉及单张或一对，随这一步带上 `--focus`。Windows 将同一组参数逐项传给 `-Extra`。
+
+只在实际更换批次、步骤或复核对象时报告。不要猜测模型视线、为动效轮播照片、模拟两两对比或按秒更新。提交结果后旧焦点会消失。动效不会替你提交任何决定。
+
+### 视频批次
+
+复核网格时，只报告实际打开的这一页或这一批视频 ID。不要把整个待办列表当成当前批次。仍用同一条 `curation-status --working` 命令，核对网格画面用 `--review-step frames`，核对精彩片段用 `moments`，在获准范围内实际复核原声线索时用 `sound`，复拍对照用 `takes`，确认建议用 `confirm`。确实单独查看其中一条时加 `--focus ID`。只在真实操作转换时更新，不发送定时心跳。相同报告不产生进展。页面无法知道对话内部状态。
 
 按原有批次及时提交真实判断，每次提交后会清除本批标记。不要为了动画拆分分析请求、插入等待、重做缓存判断或额外调用模型。最终提交事件计划并运行 open-curated。仅打开工作台不启动新分析。
 

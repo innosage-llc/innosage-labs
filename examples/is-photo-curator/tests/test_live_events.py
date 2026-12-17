@@ -76,6 +76,39 @@ class LiveEventsTest(unittest.TestCase):
         journal.save(d.state, dict(journal.load(d.state), current_round='protected'))
         self.assertIsNone(d.api('event-run')['run'])
 
+    def test_photo_focus_is_ordered_validated_and_read_only(self):
+        d = self.desk
+        ids = [item['id'] for item in d.items]
+        before = d.state.read_bytes()
+        report = [sys.executable, '-B', test_feedback.workspace.__file__, '--root', str(d.root),
+                  'curation-status']
+        def send(*args):
+            subprocess.check_output([*report, *args])
+            return d.api('curation-progress?run=test')
+        fields = ['--working', *ids, '--focus', *reversed(ids), '--review-step', 'compare',
+                  '--criterion', 'expression']
+        active = send(*fields)
+        self.assertEqual(active['working'], ids)
+        self.assertEqual(active['photo'], dict(focus=ids[::-1], step='compare', criterion='expression'))
+        self.assertEqual(active['updated'], send(*fields)['updated'])
+        single = send('--working', *ids, '--focus', ids[1], '--review-step', 'inspect')
+        self.assertEqual(single['photo']['focus'], ids[1:])
+        self.assertIsNone(single['photo']['criterion'])
+        stable = self.progress.read_bytes()
+        for args in (['--focus', ids[0]], ['--working', ids[0], '--focus', ids[1]],
+                     ['--working', *ids, '--focus', *ids, ids[0]],
+                     ['--working', *ids, '--focus', ids[0], ids[0]],
+                     ['--working', *ids, '--criterion', 'private.jpg'],
+                     ['--working', *ids, '--review-step', 'invalid']):
+            result = subprocess.run([*report, *args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b'Traceback', result.stderr)
+            self.assertEqual(self.progress.read_bytes(), stable)
+        legacy = send('--working', *ids)
+        self.assertEqual(legacy['photo']['focus'], ids)
+        self.assertEqual(d.state.read_bytes(), before)
+        self.assertFalse((d.runtime/'event-progress.json').exists())
+
     def test_only_verified_cached_clips_stream(self):
         d = self.desk
         active = journal.load(self.progress)
@@ -87,12 +120,30 @@ class LiveEventsTest(unittest.TestCase):
         key = clip['id']
         report = [sys.executable, '-B', test_feedback.workspace.__file__, '--root', str(d.root),
                   'curation-status', '--working', key]
+        invalid = subprocess.run([*report, '--review-step', 'inspect'], capture_output=True)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertNotIn('photo', journal.load(self.progress))
         subprocess.check_output(report)
         first = journal.load(self.progress)['clip']
         self.assertEqual(first['stage'], 'review')
         self.assertEqual(first['duration'], clip['analysis']['duration'])
         subprocess.check_output(report)
         self.assertEqual(first, journal.load(self.progress)['clip'])
+        other = state['video_review']['items'][1]['id']
+        batch = [*report, other, '--review-step', 'frames']
+        subprocess.check_output(batch)
+        example = journal.load(self.progress)['clip']
+        self.assertTrue(example['example'])
+        self.assertEqual(example['task'], 'frames')
+        focused = [*report, other, '--review-step', 'moments', '--focus', other]
+        subprocess.check_output(focused)
+        detail = journal.load(self.progress)['clip']
+        self.assertFalse(detail['example'])
+        self.assertEqual(detail['id'], other)
+        self.assertEqual(detail['task'], 'moments')
+        subprocess.check_output(focused)
+        self.assertEqual(detail, journal.load(self.progress)['clip'])
+        subprocess.check_output(report)
         frame = d.url + 'event-frame/' + key
         with urlopen(frame+'/0', timeout=5) as response:
             self.assertEqual(response.status, 200)
