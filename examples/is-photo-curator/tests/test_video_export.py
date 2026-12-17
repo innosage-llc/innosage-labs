@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skill' / 'is-photo-curator' / 'scripts'))
+import preview_media
 import video_export
 
 
@@ -44,7 +45,7 @@ class VideoExportTest(unittest.TestCase):
             tones += ';[a0][a1][a2][a3]concat=n=4:v=0:a=1'
             args = ['-f', 'lavfi', '-i', tones, *args, '-c:a', 'pcm_s16le']
         else:
-            args += ['-vf', "select='gte(t,2)+not(mod(n,5))'", '-vsync', 'vfr',
+            args += ['-vf', "select='gte(t,2)+not(mod(n,5))'", '-fps_mode', 'vfr',
                      '-output_ts_offset', '2.5']
         ffmpeg(*args, self.source)
 
@@ -109,6 +110,22 @@ class VideoExportTest(unittest.TestCase):
                                     '-f', 's16le', '-'))
         self.assertGreater(max(samples[:48000]), 1000)
         self.assertLess(max(map(abs, samples[4*48000:])), 10)
+
+    def test_hlg_preview_and_excerpt_share_sdr_conversion(self):
+        video_export.require_hdr_filters()
+        self.source = self.source.with_suffix('.mkv')
+        ffmpeg('-f', 'lavfi', '-i', 'color=orange:s=64x32:r=30:d=2',
+               '-vf', 'format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:'
+               'color_trc=arib-std-b67:colorspace=bt2020nc', '-c:v', 'libx264',
+               self.source)
+        self.assertEqual(streams(self.source)[0]['color_transfer'], 'arib-std-b67')
+        preview = self.source.with_name('preview.mp4')
+        preview_media.encode(self.source, preview, width=64)
+        video_export.render(self.source, self.dest, [(0, 1)])
+        for output in (preview, self.dest):
+            self.assertTrue(video_export.is_sdr(streams(output)[0]))
+        for displayed, saved in zip(colors(preview)[0], colors(self.dest)[0]):
+            self.assertAlmostEqual(displayed, saved, delta=3)
 
     def test_media_commands_restrict_every_path_to_files(self):
         self.generate(sound=False)

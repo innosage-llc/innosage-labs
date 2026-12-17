@@ -1,10 +1,11 @@
 """Generate a browser-compatible, disposable preview. Never change the Live pair."""
 import journal
 from platform_io import Path, is_link
-import preview_media
 
 
 def preview(source, video_id, expected_hash=None):
+    import preview_media
+
     source=Path(source)
     journal.check_parents(source)
     if is_link(source) or not source.is_file() or not source.is_relative_to(preview_media.HERE.parent) or '..' in source.parts:

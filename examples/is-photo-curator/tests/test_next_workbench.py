@@ -13,6 +13,7 @@ import test_feedback
 from test_feedback import STATE_FILENAME, journal, workspace
 
 
+@unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'local workbench requires macOS or Windows')
 class WorkbenchTest(unittest.TestCase):
     def fresh(self):
         tmp = tempfile.TemporaryDirectory()

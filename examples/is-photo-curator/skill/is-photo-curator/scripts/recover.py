@@ -42,6 +42,8 @@ def recover():
         return 1
     data['status'] = 'awaiting_visual_review'
     data.pop('current_round', None)
+    data.pop('archive_layout', None)
+    data.pop('verified_signatures', None)
     journal.save(statefile, data)
     print('所有记录的原始文件已还原，并通过完整性检查。')
     return 0

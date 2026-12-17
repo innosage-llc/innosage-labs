@@ -170,17 +170,19 @@ def photo_effect(item, state, keep):
         if item.get('user_hold'):
             return '待复核，原位保留'
         photo = dict(item, selection=selected)
-        category = reconcile.photo_category(photo, True)
-        result = '移入「' + reconcile.archive_folder(category) + '」' if category else '原位保留'
+        unified = state.get('archive_layout') == 'unified-v1'
+        folder = reconcile.archive_folder if unified else lambda category: category
+        category = reconcile.photo_category(photo, unified or state.get('archive_kept_photos', False))
+        result = '移入「' + folder(category) + '」' if category else '原位保留'
         if item.get('paired_id'):
-            motion = reconcile.archive_folder(reconcile.live_category(photo, category)) if category else None
+            motion = folder(reconcile.live_category(photo, category)) if category else None
             result += '，实况附件' + ('移入「' + motion + '」' if motion else '原位保留')
         return result
 
     selected = item.get('selection', True)
     protected = bool(item.get('user_modified') or item.get('user_hold'))
     basis = [identity(item), selected, protected, item.get('user_hold'), item.get('live_mode'),
-             item.get('paired_id'), state.get('archive_kept_photos'), keep]
+             item.get('paired_id'), state.get('archive_layout'), state.get('archive_kept_photos'), keep]
     return dict(token=fingerprint(basis), current=outcome(selected), protected=protected,
                 alternative=outcome(keep) if selected != keep and not protected else None)
 

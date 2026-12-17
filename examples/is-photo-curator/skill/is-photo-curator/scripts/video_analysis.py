@@ -8,7 +8,7 @@ import subprocess
 
 import journal
 import preview_media
-from platform_io import run_media_process
+from platform_io import is_link, run_media_process
 
 CACHE_VERSION = 1
 
@@ -105,7 +105,7 @@ def preview_stamp(path):
 def playback_current(directory, analysis):
     # An interrupted or externally changed preview must not regain a saved choice.
     play, skim = directory / 'play.mp4', directory / 'skim.mp4'
-    if not all(path.is_file() and path.stat().st_size for path in (play, skim)):
+    if is_link(directory) or not all(not is_link(path) and path.is_file() and path.stat().st_size for path in (play, skim)):
         return False
     if 'preview_stamps' in analysis:
         return analysis['preview_stamps'] == [preview_stamp(play), preview_stamp(skim)]

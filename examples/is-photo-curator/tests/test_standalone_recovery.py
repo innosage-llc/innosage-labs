@@ -11,6 +11,7 @@ import workspace
 from platform_io import DISCARD_VIDEOS, STATE_FILENAME
 
 
+@unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'local workbench requires macOS or Windows')
 class StandaloneRecoveryTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -30,6 +31,11 @@ class StandaloneRecoveryTest(unittest.TestCase):
         self.preview = self.runtime / 'video-preview' / item['sha256'] / 'play.mp4'
         self.preview.parent.mkdir(parents=True)
         self.preview.write_bytes(b'cached')
+        self.preview.with_name('skim.mp4').write_bytes(b'cached skim')
+        # Legacy displays bind the playback copy through the saved segment fingerprint.
+        metadata = self.preview.stat()
+        journal.save(self.preview.with_name('segments.json'),
+                     {'fingerprint': [item['sha256'], 1, metadata.st_size, metadata.st_mtime_ns]})
         journal.save(self.video, dict(status='review', items=[item], revision=1))
 
     def test_missing_preview_blocks_standalone_discard(self):

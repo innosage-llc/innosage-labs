@@ -28,6 +28,7 @@ import workspace
 from platform_io import STATE_FILENAME
 
 
+@unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'local workbench requires macOS or Windows')
 class IncrementalArchiveTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='curator-regression-')

@@ -6,6 +6,7 @@ import sys
 from unittest.mock import patch
 
 from test_feedback import FeedbackTest, journal, quiet_fixtures
+from platform_io import EXCERPT_FOLDER
 
 
 def add_discovery(desk):
@@ -39,7 +40,7 @@ def add_discovery(desk):
     journal.save(desk.state, state)
 
 
-def check(engine):
+def check(engine, smart_only=False):
     if engine not in ('chrome', 'webkit'):
         raise SystemExit('Choose chrome or webkit')
     desk = FeedbackTest()
@@ -51,7 +52,10 @@ def check(engine):
         recommended = desk.api('video-state')['items'][0]['discovery']
         before = journal.load(desk.state)
         script = Path(__file__).with_suffix('.cjs')
-        result = subprocess.run(['node', str(script), engine], input=desk.url, text=True,
+        args = ['node', str(script), engine]
+        if smart_only:
+            args.append('--smart')
+        result = subprocess.run(args, input=desk.url, text=True,
                                 stdout=subprocess.PIPE, check=True, timeout=150)
         for path, digest in originals.items():
             desk.assertEqual(journal.digest(path), digest)
@@ -59,7 +63,11 @@ def check(engine):
         after = journal.load(desk.state)
         for key in ('items', 'feedback_threads'):
             desk.assertEqual(after[key], before[key])
-        outputs = list((desk.root / '精选视频').glob('*.mp4'))
+        outputs = list((desk.root / EXCERPT_FOLDER).glob('*.mp4'))
+        if smart_only:
+            desk.assertEqual(outputs, [])
+            print(engine, 'PASS Classic and Event Review routing, 8×/1× playback, sound and source integrity')
+            return
         desk.assertEqual(len(outputs), 1)
         probe = subprocess.run([
             'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type',
@@ -76,4 +84,4 @@ def check(engine):
 
 
 if __name__ == '__main__':
-    check(sys.argv[1] if len(sys.argv) > 1 else 'chrome')
+    check(sys.argv[1] if len(sys.argv) > 1 else 'chrome', smart_only='--smart' in sys.argv[2:])

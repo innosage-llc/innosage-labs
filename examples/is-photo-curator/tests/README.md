@@ -41,6 +41,12 @@ controls, and edited times survive a trip through Classic. Check the unchanged
 photo decisions, feedback and source digests after exporting. No personal
 workspace or real account is needed.
 
+## Event Review Beta
+
+Run `python3 -B -m unittest discover -s tests -v` from the example directory on macOS or Windows with the documented runtime and FFmpeg on PATH. On other systems, the suite runs portable checks and skips fixtures that start the local workbench.
+
+[test_event_desk.py](test_event_desk.py) verifies event completion, invalidation after a selection change, cross-event collection export and retry, all three movie styles with a natural-language brief, and restoration without redirecting an older Classic archive. [test_video_export.py](test_video_export.py) checks the SDR output of an HLG preview and excerpt with synthetic media. Run `python3 -B tests/check_video_playback.py chrome --smart` with Playwright available to check Classic and Event Review routing, 8× playback outside highlights, 1× playback during highlights, and enabled sound. Perceived HDR appearance needs a visual check.
+
 ## Video review on disposable recordings
 
 Run `python3 -B -m unittest discover -s tests -v` from the example directory with FFmpeg and FFprobe on PATH. Two generators draw eleven small scenes locally. They require no private recordings. Check the long wait, the small light, the camera pan, an actual cut, a short portrait and a variable frame rate with nonzero initial timestamps. Exercise initial preparation, cached preparation, one changed file, failed reads, unavailable evidence, duplicate overrides and combined restore.

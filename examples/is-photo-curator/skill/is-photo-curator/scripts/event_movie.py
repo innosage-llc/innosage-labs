@@ -24,7 +24,10 @@ _LOCK = threading.Lock()
 def _still(source, image):
     # Decode the verified original, never a potentially stale card thumbnail.
     if sys.platform == 'darwin':
-        media._run([os.fspath(highlights.HERE / 'preview'), os.fspath(source), os.fspath(image)], 60)
+        from workflow import build_helper
+
+        decoder = build_helper('preview', 'preview.swift')
+        media._run([os.fspath(decoder), os.fspath(source), os.fspath(image)], 60)
         return
     if sys.platform == 'win32':
         from portable_images import image_tools

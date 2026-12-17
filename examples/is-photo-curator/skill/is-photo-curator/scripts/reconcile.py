@@ -92,7 +92,7 @@ def plan(state, log, progress=lambda *args: None):
         return not (candidate.exists() or candidate.is_symlink())
 
     ordered = sorted(state['items'], key=lambda x: x['kind']=='live_attachment')
-    archive_kept = state.get('archive_kept_photos', False)
+    archive_kept = state.get('archive_layout') == 'unified-v1' or state.get('archive_kept_photos', False)
     for item in ordered:
         kind = item['kind']
         if kind == 'live_attachment':
@@ -278,7 +278,7 @@ def summary(state, log):
             categories[source] = DISCARD_VIDEOS if i['kind']=='video' else DISCARD_PHOTOS
     screens = sum(c=='录屏' for c in categories.values())
     counts = {k:sum(x['path'] in moved for x in items if x['kind']==k) for k in ('screenshot','video')}
-    archive_kept = state.get('archive_kept_photos', False)
+    archive_kept = state.get('archive_layout') == 'unified-v1' or state.get('archive_kept_photos', False)
     kept_originals = sum(photo['path'] not in moved for photo in photos)
     kept_archived = sum(categories.get(photo['path']) == KEEP_PHOTOS for photo in photos)
     discarded = [photo for photo in photos if categories.get(photo['path']) == DISCARD_PHOTOS]

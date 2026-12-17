@@ -247,7 +247,8 @@ function mixedConfirmation(snapshot) {
   const videosOnly = videoReviewOnly(snapshot);
   const photos = snapshot.items.filter(item => item.kind === 'photo');
   const discard = photos.filter(item => item.selection===false && !item.user_hold && !item.analysis_unavailable).length;
-  const archive = snapshot.kept_archive_candidates || 0;
+  const unified = snapshot.archive_layout === 'unified-v1';
+  const archive = unified || snapshot.archive_kept_photos ? snapshot.kept_archive_candidates : 0;
   const screenshots = snapshot.items.filter(item => item.kind === 'screenshot').length;
   const stillOnly = photos.filter(item => item.live_mode === 'static' && item.selection &&
     !item.user_hold && !item.analysis_unavailable && confirmedLive(item)).length;
@@ -256,9 +257,9 @@ function mixedConfirmation(snapshot) {
   dialog.setAttribute('aria-label', heading.textContent);
   dialog.append(heading);
   if (!videosOnly) dialog.append(
-    make('p', '', `照片 · ${discard} 张移入「待删除」，${archive} 张归入「保留」。其余保留当前位置。`),
-    make('p', '', `截图 · ${screenshots} 张归入「截图」。实况附件跟随照片，选择仅保留静态的 ${stillOnly} 个附件归入「待删除」。`),
-    make('p', 'muted', '按所选根目录整理。不会永久删除文件，可从照片页一键还原。'));
+    make('p', '', `照片 · ${discard} 张移入「${unified?'待删除':'待删除照片'}」，${archive} 张归入「${unified?'保留':'保留照片'}」。其余保留当前位置。`),
+    make('p', '', `截图 · ${screenshots} 张归入「截图」。实况附件跟随照片，选择仅保留静态的 ${stillOnly} 个附件归入「${unified?'待删除':'Live动态附件'}」。`),
+    make('p', 'muted', `按${unified?'所选根目录':'各自来源目录'}整理。不会永久删除文件，可从照片页一键还原。`));
   const miss=photos.filter(x=>x.live_sound_advice&&!x.user_hold&&(!x.selection||x.live_mode==='static'));
   if(miss.length)dialog.append(make('p','notice',miss.length+' 张带原声提示的实况未选完整保留。可取消并回到「实况原声」试听。'));
   dialog.append(make('p','muted','需要精选副本时，请在精选素材库勾选并导出。'));
@@ -276,10 +277,10 @@ function mixedConfirmation(snapshot) {
   };
   if(!videosOnly)option('photos', `仅整理照片 · ${batch.total} 段视频原片保持当前位置`);
   if (batch.can_archive) {
-    option('archive', `保留全部视频 · 录屏归入「录屏」，其余归入「保留」`);
+    option('archive', `保留全部视频 · 归入「${unified?'保留':'独立视频'}」`);
   }
   if (batch.ready) {
-    option('reviewed', `按视频选片结果整理（Beta）· ${batch.keep} 段保留（录屏单列），${batch.discard} 段移入「待删除」，${batch.review} 段暂缓移动`);
+    option('reviewed', `按视频选片结果整理（Beta）· ${batch.keep} 段保留（录屏单列），${batch.discard} 段移入「${unified?'待删除':'待删除视频'}」，${batch.review} 段暂缓移动`);
   }
   if(snapshot.mixed_video)dialog.append(options);
   const actions = make('div', 'bar');
@@ -288,7 +289,7 @@ function mixedConfirmation(snapshot) {
   cancel.onclick = () => dialog.close();
   accept.onclick = () => {
     dialog.close();
-    perform('confirm', {layout:'unified-v1',mixed_token: batch.token, scope: snapshot.mixed_video?options.querySelector('input:checked').value:undefined});
+    perform('confirm', {layout:snapshot.archive_layout,mixed_token: batch.token, scope: snapshot.mixed_video?options.querySelector('input:checked').value:undefined});
   };
   actions.append(cancel, accept);
   dialog.append(actions);
@@ -383,9 +384,19 @@ function photoToolbar(photos, items){
     strength.onchange=()=>saveControl('strength',{value:strength.value});
     label.append(strength);
     section(more.panel).append(label,make('p','','已有 '+reviewed+' 张照片获得 AI 建议。更改标准后需重新分析。'));
+    if(state.archive_layout!=='unified-v1'){
+      const archiveLabel=make('label');
+      const archive=make('input');
+      archive.type='checkbox';
+      archive.checked=state.archive_kept_photos===true;
+      archive.disabled=busy;
+      archive.onchange=()=>saveControl('kept_archive',{enabled:archive.checked});
+      archiveLabel.append(archive,document.createTextNode(' 将保留照片归入「保留照片」文件夹'));
+      section(more.panel).append(archiveLabel);
+    }
   }
   if(state.current_round)section(more.panel).append(btn('一键还原','restore'),btn('还原并重新开始','restart'));
-  section(more.panel,'更改自动保存。取消勾选的照片会在确认整理时移入「待删除」。手动待复核的照片和实况附件暂缓移动。');
+  section(more.panel,`更改自动保存。取消勾选的照片会在确认整理时移入「${state.archive_layout==='unified-v1'?'待删除':'待删除照片'}」。手动待复核的照片和实况附件暂缓移动。`);
   const confirm=btn(batch?'确认整理…':'确认整理','confirm',true);
   confirm.disabled=waiting||busy;
   confirm.onclick=()=>mixedConfirmation(state);

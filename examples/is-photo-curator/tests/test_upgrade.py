@@ -15,6 +15,7 @@ import workspace
 from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, file_lock
 
 
+@unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'local workbench requires macOS or Windows')
 class UpgradeTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

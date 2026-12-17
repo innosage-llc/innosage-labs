@@ -103,7 +103,7 @@ def encode(name, path):
         cmd += ["-vf", filters[name]]
     if name == "vfr":
         cmd += ["-output_ts_offset", "2.5"]
-    cmd += ["-vsync", "0", "-vcodec", "libx264", "-pix_fmt", "yuv420p",
+    cmd += ["-fps_mode", "passthrough", "-vcodec", "libx264", "-pix_fmt", "yuv420p",
             "-threads", "1", "-bf", "0", "-g", "40", "-crf", "15", "-preset", "veryfast", str(path)]
     background = [scene(), scene(True)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:

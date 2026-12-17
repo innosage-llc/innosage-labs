@@ -3,6 +3,7 @@ import copy
 import argparse
 import http.server
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -41,6 +42,15 @@ def video_api():
 
 def has_videos(data):
     return 'video_review' in data or any(i['kind'] == 'video' for i in data['items'])
+
+
+def attach_live_advice(data):
+    if any(item['kind'] == 'live_attachment' for item in data['items']):
+        try:
+            import video_context
+            video_context.attach_live(data)
+        except (ImportError, SyntaxError):
+            pass  # Optional audio advice must not interrupt photo review.
 
 
 def set_selection(item, selection, edited):
@@ -129,6 +139,7 @@ def worker(task, action, snapshot, log):
                     if data.get('task_id')==task:
                         data.update(status='awaiting_visual_review',last_error='',finished=False,last_result=None)
                         data.pop('current_round',None)
+                        data.pop('archive_layout',None)
                         data.pop('verified_signatures',None)
                         journal.save(STATE,data)
         except Exception as error:
@@ -181,7 +192,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def stream_mp4(self, path):
         with open(path,'rb') as f:
-            total=path.stat().st_size
+            total=os.fstat(f.fileno()).st_size
             if total<=0: return self.send_error(404)
             start,end=0,total-1; header=self.headers.get('Range')
             if header:
@@ -311,12 +322,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.respond(503, {'error':'正在同步视频进度。'})
         if path == base + 'video-state':
             try:
+                video = video_api()
                 import video_jobs
                 progress = video_jobs.status()
-                result = video_api().desk_state()
+                result = video.desk_state()
                 result['preparation'] = progress if progress['active'] else video_jobs.status()
                 return self.respond(200, result)
-            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+            except (ImportError, SyntaxError, RuntimeError, OSError, ValueError, KeyError, TypeError):
                 return self.respond(409, {'error': '暂时无法读取视频审核记录。'})
         if path.startswith(base + 'video-waveform/'):
             parts = path[len(base + 'video-waveform/'):].split('/')
@@ -361,7 +373,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.respond(422, {'error':'暂时无法播放此文件。'})
         if path.startswith(base+'live/'):
             try: return self.stream_live(path[len(base+'live/'):])
-            except (OSError,ValueError,RuntimeError,KeyError,StopIteration,subprocess.SubprocessError):
+            except (ImportError,SyntaxError,OSError,ValueError,RuntimeError,KeyError,StopIteration,subprocess.SubprocessError):
                 return self.respond(422, {'error':'实况预览暂时不可用。'})
         if path==base+'state':
             try:
@@ -370,7 +382,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                               'standalone_video':(HERE/'video-review.json').is_file()})
                 with LOCK: data=journal.load(STATE)
                 data.pop('feedback_threads', None)
-                data['mixed_video'] = video_api().confirmation(data) if has_videos(data) else None
+                # The worker publishes the round after recording the busy state.
+                # Let progress polling continue through that window.
+                editing = data['status'] in ('awaiting_visual_review','adjusting','organized')
+                data['mixed_video'] = video_api().confirmation(data) if editing and has_videos(data) else None
                 if data['mixed_video']:
                     import video_jobs
                     data['mixed_video']['preparing'] = video_jobs.status()['active']
@@ -413,8 +428,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         photo=byid.get(item.get('paired_id'))
                         if not photo or photo.get('kind')!='photo' or photo.get('paired_id')!=item.get('id'):
                             item['kind']='video_unverified'; item['reason']='配对信息不完整，不会自动移动。'
-                import video_context
-                video_context.attach_live(data)
+                attach_live_advice(data)
                 return self.respond(200,data)
             except (OSError,ValueError,KeyError,RuntimeError) as e: return self.respond(500,{'error':str(e)})
         prefix=base+'preview/'
@@ -434,7 +448,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
-        if video_action is None and action not in ('event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind'): return self.send_error(404)
+        if video_action is None and action not in ('event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             limit = 8 * 1024**2 if video_action == 'subtitles' or action in ('event-movie','library-export') else 100000
@@ -520,6 +534,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action=='continue' and status=='organized':
                     data.update(status='adjusting',finished=False); journal.save(STATE,data)
                     return self.respond(200,{'saved':True})
+                if action == 'kept_archive' and status in ('awaiting_visual_review', 'adjusting'):
+                    if type(payload.get('enabled')) is not bool or data.get('archive_layout') == 'unified-v1':
+                        return self.send_error(400)
+                    data['archive_kept_photos'] = payload['enabled']
+                    journal.save(STATE, data)
+                    return self.respond(200, {'saved': True})
                 if action=='end' and status=='organized':
                     log=data.get('current_round')
                     if log and Path(log).is_file():
@@ -582,8 +602,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not changed: return self.send_error(404)
                     journal.save(STATE,data); return self.respond(200,{'saved':True,'count':changed})
                 if action=='reset' and status in ('awaiting_visual_review','adjusting'):
-                    import video_context
-                    video_context.attach_live(data)
+                    attach_live_advice(data)
                     for item in data['items']:
                         if item['kind']=='photo':
                             protect=item.pop('live_sound_keep',False)
@@ -600,13 +619,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not video_only and (not data.get('analysis_complete') or data.get('desired_strength', 'smart') != data.get('review_strength', 'smart')):
                         return self.respond(409, {'error':'请等待 Codex 发布当前筛选标准的画面判断。'})
                     if event_confirm:
+                        if payload.get('layout') != 'unified-v1' or (
+                                data.get('current_round') and data.get('archive_layout') != 'unified-v1'):
+                            raise ValueError('旧版归档请先完成调整或一键还原，再从事件整理开始。')
                         import event_desk
                         event_desk.confirm(data,payload)
-                    elif has_videos(data) or payload.get('scope') is not None or payload.get('mixed_token'):
-                        video_api().bind_choices(data, payload)
-                    if payload.get('layout') != 'unified-v1' or payload.get('excerpt_ids'):
-                        raise ValueError('整理方式已更新，请刷新页面并核对归档位置。')
-                    data.update(archive_layout='unified-v1', archive_kept_photos=True)
+                        data['archive_layout'] = 'unified-v1'
+                    else:
+                        if payload.get('layout') != data.get('archive_layout') or payload.get('excerpt_ids'):
+                            raise ValueError('整理方式已更新，请刷新页面并核对归档位置。')
+                        if has_videos(data) or payload.get('scope') is not None or payload.get('mixed_token'):
+                            video_api().bind_choices(data, payload)
                     snapshot=copy.deepcopy(data)
                     if not data.get('current_round'):
                         rounds=STATE.parent/'rounds'; rounds.mkdir(exist_ok=True)

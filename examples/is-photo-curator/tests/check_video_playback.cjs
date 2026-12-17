@@ -90,7 +90,7 @@ async function check() {
     page.on('request', request => {
       if (/\/(video-review|next-video)\.js$/.test(request.url())) loaded.push(request.url().split('/').pop());
     });
-    const photoNav = page.locator('header .mixed-links a').last();
+    const photoNav = page.locator('header .mixed-links').getByRole('link', {name: '视频 Beta', exact: true});
     await page.goto(base);
     await photoNav.waitFor();
     assert.equal(await photoNav.getAttribute('href'), new URL(base).pathname + '?video=1');
@@ -108,6 +108,28 @@ async function check() {
     assert.equal(page.url(), base + '?next=1&video=1');
     assert.deepEqual(loaded, ['video-review.js', 'next-video.js']);
     assert.equal(await page.locator('header .video-links a').first().getAttribute('href'), new URL(base).pathname + '?next=1');
+    if (process.argv.includes('--smart')) {
+      const player = dialog.locator('video').first();
+      await cover(first).click();
+      await player.waitFor();
+      await page.waitForFunction(() => {
+        const video = document.querySelector('.video-dialog[open] video');
+        return video?.playbackRate === 8 && !video.paused && !video.muted;
+      });
+      await page.waitForFunction(() => {
+        const video = document.querySelector('.video-dialog[open] video');
+        return video?.playbackRate === 1 && video.currentTime >= 1.5
+          && video.currentTime < 3.5 && !video.paused && !video.muted;
+      });
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({state:'hidden'});
+      await page.goto(base + '?next=1&events=1');
+      await page.getByRole('link', {name:'原版选片台'}).waitFor();
+      assert.match(await page.title(), /事件整理 Beta/);
+      assert.deepEqual(errors, []);
+      process.stdout.write('{}\n');
+      return;
+    }
     await checkCover(first, /^连播精选/);
     await checkCover(other, /^播放高光/);
     // DOM order alone doesn't prove that the notes are beside the filmstrip.

@@ -113,9 +113,11 @@ def _copy(tile, folder):
             journal.check_parents(receipt)
             if any(is_link(p) for p in (path, receipt, receipt.with_name(receipt.name+'.tmp'))):
                 raise ValueError('导出路径已改变。')
-            move_verified(out, path, checksum, journal.digest)
-            st = path.stat()
+            # Persist the expected output before making it visible. An interrupted
+            # publish can then reuse the first half of a Live pair on retry.
+            st = out.stat()
             journal.save(receipt, dict(name=name, key=key, sha256=checksum, size=st.st_size, mtime_ns=st.st_mtime_ns))
+            move_verified(out, path, checksum, journal.digest)
             written += 1
     return written
 

@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import journal
 import live_covers
@@ -21,12 +22,18 @@ STATE = HERE / STATE_FILENAME
 def build_helper(name, source):
     binary = HERE / name
     source = HERE / source
+    if is_link(binary) or is_link(source):
+        raise RuntimeError('本机预览工具位置异常。')
     if binary.is_file() and binary.stat().st_mtime_ns >= source.stat().st_mtime_ns:
         return binary
-    subprocess.run(
-        ['swiftc', '-module-cache-path', str(HERE / 'swift-cache'), str(source), '-o', str(binary)],
-        check=True,
-    )
+    cache = HERE / 'swift-cache'
+    if is_link(cache):
+        raise RuntimeError('本机预览缓存位置异常。')
+    with tempfile.TemporaryDirectory(prefix='build-', dir=HERE) as folder:
+        output = Path(folder) / name
+        subprocess.run(['swiftc', '-module-cache-path', str(cache), str(source), '-o', str(output)],
+                       check=True, timeout=120)
+        replace_file(output, binary)
     return binary
 
 

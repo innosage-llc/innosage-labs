@@ -108,7 +108,7 @@ def mixed_view(data, *, verify=True):
     view = dict(review, mixed=True, status='review' if data['status'] in EDITABLE else 'locked')
     if data.get('current_round'):
         view['archive_active'] = True
-    if verify:
+    if verify and view['status'] == 'review':
         view['items'] = [dict(item) for item in review['items']]
         check_previews(view, archive_locations(data))
     return view
