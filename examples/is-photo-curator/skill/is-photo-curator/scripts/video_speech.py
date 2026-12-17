@@ -15,6 +15,7 @@ import wave
 import zipfile
 
 import journal
+import video_progress as vp
 from platform_io import WINDOWS, Path, is_link, run_media_process
 
 # Pinned to the multilingual model's LFS SHA-256 and Scoop's whisper-cpp 1.9.6 manifest.
@@ -260,6 +261,7 @@ def analyze(source, duration, *, language='auto'):
             note += '当前模型按中文转写粤语，请对照原声核实。'
         segments, signal = [], False
         for start in range(0, math.ceil(duration), _CHUNK):
+            vp.step('speech', part=start//_CHUNK+1, parts=math.ceil(duration/_CHUNK))
             detected, lines, audible = _chunk(path, runtime, language, duration, start, audio_args)
             signal |= audible
             if detected and result['language'] == 'auto':

@@ -34,7 +34,32 @@ async function check(){
     if(phase==='initial'){
       assert.equal(new URL(page.url()).searchParams.get('curating'),'test');
       assert.equal(await page.evaluate(()=>window.landings),0); // first snapshot is the baseline
+      const data=JSON.parse(fs.readFileSync(progress,'utf8'));
+      const id=(2).toString(16).padStart(20,'0');
+      const report=(position,age,stage='play')=>{
+        const now=Date.now()/1000;
+        const clip={id,number:1,stage,duration:14,length:14,position,changed:now-age,
+          frames:[0,null,2],times:[1,4,8]};
+        const preview={label:'视频预览',done:0,total:2,status:'running'};
+        fs.writeFileSync(progress+'.new',JSON.stringify({...data,rows:{preview},status:'preparing',
+          inspecting:id,updated:now,clip}));
+        fs.renameSync(progress+'.new',progress);
+      };
+      report(7,35);
+      await page.locator('.ac-stage.holding .ac-warning').waitFor();
+      assert.match(await page.locator('.ac-clock').innerText(),/00:07 .*50%/);
+      assert.match(await page.locator('.ac-warning').innerText(),/上次更新/);
+      await page.reload();
+      await page.locator('.ac-stage.holding').waitFor();
+      await page.waitForFunction(()=>[...document.querySelectorAll('.ac-ribbon img')].filter(i=>i.naturalWidth).length===2);
+      report(10,0);
+      await page.locator('.ac-stage:not(.holding) .ac-sample').waitFor();
+      assert.match(await page.locator('.ac-clock').innerText(),/71%/);
+      assert.equal(await page.locator('.ac-warning').innerText(),'');
       await page.locator('.ac-pause').click();
+      report(12,0);
+      await page.locator('.ac-clock').filter({hasText:'85%'}).waitFor();
+      assert.equal(await page.locator('.ac-sample').count(),0);
     }else assert.equal(await page.evaluate(()=>window.landings),0);
     await page.locator('.ac-stage.still').waitFor();
     await page.locator('.ac-card').first().click();

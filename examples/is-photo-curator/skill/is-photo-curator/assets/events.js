@@ -451,12 +451,13 @@
         if(live())paint(p);
       }catch{
         if(!live())return;
+        activity.progress(null,'等待连接本机选片台',{mode:'hold'});
         note.textContent='正在重新连接本机…';
         setTimeout(poll,1800);
       }
     };
     function paint(p){
-      activity.progress(p.inspecting,p.label||'正在生成播放预览',{
+      const waiting=activity.progress(p.inspecting,p.label||'正在生成播放预览',{clip:p.clip,now:p.now,
         mode:p.phase==='sound'?'sound':'film',done:p.done,total:p.total});
       activity.refresh();
       if(!p.active){
@@ -473,7 +474,7 @@
       label.textContent=p.label||'正在准备视频';
       count.textContent=p.total?p.done+' / '+p.total:'';
       if(p.total){meter.max=p.total;meter.value=p.done}
-      const eta=p.remaining>0?'本步还需约 '+Math.ceil(p.remaining/60)+' 分钟。':'';
+      const eta=!waiting&&p.remaining>0?'本步还需约 '+Math.ceil(p.remaining/60)+' 分钟。':'';
       note.textContent=eta+'可先浏览照片和已就绪的视频。已保存的选择会保留。';
       setTimeout(poll,1300);
     }

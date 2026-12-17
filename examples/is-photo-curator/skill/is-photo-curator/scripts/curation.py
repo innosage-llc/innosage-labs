@@ -14,6 +14,7 @@ import operations
 import video_context as context
 import video_review as vr
 import workflow
+import video_progress as vp
 from platform_io import Path, file_lock, is_link
 
 HERE = vr.HERE
@@ -320,6 +321,7 @@ def prepare(s, reveal=None):
         vr.prepare_display((i for i in usable if i['id'] in targets),
             lambda n,t:meter('preview',len(usable)-t+n,len(clips),note=note), inspecting=inspecting)
         s.pop('inspecting', None)
+        s.pop('clip', None)
         failed=len(clips)-len(usable)
         step(s,'preview',len(usable),len(clips),'error' if failed else 'ready',note,failed)
         publish(s)
@@ -345,17 +347,20 @@ def prepare(s, reveal=None):
         for item in view['items']:
             if item['id'] not in targets or not item.get('analysis') or item.get('preview_unavailable'):
                 continue
+            vp.begin(item['id'],done+1,item['analysis'])
             inspecting(item['id'])
             prior = context._current(item) or {}
             protected = item.get('discovery') or item.get('save_excerpts')
             # Preserve existing audio evidence, edits and the user's previous opt-out.
             if not prior or (s['audio'] and not protected and not context._can_reuse(prior,prior['audio'])):
+                vp.step('context')
                 context.prepare(dict(id=item['id'],revision=view['revision'],
                                      mode=prior.get('requested','auto'),language=prior.get('language','auto'),
                                      audio=s['audio'] and prior.get('audio',True)),reuse=True)
             done+=1
             sound_meter(done)
         s.pop('inspecting', None)
+        s.pop('clip', None)
         if pairs:
             context.live_audio(progress=lambda n:sound_meter(done+n))
     return inspect(s)
@@ -421,16 +426,30 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
         if working:
             if not event_mode(s) or s['status'] != 'review':
                 raise ValueError('只有进行中的事件复核可以标记当前批次。')
-            media, _ = events.catalog(journal.load(vr.PHOTO_STATE))
+            data = journal.load(vr.PHOTO_STATE)
+            media, _ = events.catalog(data)
             keys = list(dict.fromkeys(working))
             if len(keys)>64 or any(k not in media for k in keys):
                 raise ValueError('请指定本轮正在复核的素材编号。')
-            s['working'] = keys
-            publish(s)
+            # Report only an explicitly declared batch. Reading status, or
+            # repeating the same IDs, must not keep a stalled review looking live.
+            if s.get('working') != keys:
+                s.pop('clip', None)
+                if all(media[k]['video'] for k in keys):
+                    videos = data.get('video_review', {}).get('items', [])
+                    for n, item in enumerate(videos, 1):
+                        if item['id']==keys[0] and item.get('analysis'):
+                            a = item['analysis']
+                            s['clip'] = dict(id=keys[0], number=n, stage='review', changed=time.time(),
+                                             duration=a['duration'], **vp.frame_slots(a['frames']))
+                            break
+                s['working'] = keys
+                publish(s)
             print(json.dumps({'working':len(keys)}))
             return 0
         if command in ('refresh','open-curated') or pause:
             s.pop('working',None)
+            s.pop('clip',None)
     url=(HERE/'service.url').read_text('ascii').strip()
     parsed=urlsplit(url)
     if parsed.scheme!='http' or parsed.hostname!='127.0.0.1' or not parsed.port or not url.endswith('/'):
@@ -439,7 +458,15 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
         if command=='curate':
             if not no_open and event_mode(s):
                 webbrowser.open(url+'?curating='+s['run'])
-            pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
+            def detail(sample):
+                prior = s.get('clip', {})
+                s.update(clip=sample, inspecting=sample['id'])
+                # Announce a transition immediately, even if it has no further
+                # callbacks for minutes. Coalesce clock ticks and frame updates.
+                publish(s, sample['id']!=prior.get('id') or sample['stage']!=prior.get('stage')
+                        or sample.get('part')!=prior.get('part'))
+            with vp.observe(detail if event_mode(s) else None):
+                pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
         else:
             with operations.exclusive(HERE):
                 pending=inspect(s,final=command=='open-curated')
@@ -447,6 +474,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
             s['status']='paused'
         publish(s)
     except (Exception,KeyboardInterrupt):
+        s.pop('clip', None)
+        s.pop('inspecting', None)
         s['status']='blocked'
         publish(s)
         raise

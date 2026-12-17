@@ -106,7 +106,9 @@ body{background:#f6f9f7;color:#192e23}
   const label=hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
     busy(r.preview)?'正在生成视频预览':sound?'正在分析画面和原声':busy(r.poster)?'正在生成视频封面':
     busy(r.photos)&&r.photos.done===c.photos?'正在核对相似照片和场景':title;
-  activity?.progress(reading?s.inspecting:null,label,{mode,working:!reading&&!hold&&!stale?s.working:[],
+  const clip=reading||s.status==='review'?s.clip:null;
+  const waitingForClip=activity?.progress(reading?s.inspecting:null,label,{
+    mode,clip,now:s.now,working:!reading&&!hold&&(!stale||clip)?s.working:[],
     done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:row?row.total:(c.photos||0)+clips,
     prefix:row?row.label:'已核对',stale});
   ref('phase').textContent=title;
@@ -121,14 +123,15 @@ body{background:#f6f9f7;color:#192e23}
   const eta=remaining-s.now;
   const phase=active&&active===audio?(checkingVideo?'视频分析':'实况分析'):active===r.preview?'视频预览':
       active===r.photos?'照片筛选':active===r.videos?'视频筛选':'本步';
-  ref('timing').textContent=complete?'正在打开选片台…':hold?'已保留进度':stale?'等待进度更新':
+  ref('timing').textContent=waitingForClip?'原件未移动，可以先浏览其他事件。':complete?'正在打开选片台…':hold?'已保留进度':stale?'等待进度更新':
     eta>0?phase+'还需约 '+estimate(eta):s.status==='checking'?'即将完成':activity?'分析期间可先浏览，核验后自动进入筛选。':active?'正在估算用时…':'';
   const portions=rows.map(row=>finished(row)?1:row.total?Math.min(.98,row.done/row.total):0);
   const pc=complete?100:Math.floor(100*portions.reduce((a,b)=>a+b,0)/(rows.length+1));
   if(known||complete)ref('overall').value=pc;
   else ref('overall').removeAttribute('value');
   ref('percent').textContent=known||complete?pc+'%':'';
-  ref('notice').textContent=hold?'请回到对话查看原因。':stale?'长视频可能需要更多时间，无需刷新。':
+  ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
+    hold?'请回到对话查看原因。':stale?'长视频可能需要更多时间，无需刷新。':
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;

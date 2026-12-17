@@ -15,6 +15,7 @@ import scan
 import video_analysis
 import preview_media
 import video_segments
+import video_progress as vp
 from platform_io import (ARCHIVE_FOLDERS, DISCARD_VIDEOS, EXCERPT_FOLDER, STATE_FILENAME,
                          Path, excerpt_receipt, file_lock, is_link, sync_directory)
 
@@ -265,6 +266,7 @@ def analyze_sources(sources, previous, locations=None, *, progress=None, inspect
     old = {item['path']: item.get('pending_review', item) for item in previous.get('items', [])}
     items = []
     for source in sources:
+        vp.begin(source['id'], len(items)+1)
         if inspecting:
             inspecting(source['id'])
         original = Path(source['path'])
@@ -312,8 +314,18 @@ def analyze_sources(sources, previous, locations=None, *, progress=None, inspect
                             continue
                         item[key] = prior[key]
             attach_review_frames(item)
+            vp.step('checked')
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
-            item['reason'] = f'视频待复核：{error.stderr.decode(errors="replace")[-200:] if isinstance(error, subprocess.CalledProcessError) else error}'
+            vp.step('failed')
+            if isinstance(error, subprocess.CalledProcessError):
+                # Preview encodes intentionally discard stderr. Keep the clip
+                # recoverable even when FFmpeg provides no diagnostic output.
+                detail = (error.stderr or b'').decode(errors='replace').strip()[-200:]
+                item['reason'] = '视频待复核：' + (detail or '视频处理失败，请检查原片后重试。')
+            elif isinstance(error, subprocess.TimeoutExpired):
+                item['reason'] = '视频待复核：视频处理超时，请稍后重试。'
+            else:
+                item['reason'] = f'视频待复核：{error}'
             for field in ('analysis', 'selection', 'visual_review', 'segments', 'segment_plan', 'discovery', 'save_excerpts'):
                 item.pop(field, None)
             # Never apply a choice while unreadable. Recheck the content digest before recovering it.
@@ -388,6 +400,7 @@ def prepare_display(items, progress, *, inspecting=None):
         return
     progress(0,len(queue))
     for done, item in enumerate(queue,1):
+        vp.begin(item['id'], done, item['analysis'])
         if inspecting:
             inspecting(item['id'])
         if not source_current(item):

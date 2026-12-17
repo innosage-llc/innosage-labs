@@ -355,6 +355,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        'events.js', 'events.css', 'activity.js', 'activity.css', 'highlights.js', 'highlights.css')}:
             mime = 'text/css' if path.endswith('.css') else 'text/javascript'
             return self.send_bytes(200, (ASSETS / path[len(base):]).read_bytes(), mime + '; charset=utf-8')
+        if path.startswith(base + 'event-frame/'):
+            import event_desk
+            import video_jobs
+            try:
+                match = re.fullmatch(r'([0-9a-f]{20})/([0-9]|1[01])', path[len(base+'event-frame/'):])
+                if match:
+                    clip = video_jobs.status().get('clip')
+                    if not clip:
+                        import curation
+                        state = curation.load()
+                        if state.get('status')=='review' and curation.event_mode(state):
+                            clip = state.get('clip')
+                    frame = event_desk.live_frame(match[1], int(match[2]), clip)
+                    if frame:
+                        return self.send_bytes(200, frame, 'image/jpeg')
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                pass
+            return self.send_error(404)
         if path == base + 'video-progress':
             import video_jobs
             try:

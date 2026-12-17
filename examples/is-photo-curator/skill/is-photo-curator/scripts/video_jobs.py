@@ -6,6 +6,7 @@ import uuid
 import curation
 import video_context as context
 import video_review as vr
+import video_progress as vp
 from platform_io import file_lock
 
 _guard = threading.RLock()
@@ -27,7 +28,8 @@ def status():
         if _job.get('active'):
             phase = _job['phase']
             row = _job['rows'][phase]
-            return _snapshot(row['label'], row, _job['started'], job=_job['id'], phase=phase, inspecting=_job.get('inspecting'))
+            return _snapshot(row['label'], row, _job['started'], job=_job['id'], phase=phase,
+                             inspecting=_job.get('inspecting'), clip=_job.get('clip'), now=time.time())
         # The CLI writes counts to an atomic snapshot. No new analysis on a GET.
         state = curation.load()
         rows = state.get('rows', {})
@@ -46,6 +48,7 @@ def status():
                         label='正在筛选视频'
                         row=dict(row,note='')
                     return _snapshot(label, row, state['started'], job=state['run'], phase=phase,
+                                     clip=state.get('clip'), now=time.time(), inspecting=state.get('inspecting'),
                                      stale=time.time()-state['updated'] > 240)
             if state['status']=='preparing' and (not state.get('counts') or rows.get('preview',{}).get('status')=='waiting'):
                 return _snapshot('正在准备视频', dict(total=state.get('counts',{}).get('videos',0)),
@@ -74,7 +77,10 @@ def _report(done, total, failed=0, phase='preview'):
 def _worker(audio, display_only=False):
     error = notice = ''
     try:
-        with file_lock(context._safe(vr.HERE/'curation.lock')):
+        def detail(sample):
+            with _guard:
+                _job.update(inspecting=sample['id'], clip=sample)
+        with file_lock(context._safe(vr.HERE/'curation.lock')), vp.observe(detail):
             if display_only:
                 view = vr.read()
                 if view.get('status') != 'review' or view.get('archive_active'):
@@ -100,8 +106,8 @@ def _worker(audio, display_only=False):
                 if targets:
                     _report(0,len(targets),phase='sound')
                 for n,(item,old) in enumerate(targets,1):
-                    with _guard:
-                        _job['inspecting'] = item['id']
+                    vp.begin(item['id'], n, item['analysis'])
+                    vp.step('context')
                     try:
                         result = context.prepare(dict(id=item['id'],revision=view['revision'],
                             mode=old.get('requested','auto'),language=old.get('language','auto'),audio=True),reuse=True)

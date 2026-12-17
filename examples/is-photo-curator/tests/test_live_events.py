@@ -1,4 +1,6 @@
 """Read-only activity snapshots over disposable inventories and playback caches."""
+import subprocess
+import sys
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -83,6 +85,28 @@ class LiveEventsTest(unittest.TestCase):
         state = journal.load(d.state)
         clip = state['video_review']['items'][0]
         key = clip['id']
+        report = [sys.executable, '-B', test_feedback.workspace.__file__, '--root', str(d.root),
+                  'curation-status', '--working', key]
+        subprocess.check_output(report)
+        first = journal.load(self.progress)['clip']
+        self.assertEqual(first['stage'], 'review')
+        self.assertEqual(first['duration'], clip['analysis']['duration'])
+        subprocess.check_output(report)
+        self.assertEqual(first, journal.load(self.progress)['clip'])
+        frame = d.url + 'event-frame/' + key
+        with urlopen(frame+'/0', timeout=5) as response:
+            self.assertEqual(response.status, 200)
+        active.update(status='preparing', started=0, updated=0,
+                      rows={'preview':dict(label='test',status='running',done=0,total=2)},
+                      clip=dict(id=key,frames=[0,None]))
+        journal.save(self.progress,active)
+        with urlopen(frame+'/0', timeout=5) as response:
+            self.assertEqual(response.headers.get_content_type(), 'image/jpeg')
+        for path in (frame+'/1', frame+'/12', frame+'/../0', frame.replace(key, d.items[0]['id'])+'/0'):
+            with self.assertRaises(HTTPError) as bad:
+                urlopen(path,timeout=5)
+            self.assertEqual(bad.exception.code,404)
+            bad.exception.close()
         route = d.url + 'event-clip/' + key
         before = d.state.read_bytes()
         groups = d.api(self.route)['groups']
@@ -96,6 +120,10 @@ class LiveEventsTest(unittest.TestCase):
         with urlopen(Request(route, headers={'Range':'bytes=0-9'}), timeout=5) as res:
             self.assertEqual(res.status, 206)
         (d.root / 'one.mp4').write_bytes(b'changed')
+        with self.assertRaises(HTTPError) as changed:
+            urlopen(frame+'/0',timeout=5)
+        self.assertEqual(changed.exception.code,404)
+        changed.exception.close()
         with self.assertRaises(HTTPError) as stale:
             urlopen(route, timeout=5)
         self.assertEqual(stale.exception.code, 404)

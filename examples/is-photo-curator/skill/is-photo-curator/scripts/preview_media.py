@@ -8,6 +8,7 @@ import uuid
 
 import journal
 import video_export as media
+import video_progress as vp
 from platform_io import Path, file_lock, is_link
 
 HERE = Path(__file__).resolve().parent
@@ -63,9 +64,11 @@ def encode(source, target, width=1280, seek=None, span=None, audio=True):
     if span is not None:
         args += ['-t',str(span)]
     args += ['-map','0:a:0?','-c:a','aac','-ac','2','-ar','48000'] if audio else ['-an']
-    media._run([*args,'-map_metadata','-1','-map_chapters','-1','-vf',vf,
+    vp.run_pass([*args,'-map_metadata','-1','-map_chapters','-1','-vf',vf,
                 '-fps_mode','vfr','-c:v','libx264','-pix_fmt','yuv420p','-threads','3',
-                '-preset','veryfast','-crf','22',*tags,'-movflags','+faststart',os.fspath(target)],900)
+                '-preset','veryfast','-crf','22',*tags,'-movflags','+faststart',os.fspath(target)],
+                'skim' if span else 'play', span=span, offset=seek or 0, timeout=900)
+    vp.step('verify')
     if not target.stat().st_size:
         raise ValueError('未生成可播放的预览')
     if tags and not media.is_sdr(media._tracks(target)[0]):
@@ -170,7 +173,9 @@ def prepare_display(source, item, directory):
         finally:
             tmp.unlink(missing_ok=True)
     else:
-        for name in _pictures(item):
+        pictures = list(_pictures(item))
+        for n, name in enumerate(pictures):
+            vp.step('display', picture=n+1, pictures=len(pictures))
             legacy_video(source, item, name, directory/name)
     if pending_display(item):
         raise RuntimeError('视频预览或胶片未生成完整')

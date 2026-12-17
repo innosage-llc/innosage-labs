@@ -15,6 +15,7 @@ import tempfile
 import time
 
 import journal
+import video_progress as vp
 from platform_io import Path, is_link, run_media_process
 
 VERSION = 2
@@ -227,7 +228,9 @@ def quiet_candidates(shots, cues):
 
 
 def find(path, duration, cues=()):
+    vp.step('moments')
     frames, cuts = samples(path)
+    vp.step('compare')
     shots = describe(frames, cuts, duration)
     choices, peaks = ranked_windows(shots, duration)
     if duration <= SPAN and shots:
@@ -322,6 +325,7 @@ def prepare(directory, duration, digest):
                 return stored['plan']
         except (ValueError, KeyError, OSError):
             pass
+    vp.step('visual')
     start = time.monotonic()
     plan = make_plan(path, duration, fingerprint, people_cues(path) if duration >= 2 else None)
     journal.save(cache, dict(fingerprint=fingerprint, plan=plan, elapsed_ms=round((time.monotonic()-start)*1000)))

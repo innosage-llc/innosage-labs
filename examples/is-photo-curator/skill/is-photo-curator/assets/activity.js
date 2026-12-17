@@ -31,7 +31,7 @@ window.eventActivity = function(root, panel, run='') {
   const syncMotion=()=>{
     stage.classList.toggle('still',paused);
     pause.textContent=paused?'开启动效':'暂停动效';
-    if(paused){cancelQueue();inspect()}
+    if(paused){cancelQueue();sample.remove();inspect()}
   };
   pause.onclick=()=>{paused=!paused;syncMotion()};
   const buddy=el('div','ac-buddy');
@@ -51,7 +51,16 @@ window.eventActivity = function(root, panel, run='') {
   const meter=el('progress','ac-meter');
   meter.setAttribute('aria-label','当前步骤进度');
   banner.append(headline,counter,pause);
-  buddy.append(banner,meter,scene,message);
+  const detail=el('div','ac-video'), summary=el('div','ac-summary'), ordinal=el('span');
+  const elapsed=el('b','ac-clock'), track=el('div','ac-track'), ribbon=el('div','ac-ribbon');
+  const needle=el('i','ac-needle'), warning=el('div','ac-warning');
+  summary.append(ordinal,elapsed);
+  track.append(ribbon,needle);
+  track.setAttribute('aria-hidden','true');
+  warning.setAttribute('role','status');
+  detail.append(summary,track,warning);
+  detail.hidden=true;
+  buddy.append(banner,meter,scene,message,detail);
   stage.append(buddy,panel);
   // Keep the work visible even after the stage scrolls out of sight.
   const pin=el('button','ac-pin'), mini=art.querySelector('svg').cloneNode(true);
@@ -171,7 +180,7 @@ window.eventActivity = function(root, panel, run='') {
       const working=group.items.some(item=>work.includes(item.id));
       card.classList.toggle('working',working);
       const status=card.querySelector('.ac-state');
-      const text=working?(run?'正在分析':'更新预览中'):mode==='hold'&&card.dataset.state==='分析中'?'等待继续':card.dataset.state;
+      const text=working?(detail.hidden?'正在分析':mode==='sound'?'正在听原声':'视频处理中'):mode==='hold'&&card.dataset.state==='分析中'?'等待继续':card.dataset.state;
       if(status.textContent!==text)status.textContent=text;
     });
   }
@@ -315,16 +324,94 @@ window.eventActivity = function(root, panel, run='') {
       if(!active)nextFlight();
     }
   }
+  const stages={
+    check:'正在核对视频文件',probe:'正在读取视频信息',scene:'正在检测镜头变化',
+    frames:'正在提取关键画面',skim:'正在生成动态速览',play:'正在生成播放预览',
+    verify:'正在核验播放副本',reuse:'复用已有预览',display:'正在更新胶片画面',
+    visual:'正在检查画面内容',moments:'正在寻找精彩片段',compare:'正在比较候选片段',
+    context:'正在核对视频线索',speech:'正在识别视频对白',ambient:'正在分析环境声音',
+    review:'正在复核视频片段',checked:'已核对视频预览',failed:'预览生成失败 · 待复核'
+  };
+  function clock(seconds){
+    const n=Math.floor(seconds), two=x=>String(x).padStart(2,'0');
+    return (n>=3600?two(Math.floor(n/3600))+':':'')+two(Math.floor(n/60)%60)+':'+two(n%60);
+  }
+  // Reuse the decoded samples. An irregular scene cut can put a thumbnail
+  // anywhere on the timeline, so select by media time, never by frame index.
+  const sample=el('canvas','ac-sample');
+  sample.width=240;sample.height=180;
+  function showSample(clip,at){
+    if(active||paused||document.hidden||modal.open||print.dataset.id!==clip.id||!clip.times)return;
+    let best=null, distance=Infinity;
+    Array.from(ribbon.children).forEach((cell,i)=>{
+      const img=cell.firstChild, time=clip.times[i];
+      if(img?.naturalWidth&&Number.isFinite(time)&&Math.abs(time-at)<distance){
+        distance=Math.abs(time-at);best=img;
+      }
+    });
+    if(!best||(sample.dataset.src===best.src&&sample.isConnected))return;
+    const scale=Math.max(sample.width/best.naturalWidth,sample.height/best.naturalHeight);
+    const w=best.naturalWidth*scale,h=best.naturalHeight*scale;
+    sample.getContext('2d').drawImage(best,(sample.width-w)/2,(sample.height-h)/2,w,h);
+    sample.dataset.src=best.src;
+    print.append(sample);
+  }
+  function drawVideo(clip,now){
+    const frames=clip.frames||[], timed=clip.length>0&&Number.isFinite(clip.position);
+    const position=timed?Math.min(clip.position,clip.length):0;
+    // The output timestamp may include an audio tail. Completion is a separate signal.
+    const fraction=timed?Math.min(.999,position/clip.length):0;
+    const pct=Math.floor(100*fraction)+'%';
+    const age=Math.floor(now-clip.changed), waiting=age>=30&&clip.stage!=='failed';
+    ordinal.textContent='第 '+clip.number+' 条视频'+(clip.duration?' · 时长 '+clock(clip.duration):'');
+    const extracted=frames.filter(Number.isInteger).length;
+    elapsed.textContent=timed?clock(position)+' / '+clock(clip.length)+' · '+pct:
+      clip.stage==='frames'?'已提取 '+extracted+' / '+frames.length+' 张':
+      clip.stage==='display'?'第 '+clip.picture+' / '+clip.pictures+' 张':
+      ['speech','ambient'].includes(clip.stage)?'第 '+clip.part+' / '+clip.parts+' 段':'';
+    warning.textContent=waiting?'等待视频进度更新 · 上次更新于 '+age+' 秒前':'';
+    if(ribbon.dataset.id!==clip.id||ribbon.childElementCount!==frames.length){
+      ribbon.dataset.id=clip.id;
+      ribbon.replaceChildren(...frames.map(()=>el('span')));
+    }
+    frames.forEach((index,n)=>{
+      const cell=ribbon.children[n];
+      if(!Number.isInteger(index)||cell.firstChild)return;
+      const img=el('img');
+      img.alt='';
+      img.onerror=()=>{img.hidden=true};
+      img.src=base+'event-frame/'+encodeURIComponent(clip.id)+'/'+index;
+      cell.append(img);
+    });
+    track.hidden=!frames.length&&!timed;
+    needle.hidden=!timed;
+    track.classList.toggle('empty',!frames.length);
+    stage.classList.toggle('clocked',timed);
+    const at=timed?position+(clip.offset||0):null;
+    const ratio=timed&&clip.duration>0?Math.min(1,at/clip.duration):fraction;
+    stage.style.setProperty('--seek',(ratio*100)+'%');
+    return {waiting,at,pct:timed?pct:''};
+  }
   function progress(key,label,options={}){
-    const {total,done,prefix='',stale}=options;
+    const {total,done,prefix='',stale,clip,now}=options;
+    const current=clip&&(key||options.working?.[0])===clip.id&&Object.hasOwn(stages,clip.stage);
+    detail.hidden=!current;
+    stage.classList.toggle('video-step',!!current);
+    const {waiting,pct,at}=current?drawVideo(clip,now):{};
     work=key?[key]:options.working||[];
     mode=options.mode;
-    phase=label;
+    if(current){
+      label=stages[clip.stage];
+      mode=['speech','ambient'].includes(clip.stage)?'sound':'film';
+    }
+    if(current&&clip.stage==='review'&&work.length>1)label='正在复核 '+work.length+' 条视频';
+    phase=waiting?'等待更新 · '+label:label;
+    if(waiting||(current&&clip.stage==='failed'))mode='hold';
     if(mode==='hold'){cancelQueue();work=[]}
     stage.classList.toggle('holding',mode==='hold');
     art.classList.toggle('listening',mode==='sound');
-    compact.textContent=pinText.textContent=label;
-    headline.textContent=mode==='hold'?(stale?'等待进度更新':'进度已保留'):
+    compact.textContent=pinText.textContent=waiting?'等待视频进度更新':label+(pct?' · '+pct:'');
+    headline.textContent=mode==='hold'?(stale||waiting?'等待进度更新':'进度已保留'):
       mode==='group'?label:run?'正在整理你的回忆':'正在更新视频预览';
     counter.textContent=pinCount.textContent=total?prefix+' '+done+' / '+total+' 项':mode==='hold'?'等待继续':'正在读取';
     for(const bar of [meter,pinMeter]){
@@ -332,6 +419,9 @@ window.eventActivity = function(root, panel, run='') {
       else bar.removeAttribute('value');
     }
     inspect();
+    if(!Number.isFinite(at)||paused)sample.remove();
+    else if(!waiting)showSample(clip,at);
+    return waiting;
   }
   syncMotion();
   async function refresh(){

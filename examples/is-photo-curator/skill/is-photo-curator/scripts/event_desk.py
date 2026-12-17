@@ -331,6 +331,39 @@ def live_snapshot(previous, activity, assessed=None):
     return dict(version=version, groups=cards, curated=curated)
 
 
+def live_frame(key, index, clip):
+    # Only finished, numbered samples of this active event video. A browser
+    # cannot request an arbitrary cache file or cause a decode.
+    if not clip or clip.get('id') != key or index not in clip.get('frames', []):
+        return None
+    data = local(vr.PHOTO_STATE)
+    if data.get('status') not in vr.EDITABLE or data.get('current_round'):
+        return None
+    item = next((i for i in data['items'] if i.get('id') == key), None)
+    if not item or item.get('kind') != 'video' or key not in catalog({'items':[item]})[0]:
+        return None
+    sha = item.get('sha256') or ''
+    # Older inventories can lack a stat stamp. Avoid hashing a large original
+    # for every frame request. Use the matching review's stamp or omit the strip.
+    if item.get('mtime_ns') is None:
+        source = next((v for v in data.get('video_review', {}).get('items', [])
+                       if v['id']==key and v.get('sha256')==sha and v.get('path')==item['path']), {})
+        if source.get('mtime_ns') is not None:
+            item = source
+        elif item.get('size', 0) > 4 * 1024**2:
+            return None
+    if not re.fullmatch('[0-9a-f]{64}', sha) or not vr.source_current(item):
+        return None
+    name = f'{index:02}.jpg'
+    corrected = vr.preview_media._target(sha, name)
+    path = corrected if corrected.is_file() else vr.CACHE / sha / name
+    journal.check_parents(path)
+    if is_link(path) or not path.is_file() or path.stat().st_size > 4 * 1024**2:
+        return None
+    raw = path.read_bytes()
+    return raw if raw.startswith(b'\xff\xd8') and raw.endswith(b'\xff\xd9') else None
+
+
 def live_clip(key):
     if not re.fullmatch('[a-f0-9]{20}', key):
         return None

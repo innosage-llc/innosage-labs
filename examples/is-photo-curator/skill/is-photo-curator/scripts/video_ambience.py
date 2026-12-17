@@ -18,6 +18,7 @@ import tempfile
 import zipfile
 
 import journal
+import video_progress as vp
 from platform_io import Path, WINDOWS, is_link, run_media_process
 
 _MODEL = 'https://huggingface.co/mydubber-org/yamnet-onnx/resolve/main/yamnet.onnx'
@@ -146,6 +147,7 @@ def _events(path, duration, np, session):
     groups = {name: [] for name in _GROUPS}
     decoded = False
     for chunk in range(math.ceil(duration / _CHUNK)):
+        vp.step('ambient', part=chunk+1, parts=math.ceil(duration/_CHUNK))
         offset = chunk * _CHUNK
         # Overlap one window, retaining each hop just once across chunk boundaries.
         pcm = _decode(path, offset, min(duration - offset, _CHUNK + .975), 'f32le')

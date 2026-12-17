@@ -123,3 +123,14 @@ a ready clip is playing. It checks read-only browsing, thumbnail animation,
 reduced motion, responsive layout and handoff without selection or event writes.
 Its timings start with browser navigation to an existing inventory. Measure a
 fresh scan separately using the [acceptance walkthrough](../docs/live-event-preview.md).
+
+### Progress inside a video
+
+With local FFmpeg and FFprobe, run `python3 -B -m unittest discover -s tests -p test_video_progress.py -v`.
+The tests compare intermediate timestamps during a real encode, exercise timeouts,
+and check that silent clips skip audio work and a second pass reuses the cache.
+Simulated encoder failures must preserve prior choices for recovery.
+The live browser checks above use a controlled progress record to hold a
+timestamp for more than 30 seconds, then advance it. Check that the warning
+clears and motion resumes. For a real long clip, follow the
+[per-video walkthrough](../docs/live-event-preview.md#progress-inside-one-video).

@@ -8,6 +8,7 @@ import subprocess
 
 import journal
 import preview_media
+import video_progress as vp
 from platform_io import is_link, run_media_process
 
 CACHE_VERSION = 1
@@ -46,8 +47,8 @@ def inspect_scene(path):
     filters = ('scale=320:-2,scdet=t=11,blackdetect=d=0.5:pix_th=0.1,'
                'freezedetect=n=-55dB:d=2,signalstats,'
                'metadata=mode=print:key=lavfi.scd.time')
-    result = run_media(['ffmpeg', '-nostdin', '-hide_banner', '-v', 'info',
-                        '-i', os.fspath(path), '-an', '-vf', filters, '-f', 'null', '-'], timeout=90)
+    result = vp.run_pass(['ffmpeg', '-nostdin', '-hide_banner', '-v', 'info',
+                        '-i', os.fspath(path), '-an', '-vf', filters, '-f', 'null', '-'], 'scene', timeout=90, stderr=subprocess.PIPE)
     log = result.stderr.decode('utf-8', errors='replace')
     cuts = [float(t) for t in re.findall(r'lavfi.scd.time=([\d.]+)', log)]
     flags = []
@@ -121,7 +122,9 @@ def playback_current(directory, analysis):
 
 def analyze(path, directory):
     directory.mkdir(parents=True, exist_ok=True)
+    vp.step('probe')
     metadata = probe(path)
+    vp.step('probe', duration=metadata['duration'])
     if metadata['live_id']:
         raise ValueError('带有 Live Photo 标识，请在照片页核对配对')
     cache_file = directory / 'analysis.json'
@@ -131,6 +134,7 @@ def analyze(path, directory):
             (directory / f['file']).is_file() and (directory / f['file']).stat().st_size
             for f in cached['frames']
         ):
+            vp.step('reuse', **vp.frame_slots(cached['frames']))
             return dict(cached, **metadata)
     notes = []
     try:
@@ -139,11 +143,16 @@ def analyze(path, directory):
         cuts, flags = [], []
         notes.append('镜头与质量检测未完成，胶片条采用均匀采样')
     frames = []
-    for index, at in enumerate(frame_times(metadata['duration'], cuts)):
+    times = frame_times(metadata['duration'], cuts)
+    slots = [None]*len(times)
+    vp.step('frames', frames=slots.copy(), times=times)
+    for index, at in enumerate(times):
         out = directory / f'{index:02}.jpg'
         try:
             extract_frame(path, out, at)
             frames.append({'at': at, 'file': out.name, 'signature': frame_signature(out)})
+            slots[index] = index
+            vp.step('frames', frames=slots.copy())
         except (OSError, ValueError, subprocess.SubprocessError):
             out.unlink(missing_ok=True)
     if not frames:

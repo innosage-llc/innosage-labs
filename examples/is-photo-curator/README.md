@@ -68,6 +68,8 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 [Watch your events take shape](docs/live-event-preview.md). During analysis, choose 5 or reopen the calendar to follow the same run. Browse provisional groups, watch reviewed thumbnails arrive and check progress while scrolling. Editing opens after verification.
 
+[Follow a long video](docs/live-event-preview.md#progress-inside-one-video). The filmstrip shows sampled frames. The timestamp and percentage track the current pass, such as creating the short preview or the full playback copy. After 30 seconds without a new reading, the assistant pauses and shows when progress last changed. You can keep browsing.
+
 Switching between Classic (1) and Event Review (5) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
 
 Option **1** remains the default, including basic video review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. Opening either view alone does not run AI, render playable previews or export. Check suggested moments against the original.
