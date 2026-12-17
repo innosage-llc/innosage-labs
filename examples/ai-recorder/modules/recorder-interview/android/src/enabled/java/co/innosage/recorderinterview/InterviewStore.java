@@ -24,6 +24,8 @@ final class InterviewStore {
     private static final Pattern CLIP = Pattern.compile("part-[0-9]{3}\\.mp4");
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
     private static final int MAGIC = 0x52434431; // RCD1
+    // Explicitly armed microphone-only take. Never reinterpret empty RCD1 journals as intentional.
+    private static final int BLACK_ONLY = 0x52434231; // RCB1
     private static final int MAX_CLIPS = 999;
     // Keep valid legacy manifests readable, including their original timeline.
     private static final long MAX_DURATION_MS = 305_000, MAX_MANIFEST_BYTES = 64 * 1024;
@@ -81,7 +83,12 @@ final class InterviewStore {
 
     void writeReady(File directory, File audio, long durationMillis, List<SessionTimeline.Segment> clips,
             String id, boolean portrait) throws IOException {
-        validate(directory, audio, durationMillis, clips, id);
+        writeReady(directory, audio, durationMillis, clips, id, portrait, false);
+    }
+
+    void writeReady(File directory, File audio, long durationMillis, List<SessionTimeline.Segment> clips,
+            String id, boolean portrait, boolean startedBlack) throws IOException {
+        validate(directory, audio, durationMillis, clips, id, startedBlack);
         File pending = new File(directory, STAGING), ready = new File(directory, READY);
         if (Files.exists(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             require(regular(pending) && pending.delete(), "Unsafe interview manifest staging");
@@ -92,7 +99,7 @@ final class InterviewStore {
         try {
             try (FileOutputStream raw = new FileOutputStream(pending);
                  DataOutputStream out = new DataOutputStream(raw)) {
-                out.writeInt(MAGIC);
+                out.writeInt(clips.isEmpty() ? BLACK_ONLY : MAGIC);
                 out.writeUTF(id);
                 out.writeLong(durationMillis);
                 out.writeBoolean(portrait);
@@ -136,12 +143,13 @@ final class InterviewStore {
         File ready = new File(directory, READY);
         require(readableSource(ready) && ready.length() <= MAX_MANIFEST_BYTES, "Invalid or missing journal");
         try (var in = new DataInputStream(new FileInputStream(ready))) {
-            require(in.readInt() == MAGIC, "Unknown interview manifest");
+            int marker = in.readInt();
+            require(marker == MAGIC || marker == BLACK_ONLY, "Unknown interview manifest");
             String id = in.readUTF();
             long duration = in.readLong();
             boolean portrait = in.readBoolean();
             int size = in.readInt();
-            require(size > 0 && size <= MAX_CLIPS, "Invalid interview clip count");
+            require(marker == BLACK_ONLY ? size == 0 : size > 0 && size <= MAX_CLIPS, "Invalid interview clip count");
             var clips = new ArrayList<SessionTimeline.Segment>(size);
             for (int i = 0; i < size; i++) {
                 String name = in.readUTF();
@@ -150,7 +158,7 @@ final class InterviewStore {
             }
             require(in.read() == -1, "Unexpected trailing interview manifest data");
             File audio = new File(directory, SPEECH);
-            validate(directory, audio, duration, clips, id);
+            validate(directory, audio, duration, clips, id, marker == BLACK_ONLY);
             return new Draft(directory, audio, duration, clips, id, portrait);
         }
     }
@@ -159,8 +167,13 @@ final class InterviewStore {
     // directory may contain the only originals, even if WAV finalization
     // failed. Startup and navigation never delete such sources.
     boolean canRetry(File directory, File audio, long duration, List<SessionTimeline.Segment> clips, String id) {
+        return canRetry(directory, audio, duration, clips, id, false);
+    }
+
+    boolean canRetry(File directory, File audio, long duration, List<SessionTimeline.Segment> clips, String id,
+            boolean startedBlack) {
         try {
-            validate(directory, audio, duration, clips, id);
+            validate(directory, audio, duration, clips, id, startedBlack);
             return true;
         } catch (IOException | SecurityException incomplete) {
             return false;
@@ -191,13 +204,10 @@ final class InterviewStore {
     }
 
     private void validate(File directory, File audio, long duration, List<SessionTimeline.Segment> clips,
-            String id) throws IOException {
+            String id, boolean startedBlack) throws IOException {
         require(ownsDraft(directory) && matches(SAVED, id) && id.endsWith(".mp4"), "Invalid interview draft or identity");
         require(ownedSource(directory, audio, SPEECH), "Invalid interview audio");
-        // Legacy zero-clip journals have no evidence of any camera picture.
-        // Leave the original WAV, parts and journal private; never synthesize
-        // an entire movie of black in response to Retry save.
-        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && !clips.isEmpty()
+        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && (startedBlack || !clips.isEmpty())
                         && clips.size() <= MAX_CLIPS,
                 "Invalid interview timeline");
         // MicrophoneTrack writes this exact mono PCM header only after all

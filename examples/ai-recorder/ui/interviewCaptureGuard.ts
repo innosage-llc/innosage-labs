@@ -18,3 +18,9 @@ export type SensorGesture = { nativeEpoch: number; appEpoch: number };
 export function sensorGestureIsCurrent(start: SensorGesture, now: SensorGesture, foreground: boolean) {
   return foreground && start.nativeEpoch === now.nativeEpoch && start.appEpoch === now.appEpoch;
 }
+
+// Mobile camera mode can begin on black with the microphone armed.
+// Both inputs may subsequently be paused, but never start an empty take.
+export function canStartCameraTake(cameraReady: boolean, micReady: boolean) {
+  return cameraReady || micReady;
+}

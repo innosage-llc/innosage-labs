@@ -59,6 +59,16 @@ public final class InterviewStoreTest {
             var newerAudio = wave(new File(newer, "speech.wav"), 3000);
             rejects(() -> store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false));
             check(!store.canRetry(newer, newerAudio, 3000, List.of(), SECOND), "zero-clip journal cannot be retried");
+            // Explicit camera-off entry, unlike an older failed camera take, is recoverable.
+            store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false, true);
+            check(new File(draft, "ready.bin").setLastModified(1000), "older journal");
+            var black = new InterviewStore(files).recover();
+            check(black != null && black.id.equals(SECOND) && black.clips.isEmpty()
+                    && store.canRetry(newer, newerAudio, 3000, List.of(), SECOND, true), "recover camera-off take");
+            var plan = SessionTimeline.plan(black.durationMillis, black.clips);
+            check(plan.size() == 1 && plan.get(0).black() && plan.get(0).durationMs() == 3000,
+                    "no camera means full-length black, not an empty video");
+            rejects(() -> store.writeReady(newer, newerAudio, 3001, List.of(), SECOND, false, true));
             var newerClip = put(new File(newer, "part-001.mp4"));
             store.writeReady(newer, newerAudio, 3000,
                     List.of(new SessionTimeline.Segment(newerClip, 20, 1900)), SECOND, false);

@@ -54,17 +54,22 @@ final class SessionTimeline {
                 ? MissingCause.CANCELLED_PENDING : MissingCause.FINALIZE_FAILED;
     }
 
-    // Only an empty re-arm may be omitted. Neither the order of the stop
+    // Only a proven empty re-arm or a cancelled first toggle from black may be omitted. Neither the order of the stop
     // tick and the worker callback nor a late handle can discard the earlier
     // verified camera parts. A started writer with zero valid frames is still
     // a failed capture: never announce that gap as an ordinary privacy pause.
     static MissingSegment missingSegment(List<Segment> prior, MissingCause cause, long bytes, long recordedMs,
             long elapsed, long cut) {
+        return missingSegment(prior, cause, bytes, recordedMs, elapsed, cut, false);
+    }
+
+    static MissingSegment missingSegment(List<Segment> prior, MissingCause cause, long bytes, long recordedMs,
+            long elapsed, long cut, boolean startedBlack) {
         // Never infer intent from a cut stamped by error handling, nor from
         // the UI clock after a delayed exception. Only the producer can say
         // that an explicit cut/deadline prevented activation.
         boolean cancelled = cause == MissingCause.SKIPPED_BEFORE_START || cause == MissingCause.CANCELLED_PENDING;
-        if (!cancelled || prior.isEmpty() || bytes != 0 || recordedMs != 0) {
+        if (!cancelled || (!startedBlack && prior.isEmpty()) || bytes != 0 || recordedMs != 0) {
             return MissingSegment.KEEP_PRIVATE;
         }
         if (elapsed >= CAPTURE_LIMIT_MS) return MissingSegment.FINISH;

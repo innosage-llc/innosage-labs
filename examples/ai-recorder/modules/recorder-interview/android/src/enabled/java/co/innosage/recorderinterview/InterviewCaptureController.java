@@ -97,7 +97,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         }
     };
     private int currentRotation() {
-        return viewport != null && viewport.getDisplay() != null ? viewport.getDisplay().getRotation() : Surface.ROTATION_0;
+        var display = (viewport != null ? viewport : host.getWindow().getDecorView()).getDisplay();
+        return display != null ? display.getRotation() : Surface.ROTATION_0;
     }
     private static boolean portraitRotation(int rotation) {
         // CameraX's supported phones use portrait as the natural Android orientation.
@@ -111,6 +112,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     }
 
     private int attempts;
+    private boolean startedBlack;
     private static final class Take {
         final File file;
         final CameraDeadline deadline;
@@ -167,6 +169,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         audioFile = retained.audio;
         clips.clear();
         clips.addAll(retained.clips);
+        startedBlack = retained.clips.isEmpty(); // Validated camera-off journal or stopped handoff.
         stoppedMs = retained.durationMillis;
         outputId = retained.id;
         portrait = retained.portrait;
@@ -185,7 +188,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     }
 
     private boolean retryable() {
-        return videoFailure == null && store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId);
+        return videoFailure == null && store.canRetry(sessionDir, audioFile, stoppedMs, clips, outputId, startedBlack);
     }
 
     private void transferStop(boolean saved, String message) {
@@ -199,6 +202,9 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         foreground = true;
         if (finishIfExpired()) return;
         redraw(); // Resuming the host never implies resuming either input.
+    }
+    boolean canKeepMicForCameraPermission() {
+        return foreground && phase == Phase.CAPTURING && micArmed && !gate.wanted() && !gate.closing();
     }
     void onBackground() {
         foreground = false;
@@ -418,6 +424,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             note = micArmed ? "Camera stopped. The microphone can still hear you."
                             : "Camera stopped. Resume only when the scene is safe.";
         }
+        if (phase == Phase.READY) note = "";
         Log.i(TAG, "camera_closed elapsed_ms=" + elapsed());
         redraw();
         maybeExport();
@@ -443,7 +450,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     }
 
     void begin(boolean enableMic) {
-        if (!foreground || phase != Phase.READY || canRetry || gate.closing() || !gate.wanted() || !previewPlaying) return;
+        if (!foreground || phase != Phase.READY || canRetry || !gate.canBegin(previewPlaying, enableMic)) return;
         if (enableMic && !has(Manifest.permission.RECORD_AUDIO)) {
             note = "Microphone permission was not granted. Mute it to start a video without audio.";
             redraw();
@@ -472,6 +479,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         micText = micArmed ? "Starting" : "Off";
         clips.clear();
         attempts = 0;
+        startedBlack = !gate.wanted();
         missingSource = "";
         videoFailure = null;
         phase = Phase.CAPTURING;
@@ -569,7 +577,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private void segmentMissing(Take candidate, MissingCause cause, long millis, String reason) {
         // Keep take attached until the stop path has finished changing state.
         // If Stop already ran, maybeExport resumes below after take is cleared.
-        switch (SessionTimeline.missingSegment(clips, cause, candidate.file.length(), millis, elapsed(), candidate.cut)) {
+        switch (SessionTimeline.missingSegment(clips, cause, candidate.file.length(), millis, elapsed(), candidate.cut, startedBlack)) {
             case KEEP_PRIVATE:
                 videoFailure = reason;
                 finishRecording();
@@ -681,7 +689,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             // Persist the stopped take before encoding. If a write fails, the raw sources
             // remain in private storage and this same attempt can be retried.
             if (!journaled) {
-                store.writeReady(sessionDir, audioFile, stoppedMs, clips, outputId, portrait);
+                store.writeReady(sessionDir, audioFile, stoppedMs, clips, outputId, portrait, startedBlack);
                 journaled = true;
             }
             if (destroyed) {

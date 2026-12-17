@@ -95,6 +95,19 @@ public final class TimelineTest {
         check(SessionTimeline.capturedClip(new File("late"), 300_010, 500, 300_510) == null,
                 "a timestamp beyond the cut cannot authorize even one picture");
 
+        var entry = new CameraGate();
+        check(entry.canBegin(false, true) && !entry.canBegin(false, false), "mic-only start before opt-in");
+        entry.open(true);
+        check(!entry.canBegin(false, true) && entry.canBegin(true, false), "wait for a requested preview");
+        entry.stop();
+        check(!entry.canBegin(false, true), "wait for confirmed shutdown");
+        entry.closed();
+        check(entry.canBegin(false, true), "off after previewing");
+        check(SessionTimeline.missingSegment(List.of(), MissingCause.CANCELLED_PENDING, 0, 0, 5001, 5000, true)
+                == SessionTimeline.MissingSegment.PAUSED, "cancel first camera toggle on a black take");
+        check(SessionTimeline.missingSegment(List.of(), MissingCause.HARDWARE_FAILED, 0, 0, 5001, 5000, true)
+                == SessionTimeline.MissingSegment.KEEP_PRIVATE, "actual camera fault is never an intentional gap");
+
         writerAdmission();
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);
         var b = new SessionTimeline.Segment(new File("b.mp4"), 8000, 11990);

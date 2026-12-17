@@ -15,7 +15,7 @@ import { formatRecordingTime } from './recording-display';
 import { useTheme } from './theme';
 import type { InterviewVideoControls } from './interview-video';
 import { isInterviewVideo, mergeInterviews, type InterviewVideo } from './interviewLibraryModel';
-import { sensorGestureIsCurrent, type CaptureInterlock, type SensorGesture } from './interviewCaptureGuard';
+import { canStartCameraTake, sensorGestureIsCurrent, type CaptureInterlock, type SensorGesture } from './interviewCaptureGuard';
 
 type Snapshot = {
   phase: 'idle' | 'recording' | 'saving';
@@ -40,6 +40,7 @@ type InterviewModule = SavedVideoService & {
   hasVideoCommit(id: string): boolean;
   claimVideoCommit(id: string): boolean;
   claimVideoFailure(id: string): boolean;
+  cameraPermissionSheet(pending: boolean, epoch: number): Promise<void>;
   pauseCamera(): Promise<void>;
   leaveVideoMode(): Promise<void>;
   start(mic: boolean, epoch: number): Promise<void>;
@@ -77,8 +78,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   const [terminalFailure, setTerminalFailure] = useState(false);
   const busy = useRef(false);
   const view = useRef<PreviewHandle>(null);
-  const autoOpen = useRef<SensorGesture | null>(null);
-  const [previewLaidOut, setPreviewLaidOut] = useState(false);
   const appEpoch = useRef(0);
   const latestSnapshot = useRef(initial);
   const claim = useRef<symbol | null>(null);
@@ -120,7 +119,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           setNotice('');
           setReadyMic(true);
           setSelected(false);
-          setPreviewLaidOut(false);
           onSaved.current(clip);
         }
       }
@@ -143,13 +141,11 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     const appState = AppState.addEventListener('change', next => {
       if (next === 'background' || next === 'inactive') {
         appEpoch.current++;
-        autoOpen.current = null;
       }
       if (next === 'active') refresh();
     });
     return () => {
       mounted = false;
-      autoOpen.current = null;
       releaseClaim();
       subscription.remove();
       appState.remove();
@@ -171,7 +167,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       if (owner !== null) {
         if (native.claimVideoFailure(snapshot.failureId)) {
           claim.current = owner;
-          autoOpen.current = null;
           setSelected(true);
           setTerminalFailure(true);
           setNotice(snapshot.failureMessage ?? 'No new MP4 saved.');
@@ -179,24 +174,11 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       }
     }
     if (!enabled && snapshot.phase === 'idle' && !snapshot.canRetry) {
-      autoOpen.current = null;
       setSelected(false);
-      setPreviewLaidOut(false);
       setReadyMic(true);
       setNotice('');
     }
   }, [enabled, snapshot.phase, snapshot.canRetry, snapshot.failureId, snapshot.failureMessage, interlock]);
-
-  useEffect(() => {
-    if (!enabled || !selected || !previewLaidOut || inFlight || busy.current || !view.current) return;
-    const gesture = autoOpen.current;
-    if (!gesture) return;
-    autoOpen.current = null;
-    if (gestureIsCurrent(gesture)) {
-      const preview = view.current;
-      command(() => preview.openCamera(gesture.nativeEpoch));
-    }
-  }, [enabled, selected, previewLaidOut, inFlight, snapshot.sensorEpoch]);
 
   if (!native?.enabled || !AndroidCameraPreview) return undefined;
   const service = native;
@@ -242,8 +224,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     retryDeferred.current = latestSnapshot.current.canRetry;
     appEpoch.current++;
     const owned = claim.current;
-    autoOpen.current = null;
-    setPreviewLaidOut(false);
     setSelected(false);
     setReadyMic(true);
     setNotice('');
@@ -268,45 +248,39 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     ], { cancelable: true, onDismiss: () => { confirming.current = false; } });
   }
 
-  async function allowCamera() {
+  async function allowCamera(gesture: SensorGesture) {
     if (await PermissionsAndroid.check(cam)) {
       setCameraSettings(false);
       return true;
     }
-    const answer = await PermissionsAndroid.request(cam);
+    if (!gestureIsCurrent(gesture)) return false;
+    if (live) await service.cameraPermissionSheet(true, gesture.nativeEpoch);
+    const answer = await PermissionsAndroid.request(cam).finally(async () => {
+      if (live) await service.cameraPermissionSheet(false, gesture.nativeEpoch);
+    });
     setCameraSettings(answer === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN);
     if (answer !== PermissionsAndroid.RESULTS.GRANTED) {
-      setNotice('Camera not available. You can still record audio only.');
+      setNotice('Camera not available. You can record with the microphone only.');
       return false;
     }
     return true;
   }
 
   function addCamera() {
-    if (!enabled || selected) return;
-    command(async () => {
-      claim.current = interlock.tryClaim();
-      if (claim.current === null) return;
-      let keep = false;
-      try {
-        if (latestSnapshot.current.canRetry) {
-          retryDeferred.current = false;
-          setSelected(true);
-          keep = true;
-          return;
-        }
-        const gesture = currentGesture();
-        if (!(await allowCamera())) return;
-        if (!gestureIsCurrent(gesture)) {
-          setNotice('Permission is ready. Tap Add camera again when ready.');
-          return;
-        }
-        autoOpen.current = gesture;
-        setPreviewLaidOut(false);
-        setSelected(true);
-        keep = true;
-      } finally {
-        if (!keep) releaseClaim();
+    if (!enabled || selected || busy.current || claim.current !== null) return;
+    claim.current = interlock.tryClaim();
+    if (claim.current === null) return;
+    retryDeferred.current = false;
+    setNotice('');
+    setReadyMic(true);
+    setSelected(true);
+    // Arm only. Requesting mic access here avoids closing an already opened
+    // preview with a system permission dialog when Record is tapped.
+    if (!snapshot.canRetry) command(async () => {
+      if (!(await PermissionsAndroid.check(mic)) && eligibility.current && AppState.currentState === 'active' &&
+          (await PermissionsAndroid.request(mic)) !== PermissionsAndroid.RESULTS.GRANTED) {
+        setReadyMic(false);
+        setNotice('Microphone access is off. Turn on the camera to record silent video.');
       }
     });
   }
@@ -316,7 +290,11 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     if (!cameraOff) { command(() => service.pauseCamera()); return; }
     command(async () => {
       const gesture = currentGesture();
-      if (!(await allowCamera()) || !gestureIsCurrent(gesture)) return;
+      if (!(await allowCamera(gesture))) return;
+      if (!gestureIsCurrent(gesture)) {
+        setNotice('Permission granted. Tap the camera button again when ready.');
+        return;
+      }
       await view.current?.openCamera(gesture.nativeEpoch);
     });
   }
@@ -335,18 +313,24 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     });
   }
 
+  const ready = !snapshot.cameraBusy && canStartCameraTake(snapshot.preview, cameraOff && readyMic);
+  const shutterDisabled = inFlight || (!live && !ready);
+
   function pressRecord() {
     if (live) { stop(); return; }
-    if (!snapshot.preview || !enabled || snapshot.cameraBusy || saving || recovering) return;
+    if (!ready || !enabled || saving || recovering) return;
     command(async () => {
       const gesture = currentGesture();
       if (claim.current === null) return;
       if (readyMic && !(await PermissionsAndroid.check(mic)) &&
           (await PermissionsAndroid.request(mic)) !== PermissionsAndroid.RESULTS.GRANTED) {
-        setNotice('Microphone not available. Choose Mute mic to record without sound.');
+        setNotice('Microphone not available. Open the camera and mute the mic to record without sound.');
         return;
       }
-      if (!gestureIsCurrent(gesture)) return;
+      if (!gestureIsCurrent(gesture)) {
+        setNotice('Check your inputs, then tap Record when ready.');
+        return;
+      }
       beforeStart();
       await service.start(readyMic, gesture.nativeEpoch);
     });
@@ -358,18 +342,18 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
   </Pressable>;
   const shutter = <View style={styles.shutterDestination}>
     <Pressable accessibilityRole="button" accessibilityLabel={live ? 'Stop & save' : 'Record video'}
-      testID="interview-shutter" disabled={inFlight || (!live && !snapshot.preview)}
-      style={[styles.shutter, (inFlight || (!live && !snapshot.preview)) && styles.disabled]} onPress={pressRecord}>
+      testID="interview-shutter" disabled={shutterDisabled}
+      style={[styles.shutter, shutterDisabled && styles.disabled]} onPress={pressRecord}>
       <View style={live ? styles.innerStop : styles.innerRecord} />
     </Pressable>
     <Text style={styles.floatLabel}>{live ? 'Stop & save' : 'Record'}</Text>
     {!live && <Text style={styles.statusCaption}>Up to 5 min</Text>}
   </View>;
-  const cameraToggle = (live || cameraOff) ? <Floating
-    label={cameraOff ? (live ? 'Resume camera' : 'Open camera') : cameraClosing ? 'Closing…' : 'Pause camera'}
-    status={cameraClosing ? 'Preview black' : cameraOff ? 'Camera off' : live ? 'Camera on' : undefined}
-    icon="library_camera" slashed={!cameraOff} disabled={inFlight || snapshot.cameraBusy}
-    id="interview-camera-toggle" onPress={cameraAction} /> : <View style={{ width: 95 }} />;
+  const cameraToggle = <Floating
+    label={cameraOff ? (live ? 'Resume camera' : 'Open camera') : cameraClosing ? 'Closing…' : live ? 'Pause camera' : 'Turn camera off'}
+    status={cameraClosing ? 'Preview black' : cameraOff ? 'Camera off' : snapshot.preview ? 'Camera on' : 'Opening…'}
+    icon="library_camera" slashed={cameraOff || cameraClosing} disabled={inFlight || snapshot.cameraBusy}
+    id="interview-camera-toggle" onPress={cameraAction} />;
   const micToggle = <Floating label={(live ? micOn : readyMic) ? 'Mute mic' : 'Unmute mic'}
     status={live ? (micClosing ? 'Mic closing…' : micOn ? 'Mic on' : 'Mic off') : readyMic ? 'Mic ready' : 'Mic off'}
     icon="mic" slashed={!(live ? micOn : readyMic)} disabled={inFlight || micClosing}
@@ -385,7 +369,9 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         <Text style={styles.privacyCopy}>{micOn ? 'Mic is still recording.' : micClosing ? 'Mic is closing…'
           : 'Mic is off. No picture or sound is being captured.'}</Text>
         <Text style={[styles.privacyCopy, { fontSize: 13 }]}>This part of the video will be black.</Text>
-      </> : null}
+      </> : cameraOff ? <Text style={styles.privacyCopy}>{readyMic
+        ? 'Record with sound and a black picture, or turn on the camera.'
+        : 'Turn on the camera or mic to record.'}</Text> : null}
   </View> : null;
   const displayNote = notice || (!live ? snapshot.note : '');
 
@@ -408,7 +394,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       disabled={inFlight} onPress={leave} />}
   </View> : <View testID="interview-immersive" style={styles.camera}>
     <StatusBar barStyle="light-content" />
-    <AndroidCameraPreview ref={view} onLayout={() => setPreviewLaidOut(true)} style={StyleSheet.absoluteFill} />
+    <AndroidCameraPreview ref={view} style={StyleSheet.absoluteFill} />
     {blackout}
     <View style={{ position: 'absolute', top: insets.top + 8, left: Math.max(18, insets.left + 12) }}>{close}</View>
     <View pointerEvents="none" style={[styles.statusFloat, { top: insets.top + 13 }]}>
@@ -420,9 +406,15 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       : [styles.portraitControls, { left: Math.max(10, insets.left), right: Math.max(10, insets.right), bottom: insets.bottom + 14 }]}>
       {cameraToggle}{shutter}{micToggle}
     </View>
-    {displayNote ? <Text accessibilityLiveRegion="polite" style={[styles.notice,
+    {displayNote || (cameraSettings && !live) ? <View style={[styles.notice,
       { left: insets.left + 16, right: wide ? insets.right + 120 : insets.right + 16,
-        bottom: insets.bottom + (wide ? 18 : 144) }]}>{displayNote}</Text> : null}
+        bottom: insets.bottom + (wide ? 18 : 144) }]}>
+      {displayNote ? <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{displayNote}</Text> : null}
+      {cameraSettings && !live && <Pressable accessibilityRole="button" style={{ padding: 12 }}
+        onPress={() => { void Linking.openSettings().catch(() => setNotice('Open Settings → Apps → Permissions.')); }}>
+        <Text style={styles.noticeText}>Open Android settings</Text>
+      </Pressable>}
+    </View> : null}
   </View> : null;
 
   // A compact Compose Host aligns itself to the start. Center a content-sized
@@ -438,8 +430,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         <ActionButton title="Add camera" icon="library_camera" fullWidth={false} disabled={inFlight} onPress={addCamera} />
       </View>
       {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>{notice}</Text> : null}
-      {cameraSettings ? <View><ActionButton title="Open Android settings" variant="text" fullWidth={false}
-        onPress={() => { void Linking.openSettings().catch(() => setNotice('Open Settings → Apps → Permissions.')); }} /></View> : null}
     </View>,
     footer: <View style={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
       <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.lg }}>
@@ -514,5 +504,6 @@ const styles = StyleSheet.create({
   innerRecord: { height: 48, width: 48, borderRadius: 24, backgroundColor: '#B53944' },
   innerStop: { height: 34, width: 34, borderRadius: 7, backgroundColor: '#FFFFFF' },
   disabled: { opacity: 0.53 },
-  notice: { position: 'absolute', borderRadius: 8, backgroundColor: glass, padding: 9, color: '#FFFFFF', textAlign: 'center' },
+  notice: { position: 'absolute', borderRadius: 8, backgroundColor: glass, padding: 9 },
+  noticeText: { color: '#FFFFFF', textAlign: 'center' },
 });
