@@ -109,18 +109,23 @@ async function check() {
     assert.deepEqual(loaded, ['video-review.js', 'next-video.js']);
     assert.equal(await page.locator('header .video-links a').first().getAttribute('href'), new URL(base).pathname + '?next=1');
     if (process.argv.includes('--smart')) {
-      const player = dialog.locator('video').first();
+      await page.evaluate(() => {
+        const observed = document.body.dataset;
+        // Subscribe before opening the player. Headless WebKit can throttle
+        // animation frames independently of the media clock.
+        document.addEventListener('timeupdate', ({target:video}) => {
+          if (!video.matches?.('.video-dialog[open] video') || video.paused || video.muted) return;
+          if (video.playbackRate === 8 && video.currentTime > 0 && video.currentTime < 1.5) {
+            observed.testFastPlayback = 'true';
+          }
+          if (video.playbackRate === 1 && video.currentTime >= 1.5 && video.currentTime < 3.5) {
+            observed.testFirstHighlight = 'true';
+          }
+        }, true);
+      });
       await cover(first).click();
-      await player.waitFor();
-      await page.waitForFunction(() => {
-        const video = document.querySelector('.video-dialog[open] video');
-        return video?.playbackRate === 8 && !video.paused && !video.muted;
-      });
-      await page.waitForFunction(() => {
-        const video = document.querySelector('.video-dialog[open] video');
-        return video?.playbackRate === 1 && video.currentTime >= 1.5
-          && video.currentTime < 3.5 && !video.paused && !video.muted;
-      });
+      await page.waitForFunction(() => document.body.dataset.testFastPlayback === 'true'
+        && document.body.dataset.testFirstHighlight === 'true', null, {polling: 50});
       await page.keyboard.press('Escape');
       await dialog.waitFor({state:'hidden'});
       await page.goto(base + '?next=1&events=1');

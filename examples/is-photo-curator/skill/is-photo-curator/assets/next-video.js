@@ -951,13 +951,14 @@ License: MIT
     controls.append(progress, actions);
     const editor = canAnalyze(item)
       ? addExcerptEditor(item, preview, timeline, session, actions) : null;
-    let plan, step=0, clock, lastBadge='';
+    let plan, step=0, clock, lastSmartPosition, lastBadge='';
     const rebuild=()=>{
       const rate=skimRate(item);
       speed.value=rate;
       four.textContent=rate===quickRate?'非精选 4×':'自动降至 4×';
       plan=skimPlan(item,picks,rate);
       step=0;
+      lastSmartPosition=undefined;
       speed.title=(rate===quickRate?'':'这条视频在 8× 播放时卡顿，已自动降速。可重新选择 8×。')+
         '精选按原速播放，其余部分按所选倍速播放。整条速览约 '+time(Math.ceil(plan.seconds))+'。';
     };
@@ -981,11 +982,24 @@ License: MIT
       if (activePreview!==session) return;
       const segment=playbackSegments.get(video);
       const smart=session.smart && !segment;
-      const t=video.currentTime;
+      let t=video.currentTime;
+      const advancing=smart && !video.paused && !video.seeking && !timeline.dragging;
       if (smart) {
         while (step && plan.spans[step].at>t) --step;
-        while (step+1<plan.spans.length && plan.spans[step].end<=t) ++step;
+        while (step+1<plan.spans.length && plan.spans[step].end<=t) {
+          const previous=plan.spans[step++];
+          const next=plan.spans[step];
+          // A coarse media clock at 8× can jump past a highlight before the
+          // browser reports its start. Recover the start only during playback.
+          if (advancing && previous.rate>1 && next.rate===1 &&
+              lastSmartPosition<next.at && t-next.at>.24) {
+            video.playbackRate=1;
+            video.currentTime=t=next.at;
+            break;
+          }
+        }
       }
+      lastSmartPosition=advancing?t:undefined;
       const span=smart && plan.spans[step];
       const rate=span?.rate || 1;
       if (fallingBehind(t,rate)) {
@@ -997,8 +1011,9 @@ License: MIT
       const label=span ? rate+'× · '+span.label : '';
       if (lastBadge!==label) {badge.textContent=lastBadge=label;}
       if (smart && !timeline.dragging && !video.seeking && !video.paused) timeline.updatePosition(t);
-      if (smart && !video.paused && clock===undefined) {
-        clock=requestAnimationFrame(()=>{clock=undefined;tick();});
+      if (smart && !video.paused && !video.ended && clock===undefined) {
+        // WebKit can throttle animation frames while its media clock advances.
+        clock=setTimeout(()=>{clock=undefined;tick();}, 35);
       }
     };
     rebuild();
@@ -1103,7 +1118,7 @@ License: MIT
     sync();
     openDialog(item.visual_review?.event || preview.name, content, () => {
       stopWatching();
-      cancelAnimationFrame(clock);
+      clearTimeout(clock);
       listen('removeEventListener');
       clearStartup();
       session.clearCaptions?.();
@@ -1833,7 +1848,7 @@ License: MIT
     const cover=node('div','video-preview');
     const start=button('',()=>openPlayer(item,preview,timeline,{at:0}),'video-preview-screen skim-start');
     start.dataset.tip='从头速览全片，精选片段原速播放，其余加速。';
-    start.setAttribute('aria-label',start.title+' '+item.name);
+    start.setAttribute('aria-label','智能速览 '+item.name);
     start.setAttribute('aria-haspopup','dialog');
     const arrow=node('span','video-preview-play');
     setIcon(arrow,'play');
