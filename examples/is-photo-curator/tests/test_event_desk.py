@@ -1,5 +1,6 @@
 """Exercise the shared journal through the Event Review and collection routes."""
 import json
+import os
 import subprocess
 import sys
 import time
@@ -95,6 +96,44 @@ class EventDeskTest(unittest.TestCase):
         self.assertEqual(conflict.exception.code, 409)
         self.assertTrue((self.root / '待删除照片/p0.jpg').is_file())
         self.assertFalse((self.root / '待删除').exists())
+
+    def test_option_five_requires_restore_then_allows_writes(self):
+        def launch(*args):
+            return subprocess.run([sys.executable, '-B', test_feedback.workspace.__file__, '--root',
+                                   str(self.root), 'events', '--no-open', *args], capture_output=True,
+                                  encoding='utf-8', timeout=10, env=dict(os.environ, PYTHONUTF8='1'))
+
+        ident = self.desk.items[0]['id']
+        self.api('selection', dict(id=ident, selection=False))
+        self.api('confirm', {})
+        self.desk.wait_status('organized')
+        before = self.desk.state.read_bytes()
+        blocked = launch()
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('一键还原', blocked.stderr)
+        self.assertEqual(blocked.stdout, '')
+        url = self.desk.url + '?next=1&events=1'
+        self.assertEqual(launch('--view-results').stdout.strip(), url)
+        self.assertEqual(self.desk.state.read_bytes(), before)
+        self.assertTrue((self.root / '待删除照片/p0.jpg').is_file())
+        self.api('continue', {})
+        self.assertIn('一键还原', launch().stderr)
+        self.api('restore', {})
+        self.desk.wait_status('awaiting_visual_review')
+        self.assertEqual(launch().stdout.strip(), url)
+        state = self.api('events')['state']
+        self.assertFalse(state.get('current_round'))
+        self.assertFalse(state['items'][0]['selection'])
+        self.api('selection', dict(id=ident, selection=True))
+        model = self.api('events')
+        self.assertTrue(model['state']['items'][0]['selection'])
+        for event in model['events']:
+            model = self.mark(event, model)
+        self.confirm(model)
+        self.desk.wait_status('organized')
+        self.assertIn('继续调整', launch().stderr)
+        self.api('continue', {})
+        self.assertEqual(launch().stdout.strip(), url)
 
     def test_switch_layout_after_verified_restore_in_both_directions(self):
         def check_status(active, layout=None):

@@ -15,11 +15,12 @@ For **帮我筛选**, **筛好后打开**, “curate this folder”, or full pho
 
 ## Switch desks · 切换工作台
 
-For a switch (including a menu choice in an existing workspace), check **当前工作台的整理状态** first. Use the same original root and [platform launcher](references/platforms.md) with `status`. Check live progress and pending saves on the desk. If the root is unclear, ask for it. If status is unavailable or lacks round information, inspect the current desk before advising. Respect the version and journal safeguards under Handoff and recovery.
+**A mode switch means editable review.** Apply this before any open-only or numbered route in an existing workspace. “5，切换到事件整理 Beta” and a bare 5 request an editable event desk. A loaded calendar in read-only mode is a failed switch. Only explicit “只看结果” requests may use `events --view-results`. Never use that flag to bypass a blocked switch.
 
-- For browsing or continuing review, let pending saves finish, then open Classic (1, `start`) or combined Event Review (5, `events`) directly. Keep 4 (`next`) for separate tabs. Reuse saved choices and caches. Never run a fresh scan, curation, reset or restore just to switch.
-- During scanning, verification, filing or restoration show progress and wait. On failure show the recovery options actually offered. Never infer success from a click.
-- With `has_current_round`, browsing organized results is read-only. The existing filing layout stays in force even during adjustment. A missing layout on an active round means Classic, `unified-v1` means Event Review. Only when the user wants to **reorganize under the other layout**, explain that 一键还原 moves this round’s originals back and keeps saved choices. Ask the owner to click **一键还原** on the photo desk. Never invoke it yourself. Verify successful restoration and recheck status for `awaiting_visual_review` with no active round before opening the requested desk. Leave the new filing confirmation to the owner.
+1. Check **当前工作台的整理状态** with [the launcher](references/platforms.md) `status` on the original root. Check live progress and pending saves. If the root is unclear, ask. If status lacks round information, inspect the current desk. Respect version and journal safeguards. During scanning, verification, filing or restoration show progress and wait. On failure show actual recovery options.
+2. With `has_current_round`, a missing layout means Classic and `unified-v1` means Event Review. **When changing layouts, even during adjustment, stop before opening the target.** Open or link the current photo page (`start`) and prompt in the user's language. For example, “当前已按经典模式整理。要切换到可编辑的事件整理 Beta，请在照片页点击「一键还原」。本轮原件会回到原位，已保存的选择会保留。核验完成后我会继续切换。” Wait for the owner's click. Never invoke restore, restart, reset selections, or confirm filing yourself. If the owner declines, stay on the current desk.
+3. After restoration verify success and recheck `status` for `awaiting_visual_review` with no active round. For an already organized **same-layout** edit, prompt for **继续调整** instead and verify `adjusting`. With no round and no pending writes, proceed directly.
+4. Open Classic (1, `start`) or combined Event Review (5, `events`) on that root. Keep 4 (`next`) for separate tabs. Reuse choices and caches without rescanning or curating. Before reporting success verify the requested desk is editable via live `state` or `events` (status `awaiting_visual_review` or `adjusting`, compatible layout, event state present for 5). Never test by modifying a real choice.
 
 ## User manual
 
@@ -98,7 +99,7 @@ Picking moments is experimental. Check the source for context and sound.
 
 ## 事件整理 Beta · Calendar
 
-For **5**, **事件整理 Beta**, **日常随拍** or a request to review by event, use [the event workflow](references/events.md) and the [platform launcher](references/platforms.md) with `events`. Keep options 1 and 4 unchanged. Resume the current desk. When older reviewed videos need a color update, let the event page finish updating playback files and filmstrips before showing events. Reuse compatible copies. Never rerun analysis, reset choices, or start a fresh selection for this update. For actual curation, use `curate` and the [completion checks](references/curate.md) instead. The Beta library shows confirmed events. Only the owner finishes groups or confirms organization.
+For **5**, **事件整理 Beta**, **日常随拍** or a request to review by event, follow **Switch desks** above first, then use [the event workflow](references/events.md) and the [platform launcher](references/platforms.md) with `events`. Keep options 1 and 4 unchanged. Resume the current desk. When older reviewed videos need a color update, let the event page finish updating playback files and filmstrips before showing events. Reuse compatible copies. Never rerun analysis, reset choices, or start a fresh selection for this update. For actual curation, use `curate` and the [completion checks](references/curate.md) instead. The Beta library shows confirmed events. Only the owner finishes groups or confirms organization.
 
 ## 精选素材库 · Event library
 

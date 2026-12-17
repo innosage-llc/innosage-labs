@@ -177,7 +177,24 @@ def next_page(runtime):
     return '?next=1&video=1' if videos_only else '?next=1'
 
 
-def start(runtime, open_browser, *, next_desk=False, events=False, quiet=False):
+def event_page(runtime, *, view_results=False):
+    """A switch promises an editable desk. Viewing filed results is explicit."""
+    data = journal.load(runtime / STATE_FILENAME)
+    status = data['status']
+    if status not in ('organized', 'awaiting_visual_review', 'adjusting'):
+        raise RuntimeError('暂不能切换，请先在照片页查看进度或处理恢复提示。')
+    if view_results:
+        if status != 'organized':
+            raise RuntimeError('当前没有已整理的只读结果，请重新检查工作台状态。')
+    elif data.get('current_round') and data.get('archive_layout') != 'unified-v1':
+        raise RuntimeError('尚未切换。当前为经典归档。要进入可编辑的事件整理 Beta，请在照片页点击「一键还原」。'
+                           '本轮原件将回到原位，已保存的选择会保留。核验成功后再切换。')
+    elif status == 'organized':
+        raise RuntimeError('事件整理已完成。请先在照片页点击「继续调整」，再进入可编辑的事件整理 Beta。')
+    return '?next=1&events=1'
+
+
+def start(runtime, open_browser, *, next_desk=False, events=False, view_results=False, quiet=False):
     with file_lock(runtime / 'startup.lock', wait=True):
         version = revision()
         url = service_url(runtime, version)
@@ -204,9 +221,13 @@ def start(runtime, open_browser, *, next_desk=False, events=False, quiet=False):
             if not url:
                 raise RuntimeError('审核台未启动。请检查系统权限及隐藏目录内的 service.log。')
         if next_desk or events:
+            if view_results and not (runtime / STATE_FILENAME).exists():
+                raise RuntimeError('当前没有已整理的只读结果。')
             query = next_page(runtime)
-            if events and (runtime / STATE_FILENAME).exists():
-                query = '?next=1&events=1'
+            if events:
+                if not (runtime / STATE_FILENAME).exists():
+                    raise RuntimeError('当前为独立视频工作台，请先核对原工作区。')
+                query = event_page(runtime, view_results=view_results)
             url += query
         if open_browser:
             webbrowser.open(url)
@@ -237,7 +258,10 @@ def main():
     sub.add_parser('open-curated').add_argument('--no-open', action='store_true')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('start', 'next', 'events'):
-        sub.add_parser(command).add_argument('--no-open', action='store_true')
+        entry = sub.add_parser(command)
+        entry.add_argument('--no-open', action='store_true')
+        if command == 'events':
+            entry.add_argument('--view-results', action='store_true', help='Only browse an organized round')
     for action in ('scan', 'grids', 'scene-check', 'group-check', 'status', 'finish'):
         sub.add_parser(action)
     grids = sub.add_parser('video-grids')
@@ -271,7 +295,8 @@ def main():
             from feedback import main as review_feedback
             return review_feedback(runtime, args.args)
         if args.command in ('start', 'next', 'events'):
-            start(runtime, not args.no_open, next_desk=args.command == 'next', events=args.command == 'events')
+            start(runtime, not args.no_open, next_desk=args.command == 'next',
+                  events=args.command == 'events', view_results=getattr(args, 'view_results', False))
         elif args.command == 'event-plan':
             start(runtime, False)
             extra = [os.fspath(args.batch.resolve())] if args.batch else []
