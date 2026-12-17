@@ -141,6 +141,7 @@ try {
     await page.waitForFunction(() => !!window.releaseOpen);
     await page.getByText('Opening camera…', { exact: true }).waitFor({ timeout: 3000 });
     assert.equal(await page.getByText(/will be black/).count(), 0);
+    assert.equal(await page.getByText(/Your mic is still recording. Video resumes/).count(), 1);
     if (!latePermission) {
       await page.evaluate(() => window.releaseOpen());
       await page.waitForFunction(() => !!window.releaseList);

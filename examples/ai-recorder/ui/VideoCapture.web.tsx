@@ -168,7 +168,9 @@ function Camera({ s }: { s: VideoSession }) {
   if (s.openingCamera) return <Preview label="Camera preview">
     <Glyph icon="camera" />
     <strong>Opening camera…</strong>
-    <span>{s.active ? 'Recording will resume as soon as the camera opens.' : 'Waiting for the camera.'}</span>
+    <span>{s.active
+      ? (s.mic ? 'Your mic is still recording. ' : 'Your mic is muted. ') + 'Video resumes when the camera opens.'
+      : 'Waiting for the camera.'}</span>
   </Preview>;
   return <Preview track={s.camera} label="Camera preview">
     <Glyph icon="camera" off />

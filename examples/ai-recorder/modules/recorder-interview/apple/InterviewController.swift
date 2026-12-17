@@ -224,7 +224,10 @@ final class InterviewController: UIViewController {
   }
 
   @objc private func backgrounded() {
-    if cameraPermissionEpoch != nil { inactive() }
+    // A permission completion may clear its token between resign and
+    // background. A real background always disarms both inputs, even if
+    // resign skipped the interruption for the system permission sheet.
+    inactive()
   }
 
   private func inactive() {
