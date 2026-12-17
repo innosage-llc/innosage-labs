@@ -65,9 +65,6 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | **4. Open the photo and video workbench · Beta** | Review photos, videos or a mixed folder. Adjust suggested moments and save a new MP4. |
 | **5. Event Review · Beta** | Review photos, Live Photos and video by date and event. Finish events individually before organizing originals. |
 | **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
-| **7. View token usage** | Ask “View token usage” for this Codex conversation, where available. |
-
-Option 7 asks Codex for the current thread’s estimated input, output and cached input tokens on demand. The cache hit rate is cached input divided by all input. It covers every task in the conversation and does not measure cost savings. For a clearer comparison, start a dedicated conversation. If Codex omits the counters, the report says they are unavailable. No photo folder or background monitoring is needed.
 
 Switching between Classic (1) and Event Review (5) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
 
