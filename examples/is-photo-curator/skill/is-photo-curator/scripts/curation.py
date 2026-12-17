@@ -412,14 +412,105 @@ def review_report(keys, media, data, step, focus, criterion):
                 focus=focus, criterion=criterion), None
 
 
+def service_address():
+    url=(HERE/'service.url').read_text('ascii').strip()
+    parsed=urlsplit(url)
+    if parsed.scheme!='http' or parsed.hostname!='127.0.0.1' or not parsed.port or not url.endswith('/'):
+        raise ValueError('本机选片台地址无效。')
+    return url
+
+
+def show_review(s):
+    if event_mode(s):
+        route = ROUTES['all'] if s['status']=='ready' else '?curating='+s['run']
+    else:
+        route = direct_route(s)
+    webbrowser.open(service_address()+route)
+
+
+def resume_review(s, no_open):
+    """Called under both locks. Only reuse a review whose inputs still match."""
+    prior = load()
+    same = (prior.get('desk','events') == s['desk'] and prior.get('scope') == s['scope']
+            and prior.get('audio') == s['audio'])
+    if same:
+        run = prior['run']
+        if not isinstance(run, str) or not run.isascii() or not run.isalnum():
+            raise ValueError('进度编号异常。')
+        if prior['status'] != 'ready':
+            s['run'] = run
+    if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
+        raise ValueError('请先核对审核记录。')
+    if not vr.PHOTO_STATE.is_file():
+        if vr.STATE.is_file() and journal.load(vr.STATE).get('round'):
+            raise ValueError('请先处理上轮视频归档。')
+        return False
+    data = journal.load(vr.PHOTO_STATE)
+    if data.get('current_round'):
+        if data['status'] not in ('organized','adjusting'):
+            raise ValueError('请先完成上一轮整理或还原。')
+        if (data.get('archive_layout') == 'unified-v1') != event_mode(s):
+            raise ValueError('切换工作台前，请在照片页点击「一键还原」，核验后再继续。')
+        if data['status'] == 'organized':
+            raise ValueError('请先在照片页点击「继续调整」。')
+        # Adjustment belongs to the existing filing journal. Never rescan it.
+        if not no_open:
+            show_review(dict(s, status='ready'))
+        print(json.dumps(dict(status='adjusting')))
+        return True
+    if data['status'] == 'scanning':
+        return False
+    if data['status'] not in vr.EDITABLE or data.get('errors'):
+        raise ValueError('请先处理未完成的整理或扫描错误。')
+    if not same and prior.get('status') in ('review','checking'):
+        raise ValueError('另一个工作台仍在复核，请先完成或暂停该任务。')
+    if prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
+        return False
+    paths, errors = workflow.scan.inventory_paths([HERE.parent])
+    if errors:
+        raise ValueError('无法核对素材清单，请检查文件夹权限。')
+    if ({str(p) for _,p in paths} != {item['path'] for item in data['items']}
+            or not all(vr.source_current(item) for item in data['items'])):
+        return False
+    candidate = prior if same else dict(s, rows={})
+    pending = inspect(candidate, final=True)
+    if candidate['status']=='blocked' or (pending and not same):
+        return False
+    if ('photos' in pending or 'finish' in pending) and not (HERE/'grids'/'index.json').is_file():
+        return False
+    if not pending:
+        for key in ('working','photo','clip','inspecting'):
+            candidate.pop(key,None)
+    if not no_open:
+        candidate['revealed'] = not event_mode(candidate)
+    publish(candidate)
+    if not no_open:
+        show_review(candidate)
+    summary(candidate,pending)
+    return True
+
+
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
-        review_step=None, focus=None, criterion=None):
+        review_step=None, focus=None, criterion=None, resume=False):
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
+    acquired = False
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
-            return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion)
+            acquired = True
+            return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion,resume)
     except BlockingIOError:
+        if command=='curate' and resume and not acquired:
+            current = load()
+            if (current.get('status')!='preparing' or current.get('desk','events')!=desk
+                    or current.get('scope')!=scope or current.get('audio')!=audio):
+                raise ValueError('工作台正在处理另一项任务，请等待进度更新。')
+            if event_mode(current) and journal.event_run(HERE) != current['run']:
+                raise ValueError('请先核对工作台的整理状态。')
+            if not no_open and (event_mode(current) or current['rows']['scan']['status']=='ready'):
+                show_review(current)
+            summary(current)
+            return 0
         if command not in ('curation-status','refresh') or pause or working:
             raise
         if command=='curation-status':
@@ -430,17 +521,22 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,review_step=None,focus=None,criterion=None):
+def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,review_step=None,focus=None,criterion=None,resume=False):
     if command=='curate':
         now=time.time()
-        if scope!='all' or vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists()):
-            if desk=='events':
-                desk='split'
+        standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
+        if resume and standalone and desk!='split':
+            raise ValueError('当前为独立视频工作台，请先核对原工作区。')
+        if desk=='events' and (scope!='all' or standalone):
+            desk='split'
         s=dict(run=secrets.token_hex(12), scope=scope, desk=desk, audio=audio, status='preparing',
                started=now, rows={}, counts={}, folder=HERE.parent.name)
         step(s,'scan',0,0,'running')
         with operations.exclusive(HERE):
-            if event_mode(s) and vr.PHOTO_STATE.is_file():
+            if resume:
+                if resume_review(s,no_open):
+                    return 0
+            elif event_mode(s) and vr.PHOTO_STATE.is_file():
                 old = journal.load(vr.PHOTO_STATE)
                 if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
                     raise ValueError('请先完成上一轮整理或还原。')
@@ -482,10 +578,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
             s.pop('working',None)
             s.pop('photo',None)
             s.pop('clip',None)
-    url=(HERE/'service.url').read_text('ascii').strip()
-    parsed=urlsplit(url)
-    if parsed.scheme!='http' or parsed.hostname!='127.0.0.1' or not parsed.port or not url.endswith('/'):
-        raise ValueError('本机选片台地址无效。')
+    url=service_address()
     try:
         if command=='curate':
             if not no_open and event_mode(s):
@@ -499,6 +592,9 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                         or sample.get('part')!=prior.get('part'))
             with vp.observe(detail if event_mode(s) else None):
                 pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
+            if resume and not pending:
+                with operations.exclusive(HERE):
+                    pending=inspect(s,final=True)
         else:
             with operations.exclusive(HERE):
                 pending=inspect(s,final=command=='open-curated')
@@ -539,6 +635,7 @@ if __name__=='__main__':
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
     parser.add_argument('--no-open',action='store_true')
+    parser.add_argument('--resume',action='store_true')
     parser.add_argument('--review-step')
     parser.add_argument('--focus',nargs='+')
     parser.add_argument('--criterion')
@@ -548,7 +645,7 @@ if __name__=='__main__':
     args=parser.parse_args()
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
-                     args.review_step,args.focus,args.criterion))
+                     args.review_step,args.focus,args.criterion,args.resume))
     except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

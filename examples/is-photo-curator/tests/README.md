@@ -7,7 +7,7 @@ This guide contains the technical verification details previously included in th
 Run from `examples/is-photo-curator` in a clean reviewed checkout. Set `REV` to the full current commit SHA and `DIR` to an isolated user skills directory.
 
 1. Plan an isolated installation with `bash setup.sh --plan --revision REV --skills-dir DIR`, then apply with the same arguments and the printed `--expect-plan TOKEN` in place of `--plan`.
-2. Open a folder containing copies or synthetic photos, select menu option 1, and check that the bundled page opens in the default browser. Review a photo, save a choice, and refresh to verify persistence.
+2. Open a folder containing copies or synthetic photos, send `1`, and check that the Classic page opens and the assistant reviews photos. Repeat with `4` for separate photo and video tabs. Review a photo, save a choice, and refresh to verify persistence.
 3. Confirm organization on the copies, then restore them and verify the original paths. Select menu option 2 and verify that setup reports reuse for the same revision or update for a newer revision.
 4. With an organized test workspace, enable retained-photo archiving and mark an ambiguous clip as independent. Confirm that the original files stay in place until **确认整理**, then check **保留照片** and **独立视频**. For a Diffusion Studio workspace, check both `path` and `source` in `assets.yml` after confirmation and after restoration.
 
@@ -117,6 +117,8 @@ Run `python3 -B -m unittest discover -s tests -p test_live_events.py` on macOS o
 With Playwright, Chrome and WebKit already available, run
 `python3 -B tests/check_live_events.py chrome` and
 `python3 -B tests/check_live_events.py webkit`.
+For a fresh-session acceptance check, use a disposable media folder as the Codex workspace. Send only `$is-photo-curator 5`. Verify the assistant launches `curate --menu 5`, reports real review batches and completes the event plan. Compare with `5，帮我按事件筛选这个文件夹` on a fresh copy. Check that `5，只打开` stops at the calendar. The scripted checks exercise launcher behavior with fixed judgments. They cannot verify a new agent's interpretation of a prompt.
+
 These use a temporary local server and synthetic media. The [calendar test](check_event_run.cjs) starts with an editable calendar and runs the actual launcher, scan, working batch, review publication, scene checks, event plan and verified handoff on two synthetic colour samples. It checks menu 5, a reload, another tab, sticky progress and thumbnail arrivals. Decisions are fixed fixture inputs. A separate mixed-media fixture
 advances a test progress record and holds the playback refresh request until
 a ready clip is playing. It checks read-only browsing, thumbnail animation,
@@ -124,7 +126,7 @@ reduced motion, responsive layout and handoff without selection or event writes.
 Its timings start with browser navigation to an existing inventory. Measure a
 fresh scan separately using the [acceptance walkthrough](../docs/live-event-preview.md).
 
-The [first visit check](check_first_open.cjs) launches option 5 before the first
+The [first visit check](check_first_open.cjs) launches the explicit viewing route (`5，只打开`) before the first
 inventory is written, reloads it and follows the real local preview button on
 three photos and a video. It verifies that only one preparation job is requested
 and no curation or event decisions are created.

@@ -59,14 +59,16 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 | Option | What it does |
 | --- | --- |
-| **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
+| **1. Smart photo selection · Classic** | Start or resume photo review, keeping Live Photo pairs together. Recommended for first use. |
 | **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
 | **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
-| **4. Open the photo and video workbench · Beta** | Review photos, videos or a mixed folder. Adjust suggested moments and save a new MP4. |
-| **5. Event Review · Beta** | Review photos, Live Photos and video by date and event. Finish events individually before organizing originals. |
+| **4. Smart photo and video selection · Beta** | Start or resume review with separate photo and video tabs. |
+| **5. Smart selection by event · Beta** | Review photos and video together by date and event. Browse provisional groups while the assistant works. |
 | **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
 
-[Watch your events take shape](docs/live-event-preview.md). Option 5 opens the calendar and shows the initial inventory. Click **生成本地预览** to follow local video preparation. For live AI review, ask **“Curate this folder using Event Review.”** Reopen the calendar to follow the same run, browse provisional groups and watch reviewed thumbnails arrive. Editing opens after verification.
+[Watch your events take shape](docs/live-event-preview.md). Select a media folder and send **`$is-photo-curator 5`**. This starts the same review as “5，帮我按事件筛选这个文件夹”. The assistant prepares previews, compares photos, reviews video and groups events. Repeating the number follows an active review, resumes missing work or opens verified results. You decide when to file originals.
+
+To browse without new AI review, say **“5, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or 4.
 
 [Follow a photo comparison](docs/live-event-preview.md#following-a-photo-comparison). The assistant holds the reported pair in order and looks at each photo in turn. A batch overview shows a contact sheet. The gesture illustrates the comparison and cannot reveal where a model is looking.
 
@@ -74,7 +76,7 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 Switching between Classic (1) and Event Review (5) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
 
-Option **1** remains the default, including basic video review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. Opening either view alone does not run AI, render playable previews or export. Check suggested moments against the original.
+Option **1** reviews photos. Independent videos remain accessible for manual review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. An explicit viewing request skips AI review, video preparation and export. Check suggested moments against the original.
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.

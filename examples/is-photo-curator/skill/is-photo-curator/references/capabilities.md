@@ -7,11 +7,9 @@ Say “帮我筛选这个文件夹” to prepare the selection before entering t
 
 Use the established photo workflow on its own. **Video Beta** and **Feedback Beta** are optional. In a mixed folder you can organize photos without preparing video previews. The confirmation defaults to leaving independent clips in place.
 
-**Choose the desk.** Option **1** opens the original photo workbench with basic
-video review. Option **4** opens the photo and video workbench · Beta. Use **4**
+**Choose the desk.** Option **1** starts or resumes Classic photo selection, including paired Live Photos. Option **4** starts or resumes photo and video selection in separate views. Use **4**
 for the player, everyday moments, sound, timing and export examples below.
-Both desks share choices, feedback and recovery. Opening **4** alone does not
-run AI or export files. In a new mixed folder, click **视频 Beta · 生成本地预览** on the photo page to generate playback copies locally. This takes time and disk space. Return via **视频 Beta** to use existing previews. During preparation, the video page shows the current stage, counts and an estimate once available. You may switch to photos and return without restarting. The page updates on its own when the task ends. Failed items stay in place. Use **重新生成预览** to retry.
+Both desks share choices, feedback and recovery. Say “4，只打开” for a viewing visit without starting AI review. On that visit, click **视频 Beta · 生成本地预览** on the photo page to generate playback copies locally. This takes time and disk space. Return via **视频 Beta** to use existing previews. During preparation, the video page shows the current stage, counts and an estimate once available. You may switch to photos and return without restarting. The page updates on its own when the task ends. Failed items stay in place. Use **重新生成预览** to retry.
 The two entry points and playback were checked with disposable folders in Chrome
 and narrow WebKit. Native Windows playback and your own media still need checking.
 
@@ -19,7 +17,7 @@ The photo and Beta video pages show folder-wide totals above the filters. Click 
 
 ## 事件整理 Beta
 
-Choose **5** to open the calendar. Photos, Live Photos and independent videos share a timeline within each event. All comparison groups are expanded. For semantic grouping, ask “按日期和事件分析这个文件夹，保留已有勾选，打开事件整理 Beta”。Opening alone only resumes the existing plan or shows preliminary time groups. Check time sources, scene boundaries and any private meaning yourself. Group completion and deferral save progress. The event library shows selections from completed events, with a local movie preview on request. The final all-files confirmation is separate. Return to options **1** or **4** for the original desks and recovery.
+Choose **5** to start or resume live event curation. Photos, Live Photos and independent videos share a timeline within each event. All comparison groups are expanded. The assistant reviews the evidence, proposes groups and opens verified results. Say “5，只打开” to browse saved or preliminary groups without new judgments. Check time sources, scene boundaries and any private meaning yourself. Group completion and deferral save progress. The event library shows selections from completed events, with a local movie preview on request. The final all-files confirmation is separate. Return to options **1** or **4** for the original desks and recovery.
 
 ## 精选素材库
 

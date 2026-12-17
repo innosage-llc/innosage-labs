@@ -28,6 +28,7 @@ ASSETS = ('activity.js', 'activity.css', 'curation.html', 'events.js', 'events.c
           'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
           'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
+MENU = {'1': ('classic', 'photos'), '4': ('split', 'all'), '5': ('events', 'all')}
 
 
 def runtime_for(root):
@@ -268,8 +269,9 @@ def main():
     parser.add_argument('--root', type=Path, default=Path.cwd())
     sub = parser.add_subparsers(dest='command', required=True)
     prepare = sub.add_parser('curate')
-    prepare.add_argument('--scope', choices=('all','photos','videos'), default='all')
-    prepare.add_argument('--desk',choices=('events','classic','split'),default='events')
+    prepare.add_argument('--menu', choices=MENU, help='Start or resume a numbered review')
+    prepare.add_argument('--scope', choices=('all','photos','videos'))
+    prepare.add_argument('--desk',choices=('events','classic','split'))
     prepare.add_argument('--visual-only', action='store_true')
     prepare.add_argument('--no-open', action='store_true')
     report = sub.add_parser('curation-status')
@@ -303,13 +305,20 @@ def main():
     batch = sub.add_parser('apply-review')
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
     args = parser.parse_args()
+    if args.command == 'curate' and args.menu and (args.scope or args.desk):
+        parser.error('--menu selects both desk and scope')
     try:
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
         runtime = runtime_for(args.root)
         if args.command in ('curate','curation-status','open-curated'):
             start(runtime,False,quiet=True)
-            flags = ['--scope',args.scope,'--desk',args.desk] if args.command=='curate' else []
+            flags = []
+            if args.command == 'curate':
+                desk, scope = MENU[args.menu] if args.menu else (args.desk or 'events', args.scope or 'all')
+                flags = ['--scope', scope, '--desk', desk]
+                if args.menu:
+                    flags.append('--resume')
             for flag in ('no_open','visual_only','pause'):
                 if getattr(args, flag, False):
                     flags.append('--'+flag.replace('_','-'))

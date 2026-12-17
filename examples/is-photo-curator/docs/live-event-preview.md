@@ -1,6 +1,6 @@
 # Watch your events take shape
 
-Choose Event Review Beta and ask Photo Curator to curate a folder. While the local desk prepares the media, browse the groups that are already available. Select a group to enlarge photos or play ready clips. Close the preview to return to the same place. When the checks finish, the desk opens for editing. No original moves until you confirm filing.
+Select a media folder and send `$is-photo-curator 5`. While the local desk prepares the media, browse the groups that are already available. Select a group to enlarge photos or play ready clips. Close the preview to return to the same place. When the checks finish, the desk opens for editing. No original moves until you confirm filing.
 
 ## What the assistant shows
 
@@ -14,16 +14,18 @@ Choose Event Review Beta and ask Photo Curator to curate a folder. While the loc
 
 | Request | What you should see |
 | --- | --- |
-| Open option 5 on a new folder | The assistant appears while the launcher reads files and creates covers. The editable calendar opens when the inventory is ready. A small folder can finish before the browser paints the first frame. |
-| Reopen an idle folder | The calendar resumes immediately. “生成本地预览” means the video still needs a playback preview. “继续筛选” resumes manual choices. |
+| `5` or `5，帮我按事件筛选这个文件夹` | Start or resume review. Watch live preparation and actual reported comparisons. Editing opens after verification. |
+| Repeat `5` | Follow the current run, resume outstanding judgments or open verified results when the inventory is unchanged. |
+| `5，只打开` on a new folder | The assistant appears during inventory. A small folder can finish before the first frame. The calendar opens for manual review. |
+| Reopen an idle folder for viewing only | The calendar resumes immediately. “生成本地预览” means the video still needs a playback preview. “继续筛选” resumes manual choices. |
 | Choose 生成本地预览 | The calendar switches to the read-only assistant, including real video stages and sampled frames as available. Other visible calendars follow the local job. Close any open preview to return to the same event after processing. |
-| Ask “5，帮我按事件筛选这个文件夹” | After checking for existing work and recovery needs, start or rejoin live curation. Keep the progress view through review and verification. |
+| Change filing layouts | With an existing round, follow the prompt for 一键还原 and verify restoration before starting the other layout. Only the owner authorizes this action. |
 
-The first visit only inventories files and creates thumbnails. The local preview button retains its existing speech setting. Neither path creates a curation run, publishes recommendations or changes selections. Show activity only for work the local server can verify. A calendar with no active task stays still.
+An explicit viewing visit only inventories files and creates thumbnails on first use. The local preview button retains its existing speech setting. Neither path creates a curation run, publishes recommendations or changes selections. Show activity only for work the local server can verify. A calendar with no active task stays still.
 
 ## Following a live review
 
-For example, ask “帮我用事件整理 Beta 筛选这个文件夹”. Opening option 5 alone resumes the desk without requesting new judgments. During a full Event Review run, an already open calendar follows the run, and option 5, a refresh or a second tab joins it. The file count describes the current step. The cards track recommendations separately from playable previews and your own decisions.
+The skill runs `curate --menu 5` for either selection prompt and continues the pending review through verification. `events` remains the calendar launcher for explicit viewing. During a full Event Review run, an already open calendar follows the run, and option 5, a refresh or a second tab joins it. The file count describes the current step. The cards track recommendations separately from playable previews and your own decisions.
 
 The assistant picks up a local thumbnail when the reported batch changes, uses the magnifier for an individual still and holds the reported pair when comparing two photos. Headphones and a waveform represent audio processing. A filmstrip represents video work. Saved recommendations can trigger a nod and checkmark. A curved flight and a brief count on the destination mark an observed change. When a card is off screen the matching destination appears beside the assistant. Scroll down for a compact progress strip and select it to return. A pause in updates leaves the last known counts visible.
 
@@ -46,7 +48,7 @@ The agent reports a real operation and optionally one or two photo IDs from its 
 
 ## Engineering contract
 
-The launcher and server read the same curation receipt. Preparation, review, checking, paused and blocked runs keep Event Review read-only. An active filing or recovery journal takes precedence. An old calendar tab cannot submit a new selection or finish a group during the run. A new run supersedes a stale progress page. Preserve the current review if verification finishes with the viewer open. Only a successful `open-curated` publishes ready for a full review.
+The launcher and server read the same curation receipt. Preparation, review, checking, paused and blocked runs keep Event Review read-only. An active filing or recovery journal takes precedence. An old calendar tab cannot submit a new selection or finish a group during the run. A new run supersedes a stale progress page. Preserve the current review if verification finishes with the viewer open. Finish outstanding review with `open-curated`. A repeat menu request can also publish ready after checking inventory membership, source metadata and the same final evidence requirements.
 
 Use `curation-status --working ID [ID ...]` for the current review batch. The [agent workflow](../skill/is-photo-curator/references/curate.md) describes the protocol. Progress is sampled. Opening a tab establishes a baseline without replaying cached decisions. Rapid updates may combine or skip flights, but counts come from the latest snapshot. There is no per-frame AI request.
 

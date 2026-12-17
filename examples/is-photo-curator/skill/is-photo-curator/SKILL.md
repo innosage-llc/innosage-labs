@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Check the installed Photo Curator version and GitHub commit, explain features, examples and test coverage, switch between Classic and Event Review Beta (切换工作台), open its menu or HTML workbench, install or update the skill, or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander. Process local workbench feedback (Beta, 处理工作台反馈) and propose targeted corrections. Review videos and screen recordings (Beta), transcribe locally when configured, surface reviewed dialogue with timestamps, match speech, ambience and UI changes with visual moments, use full-length smart playback, review paired Live Photo sound alongside stills, bookmark audiovisual moments and export checked items by event (导出精选集), browse 精选素材库 by event, make local movies (一键成片 · 回忆电影 / 精彩集锦 / 原声日记 · 一句话补充 · 处理成片要求) from selected photos and cuts, group scenes and duplicates, run 事件整理 Beta (event review, daily snapshots, 日常随拍, optional menu 5), make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Start or resume Photo Curator with 1 (Classic photos), 4 (separate photo and video tabs) or 5 (事件整理 Beta, photos and videos grouped by event and 日常随拍). Use 只打开 to browse. Check the installed version and GitHub commit, show the menu or features and tests, install or update, switch workbenches (切换工作台), or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander on macOS and Windows. Review duplicates, Live Photos, videos and screen recordings with local previews, optional local transcription, timed dialogue, sound and visual evidence. Offer smart playback, audiovisual bookmarks, reversible filing and workbench feedback (处理工作台反馈). Browse 精选素材库, export selections (导出精选集), and create movies (一键成片, 回忆电影, 精彩集锦, 原声日记, 一句话补充, 处理成片要求).
 ---
 
 # is-photo-curator
@@ -11,18 +11,28 @@ For **处理成片要求** with a 12-character code, go directly to [the open mo
 
 ## 筛选并交付 · Curate first
 
-An action takes priority over a menu number. For “5，帮我按事件筛选”, “分析这一批照片和视频” or a request to test live analysis on a folder, check for an active run and the switch safeguards below. If clear, launch `curate --desk events` directly. Do not open an idle calendar, run a separate scan, wait for the owner to generate previews or silently prepare files via individual tools first. Verify the live run is visible before continuing review. Rejoin an existing run without starting another one.
+**A bare `1`, `4` or `5` starts or resumes intelligent curation.** This includes a number after the skill name, a reply to the menu, or a number with a folder. `5` and `5，帮我按事件筛选这个文件夹` mean exactly the same thing. Use the selected or explicitly authorized media folder. If none is clear, ask for it once. Never infer a media folder from the skill location.
 
-For **帮我筛选**, **筛好后打开**, “curate this folder”, or full photo, video or event selection, use [the complete curation workflow](references/curate.md) first. Run `curate` on the authorized device. The combined event Beta shows live, read-only groups during preparation. Users can enlarge photos and play ready clips. During Event Review, report the IDs about to be inspected with `curation-status --working ID [ID ...]` per real batch and publish completed recommendations promptly. For photos, include the [actual review step](references/curate.md#照片复核的实时画面) in that command. Include `--focus ID` for an individual close look or `--focus LEFT_ID RIGHT_ID` when actually comparing a pair. Keep a grid-only review at batch scope. For videos, [report the current sheet or batch](references/curate.md#视频批次) and actual review step as it changes. Never split batches to animate them. Continue all review steps through `open-curated` before editing. Respect the desk the user chose. For the original desk run `curate --desk classic`, or `curate --desk split` for separate photo/video tabs in option 4. Keep the process running in the background and review photos first as soon as photo grids are ready. Never wait for video processing before offering the photo page. Continue with actual AI judgments, resolve pending items and check `open-curated` without disturbing a user's active selection. Default to mixed event curation when no desk or scope was specified. Preserve explicit open-only requests, targeted edits and recovery.
+After [switch and recovery checks](#switch-desks--切换工作台), use the [platform launcher](references/platforms.md) and [complete the review](references/curate.md).
+
+- **1** → `curate --menu 1` for Classic photos, including paired Live Photos. Skip independent video review.
+- **4** → `curate --menu 4` for photo and video review on separate tabs.
+- **5** → `curate --menu 5` for photos and videos together by event. Verify the live progress view. Never start with an idle calendar, a separate scan or a request to click **生成本地预览**.
+
+A successful launch prepares evidence. Continue through the actual pending AI judgments and verification in this session. Rejoin work in progress. If already verified and unchanged, open the editable result immediately. Never reset choices, move originals or export based on a menu number.
+
+Explicit limits take precedence. **只打开**, **不要分析**, **open only** or a plain request to reopen a desk without a number use the viewing routes below. Respect narrower tasks, recovery and results-only requests. A question about a number or an example is not a selection.
+
+For **帮我筛选**, **筛好后打开**, “curate this folder”, or full photo, video or event selection, use [the complete curation workflow](references/curate.md) first. Run the chosen command once on the authorized device. The combined event Beta shows live, read-only groups during preparation. Users can enlarge photos and play ready clips. During Event Review, report the IDs about to be inspected with `curation-status --working ID [ID ...]` per real batch and publish completed recommendations promptly. For photos, include the [actual review step](references/curate.md#照片复核的实时画面) in that command. Include `--focus ID` for an individual close look or `--focus LEFT_ID RIGHT_ID` when actually comparing a pair. Keep a grid-only review at batch scope. For videos, [report the current sheet or batch](references/curate.md#视频批次) and actual review step as it changes. Never split batches to animate them. Continue all review steps through `open-curated` before editing. Respect the desk the user chose. For equivalent requests by name, use the same numbered routes. For a different explicit scope follow the curation guide. On Classic and separate tabs, keep preparation running in the background and review photos as soon as grids are ready. Continue with actual AI judgments, resolve pending items and check `open-curated` without disturbing a user's active selection. Default to mixed event curation when no desk or scope was specified. Preserve explicit open-only requests, targeted edits and recovery.
 
 ## Switch desks · 切换工作台
 
-**A mode switch means editable review.** Apply this before any open-only or numbered route in an existing workspace. “5，切换到事件整理 Beta” and a bare 5 request an editable event desk. A loaded calendar in read-only mode is a failed switch. Only explicit “只看结果” requests may use `events --view-results`. Never use that flag to bypass a blocked switch.
+**A mode switch means editable review.** Apply this before any open-only or numbered route in an existing workspace. Live review is read-only until verification. A filed, read-only calendar cannot fulfill a request to switch. Only explicit “只看结果” requests may use `events --view-results`. Never use that flag to bypass a blocked switch.
 
-1. Check **当前工作台的整理状态** with [the launcher](references/platforms.md) `status` on the original root. Check live progress and pending saves. If the root is unclear, ask. If status lacks round information, inspect the current desk. Respect version and journal safeguards. An active `event_run` takes precedence for option 5, including while scanning. Launch `events` immediately to rejoin the read-only preview, even before inventory is available. Never start another run. Follow the current review through verification before declaring the switch complete. During filing or restoration show progress and wait. On failure show actual recovery options.
+1. Check **当前工作台的整理状态** with [the launcher](references/platforms.md) `status` on an existing inventory. For a new folder go straight to the requested route. Check for live work, pending saves and incompatible versions. Rejoin the same review through its numbered command, including during inventory. For a viewing request with an active `event_run`, use `events`. Follow existing work without duplicate processing or competing submissions. Before changing desks finish or safely pause an outstanding review. Wait for filing or restoration to finish. Show recovery options on failure.
 2. With `has_current_round`, a missing layout means Classic and `unified-v1` means Event Review. **When changing layouts, even during adjustment, stop before opening the target.** Open or link the current photo page (`start`) and prompt in the user's language. For example, “当前已按经典模式整理。要切换到可编辑的事件整理 Beta，请在照片页点击「一键还原」。本轮原件会回到原位，已保存的选择会保留。核验完成后我会继续切换。” Wait for the owner's click. Never invoke restore, restart, reset selections, or confirm filing yourself. If the owner declines, stay on the current desk.
 3. After restoration verify success and recheck `status` for `awaiting_visual_review` with no active round. For an already organized **same-layout** edit, prompt for **继续调整** instead and verify `adjusting`. With no round and no pending writes, proceed directly.
-4. Open Classic (1, `start`) or combined Event Review (5, `events`) on that root. Keep 4 (`next`) for separate tabs. Reuse choices and caches without rescanning or curating. Before reporting success verify the requested desk is editable via live `state` or `events` (status `awaiting_visual_review` or `adjusting`, compatible layout, event state present for 5, no curating run or pending playback job). Never test by modifying a real choice.
+4. Continue the requested numbered review above. For an explicit viewing request use `start` (Classic), `next` (separate tabs), or `events` (event calendar). Verify editability via `state` or `events` after review or adjustment. Check for `awaiting_visual_review` or `adjusting`, compatible layout, event state for 5 and no pending task. Never change a real choice to test this.
 
 ## User manual
 
@@ -33,12 +43,12 @@ language and keep the numbers visible when translating.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
-| **1. Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
-| **2. Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
-| **3. Explore features and test results** | “What can I do here?” | See examples, test results and what to check yourself. No folder needed. |
-| **4. Open the photo and video workbench · Beta** | “打开照片与视频工作台” | Try the new desk for photos, videos or both. Reuse your selections. Review suggested moments before saving. |
-| **5. 事件整理 · Beta** | “打开事件整理 Beta” | Review photos, Live Photos and videos together by day and event. Resume saved choices. |
-| **6. Check installed version** | “Check Photo Curator version” | See the installed short commit hash and its GitHub link. No folder needed. |
+| **1. 照片智能筛选 · 经典版** | “1” | 自动开始或继续筛选照片，保留实况配对。 |
+| **2. 更新 is-photo-curator** | “2” | 检查并更新已安装的技能。 |
+| **3. 功能与验证情况** | “3” | 查看使用示例、测试结果和待验证事项，无需选择文件夹。 |
+| **4. 照片与视频智能筛选 · Beta** | “4” | 自动开始或继续筛选，照片和视频分开查看。 |
+| **5. 按事件智能筛选 · Beta** | “5” | 按日期和事件一起筛选照片和视频，实时查看进度。只想浏览可说「5，只打开」。 |
+| **6. 查看已安装版本** | “6” | 查看提交短哈希和 GitHub 链接，无需选择文件夹。 |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route
@@ -84,8 +94,8 @@ Use the bundled HTML and programs on the device holding the photos. In Codex, us
 
 ## Open the photo and video workbench · Beta
 
-Option 1 and unqualified requests to open the workbench keep the classic photo view.
-For **4**, **打开照片与视频工作台** or an explicit request for the new Beta, use the
+For **1，只打开** or a plain request to open the photo desk, use `start`.
+For **4，只打开** or **打开照片与视频工作台**, use the
 same authorized folder and [platform launcher](references/platforms.md) with
 `next` instead of `start`. A new folder gets a local inventory and still thumbnails.
 Existing reviews resume without rescanning. Photos and mixed folders open on photos.
@@ -101,7 +111,7 @@ Picking moments is experimental. Check the source for context and sound.
 
 ## 事件整理 Beta · Calendar
 
-For **5**, **事件整理 Beta** or **日常随拍** alone, follow **Switch desks** above first, then use [the event workflow](references/events.md) and the [platform launcher](references/platforms.md) with `events`. Keep options 1 and 4 unchanged. On a first visit let the launcher open the browser before inventory. The assistant shows local progress and then the calendar. “生成本地预览” on an idle calendar means video preparation has not started. Never describe that screen as active AI review. Show the read-only event preview during playback and filmstrip updates. A preview alone never completes a requested mode switch. Reuse compatible copies and preserve saved choices. For an explicit selection request use `curate --desk events` and the [completion checks](references/curate.md). Only the owner finishes groups or confirms organization.
+For **5，只打开** or a request just to open the event calendar, follow **Switch desks** and use `events`. Let the launcher show the first inventory. **生成本地预览** on an idle calendar starts local playback preparation only. For **5** use `curate --menu 5` and [review the events](references/events.md) through [verification](references/curate.md). Preserve compatible playback copies and saved choices. Only the owner finishes groups or confirms organization.
 
 ## 精选素材库 · Event library
 

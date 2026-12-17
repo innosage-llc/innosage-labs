@@ -198,13 +198,8 @@ def display_time(item, path, mtime=None):
     item['time_source'] = '文件修改时间（备用，可能不是拍摄时间）'
 
 
-def scan(roots, output, previews, progress=None, previous=None):
-    roots = [Path(x).resolve(strict=True) for x in roots]
-    for i, root in enumerate(roots):
-        if not root.is_dir() or any(root == x or root in x.parents or x in root.parents for x in roots[:i]):
-            raise ValueError('文件夹重复或互相包含')
-    previews = Path(previews)
-    previews.mkdir(parents=True, exist_ok=True)
+def inventory_paths(roots):
+    """Use identical exclusions for discovery and a saved review's membership check."""
     paths = []
     errors = []
     def onerror(e): errors.append(str(e))
@@ -223,6 +218,17 @@ def scan(roots, output, previews, progress=None, previous=None):
                 if p.is_symlink() or not p.is_file():
                     continue
                 paths.append((root, p))
+    return paths, errors
+
+
+def scan(roots, output, previews, progress=None, previous=None):
+    roots = [Path(x).resolve(strict=True) for x in roots]
+    for i, root in enumerate(roots):
+        if not root.is_dir() or any(root == x or root in x.parents or x in root.parents for x in roots[:i]):
+            raise ValueError('文件夹重复或互相包含')
+    previews = Path(previews)
+    previews.mkdir(parents=True, exist_ok=True)
+    paths, errors = inventory_paths(roots)
     # Classify Live Photo companions before allowing any filing decision.
     if any(p.suffix.lower() in VIDEOS for _, p in paths):
         missing = [name for name in ('ffprobe', 'ffmpeg') if not shutil.which(name)]
