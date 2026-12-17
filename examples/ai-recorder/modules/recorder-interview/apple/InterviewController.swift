@@ -396,7 +396,7 @@ final class InterviewController: UIViewController {
       explanation.text = "Camera and mic are off."
       hint.text = "Resume each one when you’re ready."
     } else if paused {
-      heading.text = busy ? "Opening camera…" : (state.recording ? "Camera paused" : "Camera off")
+      heading.text = busy ? "Preparing…" : (state.recording ? "Camera paused" : "Camera off")
       explanation.text = busy ? nil : state.error ?? (state.mic && state.recording ? "Your mic is still recording." :
         !allowAudio ? "Microphone access is off." : state.recording ? "Mic is muted." :
         state.mic ? "Record with sound and a black picture, or turn on the camera." : "Turn on the camera or mic to record.")

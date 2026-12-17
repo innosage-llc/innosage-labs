@@ -61,7 +61,18 @@ public final class TimelineTest {
         check(stops.get() == 1, "no double cancellation after the timer catches up");
     }
 
+    private static void micEvidence() {
+        var input = new SessionTimeline.MicEvidence();
+        check(!input.included(300_000), "failed startup with only padding cannot save a black take");
+        input.accept(0, 0);
+        check(!input.included(1000), "empty reads are not mic input");
+        input.accept(SessionTimeline.captureSamples(500), 960);
+        check(!input.included(500), "a block trimmed away at stop cannot authorize a black take");
+        check(input.included(501), "a retained mic sample counts even when the signal itself is silent");
+    }
+
     public static void main(String[] args) throws Exception {
+        micEvidence();
         check(CameraDeadline.remaining(0) == 300_000 && CameraDeadline.remaining(295_000) == 5000
                 && CameraDeadline.remaining(305_000) == 0, "resume uses only the original remaining budget");
         var stopped = new java.util.concurrent.CountDownLatch(1);

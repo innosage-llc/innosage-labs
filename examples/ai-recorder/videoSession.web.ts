@@ -31,6 +31,7 @@ export class VideoSession {
   private selected: Partial<Record<Input, string>> = {};
   private generation = 0;
   private opening?: AbortController;
+  openingCamera = false;
   private screenPreview?: HTMLVideoElement;
   releasing = false;
   private closingCamera?: MediaStreamTrack;
@@ -61,6 +62,7 @@ export class VideoSession {
     this.setPreview();
     ++this.generation;
     this.opening?.abort();
+    this.openingCamera = false;
     this.closingCamera = undefined;
     this.releasing = false;
     this.busy = false;
@@ -91,6 +93,12 @@ export class VideoSession {
     this[input]?.stop();
     this[input] = track;
     this.selected[input] = track.getSettings().deviceId;
+    // Never keep a "Camera paused" promise on screen while a newly
+    // consented camera is delivering frames to the encoder.
+    if (input === 'camera' && this.openingCamera) {
+      this.openingCamera = false;
+      this.changed();
+    }
     const ready = this.connect(input);
     track.onended = () => {
       if (this[input] !== track) return;
@@ -223,6 +231,7 @@ export class VideoSession {
     const token = ++this.generation;
     const id = deviceId ?? this.selected[kind];
     const constraint = id ? { deviceId: { exact: id } } : {};
+    this.openingCamera = kind === 'camera' && !old;
     this.busy = true;
     this.changed();
     try {
@@ -238,14 +247,18 @@ export class VideoSession {
         await this.turnOff(kind, track);
         throw Error('Device did not supply a frame');
       }
-      await this.listDevices();
+      // The device list is optional; finishing it must not gate live controls.
+      void this.listDevices();
     } catch {
       if (token === this.generation) {
         this.selected[kind] = undefined;
         this.error = (kind === 'mic' ? 'Microphone' : 'Camera') + ' unavailable. Check permissions and try again.';
       }
     } finally {
-      if (token === this.generation) { this.busy = false; this.changed(); }
+      if (token === this.generation) {
+        this.openingCamera = this.busy = false;
+        this.changed();
+      }
     }
   }
 

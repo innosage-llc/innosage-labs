@@ -59,8 +59,21 @@ public final class InterviewStoreTest {
             var newerAudio = wave(new File(newer, "speech.wav"), 3000);
             rejects(() -> store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false));
             check(!store.canRetry(newer, newerAudio, 3000, List.of(), SECOND), "zero-clip journal cannot be retried");
-            // Explicit camera-off entry, unlike an older failed camera take, is recoverable.
-            store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false, true);
+            // Start on black, receive PCM, fail the first bind before a writer
+            // exists, and stop. A late callback cannot reopen the camera.
+            var gate = new CameraGate();
+            var pcm = new SessionTimeline.MicEvidence();
+            check(gate.canBegin(false, true), "mic-only take can start");
+            boolean startedBlack = !gate.wanted();
+            check(!store.canRetry(newer, newerAudio, 3000, List.of(), SECOND, startedBlack && pcm.included(3000)),
+                    "an armed microphone with only synthetic silence cannot recover");
+            pcm.accept(2400, 960);
+            int opening = gate.open(true);
+            check(opening >= 0, "attempt to resume the camera");
+            gate.stop();
+            gate.closed();
+            check(!gate.accepts(opening), "failed bind stays closed");
+            store.writeReady(newer, newerAudio, 3000, List.of(), SECOND, false, startedBlack && pcm.included(3000));
             check(new File(draft, "ready.bin").setLastModified(1000), "older journal");
             var black = new InterviewStore(files).recover();
             check(black != null && black.id.equals(SECOND) && black.clips.isEmpty()

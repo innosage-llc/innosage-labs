@@ -26,6 +26,7 @@ type Snapshot = {
   preview: boolean;
   cameraBusy: boolean;
   note: string;
+  warning: string;
   canRetry: boolean;
   committedId: string | null;
   committedDurationMs: number;
@@ -58,7 +59,7 @@ const AndroidCameraPreview = native?.enabled
 const initial: Snapshot = {
   phase: 'idle', sensorEpoch: 0, elapsedMs: 0, camera: 'Off', mic: 'Off', preview: false,
   failureId: null, failureMessage: null,
-  cameraBusy: false, note: '', canRetry: false, committedId: null, committedDurationMs: 0,
+  cameraBusy: false, note: '', warning: '', canRetry: false, committedId: null, committedDurationMs: 0,
 };
 const cam = PermissionsAndroid.PERMISSIONS.CAMERA;
 const mic = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
@@ -373,7 +374,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         ? 'Record with sound and a black picture, or turn on the camera.'
         : 'Turn on the camera or mic to record.'}</Text> : null}
   </View> : null;
-  const displayNote = notice || (!live ? snapshot.note : '');
+  const displayNote = notice || (live ? snapshot.warning : snapshot.note);
 
   const immersive = visible ? saving || recovering ? <View testID="interview-save-screen" style={[
     styles.finish, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 24, backgroundColor: palette.background },

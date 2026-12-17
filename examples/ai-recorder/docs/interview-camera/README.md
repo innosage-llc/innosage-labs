@@ -97,6 +97,19 @@ python3 modules/recorder-interview/host-tests/verify_export.py fixture.mp4 10.17
 
 Use synthetic material. Test audio-only capture and its automatic Library handoff before selecting the camera. Check portrait and landscape, then save a second take; cold-open the Library and play the earlier item. Film a dummy A card, pause and wait for Camera off, change to B, resume, then save. Check that playback and seeking show A, a truly black elapsed interval, and B. Check that muting while the camera is off adds silence without shrinking the timeline, and that background/return does not reopen either input. Use a hand clap or simultaneous visual/audio cue on both sides of the gap to gauge A/V alignment, and verify small text at arm's length. Emulators exercise app wiring and decoded output, not physical sensor-release latency or microphone fidelity.
 
+### Android failed camera activation
+
+On a disposable Android emulator with a front camera only
+(`-camera-back none -camera-front emulated`), start from **Add camera**.
+Allow the mic, leave the camera off, start, then tap **Resume camera**.
+If prompted, grant camera permission and tap **Resume camera** again.
+The missing rear camera must produce a warning, not stop the take.
+Check that the timer advances with the mic on, then stop and verify the
+full black interval in the exported MP4 with the decoder above. A failed
+writer is not a missing camera: corrupt segments must still fail closed.
+A black-only recording also requires actual mic samples, not silence
+padded after an input failure. Genuine silence from the mic is valid.
+
 ### Temporary Staging subtitle bridge for a v68 installation
 
 The local-only preview does not have a Free transcription gateway. For the

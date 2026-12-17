@@ -15,7 +15,7 @@ import java.util.Arrays;
 final class MicrophoneTrack {
     interface Listener {
         void micState(String state);
-        void finished(File wave, String error);
+        void finished(File wave, String error, boolean hasMicInput);
     }
 
     private static final int RATE = SessionTimeline.AUDIO_RATE;
@@ -72,6 +72,7 @@ final class MicrophoneTrack {
         var pcm = new short[CHUNK];
         var bytes = new byte[CHUNK * 2];
         long samples = 0L;
+        var input = new SessionTimeline.MicEvidence();
         try (RandomAccessFile wave = new RandomAccessFile(file, "rw")) {
             wave.setLength(0);
             wave.write(new byte[44]);
@@ -146,6 +147,8 @@ final class MicrophoneTrack {
                     }
                     count = (int) Math.min(count, MAX_SAMPLES - samples);
                     if (request == active && snapshot.enabled && beforeDeadline()) {
+                        // Digital silence is valid input. Never count synthetic zero fill.
+                        input.accept(samples, count);
                         for (int i = 0; i < count; ++i) {
                             bytes[2 * i] = (byte) pcm[i];
                             bytes[2 * i + 1] = (byte) (pcm[i] >>> 8);
@@ -176,7 +179,8 @@ final class MicrophoneTrack {
             Arrays.fill(bytes, (byte) 0);
             state(request, "Off");
             String error = terminalError;
-            main.post(() -> listener.finished(file, error));
+            boolean hasMicInput = error == null && input.included(finishMs);
+            main.post(() -> listener.finished(file, error, hasMicInput));
         }
     }
 

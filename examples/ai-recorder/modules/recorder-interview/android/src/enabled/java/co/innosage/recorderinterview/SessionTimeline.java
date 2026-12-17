@@ -34,6 +34,16 @@ final class SessionTimeline {
                 && (count <= 0 || !livePcmContinuous(written, nowMs));
     }
 
+    // Only accepted AudioRecord samples count. Padding, muted intervals and
+    // an open microphone with no reads cannot establish a valid black take.
+    static final class MicEvidence {
+        private long firstSample = Long.MAX_VALUE;
+        void accept(long offset, int count) {
+            if (count > 0 && offset >= 0) firstSample = Math.min(firstSample, offset);
+        }
+        boolean included(long durationMs) { return firstSample < captureSamples(durationMs); }
+    }
+
     static Segment capturedClip(File file, long startMs, long recordedMs, long cutMs) {
         long endMs = Math.min(captureMillis(cutMs), startMs + recordedMs);
         return startMs >= 0 && startMs < endMs ? new Segment(file, startMs, endMs) : null;

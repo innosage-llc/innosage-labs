@@ -25,7 +25,7 @@ final class InterviewStore {
     private static final String READY = "ready.bin", STAGING = "ready.pending", SPEECH = "speech.wav";
     private static final int MAGIC = 0x52434431; // RCD1
     // Explicitly armed microphone-only take. Never reinterpret empty RCD1 journals as intentional.
-    private static final int BLACK_ONLY = 0x52434231; // RCB1
+    private static final int BLACK_ONLY = 0x52434232; // RCB2: accepted live PCM precedes final cut.
     private static final int MAX_CLIPS = 999;
     // Keep valid legacy manifests readable, including their original timeline.
     private static final long MAX_DURATION_MS = 305_000, MAX_MANIFEST_BYTES = 64 * 1024;
@@ -87,8 +87,8 @@ final class InterviewStore {
     }
 
     void writeReady(File directory, File audio, long durationMillis, List<SessionTimeline.Segment> clips,
-            String id, boolean portrait, boolean startedBlack) throws IOException {
-        validate(directory, audio, durationMillis, clips, id, startedBlack);
+            String id, boolean portrait, boolean blackOnlyAllowed) throws IOException {
+        validate(directory, audio, durationMillis, clips, id, blackOnlyAllowed);
         File pending = new File(directory, STAGING), ready = new File(directory, READY);
         if (Files.exists(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             require(regular(pending) && pending.delete(), "Unsafe interview manifest staging");
@@ -171,9 +171,9 @@ final class InterviewStore {
     }
 
     boolean canRetry(File directory, File audio, long duration, List<SessionTimeline.Segment> clips, String id,
-            boolean startedBlack) {
+            boolean blackOnlyAllowed) {
         try {
-            validate(directory, audio, duration, clips, id, startedBlack);
+            validate(directory, audio, duration, clips, id, blackOnlyAllowed);
             return true;
         } catch (IOException | SecurityException incomplete) {
             return false;
@@ -204,10 +204,10 @@ final class InterviewStore {
     }
 
     private void validate(File directory, File audio, long duration, List<SessionTimeline.Segment> clips,
-            String id, boolean startedBlack) throws IOException {
+            String id, boolean blackOnlyAllowed) throws IOException {
         require(ownsDraft(directory) && matches(SAVED, id) && id.endsWith(".mp4"), "Invalid interview draft or identity");
         require(ownedSource(directory, audio, SPEECH), "Invalid interview audio");
-        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && (startedBlack || !clips.isEmpty())
+        require(duration > 0 && duration <= MAX_DURATION_MS && clips != null && (blackOnlyAllowed || !clips.isEmpty())
                         && clips.size() <= MAX_CLIPS,
                 "Invalid interview timeline");
         // MicrophoneTrack writes this exact mono PCM header only after all

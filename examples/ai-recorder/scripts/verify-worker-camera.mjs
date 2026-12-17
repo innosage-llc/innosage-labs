@@ -29,8 +29,12 @@ async function fixture(context, legacy = false) {
   });
   await page.addInitScript(legacy => {
     const media = Object.getPrototypeOf(navigator.mediaDevices);
-    media.enumerateDevices = async () => [];
+    media.enumerateDevices = async () => {
+      if (window.holdList) await new Promise(resolve => { window.releaseList = resolve; });
+      return [];
+    };
     media.getUserMedia = async (constraints = { audio: true, video: true }) => {
+      if (window.holdOpen && constraints.video) await new Promise(resolve => { window.releaseOpen = resolve; });
       const audio = new AudioContext();
       const tone = audio.createOscillator();
       const dest = audio.createMediaStreamDestination();
@@ -128,6 +132,30 @@ try {
   assert(pcm.length >= 16000 && new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2).some(s => Math.abs(s) > 100));
   await black.page.close();
   console.log('PASS WebKit camera never opened, black picture with audible tone');
+  for (const latePermission of [false, true]) {
+    const { page, button } = await fixture(context);
+    await button('Preview camera').click();
+    await page.evaluate(() => { window.releasePause = () => {}; window.holdOpen = window.holdList = true; });
+    await button('Start recording').click();
+    await button('Resume camera').click();
+    await page.waitForFunction(() => !!window.releaseOpen);
+    await page.getByText('Opening camera…', { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await page.getByText(/will be black/).count(), 0);
+    if (!latePermission) {
+      await page.evaluate(() => window.releaseOpen());
+      await page.waitForFunction(() => !!window.releaseList);
+      await button('Pause camera').waitFor({ timeout: 2000 });
+      assert.equal(await page.getByText('Camera paused', { exact: true }).count(), 0);
+    }
+    await page.waitForTimeout(800);
+    await button('Stop and save recording').click();
+    await button('Download video').waitFor();
+    await page.evaluate(late => late ? window.releaseOpen() : window.releaseList(), latePermission);
+    await page.waitForFunction(() => window.latest?.readyState === 'ended');
+    assert.equal(await button('Pause camera').count(), 0);
+    await page.close();
+  }
+  console.log('PASS mobile pending resume, delayed device list, Stop disarms late camera grants');
   const { page, button } = await fixture(context);
   await button('Preview camera').click();
   await button('Open camera').click();

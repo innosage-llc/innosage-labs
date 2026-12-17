@@ -151,7 +151,7 @@ function InputAction({ s, kind }: { s: VideoSession; kind: 'mic' | 'camera' }) {
     : on ? 'Mute mic' : 'Unmute mic';
   return <button className="capture-input" aria-label={text} disabled={!s.canToggle(kind)} onClick={() => void s.input(kind)}>
     {s.mobile && <Glyph icon={kind} off={!on} />}{text}
-    {s.mobile && <small>{camera ? 'Camera' : 'Mic'} {on ? 'on' : 'off'}</small>}
+    {s.mobile && <small>{camera ? 'Camera' : 'Mic'} {camera && s.openingCamera ? 'opening' : on ? 'on' : 'off'}</small>}
   </button>;
 }
 
@@ -165,6 +165,11 @@ function Transport({ s }: { s: VideoSession }) {
 
 function Camera({ s }: { s: VideoSession }) {
   const stopped = s.stage === 'lost';
+  if (s.openingCamera) return <Preview label="Camera preview">
+    <Glyph icon="camera" />
+    <strong>Opening camera…</strong>
+    <span>{s.active ? 'Recording will resume as soon as the camera opens.' : 'Waiting for the camera.'}</span>
+  </Preview>;
   return <Preview track={s.camera} label="Camera preview">
     <Glyph icon="camera" off />
     <strong>{s.releasing ? 'Stopping camera…' : stopped || (!s.active && s.mobile) ? 'Camera off' : !s.active ? 'Camera unavailable' : 'Camera paused'}</strong>
@@ -218,12 +223,12 @@ function DualPreview({ s }: { s: VideoSession }) {
         </div>
       </section>
       <section>
-        <h2><Glyph icon="camera" />Camera<small>{s.active && !s.camera ? 'Paused' : live ? 'Recording' : 'Preview'}</small></h2>
+        <h2><Glyph icon="camera" />Camera<small>{s.openingCamera ? 'Opening' : s.active && !s.camera ? 'Paused' : live ? 'Recording' : 'Preview'}</small></h2>
         <Camera s={s} />
         {s.active ? <>
           <div className="capture-line">
-            <Glyph icon="camera" /><div><strong>{s.releasing ? 'Stopping camera…' : s.camera ? 'Camera on' : lost ? 'Camera off' : 'Camera paused'}</strong>
-              <p>{lost ? 'Paused' : s.camera ? 'Recording' : 'Black video'}</p></div>
+            <Glyph icon="camera" /><div><strong>{s.releasing ? 'Stopping camera…' : s.openingCamera ? 'Opening camera…' : s.camera ? 'Camera on' : lost ? 'Camera off' : 'Camera paused'}</strong>
+              <p>{lost ? 'Paused' : s.openingCamera ? 'Starting' : s.camera ? 'Recording' : 'Black video'}</p></div>
             {!lost && <InputAction s={s} kind="camera" />}
           </div>
           <div className="capture-line">
