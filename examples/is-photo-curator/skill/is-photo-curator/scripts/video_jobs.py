@@ -23,6 +23,12 @@ def _snapshot(label, row, started, **extra):
     return out
 
 
+def local_active():
+    """A calendar in another tab only needs to know when to attach."""
+    with _guard:
+        return bool(_job.get('active') or vr.preparation_progress()['active'])
+
+
 def status():
     with _guard:
         if _job.get('active'):

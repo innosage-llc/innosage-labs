@@ -264,7 +264,7 @@ window.eventActivity = function(root, panel, run='') {
       }
       destinationFor(groups.find(g=>g.items.some(i=>i.id===current.id)));
     }else if(!photo){
-      picture(print,run?null:Array.from(previous.values()).find(i=>i.poster&&i.video));
+      picture(print,run||mode==='discover'?null:Array.from(previous.values()).find(i=>i.poster&&i.video));
     }
     message.textContent=phase;
     cards.querySelectorAll('.ac-card').forEach((card,i)=>{
@@ -354,7 +354,7 @@ window.eventActivity = function(root, panel, run='') {
       details.append(el('small','',g.day),el('b','',g.title),el('small','',g.items.length+' 项'+
         (videos.length?' · 视频 '+ready+' / '+videos.length+' 可播放':'')));
       const reviewed=g.items.filter(i=>i.reviewed).length;
-      card.dataset.state=failed?'待复核':!run?(ready===videos.length?'预览就绪':'预览准备中'):
+      card.dataset.state=failed?'待复核':!run&&mode==='discover'?'正在读取':!run?(ready===videos.length?'预览就绪':'预览准备中'):
         reviewed===g.items.length?'建议已就绪':reviewed?'分析中':'等待分析';
       const stats=el('div','ac-stats');
       stats.append(el('span','ac-state',card.dataset.state));
@@ -535,7 +535,7 @@ window.eventActivity = function(root, panel, run='') {
     art.classList.toggle('listening',mode==='sound');
     compact.textContent=pinText.textContent=waiting?'等待视频进度更新':phase+(pct?' · '+pct:'');
     headline.textContent=reviewing&&stale?'视频复核 · 暂无新结果':mode==='hold'?(stale||waiting?'等待进度更新':'进度已保留'):
-      mode==='group'?label:run?'正在整理你的回忆':'正在更新视频预览';
+      mode==='group'?label:options.title||(run?'正在整理你的回忆':'正在更新视频预览');
     counter.textContent=pinCount.textContent=total?prefix+' '+done+' / '+total+' 项':mode==='hold'?'等待继续':'正在读取';
     for(const bar of [meter,pinMeter]){
       if(total){bar.max=total;bar.value=done}

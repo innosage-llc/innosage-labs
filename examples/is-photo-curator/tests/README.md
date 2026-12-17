@@ -124,6 +124,11 @@ reduced motion, responsive layout and handoff without selection or event writes.
 Its timings start with browser navigation to an existing inventory. Measure a
 fresh scan separately using the [acceptance walkthrough](../docs/live-event-preview.md).
 
+The [first visit check](check_first_open.cjs) launches option 5 before the first
+inventory is written, reloads it and follows the real local preview button on
+three photos and a video. It verifies that only one preparation job is requested
+and no curation or event decisions are created.
+
 The [photo comparison check](check_photo_focus.cjs) reports a 30-photo batch,
 a specific pair, a scene check in reverse order, a single photo and confirmation.
 It checks the eyes, scan beam and raised photo together on both sides.

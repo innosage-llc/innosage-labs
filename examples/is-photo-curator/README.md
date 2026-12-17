@@ -66,7 +66,7 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | **5. Event Review · Beta** | Review photos, Live Photos and video by date and event. Finish events individually before organizing originals. |
 | **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
 
-[Watch your events take shape](docs/live-event-preview.md). During analysis, choose 5 or reopen the calendar to follow the same run. Browse provisional groups, watch reviewed thumbnails arrive and check progress while scrolling. Editing opens after verification.
+[Watch your events take shape](docs/live-event-preview.md). Option 5 opens the calendar and shows the initial inventory. Click **生成本地预览** to follow local video preparation. For live AI review, ask **“Curate this folder using Event Review.”** Reopen the calendar to follow the same run, browse provisional groups and watch reviewed thumbnails arrive. Editing opens after verification.
 
 [Follow a photo comparison](docs/live-event-preview.md#following-a-photo-comparison). The assistant holds the reported pair in order and looks at each photo in turn. A batch overview shows a contact sheet. The gesture illustrates the comparison and cannot reveal where a model is looking.
 

@@ -58,6 +58,36 @@ body{background:#f6f9f7;color:#192e23}
  const busy=r=>r?.status==='running';
  let stopped=false, activity;
 
+ // The launcher owns this inventory. Follow it without creating a review
+ // receipt or loading the playback editor before the first progress paint.
+ if(run===null){
+  document.title='正在读取素材 · InnoSage 选片台';
+  const panel=make('div','panel',''), note=make('p','','可以先浏览暂定分组。清单完成后自动打开日历。');
+  panel.append(note);
+  activity=window.eventActivity(ref('prep'),panel);
+  const show=scan=>{
+   activity.progress(null,scan.posters?'正在生成视频封面':'正在读取照片和视频',{
+     mode:'discover',title:'正在建立素材清单',prefix:scan.posters?'封面':'已读取',done:scan.done,total:scan.total});
+   activity.refresh();
+  };
+  const inventory=async()=>{
+   try{
+    const response=await fetch(location.pathname+'events',{cache:'no-store'});
+    const data=await response.json();
+    if(response.ok&&data.initial_scan)show(data.initial_scan);
+    else if(response.ok||response.status===409){
+     note.textContent=response.ok?'正在打开事件日历…':'正在核对素材清单…';
+     activity.progress(null,note.textContent,{mode:'group'});
+     return activity.complete(id=>location.replace(location.pathname+paths.all+(id?'&focus='+encodeURIComponent(id):'')));
+    }else throw Error();
+   }catch{activity.progress(null,'正在重新连接本机…',{mode:'hold'})}
+   setTimeout(inventory,800);
+  };
+  show({});
+  inventory();
+  return;
+ }
+
  function draw(s){
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);

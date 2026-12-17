@@ -244,6 +244,8 @@ def prepare_mixed(progress=None, *, inspecting=None):
                          if op['state'] == 'moved'}
         _report_progress(0, len(sources), 0)
         try:
+            if progress:
+                progress(0, len(sources), 0)
             state = analyze_sources(sources, previous, locations, progress=progress or _report_progress, inspecting=inspecting)
         finally:
             if _progress['active']:

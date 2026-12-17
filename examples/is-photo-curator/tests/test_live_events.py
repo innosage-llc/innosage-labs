@@ -2,6 +2,7 @@
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -18,6 +19,31 @@ class LiveEventsTest(unittest.TestCase):
         journal.save(self.progress, dict(run='test', scope='all', desk='events', rows={},
                                          status='review', counts={}))
         self.route = 'event-activity?run=test'
+
+    def test_first_event_open_shows_inventory_without_starting_curation(self):
+        d = self.desk
+        self.progress.unlink()
+        d.state.unlink()
+        launcher = test_feedback.workspace
+        def first(url):
+            self.assertEqual(url, d.url+'?next=1&events=1')
+            self.assertFalse(d.state.exists())
+            self.assertEqual(d.api('events'), dict(status='scanning',
+                             initial_scan=dict(posters=False,done=0,total=0)))
+            self.assertEqual(d.api('event-run'), dict(run=None,preview=False))
+            return True
+        with patch.object(launcher.webbrowser,'open',side_effect=first) as opened:
+            launcher.start(d.runtime, True, events=True, quiet=True)
+            opened.assert_called_once()
+        self.assertNotIn('initial_scan', d.api('events'))
+        before = d.state.read_bytes()
+        self.assertFalse(journal.load(d.state)['analysis_complete'])
+        with patch.object(launcher.webbrowser,'open') as opened:
+            launcher.start(d.runtime, True, events=True, quiet=True)
+            opened.assert_called_once_with(d.url+'?next=1&events=1')
+        self.assertEqual(d.state.read_bytes(), before)
+        self.assertFalse(self.progress.exists())
+        self.assertFalse((d.runtime/'event-progress.json').exists())
 
     def test_scan_review_and_plan_without_writes(self):
         d = self.desk

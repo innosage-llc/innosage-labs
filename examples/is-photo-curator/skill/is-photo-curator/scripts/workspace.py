@@ -143,7 +143,7 @@ def migrate_state(runtime):
                               'items': [], 'groups': [], 'errors': []})
 
 
-def next_page(runtime):
+def next_page(runtime, *, before_scan=None):
     """Route from the existing inventory. Never rebuild a review just to switch desks."""
     state = runtime / STATE_FILENAME
     standalone = runtime / 'video-review.json'
@@ -162,8 +162,20 @@ def next_page(runtime):
                 guard_parent(runtime.parent.parent)
             except ValueError as error:
                 raise RuntimeError('此目录已有上级整理记录，请从原工作区打开。') from error
-        result = subprocess.run([sys.executable, '-B', os.fspath(runtime / 'workflow.py'), 'scan'],
-                                cwd=runtime, stdout=sys.stderr)
+        def inventory():
+            return subprocess.run([sys.executable, '-B', os.fspath(runtime / 'workflow.py'), 'scan'],
+                                  cwd=runtime, stdout=sys.stderr)
+        if before_scan:
+            # Let the first calendar follow the real inventory before even the
+            # first scan snapshot exists. A crash releases the OS lock.
+            lock = runtime / 'event-inventory.lock'
+            if is_link(lock):
+                raise RuntimeError('素材清单进度位置异常。')
+            with file_lock(lock, wait=True):
+                before_scan()
+                result = inventory()
+        else:
+            result = inventory()
         if result.returncode:
             raise RuntimeError('未能建立本地素材清单，请检查扫描提示。')
     try:
@@ -224,7 +236,12 @@ def start(runtime, open_browser, *, next_desk=False, events=False, view_results=
             if view_results and not (runtime / STATE_FILENAME).exists():
                 raise RuntimeError('当前没有已整理的只读结果。')
             run = journal.event_run(runtime) if events and not view_results else None
-            query = '?curating=' + run if run else next_page(runtime)
+            def show_inventory():
+                nonlocal open_browser
+                if webbrowser.open(url + '?next=1&events=1'):
+                    open_browser = False
+            query = '?curating=' + run if run else next_page(
+                runtime, before_scan=show_inventory if events and open_browser else None)
             if events and not run:
                 if not (runtime / STATE_FILENAME).exists():
                     raise RuntimeError('当前为独立视频工作台，请先核对原工作区。')

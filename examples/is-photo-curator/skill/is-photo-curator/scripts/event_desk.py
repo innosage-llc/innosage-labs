@@ -375,6 +375,24 @@ def live_clip(key):
     return live_player(item, review) if item else None
 
 
+def initial_scan():
+    """Expose only counts during a first calendar inventory, including helper startup."""
+    from platform_io import file_lock
+    lock = vr.HERE / 'event-inventory.lock'
+    if is_link(lock) or not lock.is_file():
+        return None
+    try:
+        with file_lock(lock):
+            return None
+    except BlockingIOError:
+        data = local(vr.PHOTO_STATE)
+        if data.get('current_round') or data.get('status') not in (None, 'scanning', 'awaiting_visual_review'):
+            return None
+        posters = data.get('status') == 'awaiting_visual_review'
+        row = local(vr.HERE / 'video-preview-progress.json') if posters else data
+        return dict(posters=posters, done=row.get('done', 0), total=row.get('total', 0))
+
+
 def desk(data):
     import video_context
     if data['status'] not in (*vr.EDITABLE, 'organized'):

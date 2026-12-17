@@ -10,6 +10,17 @@ Choose Event Review Beta and ask Photo Curator to curate a folder. While the loc
 - A thumbnail landing in a card represents a change in the virtual view. It never authorizes a file move. Unavailable clips stay pending. Screenshots, screen recordings and uncertain clips retain their separate handling on the review desk.
 - Pause motion without pausing the job. Reduced motion and background tabs skip decorative movement. Selecting a group takes precedence over animation.
 
+## Opening the calendar and starting work
+
+| Request | What you should see |
+| --- | --- |
+| Open option 5 on a new folder | The assistant appears while the launcher reads files and creates covers. The editable calendar opens when the inventory is ready. A small folder can finish before the browser paints the first frame. |
+| Reopen an idle folder | The calendar resumes immediately. “生成本地预览” means the video still needs a playback preview. “继续筛选” resumes manual choices. |
+| Choose 生成本地预览 | The calendar switches to the read-only assistant, including real video stages and sampled frames as available. Other visible calendars follow the local job. Close any open preview to return to the same event after processing. |
+| Ask “5，帮我按事件筛选这个文件夹” | After checking for existing work and recovery needs, start or rejoin live curation. Keep the progress view through review and verification. |
+
+The first visit only inventories files and creates thumbnails. The local preview button retains its existing speech setting. Neither path creates a curation run, publishes recommendations or changes selections. Show activity only for work the local server can verify. A calendar with no active task stays still.
+
 ## Following a live review
 
 For example, ask “帮我用事件整理 Beta 筛选这个文件夹”. Opening option 5 alone resumes the desk without requesting new judgments. During a full Event Review run, an already open calendar follows the run, and option 5, a refresh or a second tab joins it. The file count describes the current step. The cards track recommendations separately from playable previews and your own decisions.

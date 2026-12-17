@@ -223,9 +223,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path=parts.path; base='/'+TOKEN+'/'
         if path==base:
             query = parse_qs(parts.query, keep_blank_values=True)
+            inventory = False
             if query.get('events') == ['1'] and 'library' not in query and 'curating' not in query:
                 try:
+                    import event_desk
                     run = journal.event_run(HERE)
+                    inventory = not run and event_desk.initial_scan() is not None
                 except (OSError, ValueError, TypeError):
                     return self.send_error(503)
                 if run:
@@ -234,10 +237,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header('Cache-Control', 'no-store')
                     self.end_headers()
                     return
-            if 'curating' in query:
+            if 'curating' in query or inventory:
                 header = (ASSETS/'review_v2.html').read_bytes().split(b'</header>',1)[0]
                 page = header.replace('照片审核台'.encode(),'选片台'.encode())+b'</header>'
-                page += (ASSETS/'curation.html').read_bytes()
+                # Paint the progress view in the initial document. A cold browser
+                # can defer execution of a separate script past the entire scan.
+                page += (ASSETS/'curation.html').read_bytes().replace(
+                    b'<script src="activity.js"></script>',
+                    b'<script>' + (ASSETS/'activity.js').read_bytes() + b'</script>')
                 return self.send_bytes(200,page,'text/html; charset=utf-8')
             player = b''
             if query.get('video') == ['1']:
@@ -265,7 +272,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_bytes(200,page,'text/html; charset=utf-8')
         if path == base + 'event-run':
             try:
-                return self.respond(200, {'run': journal.event_run(HERE)})
+                import video_jobs
+                return self.respond(200, {'run': journal.event_run(HERE), 'preview': video_jobs.local_active()})
             except (OSError, ValueError, TypeError):
                 return self.respond(503, {})
         if path == base + 'curation-progress':
@@ -311,6 +319,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == base + 'events':
             import event_desk
             try:
+                scan_progress = event_desk.initial_scan()
+                if scan_progress is not None:
+                    return self.respond(200, dict(status='scanning', initial_scan=scan_progress))
                 with LOCK:
                     if not STATE.is_file():
                         return self.respond(409, {'error':'请先打开事件整理并建立素材清单。'})

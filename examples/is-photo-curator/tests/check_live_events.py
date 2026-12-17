@@ -5,8 +5,46 @@ import shutil
 import subprocess
 import sys
 import time
+from unittest.mock import patch
 
 from test_feedback import FeedbackTest, journal, workspace
+
+
+def check_first_open(engine):
+    """Hold the launch callback until the browser sees the pre-inventory stage."""
+    desk = FeedbackTest()
+    try:
+        desk.setUp()
+        desk.state.unlink()
+        for i in range(3):
+            shutil.copy2(desk.root / f'p{i%2}.jpg', desk.root / f'2026121{i+1}_070000.jpg')
+        for i in range(2):
+            (desk.root / f'p{i}.jpg').unlink()
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=15',
+                        '-t', '20', '-c:v', 'libx264', '-preset', 'ultrafast',
+                        str(desk.root / '20261211_072000.mp4')], check=True)
+        marker = desk.runtime / 'browser-ready'
+        with subprocess.Popen(['node', str(Path(__file__).with_name('check_first_open.cjs')), engine],
+                              stdin=subprocess.PIPE, text=True) as browser:
+            def opened(url):
+                assert url == desk.url + '?next=1&events=1'
+                browser.stdin.write(json.dumps(dict(url=url, marker=str(marker))))
+                browser.stdin.close()
+                deadline = time.monotonic() + 45
+                while not marker.exists():
+                    assert time.monotonic() < deadline and browser.poll() is None
+                    time.sleep(.05)
+                return True
+            with patch.object(workspace.webbrowser, 'open', side_effect=opened) as reveal:
+                workspace.start(desk.runtime, True, events=True, quiet=True)
+                reveal.assert_called_once()
+            assert browser.wait(timeout=90) == 0
+        state = journal.load(desk.state)
+        assert not state['analysis_complete'] and state['video_review']['items'][0].get('analysis')
+        assert not (desk.runtime / 'curation-progress.json').exists()
+        assert not (desk.runtime / 'event-progress.json').exists()
+    finally:
+        desk.doCleanups()
 
 
 def check_photos(engine):
@@ -35,6 +73,7 @@ def check_photos(engine):
 def check(engine):
     if engine not in ('chrome', 'webkit'):
         raise SystemExit('Choose chrome or webkit')
+    check_first_open(engine)
     check_photos(engine)
     desk = FeedbackTest()
     try:

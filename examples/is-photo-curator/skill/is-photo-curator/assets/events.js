@@ -159,13 +159,12 @@
     if(location.hash==='#extras'&&extrasOpen===undefined)requestAnimationFrame(()=>details.scrollIntoView());
   }
   function videoWait(){
-    const p=model.video.preparation, box=el('div','');
-    if(p?.active)showVideoPreparation(p,box);
-    else{
-      box.className=p?.error?'notice error':'ev-message';
-      box.append(p?.error||'视频尚未准备，已有勾选会保留。 ',button(p?.error?'重试':'生成本地预览',
-        ()=>beginVideo(model.video.revision,model.video.speech_ready,box)));
-    }
+    const p=model.video.preparation, box=el('div',p?.error?'notice error':'ev-message');
+    box.append(p?.error||'视频预览尚未生成，已有勾选会保留。 ',button(p?.error?'重试':'生成本地预览',()=>{
+      if(updating||busy||player.busy())return;
+      player.stopPreview();
+      updatePreviews(model,++ticket,{revision:model.video.revision,audio:!!model.video.speech_ready});
+    }));
     return box;
   }
   function homeView(){
@@ -177,7 +176,10 @@
     const search=el('input','ev-search');
     search.type='search';search.placeholder='搜索日期、事件或文件名';search.value=filter;
     search.setAttribute('aria-label',search.placeholder);heading.append(search);
-    if(!model.curated&&all.length)main.append(el('p','ev-message','目前按拍摄时间初分。完成画面与原声分析后，可按内容细分事件。'));
+    if(!model.curated&&all.length)main.append(el('p','ev-message',
+      !locked&&!state.analysis_complete&&!state.current_round?
+      '已按拍摄时间初分。要让助手实时筛选照片和视频，请在对话中说「帮我按事件筛选这个文件夹」。':
+      '目前按拍摄时间初分。完成画面与原声分析后，可按内容细分事件。'));
     if((model.video.status==='unprepared'||model.video.preparation?.active)&&nv&&!locked)main.append(videoWait());
     const list=el('div','ev-days');
     main.append(list);
@@ -429,8 +431,9 @@
     dialog.append(controls);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
   }
   let updating=false;
-  async function updatePreviews(data,current){
+  async function updatePreviews(data,current,request){
     updating=true;
+    window.scrollTo(0,0);
     const panel=el('section','panel video-preparing'), label=el('h2','','正在检查视频预览…');
     const meter=el('progress'), count=el('strong'), line=el('div','vp-line'), note=el('p','muted');
     meter.setAttribute('aria-label','视频预览进度');
@@ -442,7 +445,11 @@
       activity.progress(null,'预览更新暂停',{mode:'hold'});
       label.textContent='预览更新暂停';
       note.textContent=message;
-      panel.append(button('重试',()=>{panel.lastChild.remove();begin()},'primary'));
+      panel.append(button('重试',()=>{
+        panel.lastChild.remove();
+        if(request)begin();
+        else location.reload();
+      },'primary'));
     };
     const poll=async()=>{
       if(!live())return;
@@ -476,21 +483,28 @@
       if(p.total){meter.max=p.total;meter.value=p.done}
       const eta=!waiting&&p.remaining>0?'本步还需约 '+Math.ceil(p.remaining/60)+' 分钟。':'';
       note.textContent=eta+'可先浏览照片和已就绪的视频。已保存的选择会保留。';
-      setTimeout(poll,1300);
+      setTimeout(poll,p.total?1300:350);
     }
     async function begin(){
       label.textContent='正在检查视频预览…';
       note.textContent='';
       try{
-        const p=await post('video/begin',{revision:data.video.revision,display_only:true});
+        const p=await post('video/begin',request);
         if(live())paint(p);
       }catch{
-        if(live())problem('暂时无法更新视频预览，已保存的选择仍然有效。');
+        const p=await videoProgress().catch(()=>null);
+        if(!live())return;
+        if(p?.active)paint(p);
+        else problem('暂时无法更新视频预览，已保存的选择仍然有效。');
       }
     }
     const old=data.video.preparation;
-    if(old?.active||old?.phase==='display'&&old.error)paint(old);
-    else {activity.refresh();await begin()}
+    if(old?.active||old?.phase==='display'&&old.error&&request?.display_only)paint(old);
+    else {
+      activity.progress(null,'正在连接本机任务…',{mode:'film'});
+      activity.refresh();
+      await begin();
+    }
   }
   async function load(scroll=false,focus=''){
     if(updating)return;
@@ -500,6 +514,7 @@
       if(current!==ticket)return;
       if(!r.ok)throw Error(data.error||'读取事件失败');
       if(data.curating)return follow(data.curating);
+      if(data.initial_scan)return location.replace(home);
       if(!data.state){
         main.replaceChildren(el('p','ev-message','当前正在处理文件，或有上次操作需要核对。'),link('查看进度和恢复选项',base));
         if(['organizing','restoring','auditing','scanning'].includes(data.status))setTimeout(()=>load(),1500);
@@ -507,9 +522,11 @@
       }
       player.stopPreview();
       const job=data.video.preparation;
-      if ((job?.active || (data.display_pending&&data.video.status==='review')) &&
-          data.status!=='organized')
-        return updatePreviews(data,current);
+      if(data.status!=='organized'){
+        if(job?.active)return updatePreviews(data,current);
+        if(data.display_pending&&data.video.status==='review')
+          return updatePreviews(data,current,{revision:data.video.revision,display_only:true});
+      }
       model=data;state=data.state;locked=data.status==='organized';
       player.setState(data.video);
       items=new Map(state.items.map(i=>[i.id,i]));videos=new Map(data.video.items.map(i=>[i.id,i]));
@@ -532,6 +549,7 @@
         if(first)requestAnimationFrame(()=>main.querySelector('.ev-photo[data-item-id="'+first.id+'"]')?.scrollIntoView({block:'center'}));
       }
     }catch(err){
+      if(current!==ticket)return;
       main.replaceChildren(el('p','ev-message','事件读取失败 · '+err.message),
         button('重试',()=>load()),link('返回原版',base));
       console.error(err);
@@ -547,8 +565,10 @@
       if(!document.hidden){
         const response=await fetch(base+'event-run',{cache:'no-store'});
         if(response.ok){
-          const {run}=await response.json();
+          const {run,preview}=await response.json();
           if(run)follow(run);
+          else if(preview&&model&&!locked&&!updating&&!busy&&!player.busy()&&
+              !document.hidden&&!document.querySelector('dialog[open]'))load();
         }
       }
     }catch{/* Reconnect on the next poll. */}
