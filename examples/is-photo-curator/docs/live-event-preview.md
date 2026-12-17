@@ -32,3 +32,27 @@ Use the existing local progress polls and atomic inventory, review and plan snap
 3. Reopen a reviewed folder with older playback copies. Play a ready clip while another is pending. Interrupt the update, verify a retry is available, and check that saved selections and review evidence survive.
 4. Complete preparation with a preview open. Keep the preview visible until dismissed, then return to the relevant event. Verify editing and a saved change after reload. Check motion preferences, keyboard dismissal, narrow layouts and tab backgrounding.
 5. Measure time to first usable group separately from total processing time. Aim for feedback within two seconds, a first group within ten seconds and cached groups within three on the reference fixture. These are design goals, not completion promises.
+
+## Progress inside one video
+
+The collection counter measures finished items. For a long clip, keep that counter visible and show the current video below the assistant. For example, after two of 25 previews finish, the next clip can show “第 3 条视频 · 正在生成播放预览” and “02:43 / 04:32 · 59%”. The timestamp measures media encoded in this pass. It is not elapsed time or a prediction of total analysis time.
+
+| Local signal | Visible behavior |
+| --- | --- |
+| File verification and probing | Show the cover while checking the file. Add duration when known. |
+| Scene detection | Indicate the search for cuts and quality issues. |
+| Frame extraction | Fill the filmstrip with actual completed samples and show the count. Preserve gaps for missing frames. |
+| Short preview and full playback copy | Distinguish the two passes. Move the playhead using reported output timestamps and the duration of that pass. |
+| Visual analysis | Inspect candidate moments. A local candidate is provisional until reviewed. |
+| Speech and ambience | Show the listening animation only for audio work in scope. Skip absent audio. |
+| Review and publication | Show reported batches and animate real recommendations. Unlock editing only after verification. |
+
+Use the existing work. Do not decode extra frames, replay cached steps or add model calls for animation. Reuse verified playback and filmstrip assets. The old-preview upgrade must describe playback work without implying a new review. Keep the current step visible while scrolling and respect reduced motion.
+
+For stages without a meaningful fraction, show a label instead of an invented percentage. If the same stage makes no measurable advance for 30 seconds, preserve the last result, stop suggesting forward motion and show how long ago it changed. A repeated timestamp or successful browser poll is not progress. Resume on new evidence. A missed update alone does not mean failure. Show actual failures as needing review and retain the originals. Per-video time estimates and automatic miniature playback are outside this version.
+
+### Verification on disposable media
+
+- Watch an uncached recording long enough to see multiple output timestamps before the collection count advances. Check the playhead, progressive frames, scroll indicator, refresh and reduced motion.
+- Compare silent and audio-bearing clips. Check reused previews and a legacy playback refresh. Never show a successful encode for a failed or incomplete file.
+- Hold a progress sample past the stale threshold and then advance it. Verify the warning clears. Confirm unchanged choices, recovery records and cache reuse.
