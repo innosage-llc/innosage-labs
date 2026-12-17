@@ -55,11 +55,13 @@ function Setup({ s }: { s: VideoSession }) {
   const supported = videoSupported(s.mobile);
   return <div className="capture-setup">
     <h1>{s.mobile ? 'Record with your camera' : 'Record your screen and camera'}</h1>
-    <p>{s.mobile ? 'Check your camera and microphone before you start.'
+    <p>{s.mobile ? 'The microphone starts on. Turn the camera on when you’re ready.'
       : 'You’ll see both views and choose your devices before recording starts.'}</p>
     <div className="capture-card">
       {!s.mobile && <Row icon="screen" title="Screen" detail="Choose a screen, window or tab in your browser." />}
-      <Row icon="camera" title="Camera and microphone" detail="Allow access to preview your camera and check your mic." />
+      <Row icon="camera" title="Camera and microphone" detail={s.mobile
+        ? 'Allow microphone access. The camera stays off until you turn it on.'
+        : 'Allow access to preview your camera and check your mic.'} />
       {!s.mobile && <Row icon="audio" title="Share system audio" detail={s.systemAudio
         ? 'Include app sounds and notifications. Enable audio in the browser prompt.' : 'Only your microphone will record sound.'}>
         <AudioToggle s={s} />
@@ -144,9 +146,11 @@ function Clock({ s }: { s: VideoSession }) {
 function InputAction({ s, kind }: { s: VideoSession; kind: 'mic' | 'camera' }) {
   const camera = kind === 'camera';
   const on = !!s[kind];
-  const text = camera ? on ? 'Pause camera' : 'Resume camera' : on ? 'Mute mic' : 'Unmute mic';
+  const text = camera
+    ? s.active ? on ? 'Pause camera' : 'Resume camera' : on ? 'Turn camera off' : 'Open camera'
+    : on ? 'Mute mic' : 'Unmute mic';
   return <button className="capture-input" aria-label={text} disabled={!s.canToggle(kind)} onClick={() => void s.input(kind)}>
-    {s.mobile && <Glyph icon={kind} off={camera ? on : !on} />}{text}
+    {s.mobile && <Glyph icon={kind} off={!on} />}{text}
     {s.mobile && <small>{camera ? 'Camera' : 'Mic'} {on ? 'on' : 'off'}</small>}
   </button>;
 }
@@ -163,8 +167,11 @@ function Camera({ s }: { s: VideoSession }) {
   const stopped = s.stage === 'lost';
   return <Preview track={s.camera} label="Camera preview">
     <Glyph icon="camera" off />
-    <strong>{s.releasing ? 'Stopping camera…' : stopped ? 'Camera off' : !s.active ? 'Camera unavailable' : 'Camera paused'}</strong>
-    <span>{s.releasing ? 'Recording is paused.' : stopped ? 'Resume when ready.' : !s.active ? 'Choose a camera.' : s.mobile
+    <strong>{s.releasing ? 'Stopping camera…' : stopped || (!s.active && s.mobile) ? 'Camera off' : !s.active ? 'Camera unavailable' : 'Camera paused'}</strong>
+    <span>{s.releasing ? 'Recording is paused.' : stopped ? 'Resume when ready.'
+      : !s.active && s.mobile ? (s.mic ? 'Record with sound and a black picture, or turn on the camera.'
+        : 'Turn on the camera or mic to record.')
+      : !s.active ? 'Choose a camera.' : s.mobile
       ? (s.mic ? 'Your mic is still recording. ' : 'Your mic is muted. ') + 'This part of the video will be black.'
       : 'The camera track is black.'}</span>
   </Preview>;
@@ -178,7 +185,7 @@ function Phone({ s }: { s: VideoSession }) {
       <Device s={s} kind="camera" /><Device s={s} kind="mic" />
     </div>}
     <div className="capture-controls">
-      {s.active ? <InputAction kind="camera" s={s} /> : <strong>Ready</strong>}
+      <InputAction kind="camera" s={s} />
       <Transport s={s} /><InputAction kind="mic" s={s} />
     </div>
   </div>;

@@ -173,7 +173,6 @@ public final class RecorderInterviewModule: Module {
     AsyncFunction("open") { (audio: Bool, promise: Promise) in
       MainActor.assumeIsolated {
         guard Self.enabled, !self.presenting, UIApplication.shared.applicationState == .active,
-              AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
               !audio || AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
               let presenter = self.appContext?.utilities?.currentViewController(),
               presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,

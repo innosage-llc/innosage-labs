@@ -91,6 +91,7 @@ final class InterviewController: UIViewController {
   private var state = InterviewSensors.Snapshot()
   private var waiting = true
   private var started = false
+  private var cameraPermissionEpoch: Int?
   private var frozenOrientation: UIInterfaceOrientation?
   private var keepAwake = false
 
@@ -183,7 +184,8 @@ final class InterviewController: UIViewController {
     }
     sensors.completed = { [weak self] result in self?.finish(result) }
     let nc = NotificationCenter.default
-    nc.addObserver(self, selector: #selector(inactive), name: UIApplication.willResignActiveNotification, object: nil)
+    nc.addObserver(self, selector: #selector(resigning), name: UIApplication.willResignActiveNotification, object: nil)
+    nc.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
     nc.addObserver(self, selector: #selector(activate), name: UIApplication.didBecomeActiveNotification, object: nil)
     nc.addObserver(self, selector: #selector(hardwareChanged(_:)), name: AVAudioSession.interruptionNotification, object: nil)
     nc.addObserver(self, selector: #selector(hardwareChanged(_:)), name: .AVCaptureSessionWasInterrupted, object: nil)
@@ -215,7 +217,18 @@ final class InterviewController: UIViewController {
     }
   }
 
-  @objc private func inactive() {
+  // The OS permission sheet may briefly deactivate the app. Only an
+  // already-running microphone can be active when a camera grant is pending.
+  @objc private func resigning() {
+    if cameraPermissionEpoch == nil { inactive() }
+  }
+
+  @objc private func backgrounded() {
+    if cameraPermissionEpoch != nil { inactive() }
+  }
+
+  private func inactive() {
+    cameraPermissionEpoch = nil
     guard started, done != nil, !state.retry, !state.saving else { return }
     for control in [camera, record, mic] { control.cancelTracking(with: nil) }
     hidePicture()
@@ -262,6 +275,25 @@ final class InterviewController: UIViewController {
 
   @objc private func toggleCamera() {
     guard !waiting, UIApplication.shared.applicationState == .active else { return }
+    if !state.camera, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+      let epoch = state.epoch
+      cameraPermissionEpoch = epoch
+      waiting = true
+      render()
+      AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+        DispatchQueue.main.async {
+          guard let self, self.cameraPermissionEpoch == epoch, self.sensors.epoch == epoch else { return }
+          self.cameraPermissionEpoch = nil
+          self.waiting = false
+          // A stale gesture must not open the camera when a sheet disappears.
+          self.state.error = granted
+            ? "Permission granted. Tap the camera button again when ready."
+            : "Camera permission is off. Enable it in Settings to show video."
+          self.render()
+        }
+      }
+      return
+    }
     if state.camera { hidePicture() }
     command(.camera)
   }
@@ -282,7 +314,7 @@ final class InterviewController: UIViewController {
   }
 
   private func beginTake() {
-    guard state.camera, !state.recording, !waiting, state.epoch == sensors.epoch else { return }
+    guard state.canStart, !state.recording, !waiting, state.epoch == sensors.epoch else { return }
     frozenOrientation = orientation
     setNeedsUpdateOfSupportedInterfaceOrientations()
     let angle: CGFloat
@@ -325,10 +357,11 @@ final class InterviewController: UIViewController {
     else { status.attributedText = nil; status.text = "Preview"; status.accessibilityLabel = "Preview" }
     record.isHidden = ending
     record.configure(state.recording ? "Stop & save" : "Record", state.recording ? "stop.fill" : "circle.fill",
-                     enabled: !waiting && (state.recording || state.camera))
-    camera.isHidden = ending || (!state.recording && state.camera)
-    let cameraAction = state.error != nil && !state.camera ? "Retry camera" : "Resume camera"
-    camera.configure(closing ? "Closing…" : paused ? cameraAction : "Pause camera",
+                     enabled: !waiting && (state.recording || state.canStart))
+    camera.isHidden = ending
+    let cameraAction = state.recording ? "Resume camera" : "Open camera"
+    let pauseAction = state.recording ? "Pause camera" : "Turn camera off"
+    camera.configure(closing ? "Closing…" : paused ? cameraAction : pauseAction,
                      paused ? "video" : "video.slash", closing ? "Preview black" : paused ? "Camera off" : "Camera on",
                      enabled: !waiting)
     mic.isHidden = ending
@@ -365,7 +398,8 @@ final class InterviewController: UIViewController {
     } else if paused {
       heading.text = busy ? "Opening camera…" : (state.recording ? "Camera paused" : "Camera off")
       explanation.text = busy ? nil : state.error ?? (state.mic && state.recording ? "Your mic is still recording." :
-        !allowAudio ? "Microphone access is off." : state.recording ? "Mic is muted." : "Resume the camera to preview.")
+        !allowAudio ? "Microphone access is off." : state.recording ? "Mic is muted." :
+        state.mic ? "Record with sound and a black picture, or turn on the camera." : "Turn on the camera or mic to record.")
       hint.text = !state.recording ? nil : state.mic ? "This part of the video will be black." : "This part will be black and silent."
     }
     for label in [heading, explanation, hint] { label.isHidden = label.text?.isEmpty ?? true }

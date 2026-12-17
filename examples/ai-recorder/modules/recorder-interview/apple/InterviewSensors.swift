@@ -15,6 +15,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     var retry = false
     var saving = false
     var epoch = 0
+    var canStart: Bool { camera || mic }
   }
   enum Command { case preview, start(CGAffineTransform), camera, microphone, interrupt, stop, retry, cancel }
   private let queue = DispatchQueue(label: "co.innosage.interview.capture", qos: .userInitiated)
@@ -79,14 +80,13 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             pending = file
             silentTake = nil
             state.retry = true
-          } else {
-            try startCamera()
           }
         case .start(let transform):
-          guard state.camera, movie == nil else { publish(); return }
+          guard state.canStart, movie == nil else { publish(); return }
           if state.mic { try startMic() }
           guard self.epoch == epoch else { return }
-          let writer = try InterviewMovie(file: storage.newFile(), transform: transform, allowAudio: allowAudio)
+          let writer = try InterviewMovie(file: storage.newFile(), transform: transform,
+                                          allowAudio: allowAudio, startedBlack: !state.camera)
           movie = writer
           origin = Self.now
           pictureAfter = origin
@@ -111,7 +111,9 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         state.error = "Microphone unavailable. Try again or record without sound."
       } catch InterviewFailure.camera {
         stopCamera()
-        state.error = "Camera unavailable. Try again when the rear camera is free."
+        state.error = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+          ? "Camera unavailable. Try again when the rear camera is free."
+          : "Camera permission is off. Enable it in Settings to show video."
       } catch {
         stopMic()
         state.error = "Couldn’t start recording. Check available storage and try again."

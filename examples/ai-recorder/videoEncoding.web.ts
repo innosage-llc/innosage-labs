@@ -33,7 +33,7 @@ function encode(stream: MediaStream, mimeType: string, onFault: () => void) {
 
 export type Take = { incomplete: boolean; audio: Blob; videos: VideoSources; recordedAt: number; duration: number };
 
-export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTrack | undefined,
+export async function startEncoding(camera: MediaStreamTrack | undefined, mic: MediaStreamTrack | undefined,
   display: MediaStream | undefined, notifyFault: () => void, current: () => boolean, signal: AbortSignal, preview?: HTMLVideoElement) {
   // The session releases its encoder handle before the stop events arrive.
   // Keep any error through the final dataavailable + stop events of all tracks.
@@ -76,7 +76,9 @@ export async function startEncoding(camera: MediaStreamTrack, mic: MediaStreamTr
     silence.start();
     void context.resume().catch(onFault);
     mix(mic, display?.getAudioTracks()[0]);
-    const sources = [camera, display?.getVideoTracks()[0]].filter((t): t is MediaStreamTrack => !!t);
+    // Keep the first feed even when starting on black. Turning the camera on
+    // must replace its input, not add a track and end the MediaRecorder.
+    const sources = display ? [camera, display.getVideoTracks()[0]] : [camera];
     for (const track of sources) {
       feeds.push(await videoFeed(track, onFault, signal));
       if (!current() || incomplete || signal.aborted) throw Error('Preview closed');

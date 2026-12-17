@@ -30,6 +30,20 @@ class MovieTest(unittest.TestCase):
             executable = Path(temp) / "MovieTest"
             check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift", "apple/SmallerVideo.swift",
                         "apple-tests/MovieTest.swift", "-o", executable], cwd=ROOT)
+            with TemporaryDirectory() as cache:
+                black, mixed = check_output([executable, cache, "black"], text=True, timeout=45).splitlines()
+                for path in [black, mixed]:
+                    video, audio = probe(path)
+                    self.assertEqual((video["codec_name"], audio["codec_name"]), ("h264", "aac"))
+                    for track in [video, audio]:
+                        self.assertAlmostEqual(float(track["duration"]), 3, delta=0.06)
+                    for t in [0, 0.5, 1.5, 2.5]:
+                        frame = decode(path, t, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo")
+                        self.assertEqual(len(frame), 1280 * 720)
+                        black_frame = path == black or t != 1.5
+                        self.assertLessEqual(max(frame) if black_frame else 255 - min(frame), 2)
+                        tone = array("h", decode(path, t, "-vn", "-t", "0.2", "-f", "s16le"))
+                        self.assertGreater(max(map(abs, tone)), 5000)
             self.check_smaller_copy(executable)
             with TemporaryDirectory() as cache:
                 picker = Path(cache) / "DocumentPicker"

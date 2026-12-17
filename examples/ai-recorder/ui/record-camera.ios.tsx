@@ -74,8 +74,6 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
     setReceipt('');
     try {
       beforeOpen();
-      const camera = await native.request(true);
-      if (!await afterSheet() || background.current !== generation || !camera) return;
       const audio = await native.request(false);
       if (!await afterSheet() || background.current !== generation || !ready()) return;
       if (!audio && !access()?.micBlocked) return;
@@ -112,7 +110,8 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
       </View> : undefined,
       actions: <View style={{ alignItems: 'center', gap: spacing.xxxl + spacing.sm, paddingTop: spacing.md }}>
         {micBlocked ? link : <Text style={[typography.body, { fontWeight: '600', color: palette.onSurface }]}>Record audio</Text>}
-        {cameraBlocked ? (micBlocked ? null : link) : <View>
+        {cameraBlocked && !micBlocked ? link : null}
+        {cameraBlocked && micBlocked ? null : <View>
           <ActionButton title="Add camera" icon="library_camera" fullWidth={false} disabled={busy} onPress={open} />
         </View>}
       </View>,

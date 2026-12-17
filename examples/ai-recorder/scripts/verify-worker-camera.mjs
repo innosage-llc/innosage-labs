@@ -30,13 +30,14 @@ async function fixture(context, legacy = false) {
   await page.addInitScript(legacy => {
     const media = Object.getPrototypeOf(navigator.mediaDevices);
     media.enumerateDevices = async () => [];
-    media.getUserMedia = async () => {
+    media.getUserMedia = async (constraints = { audio: true, video: true }) => {
       const audio = new AudioContext();
       const tone = audio.createOscillator();
       const dest = audio.createMediaStreamDestination();
       tone.connect(dest);
       tone.start();
       void audio.resume();
+      if (!constraints.video) return dest.stream;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
       const stream = canvas.captureStream(30);
@@ -47,7 +48,7 @@ async function fixture(context, legacy = false) {
         ctx.fillStyle = 'cyan';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }, 34);
-      stream.addTrack(dest.stream.getAudioTracks()[0]);
+      if (constraints.audio) stream.addTrack(dest.stream.getAudioTracks()[0]);
       return stream;
     };
     let shareCount = legacy ? 1 : 0;
@@ -109,8 +110,27 @@ async function fixture(context, legacy = false) {
 
 const context = await webkit.launchPersistentContext('', { ...devices['iPhone 13'], acceptDownloads: true });
 try {
+  // No device track or seed is available when recording starts microphone-only.
+  const black = await fixture(context);
+  await black.button('Preview camera').click();
+  // Do not hold the worker's initial black input as if it were a delayed pause.
+  await black.page.evaluate(() => { window.releasePause = () => {}; });
+  await black.button('Start recording').click();
+  await black.button('Resume camera').waitFor();
+  await black.page.waitForTimeout(1500);
+  assert.equal(await black.page.evaluate(() => !!window.latest), false);
+  await black.button('Stop and save recording').click();
+  const [blackFile] = await Promise.all([black.page.waitForEvent('download'), black.button('Download video').click()]);
+  const path = await blackFile.path();
+  const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-vf', 'fps=5,scale=1:1,format=gray', '-f', 'rawvideo', '-']);
+  const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
+  assert(pixels.length >= 5 && pixels.every(p => p < 8));
+  assert(pcm.length >= 16000 && new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2).some(s => Math.abs(s) > 100));
+  await black.page.close();
+  console.log('PASS WebKit camera never opened, black picture with audible tone');
   const { page, button } = await fixture(context);
   await button('Preview camera').click();
+  await button('Open camera').click();
   await button('Start recording').click();
   await button('Pause camera').waitFor();
   await page.waitForTimeout(1100);

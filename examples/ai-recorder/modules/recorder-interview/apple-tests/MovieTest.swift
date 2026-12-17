@@ -6,6 +6,10 @@ import ImageIO
 struct MovieTest {
   static func main() async throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    if CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "black" {
+      for file in try record(root, startedBlack: true) { print(file.path) }
+      return
+    }
     if CommandLine.arguments.count == 4 {
       if CommandLine.arguments[3] == "import" {
         let store = try InterviewStorage(root: root)
@@ -134,14 +138,15 @@ struct MovieTest {
     precondition(reopened == uri)
   }
 
-  static func record(_ root: URL) throws -> [URL] {
+  static func record(_ root: URL, startedBlack: Bool = false) throws -> [URL] {
     let storage = try InterviewStorage(root: root)
     var files: [URL] = []
     let queue = DispatchQueue(label: "Interview test")
-    for (allowAudio, audio) in [(true, true), (false, false), (true, false)] {
+    let cases = startedBlack ? [(true, true), (true, true)] : [(true, true), (false, false), (true, false)]
+    for (allowAudio, audio) in cases {
       let file = storage.newFile()
       let movie = try InterviewMovie(file: file, transform: audio ? .identity : CGAffineTransform(rotationAngle: .pi / 2),
-                                     allowAudio: allowAudio)
+                                     allowAudio: allowAudio, startedBlack: startedBlack)
       var buf: CVPixelBuffer?
       CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, nil, &buf)
       let sample = buf!
@@ -150,9 +155,11 @@ struct MovieTest {
       CVPixelBufferUnlockBaseAddress(sample, [])
       for i in 0..<90 {
         let time = Double(i) / 30
-        if (30..<60).contains(i) { movie.blackout(at: time) }
+        let middle = (30..<60).contains(i)
+        let black = startedBlack ? files.isEmpty || !middle : middle
+        if black { movie.blackout(at: time) }
         else { movie.picture(sample, at: time) }
-        if audio && (i < 45 || i >= 75) {
+        if audio && (startedBlack || i < 45 || i >= 75) {
           let tone = (0..<1600).map { Int16(sin(2 * Double.pi * 440 * Double($0 + i * 1600) / 48000) * 12000) }
           movie.sound(tone, at: time)
         } else { movie.silence(until: time + 1.0/30) }

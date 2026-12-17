@@ -24,7 +24,10 @@ final class InterviewMovie {
   private(set) var receivedAudio = false
   private(set) var receivedPicture = false
 
-  init(file: URL, transform: CGAffineTransform, allowAudio: Bool) throws {
+  private let startedBlack: Bool
+
+  init(file: URL, transform: CGAffineTransform, allowAudio: Bool, startedBlack: Bool = false) throws {
+    self.startedBlack = startedBlack
     self.file = file
     let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
     self.writer = writer
@@ -70,6 +73,7 @@ final class InterviewMovie {
     black = buf
     guard writer.startWriting() else { throw InterviewFailure.encoder }
     writer.startSession(atSourceTime: .zero)
+    if startedBlack { blackout(at: 0) }
   }
 
   private func time(_ seconds: Double) -> CMTime {
@@ -157,7 +161,8 @@ final class InterviewMovie {
   private func flush(end: Double, queue: DispatchQueue, tries: Int, completion: @escaping (Bool) -> Void) {
     if let pendingBlack { blackout(at: pendingBlack) }
     let drained = silence(until: end)
-    guard !failed, writer.status == .writing, tries < 500, receivedPicture else {
+    guard !failed, writer.status == .writing, tries < 500,
+          receivedPicture || (startedBlack && receivedAudio) else {
       if writer.status == .writing { writer.cancelWriting() }
       completion(false)
       return
