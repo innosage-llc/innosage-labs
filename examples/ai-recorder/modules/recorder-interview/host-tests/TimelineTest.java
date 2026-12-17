@@ -61,7 +61,18 @@ public final class TimelineTest {
         check(stops.get() == 1, "no double cancellation after the timer catches up");
     }
 
+    private static void micEvidence() {
+        var input = new SessionTimeline.MicEvidence();
+        check(!input.included(300_000), "failed startup with only padding cannot save a black take");
+        input.accept(0, 0);
+        check(!input.included(1000), "empty reads are not mic input");
+        input.accept(SessionTimeline.captureSamples(500), 960);
+        check(!input.included(500), "a block trimmed away at stop cannot authorize a black take");
+        check(input.included(501), "a retained mic sample counts even when the signal itself is silent");
+    }
+
     public static void main(String[] args) throws Exception {
+        micEvidence();
         check(CameraDeadline.remaining(0) == 300_000 && CameraDeadline.remaining(295_000) == 5000
                 && CameraDeadline.remaining(305_000) == 0, "resume uses only the original remaining budget");
         var stopped = new java.util.concurrent.CountDownLatch(1);
@@ -94,6 +105,19 @@ public final class TimelineTest {
                 "queued Start retains real footage up to the elapsed deadline");
         check(SessionTimeline.capturedClip(new File("late"), 300_010, 500, 300_510) == null,
                 "a timestamp beyond the cut cannot authorize even one picture");
+
+        var entry = new CameraGate();
+        check(entry.canBegin(false, true) && !entry.canBegin(false, false), "mic-only start before opt-in");
+        entry.open(true);
+        check(!entry.canBegin(false, true) && entry.canBegin(true, false), "wait for a requested preview");
+        entry.stop();
+        check(!entry.canBegin(false, true), "wait for confirmed shutdown");
+        entry.closed();
+        check(entry.canBegin(false, true), "off after previewing");
+        check(SessionTimeline.missingSegment(List.of(), MissingCause.CANCELLED_PENDING, 0, 0, 5001, 5000, true)
+                == SessionTimeline.MissingSegment.PAUSED, "cancel first camera toggle on a black take");
+        check(SessionTimeline.missingSegment(List.of(), MissingCause.HARDWARE_FAILED, 0, 0, 5001, 5000, true)
+                == SessionTimeline.MissingSegment.KEEP_PRIVATE, "actual camera fault is never an intentional gap");
 
         writerAdmission();
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);

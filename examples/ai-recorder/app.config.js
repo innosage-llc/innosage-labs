@@ -67,7 +67,7 @@ module.exports = ({ config }) => {
         ...(internalTestFlight ? {
           RecorderInternalTestFlight: true,
           RecorderVoiceEnvironment: iosVoice,
-          NSCameraUsageDescription: 'Use the rear camera to record video when you choose Add camera.',
+          NSCameraUsageDescription: 'In Add camera mode, use the rear camera for video only when you turn it on.',
         } : {}) } },
       plugins: [...(config.plugins ?? []), './plugins/withRecorderArchiveSymbols'],
     };

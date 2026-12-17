@@ -12,6 +12,8 @@ import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.util.UnstableApi
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -48,7 +50,24 @@ class RecorderInterviewModule : Module() {
       .also { controller = it }
   }
 
+  // A system camera permission dialog pauses the host Activity. Only an
+  // already-running mic may survive that pause, never a real background.
+  private var permissionOwner: ComponentActivity? = null
+  private val permissionLifecycle = LifecycleEventObserver { _, event ->
+    if (event == Lifecycle.Event.ON_STOP) {
+      endPermission()
+      sensorEpoch++
+      controller?.onBackground()
+    }
+  }
+
+  private fun endPermission() {
+    permissionOwner?.lifecycle?.removeObserver(permissionLifecycle)
+    permissionOwner = null
+  }
+
   private fun dispose() {
+    endPermission()
     conversion?.cancel()
     playback?.close()
     playback = null
@@ -67,6 +86,15 @@ class RecorderInterviewModule : Module() {
     AsyncFunction("snapshot") { current()?.snapshot()?.let { withEpoch(it) } }.runOnQueue(Queues.MAIN)
     AsyncFunction("start") { mic: Boolean, epoch: Int ->
       if (epoch == sensorEpoch) current()?.begin(mic)
+      Unit
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cameraPermissionSheet") { pending: Boolean, epoch: Int ->
+      endPermission()
+      val active = controller
+      if (pending && epoch == sensorEpoch && active?.canKeepMicForCameraPermission() == true) {
+        permissionOwner = active.activity()
+        permissionOwner?.lifecycle?.addObserver(permissionLifecycle)
+      }
       Unit
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("pauseCamera") { current()?.disableCamera(); Unit }.runOnQueue(Queues.MAIN)
@@ -164,12 +192,17 @@ class RecorderInterviewModule : Module() {
         catch (_: SecurityException) { false }
     }.runOnQueue(Queues.MAIN)
 
-    OnActivityEntersForeground { controller?.onForeground() }
+    OnActivityEntersForeground {
+      endPermission()
+      controller?.onForeground()
+    }
     OnActivityEntersBackground {
       playback?.close()
       playback = null
-      sensorEpoch++
-      controller?.onBackground()
+      sensorEpoch++ // Prior gestures expire even across the OS sheet.
+      if (permissionOwner == null || controller?.canKeepMicForCameraPermission() != true) {
+        controller?.onBackground()
+      }
     }
     OnActivityDestroys {
       sensorEpoch++

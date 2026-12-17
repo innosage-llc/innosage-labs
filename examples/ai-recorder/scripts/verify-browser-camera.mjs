@@ -669,12 +669,33 @@ try {
   const mobile = await browser.newPage({ userAgent: 'Android Mobile', viewport: { width: 390, height: 844 }, isMobile: true });
   await mobile.addInitScript(() => {
     window.requests = 0;
+    window.inputs = [];
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const stream = await open(constraints);
+      window.inputs.push(...stream.getTracks());
+      return stream;
+    };
     navigator.mediaDevices.getDisplayMedia = () => { window.requests++; throw new Error(); };
   });
   await mobile.goto(url);
   assert.equal(await mobile.getByText('Screen + camera').count(), 0);
   await mobile.getByRole('button', { name: 'Preview camera' }).click();
-  await mobile.getByRole('button', { name: 'Start recording' }).click();
+  const phoneButton = name => mobile.getByRole('button', { name, exact: true });
+  await phoneButton('Open camera').waitFor();
+  assert.deepEqual(await mobile.evaluate(() => window.inputs.map(t => t.kind)), ['audio']);
+  await phoneButton('Mute mic').click();
+  assert(await phoneButton('Start recording').isDisabled());
+  await phoneButton('Unmute mic').click();
+  await phoneButton('Open camera').click();
+  await phoneButton('Turn camera off').click();
+  assert.equal(await mobile.evaluate(() => window.inputs.find(t => t.kind === 'video').readyState), 'ended');
+  await phoneButton('Start recording').click();
+  await phoneButton('Resume camera').waitFor();
+  await mobile.waitForTimeout(1100);
+  await phoneButton('Resume camera').click();
+  await phoneButton('Pause camera').waitFor();
+  await mobile.waitForTimeout(1100);
   await mobile.getByRole('button', { name: 'Pause camera' }).click();
   await mobile.waitForTimeout(1100);
   await mobile.screenshot({ path: join(out, 'phone.png') });

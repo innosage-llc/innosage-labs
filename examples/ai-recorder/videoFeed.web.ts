@@ -19,8 +19,11 @@ function firstPicture(track?: MediaStreamTrack, preview?: HTMLVideoElement) {
 
 // Never put the capture device directly in MediaRecorder. Changing its track
 // set ends the file. Keep the output stable across camera and display changes.
-export async function videoFeed(track: MediaStreamTrack, onFault: () => void, signal: AbortSignal): Promise<Feed> {
-  const settings = track.getSettings();
+export async function videoFeed(track: MediaStreamTrack | undefined, onFault: () => void, signal: AbortSignal): Promise<Feed> {
+  // Without a sensor, lock the initial phone orientation. Later inputs fit
+  // inside these bounds just like a camera swap during a normal take.
+  const settings = track?.getSettings() ?? (window.innerHeight > window.innerWidth
+    ? { width: 720, height: 1280 } : { width: 1280, height: 720 });
   const w = settings.width || 1280, h = settings.height || 720;
   const scale = Math.min(1, 1920 / Math.max(w, h), 1080 / Math.min(w, h));
   const width = Math.max(2, Math.round(w * scale / 2) * 2);

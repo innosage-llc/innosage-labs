@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { createCaptureInterlock, sensorGestureIsCurrent } from './interviewCaptureGuard.ts';
+import { canStartCameraTake, createCaptureInterlock, sensorGestureIsCurrent } from './interviewCaptureGuard.ts';
 
 test('audio and camera capture cannot claim the recorder concurrently', () => {
   const lock = createCaptureInterlock();
@@ -22,4 +22,11 @@ test('a sensor permission response is not a fresh tap across a native or JS back
   assert.equal(sensorGestureIsCurrent(tap, { nativeEpoch: 6, appEpoch: 7 }, true), false);
   assert.equal(sensorGestureIsCurrent(tap, { nativeEpoch: 5, appEpoch: 8 }, true), false);
   assert.equal(sensorGestureIsCurrent(tap, tap, false), false);
+});
+
+test('a camera take needs a ready input, not necessarily a live camera', () => {
+  assert.equal(canStartCameraTake(false, true), true);
+  assert.equal(canStartCameraTake(true, false), true);
+  assert.equal(canStartCameraTake(true, true), true);
+  assert.equal(canStartCameraTake(false, false), false);
 });

@@ -5,7 +5,10 @@ are stored in the app's documents directory and available for offline playback
 after reopening the app.
 
 On Android 10+ in the GitHub APKs and on [internal TestFlight](docs/platform-parity.md),
-choose **Record → Add camera** to capture a local MP4. See the
+choose **Record → Add camera**. The preview starts with the camera off and
+the microphone ready. Turn the camera on or off before or during a take.
+Starting with the camera off saves black video with sound, not an audio-only file.
+For audio only, stay on Record. See the
 [Android camera guide](docs/interview-camera/README.md).
 
 For recording a remote meeting in a desktop browser using a headset, see the [web recording guide](docs/web-hosting.md).

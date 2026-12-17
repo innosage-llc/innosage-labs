@@ -1,6 +1,8 @@
 # Android interview camera
 
-The Record screen starts audio-only. On Android 10+ in the GitHub Release or Preview APK, **Add camera** asks for permission and opens an immersive, edge-to-edge rear-camera viewfinder. Preview and video use the same sensor area without stretching or hiding the edges; controls float inside the Android safe areas. App tabs are not shown in camera mode. Frame in your intended orientation before starting; each take keeps its selected output geometry. Closing the unstarted preview saves nothing; Back during a take asks whether to keep recording or stop and save.
+The Record screen starts audio-only. On Android 10+ in the GitHub Release or Preview APK, **Add camera** opens an immersive viewfinder with **Camera off** and **Mic ready** by default. Allow microphone access if asked. No sound is saved before **Record**. The first **Open camera** or **Resume camera** asks for camera permission if needed; after granting, tap the camera button again if prompted. **Turn camera off** returns to black before starting. Preview and video use the same sensor area without stretching or hiding the edges; controls float inside the Android safe areas. App tabs are not shown in camera mode. Frame in your intended orientation before starting; each take keeps its selected output geometry. Closing the unstarted preview saves nothing; Back during a take asks whether to keep recording or stop and save.
+
+**Record** needs at least one input. Start with the mic alone for black video with sound; you can leave the camera off for the entire take or turn it on later. For an audio-only file, use **Record audio** instead.
 
 **Pause camera** closes the camera and clears the preview. Wait for **Camera paused** before showing sensitive material. The microphone is independent, and leaving the foreground turns both inputs off without restarting either on return. **Resume camera** only reopens the camera. **Stop & save** makes one complete local H.264/AAC MP4; deliberately paused camera intervals stay as pure black at their actual times.
 
@@ -8,7 +10,6 @@ Saving either audio or video opens the on-device Library, even if you never open
 
 ## GitHub APKs
 
-If Android returns to Record after granting permission, tap **Add camera** again.
 Recording uses the rear camera, needs at least 512 MiB free to start, and stops
 at five minutes, even if the phone sleeps across the limit. Saving may finish
 after wake; time with both inputs off stays black and silent. Each camera part
@@ -95,6 +96,19 @@ python3 modules/recorder-interview/host-tests/verify_export.py fixture.mp4 10.17
 ## Device acceptance
 
 Use synthetic material. Test audio-only capture and its automatic Library handoff before selecting the camera. Check portrait and landscape, then save a second take; cold-open the Library and play the earlier item. Film a dummy A card, pause and wait for Camera off, change to B, resume, then save. Check that playback and seeking show A, a truly black elapsed interval, and B. Check that muting while the camera is off adds silence without shrinking the timeline, and that background/return does not reopen either input. Use a hand clap or simultaneous visual/audio cue on both sides of the gap to gauge A/V alignment, and verify small text at arm's length. Emulators exercise app wiring and decoded output, not physical sensor-release latency or microphone fidelity.
+
+### Android failed camera activation
+
+On a disposable Android emulator with a front camera only
+(`-camera-back none -camera-front emulated`), start from **Add camera**.
+Allow the mic, leave the camera off, start, then tap **Resume camera**.
+If prompted, grant camera permission and tap **Resume camera** again.
+The missing rear camera must produce a warning, not stop the take.
+Check that the timer advances with the mic on, then stop and verify the
+full black interval in the exported MP4 with the decoder above. A failed
+writer is not a missing camera: corrupt segments must still fail closed.
+A black-only recording also requires actual mic samples, not silence
+padded after an input failure. Genuine silence from the mic is valid.
 
 ### Temporary Staging subtitle bridge for a v68 installation
 

@@ -16,6 +16,9 @@ final class CameraGate {
         ++generation;
     }
     void closed() { closing = false; }
+    boolean canBegin(boolean preview, boolean mic) {
+        return !closing && (requested ? preview : mic && !preview);
+    }
     boolean accepts(int g) { return requested && g == generation; }
     boolean wanted() { return requested; }
     boolean closing() { return closing; }

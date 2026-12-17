@@ -17,8 +17,11 @@ Pause camera closes the camera and records black in its place. Screen and
 enabled audio continue. Mute mic acts independently. Ending the share
 pauses the entire take. Choose another source and select **Resume screen**.
 The camera and microphone stay off until individually restored. On mobile
-Web only the camera and microphone are available. Screen recording is a
-desktop Web feature. The native apps keep their existing camera behavior.
+Web only the camera and microphone are available. Choose **Preview camera**
+to start with the microphone on and camera off. Use **Open camera** or
+**Turn camera off** before recording. A microphone-only start saves black
+video with sound until **Resume camera**. Use **Pause camera** to go black
+again. Screen recording is a desktop Web feature.
 
 New video takes prefer MP4 with H.264 video and AAC audio, matching the
 mobile apps. If the browser cannot start that format, the whole take falls

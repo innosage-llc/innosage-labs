@@ -1,3 +1,4 @@
+import { canStartCameraTake } from './ui/interviewCaptureGuard';
 import { meetingFilename, saveMeeting } from './meetingLibrary.web';
 import { startEncoding, type Take } from './videoEncoding.web';
 
@@ -30,6 +31,7 @@ export class VideoSession {
   private selected: Partial<Record<Input, string>> = {};
   private generation = 0;
   private opening?: AbortController;
+  openingCamera = false;
   private screenPreview?: HTMLVideoElement;
   releasing = false;
   private closingCamera?: MediaStreamTrack;
@@ -60,6 +62,7 @@ export class VideoSession {
     this.setPreview();
     ++this.generation;
     this.opening?.abort();
+    this.openingCamera = false;
     this.closingCamera = undefined;
     this.releasing = false;
     this.busy = false;
@@ -90,6 +93,12 @@ export class VideoSession {
     this[input]?.stop();
     this[input] = track;
     this.selected[input] = track.getSettings().deviceId;
+    // Never keep a "Camera paused" promise on screen while a newly
+    // consented camera is delivering frames to the encoder.
+    if (input === 'camera' && this.openingCamera) {
+      this.openingCamera = false;
+      this.changed();
+    }
     const ready = this.connect(input);
     track.onended = () => {
       if (this[input] !== track) return;
@@ -144,14 +153,14 @@ export class VideoSession {
       if (!this.active && (!this.camera || !this.mic)) {
         requestingInput = true;
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: cameraVideo, audio: { echoCancellation: true },
+          video: this.mobile ? false : cameraVideo, audio: { echoCancellation: true },
         });
         if (token !== this.generation) return close(stream);
-        if (!alive(stream.getVideoTracks()[0]) || !alive(stream.getAudioTracks()[0])) {
+        if ((!this.mobile && !alive(stream.getVideoTracks()[0])) || !alive(stream.getAudioTracks()[0])) {
           close(stream);
           throw new Error();
         }
-        this.watch('camera', stream.getVideoTracks()[0]);
+        if (!this.mobile) this.watch('camera', stream.getVideoTracks()[0]);
         this.watch('mic', stream.getAudioTracks()[0]);
         await this.listDevices();
         if (token !== this.generation) return;
@@ -164,7 +173,7 @@ export class VideoSession {
         this.stage = 'setup';
       }
       this.error = requestingInput
-        ? 'Allow camera and microphone access, then try again.'
+        ? this.mobile ? 'Allow microphone access, then try again.' : 'Allow camera and microphone access, then try again.'
         : this.active ? 'Sharing did not start. Your recording is still paused.'
           : this.screen ? 'Sharing did not change. The previous source is still selected.'
             : 'Screen sharing did not start. Allow sharing and choose a screen, window or tab.';
@@ -222,6 +231,7 @@ export class VideoSession {
     const token = ++this.generation;
     const id = deviceId ?? this.selected[kind];
     const constraint = id ? { deviceId: { exact: id } } : {};
+    this.openingCamera = kind === 'camera' && !old;
     this.busy = true;
     this.changed();
     try {
@@ -237,20 +247,25 @@ export class VideoSession {
         await this.turnOff(kind, track);
         throw Error('Device did not supply a frame');
       }
-      await this.listDevices();
+      // The device list is optional; finishing it must not gate live controls.
+      void this.listDevices();
     } catch {
       if (token === this.generation) {
         this.selected[kind] = undefined;
         this.error = (kind === 'mic' ? 'Microphone' : 'Camera') + ' unavailable. Check permissions and try again.';
       }
     } finally {
-      if (token === this.generation) { this.busy = false; this.changed(); }
+      if (token === this.generation) {
+        this.openingCamera = this.busy = false;
+        this.changed();
+      }
     }
   }
 
   get ready() {
-    return !this.busy && this.stage === 'preview' && alive(this.camera) && (this.mobile ||
-      (alive(this.mic) && alive(this.screen) && (!this.systemAudio || alive(this.sound))));
+    if (this.busy || this.stage !== 'preview') return false;
+    if (this.mobile) return canStartCameraTake(alive(this.camera), alive(this.mic));
+    return alive(this.camera) && alive(this.mic) && alive(this.screen) && (!this.systemAudio || alive(this.sound));
   }
 
   async start() {
@@ -258,14 +273,14 @@ export class VideoSession {
     const token = ++this.generation;
     const { camera, mic, display } = this;
     const opening = this.opening = new AbortController();
-    const current = () => token === this.generation && this.camera === camera && alive(camera) &&
+    const current = () => token === this.generation && this.camera === camera && (!camera || alive(camera)) &&
       this.mic === mic && (!mic || alive(mic)) && (!display || alive(this.screen));
     this.busy = true;
     this.error = '';
     this.changed();
     try {
       let owner: typeof this.encoding;
-      const encoder = await startEncoding(camera!, mic, display, () => {
+      const encoder = await startEncoding(camera, mic, display, () => {
         if (owner && this.encoding === owner) void this.stop(true);
       }, current, opening.signal, this.screenPreview);
       this.setPreview();
