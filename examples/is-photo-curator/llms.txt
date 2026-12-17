@@ -29,8 +29,8 @@ For a question about installation, show the copy-paste prompt in README.md.
    directory and installer staging files under the user skill directory. The
    workbench is launched on demand from option 1 (classic photos) option 4 (photo and video workbench · Beta), or option 5 (Event Review · Beta).
 
-5. Report the action and verification result. Show the numbered manual
-   printed by setup.sh. In a fresh local Codex chat, select
+5. Report the action and verification result. Show the installed short commit
+   hash, GitHub commit link, and numbered manual printed by setup.sh. In a fresh local Codex chat, select
    `$is-photo-curator`. If setup fails, name the failing step and report
    any changes already applied.
 

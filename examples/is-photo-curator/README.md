@@ -73,6 +73,8 @@ Option **1** remains the default, including basic video review. Choose **4** for
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
 5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
 
+Ask **“Check Photo Curator version”** to see the installed short commit hash and its GitHub link. This check runs locally and needs no media folder.
+
 ## Review a library by event (Beta)
 
 Choose **5** to review dates, events and daily snapshots. Smart preview plays selected highlights at 1× and the remaining footage at 8× by default, with sound on. Complete each event, then confirm filing originals into **保留**, **待删除**, **截图**, and **录屏**. Restore an existing Classic round before starting a new Event Review filing round.

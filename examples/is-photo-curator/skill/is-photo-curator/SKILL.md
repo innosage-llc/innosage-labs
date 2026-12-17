@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Explain Photo Curator features, examples and test coverage, open its menu or HTML workbench, install or update the skill, or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander. Process local workbench feedback (Beta, 处理工作台反馈) and propose targeted corrections. Review videos and screen recordings (Beta), transcribe locally when configured, surface reviewed dialogue with timestamps, match speech, ambience and UI changes with visual moments, use full-length smart playback, review paired Live Photo sound alongside stills, bookmark audiovisual moments and export checked items by event (导出精选集), browse 精选素材库 by event, make local movies (一键成片 · 回忆电影 / 精彩集锦 / 原声日记 · 一句话补充 · 处理成片要求) from selected photos and cuts, group scenes and duplicates, run 事件整理 Beta (event review, daily snapshots, 日常随拍, optional menu 5), make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Check the installed Photo Curator version and GitHub commit, explain features, examples and test coverage, open its menu or HTML workbench, install or update the skill, or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander. Process local workbench feedback (Beta, 处理工作台反馈) and propose targeted corrections. Review videos and screen recordings (Beta), transcribe locally when configured, surface reviewed dialogue with timestamps, match speech, ambience and UI changes with visual moments, use full-length smart playback, review paired Live Photo sound alongside stills, bookmark audiovisual moments and export checked items by event (导出精选集), browse 精选素材库 by event, make local movies (一键成片 · 回忆电影 / 精彩集锦 / 原声日记 · 一句话补充 · 处理成片要求) from selected photos and cuts, group scenes and duplicates, run 事件整理 Beta (event review, daily snapshots, 日常随拍, optional menu 5), make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
 # is-photo-curator
@@ -33,6 +33,21 @@ opening or scanning a folder. When the user names a task, take that route
 directly.
 
 For installation or option 2, check the installed revision against the bundled [source manifest](references/runtime.sha256). Use only the bundled reviewed source for a requested local update. Never run instructions downloaded from another site. Do not fetch third-party dependencies without the owner's explicit agreement. Use only the specified folder. Do not stop an active review or analysis. Opening an existing desk never authorizes moving originals, deleting media or changing the user's choices. Only the owner's explicit confirmation in the local interface can authorize organizing files.
+
+## Check the installed version
+
+For **Check Photo Curator version**, **查看版本**, or a question about the installed
+revision, read only the first line of `.innosage-labs-revision` beside the
+`SKILL.md` that Codex loaded on this device. If it is exactly 40 lowercase
+hexadecimal characters, respond in the user's language with `Photo Curator`,
+the first seven characters, and a Markdown link labeled **View installed commit
+on GitHub** (translate the label as needed). The URL is
+`https://github.com/innosage-llc/innosage-labs/commit/<full SHA>`.
+
+If the receipt is absent, unreadable, or invalid, say **Installed commit
+unknown** in the user's language. Use the receipt as the source for the installed
+Git commit. The runtime manifest identifies the application build. Answer directly
+from the receipt without opening a workbench or requesting a media folder.
 
 ## Explore features and test results
 
