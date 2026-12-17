@@ -16,7 +16,7 @@ For **帮我筛选**, **筛好后打开**, “curate this folder”, or full pho
 ## User manual
 
 When the user invokes the skill without a specific task, asks for the menu,
-or asks how to use it, show only the five numbered options below in order.
+or asks how to use it, show only the six numbered options below in order.
 Recommend the first for new users ready to review a folder. Use the user's
 language and keep the numbers visible when translating.
 
@@ -27,6 +27,7 @@ language and keep the numbers visible when translating.
 | **3. Explore features and test results** | “What can I do here?” | See examples, test results and what to check yourself. No folder needed. |
 | **4. Open the photo and video workbench · Beta** | “打开照片与视频工作台” | Try the new desk for photos, videos or both. Reuse your selections. Review suggested moments before saving. |
 | **5. 事件整理 · Beta** | “打开事件整理 Beta” | Review photos, Live Photos and videos together by day and event. Resume saved choices. |
+| **6. Check installed version** | “Check Photo Curator version” | See the installed short commit hash and its GitHub link. No folder needed. |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route
@@ -36,8 +37,8 @@ For installation or option 2, check the installed revision against the bundled [
 
 ## Check the installed version
 
-For **Check Photo Curator version**, **查看版本**, or a question about the installed
-revision, read only the first line of `.innosage-labs-revision` beside the
+For menu reply `6`, **Check Photo Curator version**, **查看版本**, or a question
+about the installed revision, read only the first line of `.innosage-labs-revision` beside the
 `SKILL.md` that Codex loaded on this device. If it is exactly 40 lowercase
 hexadecimal characters, respond in the user's language with `Photo Curator`,
 the first seven characters, and a Markdown link labeled **View installed commit

@@ -64,6 +64,7 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
 | **4. Open the photo and video workbench · Beta** | Review photos, videos or a mixed folder. Adjust suggested moments and save a new MP4. |
 | **5. Event Review · Beta** | Review photos, Live Photos and video by date and event. Finish events individually before organizing originals. |
+| **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
 
 Option **1** remains the default, including basic video review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. Opening either view alone does not run AI, render playable previews or export. Check suggested moments against the original.
 
@@ -72,8 +73,6 @@ Option **1** remains the default, including basic video review. Choose **4** for
 3. **Review screenshots and videos.** Use **截图与视频** (Screenshots and videos). If an ambiguous clip is actually a standalone video, choose **标为独立视频** (Mark as standalone video).
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
 5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
-
-Ask **“Check Photo Curator version”** to see the installed short commit hash and its GitHub link. This check runs locally and needs no media folder.
 
 ## Review a library by event (Beta)
 
