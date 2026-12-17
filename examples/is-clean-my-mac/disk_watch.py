@@ -49,6 +49,9 @@ USER_MANUAL = """is-clean-my-mac user manual
   health               Check machine health. Use --watch for foreground monitoring.
   recover              Recover machine health with a ranked, read-only plan.
   prevent              Prevent resource accumulation. Inspect scratch and monitoring.
+  guardian             Enable Mac Health Guardian. Try guardian status.
+  history              Show health history. Try history --days 7.
+  maintenance          Prepare a maintenance window without stopping jobs.
 
 For a fixed goal, try quick --target 50 or quick --more 10. Use --offline to keep downloads.
 For a deeper scan, try usage --timeout 180 or usage ~/Library --timeout 180.
@@ -1976,6 +1979,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("help", help="Show the user manual")
+    import guardian
+    guardian.add_commands(commands)
     for name in ("health", "recover", "prevent"):
         cmd = commands.add_parser(name, help="Read-only Mac " + name + " review")
         cmd.add_argument("--reserve-gb", type=int, default=150)
@@ -2049,7 +2054,9 @@ def main():
     if sys.platform != "darwin":
         parser.error("This example runs on macOS")
     try:
-        if args.command in ("health", "recover", "prevent"):
+        if args.command in ("guardian", "history", "maintenance"):
+            guardian.command(sys.modules[__name__], args)
+        elif args.command in ("health", "recover", "prevent"):
             import mac_health
             mac_health.review(args, startup_available, monitor_status)
         elif args.command == "monitor":

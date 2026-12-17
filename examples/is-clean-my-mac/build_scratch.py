@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import time
+from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
 
@@ -87,6 +88,40 @@ def remove_owned_simulators(run):
             raise RuntimeError(f"Simulator deletion was not verified: {udid}")
 
 
+def release_history(root, since):
+    try:
+        check_private_dir(root)
+        path = root / ".releases.json"
+        if path.is_symlink():
+            return []
+        rows = json.loads(path.read_bytes())
+        return [(at, size) for at, size in rows if type(at) is int and at >= since
+                and (size is None or type(size) is int)]
+    except (OSError, TypeError, ValueError):
+        return []
+
+
+def log_release(root, size):
+    now = int(time.time())
+    try:
+        with registry(root):
+            rows = release_history(root, now - 30 * 86400)
+            with NamedTemporaryFile(dir=root, delete=False) as f:
+                f.write(json.dumps(rows[-9999:] + [(now, size)]).encode())
+            os.replace(f.name, root / ".releases.json")
+    except OSError:
+        print("Scratch released, measurement unavailable", file=sys.stderr)
+
+
+def allocation(path):
+    try:
+        output = subprocess.check_output(["/usr/bin/du", "-sk", str(path)],
+                                         stderr=subprocess.DEVNULL, timeout=5)
+        return int(output.split()[0]) * 1024
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
 def collect(root, run):
     with registry(root):
         if not run.exists() or (run / "deferred").exists():
@@ -99,6 +134,20 @@ def collect(root, run):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return
+            # Verify AVD shutdown before even renaming its backing directory.
+            avd = run / "data" / "avd"
+            try:
+                check_private_dir(run / "data")
+                check_private_dir(avd)
+                if any(avd.iterdir()):
+                    handles = subprocess.run(["/usr/sbin/lsof", "-nP", "+D", str(avd)],
+                                             capture_output=True, timeout=10)
+                    if handles.returncode != 1 or handles.stdout or handles.stderr:
+                        raise RuntimeError("AVD files may still be in use")
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                (run / "deferred").touch(mode=0o600)
+                print(f"Scratch retained at {run}: {error}", file=sys.stderr)
+                return
             retired = root / f"finished-{run.name}"
             run.rename(retired)
         finally:
@@ -108,7 +157,9 @@ def collect(root, run):
         remove_owned_simulators(retired)
         if not shutil.rmtree.avoids_symlink_attacks:
             raise RuntimeError("Safe directory removal unavailable")
+        size = allocation(retired)
         shutil.rmtree(retired)
+        log_release(root, size)
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Scratch retained at {retired}: {error}", file=sys.stderr)
 

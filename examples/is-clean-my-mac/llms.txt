@@ -18,7 +18,7 @@ set up the current tool. Select the installed skill as `$is-clean-my-mac`.
 2. Clone https://github.com/innosage-llc/innosage-labs.git at main into a
    fresh temporary directory with `git clone --depth 1 --branch main`.
    In `examples/is-clean-my-mac`, read this file, `README.md`, `disk_watch.py`,
-   `mac_health.py`, `build_scratch.py`, `disk_watch_install.py`, and `skill/is-clean-my-mac/SKILL.md` from that
+   `guardian.py`, `mac_health.py`, `build_scratch.py`, `disk_watch_install.py`, and `skill/is-clean-my-mac/SKILL.md` from that
    checkout. Set `REV` to its full `git rev-parse HEAD` commit. Use that same
    reviewed checkout through completion.
 
@@ -56,3 +56,9 @@ set up the current tool. Select the installed skill as `$is-clean-my-mac`.
    In a fresh local Codex chat, select `$is-clean-my-mac` and ask “what's taking up space?” as the
    first separate prompt. If setup fails, name the failing
    step and report any changes already applied.
+
+
+Mac Health Guardian is separate from the legacy disk schedule. Preserve it
+during updates. For an explicit Guardian enable request use option 9 from
+the installed skill after setup. Verify guardian status and a fresh reading.
+Never substitute install --monitor for Guardian.
