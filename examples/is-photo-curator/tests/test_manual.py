@@ -13,11 +13,13 @@ class ManualTest(unittest.TestCase):
         # setup.sh prints the first table through its terminating blank line.
         menu = manual.split('| Option |', 1)[1].split('\n\n', 1)[0]
         numbers = re.compile(r'^\| \*\*(\d+)\. ', re.M)
-        self.assertEqual(numbers.findall(menu), ['1', '2', '3', '4', '5', '6'])
+        self.assertEqual(numbers.findall(menu), ['1', '2', '3', '4', '5', '6', '7'])
         self.assertIn('Open the photo and video workbench · Beta', menu)
         self.assertIn('事件整理 · Beta', menu)
         self.assertIn('6. Check installed version', menu)
         self.assertIn('For menu reply `6`', manual)
+        self.assertIn('7. View token usage', menu)
+        self.assertIn('For menu reply `7`', manual)
         guide = SKILL / 'references' / 'capabilities.md'
         self.assertIn(f']({guide.relative_to(SKILL).as_posix()})', manual)
         self.assertTrue(guide.read_text(encoding='utf-8').strip())

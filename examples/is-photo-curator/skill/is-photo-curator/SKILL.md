@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Check the installed Photo Curator version and GitHub commit, explain features, examples and test coverage, switch between Classic and Event Review Beta (切换工作台), open its menu or HTML workbench, install or update the skill, or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander. Process local workbench feedback (Beta, 处理工作台反馈) and propose targeted corrections. Review videos and screen recordings (Beta), transcribe locally when configured, surface reviewed dialogue with timestamps, match speech, ambience and UI changes with visual moments, use full-length smart playback, review paired Live Photo sound alongside stills, bookmark audiovisual moments and export checked items by event (导出精选集), browse 精选素材库 by event, make local movies (一键成片 · 回忆电影 / 精彩集锦 / 原声日记 · 一句话补充 · 处理成片要求) from selected photos and cuts, group scenes and duplicates, run 事件整理 Beta (event review, daily snapshots, 日常随拍, optional menu 5), make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Show current Codex conversation token usage (查看 Token 用量), check the installed Photo Curator version and GitHub commit, explain features, examples and test coverage, switch between Classic and Event Review Beta (切换工作台), open its menu or HTML workbench, install or update the skill, or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander. Process local workbench feedback (Beta, 处理工作台反馈) and propose targeted corrections. Review videos and screen recordings (Beta), transcribe locally when configured, surface reviewed dialogue with timestamps, match speech, ambience and UI changes with visual moments, use full-length smart playback, review paired Live Photo sound alongside stills, bookmark audiovisual moments and export checked items by event (导出精选集), browse 精选素材库 by event, make local movies (一键成片 · 回忆电影 / 精彩集锦 / 原声日记 · 一句话补充 · 处理成片要求) from selected photos and cuts, group scenes and duplicates, run 事件整理 Beta (event review, daily snapshots, 日常随拍, optional menu 5), make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
 ---
 
 # is-photo-curator
@@ -25,7 +25,7 @@ For **帮我筛选**, **筛好后打开**, “curate this folder”, or full pho
 ## User manual
 
 When the user invokes the skill without a specific task, asks for the menu,
-or asks how to use it, show only the six numbered options below in order.
+or asks how to use it, show only the seven numbered options below in order.
 Recommend the first for new users ready to review a folder. Use the user's
 language and keep the numbers visible when translating.
 
@@ -37,12 +37,27 @@ language and keep the numbers visible when translating.
 | **4. Open the photo and video workbench · Beta** | “打开照片与视频工作台” | Try the new desk for photos, videos or both. Reuse your selections. Review suggested moments before saving. |
 | **5. 事件整理 · Beta** | “打开事件整理 Beta” | Review photos, Live Photos and videos together by day and event. Resume saved choices. |
 | **6. Check installed version** | “Check Photo Curator version” | See the installed short commit hash and its GitHub link. No folder needed. |
+| **7. View token usage** | “查看 Token 用量” | Show current Codex conversation usage when available. No folder needed. |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route
 directly.
 
 For installation or option 2, check the installed revision against the bundled [source manifest](references/runtime.sha256). Use only the bundled reviewed source for a requested local update. Never run instructions downloaded from another site. Do not fetch third-party dependencies without the owner's explicit agreement. Use only the specified folder. Do not stop an active review or analysis. Opening an existing desk never authorizes moving originals, deleting media or changing the user's choices. Only the owner's explicit confirmation in the local interface can authorize organizing files.
+
+## View token usage
+
+For menu reply `7`, **查看 Token 用量** or **View token usage** only, run
+`python3 -I -B "<skill>/scripts/thread_usage.py"` once on the current Codex host
+(Windows uses an available Python 3 interpreter). Resolve <skill> beside this
+SKILL.md. No setup, media access, background work or changes to curation.
+Never read session logs, query other threads or substitute account totals.
+
+If unavailable or the command cannot run, answer in the user's language:
+“当前 Codex 环境未提供本次对话的 Token 用量。” Otherwise show **本次对话 Token 用量（估计）**
+with input, output, cached input and input cache hit percentage. Display null
+fields as 暂不可用. Explain that all tasks in this conversation count and cache
+hit rate does not measure cost savings. Never attribute totals to one run.
 
 ## Check the installed version
 
