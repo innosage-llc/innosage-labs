@@ -30,6 +30,66 @@ The installer places the skill at `~/.agents/skills/is-clean-my-mac/SKILL.md`.
 The retired prototype's installer and exact-cache deletion workflow are
 available in [Git history](https://github.com/innosage-llc/innosage-labs/tree/9392290ea356ec2773f5ac2f6d64eddedfe78446/examples/is-clean-my-mac).
 
+## 6. Check machine health
+
+Use the installed scripts or run them from this example directory.
+
+```sh
+cd "$HOME/Library/Application Support/InnoSage Disk Watch"
+python3 disk_watch.py health
+python3 disk_watch.py health --watch --interval 900 --reserve-gb 150 --swap-gb 20
+```
+
+The second command repeats in the foreground until Ctrl-C. It shows changes
+in free space, swap use and large resident processes between samples. The example
+values are the defaults. Adjust them to the machine. Thresholds apply to
+this invocation only. The read-only report shows disk headroom, physical RAM,
+pressure, swap, CPU idle, top resident processes and Time Machine configuration.
+Unknown readings can mean unavailable commands or incomplete permissions.
+A configured destination does not prove that a recent backup succeeded.
+
+## 7. Recover machine health
+
+Try `python3 disk_watch.py recover --reserve-gb 200`. Start with the first
+applicable step. For example, if swap is high with normal pressure, compare
+another sample after builds finish. RSS cannot tell you how much disk swap
+belongs to one process. Confirm active workers and dependencies independently.
+For space recovery follow the Quick review below. Verify jobs and compare
+readings after every approved change. Recovery never restarts or stops services.
+
+## 8. Prevent resource accumulation
+
+`python3 disk_watch.py prevent` checks the existing disk schedule and lists
+managed scratch jobs. For ongoing disk alerts see Monitor available space.
+For jobs that can discard all temporary output, try this isolated example.
+
+```sh
+export SCRATCH_HELPER="$HOME/Library/Application Support/InnoSage Disk Watch/build_scratch.py"
+python3 "$SCRATCH_HELPER" run -- sh -ec '
+  echo "$BUILD_SCRATCH_DIR"
+  echo example > "$BUILD_SCRATCH_DIR/intermediate"
+  python3 "$SCRATCH_HELPER" join "$BUILD_SCRATCH_ID" -- cat "$BUILD_SCRATCH_DIR/intermediate"
+'
+python3 disk_watch.py prevent
+```
+
+Expect “example” and no remaining entry for this run. Each foreground
+consumer holds a shared lock. The last release removes the private job
+directory even on failure. Join before the original job exits. Use only
+trusted commands. Save evidence and release artifacts outside scratch
+before release. Never put worktrees or persistent data there.
+
+For Xcode use `-derivedDataPath "$BUILD_SCRATCH_XCODE"` inside the job.
+If a disposable simulator is needed, check free space and call
+`python3 "$SCRATCH_HELPER" create-ios LABEL DEVICE_TYPE_ID RUNTIME_ID`
+inside the wrapper. Only the recorded UUID with matching job prefix is
+eligible for teardown. Android jobs can create and launch a new AVD with
+`ANDROID_AVD_HOME="$BUILD_SCRATCH_AVD_HOME"` and snapshots disabled.
+Stop and wait for that emulator before releasing the lease. Detached processes
+are unsupported. A crash, inherited handle or failed teardown may leave data
+under `~/Library/Caches/Disk Watch Build Scratch`. Check open files and
+owners before considering a separate cleanup. No orphan sweeper runs.
+
 ## Start with a quick review
 
 You need macOS, Python 3.9 or newer, and the macOS Mole CLI with JSON support
@@ -312,5 +372,4 @@ python3 -B -m unittest -v
 The tests cover fixed goals, monitor alerts and recovery, quick reviews, daily thresholds, weekly comparison, simulator
 filtering, Git object accounting, cleanup previews, before/after receipts, and the
 installer's fresh setup and update paths using synthetic inputs. The
-example reads metadata and sizes locally and includes no telemetry or
-cleanup execution.
+example reads metadata and sizes locally and includes no telemetry. Only explicitly wrapped jobs release their own scratch.

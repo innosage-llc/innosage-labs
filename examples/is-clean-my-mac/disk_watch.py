@@ -46,6 +46,9 @@ USER_MANUAL = """is-clean-my-mac user manual
   candidates           Find old apps and installers. Oldest use first, or --ranked for three priorities.
   update               Update the installed skill from the Labs example.
   monitor              Optional 15-minute warnings. Try monitor status or monitor preview.
+  health               Check machine health. Use --watch for foreground monitoring.
+  recover              Recover machine health with a ranked, read-only plan.
+  prevent              Prevent resource accumulation. Inspect scratch and monitoring.
 
 For a fixed goal, try quick --target 50 or quick --more 10. Use --offline to keep downloads.
 For a deeper scan, try usage --timeout 180 or usage ~/Library --timeout 180.
@@ -1973,6 +1976,13 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("help", help="Show the user manual")
+    for name in ("health", "recover", "prevent"):
+        cmd = commands.add_parser(name, help="Read-only Mac " + name + " review")
+        cmd.add_argument("--reserve-gb", type=int, default=150)
+        cmd.add_argument("--swap-gb", type=int, default=20)
+        if name == "health":
+            cmd.add_argument("--watch", action="store_true", help="Repeat until interrupted")
+            cmd.add_argument("--interval", type=int, default=900, metavar="SECONDS")
     quick = commands.add_parser("quick", help="Preview quick ways to free space without removing files")
     quick.add_argument("--timeout", type=int, default=20, choices=range(1, 61), metavar="SECONDS",
                        help="Shared scan budget (default 20, maximum 60)")
@@ -2039,7 +2049,10 @@ def main():
     if sys.platform != "darwin":
         parser.error("This example runs on macOS")
     try:
-        if args.command == "monitor":
+        if args.command in ("health", "recover", "prevent"):
+            import mac_health
+            mac_health.review(args, startup_available, monitor_status)
+        elif args.command == "monitor":
             monitor_command(args)
         elif args.command == "measure":
             measure(args.phase, args.batch, args.estimated_bytes, args.folder_bytes, args.path, args.wait, args.goal)
