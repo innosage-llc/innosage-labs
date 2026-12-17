@@ -14,7 +14,24 @@ Choose Event Review Beta and ask Photo Curator to curate a folder. While the loc
 
 For example, ask “帮我用事件整理 Beta 筛选这个文件夹”. Opening option 5 alone resumes the desk without requesting new judgments. During a full Event Review run, an already open calendar follows the run, and option 5, a refresh or a second tab joins it. The file count describes the current step. The cards track recommendations separately from playable previews and your own decisions.
 
-The assistant picks up a local thumbnail when the reported batch changes, uses the magnifier for an individual still and holds two examples when comparing a group. Headphones and a waveform represent audio processing. A filmstrip represents video work. Saved recommendations can trigger a nod and checkmark. A curved flight and a brief count on the destination mark an observed change. When a card is off screen the matching destination appears beside the assistant. Scroll down for a compact progress strip and select it to return. A pause in updates leaves the last known counts visible.
+The assistant picks up a local thumbnail when the reported batch changes, uses the magnifier for an individual still and holds the reported pair when comparing two photos. Headphones and a waveform represent audio processing. A filmstrip represents video work. Saved recommendations can trigger a nod and checkmark. A curved flight and a brief count on the destination mark an observed change. When a card is off screen the matching destination appears beside the assistant. Scroll down for a compact progress strip and select it to return. A pause in updates leaves the last known counts visible.
+
+## Following a photo comparison
+
+The finished count measures recorded results. A batch of 30 can still need a scene check after every photo has a recommendation. Keep the count steady during that check. Show the current task under the assistant and a compact filmstrip of the reported batch, in review order. Distinguish looking at photos, comparing candidates, checking scene continuity, confirming recommendations and grouping events.
+
+- **One photo.** Look toward the reported preview, lift it and scan that image. Use the magnifier for a close look. A larger batch can stay visible underneath.
+- **A specific pair.** Put the first reported photo on the left and the second on the right. Mark the same two positions on the strip. Eyes lead a small head turn, the corresponding hand raises its photo, then a fine beam crosses just that photo. Repeat on the opposite side. Bring both prints closer for a final glance between them. Settle without declaring a winner.
+- **A larger batch.** If there is no explicit focus, show the batch as a group. Avoid singling out the first two photos. Keep the actual batch size visible, including when only a window of its thumbnails fits. Follow a reported change in focus without restarting on every poll. A missing preview keeps its own place.
+- **A result.** A saved recommendation can trigger a nod, stamp and flight to the matching event. Loading a thumbnail, switching focus or reaching the end of a gesture cannot increment a count or trigger a decision. With no current batch, show the phase without reusing an old photo as the current subject.
+
+The agent reports a real operation and optionally one or two photo IDs from its current batch. The gaze illustrates the reported comparison. It cannot measure a model's internal attention or where it looked within a picture. Never cycle through invented pairs, claim a specific criterion without evidence, split analysis calls for animation or add model requests. Use existing local thumbnails. Keep pause, reduced motion, the compact scroll indicator and read-only browsing. Leave selections, analysis caches and recovery journals untouched.
+
+### Photo comparison walkthrough
+
+1. On disposable images, report a batch of 30 photos. Check the group label, count and strip. Report a pair away from the beginning, then swap its order. Check both thumbnails, eye direction, hands and beam. Verify that a single close look keeps its batch context.
+2. Repeat a report, refresh, pause motion, open a preview and check a narrow screen. Counts must stay fixed until results are published. Resume with a scene check and no pair. Verify that the old pair disappears.
+3. Publish real fixture decisions and verify the arrival and eventual editable handoff. Repeat with the older batch-only protocol and with a video to check compatibility.
 
 ## Engineering contract
 
