@@ -24,7 +24,7 @@ MODULES = (
     'video_detail.py', 'video_ambience.py', 'video_speech.py',
     'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
+ASSETS = ('activity.js', 'activity.css', 'curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
           'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
           'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}

@@ -242,10 +242,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if query.get('events') == ['1'] and not query.get('library'):
                 page = page.replace(b'<html ', b'<html data-events ', 1)
                 page = page.replace(b'video-review.css', b'next-video.css').replace(
-                    b'</head>', b'<link rel="stylesheet" href="events.css"></head>')
+                    b'</head>', b'<link rel="stylesheet" href="events.css"><link rel="stylesheet" href="activity.css"></head>')
                 page = page.split(b'<script src="live.js">',1)[0] + (
                     b'<script src="live.js"></script><script src="next-video.js"></script>'
-                    b'<script src="events.js"></script><script src="feedback-picker.js"></script>'
+                    b'<script src="activity.js"></script><script src="events.js"></script><script src="feedback-picker.js"></script>'
                     b'<script src="feedback.js"></script></body></html>')
             if query.get('library') == ['1']:
                 page = page.split(b'</header>', 1)[0].replace(
@@ -268,6 +268,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.respond(200,dict(progress,now=time.time()))
             except (OSError, ValueError, RuntimeError):
                 return self.respond(503,{'error':'正在重新读取进度。'})
+        if path == base + 'event-activity' or path.startswith(base + 'event-clip/'):
+            import event_desk
+            try:
+                if path.startswith(base + 'event-clip/'):
+                    clip = event_desk.live_clip(path[len(base+'event-clip/'):])
+                    return self.stream_mp4(clip) if clip else self.send_error(404)
+                query = parse_qs(parts.query)
+                if 'run' in query:
+                    import curation
+                    state = curation.load()
+                    if query['run'] != [state.get('run')] or not curation.event_mode(state):
+                        return self.respond(410, {})
+                    activity = [state['run'], *(state['rows'].get(k, {}).get('done') for k in ('poster','preview'))]
+                else:
+                    import video_jobs
+                    job = video_jobs.status()
+                    activity = [job.get(k) for k in ('job','phase','done','active')]
+                result = event_desk.live_snapshot(query.get('since', [''])[0], activity)
+                return self.respond(200, result)
+            except (OSError, KeyError, ValueError, RuntimeError, TypeError):
+                return self.respond(409, {})
         if path == base + 'events':
             import event_desk
             try:
@@ -311,7 +332,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.respond(409, {'error': '暂时无法读取反馈，请刷新工作台。'})
         if path in {base + f for f in ('feedback.css', 'feedback-picker.css', 'feedback.js', 'feedback-picker.js',
                                        'video-review.js', 'video-review.css', 'next-video.js', 'next-video.css',
-                                       'events.js', 'events.css', 'highlights.js', 'highlights.css')}:
+                                       'events.js', 'events.css', 'activity.js', 'activity.css', 'highlights.js', 'highlights.css')}:
             mime = 'text/css' if path.endswith('.css') else 'text/javascript'
             return self.send_bytes(200, (ASSETS / path[len(base):]).read_bytes(), mime + '; charset=utf-8')
         if path == base + 'video-progress':
@@ -436,6 +457,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name=path[len(prefix):]
             if len(name)==20 and all(c in '0123456789abcdef' for c in name):
                 img=HERE/'previews'/(name+'.jpg')
+                if img.is_symlink() or img.parent.is_symlink():
+                    return self.send_error(404)
                 if WINDOWS and img.is_file() and STATE.is_file():
                     try:
                         import preview_media

@@ -1,0 +1,45 @@
+"""Optional browser regression. Only a disposable local workspace is used."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from test_feedback import FeedbackTest, journal
+
+
+def check(engine):
+    if engine not in ('chrome', 'webkit'):
+        raise SystemExit('Choose chrome or webkit')
+    desk = FeedbackTest()
+    try:
+        desk.setUp()
+        desk.video()
+        state = journal.load(desk.state)
+        state.update(errors=[], counts={'photo': 2, 'video': 2})
+        for i, item in enumerate(state['items']):
+            item['captured'] = f'2026-01-0{min(3, i+1)} 10:00:00'
+        journal.save(desk.state, state)
+        subprocess.run([sys.executable, '-B', 'video_previews.py'], cwd=desk.runtime, check=True)
+        progress = desk.runtime / 'curation-progress.json'
+        journal.save(progress, dict(run='test', scope='all', desk='events', rows={
+            'photos': dict(status='running', done=1, total=2)}, counts=dict(photos=2, videos=2),
+            folder='Synthetic', status='review', updated=time.time(), started=time.time()))
+        for phase in ('initial', 'display'):
+            if phase == 'display':
+                progress.unlink()
+                state['video_review']['items'][1]['analysis']['display_version'] = 'sdr2'
+                journal.save(desk.state, state)
+                assert desk.api('events')['display_pending'] == 1
+            before = desk.state.read_bytes()
+            subprocess.run(['node', str(Path(__file__).with_suffix('.cjs')), engine, phase],
+                           input=json.dumps(dict(base=desk.url, progress=str(progress))),
+                           text=True, check=True, timeout=80)
+            assert before == desk.state.read_bytes()
+            assert not (desk.runtime / 'event-progress.json').exists()
+    finally:
+        desk.doCleanups()
+
+
+if __name__ == '__main__':
+    check(sys.argv[1])

@@ -297,19 +297,26 @@ def prepare(s, reveal=None):
                 row=s['rows']['poster']
                 row['status']='limited' if row['failed'] else 'ready'
                 publish(s)
+    def inspecting(key):
+        if event_mode(s):
+            first = 'inspecting' not in s
+            s['inspecting'] = key
+            publish(s, first)
+
     if clips or standalone:
         note = f"含 {s['counts']['screen']} 条单列录屏" if s['counts']['screen'] else ''
         if (standalone or view.get('status')!='review' or any(
                 not i.get('analysis') or i.get('preview_unavailable') for i in view['items'])):
             meter('preview',0,len(clips),note=note)
-            view=vr.prepare(progress=lambda n,t,f:meter('preview',n,t,f,note))
+            view=vr.prepare(progress=lambda n,t,f:meter('preview',n,t,f,note), inspecting=inspecting)
             if standalone:
                 photos,clips,targets,pairs,media = plan(s,data,view)
         usable = [i for i in view['items'] if i.get('analysis') and not i.get('preview_unavailable')]
         # A valid old analysis can coexist with an outdated playback file.
         # Prepare only missing display derivatives without replacing edit fingerprints.
         vr.prepare_display((i for i in usable if i['id'] in targets),
-            lambda n,t:meter('preview',len(usable)-t+n,len(clips),note=note))
+            lambda n,t:meter('preview',len(usable)-t+n,len(clips),note=note), inspecting=inspecting)
+        s.pop('inspecting', None)
         failed=len(clips)-len(usable)
         step(s,'preview',len(usable),len(clips),'error' if failed else 'ready',note,failed)
         publish(s)
@@ -335,6 +342,7 @@ def prepare(s, reveal=None):
         for item in view['items']:
             if item['id'] not in targets or not item.get('analysis') or item.get('preview_unavailable'):
                 continue
+            inspecting(item['id'])
             prior = context._current(item) or {}
             protected = item.get('discovery') or item.get('save_excerpts')
             # Preserve existing audio evidence, edits and the user's previous opt-out.
@@ -344,6 +352,7 @@ def prepare(s, reveal=None):
                                      audio=s['audio'] and prior.get('audio',True)),reuse=True)
             done+=1
             sound_meter(done)
+        s.pop('inspecting', None)
         if pairs:
             context.live_audio(progress=lambda n:sound_meter(done+n))
     return inspect(s)

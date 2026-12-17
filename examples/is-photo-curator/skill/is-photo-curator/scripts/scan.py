@@ -297,7 +297,7 @@ def scan(roots, output, previews, progress=None, previous=None):
         state['items'].append(item)
         state['done'] += 1
         if progress: progress(state)
-        if state['done'] % 5 == 0:
+        if state['done'] == 1 or state['done'] % 5 == 0:
             save(output, state)
     state['status'] = 'awaiting_visual_review'
     # A shortcut or document entering/leaving the folder cannot affect pairing,

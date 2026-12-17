@@ -428,30 +428,69 @@
     }),'primary'));
     dialog.append(controls);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
   }
-  async function updatePreviews(data,current,retry=false){
-    const old=data.video.preparation;
-    if (old?.active) {
-      showVideoPreparation(old);
-      return;
-    }
+  let updating=false;
+  async function updatePreviews(data,current){
+    updating=true;
+    const panel=el('section','panel video-preparing'), label=el('h2','','正在检查视频预览…');
+    const meter=el('progress'), count=el('strong'), line=el('div','vp-line'), note=el('p','muted');
+    meter.setAttribute('aria-label','视频预览进度');
+    line.append(label,count);
+    panel.append(line,meter,note,link('返回照片页',base,'ev-text'));
+    const activity=window.eventActivity(main,panel);
+    const live=()=>current===ticket&&panel.isConnected;
     const problem=message=>{
-      main.replaceChildren(el('p','notice error',message),
-        button('重试',()=>updatePreviews(data,current,true),'primary'),
-        link('先选照片',deskUrl(),'ev-text'));
+      label.textContent='预览更新暂停';
+      note.textContent=message;
+      panel.append(button('重试',()=>{panel.lastChild.remove();begin()},'primary'));
     };
-    if (!retry && old?.phase==='display' && old.error) return problem(old.error);
-    main.replaceChildren(el('p','ev-message','正在检查视频预览…'));
-    try {
-      const p=await post('video/begin',{revision:data.video.revision,display_only:true});
-      if (current!==ticket) return;
-      if (p.active) showVideoPreparation(p);
-      else if (p.error) problem(p.error);
-      else await load();
-    } catch {
-      if (current===ticket) problem('暂时无法更新视频预览，已保存的选择仍然有效。');
+    const poll=async()=>{
+      if(!live())return;
+      try{
+        const p=await videoProgress();
+        if(live())paint(p);
+      }catch{
+        if(!live())return;
+        note.textContent='正在重新连接本机…';
+        setTimeout(poll,1800);
+      }
+    };
+    function paint(p){
+      activity.progress(p.inspecting,p.label);
+      activity.refresh();
+      if(!p.active){
+        if(p.error)return problem(p.error);
+        label.textContent='预览已就绪';
+        activity.complete(id=>{
+          if(!live())return;
+          updating=false;
+          main.classList.remove('ac-root');
+          load(false,id);
+        });
+        return;
+      }
+      label.textContent=p.label||'正在准备视频';
+      count.textContent=p.total?p.done+' / '+p.total:'';
+      if(p.total){meter.max=p.total;meter.value=p.done}
+      const eta=p.remaining>0?'本步还需约 '+Math.ceil(p.remaining/60)+' 分钟。':'';
+      note.textContent=eta+'可先浏览照片和已就绪的视频。已保存的选择会保留。';
+      setTimeout(poll,1300);
     }
+    async function begin(){
+      label.textContent='正在检查视频预览…';
+      note.textContent='';
+      try{
+        const p=await post('video/begin',{revision:data.video.revision,display_only:true});
+        if(live())paint(p);
+      }catch{
+        if(live())problem('暂时无法更新视频预览，已保存的选择仍然有效。');
+      }
+    }
+    const old=data.video.preparation;
+    if(old?.active||old?.phase==='display'&&old.error)paint(old);
+    else {activity.refresh();await begin()}
   }
-  async function load(scroll=false){
+  async function load(scroll=false,focus=''){
+    if(updating)return;
     const current=++ticket;
     try{
       const r=await fetch(base+'events',{cache:'no-store'}), data=await r.json();
@@ -463,16 +502,26 @@
         return;
       }
       player.stopPreview();
-      if (data.display_pending && data.video.status==='review' && data.status!=='organized')
+      const job=data.video.preparation;
+      if ((data.display_pending || (job?.active&&job.phase==='display')) &&
+          data.video.status==='review' && data.status!=='organized')
         return updatePreviews(data,current);
       model=data;state=data.state;locked=data.status==='organized';
       player.setState(data.video);
       items=new Map(state.items.map(i=>[i.id,i]));videos=new Map(data.video.items.map(i=>[i.id,i]));
-      const active=new URLSearchParams(location.search).get('event');
-      const entry=model.events.find(e=>e.key===active);
+      const params=new URLSearchParams(location.search);
+      focus=focus||params.get('focus');
+      const entry=(focus&&model.events.find(e=>ids(e).includes(focus)))||
+        model.events.find(e=>e.key===params.get('event'));
+      if(focus)history.replaceState(null,'',home+(entry?'&event='+entry.key:''));
+
       main.replaceChildren();
       if(entry)detail(entry);else homeView();
       if(scroll)window.scrollTo(0,0);
+      if(entry&&focus&&/^[a-f0-9]{20}$/.test(focus))requestAnimationFrame(()=>{
+        const item=main.querySelector('[data-item-id="'+focus+'"],[data-feedback-id="'+focus+'"]');
+        (item||main).scrollIntoView({block:item?'center':'start'});
+      });
       if(entry&&location.hash==='#live-check'&&current===1){
         const first=entry.scenes.flatMap(s=>s.ids).map(k=>items.get(k))
           .find(i=>i.live_sound_advice&&!i.user_hold&&(!i.selection||i.live_mode==='static'));

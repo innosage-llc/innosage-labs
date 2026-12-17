@@ -11,7 +11,7 @@ For **处理成片要求** with a 12-character code, go directly to [the open mo
 
 ## 筛选并交付 · Curate first
 
-For **帮我筛选**, **筛好后打开**, “curate this folder”, or full photo, video or event selection, use [the complete curation workflow](references/curate.md) first. Run `curate` on the authorized device. Only the combined event Beta uses the full progress page and waits for `open-curated`. Respect the desk the user chose. For the original desk run `curate --desk classic`, or `curate --desk split` for separate photo/video tabs in option 4. Keep the process running in the background and review photos first as soon as photo grids are ready. Never wait for video processing before offering the photo page. Continue with actual AI judgments, resolve pending items and check `open-curated` without disturbing a user's active selection. Default to mixed event curation when no desk or scope was specified. Preserve explicit open-only requests, targeted edits and recovery.
+For **帮我筛选**, **筛好后打开**, “curate this folder”, or full photo, video or event selection, use [the complete curation workflow](references/curate.md) first. Run `curate` on the authorized device. The combined event Beta shows live, read-only groups during preparation. Users can enlarge photos and play ready clips. Continue all review steps through `open-curated` before editing. Respect the desk the user chose. For the original desk run `curate --desk classic`, or `curate --desk split` for separate photo/video tabs in option 4. Keep the process running in the background and review photos first as soon as photo grids are ready. Never wait for video processing before offering the photo page. Continue with actual AI judgments, resolve pending items and check `open-curated` without disturbing a user's active selection. Default to mixed event curation when no desk or scope was specified. Preserve explicit open-only requests, targeted edits and recovery.
 
 ## Switch desks · 切换工作台
 
@@ -99,7 +99,7 @@ Picking moments is experimental. Check the source for context and sound.
 
 ## 事件整理 Beta · Calendar
 
-For **5**, **事件整理 Beta**, **日常随拍** or a request to review by event, follow **Switch desks** above first, then use [the event workflow](references/events.md) and the [platform launcher](references/platforms.md) with `events`. Keep options 1 and 4 unchanged. Resume the current desk. When older reviewed videos need a color update, let the event page finish updating playback files and filmstrips before showing events. Reuse compatible copies. Never rerun analysis, reset choices, or start a fresh selection for this update. For actual curation, use `curate` and the [completion checks](references/curate.md) instead. The Beta library shows confirmed events. Only the owner finishes groups or confirms organization.
+For **5**, **事件整理 Beta**, **日常随拍** or a request to review by event, follow **Switch desks** above first, then use [the event workflow](references/events.md) and the [platform launcher](references/platforms.md) with `events`. Keep options 1 and 4 unchanged. Resume the current desk. Show the read-only event preview during playback and filmstrip updates. Explain that editing opens after verification. A preview alone never completes a requested mode switch. Reuse compatible copies. Never rerun analysis, reset choices, or start a fresh selection for this update. For actual curation, use `curate` and the [completion checks](references/curate.md) instead. The Beta library shows confirmed events. Only the owner finishes groups or confirms organization.
 
 ## 精选素材库 · Event library
 

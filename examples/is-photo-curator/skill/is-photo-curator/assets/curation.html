@@ -1,3 +1,4 @@
+<link rel="stylesheet" href="activity.css">
 <style>
 body{background:#f6f9f7;color:#192e23}
 .header-sub{display:none}
@@ -45,6 +46,7 @@ body{background:#f6f9f7;color:#192e23}
  </div>
  <p id="caption">完成后自动打开选片台，原件留在原位。</p>
 </main>
+<script src="activity.js"></script>
 <script>
 (()=>{
  const ref=id=>document.getElementById(id);
@@ -54,11 +56,16 @@ body{background:#f6f9f7;color:#192e23}
  const estimate=secs=>secs<60?Math.max(5,Math.ceil(secs/5)*5)+' 秒':Math.ceil(secs/60)+' 分钟';
  const finished=r=>['ready','limited'].includes(r?.status);
  const busy=r=>r?.status==='running';
- let stopped=false;
+ let stopped=false, activity;
+
  function draw(s){
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
   const stale=!hold&&!complete&&s.now-s.updated>240;
+  if(s.scope==='all'&&s.desk==='events'&&!activity&&window.eventActivity){
+    activity=window.eventActivity(ref('prep'),ref('prep').querySelector('.panel'),run);
+  }
+  if(!complete)activity?.refresh();
   const reading=s.status==='preparing', clips=c.videos||0;
   const audio=r.sound, live=Math.max(0,(audio?.total||0)-clips);
   const videoWork=Math.min(clips,audio?.done||0), liveWork=Math.max(0,(audio?.done||0)-clips);
@@ -88,6 +95,7 @@ body{background:#f6f9f7;color:#192e23}
   const title=complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
      !known?'正在读取文件夹':busy(r.events)?'正在整理事件':checkingLive?'正在分析实况照片':
      checkingVideo?'正在分析视频':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选';
+  activity?.progress(reading?s.inspecting:null,busy(r.preview)?'正在生成视频预览':title,!!(s.audio&&(checkingVideo||checkingLive)));
   ref('phase').textContent=title;
   document.title=title+' · '+s.folder+' · InnoSage';
   ref('steps').replaceChildren(...list);
@@ -111,14 +119,21 @@ body{background:#f6f9f7;color:#192e23}
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;
-    setTimeout(()=>location.replace(location.pathname+paths[s.scope]),700);
+    const open=id=>location.replace(location.pathname+paths[s.scope]+(id?'&focus='+encodeURIComponent(id):''));
+    if(activity)activity.complete(open);
+    else open('');
   }
  }
  async function poll(){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6500);
   try{
     const res=await fetch(location.pathname+'curation-progress?run='+encodeURIComponent(run),{cache:'no-store',signal:controller.signal});
-    if(res.status===410){stopped=true;ref('phase').textContent='本轮进度已结束';ref('notice').textContent='请查看最新打开的进度页。';return}
+    if(res.status===410){
+      stopped=true;
+      ref('prep').querySelector('dialog[open]')?.close();
+      ref('prep').replaceChildren(make('p','notice','本轮进度已结束，请查看最新打开的进度页。'));
+      return;
+    }
     if(!res.ok)throw Error();
     const data=await res.json();
     if(data.run!==run)throw Error();

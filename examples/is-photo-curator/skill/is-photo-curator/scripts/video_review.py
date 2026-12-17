@@ -187,9 +187,9 @@ def round_file(state):
     return path
 
 
-def prepare(progress=None):
+def prepare(progress=None, *, inspecting=None):
     if PHOTO_STATE.is_file():
-        return prepare_mixed(progress)
+        return prepare_mixed(progress, inspecting=inspecting)
     with operations.exclusive(HERE):
         guard_scope()
         previous = read()
@@ -223,7 +223,7 @@ def _report_progress(done, total, failed):
     _progress = dict(active=done < total, done=done, total=total, failed=failed)
 
 
-def prepare_mixed(progress=None):
+def prepare_mixed(progress=None, *, inspecting=None):
     # Decode outside the photo lock. Re-read the latest choices before publishing.
     with file_lock(HERE / 'video-prepare.lock'):
         guard_parent(HERE.parent.parent)
@@ -243,7 +243,7 @@ def prepare_mixed(progress=None):
                          if op['state'] == 'moved'}
         _report_progress(0, len(sources), 0)
         try:
-            state = analyze_sources(sources, previous, locations, progress=progress or _report_progress)
+            state = analyze_sources(sources, previous, locations, progress=progress or _report_progress, inspecting=inspecting)
         finally:
             if _progress['active']:
                 _report_progress(0, 0, 0)
@@ -260,11 +260,13 @@ def prepare_mixed(progress=None):
             return mixed_view(latest)
 
 
-def analyze_sources(sources, previous, locations=None, *, progress=None):
+def analyze_sources(sources, previous, locations=None, *, progress=None, inspecting=None):
     failed = 0
     old = {item['path']: item.get('pending_review', item) for item in previous.get('items', [])}
     items = []
     for source in sources:
+        if inspecting:
+            inspecting(source['id'])
         original = Path(source['path'])
         path = Path((locations or {}).get(str(original), str(original)))
         item = {'id': source['id'], 'name': original.name, 'path': str(original), 'recommendation': 'review',
@@ -378,7 +380,7 @@ def effective(item):
     return item.get('selection', item.get('visual_review', {}).get('recommendation', item['recommendation']))
 
 
-def prepare_display(items, progress):
+def prepare_display(items, progress, *, inspecting=None):
     # Same path for curation and an existing event desk after an upgrade.
     # The caller owns curation.lock. Never scan, review or save decisions here.
     queue = [item for item in items if preview_media.pending_display(item)]
@@ -386,6 +388,8 @@ def prepare_display(items, progress):
         return
     progress(0,len(queue))
     for done, item in enumerate(queue,1):
+        if inspecting:
+            inspecting(item['id'])
         if not source_current(item):
             raise ValueError('原片已改变，请核对后再生成预览。')
         preview_media.prepare_display(Path(item['path']), item, CACHE/item['sha256'])

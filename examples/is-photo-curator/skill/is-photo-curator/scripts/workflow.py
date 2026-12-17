@@ -26,12 +26,11 @@ def build_helper(name, source):
         raise RuntimeError('本机预览工具位置异常。')
     if binary.is_file() and binary.stat().st_mtime_ns >= source.stat().st_mtime_ns:
         return binary
-    cache = HERE / 'swift-cache'
-    if is_link(cache):
-        raise RuntimeError('本机预览缓存位置异常。')
+    # Reuse the compiler's SDK module cache across folders. Only the helper
+    # source goes to swiftc. Its executable and all media stay in this workspace.
     with tempfile.TemporaryDirectory(prefix='build-', dir=HERE) as folder:
         output = Path(folder) / name
-        subprocess.run(['swiftc', '-module-cache-path', str(cache), str(source), '-o', str(output)],
+        subprocess.run(['swiftc', str(source), '-o', str(output)],
                        check=True, timeout=120)
         replace_file(output, binary)
     return binary

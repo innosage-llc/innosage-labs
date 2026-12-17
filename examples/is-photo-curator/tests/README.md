@@ -110,3 +110,16 @@ unchanged, and no MP4 appears before the explicit save. Check chronological
 cuts, a brief visual dissolve across a gap and the first audio track when
 present, even with a muted preview. Repeat the save and verify a new filename
 under **精选视频** without overwriting the first file.
+
+## Live event groups
+
+Run `python3 -B -m unittest discover -s tests -p test_live_events.py` on macOS or Windows.
+With Playwright, Chrome and WebKit already available, run
+`python3 -B tests/check_live_events.py chrome` and
+`python3 -B tests/check_live_events.py webkit`.
+These use a temporary local server and synthetic media. The browser fixture
+advances a test progress record and holds the playback refresh request until
+a ready clip is playing. It checks read-only browsing, thumbnail animation,
+reduced motion, responsive layout and handoff without selection or event writes.
+Its timings start with browser navigation to an existing inventory. Measure a
+fresh scan separately using the [acceptance walkthrough](../docs/live-event-preview.md).

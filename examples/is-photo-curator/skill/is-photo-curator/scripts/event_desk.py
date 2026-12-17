@@ -251,6 +251,94 @@ def build(data, view):
                               data.get('status'),view.get('revision'),view.get('status')]))
 
 
+def live_player(item, reviewed):
+    """Only serve already published playback copies, even before a batch commits."""
+    sha = item.get('sha256') or ''
+    if item.get('kind') != 'video' or item.get('paired_id') or not re.fullmatch('[a-f0-9]{64}', sha):
+        return None
+    directory = vr.CACHE / sha
+    meta = directory / 'analysis.json'
+    journal.check_parents(meta)
+    if is_link(directory) or is_link(meta):
+        return None
+    analysis = reviewed.get('analysis') if reviewed.get('sha256') == sha else None
+    if not analysis:
+        if not meta.is_file():
+            return None
+        analysis = journal.load(meta)
+    if not vr.video_analysis.playback_current(directory, analysis):
+        return None
+    play = directory / 'play.mp4'
+    if analysis.get('display_version') != vr.preview_media.VERSION:
+        current = dict(sha256=sha, analysis=analysis)
+        if vr.preview_media.pending_playback(current):
+            return None
+        target = vr.preview_media._target(sha, 'play.mp4')
+        if target.is_file() and target.stat().st_size:
+            play = target
+    return play if vr.source_current(item) else None
+
+
+def live_snapshot(previous, activity):
+    """Compact read-only projection. A repeated poll never rebuilds the inventory."""
+    def stamp(path):
+        if is_link(path):
+            raise ValueError('记录路径异常')
+        if path.is_file():
+            info = path.stat()
+            return info.st_mtime_ns, info.st_size, info.st_ino
+    version = digest([stamp(vr.PHOTO_STATE), stamp(PLAN), activity])
+    if previous == version:
+        return dict(version=version)
+    data = local(vr.PHOTO_STATE)
+    if data.get('status') not in (*vr.EDITABLE, 'scanning') or data.get('current_round'):
+        return dict(version=version, groups=[])
+    media, _ = catalog(data)
+    plan = local(PLAN)
+    curated = data['status'] != 'scanning' and plan.get('inventory') == digest(media)
+    groups = plan['events'] if curated else default_events(data, media)
+    validate(groups, media)
+    items = {i['id']: i for i in data['items'] if i.get('id') in media}
+    reviews = {i['id']: i for i in data.get('video_review', {}).get('items', [])}
+
+    def tile(key):
+        i = items[key]
+        video = media[key]['video']
+        reviewed = reviews.get(key, {})
+        if not re.fullmatch('[a-f0-9]{20}', key):
+            raise ValueError('无效素材标识')
+        poster = HERE/'previews'/(key+'.jpg')
+        ready = False
+        try:
+            if video and data['status'] != 'scanning':
+                ready = bool(live_player(i, reviewed))
+        except (ValueError, OSError, KeyError, TypeError, RuntimeError):
+            pass
+        return dict(id=key, video=video, playable=ready, poster=poster.is_file() and not is_link(poster),
+                    failed=bool(i.get('error') or i.get('analysis_unavailable') or
+                                (reviewed and not reviewed.get('analysis'))),
+                    reviewed=bool(reviewed.get('visual_review')) if video else
+                    type(i.get('recommendation')) is bool and bool(i.get('reason')))
+
+    cards = []
+    for group in groups:
+        keys = [key for scene in group['scenes'] for key in scene['ids']]
+        first = media[keys[0]]
+        cards.append(dict(day=first['day'], title=group['title'], items=[tile(k) for k in keys]))
+    return dict(version=version, groups=cards, curated=curated)
+
+
+def live_clip(key):
+    if not re.fullmatch('[a-f0-9]{20}', key):
+        return None
+    data = local(vr.PHOTO_STATE)
+    if data.get('status') not in vr.EDITABLE or data.get('current_round'):
+        return None
+    item = next((i for i in data['items'] if i.get('id') == key), None)
+    review = next((i for i in data.get('video_review', {}).get('items', []) if i['id'] == key), {})
+    return live_player(item, review) if item else None
+
+
 def desk(data):
     import video_context
     if data['status'] not in (*vr.EDITABLE, 'organized'):

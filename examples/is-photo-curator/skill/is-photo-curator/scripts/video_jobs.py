@@ -27,7 +27,7 @@ def status():
         if _job.get('active'):
             phase = _job['phase']
             row = _job['rows'][phase]
-            return _snapshot(row['label'], row, _job['started'], job=_job['id'], phase=phase)
+            return _snapshot(row['label'], row, _job['started'], job=_job['id'], phase=phase, inspecting=_job.get('inspecting'))
         # The CLI writes counts to an atomic snapshot. No new analysis on a GET.
         state = curation.load()
         rows = state.get('rows', {})
@@ -79,7 +79,10 @@ def _worker(audio, display_only=False):
                 view = vr.read()
                 if view.get('status') != 'review' or view.get('archive_active'):
                     raise RuntimeError('工作台已改变')
-                vr.prepare_display(view['items'], lambda n,t:_report(n,t,phase='display'))
+                def inspecting(key):
+                    with _guard:
+                        _job['inspecting'] = key
+                vr.prepare_display(view['items'], lambda n,t:_report(n,t,phase='display'), inspecting=inspecting)
                 return
             view = vr.prepare_mixed(progress=_report)
             if audio and view.get('status')=='review' and not view.get('archive_active') and context._speech_ready():
