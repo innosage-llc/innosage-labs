@@ -1,4 +1,7 @@
 """Exercise the shared journal through the Event Review and collection routes."""
+import json
+import subprocess
+import sys
 import time
 import unittest
 from urllib.error import HTTPError
@@ -92,6 +95,42 @@ class EventDeskTest(unittest.TestCase):
         self.assertEqual(conflict.exception.code, 409)
         self.assertTrue((self.root / '待删除照片/p0.jpg').is_file())
         self.assertFalse((self.root / '待删除').exists())
+
+    def test_switch_layout_after_verified_restore_in_both_directions(self):
+        def check_status(active, layout=None):
+            before = self.desk.state.read_bytes()
+            result = subprocess.check_output([sys.executable, '-B', str(self.desk.runtime / 'workflow.py'),
+                                              'status'], cwd=self.desk.runtime)
+            self.assertEqual(self.desk.state.read_bytes(), before)
+            info = json.loads(result)
+            self.assertEqual(info['has_current_round'], active)
+            self.assertEqual(info['archive_layout'], layout)
+            self.assertEqual(info['status'], 'organized' if active else 'awaiting_visual_review')
+            self.assertTrue(info['analysis_complete'])
+
+        self.api('selection', dict(id=self.desk.items[0]['id'], selection=False))
+        photos = list(self.root.glob('p*.jpg')) + list((self.desk.runtime / 'previews').glob('*.jpg'))
+        original = {p: self.journal.digest(p) for p in photos}
+        check_status(False)
+        for layout in (None, 'unified-v1', None):
+            if layout:
+                model = self.api('events')
+                for event in model['events']:
+                    model = self.mark(event, model)
+                self.confirm(model)
+            else:
+                self.api('confirm', {})
+            self.desk.wait_status('organized')
+            check_status(True, layout)
+            destination = '待删除' if layout else '待删除照片'
+            self.assertTrue((self.root / destination / 'p0.jpg').is_file())
+            self.assertEqual(self.api('events')['status'], 'organized')
+            check_status(True, layout)
+            self.api('restore', {})
+            self.desk.wait_status('awaiting_visual_review')
+            check_status(False)
+            self.assertEqual([i['selection'] for i in self.api('state')['items']], [False, True])
+            self.assertEqual({p: self.journal.digest(p) for p in photos}, original)
 
     def test_all_movie_styles_render_cross_event_selection(self):
         model = self.api('events')

@@ -15,7 +15,13 @@
     const a=el('a',cls,label);a.href=href;return a;
   };
   const nav=el('nav','ev-nav');
-  nav.append(link('事件整理 Beta',home,'current'),link('精选素材库',library),link('原版选片台',deskUrl()));
+  nav.append(link('事件整理 Beta',home,'current'),link('精选素材库',library),link('原版选片台',base));
+  nav.addEventListener('click',event=>{
+    if(busy||player.busy()){
+      event.preventDefault();
+      toast('正在保存，请稍后再切换');
+    }
+  });
   header.append(nav);
   let model, items, videos, locked, ticket=0, filter='';
   const label={new:'待筛选',active:'筛选中',later:'稍后处理',done:'已完成'};
@@ -144,7 +150,7 @@
         .sort((a,b)=>(a.recorded_at||'~').localeCompare(b.recorded_at||'~')||name(a).localeCompare(name(b)));
       const area=el('section','ev-files '+k),title=el('div','ev-inline');
       title.append(el('strong','',labels[k]),el('span','ev-info',notes[k]));
-      if(k==='video_unverified')title.append(link('到原版确认类型',deskUrl()+'&types=1','ev-text'));
+      if(k==='video_unverified')title.append(link('到原版确认类型',base+'?types=1','ev-text'));
       const grid=el('div','ev-file-grid');
       for(const i of group)grid.append(extraTile(i,group));
       area.append(title,grid);details.append(area);
@@ -196,7 +202,7 @@
       if(!shown)list.append(el('p','ev-message',q?'没有匹配的事件。':'没有可筛选的照片或独立视频。'));
     }
     search.oninput=()=>{filter=search.value;render()};render();addExtras();
-    if(locked){bottom('已整理 · 可返回原版查看结果和还原',link('查看整理结果',deskUrl(),'ev-outline'));return}
+    if(locked){bottom('已整理 · 可返回原版查看结果和还原',link('查看整理结果',base,'ev-outline'));return}
     const todo=all.find(e=>e.status==='active')||all.find(e=>e.status==='new')||all.find(e=>e.status!=='done');
     const finish=button('确认整理全部文件',confirmFiles,'primary');
     finish.disabled=!!todo||!all.length&&!(model.extras.screenshot?.length||model.extras.screen?.length);
@@ -305,7 +311,7 @@
         }
       }else text.append(el('p','ev-info','已关联事件，尚未分析片段。'));
       text.append(el('p','ev-info','文件类型待确认，原件保留在原位，暂不进入精选集。'),
-        link('到原版确认类型',deskUrl()+'&types=1','ev-text'));
+        link('到原版确认类型',base+'?types=1','ev-text'));
       box.append(tile,text);row.append(time,box);return row;
     }
     const photos=scene.ids.map(i=>items.get(i)).filter(i=>i.kind==='photo');
@@ -452,7 +458,7 @@
       if(current!==ticket)return;
       if(!r.ok)throw Error(data.error||'读取事件失败');
       if(!data.state){
-        main.replaceChildren(el('p','ev-message','当前正在处理文件，或有上次操作需要核对。'),link('查看进度和恢复选项',deskUrl()));
+        main.replaceChildren(el('p','ev-message','当前正在处理文件，或有上次操作需要核对。'),link('查看进度和恢复选项',base));
         if(['organizing','restoring','auditing','scanning'].includes(data.status))setTimeout(()=>load(),1500);
         return;
       }
@@ -474,7 +480,7 @@
       }
     }catch(err){
       main.replaceChildren(el('p','ev-message','事件读取失败 · '+err.message),
-        button('重试',()=>load()),link('返回原版',deskUrl()));
+        button('重试',()=>load()),link('返回原版',base));
       console.error(err);
     }
   }

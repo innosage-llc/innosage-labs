@@ -66,6 +66,8 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 | **5. Event Review · Beta** | Review photos, Live Photos and video by date and event. Finish events individually before organizing originals. |
 | **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
 
+Switch between Classic (1) and Event Review (5) in the same folder after changes finish saving. You can browse organized results directly. To file originals under the other layout, click **一键还原** on the photo desk first. Wait for verification to finish, then switch. Your saved choices carry over.
+
 Option **1** remains the default, including basic video review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. Opening either view alone does not run AI, render playable previews or export. Check suggested moments against the original.
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.

@@ -166,6 +166,9 @@ def status():
     photos = [item for item in state['items'] if item['kind'] == 'photo']
     print(json.dumps({
         'status': state['status'],
+        'has_current_round': bool(state.get('current_round')),
+        'archive_layout': state.get('archive_layout'),
+        'last_action': state.get('last_action'),
         'analysis_complete': state.get('analysis_complete', False),
         'review_strength': state.get('review_strength'),
         'desired_strength': state.get('desired_strength', 'smart'),
@@ -173,7 +176,7 @@ def status():
         'reviewed_photos': sum(item.get('recommendation') is not None for item in photos),
         'unavailable_photos': sum(bool(item.get('analysis_unavailable')) for item in photos),
         'pending_photos': sum(item.get('recommendation') is None and not item.get('analysis_unavailable') for item in photos),
-        'errors': state['errors'],
+        'errors': state.get('errors', []),
         'last_error': state.get('last_error'),
     }, ensure_ascii=False))
 
