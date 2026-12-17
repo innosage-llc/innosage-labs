@@ -220,6 +220,9 @@ def install(requested_mole, hour, enable, plan_only, revision, expected, profile
     payload = {"runtime": (source / "disk_watch.py").read_bytes(),
                "skill": (source / "skill" / watch.SKILL_DIR.name / "SKILL.md").read_bytes()}
     files = {"runtime": watch.DATA_DIR / "disk_watch.py", "skill": watch.SKILL_DIR / "SKILL.md"}
+    for helper in ("mac_health.py", "build_scratch.py"):
+        payload[helper] = (source / helper).read_bytes()
+        files[helper] = watch.DATA_DIR / helper
     receipt = watch.DATA_DIR / "install-receipt.json"
     receipt_data = inspect_file(receipt)
     managed = json.loads(receipt_data) if receipt_data is not None else {}
