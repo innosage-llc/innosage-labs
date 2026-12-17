@@ -6,7 +6,7 @@ import re
 import subprocess
 import tempfile
 
-from platform_io import is_link, replace_file, Path
+from platform_io import is_link, replace_file, Path, run_media_process
 
 ID = re.compile(r'[0-9a-f]{20}\Z')
 ORDER = lambda item: (item.get('display_time') or '9999', item['path'])
@@ -71,7 +71,7 @@ def output_file(runtime, identifier):
 
 
 def ffmpeg(arguments, timeout):
-    result = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', *arguments],
+    result = run_media_process(['ffmpeg', '-nostdin', '-v', 'error', '-y', *arguments],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode:
         raise RuntimeError('连拍预览生成失败：' + result.stderr.decode('utf-8', 'replace')[-450:])

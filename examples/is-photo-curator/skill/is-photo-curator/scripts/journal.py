@@ -6,7 +6,7 @@ import os
 import uuid
 from datetime import datetime
 import asset_manifest
-from platform_io import ARCHIVE_FOLDERS, is_link, move_verified, replace_file, sync_directory, Path, walk
+from platform_io import ARCHIVE_FOLDERS, is_exported_excerpt, is_link, move_verified, replace_file, sync_directory, Path, walk
 
 
 def stamp():
@@ -58,6 +58,8 @@ def inventory(roots, progress=None):
             dirs[:] = [x for x in dirs if not x.startswith('.') and not is_link(Path(parent, x))]
             for name in names:
                 p = Path(parent, name)
+                if is_exported_excerpt(root, p):
+                    continue
                 if name.startswith('.') or (Path(parent) == root and name in ('照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd')):
                     continue
                 if p.is_symlink():

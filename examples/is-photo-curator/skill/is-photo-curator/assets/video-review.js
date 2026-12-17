@@ -12,7 +12,7 @@
   };
   const links = () => {
     const nav = node('nav', 'video-links');
-    for (const [label, href, active] of [['照片', base, !videoMode], ['视频 Beta', base + '?video=1', videoMode]]) {
+    for (const [label, href, active] of [['照片', base, !videoMode], ['视频 Beta', base + '?video=1', videoMode], ['精选素材库',base+'?library=1',false]]) {
       const link = node('a', '', label);
       link.href = href;
       link.addEventListener('click', event => {
@@ -42,6 +42,7 @@
   let saving = false;
   let message = '';
   const defaultPreviewRate = 4;
+  let mutePreference = false;
   const playbackSegments = new WeakMap();
   let activePreview;
   let hoverSkim;
@@ -99,9 +100,12 @@
 
   async function update(action, value = {}) {
     if (saving) return;
+    if (action === 'prepare') {
+      stopPreview();
+      return beginVideo(state.revision, false);
+    }
     saving = true;
     message = '';
-    if (action === 'prepare') draw();
     try {
       const response = await fetch(base + 'video/' + action, {
         method: 'POST',
@@ -117,6 +121,9 @@
       if (action === 'done') {
         location.assign(base);
         return;
+      }
+      if (action === 'confirm' && result.excerpts?.length) {
+        message = `已另存 ${result.excerpts.length} 份 MP4 到「精选片段」。`;
       }
       if (action === 'restore' && result.status === 'review') message = '已还原，视频已回到「独立视频」。';
     } catch (error) {
@@ -231,6 +238,8 @@
       if (pendingFrame !== undefined) video.cancelVideoFrameCallback(pendingFrame);
       pendingFrame = undefined;
     });
+    const frames=item.analysis.frames || [];
+    if(frames.length)video.poster=asset(item,frames.reduce((a,b)=>Math.abs(b.at-at)<Math.abs(a.at-at)?b:a).file);
     video.src = asset(item, 'play.mp4');
     return video;
   }
@@ -247,7 +256,7 @@
     stopPreview();
     const panel = node('div', 'video-play-controls');
     const currentRate = options.rate ?? defaultPreviewRate;
-    const video = createPlayer(item, {...options, rate: currentRate, muted: true});
+    const video = createPlayer(item, {...options, rate: currentRate, muted: !item.analysis.has_audio || mutePreference});
     video.controls = false;
     video.addEventListener('loadedmetadata', () => fitPreview(preview, video.videoWidth, video.videoHeight), {once: true});
     const poster = preview.screen.firstElementChild;
@@ -273,7 +282,7 @@
     });
     preview.screen.replaceChildren(video, preview.icon);
     preview.canvas.append(panel);
-    activePreview = {video, panel, preview, poster, timeline};
+    activePreview = {video, panel, preview, poster, timeline, hasAudio: item.analysis.has_audio};
   }
 
   function seekPreview(item, preview, timeline, at, resume) {
@@ -324,7 +333,8 @@
       if (video.paused) video.play().catch(() => {});
       else video.pause();
     });
-    const mute = button('取消静音', () => { video.muted = !video.muted; });
+    const mute = button('静音', () => { mutePreference = video.muted = !video.muted; });
+    mute.disabled = !activePreview.hasAudio;
     const speed = node('select', 'video-speed');
     speed.setAttribute('aria-label', '播放倍速');
     for (const value of [1, 2, 4, 8]) {
@@ -355,7 +365,7 @@
     const sync = () => {
       const segment = playbackSegments.get(video);
       toggle.textContent = video.paused ? '播放' : '暂停';
-      mute.textContent = video.muted ? '取消静音' : '静音';
+      mute.textContent = mute.disabled ? '没有音轨' : video.muted ? '取消静音' : '静音';
       speed.value = video.playbackRate;
       full.hidden = replay.hidden = !segment;
       if (segment !== previousSegment) {
@@ -607,18 +617,29 @@
     }
     const event = item.visual_review?.event;
     if (event) meta.append(node('h3', 'video-event', event));
-    meta.append(node('div', 'filename', item.name));
+    meta.append(node('div', 'filename', item.name),
+      node('time','video-identity',item.recorded_at ? item.recorded_source+' '+item.recorded_at : '拍摄时间未知'));
     const description = node('p', 'muted', analysis ? time(analysis.duration) + ' · ' + size(item.size) + ' · ' : size(item.size || 0));
     if (analysis) description.append(dimensions);
     meta.append(description);
     const badge = decision === 'discard' ? ['discard', '建议删'] : decision === 'keep' ? ['', '建议保留'] : ['warn', '待确认'];
-    meta.append(node('span', 'badge ' + badge[0], item.selection ? ({keep:'已选保留', review:'待确认', discard:'已选待删除'})[decision] : badge[1]));
+    if(item.comparison){
+      meta.append(node('span','badge discard',decision==='discard'?'已选待删除 · 同场景重复':'AI 建议删 · 同场景重复'),
+        node('p','',item.comparison.reason),node('small','muted','对比保留片 · '+item.comparison.name));
+    } else {
+      const status=item.selection?({keep:'已选保留', review:'待确认', discard:'已选待删除'})[decision]:badge[1];
+      const count=item.discovery?.picks?.length;
+      const use=decision!=='keep'?'':item.library_use?' · 整段可用':count?' · 局部精彩':'';
+      meta.append(node('span', 'badge ' + badge[0], status+use));
+    }
     if (item.preview_unavailable) {
       meta.append(node('p', '', '预览已失效，暂缓移动。请重新生成预览后复核。'));
+    } else if (item.comparison) {
+      if(decision!=='discard')meta.append(node('p','muted',decision==='review'?'当前待确认，原片留在原位':'当前保留原片，取消勾选才会移入待删除。'));
     } else if (item.selection && decision !== (item.visual_review?.recommendation || item.recommendation)) {
       meta.append(node('p', 'muted', '已覆盖原建议 · ' + explain(item)));
     } else {
-      meta.append(node('p', '', explain(item)));
+      meta.append(node('p', '', (item.library_use && item.overview?.summary) || explain(item)));
     }
     const assessment = item.segments?.assessment;
     if (analysis && assessment && item.segment_plan && item.segments.review_key === item.segment_plan.key) {
@@ -639,7 +660,7 @@
         .filter(frame => assessment.available.includes(frame.id)).map(frame => frame.at);
       if (times.length) detail.append(node('p', 'muted',
         '抽样画面 · ' + [...times].sort((a, b) => a - b).map(detailedTime).join(' / ')));
-      if (!highlight) detail.append(node('p', 'muted', '抽样可能遗漏瞬间，仍可保留整段。'));
+      if (!highlight && !item.library_use) detail.append(node('p', 'muted', '抽样可能遗漏瞬间，仍可保留整段。'));
       meta.append(detail);
     }
     if (analysis?.flags?.length) {
@@ -671,13 +692,17 @@
     return row;
   }
 
-  function confirm(rejected) {
+  function confirm(rejected, excerptIds) {
     const content = node('div');
+    if (excerptIds.length) {
+      content.append(node('p', 'notice',
+        `先将 ${excerptIds.length} 份 MP4 另存到「精选片段」。保存失败时不移动原片。还原整理会保留这些副本。`));
+    }
     content.append(node('p', '', '将 ' + rejected.length + ' 段视频移入「待删除视频」。保留和待确认的文件留在原位。'));
     const actions = node('div', 'bar');
     actions.append(button('取消', () => dialog.close()), button('确认整理', () => {
       dialog.close();
-      update('confirm', {discard_ids: rejected.map(item => item.id)});
+      update('confirm', {discard_ids: rejected.map(item => item.id), excerpt_ids: excerptIds});
     }, 'primary'));
     content.append(actions);
     openDialog('确认整理视频', content);
@@ -688,17 +713,17 @@
     main.replaceChildren();
     header.querySelector('nav')?.remove();
     header.append(links());
+    const prep = state.preparation;
+    if (prep?.active) return showVideoPreparation(prep);
+    if (prep?.notice && !message) message=prep.notice;
     if (state.status === 'unprepared') {
-      if (saving) {
-        title('正在生成视频预览', '仅处理独立视频。你可以先返回照片页。');
-      } else {
-        title('视频选片 · Beta', '生成预览需要时间和本机磁盘空间。高光可能漏选，请在整理前核对。你也可以跳过视频，直接整理照片。');
-        if (message) main.append(node('p', 'notice error', message));
-        const actions = node('div', 'bar');
-        actions.append(button('返回照片页', () => location.assign(base)),
-          button('生成本地预览', () => update('prepare'), 'primary'));
-        main.append(actions);
-      }
+      title('视频选片 · Beta', '生成预览需要时间和本机磁盘空间。高光可能漏选，请在整理前核对。你也可以跳过视频，直接整理照片。');
+      if (prep?.error) main.append(node('p', 'notice error', prep.error));
+      else if (message) main.append(node('p', 'notice', message));
+      const actions = node('div', 'bar');
+      actions.append(button('返回照片页', () => location.assign(base)),
+        button(prep?.error ? '重试' : '生成本地预览', () => update('prepare'), 'primary'));
+      main.append(actions);
       return;
     }
     if (state.status === 'unavailable') {
@@ -729,6 +754,19 @@
       stats.append(element);
     }
     main.append(stats);
+    const excerptIds = state.mixed ? [] : items.filter(item => item.save_excerpts).map(item => item.id);
+    if (state.status === 'review' && excerptIds.length) {
+      const note = node('div', 'mixed-review');
+      const link = node('a', '', '查看或调整精选 →');
+      link.href = base + '?next=1&video=1';
+      note.append(node('strong', '', `确认整理时另存 ${excerptIds.length} 份精选到「精选片段」`), link);
+      main.append(note);
+    }
+    if (prep?.error) {
+      const retry=node('div','notice error',prep.error);
+      retry.append(button('重试',()=>update('prepare')));
+      main.append(retry);
+    }
     if (message || state.error) main.append(node('p', 'notice' + (state.error ? ' error' : ''), state.error || message));
     const controls = node('div', 'video-controls');
     const filters = node('div', 'bar');
@@ -746,15 +784,17 @@
       if (locked) {
         actions.append(button('返回照片页', () => location.assign(base)));
       } else {
-        if (items.some(item => item.preview_unavailable)) {
+        const failed = items.filter(item => !item.analysis || item.preview_unavailable).length;
+        if (failed) {
+          main.append(node('p', 'notice error', `${failed} 段视频暂无可用预览，原片留在原位。请核对文件后重新生成预览。`));
           actions.append(button('重新生成预览', () => update('prepare')));
         }
         actions.append(button('恢复视频推荐', () => update('reset')),
           button('完成复核，返回照片页', () => update('done'), 'primary'));
       }
     } else if (state.status === 'review') {
-      const submit = button('确认整理', () => confirm(rejected), 'primary');
-      submit.disabled = rejected.length === 0;
+      const submit = button('确认整理', () => confirm(rejected, excerptIds), 'primary');
+      submit.disabled = rejected.length === 0 && excerptIds.length === 0;
       actions.append(button('恢复推荐', () => update('reset')), submit);
     } else {
       if (!organized) actions.append(button('继续整理', () => update('resume')));

@@ -133,6 +133,9 @@ def merge(batch):
                 if item['kind'] != 'photo' or (entry['keep'] is not None and type(entry['keep']) is not bool) or not entry['reason'].strip():
                     raise ValueError('视觉判断须对应照片，包含布尔选择或 null，以及具体理由。')
                 previous = item.get('recommendation')
+                if (previous is None and item.get('paired_id') and item['id'] not in reviewed
+                        and item.get('selection') is True and not state.get('current_round')):
+                    item['first_live_review'] = True
                 new = entry['keep']
                 protected = item.get('feedback_fields', ())
                 if (('recommendation' in protected and previous != new)

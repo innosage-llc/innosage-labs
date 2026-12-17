@@ -17,12 +17,15 @@ from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, de
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
 MODULES = (
-    'app_v2.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
-    'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift',
-    'video_previews.py', 'video_analysis.py', 'video_sound.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
+    'curation.py', 'video_jobs.py', 'library_export.py',
+    'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py', 'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
+    'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift', 'movie_cover.swift',
+    'video_context.py', 'video_waveform.py', 'video_screen.py', 'screen_ocr.ps1', 'screen_ocr.swift',
+    'video_detail.py', 'video_ambience.py', 'video_speech.py',
+    'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
-          'next-video.js', 'next-video.css',
+ASSETS = ('curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
+          'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
           'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
 
@@ -174,7 +177,7 @@ def next_page(runtime):
     return '?next=1&video=1' if videos_only else '?next=1'
 
 
-def start(runtime, open_browser, *, next_desk=False):
+def start(runtime, open_browser, *, next_desk=False, events=False, quiet=False):
     with file_lock(runtime / 'startup.lock', wait=True):
         version = revision()
         url = service_url(runtime, version)
@@ -200,18 +203,40 @@ def start(runtime, open_browser, *, next_desk=False):
                 time.sleep(0.15)
             if not url:
                 raise RuntimeError('审核台未启动。请检查系统权限及隐藏目录内的 service.log。')
-        if next_desk:
-            url += next_page(runtime)
+        if next_desk or events:
+            query = next_page(runtime)
+            if events and (runtime / STATE_FILENAME).exists():
+                query = '?next=1&events=1'
+            url += query
         if open_browser:
             webbrowser.open(url)
-    print(url, flush=True)
+    if not quiet:
+        print(url, flush=True)
+
+
+def curation(runtime, *args):
+    return subprocess.call([sys.executable,'-B','-X','utf8',os.fspath(runtime/'curation.py'),*args],cwd=runtime)
+
+
+def reviewed(runtime, result):
+    if result == 0 and (runtime/'curation-progress.json').exists():
+        return curation(runtime,'refresh')
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
     sub = parser.add_subparsers(dest='command', required=True)
-    for command in ('start', 'next'):
+    prepare = sub.add_parser('curate')
+    prepare.add_argument('--scope', choices=('all','photos','videos'), default='all')
+    prepare.add_argument('--desk',choices=('events','classic','split'),default='events')
+    prepare.add_argument('--visual-only', action='store_true')
+    prepare.add_argument('--no-open', action='store_true')
+    sub.add_parser('curation-status').add_argument('--pause', action='store_true')
+    sub.add_parser('open-curated').add_argument('--no-open', action='store_true')
+    sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
+    for command in ('start', 'next', 'events'):
         sub.add_parser(command).add_argument('--no-open', action='store_true')
     for action in ('scan', 'grids', 'scene-check', 'group-check', 'status', 'finish'):
         sub.add_parser(action)
@@ -223,6 +248,8 @@ def main():
     videos = sub.add_parser('video-review')
     videos.add_argument('--analysis-batch', type=Path)
     videos.add_argument('--no-open', action='store_true')
+    context = sub.add_parser('video-context')
+    context.add_argument('args', nargs=argparse.REMAINDER)
     feedback = sub.add_parser('feedback')
     feedback.add_argument('args', nargs=argparse.REMAINDER)
     batch = sub.add_parser('apply-review')
@@ -232,12 +259,34 @@ def main():
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
         runtime = runtime_for(args.root)
+        if args.command in ('curate','curation-status','open-curated'):
+            start(runtime,False,quiet=True)
+            flags = ['--scope',args.scope,'--desk',args.desk] if args.command=='curate' else []
+            for flag in ('no_open','visual_only','pause'):
+                if getattr(args, flag, False):
+                    flags.append('--'+flag.replace('_','-'))
+            return curation(runtime,args.command,*flags)
         if args.command == 'feedback':
             # Execute trusted installed code against the existing local desk.
             from feedback import main as review_feedback
             return review_feedback(runtime, args.args)
-        if args.command in ('start', 'next'):
-            start(runtime, not args.no_open, next_desk=args.command == 'next')
+        if args.command in ('start', 'next', 'events'):
+            start(runtime, not args.no_open, next_desk=args.command == 'next', events=args.command == 'events')
+        elif args.command == 'event-plan':
+            start(runtime, False)
+            extra = [os.fspath(args.batch.resolve())] if args.batch else []
+            result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'event_desk.py'),
+                                    *extra], cwd=runtime)
+            return reviewed(runtime,result) if args.batch else result
+        elif args.command == 'video-context':
+            start(runtime, False)
+            extra = args.args
+            if len(extra) >= 2 and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') and not extra[1].startswith('-'):
+                # Resolve the batch from the launch directory before changing cwd.
+                extra[1] = os.fspath(Path(extra[1]).resolve())
+            result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'video_context.py'),
+                                    *extra], cwd=runtime)
+            return reviewed(runtime,result) if extra and extra[0] in ('apply','review-speech','review-live','overview') else result
         elif args.command == 'video-grids':
             start(runtime, False)
             mode = '--retention' if args.retention else '--discover' if args.discover else '--grids'
@@ -250,13 +299,14 @@ def main():
             url = service_url(runtime)
             if result == 0 and not args.no_open:
                 webbrowser.open(url + '?video=1')
-            return result
+            return reviewed(runtime,result)
         else:
             workflow = runtime / 'workflow.py'
             if not workflow.is_file():
                 raise RuntimeError('请先启动审核台。')
             extra = [args.batch] if args.command == 'apply-review' else []
-            return subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
+            result = subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
+            return reviewed(runtime,result) if args.command in ('apply-review','finish') else result
     except (OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1

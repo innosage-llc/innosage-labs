@@ -1,0 +1,450 @@
+"""Coordinate an explicit review, keeping the decision UI closed until publication."""
+import argparse
+import json
+import secrets
+import subprocess
+import sys
+import time
+import webbrowser
+from urllib.parse import urlsplit
+
+import event_desk as events
+import journal
+import operations
+import video_context as context
+import video_review as vr
+import workflow
+from platform_io import Path, file_lock, is_link
+
+HERE = vr.HERE
+STATE = HERE / 'curation-progress.json'
+ROUTES = {'all': '?next=1&events=1', 'photos': '?next=1', 'videos': '?next=1&video=1'}
+LABELS = {
+    'scan': '检查素材', 'poster': '生成封面', 'preview': '视频预览',
+    'sound': '原声与画面线索', 'photos': 'AI 选照片', 'videos': 'AI 选视频',
+    'events': '按内容划分事件', 'display': '正在更新视频预览',
+}
+
+
+def load():
+    if is_link(STATE):
+        raise ValueError('进度记录位置异常。')
+    return journal.load(STATE) if STATE.is_file() else {}
+
+
+def publish(state, force=True):
+    now = time.time()
+    if force or now - state.get('updated', 0) >= .45:
+        state['updated'] = now
+        context._write(STATE, state)
+
+
+def step(s, name, done, total, status, note='', failed=0):
+    rows = s['rows']
+    prior = rows.get(name, {})
+    now = time.time()
+    row = dict(label=LABELS[name], done=done, total=total, status=status, note=note, failed=failed)
+    if status == 'running':
+        # A resumed batch may already contain many decisions. Time new completions only.
+        if prior.get('status') != status or done < prior['done']:
+            row.update(start=now, base=done)
+        else:
+            row.update(start=prior['start'], base=prior['base'])
+        observed = done - row['base']
+        if observed >= 2 and done < total and now - row['start'] >= 1:
+            if done == prior.get('done'):
+                if prior.get('until'):
+                    row['until'] = prior['until']
+            else:
+                row['until'] = now + (now-row['start']) * (total-done) / observed
+    rows[name] = row
+
+
+def plan(s, data, view):
+    scope = s['scope']
+    media, extras = events.catalog(data) if data else ({}, {})
+    photos = [p for p in data.get('items', []) if p['kind']=='photo'] if scope!='videos' else []
+    clips = (vr.mixed_sources(data) if data else view['items']) if scope!='photos' else []
+    screens = set(extras.get('screen', []))
+    targets = {i['id'] for i in clips if i['id'] not in screens}
+    pairs = list(context._pairs(data)) if photos else []
+    s['counts'] = dict(photos=len(photos), videos=len(targets), live=len(pairs),
+                       screen=len(screens), screenshots=len(extras.get('screenshot', [])),
+                       uncertain=len(extras.get('video_unverified', [])))
+    return photos, clips, targets, (pairs if s['audio'] else []), media
+
+
+def inspect(s, final=False):
+    """Recompute each requirement from persisted evidence, never from elapsed time."""
+    data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
+    if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
+        raise ValueError('请先处理未完成的整理或扫描错误。')
+    view = vr.read() if s['scope']!='photos' else {'items': [], 'groups': []}
+    if not data and (view.get('status')!='review' or view.get('round')):
+        raise ValueError('无法读取本轮选片记录。')
+    photos, clips, targets, pairs, media = plan(s, data, view)
+    rows = s['rows']
+    pending = {}
+    def missing(key, identifier):
+        pending.setdefault(key, []).append(identifier)
+    if not photos:
+        rows.pop('photos',None)
+    if not media:
+        rows.pop('events',None)
+    if not photos and not clips and not (s['scope']=='all' and any(s['counts'].values())):
+        raise ValueError('当前范围没有可筛选的素材。')
+    if clips:
+        usable = {i['id']:i for i in view['items'] if i.get('analysis') and i.get('segment_plan')
+                  and not i.get('preview_unavailable')}
+        bad = [c['id'] for c in clips if c['id'] not in usable]
+        if event_mode(s):
+            bad.extend(key for key,item in usable.items() if key in targets and vr.preview_media.pending_display(item))
+        if bad:
+            pending['preview'] = bad
+        note = f"含 {s['counts']['screen']} 条单列录屏" if s['counts']['screen'] else ''
+        step(s,'preview',len(clips)-len(bad),len(clips),'error' if bad else 'ready',note,len(bad))
+    else:
+        usable = {}
+    audio_gaps = {}
+    def sound(entry):
+        if s['audio']:
+            for key in ('speech','ambient'):
+                reason = entry[key]['status']
+                if reason in ('failed','unavailable','skipped'):
+                    tag = key+'_'+reason
+                    audio_gaps[tag] = audio_gaps.get(tag,0)+1
+    notes = events.local(context._live_notes()) if pairs else {}
+    for pair in pairs:
+        key = pair[0]['id']
+        entry = context._cached_live(pair)
+        if not entry:
+            missing('live_audio',key)
+        else:
+            sound(entry)
+            if entry.get('cues') and notes.get(key,{}).get('key') != entry['key']:
+                missing('live_review',key)
+    if photos:
+        unavailable = 0
+        for p in photos:
+            if p.get('analysis_unavailable'):
+                unavailable += 1
+            elif type(p.get('recommendation')) is not bool or not p.get('reason'):
+                missing('photos',p['id'])
+            elif final and (not vr.source_current(p) or not (HERE/'previews'/(p['id']+'.jpg')).is_file()):
+                missing('stale_photo',p['id'])
+        n = len(photos)-len(pending.get('photos',[]))
+        if (not data.get('analysis_complete') or
+                data.get('review_strength','smart')!=data.get('desired_strength','smart')):
+            pending['finish'] = True
+        left = len(pending.get('live_review',[]))
+        msg = []
+        if left:
+            msg.append(f'{left} 张实况待听')
+        if unavailable:
+            msg.append(f'{unavailable} 张无法分析，留待确认')
+        if n==len(photos) and 'finish' in pending:
+            msg.append('核对相似组')
+        ready = n==len(photos) and not left and 'finish' not in pending and 'stale_photo' not in pending
+        status = ('limited' if unavailable else 'ready') if ready else 'running'
+        if 'stale_photo' in pending:
+            status='error'
+            msg.append('原件或预览已改变')
+        step(s,'photos',n,len(photos),status,' · '.join(msg))
+    copies = {i for group in view['groups'] if group['kind']=='exact' for i in group['ids'][1:]}
+    complete = 0
+    for ident in sorted(targets):
+        item = usable.get(ident)
+        if not item:
+            continue
+        entry = context._current(item)
+        if not entry:
+            missing('context',ident)
+            continue
+        sound(entry)
+        if ident in copies:
+            complete += 1
+            continue
+        old = item.get('discovery',{})
+        protected = (old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
+                     or item.get('save_excerpts') or item.get('feedback_text'))
+        visual = item.get('segments',{}).get('review_key') == entry['plan']
+        judged = (old.get('key') == entry['plan'] and old.get('context_key') == entry['key']
+                  and bool(old.get('retention',{}).get('reason')))
+        guide = context._guide(item,entry)
+        if not visual and not protected:
+            missing('visual',ident)
+        if not judged and not protected:
+            missing('selection',ident)
+        if not guide and not old.get('feedback_override'):
+            missing('overview',ident)
+        if ((visual and judged) or protected) and (guide or old.get('feedback_override')):
+            complete += 1
+    if targets or pairs:
+        total = len(targets)+len(pairs)
+        failed = sum(len(pending.get(k,[])) for k in ('context','live_audio'))+len(targets-usable.keys())
+        hints = []
+        if not s['audio']:
+            hints.append('仅看画面')
+        for name,label in [('speech','对白'),('ambient','环境声')]:
+            for key,why in [('unavailable','未配置'),('failed','识别失败'),('skipped','已跳过')]:
+                num = audio_gaps.get(name+'_'+key)
+                if num:
+                    hints.append(f'{label}{why} {num} 项')
+        s['audio_gaps'] = audio_gaps
+        step(s,'sound',total-failed,total,'error' if failed else ('limited' if hints else 'ready'),
+             ' · '.join(hints),failed)
+    if targets:
+        status = 'waiting' if rows.get('photos',{}).get('status')=='running' else 'running'
+        step(s,'videos',complete,len(targets),'ready' if complete==len(targets) else status,
+             '核对画面、取舍理由和速览' if complete<len(targets) else '')
+    if event_mode(s) and media:
+        plan_data = events.local(events.PLAN)
+        matched = plan_data.get('inventory')==events.digest(media)
+        if matched:
+            groups = plan_data['events']
+            events.validate(groups,media)
+            matched = all(e.get('summary','').strip() and (e.get('daily') or e.get('idea','').strip())
+                          and all(sc.get('advice','').strip() for sc in e['scenes']) for e in groups)
+        if not matched:
+            pending['events'] = True
+        active = not (pending.keys()-{'events'})
+        step(s,'events',int(matched),1,'ready' if matched else ('running' if active else 'waiting'),
+             f'{len(groups)} 组' if matched else ('核对活动与场景' if active else '等待内容分组'))
+    if not pending and final and event_mode(s):
+        events.build(data,view)
+    if 'poster' in rows and rows['poster'].get('failed'):
+        posters=[HERE/'previews'/(p['id']+'.jpg') for p in data.get('items',[])
+                 if p['kind'] in ('video','video_unverified','live_attachment')]
+        misses=sum(not p.is_file() or not p.stat().st_size for p in posters)
+        step(s,'poster',len(posters)-misses,len(posters),'limited' if misses else 'ready',
+             '部分封面不可用，请在结果中核对' if misses else '',misses)
+    s['status'] = 'blocked' if any(k in pending for k in ('preview','stale_photo','live_audio','context')) else 'review'
+    if not pending:
+        s['status'] = 'ready' if final else 'checking'
+    return pending
+
+def event_mode(s):
+    return s.get('desk','events')=='events' and s['scope']=='all'
+
+
+def direct_route(s):
+    query = '' if s.get('desk')=='classic' else '?next=1'
+    if s['scope']=='videos' or (not s['counts'].get('photos') and
+            (s['counts'].get('videos') or s['counts'].get('screen'))):
+        query += ('&' if query else '?')+'video=1'
+    return query
+
+
+def prepare(s, reveal=None):
+    """Prepare local inputs once. The current assistant still authors the actual decisions."""
+    standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
+    if standalone and (vr.PHOTO_STATE.exists() or s['scope']=='photos'):
+        raise ValueError('请核对独立视频目录与照片工作区。')
+    def meter(name,n,total,failed=0,note=''):
+        step(s,name,n,total,'running',note,failed)
+        publish(s, n in (0,total))
+    if not standalone:
+        vr.guard_parent(HERE.parent.parent)
+        if vr.PHOTO_STATE.exists():
+            old = journal.load(vr.PHOTO_STATE)
+            if old.get('current_round') or old['status'] not in (*vr.EDITABLE,'scanning'):
+                raise ValueError('请先完成上一轮整理或还原。')
+        def posters(n,total,failed):
+            scan = s['rows']['scan']
+            scan['status']='ready'
+            meter('poster',n,total,failed)
+        workflow.scan_workspace(progress=lambda x:meter('scan',x['done'],x['total']),
+                                poster_progress=posters, posters=event_mode(s))
+        data = journal.load(vr.PHOTO_STATE)
+        if data.get('errors') or data['status'] not in vr.EDITABLE:
+            raise ValueError('请核对扫描和整理记录。')
+        if 'poster' in s['rows']:
+            row = s['rows']['poster']
+            row['status']='limited' if row['failed'] else 'ready'
+        step(s,'scan',len(data['items']),len(data['items']),'ready')
+        view = vr.mixed_view(data)
+    else:
+        s['scope']='videos'
+        data = {}
+        view = vr.read()
+        if view.get('round'):
+            raise ValueError('请先处理上轮视频归档。')
+        step(s,'scan',1,1,'ready')
+    photos,clips,targets,pairs,media = plan(s,data,view)
+    if clips or standalone:
+        step(s,'preview',0,len(clips),'waiting')
+    if photos:
+        saved = sum(type(p.get('recommendation')) is bool or bool(p.get('analysis_unavailable')) for p in photos)
+        step(s,'photos',saved,len(photos),'waiting','沿用已有建议' if saved else '')
+    if targets or pairs:
+        step(s,'sound',0,len(targets)+len(pairs),'waiting')
+    if targets:
+        step(s,'videos',0,len(targets),'waiting')
+    if media and event_mode(s):
+        step(s,'events',0,1,'waiting')
+    publish(s)
+    if photos:
+        workflow.make_grids()
+    # Classic is usable now. Continue expensive work outside the photo write lock.
+    if not event_mode(s):
+        if reveal:
+            s['revealed'] = bool(reveal(direct_route(s)))
+        if not standalone and s['scope']!='photos' and any(
+                i['kind'] in ('video','live_attachment','video_unverified') for i in data['items']):
+            import video_previews
+            video_previews.main(progress=posters)
+            if 'poster' in s['rows']:
+                row=s['rows']['poster']
+                row['status']='limited' if row['failed'] else 'ready'
+                publish(s)
+    if clips or standalone:
+        note = f"含 {s['counts']['screen']} 条单列录屏" if s['counts']['screen'] else ''
+        if (standalone or view.get('status')!='review' or any(
+                not i.get('analysis') or i.get('preview_unavailable') for i in view['items'])):
+            meter('preview',0,len(clips),note=note)
+            view=vr.prepare(progress=lambda n,t,f:meter('preview',n,t,f,note))
+            if standalone:
+                photos,clips,targets,pairs,media = plan(s,data,view)
+        usable = [i for i in view['items'] if i.get('analysis') and not i.get('preview_unavailable')]
+        # A valid old analysis can coexist with an outdated playback file.
+        # Prepare only missing display derivatives without replacing edit fingerprints.
+        vr.prepare_display((i for i in usable if i['id'] in targets),
+            lambda n,t:meter('preview',len(usable)-t+n,len(clips),note=note))
+        failed=len(clips)-len(usable)
+        step(s,'preview',len(usable),len(clips),'error' if failed else 'ready',note,failed)
+        publish(s)
+    total = len(targets)+len(pairs)
+    if total:
+        # Keep separate timing windows for recordings and paired Live Photos.
+        def sound_meter(n):
+            name = 'videos' if n <= len(targets) and targets else 'photos'
+            current = n if name == 'videos' else n-len(targets)
+            size = len(targets) if name == 'videos' else len(pairs)
+            part = s.setdefault('part', {})
+            if name != part.get('name'):
+                part.clear()
+                part.update(name=name, start=time.time(), base=current)
+            seen = current-part['base']
+            if seen >= 2 and time.time()-part['start'] >= 1:
+                part['until'] = time.time()+(time.time()-part['start'])*(size-current)/seen
+            if current >= size:
+                part.pop('until', None)
+            meter('sound',n,total)
+        sound_meter(0)
+        done=0
+        for item in view['items']:
+            if item['id'] not in targets or not item.get('analysis') or item.get('preview_unavailable'):
+                continue
+            prior = context._current(item) or {}
+            protected = item.get('discovery') or item.get('save_excerpts')
+            # Preserve existing audio evidence, edits and the user's previous opt-out.
+            if not prior or (s['audio'] and not protected and not context._can_reuse(prior,prior['audio'])):
+                context.prepare(dict(id=item['id'],revision=view['revision'],
+                                     mode=prior.get('requested','auto'),language=prior.get('language','auto'),
+                                     audio=s['audio'] and prior.get('audio',True)),reuse=True)
+            done+=1
+            sound_meter(done)
+        if pairs:
+            context.live_audio(progress=lambda n:sound_meter(done+n))
+    return inspect(s)
+
+
+def summary(s,pending=None):
+    now=time.time()
+    rows={}
+    for name,row in s['rows'].items():
+        out={k:row[k] for k in ('label','status','done','total','note','failed')}
+        until = s.get('part',{}).get('until',0) if name=='sound' else row.get('until',0)
+        if until>now and row['status']=='running' and s['status'] not in ('paused','blocked'):
+            out['estimated_seconds_left']=max(1,round(until-now))
+        rows[name]=out
+    report=dict(status=s['status'],counts=s['counts'],steps=rows,
+                elapsed_seconds=max(0,int(now-s['started'])),audio_gaps=s.get('audio_gaps',{}))
+    if pending is not None:
+        report['pending']=pending
+    print(json.dumps(report,ensure_ascii=False),flush=True)
+
+
+def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events'):
+    try:
+        with file_lock(context._safe(HERE/'curation.lock')):
+            return locked_run(command,scope,audio,no_open,pause,desk)
+    except BlockingIOError:
+        if command not in ('curation-status','refresh') or pause:
+            raise
+        if command=='curation-status':
+            current=load()
+            if not current:
+                raise ValueError('进度正在初始化。')
+            summary(current)
+        return 0
+
+
+def locked_run(command,scope,audio,no_open,pause,desk='events'):
+    if command=='curate':
+        now=time.time()
+        if scope!='all' or vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists()):
+            if desk=='events':
+                desk='split'
+        s=dict(run=secrets.token_hex(12), scope=scope, desk=desk, audio=audio, status='preparing',
+               started=now, rows={}, counts={}, folder=HERE.parent.name)
+        step(s,'scan',0,0,'running')
+        publish(s)
+    else:
+        s=load()
+        if command=='refresh' and (not s or s['status'] in ('ready','preparing')):
+            return 0
+        if not s:
+            raise ValueError('请先启动本轮筛选。')
+    url=(HERE/'service.url').read_text('ascii').strip()
+    parsed=urlsplit(url)
+    if parsed.scheme!='http' or parsed.hostname!='127.0.0.1' or not parsed.port or not url.endswith('/'):
+        raise ValueError('本机选片台地址无效。')
+    try:
+        if command=='curate':
+            if not no_open and event_mode(s):
+                webbrowser.open(url+'?curating='+s['run'])
+            pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
+        else:
+            with operations.exclusive(HERE):
+                pending=inspect(s,final=command=='open-curated')
+        if pause:
+            s['status']='paused'
+        publish(s)
+    except (Exception,KeyboardInterrupt):
+        s['status']='blocked'
+        publish(s)
+        raise
+    if command!='refresh':
+        summary(s,pending)
+    if command=='open-curated':
+        if pending:
+            return 2
+        if not no_open and not event_mode(s):
+            # Don't switch away from a user's current comparison or open another tab.
+            if not s.get('revealed'):
+                s['revealed']=bool(webbrowser.open(url+direct_route(s)))
+                publish(s)
+        elif not no_open:
+            from urllib.request import urlopen
+            with urlopen(url+'curation-progress?peek='+s['run'],timeout=5) as response:
+                listening=json.load(response)['listening']
+            if not listening:
+                webbrowser.open(url+ROUTES[s['scope']])
+    return 0
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('command',choices=('curate','refresh','curation-status','open-curated'))
+    parser.add_argument('--scope',choices=ROUTES,default='all')
+    parser.add_argument('--desk',choices=('events','classic','split'),default='events')
+    parser.add_argument('--visual-only',action='store_true')
+    parser.add_argument('--no-open',action='store_true')
+    parser.add_argument('--pause',action='store_true')
+    args=parser.parse_args()
+    try:
+        sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk))
+    except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
+        print(str(exc),file=sys.stderr)
+        sys.exit(1)

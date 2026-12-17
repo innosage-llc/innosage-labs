@@ -7,7 +7,15 @@ from platform_io import DISCARD_PHOTOS, DISCARD_VIDEOS, KEEP_PHOTOS, is_link, mo
 CATEGORIES = {'screenshot':'截图', 'video':'独立视频', 'live_attachment':'Live动态附件'}
 
 
+def archive_folder(category):
+    return {KEEP_PHOTOS:'保留', CATEGORIES['video']:'保留',
+            DISCARD_PHOTOS:'待删除', DISCARD_VIDEOS:'待删除',
+            CATEGORIES['live_attachment']:'待删除'}.get(category, category)
+
+
 def photo_category(photo, archive_kept):
+    if photo.get('analysis_unavailable') or photo.get('user_hold'):
+        return None
     if photo.get('selection') is False:
         return DISCARD_PHOTOS
     if archive_kept and photo.get('selection') is True and not photo.get('analysis_unavailable'):
@@ -89,7 +97,7 @@ def plan(state, log, progress=lambda *args: None):
         kind = item['kind']
         if kind == 'live_attachment':
             photo = pairs.get(item['path'])
-            if not photo or photo.get('user_hold'): continue
+            if not photo or photo.get('user_hold') or photo.get('analysis_unavailable'): continue
             if photo.get('live_mode','complete') not in ('complete','static'):
                 raise RuntimeError('实况保留方式无效：' + photo['path'])
             category = live_category(photo, photo_category(photo, archive_kept))
@@ -98,9 +106,9 @@ def plan(state, log, progress=lambda *args: None):
             # Never move a held clip, including one already archived.
             if item.get('paired_id') or item.get('video_choice', 'keep') not in ('keep', 'discard'):
                 continue
-            category = DISCARD_VIDEOS if item.get('video_choice') == 'discard' else CATEGORIES['video']
+            category = DISCARD_VIDEOS if item.get('video_choice') == 'discard' else ('录屏' if item.get('screen_archive') else CATEGORIES['video'])
         elif kind == 'photo':
-            if item.get('user_hold'): continue
+            if item.get('user_hold') or item.get('analysis_unavailable'): continue
             category = photo_category(item, archive_kept)
         else:
             category = CATEGORIES.get(kind)
@@ -112,7 +120,13 @@ def plan(state, log, progress=lambda *args: None):
         dst = None
         if want_moved:
             src = Path(source)
+            # Keep old interrupted rounds on their confirmed filing policy.
             directory = src.parent / category
+            if state.get('archive_layout') == 'unified-v1':
+                roots = [Path(r) for r in state['roots'] if Path(r) in src.parents]
+                if len(roots) != 1 or '..' in src.parts:
+                    raise RuntimeError('原件不在所选文件夹内。')
+                directory = roots[0] / archive_folder(category)
             preferred_stem = src.stem
             paired_archive = category in (KEEP_PHOTOS, DISCARD_PHOTOS)
             if kind == 'live_attachment' and paired_archive:
@@ -122,7 +136,7 @@ def plan(state, log, progress=lambda *args: None):
                     directory = Path(photo_dest).parent
                     preferred_stem = Path(photo_dest).stem
             journal.check_parents(directory / src.name)
-            if directory.is_symlink(): raise RuntimeError('归档目录是符号链接：' + str(directory))
+            if is_link(directory) or (directory.exists() and not directory.is_dir()): raise RuntimeError('归档位置被占用或是链接：' + str(directory))
             paired_video = motion_by_photo.get(source) if paired_archive and live_category(item, category) == category else None
 
             def available(candidate):
@@ -255,6 +269,14 @@ def summary(state, log):
     moved = {o['source']:o for o in data['operations'] if o['state'] == 'moved'}
     items = state['items']; photos = [x for x in items if x['kind']=='photo']
     categories = {source: Path(op['destination']).parent.name for source, op in moved.items()}
+    # Normalize both earlier archives and shared folders for legacy counters.
+    for i in items:
+        source = i['path']
+        if categories.get(source) == '保留':
+            categories[source] = CATEGORIES['video'] if i['kind']=='video' else KEEP_PHOTOS
+        elif categories.get(source) == '待删除':
+            categories[source] = DISCARD_VIDEOS if i['kind']=='video' else DISCARD_PHOTOS
+    screens = sum(c=='录屏' for c in categories.values())
     counts = {k:sum(x['path'] in moved for x in items if x['kind']==k) for k in ('screenshot','video')}
     archive_kept = state.get('archive_kept_photos', False)
     kept_originals = sum(photo['path'] not in moved for photo in photos)
@@ -273,6 +295,8 @@ def summary(state, log):
         confirmed_videos.add(video['id'])
         live_total += 1
         still_folder, motion_folder = categories.get(photo['path']), categories.get(video['path'])
+        if still_folder == KEEP_PHOTOS and motion_folder == DISCARD_PHOTOS:
+            motion_folder = CATEGORIES['live_attachment']
         same_location = not still_folder and not motion_folder
         if still_folder and still_folder == motion_folder:
             still_path = Path(moved[photo['path']]['destination'])
@@ -295,4 +319,4 @@ def summary(state, log):
     videos_pending = sum(x['path'] not in moved and x.get('video_choice') != 'review' for x in videos)
     discarded_videos = [x for x in videos if categories.get(x['path']) == DISCARD_VIDEOS]
     pending += sum(x['size'] for x in discarded_videos)
-    return {'before_photos':len(photos),'kept_photos':kept_originals,'held_photos':sum(bool(x.get('user_hold')) for x in photos),'archived_photos':len(discarded),'kept_archived_photos':kept_archived,'kept_photos_pending':kept_pending,'screenshots':counts['screenshot'],'videos':counts['video']-len(discarded_videos),'videos_discarded':len(discarded_videos),'videos_held':videos_held,'videos_pending':videos_pending,'live':live_static,'live_total':live_total,'live_complete':live_complete,'live_discarded':live_discarded,'live_mismatch':live_mismatch,'live_pending':live_pending,'unknown_videos':unknown,'pending_bytes':pending}
+    return {'before_photos':len(photos),'kept_photos':kept_originals,'held_photos':sum(bool(x.get('user_hold')) for x in photos),'archived_photos':len(discarded),'kept_archived_photos':kept_archived,'kept_photos_pending':kept_pending,'screenshots':counts['screenshot'],'recordings':screens,'videos':counts['video']-len(discarded_videos)-screens,'videos_discarded':len(discarded_videos),'videos_held':videos_held,'videos_pending':videos_pending,'live':live_static,'live_total':live_total,'live_complete':live_complete,'live_discarded':live_discarded,'live_mismatch':live_mismatch,'live_pending':live_pending,'unknown_videos':unknown,'pending_bytes':pending}

@@ -9,14 +9,13 @@ import shutil
 import subprocess
 
 from journal import save
-from platform_io import ARCHIVE_FOLDERS, STATE_FILENAME, WINDOWS, is_link, Path, walk
+from platform_io import ARCHIVE_FOLDERS, EXPORT_MARKER, is_exported_excerpt, STATE_FILENAME, WINDOWS, is_link, Path, walk, run_media_process
 import portable_images
 from burst_gif import usable_bursts
 
 HERE = Path(__file__).resolve().parent
 IMAGES = {'.jpg', '.jpeg', '.heic', '.heif', '.png', '.webp', '.tif', '.tiff'}
-VIDEOS = {'.mp4', '.mov', '.m4v', '.avi'}
-EXPORT_MARKER = '.photo-curator-excerpts'
+VIDEOS = {'.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm'}
 LAUNCHERS = {'照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd'}
 
 
@@ -29,7 +28,7 @@ def fingerprint(path):
 
 
 def video_metadata(path):
-    result = subprocess.run(
+    result = run_media_process(
         ['ffprobe', '-v', 'error', '-show_entries',
          'format=duration:format_tags:stream=codec_type:stream_disposition=attached_pic',
          '-of', 'json', os.fspath(path)],
@@ -122,6 +121,7 @@ def identify_videos(items):
 
 
 def classify_unverified_videos(items):
+    from video_screen import capture_marker
     still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo']
     stems = {path.stem.casefold() for path in still_paths}
     local_stems = {(path.parent, path.stem.casefold()) for path in still_paths}
@@ -146,6 +146,10 @@ def classify_unverified_videos(items):
               and duration > 0 and not asset and not same_local_stem):
             item['kind'] = 'video'
             item['reason'] = 'Meta AI 录像标记和视频轨完整，且无实况标识或同目录同名照片'
+        elif (metadata.get('has_video_stream') and 0 < duration < math.inf and not asset
+              and path.stem.casefold() not in stems and capture_marker(path.name, tags)):
+            item['kind'] = 'video'
+            item['reason'] = '识别到录屏标记与视频轨，没有实况标识或同名照片'
         elif 15 < duration < math.inf and not asset and path.stem.casefold() not in stems:
             item['kind'] = 'video'
             item['reason'] = '时长超过 15 秒，且没有同名静态照片'
@@ -208,10 +212,9 @@ def scan(roots, output, previews, progress=None, previous=None):
         for parent, dirs, names in walk(root, followlinks=False, onerror=onerror):
             dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ARCHIVE_FOLDERS and not is_link(Path(parent, d)))
             # Only omit our own renders, never an existing folder with a similar name.
-            exports = Path(parent) != root and EXPORT_MARKER in names
             for name in sorted(names):
                 p = Path(parent, name)
-                if exports and re.fullmatch(r'.+_精选(?: \(\d+\))?\.mp4', name):
+                if is_exported_excerpt(root, p):
                     continue
                 if name.startswith('.'):
                     continue
@@ -267,6 +270,8 @@ def scan(roots, output, previews, progress=None, previous=None):
                 item['sha256'] = fingerprint(p)
                 if WINDOWS:
                     item.update(portable_images.preview(p, staged))
+                    import preview_media
+                    item['display_version']=preview_media.PHOTO_VERSION
                 else:
                     run = subprocess.run([str(HERE / 'preview'), str(p), str(staged)], check=True, capture_output=True, text=True, timeout=60)
                     item.update(json.loads(run.stdout))
@@ -295,8 +300,13 @@ def scan(roots, output, previews, progress=None, previous=None):
         if state['done'] % 5 == 0:
             save(output, state)
     state['status'] = 'awaiting_visual_review'
-    if previous and not errors and len(unchanged) == len(previous_items) == len(paths):
-        state = dict(previous, items=state['items'])
+    # A shortcut or document entering/leaving the folder cannot affect pairing,
+    # reviewed video membership or photo decisions. A changed media file still can.
+    def media_ids(rows):
+        return {x['id'] for x in rows if Path(x['path']).suffix.lower() in IMAGES | VIDEOS}
+    old_media = media_ids(previous_items.values())
+    if previous and not errors and old_media == media_ids(state['items']) and old_media <= unchanged:
+        state = dict(previous, items=state['items'], total=len(paths), done=len(paths), errors=errors)
         refresh_unverified_videos(state['items'])
         if any(item['kind'] == 'photo' and 'similarity' not in item for item in state['items']):
             state['candidate_groups'] = candidates(state['items'])
@@ -307,6 +317,8 @@ def scan(roots, output, previews, progress=None, previous=None):
                 item['kind'] = 'video_unverified'
             item.pop('paired_id', None)
         identify_videos(state['items'])
+        if previous:
+            refresh_unverified_videos(state['items'])
         candidate_groups = candidates(state['items'])
         state['candidate_groups'] = candidate_groups
         if previous:

@@ -1,4 +1,13 @@
 interface:
-  display_name: "is-photo-curator"
-  short_description: "Visual photo review with reversible local archiving"
-  default_prompt: "打开 $is-photo-curator 菜单。"
+  display_name: is-photo-curator
+  short_description: Review photos and videos locally with reversible archiving
+  default_prompt: 打开 $is-photo-curator 菜单。
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

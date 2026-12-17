@@ -15,10 +15,10 @@ import tempfile
 import time
 
 import journal
-from platform_io import Path, is_link
+from platform_io import Path, is_link, run_media_process
 
 VERSION = 2
-RUBRIC = 'curation-v1'
+RUBRIC = 'curation-v3'
 KINDS = ('expression', 'interaction', 'memory', 'scenery', 'action')
 SPAN = 3.5
 W, H = 32, 18
@@ -33,10 +33,10 @@ def samples(path, start=0, span=None):
           f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{step})',showinfo=checksum=0")
     seek = ['-ss', str(start)] if start else []
     limit = ['-t', str(span)] if span else []
-    result = subprocess.run(
+    result = run_media_process(
         ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-v', 'info', *seek, *limit,
          '-threads', '2', '-i', os.fspath(path), '-map', '0:V:0', '-an', '-vf', vf,
-         '-vsync', '0', '-threads', '1', '-f', 'rawvideo', '-'],
+         '-fps_mode', 'passthrough', '-threads', '1', '-f', 'rawvideo', '-'],
         capture_output=True, check=True, timeout=120)
     times = [round(start + float(v), 3) for v in re.findall(rb'\bpts_time:\s*([\d.e+-]+)', result.stderr)]
     cuts = [round(start + float(v), 3) for v in re.findall(rb'lavfi\.scd\.time: ([\d.e+-]+)', result.stderr)]

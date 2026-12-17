@@ -11,7 +11,7 @@ import tempfile
 
 import journal
 import video_segments
-from platform_io import Path, is_link, replace_file
+from platform_io import Path, is_link, replace_file, run_media_process
 from video_analysis import run_media
 
 def tile(source, at, width, height):
@@ -31,7 +31,7 @@ def tile(source, at, width, height):
 
 
 def render(path, pixels, columns, rows, width, height):
-    jpg = subprocess.run([
+    jpg = run_media_process([
         'ffmpeg', '-nostdin', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
         '-s', f'{width}x{height}', '-i', '-', '-vf', f'tile={columns}x{rows}', '-frames:v', '1',
         '-threads', '1', '-q:v', '3', '-c:v', 'mjpeg', '-f', 'image2pipe', '-'],
@@ -203,7 +203,7 @@ def build_retention(state, cache, folder, extra_ids=()):
         plan, digest = item.get('segment_plan'), item.get('sha256')
         review = item.get('discovery', {})
         if (not item.get('analysis') or not plan or item.get('preview_unavailable')
-                or review.get('feedback_override') or review.get('trims') or digest in seen
+                or review.get('feedback_override') or review.get('trims') or review.get('owner_edited') or digest in seen
                 or not re.fullmatch('[0-9a-f]{64}', digest or '')):
             continue
         identifier = item['id']

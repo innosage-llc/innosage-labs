@@ -43,6 +43,7 @@
   const panel = node('dialog', 'fb-dialog');
   panel.setAttribute('aria-labelledby', 'fb-title');
   const toolbar = node('div', 'fb-toolbar');
+  const menu = deskMenu('反馈');
   const modeBtn = button('批注', () => setMode(!active), 'fb-mode');
   modeBtn.setAttribute('aria-pressed', 'false');
   modeBtn.setAttribute('aria-label', '批注');
@@ -52,7 +53,8 @@
   const inboxBtn = button('反馈 Beta', () => inbox(), 'fb-inbox');
   const hint = node('div', 'fb-hint', '点击素材或 AI 判断写批注');
   hint.append(button('退出批注', () => setMode(false)));
-  toolbar.append(modeBtn, inboxBtn, hint);
+  menu.panel.append(modeBtn,inboxBtn);
+  toolbar.append(menu.container, hint);
   header.append(toolbar);
   const alert = node('div', 'fb-alert');
   alert.setAttribute('role', 'status');
@@ -115,7 +117,8 @@
   new MutationObserver(warnMixed).observe(document.body, {childList:true});
   function decorate() {
     const count = items.filter(t => t.status !== 'resolved').length;
-    inboxBtn.textContent = '反馈 Beta · ' + count;
+    menu.trigger.textContent = count ? '反馈 · '+count : '反馈';
+    inboxBtn.textContent = '查看反馈 Beta' + (count?' · '+count:'');
     modeBtn.disabled = locked || (!targets.size && !cards().length);
     if (locked && active) setMode(false);
     const controls = main.querySelector('.actions button.primary, .video-controls button.primary')?.parentElement;
@@ -154,6 +157,7 @@
     }
   }
   function setMode(value) {
+    closeDeskMenus(null);
     active = value;
     modeBtn.setAttribute('aria-pressed', String(active));
     document.body.classList.toggle('fb-active', active);
@@ -176,7 +180,7 @@
     e.stopPropagation();
     e.preventDefault();
     const target = targets.get(card.dataset.feedbackId);
-    const pick = e.target.closest('.video-discovery-pick[data-discovery-id]');
+    const pick = e.target.closest('.video-discovery-pick[data-discovery-id],.moment-shot[data-discovery-id]');
     const sound = e.target.closest('.video-sound-pick');
     const field = pick ? 'discovery:' + pick.dataset.discoveryId : sound ? 'media' :
       e.target.closest('.is-highlight, .video-evidence') ? 'highlight' :

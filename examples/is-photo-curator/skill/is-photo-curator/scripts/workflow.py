@@ -30,7 +30,7 @@ def build_helper(name, source):
     return binary
 
 
-def scan_workspace():
+def scan_workspace(progress=None, poster_progress=None, posters=True):
     with operations.exclusive(HERE):
         video_state = HERE / 'video-review.json'
         if video_state.exists() or is_link(video_state):
@@ -52,7 +52,7 @@ def scan_workspace():
         if previous and previous['status'] == 'scanning':
             previous = None
         output = HERE / 'scan.pending.json' if previous else STATE
-        state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous)
+        state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous, progress=progress)
         if previous:
             before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
             after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
@@ -61,9 +61,9 @@ def scan_workspace():
             replace_file(output, STATE)
             print('已更新素材清单，沿用未变化照片的已保存选择。')
         live_covers.repair(state, STATE)
-        if any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
+        if posters and any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
             import video_previews
-            video_previews.main()
+            video_previews.main(progress=poster_progress)
 
 
 def make_grids():
@@ -110,6 +110,23 @@ def pending_scene_boundaries(state):
     return merge_review.pending_scene_boundaries(state, review_index(state))
 
 
+def combine_first_live_review(state):
+    # Saved decisions and later sound passes are advice-only. Never persist cue text.
+    initial = [i for i in state['items'] if i.pop('first_live_review', False)]
+    if not initial or state.get('current_round'):
+        return
+    import video_context
+    transient = dict(state, items=[i.copy() for i in state['items']])
+    video_context.attach_live(transient)
+    supported = {i['id'] for i in transient['items'] if i.get('live_sound_keep')}
+    for photo in initial:
+        if (photo['kind']=='photo' and photo['id'] in supported
+                and photo.get('recommendation') is False and not photo.get('user_hold')
+                and not photo.get('user_modified') and not photo.get('feedback_fields')
+                and not photo.get('analysis_unavailable') and photo.get('live_mode','complete')=='complete'):
+            photo['selection'] = True
+
+
 def finish():
     with operations.exclusive(HERE):
         state = journal.load(STATE)
@@ -131,6 +148,7 @@ def finish():
         boundaries = merge_review.pending_scene_boundaries(state, index)
         if boundaries:
             raise RuntimeError(f'仍有 {len(boundaries)} 处场景分界未复核。请运行 scene-check。')
+        combine_first_live_review(state)
         state['analysis_complete'] = True
         state['review_strength'] = state.get('desired_strength', 'smart')
         journal.save(STATE, state)

@@ -7,12 +7,14 @@ import re
 import subprocess
 
 import journal
+import preview_media
+from platform_io import run_media_process
 
 CACHE_VERSION = 1
 
 
 def run_media(arguments, timeout=120):
-    return subprocess.run(arguments, capture_output=True, check=True, timeout=timeout)
+    return run_media_process(arguments, capture_output=True, check=True, timeout=timeout)
 
 
 def probe(path):
@@ -33,7 +35,10 @@ def probe(path):
     live_id = any(value for group in tags for key, value in group.items()
                   if key.casefold() == 'com.apple.quicktime.content.identifier')
     return {'duration': duration, 'width': video['width'], 'height': video['height'],
-            'codec': video.get('codec_name'), 'capture_time': info.get('tags', {}).get('creation_time'),
+            'codec': video.get('codec_name'),
+            'shooting_date': next((g['com.apple.quicktime.creationdate'] for g in tags
+                                   if g.get('com.apple.quicktime.creationdate')), None),
+            'capture_time': next((g['creation_time'] for g in tags if g.get('creation_time')), None),
             'has_audio': any(s['codec_type'] == 'audio' for s in streams), 'live_id': live_id}
 
 
@@ -66,10 +71,7 @@ def frame_times(duration, cuts):
 
 
 def extract_frame(source, out, at):
-    run_media(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(at), '-i', os.fspath(source),
-               '-map', '0:V:0', '-frames:v', '1', '-vf',
-               'scale=960:960:force_original_aspect_ratio=decrease', '-threads', '1',
-               '-q:v', '3', '-y', os.fspath(out)], timeout=45)
+    preview_media.still(source,out,at)
 
 
 def frame_signature(path):
@@ -86,27 +88,35 @@ def frame_signature(path):
 
 
 def encode(path, target, seek=None, span=None, width=1280, audio=True):
-    args = ['ffmpeg', '-nostdin', '-v', 'error']
-    if seek is not None:
-        args.extend(['-ss', str(seek)])
-    args.extend(['-i', os.fspath(path), '-map', '0:V:0'])
-    if span is not None:
-        args.extend(['-t', str(span)])
-    if audio:
-        args.extend(['-map', '0:a:0?', '-c:a', 'aac', '-ac', '2'])
-    else:
-        args.append('-an')
-    args.extend(['-vf', f'scale={width}:{width}:force_original_aspect_ratio=decrease:force_divisible_by=2',
-                 '-vsync', 'vfr', '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '24',
-                 '-pix_fmt', 'yuv420p', '-movflags', '+faststart'])
-    temporary = target.with_suffix('.partial.mp4')
+    import uuid
+    temporary=target.with_name(uuid.uuid4().hex+'.partial.mp4')
     try:
-        run_media([*args, '-y', os.fspath(temporary)], timeout=900)
-        if not temporary.is_file() or not temporary.stat().st_size:
-            raise ValueError('未生成可播放视频')
-        os.replace(temporary, target)
+        preview_media.encode(path,temporary,width,seek,span,audio)
+        os.replace(temporary,target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def preview_stamp(path):
+    info = path.stat()
+    return [info.st_size, info.st_mtime_ns]
+
+
+def playback_current(directory, analysis):
+    # An interrupted or externally changed preview must not regain a saved choice.
+    play, skim = directory / 'play.mp4', directory / 'skim.mp4'
+    if not all(path.is_file() and path.stat().st_size for path in (play, skim)):
+        return False
+    if 'preview_stamps' in analysis:
+        return analysis['preview_stamps'] == [preview_stamp(play), preview_stamp(skim)]
+    # Preserve existing playback and edits when upgrading older cached reviews.
+    previous = directory / 'segments.json'
+    if not previous.is_file() or previous.is_symlink():
+        return False
+    try:
+        return journal.load(previous)['fingerprint'][2:4] == preview_stamp(play)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def analyze(path, directory):
@@ -117,11 +127,11 @@ def analyze(path, directory):
     cache_file = directory / 'analysis.json'
     if cache_file.is_file():
         cached = journal.load(cache_file)
-        if cached.get('version') == CACHE_VERSION and all(
-            (directory / name).is_file() and (directory / name).stat().st_size
-            for name in ['skim.mp4', 'play.mp4', *(frame['file'] for frame in cached['frames'])]
+        if cached.get('version') == CACHE_VERSION and playback_current(directory, cached) and all(
+            (directory / f['file']).is_file() and (directory / f['file']).stat().st_size
+            for f in cached['frames']
         ):
-            return cached
+            return dict(cached, **metadata)
     notes = []
     try:
         cuts, flags = inspect_scene(path)
@@ -146,7 +156,8 @@ def analyze(path, directory):
         start = max(0, (duration - span) * .35)
     encode(path, directory / 'skim.mp4', seek=round(start, 3), span=span, width=540, audio=False)
     encode(path, directory / 'play.mp4')
-    data = {**metadata, 'version': CACHE_VERSION, 'frames': frames, 'flags': flags,
+    data = {**metadata, 'version': CACHE_VERSION, 'display_version':preview_media.VERSION, 'frames': frames, 'flags': flags,
+            'preview_stamps': [preview_stamp(directory / name) for name in ('play.mp4', 'skim.mp4')],
             'scene_notes': notes, 'skim_start': round(start, 3), 'skim_seconds': round(span, 2)}
     journal.save(cache_file, data)
     return data
