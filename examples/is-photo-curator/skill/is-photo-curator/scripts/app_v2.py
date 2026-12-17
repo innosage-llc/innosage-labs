@@ -223,6 +223,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path=parts.path; base='/'+TOKEN+'/'
         if path==base:
             query = parse_qs(parts.query, keep_blank_values=True)
+            if query.get('events') == ['1'] and 'library' not in query and 'curating' not in query:
+                try:
+                    run = journal.event_run(HERE)
+                except (OSError, ValueError, TypeError):
+                    return self.send_error(503)
+                if run:
+                    self.send_response(302)
+                    self.send_header('Location', base + '?curating=' + run)
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    return
             if 'curating' in query:
                 header = (ASSETS/'review_v2.html').read_bytes().split(b'</header>',1)[0]
                 page = header.replace('照片审核台'.encode(),'选片台'.encode())+b'</header>'
@@ -252,6 +263,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     b'</head>', b'<link rel="stylesheet" href="highlights.css"></head>')
                 page += b'</header><main id="app"></main><script src="highlights.js"></script></body></html>'
             return self.send_bytes(200,page,'text/html; charset=utf-8')
+        if path == base + 'event-run':
+            try:
+                return self.respond(200, {'run': journal.event_run(HERE)})
+            except (OSError, ValueError, TypeError):
+                return self.respond(503, {})
         if path == base + 'curation-progress':
             global PROGRESS_VIEW
             import curation
@@ -260,7 +276,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 progress = curation.load()
                 key = progress.get('run')
                 if not key or [key] != query.get('run', query.get('peek')):
-                    return self.respond(410, {'error':'已开始新一轮筛选，请查看最新的进度页。'})
+                    return self.respond(410, {'run':journal.event_run(HERE),
+                                              'error':'已开始新一轮筛选，请查看最新的进度页。'})
                 if 'peek' in query:
                     latest, stamp = PROGRESS_VIEW
                     return self.respond(200,dict(listening=latest==key and time.monotonic()-stamp<12))
@@ -275,17 +292,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     clip = event_desk.live_clip(path[len(base+'event-clip/'):])
                     return self.stream_mp4(clip) if clip else self.send_error(404)
                 query = parse_qs(parts.query)
+                assessed = None
                 if 'run' in query:
                     import curation
                     state = curation.load()
                     if query['run'] != [state.get('run')] or not curation.event_mode(state):
                         return self.respond(410, {})
-                    activity = [state['run'], *(state['rows'].get(k, {}).get('done') for k in ('poster','preview'))]
+                    assessed = state.get('reviewed_videos', [])
+                    activity = [state['run'], assessed, *(state['rows'].get(k, {}).get('done') for k in ('poster','preview'))]
                 else:
                     import video_jobs
                     job = video_jobs.status()
                     activity = [job.get(k) for k in ('job','phase','done','active')]
-                result = event_desk.live_snapshot(query.get('since', [''])[0], activity)
+                result = event_desk.live_snapshot(query.get('since', [''])[0], activity, assessed)
                 return self.respond(200, result)
             except (OSError, KeyError, ValueError, RuntimeError, TypeError):
                 return self.respond(409, {})
@@ -298,6 +317,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     data = journal.load(STATE)
                 import video_jobs
                 result = event_desk.desk(data)
+                result['curating'] = journal.event_run(HERE)
                 if result.get('video') is not None:
                     result['video']['preparation'] = video_jobs.status()
                 return self.respond(200, result)
@@ -478,6 +498,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not 0<size<limit: return self.send_error(400)
             payload=json.loads(self.rfile.read(size)); launch=None
             if not isinstance(payload, dict): return self.send_error(400)
+            # A previous tab may still show editing controls when a run starts.
+            if action not in ('restore','resume','open_folder','continue') and journal.event_run(HERE):
+                return self.respond(409, {'error':'事件分析尚未核验，当前仅可预览。'})
             if action == 'library-export':
                 import library_export
                 return self.respond(202, library_export.start(payload))
@@ -548,6 +571,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             saving_photo=action in ('selection','selection_batch','hold','live_mode','live_mode_all')
             with LOCK, operations.exclusive(STATE.parent,wait=saving_photo):
                 data=journal.load(STATE); status=data['status']
+                if action not in ('restore','resume','open_folder','continue') and journal.event_run(HERE):
+                    return self.respond(409, {'error':'事件分析尚未核验，当前仅可预览。'})
                 if action=='event-progress':
                     import event_desk
                     return self.respond(200,event_desk.mark(data,payload))

@@ -439,6 +439,7 @@
     const activity=window.eventActivity(main,panel);
     const live=()=>current===ticket&&panel.isConnected;
     const problem=message=>{
+      activity.progress(null,'预览更新暂停',{mode:'hold'});
       label.textContent='预览更新暂停';
       note.textContent=message;
       panel.append(button('重试',()=>{panel.lastChild.remove();begin()},'primary'));
@@ -455,7 +456,8 @@
       }
     };
     function paint(p){
-      activity.progress(p.inspecting,p.label);
+      activity.progress(p.inspecting,p.label||'正在生成播放预览',{
+        mode:p.phase==='sound'?'sound':'film',done:p.done,total:p.total});
       activity.refresh();
       if(!p.active){
         if(p.error)return problem(p.error);
@@ -496,6 +498,7 @@
       const r=await fetch(base+'events',{cache:'no-store'}), data=await r.json();
       if(current!==ticket)return;
       if(!r.ok)throw Error(data.error||'读取事件失败');
+      if(data.curating)return follow(data.curating);
       if(!data.state){
         main.replaceChildren(el('p','ev-message','当前正在处理文件，或有上次操作需要核对。'),link('查看进度和恢复选项',base));
         if(['organizing','restoring','auditing','scanning'].includes(data.status))setTimeout(()=>load(),1500);
@@ -503,8 +506,8 @@
       }
       player.stopPreview();
       const job=data.video.preparation;
-      if ((data.display_pending || (job?.active&&job.phase==='display')) &&
-          data.video.status==='review' && data.status!=='organized')
+      if ((job?.active || (data.display_pending&&data.video.status==='review')) &&
+          data.status!=='organized')
         return updatePreviews(data,current);
       model=data;state=data.state;locked=data.status==='organized';
       player.setState(data.video);
@@ -533,6 +536,24 @@
       console.error(err);
     }
   }
+  function follow(run){
+    if(!busy&&!player.busy())location.replace(base+'?curating='+encodeURIComponent(run));
+  }
+  // A calendar can predate the agent's run. Watch the small receipt, never reload
+  // the inventory on a timer or interrupt a save in flight.
+  async function watchRun(){
+    try{
+      if(!document.hidden){
+        const response=await fetch(base+'event-run',{cache:'no-store'});
+        if(response.ok){
+          const {run}=await response.json();
+          if(run)follow(run);
+        }
+      }
+    }catch{/* Reconnect on the next poll. */}
+    finally{setTimeout(watchRun,1800)}
+  }
+  setTimeout(watchRun,1800);
   window.eventReload=load;
   window.addEventListener('popstate',()=>load(true));
   window.addEventListener('pageshow',e=>{if(e.persisted)load()});

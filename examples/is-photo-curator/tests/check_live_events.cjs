@@ -25,14 +25,15 @@ async function check(){
     });
     if(phase==='display')await page.emulateMedia({reducedMotion:'reduce'});
     const start=Date.now();
-    await page.goto(base+(phase==='initial'?'?curating=test':'?next=1&events=1'),{waitUntil:'domcontentloaded'});
+    await page.goto(base+'?next=1&events=1',{waitUntil:'domcontentloaded'});
     await page.locator('.ac-card').first().waitFor();
     console.log(engine,phase,'first card ms',Date.now()-start);
     assert.equal(await page.locator('.ac-card').count(),3);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     if(process.env.PC_SCREEN)await page.screenshot({path:process.env.PC_SCREEN+engine+phase+'.png'});
     if(phase==='initial'){
-      await page.waitForFunction(()=>window.landings>0);
+      assert.equal(new URL(page.url()).searchParams.get('curating'),'test');
+      assert.equal(await page.evaluate(()=>window.landings),0); // first snapshot is the baseline
       await page.locator('.ac-pause').click();
     }else assert.equal(await page.evaluate(()=>window.landings),0);
     await page.locator('.ac-stage.still').waitFor();

@@ -5,12 +5,28 @@ import subprocess
 import sys
 import time
 
-from test_feedback import FeedbackTest, journal
+from test_feedback import FeedbackTest, journal, workspace
 
 
 def check(engine):
     if engine not in ('chrome', 'webkit'):
         raise SystemExit('Choose chrome or webkit')
+    desk = FeedbackTest()
+    try:
+        desk.setUp()
+        # Start with a real calendar. The CLI publishes the inventory, review batches,
+        # grouping and completion while this tab remains open.
+        fresh = journal.load(desk.state)
+        fresh['analysis_complete'] = False
+        for photo in fresh['items']:
+            photo.update(recommendation=None, reason='')
+        journal.save(desk.state, fresh)
+        command = [sys.executable, '-B', workspace.__file__, '--root', str(desk.root)]
+        subprocess.run(['node', str(Path(__file__).with_name('check_event_run.cjs')), engine],
+                       input=json.dumps(dict(base=desk.url, runtime=str(desk.runtime), command=command)),
+                       text=True, check=True, timeout=100)
+    finally:
+        desk.doCleanups()
     desk = FeedbackTest()
     try:
         desk.setUp()

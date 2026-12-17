@@ -1,0 +1,74 @@
+// Run through check_live_events.py on the disposable orange/red still fixture.
+const {chromium,webkit}=require('playwright');
+const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {base,runtime,command}=JSON.parse(fs.readFileSync(0,'utf8'));
+const engine=process.argv[2];
+function cli(...args){
+  const out=execFileSync(command[0],command.slice(1).concat(args),{encoding:'utf8',timeout:40000});
+  return out.trim().split('\n').at(-1);
+}
+function publish(name,payload){
+  const file=path.join(runtime,'fixture.json');
+  fs.writeFileSync(file,JSON.stringify(payload));
+  cli(name,file);
+}
+async function check(){
+  assert.equal(new URL(base).hostname,'127.0.0.1');
+  const browser=engine==='chrome'?await chromium.launch({channel:'chrome'}):await webkit.launch();
+  try{
+    const context=await browser.newContext({viewport:{width:980,height:480}});
+    const errors=[];
+    context.on('page',tab=>tab.on('pageerror',e=>errors.push(e.message)));
+    context.setDefaultTimeout(16000);
+    const page=await context.newPage(), calendar=base+'?next=1&events=1';
+    await page.goto(calendar);
+    await page.locator('.ev-title').first().waitFor();
+    const prepared=JSON.parse(cli('curate','--no-open','--visual-only'));
+    assert.equal(prepared.status,'review');
+    await page.locator('.ac-card').first().waitFor();
+    const url=cli('events','--no-open');
+    assert.equal(url,page.url());
+    await page.reload();
+    await page.locator('.ac-card').first().waitFor();
+    const other=await context.newPage();
+    await other.goto(calendar);
+    await other.locator('.ac-card').first().waitFor();
+    assert.equal(other.url(),url);
+    assert.equal(await other.getByText(/开始筛选|继续筛选/).count(),0);
+    await other.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+    await other.locator('.ac-pin').waitFor();
+    await other.locator('.ac-pin').click();
+    await other.waitForFunction(()=>scrollY===0);
+    await other.close();
+    await page.bringToFront();
+    const index=JSON.parse(fs.readFileSync(path.join(runtime,'grids','index.json')));
+    assert.equal(index.length,2);
+    cli('curation-status','--working',...index.map(i=>i.id));
+    await page.locator('[data-mode=compare] .ac-pair img').waitFor();
+    assert.equal(await page.locator('.ac-card.working').count(),1);
+    publish('apply-review',{decisions:[{numbers:[1,2],keep:true,reason:'Two solid colour swatches with different hues.'}],
+      groups:[[1,2]],scene_coherence:[{numbers:[1,2],subject:'Colour samples',continuity:'Same full-frame composition.'}]});
+    await page.locator('.ac-decide').waitFor().catch(async e=>{
+      console.error(await page.locator('main').innerText(), errors);
+      throw e;
+    });
+    await page.locator('.ac-arrival').waitFor();
+    assert.equal(await page.locator('.ac-card .ac-stats').innerText().then(s=>s.includes('2 / 2')),true);
+    cli('finish');
+    const plan=JSON.parse(cli('event-plan'));
+    publish('event-plan',{inventory:plan.inventory,events:[{title:'Colour study',daily:true,summary:'Two warm colours.',
+      scenes:[{ids:index.map(i=>i.id),advice:'Keep both samples for comparison.'}]}]});
+    await page.locator('.ac-card').filter({hasText:'Colour study'}).waitFor();
+    assert.equal(JSON.parse(cli('curation-status')).status,'checking');
+    await page.locator('.ac-card').first().click();
+    assert.equal(JSON.parse(cli('open-curated','--no-open')).status,'ready');
+    await page.getByText('准备完成，关闭预览后继续筛选本组。').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.ev-trail').waitFor();
+    assert.equal(JSON.parse(cli('curation-status')).status,'ready');
+    assert.deepEqual(errors,[]);
+    console.log(engine,'calendar → real review → verified handoff passed');
+  }finally{await browser.close()}
+}
+check().catch(e=>{console.error(e);process.exitCode=1});

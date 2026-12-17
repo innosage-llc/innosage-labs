@@ -223,8 +223,9 @@ def start(runtime, open_browser, *, next_desk=False, events=False, view_results=
         if next_desk or events:
             if view_results and not (runtime / STATE_FILENAME).exists():
                 raise RuntimeError('当前没有已整理的只读结果。')
-            query = next_page(runtime)
-            if events:
+            run = journal.event_run(runtime) if events and not view_results else None
+            query = '?curating=' + run if run else next_page(runtime)
+            if events and not run:
                 if not (runtime / STATE_FILENAME).exists():
                     raise RuntimeError('当前为独立视频工作台，请先核对原工作区。')
                 query = event_page(runtime, view_results=view_results)
@@ -254,7 +255,9 @@ def main():
     prepare.add_argument('--desk',choices=('events','classic','split'),default='events')
     prepare.add_argument('--visual-only', action='store_true')
     prepare.add_argument('--no-open', action='store_true')
-    sub.add_parser('curation-status').add_argument('--pause', action='store_true')
+    status = sub.add_parser('curation-status').add_mutually_exclusive_group()
+    status.add_argument('--pause', action='store_true')
+    status.add_argument('--working', nargs='+', metavar='MEDIA_ID')
     sub.add_parser('open-curated').add_argument('--no-open', action='store_true')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('start', 'next', 'events'):
@@ -289,6 +292,8 @@ def main():
             for flag in ('no_open','visual_only','pause'):
                 if getattr(args, flag, False):
                     flags.append('--'+flag.replace('_','-'))
+            if getattr(args, 'working', None):
+                flags.extend(['--working', *args.working])
             return curation(runtime,args.command,*flags)
         if args.command == 'feedback':
             # Execute trusted installed code against the existing local desk.
@@ -332,7 +337,7 @@ def main():
             extra = [args.batch] if args.command == 'apply-review' else []
             result = subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
             return reviewed(runtime,result) if args.command in ('apply-review','finish') else result
-    except (OSError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
     return 0

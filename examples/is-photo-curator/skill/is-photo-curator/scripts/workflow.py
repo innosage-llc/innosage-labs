@@ -161,11 +161,15 @@ def finish():
 
 
 def status():
+    if not STATE.exists() and (run := journal.event_run(HERE)):
+        print(json.dumps(dict(status='scanning', has_current_round=False, event_run=run)))
+        return
     state = journal.load(STATE)
     photos = [item for item in state['items'] if item['kind'] == 'photo']
     print(json.dumps({
         'status': state['status'],
         'has_current_round': bool(state.get('current_round')),
+        'event_run': journal.event_run(HERE),
         'archive_layout': state.get('archive_layout'),
         'last_action': state.get('last_action'),
         'analysis_complete': state.get('analysis_complete', False),

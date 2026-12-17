@@ -51,9 +51,35 @@ class LiveEventsTest(unittest.TestCase):
         journal.save(d.state, state)
         self.assertEqual(d.api(self.route)['groups'], [])
 
+    def test_read_only_until_verified_except_recovery_and_other_desks(self):
+        d = self.desk
+        progress = journal.load(self.progress)
+        before = d.state.read_bytes()
+        for status in ('preparing', 'review', 'checking', 'paused', 'blocked'):
+            journal.save(self.progress, dict(progress, status=status))
+            self.assertEqual(d.api('event-run')['run'], 'test')
+            with urlopen(d.url+'?next=1&events=1') as response:
+                self.assertEqual(response.url, d.url+'?curating=test')
+            for action in ('event-progress','selection','confirm','video/begin'):
+                with self.assertRaises(HTTPError) as blocked:
+                    d.api(action, {'id':d.items[0]['id'], 'selection':False})
+                self.assertEqual(blocked.exception.code, 409)
+                self.assertIn('仅可预览', blocked.exception.read().decode())
+                blocked.exception.close()
+            self.assertEqual(d.state.read_bytes(), before)
+        for fields in (dict(desk='classic'),dict(desk='split'),dict(status='ready'),dict(scope='photos')):
+            journal.save(self.progress, dict(progress, **fields))
+            self.assertIsNone(d.api('event-run')['run'])
+        journal.save(self.progress, progress)
+        journal.save(d.state, dict(journal.load(d.state), current_round='protected'))
+        self.assertIsNone(d.api('event-run')['run'])
+
     def test_only_verified_cached_clips_stream(self):
         d = self.desk
+        active = journal.load(self.progress)
+        self.progress.unlink()
         d.video()
+        journal.save(self.progress, active)
         state = journal.load(d.state)
         clip = state['video_review']['items'][0]
         key = clip['id']

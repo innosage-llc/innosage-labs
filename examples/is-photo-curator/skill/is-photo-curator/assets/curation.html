@@ -62,8 +62,12 @@ body{background:#f6f9f7;color:#192e23}
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
   const stale=!hold&&!complete&&s.now-s.updated>240;
-  if(s.scope==='all'&&s.desk==='events'&&!activity&&window.eventActivity){
-    activity=window.eventActivity(ref('prep'),ref('prep').querySelector('.panel'),run);
+  if(s.scope==='all'&&(!s.desk||s.desk==='events')&&!activity&&window.eventActivity){
+    const panel=ref('prep').querySelector('.panel');
+    const details=make('details','ac-details','');
+    details.append(make('summary','','查看各阶段进度'),ref('steps'),ref('totals'));
+    panel.append(details);
+    activity=window.eventActivity(ref('prep'),panel,run);
   }
   if(!complete)activity?.refresh();
   const reading=s.status==='preparing', clips=c.videos||0;
@@ -95,7 +99,16 @@ body{background:#f6f9f7;color:#192e23}
   const title=complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
      !known?'正在读取文件夹':busy(r.events)?'正在整理事件':checkingLive?'正在分析实况照片':
      checkingVideo?'正在分析视频':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选';
-  activity?.progress(reading?s.inspecting:null,busy(r.preview)?'正在生成视频预览':title,!!(s.audio&&(checkingVideo||checkingLive)));
+  const sound=s.audio&&(checkingVideo||checkingLive);
+  const mode=hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
+    busy(r.events)||s.status==='checking'||complete?'group':busy(r.videos)?'film':'inspect';
+  const row=reading?[r.scan,r.poster,r.preview,audio].find(busy):null;
+  const label=hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
+    busy(r.preview)?'正在生成视频预览':sound?'正在分析画面和原声':busy(r.poster)?'正在生成视频封面':
+    busy(r.photos)&&r.photos.done===c.photos?'正在核对相似照片和场景':title;
+  activity?.progress(reading?s.inspecting:null,label,{mode,working:!reading&&!hold&&!stale?s.working:[],
+    done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:row?row.total:(c.photos||0)+clips,
+    prefix:row?row.label:'已核对',stale});
   ref('phase').textContent=title;
   document.title=title+' · '+s.folder+' · InnoSage';
   ref('steps').replaceChildren(...list);
@@ -109,7 +122,7 @@ body{background:#f6f9f7;color:#192e23}
   const phase=active&&active===audio?(checkingVideo?'视频分析':'实况分析'):active===r.preview?'视频预览':
       active===r.photos?'照片筛选':active===r.videos?'视频筛选':'本步';
   ref('timing').textContent=complete?'正在打开选片台…':hold?'已保留进度':stale?'等待进度更新':
-    eta>0?phase+'还需约 '+estimate(eta):s.status==='checking'?'即将完成':active?'正在估算用时…':'';
+    eta>0?phase+'还需约 '+estimate(eta):s.status==='checking'?'即将完成':activity?'分析期间可先浏览，核验后自动进入筛选。':active?'正在估算用时…':'';
   const portions=rows.map(row=>finished(row)?1:row.total?Math.min(.98,row.done/row.total):0);
   const pc=complete?100:Math.floor(100*portions.reduce((a,b)=>a+b,0)/(rows.length+1));
   if(known||complete)ref('overall').value=pc;
@@ -129,6 +142,8 @@ body{background:#f6f9f7;color:#192e23}
   try{
     const res=await fetch(location.pathname+'curation-progress?run='+encodeURIComponent(run),{cache:'no-store',signal:controller.signal});
     if(res.status===410){
+      const {run:next}=await res.json();
+      if(next)return location.replace(location.pathname+'?curating='+encodeURIComponent(next));
       stopped=true;
       ref('prep').querySelector('dialog[open]')?.close();
       ref('prep').replaceChildren(make('p','notice','本轮进度已结束，请查看最新打开的进度页。'));
@@ -138,7 +153,7 @@ body{background:#f6f9f7;color:#192e23}
     const data=await res.json();
     if(data.run!==run)throw Error();
     draw(data);
-  }catch{ref('notice').textContent='暂时连不上本机选片台，正在重试…';ref('timing').textContent='等待更新'}
+  }catch{activity?.progress(null,'等待连接本机选片台',{mode:'hold'});ref('notice').textContent='暂时连不上本机选片台，正在重试…';ref('timing').textContent='等待更新'}
   finally{clearTimeout(timer);if(!stopped)setTimeout(poll,1300)}
  }
  poll();

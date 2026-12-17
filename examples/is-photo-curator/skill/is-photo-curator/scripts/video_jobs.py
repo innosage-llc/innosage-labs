@@ -100,6 +100,8 @@ def _worker(audio, display_only=False):
                 if targets:
                     _report(0,len(targets),phase='sound')
                 for n,(item,old) in enumerate(targets,1):
+                    with _guard:
+                        _job['inspecting'] = item['id']
                     try:
                         result = context.prepare(dict(id=item['id'],revision=view['revision'],
                             mode=old.get('requested','auto'),language=old.get('language','auto'),audio=True),reuse=True)

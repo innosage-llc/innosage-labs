@@ -279,7 +279,7 @@ def live_player(item, reviewed):
     return play if vr.source_current(item) else None
 
 
-def live_snapshot(previous, activity):
+def live_snapshot(previous, activity, assessed=None):
     """Compact read-only projection. A repeated poll never rebuilds the inventory."""
     def stamp(path):
         if is_link(path):
@@ -301,6 +301,8 @@ def live_snapshot(previous, activity):
     items = {i['id']: i for i in data['items'] if i.get('id') in media}
     reviews = {i['id']: i for i in data.get('video_review', {}).get('items', [])}
 
+    assessed_ids = set(assessed) if assessed is not None else None
+
     def tile(key):
         i = items[key]
         video = media[key]['video']
@@ -317,7 +319,8 @@ def live_snapshot(previous, activity):
         return dict(id=key, video=video, playable=ready, poster=poster.is_file() and not is_link(poster),
                     failed=bool(i.get('error') or i.get('analysis_unavailable') or
                                 (reviewed and not reviewed.get('analysis'))),
-                    reviewed=bool(reviewed.get('visual_review')) if video else
+                    reviewed=(key in assessed_ids if assessed_ids is not None else
+                              bool(reviewed.get('visual_review'))) if video else
                     type(i.get('recommendation')) is bool and bool(i.get('reason')))
 
     cards = []

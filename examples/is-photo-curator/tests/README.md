@@ -117,7 +117,7 @@ Run `python3 -B -m unittest discover -s tests -p test_live_events.py` on macOS o
 With Playwright, Chrome and WebKit already available, run
 `python3 -B tests/check_live_events.py chrome` and
 `python3 -B tests/check_live_events.py webkit`.
-These use a temporary local server and synthetic media. The browser fixture
+These use a temporary local server and synthetic media. The [calendar test](check_event_run.cjs) starts with an editable calendar and runs the actual launcher, scan, working batch, review publication, scene checks, event plan and verified handoff on two synthetic colour samples. It checks menu 5, a reload, another tab, sticky progress and thumbnail arrivals. Decisions are fixed fixture inputs. A separate mixed-media fixture
 advances a test progress record and holds the playback refresh request until
 a ready clip is playing. It checks read-only browsing, thumbnail animation,
 reduced motion, responsive layout and handoff without selection or event writes.

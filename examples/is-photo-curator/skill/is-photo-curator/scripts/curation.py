@@ -151,7 +151,7 @@ def inspect(s, final=False):
             msg.append('原件或预览已改变')
         step(s,'photos',n,len(photos),status,' · '.join(msg))
     copies = {i for group in view['groups'] if group['kind']=='exact' for i in group['ids'][1:]}
-    complete = 0
+    assessed = []
     for ident in sorted(targets):
         item = usable.get(ident)
         if not item:
@@ -162,7 +162,7 @@ def inspect(s, final=False):
             continue
         sound(entry)
         if ident in copies:
-            complete += 1
+            assessed.append(ident)
             continue
         old = item.get('discovery',{})
         protected = (old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
@@ -178,7 +178,10 @@ def inspect(s, final=False):
         if not guide and not old.get('feedback_override'):
             missing('overview',ident)
         if ((visual and judged) or protected) and (guide or old.get('feedback_override')):
-            complete += 1
+            assessed.append(ident)
+    complete = len(assessed)
+    if event_mode(s):
+        s['reviewed_videos'] = assessed
     if targets or pairs:
         total = len(targets)+len(pairs)
         failed = sum(len(pending.get(k,[])) for k in ('context','live_audio'))+len(targets-usable.keys())
@@ -374,12 +377,12 @@ def summary(s,pending=None):
     print(json.dumps(report,ensure_ascii=False),flush=True)
 
 
-def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events'):
+def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None):
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
-            return locked_run(command,scope,audio,no_open,pause,desk)
+            return locked_run(command,scope,audio,no_open,pause,desk,working)
     except BlockingIOError:
-        if command not in ('curation-status','refresh') or pause:
+        if command not in ('curation-status','refresh') or pause or working:
             raise
         if command=='curation-status':
             current=load()
@@ -389,7 +392,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='events'):
+def locked_run(command,scope,audio,no_open,pause,desk='events',working=None):
     if command=='curate':
         now=time.time()
         if scope!='all' or vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists()):
@@ -398,13 +401,36 @@ def locked_run(command,scope,audio,no_open,pause,desk='events'):
         s=dict(run=secrets.token_hex(12), scope=scope, desk=desk, audio=audio, status='preparing',
                started=now, rows={}, counts={}, folder=HERE.parent.name)
         step(s,'scan',0,0,'running')
-        publish(s)
+        with operations.exclusive(HERE):
+            if event_mode(s) and vr.PHOTO_STATE.is_file():
+                old = journal.load(vr.PHOTO_STATE)
+                if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
+                    raise ValueError('请先完成上一轮整理或还原。')
+            publish(s)
     else:
         s=load()
         if command=='refresh' and (not s or s['status'] in ('ready','preparing')):
             return 0
         if not s:
             raise ValueError('请先启动本轮筛选。')
+        if command=='curation-status' and s['status']=='ready':
+            if working:
+                raise ValueError('本轮已完成。')
+            summary(s, {})
+            return 0
+        if working:
+            if not event_mode(s) or s['status'] != 'review':
+                raise ValueError('只有进行中的事件复核可以标记当前批次。')
+            media, _ = events.catalog(journal.load(vr.PHOTO_STATE))
+            keys = list(dict.fromkeys(working))
+            if len(keys)>64 or any(k not in media for k in keys):
+                raise ValueError('请指定本轮正在复核的素材编号。')
+            s['working'] = keys
+            publish(s)
+            print(json.dumps({'working':len(keys)}))
+            return 0
+        if command in ('refresh','open-curated') or pause:
+            s.pop('working',None)
     url=(HERE/'service.url').read_text('ascii').strip()
     parsed=urlsplit(url)
     if parsed.scheme!='http' or parsed.hostname!='127.0.0.1' or not parsed.port or not url.endswith('/'):
@@ -450,10 +476,12 @@ if __name__=='__main__':
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
     parser.add_argument('--no-open',action='store_true')
-    parser.add_argument('--pause',action='store_true')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--pause',action='store_true')
+    mode.add_argument('--working',nargs='+')
     args=parser.parse_args()
     try:
-        sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk))
+        sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working))
     except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

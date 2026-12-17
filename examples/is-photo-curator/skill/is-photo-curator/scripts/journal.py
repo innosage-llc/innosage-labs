@@ -127,6 +127,31 @@ def load(path):
         return json.load(f)
 
 
+def event_run(runtime):
+    """Shared by the launcher, API and stale tabs. Recovery always wins."""
+    from platform_io import STATE_FILENAME
+    progress = runtime / 'curation-progress.json'
+    if is_link(progress):
+        raise ValueError('进度记录位置异常。')
+    if not progress.is_file():
+        return None
+    s = load(progress)
+    if (s.get('scope') != 'all' or s.get('desk', 'events') != 'events'
+            or s.get('status') not in ('preparing','review','checking','blocked','paused')):
+        return None
+    run = s.get('run')
+    if not isinstance(run, str) or not run.isascii() or not run.isalnum():
+        raise ValueError('进度编号异常。')
+    state = runtime / STATE_FILENAME
+    if is_link(state):
+        raise ValueError('审核记录位置异常。')
+    if state.is_file():
+        data = load(state)
+        if data.get('current_round') or data.get('status') not in ('scanning','awaiting_visual_review','adjusting'):
+            return None
+    return run
+
+
 def matches_inventory_file(path, item):
     if is_link(path) or not path.is_file():
         return False

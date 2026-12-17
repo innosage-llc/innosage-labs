@@ -17,6 +17,9 @@ window.eventActivity = function(root, panel, run='') {
 <rect x="30" y="48" width="92" height="50" rx="24" fill="#18392e"/>
 <g class="ac-eyes" fill="#d1faba"><rect x="63" y="62" width="10" height="21" rx="5"/><rect x="94" y="62" width="10" height="21" rx="5"/></g>
 <path d="M59 122h23" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+<g class="ac-phones" fill="#eb8c3b" stroke="#244135" stroke-width="4">
+<path d="M12 79C4 5 139 5 133 79" fill="none" stroke-width="7"/>
+<rect x="3" y="62" width="18" height="37" rx="9"/><rect x="124" y="62" width="18" height="37" rx="9"/></g>
 <g class="ac-lens"><path d="M102 124l21-28" stroke="#243c30" stroke-width="9" stroke-linecap="round"/><circle cx="132" cy="80" r="23" fill="#c8f4eb70" stroke="#365847" stroke-width="5"/><path d="M119 77q2-9 11-11" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/><circle cx="105" cy="121" r="11" fill="#fff9ea"/></g></g></svg>`;
   const print=el('div','ac-print'), message=el('div','ac-message','正在读取本机预览…');
   const wave=el('div','ac-wave');
@@ -28,13 +31,39 @@ window.eventActivity = function(root, panel, run='') {
   const syncMotion=()=>{
     stage.classList.toggle('still',paused);
     pause.textContent=paused?'开启动效':'暂停动效';
-    if(paused)stopFlight();
+    if(paused){cancelQueue();inspect()}
   };
   pause.onclick=()=>{paused=!paused;syncMotion()};
   const buddy=el('div','ac-buddy');
-  art.append(print);
-  buddy.append(art,message,pause);
+  const stack=el('div','ac-stack'), target=el('div','ac-target');
+  const side=(content,label)=>{
+    const box=el('div','ac-side');
+    box.append(content,label);
+    return box;
+  };
+  const pileLabel=el('span','','本机素材'), destination=el('span','','正在读取事件');
+  const line=()=>el('div','ac-path','');
+  const pair=el('div','ac-pair'), stamp=el('span','ac-stamp','✓');
+  art.append(pair,print,stamp);
+  const scene=el('div','ac-scene');
+  scene.append(side(stack,pileLabel),line(),art,line(),side(target,destination));
+  const banner=el('div','ac-banner'), headline=el('strong'), counter=el('span','ac-counter');
+  const meter=el('progress','ac-meter');
+  meter.setAttribute('aria-label','当前步骤进度');
+  banner.append(headline,counter,pause);
+  buddy.append(banner,meter,scene,message);
   stage.append(buddy,panel);
+  // Keep the work visible even after the stage scrolls out of sight.
+  const pin=el('button','ac-pin'), mini=art.querySelector('svg').cloneNode(true);
+  mini.classList.remove('ac-robot');
+  const pinText=el('span'), pinCount=el('b'), pinMeter=meter.cloneNode();
+  pin.append(mini,pinText,pinMeter,pinCount,el('span','','↑'));
+  pin.hidden=true;
+  pin.onclick=()=>window.scrollTo({top:0,behavior:paused?'instant':'smooth'});
+  const observer=new IntersectionObserver(([entry])=>{
+    pin.hidden=entry.isIntersecting||entry.boundingClientRect.top>0;
+  },{rootMargin:'-64px 0px 0px 0px'});
+  observer.observe(buddy);
   const title=el('div','ac-heading'), cards=el('div','ac-cards');
   const status=el('small','','只读预览 · 原件未移动');
   title.append(el('h2','','事件预览'),status);
@@ -46,12 +75,11 @@ window.eventActivity = function(root, panel, run='') {
   bar.append(heading,compact,close);
   modal.append(bar,viewer,strip,hint);
   root.classList.add('ac-root');
-  root.replaceChildren(stage,title,cards,modal);
+  root.replaceChildren(stage,pin,title,cards,modal);
   let version='', previous=new Map(), groups=[], selected='', finish=null, flight=[], fetching=false;
   function stopFlight(){
     flight.forEach(a=>a.cancel());flight=[];
   }
-  syncMotion();
   function thumbnail(item,lazy=false){
     const img=el('img');
     img.alt='';
@@ -95,50 +123,112 @@ window.eventActivity = function(root, panel, run='') {
   }
   modal.onclose=()=>{
     viewer.replaceChildren();
-    if(finish)finish(selected);
+    if(finish)finish(selected);else inspect();
     selected='';
   };
-  let inspecting='', phase='';
-  function inspect(){
-    const item=previous.get(inspecting);
-    if(!item?.poster)return;
-    if(print.dataset.id===inspecting){
-      message.textContent=phase+' · '+item.group;
-      return;
-    }
-    print.dataset.id=inspecting;
-    print.classList.remove('batch');
-    print.classList.toggle('film',item.video);
-    print.replaceChildren(thumbnail(item));
-    message.textContent=phase+' · '+item.group;
+  let work=[], phase='', mode='', queue=[], timer, active=false;
+  function picture(node,item){
+    if(node.dataset.id===(item?.id||'')&&!!node.querySelector('img')===!!item?.poster)return;
+    node.dataset.id=item?.id||'';
+    node.replaceChildren(...(item?.poster?[thumbnail(item)]:[]));
+    node.classList.toggle('film',!!item?.video);
   }
-  function animate(item,card,n,label){
+  function destinationFor(g){
+    if(!g){
+      picture(target,null);destination.textContent='正在读取事件';return;
+    }
+    const cover=g.items.find(i=>i.poster);
+    picture(target,cover);
+    destination.textContent=g.title+' · '+g.items.length+' 项';
+  }
+  function inspect(){
+    if(active||finish)return;
+    const items=work.map(id=>previous.get(id)).filter(Boolean);
+    const current=items[0], comparing=items.length>1&&items.every(i=>!i.video);
+    art.dataset.mode=comparing?'compare':current?.video&&mode==='inspect'?'film':mode;
+    if(current){
+      const incoming=print.dataset.id!==current.id;
+      picture(print,current);
+      if(incoming&&!paused&&!document.hidden&&!modal.open&&print.animate){
+        const a=stack.getBoundingClientRect(), b=print.getBoundingClientRect();
+        if(a.bottom>0&&b.width){
+          const dx=(a.left-b.left)*print.offsetWidth/b.width;
+          const pull=print.animate([{transform:'translate('+dx+'px,-4px) rotate(-8deg) scale(.87)'},
+            {transform:'translate('+dx*.5+'px,-23px) rotate(-4deg)'},{transform:'rotate(6deg)'}],
+            {duration:560,easing:'ease-out'});
+          flight.push(pull);
+        }
+      }
+      if(comparing)picture(pair,items[1]);
+      destinationFor(groups.find(g=>g.items.some(i=>i.id===current.id)));
+    }else if(!print.dataset.id||!previous.has(print.dataset.id)){
+      picture(print,Array.from(previous.values()).find(i=>i.poster&&(!run?i.video:true)));
+    }
+    message.textContent=comparing?'正在对照查看 '+items.length+' 张照片':
+      current&&mode==='inspect'?'正在查看照片 · '+current.group:phase;
+    cards.querySelectorAll('.ac-card').forEach((card,i)=>{
+      const group=groups[i];
+      const working=group.items.some(item=>work.includes(item.id));
+      card.classList.toggle('working',working);
+      const status=card.querySelector('.ac-state');
+      const text=working?(run?'正在分析':'更新预览中'):mode==='hold'&&card.dataset.state==='分析中'?'等待继续':card.dataset.state;
+      if(status.textContent!==text)status.textContent=text;
+    });
+  }
+  function cancelQueue(){
+    clearTimeout(timer);
+    queue=[];active=false;
     stopFlight();
-    print.dataset.id='';
-    print.replaceChildren(thumbnail(item));
-    print.classList.toggle('film',item.video);
-    print.classList.toggle('batch',n>1);
-    if(n>1)print.append(el('b','','×'+n));
-    if(paused||document.hidden||modal.open||!print.animate)return;
-    const a=print.getBoundingClientRect(), b=card.getBoundingClientRect();
-    if(b.top<0||b.top>innerHeight||a.bottom<0)return;
-    const x=b.left+b.width/2-a.left-a.width/2,y=b.top+66-a.top-a.height/2;
-    const duration=n>3?480:640, delay=n>3?310:470;
-    const copy=print.cloneNode(true);
-    copy.setAttribute('aria-hidden','true');
-    Object.assign(copy.style,{position:'fixed',left:a.left+'px',top:a.top+'px',width:a.width+'px',height:a.height+'px'});
-    document.body.append(copy);
-    const fly=copy.animate([{transform:'rotate(6deg)'},{transform:'translate('+x*.48+'px,'+(y*.3-42)+'px) rotate(-9deg) scale(.87)',offset:.5},
-      {transform:'translate('+x+'px,'+y+'px) scale(.25)',opacity:0}],{duration,delay,easing:'cubic-bezier(.42,0,.24,1)',fill:'both'});
-    fly.oncancel=()=>copy.remove();
-    fly.onfinish=()=>{copy.remove();inspect()};
-    const badge=el('b','ac-arrival',label==='已读取封面'?'+'+n:label==='视频预览就绪'?'可播放 +'+n:'✓ '+n);
-    card.firstChild.append(badge);
-    const pop=badge.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,offset:.22},{opacity:1,offset:.75},{opacity:0,transform:'translateY(-6px)'}],
-      {duration:1000,delay:duration+delay-100,fill:'both'});
-    pop.oncancel=pop.onfinish=()=>badge.remove();
-    flight.push(fly,pop,card.animate([{boxShadow:'0 0 0 1px #45895c00'},{boxShadow:'0 0 0 5px #78a98299'},
-      {boxShadow:'0 0 0 1px #45895c00'}],{duration:540,delay:duration+delay-120}));
+    art.classList.remove('ac-decide');
+  }
+  function nextFlight(){
+    active=false;
+    if(!queue.length||paused||document.hidden||modal.open||finish||mode==='hold'){
+      queue=[];inspect();return;
+    }
+    const change=queue.shift();
+    const {card,g,label,items}=change;
+    if(!card.isConnected)return nextFlight();
+    active=true;
+    const n=items.length, item=items[0];
+    message.textContent=label+' · '+g.title;
+    destinationFor(g);
+    picture(print,item);
+    art.dataset.mode=item.video?'film':'inspect';
+    art.classList.toggle('ac-decide',label==='已生成筛选建议');
+    const b=card.getBoundingClientRect();
+    const landing=b.top>=64&&b.top+85<innerHeight?card.firstChild:target;
+    const a=print.getBoundingClientRect(), end=landing.getBoundingClientRect();
+    const x=end.left+end.width/2-a.left-a.width/2,y=end.top+end.height/2-a.top-a.height/2;
+    const quick=queue.length>1, duration=quick?410:670, delay=quick?160:420;
+    // Keep the burst bounded. Every flying image belongs to this destination.
+    if(a.bottom>0&&print.animate){
+      items.slice(0,3).reverse().forEach((member,i)=>{
+        const copy=el('div','ac-print ac-flying');
+        picture(copy,member);
+        copy.setAttribute('aria-hidden','true');
+        Object.assign(copy.style,{left:a.left+'px',top:a.top+'px',width:a.width+'px',height:a.height+'px'});
+        document.body.append(copy);
+        const fly=copy.animate([{transform:'rotate('+(-9+i*8)+'deg)'},
+          {transform:'translate('+x*.48+'px,'+(y*.28-58)+'px) rotate(-8deg) scale(.92)',offset:.5},
+          {transform:'translate('+x+'px,'+y+'px) scale(.32)',opacity:0}],
+          {duration,delay:delay+i*58,easing:'cubic-bezier(.42,0,.24,1)',fill:'forwards'});
+        fly.oncancel=fly.onfinish=()=>copy.remove();
+        flight.push(fly);
+      });
+      const badge=el('b','ac-arrival',(label==='视频预览就绪'?'可播放 ':label==='已生成筛选建议'?'建议 ':'')+'+'+n);
+      landing.append(badge);
+      const pop=badge.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,offset:.18},{opacity:1,offset:.75},{opacity:0,transform:'translateY(-6px)'}],
+        {duration:950,delay:duration+delay-90,fill:'both'});
+      pop.oncancel=pop.onfinish=()=>badge.remove();
+      flight.push(pop,landing.animate([{transform:'scale(1)'},{transform:'scale(1.045)'},{transform:'scale(1)'}],
+        {duration:500,delay:duration+delay-120}));
+      flight=flight.filter(f=>f.playState!=='finished'&&f.playState!=='idle');
+    }
+    timer=setTimeout(()=>{
+      art.classList.remove('ac-decide');
+      nextFlight();
+    },duration+delay+140);
   }
   function draw(data){
     groups=data.groups;
@@ -161,27 +251,33 @@ window.eventActivity = function(root, panel, run='') {
       const details=el('div','ac-caption');
       details.append(el('small','',g.day),el('b','',g.title),el('small','',g.items.length+' 项'+
         (videos.length?' · 视频 '+ready+' / '+videos.length+' 可播放':'')));
+      const reviewed=g.items.filter(i=>i.reviewed).length;
+      card.dataset.state=failed?'待复核':!run?(ready===videos.length?'预览就绪':'预览准备中'):
+        reviewed===g.items.length?'建议已就绪':reviewed?'分析中':'等待分析';
+      const stats=el('div','ac-stats');
+      stats.append(el('span','ac-state',card.dataset.state));
+      if(run)stats.append(el('span','',reviewed+' / '+g.items.length+' 项有建议'));
+      details.append(stats);
       card.append(cover,details);
       card.onclick=()=>{
-        stopFlight();strip.scrollLeft=0;
+        cancelQueue();strip.scrollLeft=0;
         show(g.items.find(i=>i.playable||(!i.video&&i.poster))||g.items[0]);
         modal.showModal();
       };
       nodes.push(card);
-      const arrivals=[];
+      const arrivals=new Map();
       for(const item of g.items){
         const old=previous.get(item.id);
-        const label=item.playable&&!old?.playable?'视频预览就绪':
-          item.reviewed&&!old?.reviewed?'已有筛选建议':
-          data.curated&&(!old?.curated||old.group!==g.title)?'已归入':
-          !old?.poster?'已读取封面':'';
-        if(label&&item.poster&&!item.failed&&(version||run))arrivals.push({item,label});
-        current.set(item.id,{...item,group:g.title,curated:data.curated});
+        const label=data.curated&&(!old?.curated||old.group!==g.title||old.day!==g.day)?'已归入':
+          item.reviewed&&!old?.reviewed?'已生成筛选建议':
+          item.playable&&!old?.playable?'视频预览就绪':!old?.poster?'已读取封面':'';
+        if(version&&label&&item.poster&&!item.failed){
+          if(!arrivals.has(label))arrivals.set(label,[]);
+          arrivals.get(label).push(item);
+        }
+        current.set(item.id,{...item,group:g.title,day:g.day,curated:data.curated});
       }
-      if(arrivals.length){
-        const last=arrivals.at(-1);
-        changes.push({...last,n:arrivals.filter(a=>a.label===last.label).length,card,g});
-      }
+      for(const [label,items] of arrivals)changes.push({label,items,card,g});
       if(modal.open&&g.items.some(i=>i.id===selected)){
         heading.textContent=g.title+' · 只读预览';
         fillStrip(g);
@@ -202,25 +298,42 @@ window.eventActivity = function(root, panel, run='') {
       strip.replaceChildren();
       hint.textContent='分组已调整，关闭预览后可查看最新分组。';
     }
-    if(changes.length){
-      const {item,label,card,g,n}=changes.find(c=>c.card.getBoundingClientRect().top>=0&&c.card.getBoundingClientRect().bottom<=innerHeight)||changes[0];
-      message.textContent=label+' · '+g.title;
-      animate(item,card,n,label);
-    }else if(!version||!groups.length){
-      const sample=groups.flatMap(g=>g.items).find(i=>i.poster&&(!run?i.video:true))||groups.flatMap(g=>g.items).find(i=>i.poster);
-      if(sample){print.replaceChildren(thumbnail(sample));print.classList.toggle('film',sample.video)}
-      message.textContent=groups.length?'已有分组可先浏览':'读取到素材后将在这里显示';
-    }
     version=data.version;previous=current;
-    if(!changes.length)inspect();
+    const available=Array.from(current.values()).filter(i=>i.poster);
+    const pending=available.filter(i=>run?!i.reviewed:i.video&&!i.playable);
+    const samples=(pending.length?pending:available).slice(0,3);
+    const signature=samples.map(i=>i.id).join(',');
+    if(stack.dataset.ids!==signature){
+      stack.dataset.ids=signature;
+      stack.replaceChildren(...samples.reverse().map(i=>thumbnail(i)));
+    }
+    pileLabel.textContent=!run?'本机素材':pending.length?'待分析素材':'已读取素材';
+    if(!active)destinationFor(groups[0]);
+    inspect();
+    if(changes.length&&!paused&&!document.hidden&&!modal.open&&mode!=='hold'){
+      queue=queue.concat(changes).filter(c=>c.card.isConnected).slice(-5);
+      if(!active)nextFlight();
+    }
   }
-  function progress(key,label,sound=false){
-    inspecting=key||'';
+  function progress(key,label,options={}){
+    const {total,done,prefix='',stale}=options;
+    work=key?[key]:options.working||[];
+    mode=options.mode;
     phase=label;
-    art.classList.toggle('listening',sound);
-    compact.textContent=label;
+    if(mode==='hold'){cancelQueue();work=[]}
+    stage.classList.toggle('holding',mode==='hold');
+    art.classList.toggle('listening',mode==='sound');
+    compact.textContent=pinText.textContent=label;
+    headline.textContent=mode==='hold'?(stale?'等待进度更新':'进度已保留'):
+      mode==='group'?label:run?'正在整理你的回忆':'正在更新视频预览';
+    counter.textContent=pinCount.textContent=total?prefix+' '+done+' / '+total+' 项':mode==='hold'?'等待继续':'正在读取';
+    for(const bar of [meter,pinMeter]){
+      if(total){bar.max=total;bar.value=done}
+      else bar.removeAttribute('value');
+    }
     inspect();
   }
+  syncMotion();
   async function refresh(){
     if(fetching||(document.hidden&&version)||finish||!stage.isConnected)return;
     fetching=true;
@@ -235,9 +348,15 @@ window.eventActivity = function(root, panel, run='') {
     }catch{message.textContent='正在重新连接本机预览…'}
     finally{clearTimeout(timer);fetching=false}
   }
-  function complete(callback){
+  async function complete(callback){
+    // If publication and verification happen between two polls, capture the
+    // final group assignment. Never hold the worker or dismiss an open viewer.
+    if(run&&version&&!paused&&!document.hidden&&!modal.open&&mode!=='hold'){
+      await Promise.race([refresh(),new Promise(resolve=>setTimeout(resolve,450))]);
+      if(active&&!modal.open)await new Promise(resolve=>setTimeout(resolve,1200));
+    }
     finish=callback;
-    stopFlight();
+    cancelQueue();observer.disconnect();pin.hidden=true;
     compact.textContent='准备完成';
     if(modal.open)hint.textContent='准备完成，关闭预览后继续筛选本组。';
     else callback('');
