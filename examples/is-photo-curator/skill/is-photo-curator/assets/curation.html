@@ -37,6 +37,8 @@ body{background:#f6f9f7;color:#192e23}
 #prep .pc-support [hidden]{display:none}
 #prep .pc-support span{color:#895020}
 #prep .pc-support button{cursor:pointer;font:inherit;background:none;padding:5px 0;color:#24583e;border:0;text-decoration:underline;text-underline-offset:3px}
+#prep #pc-batch{margin:10px 0;color:#27583c;font-size:14px;font-weight:600}
+#prep #pc-copy{background:#215d40;color:white;padding:8px 14px;border-radius:8px;text-decoration:none}
 #prep #pc-export{margin-left:auto}
 </style>
 <main id="prep">
@@ -48,6 +50,7 @@ body{background:#f6f9f7;color:#192e23}
   <ul id="steps"></ul>
   <p id="totals"></p>
   <p id="notice" role="alert"></p>
+  <div id="pc-batch" class="numbers" hidden></div>
   <div class="pc-support">
    <span id="pc-attention" role="status"></span>
    <button type="button" id="pc-copy" hidden>复制继续指令</button>
@@ -71,7 +74,7 @@ body{background:#f6f9f7;color:#192e23}
  let disconnected=false;
  ref('pc-export').onclick=()=>window.pcDiagnostics.download();
  ref('pc-copy').onclick=async()=>{
-   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选，沿用本轮范围、授权和已有选择，直到核验完成。';
+   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。';
    try{
      await navigator.clipboard.writeText(prompt);
      window.pcDiagnostics.record('copied');
@@ -84,13 +87,23 @@ body{background:#f6f9f7;color:#192e23}
    const review=s.status==='review', checking=s.status==='checking';
    const age=Math.max(0,Math.floor(s.now-((review||checking?
      s.operation_at??s.clip?.changed:null)??s.updated)));
-   const quiet=review&&!s.working?.length;
+   const quiet=review&&!s.working?.length&&!s.begun;
    const unclaimed=quiet&&!s.claim;
    const stale=age>=240;
-   const waiting=unclaimed?age>=60:(review||checking)&&stale;
+   const waiting=review&&age>=(unclaimed?60:120);
+   const parts=[];
+   if(review&&s.claim?.requirement==='photos'&&s.sheet){
+     const {page,total,count}=s.sheet;
+     parts.push((stale?'上次报告：':quiet?'已领取':'正在复核')+'第 '+page+' / '+total+' 批','本批 '+count+' 张');
+   }
+   if((review||checking)&&s.submitted_at&&s.submitted){
+     parts.push('已提交 '+s.submitted+' 批','距上次提交 '+Math.max(0,Math.floor(s.now-s.submitted_at))+' 秒');
+   }
+   ref('pc-batch').hidden=!parts.length;
+   ref('pc-batch').textContent=parts.join(' · ');
    const elapsed=age<60?age+' 秒':Math.floor(age/60)+' 分 '+age%60+' 秒';
-   const hint=unclaimed&&age>=120?'可先导出诊断。如对话已结束，再继续本轮。':
-     waiting?'如对话已结束，可继续本轮。':'';
+   const hint=waiting?'进度已保留。先查看 Codex 对话，仍在运行请勿重复提交。如已结束，请复制继续指令。'+
+     (age>=120?'反复中断时可将推理强度调至 Extra High，或改用更强模型。可先导出诊断。':''):'';
    ref('pc-attention').textContent=(review||checking)&&age>=30?
      '距上次操作 '+elapsed+'。'+hint:s.status==='blocked'?'本轮受阻，可导出诊断。':'';
    ref('pc-copy').hidden=!waiting;
@@ -242,6 +255,7 @@ body{background:#f6f9f7;color:#192e23}
   }catch{
     disconnected=true;
     window.pcDiagnostics.record('disconnected');
+    ref('pc-batch').hidden=true;
     ref('pc-attention').textContent='';
     ref('pc-copy').hidden=true;
     activity?.progress(null,'等待连接本机选片台',{mode:'hold',reconnecting:true});

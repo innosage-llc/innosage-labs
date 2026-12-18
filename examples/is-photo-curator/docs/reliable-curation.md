@@ -8,7 +8,7 @@ A user saw a final chat reply while only two of 25 video previews were ready. Th
 
 The user decides when to file originals. Following, verifying and exporting diagnostics never authorize filing, rollback, deleting caches or overwriting manual choices. Existing archive and recovery checks still apply.
 
-## Two owners of work
+## Who does what
 
 | Owner | Observable work | What happens if chat ends |
 | --- | --- | --- |
@@ -32,13 +32,13 @@ Use the [platform launcher](../skill/is-photo-curator/references/platforms.md) a
 
 1. Start or rejoin with `curate --menu 2`. Follow the actual process while it runs. Keep the early photo workflow in separate tabs. On a new conversation, check `curation-next` and confirm the run, mode and recovery status before resuming.
 2. Immediately use `curation-step --run RUN` with that ID. Preserve `--no-open` when requested. A busy worker yields a bounded wait of 60 seconds by default, adjustable with `--timeout` from 1 to 300 seconds. A timeout returns `timed_out=true`, `may_finish=false`. Follow that same job. A changed run stops the handoff. A released lock while preparing requires process, version and recovery checks before one safe same-mode retry. Do not reset the workspace.
-3. On each available step, recompute requirements under the current review and operation locks. Return one task. Confirm the actual batch with `curation-status --working` when starting inspection in Event Review. Use the guide and the existing submission command. After saving real evidence, request the next step immediately. Never submit generated placeholders to advance a counter.
+3. On each available step, recompute requirements under the current review and operation locks. Return one task. Begin the task before inspection. Submit the judgment once. The response includes the next task or final verification. Never submit generated placeholders to advance a counter.
 4. The same pending task returns the same task number and `repeated=true`. Concurrent agents must not submit twice. A claim records a handoff, not an exclusive lease or a heartbeat. If another conversation is working, follow its progress. When a task repeats unexpectedly, inspect remaining evidence and validation errors. Respect real pauses, unresolved recovery, workspace mismatches and missing permissions.
 5. Once all requirements are resolved, the step runs the existing `open-curated` validator and handoff. Exit 2 means more work. A fresh final check or revalidated numbered launch must return `ready`, `completed=true`, `may_finish=true` and a matching `verification` with `result=passed` and `pending_count=0`. A snapshot alone cannot revalidate later file changes. Only the user can approve filing.
 
 | Ordered requirement | Task and evidence |
 | --- | --- |
-| photos | First outstanding 4×4 grid page, original page number and count, path, missing cells and IDs only. Check adjacent scenes. Save via apply-review. |
+| photos | First outstanding 4×4 grid page, original page number and count, path, missing cells and IDs only. Check adjacent scenes. Use grid numbers in the decisions file. |
 | live_review | Up to 16 paired still IDs. Use only authorized sound evidence. |
 | finish | Group and scene checks followed by finish. |
 | visual, selection, overview | One video per task. View sampled frames, compare takes using authorized context, check full coverage. One clip may have several requirements. |
@@ -46,23 +46,31 @@ Use the [platform launcher](../skill/is-photo-curator/references/platforms.md) a
 
 Each task has a sequential number, requirement, bundled guide and instruction. Its IDs or local artifact are for local inspection only. Count a claimed task as submitted when rechecking saved evidence clears its IDs or its whole requirement. A partial sheet keeps pending cells. A claim, working report, status query or successful process exit alone cannot satisfy an outstanding requirement. Counts describe guided tasks, not a file total. Existing legacy commands remain usable. Their actions can advance the actual review without recording a guided claim. Progress fields are additive and outside the selection and recovery journals.
 
-### Four P0 changes and observable states
+### Four P0 changes for interrupted reviews
+
+1. **Use numbers for decisions.** Transcribing a list of long IDs caused an invalid item on a 16-cell grid. Keep the opaque run ID in a local variable. The launcher resolves the original numbered cells from the pending subset of the current grid. It binds video decisions to the current clip and evidence keys. Existing readers can continue using the full task metadata.
+2. **Put Python in charge of the next task.** Before opening the evidence call `curation-begin --run RUN --batch N` separately. N is `task.number`, independent of the grid page. Save the actual judgments with `curation-submit --run RUN --batch N decisions.json`. Use the [numbered payloads](../skill/is-photo-curator/references/curate.md#执行循环). Finish takes no file. The response contains the next task, a blocker or the final check. Never run untrusted shell strings from a folder.
+3. **Distinguish receipt, inspection and saved work.** A working report issued together with submission can disappear between two browser polls. The page retains the current photo page, pending cell count, number of verified tasks submitted and age of the last submission even if the tab misses the transition. Batch numbers describe sheets, while submissions include scene checks, clip reviews and event planning. Use elapsed time only to describe silence.
+4. **Give the user a safe way back.** Offer a local copy action alongside diagnostic export when reports stop. Ask the user to check the original conversation first. Repeated interruptions can justify trying Extra High or a stronger vision-capable model. Retain authorization, scope, selections, caches and recovery journals. Copying neither sends a message nor changes the model.
+
+#### Validation and recovery
+
+The run lock serializes guided actions. Begin records a fingerprint of the run, task, ordered mapping and evidence version. Each existing writer checks that binding inside its operation lock before saving. Reject missing starts, wrong tasks, mismatched evidence, repeated or out-of-scope cells and replay after a successful submission. The guided photo payload must cover all remaining cells on the sheet. Use the existing manual commands for cross-sheet corrections. After a partial manual save or lost response, request `curation-step` again and inspect only the remaining cells. A correction can reopen an earlier requirement, including finish after event planning. A successful command alone never qualifies as final verification.
 
 | Condition | Workbench behavior |
 | --- | --- |
-| Local preparation running | Keep measured clocks, previews and the existing stall detection. Never offer another review just because encoding takes time. |
-| Review ready, no reported batch | Immediately show **素材已准备好，等待 AI 开始复核** or waiting for the next batch. No inspection animation. |
-| Unclaimed for 30 / 60 / 120 seconds | Show age, then **复制继续指令**, then suggest exporting diagnostics before resuming. |
-| Claimed without a working report | Acknowledge task receipt, wait for a real inspection report. |
-| Actual working report or saved decision | Render the reported photo or clip activity and genuine result arrivals. Only recorded changes advance the review activity clock. |
-| Active batch or final check quiet for 240 seconds | Pause inspection, show the last report and offer continuation. Silence does not prove failure. |
-| Browser disconnected | Retry and hide continuation until a new snapshot arrives. A browser poll never claims work. |
+| Preparing media | Keep measured clocks, previews and stall detection. No agent recovery button during encoding. |
+| Review ready, no report | Show **素材已准备好，等待 AI 开始复核** or waiting for the next batch. Keep the buddy idle. |
+| Unclaimed for 30 / 60 / 120 seconds | Show age, then **复制继续指令**, then suggest diagnostics and optional model changes. |
+| Claimed without a start | Acknowledge receipt and show the sheet size. Wait for an actual start before inspection animation. |
+| Actual start or saved decision | Show the reported focus and genuine arrivals. Repeating identical reports cannot renew the clock. |
+| Claimed or working review quiet for 120 seconds | Offer the same copy action. Long reviews can still be running. |
+| Quiet for 240 seconds | Suspend active scanning. Preserve the last report. Silence cannot prove the session ended. |
+| Disconnected, blocked, paused, checking or verified | Hide the copy action. Reconnect, diagnose, respect the pause or follow verification as appropriate. |
 
-For review and verification the headline, buddy and help use one clock, `operation_at`, with older clip and update timestamps as fallbacks. Waiting is included in elapsed wall time. The copy button never invokes a model or starts another job.
+Use `operation_at` with older clip and update timestamps as fallbacks. Waiting counts toward wall time. Browser polling cannot claim work. The prompt contains no paths, IDs, media or service addresses. Paste it into the original conversation only if the agent has stopped.
 
-If the original conversation ended, select the same folder and send this in a new session.
-
-> $is-photo-curator 继续当前文件夹未完成的事件筛选，沿用本轮范围、授权和已有选择，直到核验完成。
+> $is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。
 
 ## Diagnostic handoff
 

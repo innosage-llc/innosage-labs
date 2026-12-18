@@ -2,6 +2,7 @@
 import argparse
 import os
 import curation_control as control
+import curation_batch as batches
 import curation_diagnostics as diagnostics
 import json
 import secrets
@@ -556,19 +557,31 @@ def resume_review(s, no_open):
 
 
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
-        review_step=None, focus=None, criterion=None, resume=False, expected=None):
-    if (working and command!='curation-status') or ((review_step or focus or criterion) and not working):
+        review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None):
+    if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     acquired = False
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
             acquired = True
-            if command=='curation-step':
+            if command in ('curation-step','curation-begin','curation-submit'):
                 current=load()
                 if not expected or current.get('run') != expected:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
                     return 0
+                if command!='curation-step':
+                    if current['status']!='review' or not batch or batch!=current.get('claimed'):
+                        raise ValueError('当前任务已改变，请核对本轮与批次。')
+                    if command=='curation-begin':
+                        with operations.exclusive(HERE):
+                            report=batches.begin(current,batch,inspect,review_report,review_step,focus,criterion)
+                            publish(current)
+                        print(json.dumps(report,ensure_ascii=False))
+                        return 0
+                    batches.submit(current,batch,decisions,inspect)
+                    for field in ('working','photo','clip','begun'):
+                        current.pop(field,None)
                 if current['status'] in ('preparing','paused','blocked'):
                     report=control.instruction(current)
                     if current['status']=='preparing':
@@ -582,6 +595,8 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                         publish(current)
                         print(json.dumps(dict(report,status=current['status'], remaining=current['remaining'])))
                         return 0
+                    if command=='curation-submit':
+                        publish(current)
                 # Use the normal final validator, including current-source checks
                 # and the existing handoff to the editable view.
                 command='open-curated'
@@ -663,6 +678,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                 publish(s)
             print(json.dumps({'working':len(keys)}))
             return 0
+        if command=='open-curated' or pause:
+            s.pop('begun',None)
         if command in ('refresh','open-curated') or pause:
             s.pop('working',None)
             s.pop('photo',None)
@@ -722,8 +739,10 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=('curate','refresh','curation-status','curation-step','open-curated'))
+    parser.add_argument('command',choices=('curate','refresh','curation-status','curation-step','curation-begin','curation-submit','open-curated'))
     parser.add_argument('--run')
+    parser.add_argument('--batch',type=int)
+    parser.add_argument('--decisions')
     parser.add_argument('--scope',choices=ROUTES,default='all')
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
@@ -738,7 +757,7 @@ if __name__=='__main__':
     args=parser.parse_args()
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
-                     args.review_step,args.focus,args.criterion,args.resume,args.run))
-    except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
+                     args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions))
+    except (ValueError,TypeError,AttributeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

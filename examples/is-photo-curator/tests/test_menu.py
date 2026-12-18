@@ -27,6 +27,75 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout.strip().splitlines()[-1])
 
+    def test_bound_tasks_reject_stale_duplicate_or_unseen_cells(self):
+        d = self.desk
+        d.state.unlink()
+        run = self.menu(2)['run']
+        def command(name, batch, *extra, error=False, expected=run):
+            args = [*self.cli, 'curation-'+name, '--run', expected, '--no-open']
+            if batch:
+                args.extend(['--batch',str(batch)])
+            result = subprocess.run([*args,*extra],text=True,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode!=0,error,result.stderr)
+            if not error:
+                return json.loads(result.stdout.splitlines()[-1])
+        task = command('step',None)['task']
+        self.assertEqual(task['number'],1)
+        path = d.runtime/'result.json'
+        before = d.state.read_bytes()
+        command('submit',1,path,error=True)
+        command('begin',2,error=True)
+        self.assertEqual(command('begin',1,expected='changed')['status'],'changed')
+        self.assertEqual(command('begin',1)['numbers'],[1,2])
+        age = journal.load(self.progress)['operation_at']
+        command('begin',1)
+        self.assertEqual(journal.load(self.progress)['operation_at'],age)
+        for numbers in ([1,1],[1],[1,3],[True,2]):
+            journal.save(path,dict(decisions=[dict(numbers=numbers,keep=True,reason='Colour swatches')]))
+            command('submit',1,path,error=True)
+            self.assertEqual(before,d.state.read_bytes())
+        journal.save(path,dict(decisions=[dict(numbers=[1,2],keep=True,reason='Colour swatches')],
+            groups=[[1,2]],scene_coherence=[dict(numbers=[1,2],subject='Colours',continuity='Solid swatches')]))
+        self.assertEqual(command('submit',1,path)['task']['requirement'],'finish')
+        saved = d.state.read_bytes()
+        command('submit',1,path,error=True)
+        self.assertEqual(saved,d.state.read_bytes())
+        command('begin',2)
+        self.assertEqual(command('submit',2)['task']['requirement'],'events')
+        self.assertEqual(len(command('begin',3)['items']),2)
+        journal.save(path,dict(events=[dict(daily=True,title='Study',summary='Two samples',
+            scenes=[dict(numbers=[1,2],advice='Keep both colours')])]))
+        receipt = command('submit',3,path)
+        self.assertTrue(receipt['may_finish'])
+        self.assertEqual(receipt['verification']['run'],run)
+        self.assertEqual(journal.load(self.progress)['submitted'],3)
+        command('submit',3,path,error=True)
+
+    def test_begun_video_preserves_clock_and_rejects_wrong_clip(self):
+        self.desk.video()
+        run = self.menu(2)['run']
+        def call(action,*args):
+            return json.loads(subprocess.check_output([*self.cli,action,'--run',run,'--no-open',*args],
+                              text=True,timeout=30).splitlines()[-1])
+        task = call('curation-step')['task']
+        self.assertEqual(task['requirement'],'visual')
+        flags = ['--batch',str(task['number'])]
+        call('curation-begin',*flags)
+        first = journal.load(self.progress)
+        self.assertGreater(first['clip']['changed'],0)
+        call('curation-begin',*flags)
+        second = journal.load(self.progress)
+        self.assertEqual(first['clip'],second['clip'])
+        self.assertEqual(first['operation_at'],second['operation_at'])
+        path = self.desk.runtime/'wrong.json'
+        journal.save(path,dict(decisions=[dict(id='another')]))
+        before = self.desk.state.read_bytes()
+        result = subprocess.run([*self.cli,'curation-submit','--run',run,*flags,path],
+                                capture_output=True,text=True,timeout=30)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('不匹配',result.stderr)
+        self.assertEqual(self.desk.state.read_bytes(),before)
+
     def test_non_review_numbers_never_start_a_scan(self):
         for number in (3, 4, 5):
             self.menu(number, '--menu')

@@ -21,7 +21,7 @@ from platform_io import (APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, P
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
 MODULES = (
-    'curation_control.py', 'curation_diagnostics.py', 'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
+    'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py', 'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py', 'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift', 'movie_cover.swift',
     'video_context.py', 'video_waveform.py', 'video_screen.py', 'screen_ocr.ps1', 'screen_ocr.swift',
@@ -297,6 +297,17 @@ def main():
     task.add_argument('--run', required=True)
     task.add_argument('--no-open', action='store_true')
     task.add_argument('--timeout', type=int, default=60)
+    for name in ('curation-begin','curation-submit'):
+        task = sub.add_parser(name)
+        task.add_argument('--run', required=True)
+        task.add_argument('--batch', type=int, required=True)
+        task.add_argument('--no-open', action='store_true')
+        if name == 'curation-submit':
+            task.add_argument('decisions', nargs='?', type=lambda value: str(Path(value).resolve()))
+        else:
+            task.add_argument('--review-step')
+            task.add_argument('--criterion')
+            task.add_argument('--focus', nargs='+', type=int)
     sub.add_parser('diagnostics')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('start', 'next', 'events'):
@@ -341,7 +352,7 @@ def main():
             from workflow import status
             status(runtime_for(args.root, create=False))
             return 0
-        observe = args.command in ('curation-next','curation-wait','curation-step','diagnostics')
+        observe = args.command in ('curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics')
         runtime = runtime_for(args.root, create=not observe)
         operation = 'working' if getattr(args, 'working', None) else args.command
         if operation != 'curate':
@@ -360,6 +371,15 @@ def main():
                 return 0
             if mismatch:
                 raise RuntimeError(UPGRADE_WAIT)
+            if args.command in ('curation-begin','curation-submit'):
+                flags = ['--no-open'] if args.no_open else []
+                for field in ('decisions','review_step','criterion','focus'):
+                    value = getattr(args,field,None)
+                    if value:
+                        flags.append('--'+field.replace('_','-'))
+                        flags.extend(map(str,value) if isinstance(value,list) else [value])
+                result = curation(runtime,args.command,'--run',args.run,'--batch',str(args.batch),*flags)
+                return result
             report = control.follow(runtime, getattr(args, 'timeout', 0), args.run)
             if report['status'] == 'changed':
                 runtime = None  # Never append an old wait to the replacement run.

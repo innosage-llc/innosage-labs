@@ -16,7 +16,7 @@ DESKS = ('classic','split','events')
 ROWS = ('scan','poster','preview','sound','photos','videos','events')
 STAGES = set(('check probe scene frames skim play verify reuse display visual moments compare '
               'context speech ambient checked failed review inspect confirm sound takes general').split())
-COMMANDS = set(('working curate curation-status curation-next curation-wait curation-step open-curated apply-review '
+COMMANDS = set(('working curate curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
                 'finish video-review video-context video-grids event-plan grids group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())
 FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review',*STATES,'unknown'),
@@ -69,7 +69,7 @@ def transition(runtime, state, key, now):
     phase, _, action = key.partition('/')
     row = state['rows'].get(phase,{})
     pending = sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values())
-    marker = [key,clip.get('number'),pending, row.get('failed'),state.get('working',[]),state.get('claimed'),state.get('submitted'), (state.get('photo') or {}).get('focus')]
+    marker = [key,clip.get('number'),pending, row.get('failed'),state.get('working',[]),state.get('claimed'),state.get('submitted'), state.get('begun'), (state.get('photo') or {}).get('focus')]
     if marker == state.get('last_operation'):
         return
     state['last_operation'] = marker

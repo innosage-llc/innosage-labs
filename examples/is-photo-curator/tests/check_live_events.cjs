@@ -74,11 +74,19 @@ async function check(){
       await page.locator('#pc-attention').filter({hasText:'可先导出诊断'}).waitFor();
       assert.deepEqual(await page.locator('.ac-body').evaluateAll(nodes=>nodes.map(el=>el.getAnimations().length)),[0,0]);
       assert.doesNotMatch(await page.locator('#prep').innerText(),/正在筛选照片/);
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,
+        value:{writeText:async value=>{window.copied=value}}}));
+      await page.locator('#pc-copy').click();
+      const prompt=await page.evaluate(()=>window.copied);
+      assert.match(prompt,/^\$is-photo-curator .*不要重新扫描/);
+      assert.ok(!prompt.includes(data.run)&&!prompt.includes(id)&&!prompt.includes('http'));
       review(130);
       await page.locator('.ac-stage.review-batch:not(.holding)').waitFor();
       await page.locator('.ac-print[data-id="'+id+'"] img').waitFor();
       assert.match(await page.locator('.ac-message').innerText(),/复核视频.*本批 2 条/);
       assert.match(await page.locator('.ac-clock').innerText(),/上次报告 2 分/);
+      assert.equal(await page.locator('#pc-copy').isVisible(),true);
+      assert.match(await page.locator('#pc-attention').innerText(),/请勿重复提交.*Extra High/);
       assert.match(await page.locator('.ac-summary').innerText(),/批次示例/);
       assert.equal(await page.locator('.ac-needle').isVisible(),false);
       assert.equal(await page.locator('.ac-warning').innerText(),'');

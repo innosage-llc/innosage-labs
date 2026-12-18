@@ -142,8 +142,10 @@ def whole_use(item, entry, guide):
     return 'whole'
 
 
-def overview(batch):
+def overview(batch, *, guard=None):
     with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE):
+        if guard:
+            guard()
         view = vr.read()
         pending = {}
         for row in batch['items']:
@@ -572,12 +574,14 @@ def _pick(item, context, pick, index, last):
                 reason=_brief(pick.get('reason')), use=_brief(pick.get('use'), 80))
 
 
-def apply(batch):
+def apply(batch, *, guard=None):
     """Validate the entire batch first. Never set a keep flag, trim or export mark."""
     entries = batch.get('context_reviews') if isinstance(batch, dict) else None
     if (not isinstance(entries, list) or not entries or set(batch) != {'context_reviews'}):
         raise ValueError('请单独提交综合复核结果。')
     with operations.exclusive(vr.HERE):
+        if guard:
+            guard()
         view = vr.read()
         updates = {}
         for entry in entries:
@@ -850,8 +854,10 @@ def _live_notes():
     return _safe(HOME / 'live-notes.json')
 
 
-def review_live(batch):
+def review_live(batch, *, guard=None):
     with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE):
+        if guard:
+            guard()
         pairs = {p[0]['id']: p for p in _pairs(journal.load(vr.PHOTO_STATE))}
         notes = journal.load(_live_notes()) if _live_notes().is_file() else {}
         changed = set()

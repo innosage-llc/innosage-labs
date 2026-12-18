@@ -575,13 +575,15 @@ def apply_discoveries(batch):
         journal.save(path, data)
 
 
-def apply_visual_review(batch):
+def apply_visual_review(batch, *, guard=None):
     if 'comparisons' in batch:
         import video_context
         return video_context.compare_takes(batch)
     if 'discoveries' in batch:
         return apply_discoveries(batch)
     with operations.exclusive(HERE):
+        if guard:
+            guard()
         state = read()
         if state['status'] != 'review':
             raise ValueError('视频不在可复核状态')

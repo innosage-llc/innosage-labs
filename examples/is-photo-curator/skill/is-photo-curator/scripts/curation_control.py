@@ -21,6 +21,8 @@ def record_requirements(state, pending, final):
         # A status read or a successful command alone cannot acknowledge a task.
         if key not in pending or (claim['ids'] and not set(claim['ids']).intersection(pending[key])):
             state.pop('claim')
+            for field in ('begun','working','photo','clip'):
+                state.pop(field,None)
             state['submitted'] = state.get('submitted', 0)+1
             state['submitted_at'] = time.time()
     state['remaining'] = {k: len(v) if isinstance(v, list) else int(bool(v))
@@ -122,13 +124,13 @@ def follow(runtime, timeout=0, expected=None):
 
 # Task instructions come from the installed package, never from a media folder.
 TASKS = {
-    'photos': ('review.md', 'Inspect the numbered cells. Check adjacent scenes. Submit real decisions with apply-review.'),
-    'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit with video-context review-live.'),
-    'finish': ('review.md', 'Resolve group-check and scene-check findings, then run finish.'),
-    'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit video-review --analysis-batch with current keys.'),
-    'selection': ('video-context.md', 'Review allowed evidence and compare takes. Submit retention and highlights with video-context apply.'),
-    'overview': ('video-context.md', 'Verify full coverage and submit video-context overview.'),
-    'events': ('events.md', 'Check event-plan and submit a complete plan based on the reviewed media.'),
+    'photos': ('review.md', 'Inspect the numbered cells. Check adjacent scenes. Submit numbered decisions with curation-submit.'),
+    'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit numbered items.'),
+    'finish': ('review.md', 'Resolve group-check and scene-check findings, then submit without a file.'),
+    'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit decisions for this clip.'),
+    'selection': ('video-context.md', 'Review allowed evidence and compare takes. Submit retention and highlights in context_reviews.'),
+    'overview': ('video-context.md', 'Verify full coverage. Submit items for this clip via curation-submit.'),
+    'events': ('events.md', 'Use items from curation-begin. Submit events with scene numbers via curation-submit.'),
 }
 
 
@@ -177,9 +179,20 @@ def claim(runtime, state, pending):
     # Keep the original task number when a partial save narrows its sheet.
     same = bool(prior and prior['requirement']==key and set(identity['ids']) <= set(prior['ids']))
     if not same:
-        state['claim'] = identity
         state['claimed'] = state.get('claimed', 0)+1
         state['claimed_at'] = time.time()
-    result['task'] = dict(batch, number=state['claimed'], repeated=same)
+    if not same or prior != identity:
+        for field in ('begun','working','photo','clip'):
+            state.pop(field,None)
+    state['claim'] = identity
+    number = state['claimed']
+    if key == 'photos':
+        state['sheet'] = dict(page=batch['batch'], total=batch['total_batches'], count=len(batch['ids']))
+    else:
+        state.pop('sheet',None)
+    flags = f" --run {state['run']} --batch {number}"
+    result['task'] = dict(batch, number=number, repeated=same,
+                          begin_command='curation-begin'+flags,
+                          submit_command='curation-submit'+flags+('' if key=='finish' else ' decisions.json'))
     result['continue_with'] = result['next_action']['step']
     return result
