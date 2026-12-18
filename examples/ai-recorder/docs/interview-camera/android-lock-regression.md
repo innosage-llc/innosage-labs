@@ -1,4 +1,4 @@
-# Android Add camera: lock-screen recording regression
+# Android Add camera: recording in the background
 
 This concerns **Record → Add camera → leave Camera off and Mic ready → Record**. It is a different native recorder and file format from the red **Record audio** button. No real microphone, camera, or personal file is required for the tests below.
 
@@ -16,8 +16,10 @@ In the GitHub arm64 release b1171 (APK SHA-256 `7c57b71c0978b285cf2867b47baee3ee
 | Camera off, mic on, notifications allowed; let the display timeout automatically | Foreground-service notification offers Stop, OS reports display asleep; detailed samples from the local audio track after lock, after five minutes and after an hour contain the synthetic input. No camera clients. |
 | Same take; wake/unlock into Recorder, then stop | A single Library MP4, end time consistent with the actual stop. No silent early stop. Independently decode beginning, middle and end, including during lock. |
 | Tap Mute, lock, unlock; do not turn mic back on | Muted interval stays silent throughout and after unlock. |
-| Press Home and return to Recorder | Ordinary backgrounding disarms both sensors. Audio only resumes on an explicit tap; file contains silence in the intervening interval. |
-| Decline recording notifications; record while unlocked and then lock | In-app copy explains limitation; no lock-screen mic service. Foreground audio works; samples after lock are silent with no auto-rearm. |
+| While recording with Camera on and Mic on, press Home, open another app, and return to Recorder | A verified recording notification keeps the mic on. The camera closes, the preview stays black when returning, and only an explicit Camera tap reopens it. Decode the single saved MP4 and confirm audible input and black pictures throughout the app-switch interval. |
+| Active camera and mic, display sleeps by timeout or power button | Same behavior as Home. Don’t keep the display artificially awake or restart either input upon return. |
+| Put another foreground app in charge of audio or engage Android’s microphone privacy control | If Android silences Recorder’s input, it pauses the mic; the system releasing the mic does not restart it. User may explicitly unmute once ready. |
+| Decline recording notifications; record in foreground and then lock or press Home | In-app copy explains limitation; no microphone foreground service. Foreground audio works; samples after leaving are silent with no auto-rearm. |
 | Toggle camera before/during the take; lock | Camera turns off on background. The existing mixed-camera verification still applies; an enabled mic can continue only with the visible service on actual lock. Test a mixed file with real black intervals separately. |
 | Storage guard / time bound | A precise stop reason and save-or-retry state, not a falsely successful Library row. A late camera-open with insufficient mixed-video headroom leaves the mic recording. |
 
@@ -29,5 +31,5 @@ On a disposable emulator the automatic sleep check uses a 20-second screen timeo
 
 - Synthetic 61:00.123 camera-off export (Android API 35, local fixture, not a live hour): 220.24 s to save, 56,988,429-byte AVC/AAC MP4. Independent verification compared all 109,804 H.264 packets, flags and timestamps. Distinct 440, 997 and 1733 Hz audio markers survived at the beginning, middle and near the end. Changing one video packet prevented verification. See [black-track checks and resource budget](../../modules/recorder-interview/host-tests/black-only-export.md).
 - Short API 36 mounted UI trial: five seconds of foreground sound, lock with sound at 8 and 12 s, unlock with sound at 16 and 18 s; explicit mute and relock gave zeros at 21 and 26 s. The saved movie contained 882 verified black video packets and matched the 29.396 s stop.
-- On the integrated API 36 preview, pressing Home turned the mic off at 6.092 s. The saved file had sound at 2 s and silence at 9 and 17 s, including after foreground return. Separately, denying the notification permission still allowed foreground audio but locking turned off the mic at 5.642 s; the final MP4 was silent at 8 and 12 s.
+- On the earlier lock-only preview (before accepting playback across app switching), Home turned the mic off at 6.092 s. That is no longer intended when the microphone’s foreground service is active. Denying the notification permission still limits recording to the foreground; that earlier preview turned off the mic at 5.642 s on lock and decoded silence at 8 and 12 s.
 - The 90-minute upper bound is not a promise for every device: sustained battery, storage, device policy, microphone ownership, and OS process termination still matter. Long mixed-camera export retains the previous substantially slower encoding path. A multi-hour production-device or iOS parity claim requires independent hardware tests.

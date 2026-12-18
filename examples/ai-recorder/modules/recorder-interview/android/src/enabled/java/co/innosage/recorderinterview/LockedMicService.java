@@ -17,11 +17,10 @@ public final class LockedMicService extends Service {
     private static Lease pending;
     private static LockedMicService live;
     private Lease owner;
-    private BroadcastReceiver unlocked;
     static final class Lease {
         final String key = UUID.randomUUID().toString();
-        final Runnable stop, lost, unlock, dismiss;
-        Lease(Runnable stop, Runnable lost, Runnable unlock, Runnable dismiss) { this.stop=stop; this.lost=lost; this.unlock=unlock; this.dismiss=dismiss; }
+        final Runnable stop, lost, dismiss;
+        Lease(Runnable stop, Runnable lost, Runnable dismiss) { this.stop=stop; this.lost=lost; this.dismiss=dismiss; }
     }
     private static boolean usable(Context c) {
         var manager = c.getSystemService(NotificationManager.class);
@@ -29,9 +28,9 @@ public final class LockedMicService extends Service {
         var channel = manager.getNotificationChannel(CHANNEL);
         return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
-    static Lease request(Context context, Runnable stop, Runnable lost, Runnable unlock, Runnable dismiss) {
+    static Lease request(Context context, Runnable stop, Runnable lost, Runnable dismiss) {
         if (pending != null || !usable(context)) return null;
-        var lease = new Lease(stop, lost, unlock, dismiss);
+        var lease = new Lease(stop, lost, dismiss);
         pending = lease;
         try {
             // Called only by the resumed Recorder activity. An immediate Stop/Mute/Home can
@@ -86,21 +85,13 @@ public final class LockedMicService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
             var builder=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Recorder · Interview microphone")
-                .setContentText("Recording audio. Tap Stop to finish and save.").setOngoing(true)
+                .setContentText("Recording audio. Tap Stop, then return to Recorder to finish saving.").setOngoing(true)
                 .setDeleteIntent(dismissed).setShowWhen(true).setUsesChronometer(true).setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC).addAction(new Notification.Action.Builder(null,"Stop",stop).build());
             if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
             if (Build.VERSION.SDK_INT >= 30) startForeground(ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             else startForeground(ID,builder.build());
             owner=lease; live=this;
-            if (unlocked == null) {
-                unlocked=new BroadcastReceiver(){ @Override public void onReceive(Context c, Intent i) {
-                    if (owner != null && owner == pending) owner.unlock.run();
-                }};
-                var filter=new IntentFilter(Intent.ACTION_USER_PRESENT);
-                if(Build.VERSION.SDK_INT>=33) registerReceiver(unlocked, filter, Context.RECEIVER_NOT_EXPORTED);
-                else registerReceiver(unlocked,filter);
-            }
         } catch(RuntimeException failure) {
             pending=null; end(); lease.lost.run();
         }
@@ -109,7 +100,6 @@ public final class LockedMicService extends Service {
     @Override public void onDestroy() {
         var old=owner; owner=null;
         if(live==this) live=null;
-        if(unlocked!=null) { try {unregisterReceiver(unlocked);}catch(IllegalArgumentException ignored){} unlocked=null; }
         if(old!=null && pending==old){pending=null; old.lost.run();}
         super.onDestroy();
     }

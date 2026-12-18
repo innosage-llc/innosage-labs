@@ -18,9 +18,9 @@ final class SessionTimeline {
         long seconds = (captureMillis(millis) + 999) / 1000;
         return 128L * 1024 * 1024 + seconds * (mixed ? 3_000_000L : 48_000L);
     }
-    static boolean keepLiveMicOnLock(boolean capturing, boolean micArmed, boolean confirmedLive,
-                                       boolean screenLocked, boolean visibleMicService) {
-        return capturing && micArmed && confirmedLive && screenLocked && visibleMicService;
+    static boolean keepLiveMicInBackground(boolean capturing, boolean micArmed, boolean confirmedLive,
+                                       boolean grantedMic, boolean visibleMicService) {
+        return capturing && micArmed && confirmedLive && grantedMic && visibleMicService;
     }
     static final int AUDIO_RATE = 48_000;
     static final int LIVE_BUFFER_FRAMES = AUDIO_RATE / 2;

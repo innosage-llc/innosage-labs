@@ -10,7 +10,6 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.util.Rational;
 import android.view.Surface;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import androidx.activity.ComponentActivity;
 import androidx.camera.core.Camera;
@@ -78,39 +77,25 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private String missingSource = "", cameraWarning = "";
     private MicrophoneTrack microphone;
     private LockedMicService.Lease lockMic;
-    private boolean lockedRecording;
 
-    private boolean screenLocked() {
-        var power = host.getSystemService(android.os.PowerManager.class);
-        var keyguard = host.getSystemService(android.app.KeyguardManager.class);
-        return (power != null && !power.isInteractive()) || (keyguard != null && keyguard.isKeyguardLocked());
-    }
-
-    private void armLockMic() {
+    private void armBackgroundMic() {
         if (!foreground || lockMic != null ||
                 !host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) return;
         lockMic = LockedMicService.request(host, this::finishRecording, this::lostLockMic, () -> {
-            // Unlock can return to another activity. A resumed Recorder can keep an
-            // already-live mic. A background app never reacquires or retains it on unlock.
-            if (lockedRecording && !host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED) && !screenLocked()) {
-                micOff(); note = "Microphone paused outside Recorder."; redraw();
-            }
-        }, () -> {
             if (phase == Phase.CAPTURING && micArmed) {
                 micOff(); note = "Microphone paused when the recording notification was dismissed."; redraw();
             }
         });
-        if (lockMic == null) missingSource = "Lock-screen audio is unavailable. Keep Recorder open, or enable its notifications.";
+        if (lockMic == null) missingSource = "Background audio is unavailable. Keep Recorder open or enable recording notifications.";
     }
     private void lostLockMic() {
         lockMic = null;
         if (phase != Phase.CAPTURING || destroyed) return;
         if (!foreground) micOff();
-        missingSource = "Lock-screen audio is unavailable. Keep Recorder open, or enable its notifications.";
+        missingSource = "Background audio is unavailable. Keep Recorder open or enable recording notifications.";
         redraw();
     }
     private void releaseLockMic() {
-        lockedRecording = false;
         LockedMicService.release(lockMic); lockMic = null;
     }
 
@@ -173,8 +158,11 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
             long now = SystemClock.elapsedRealtime();
             if (now >= nextSpaceCheck) {
                 nextSpaceCheck = now + 2_000;
-                if (lockedRecording && (!LockedMicService.active(lockMic, host) || !screenLocked())) {
-                    micOff(); note = "Microphone paused outside Recorder.";
+                if (micArmed && (!has(Manifest.permission.RECORD_AUDIO) ||
+                        (!foreground && !LockedMicService.active(lockMic, host)))) {
+                    micOff();
+                    missingSource = "Microphone paused. Check access and recording notifications before turning it back on.";
+                    note = missingSource;
                 }
                 if (!hasExportHeadroom(elapsed(), !clips.isEmpty() || take != null || gate.wanted())) {
                     stopReason = "Low storage. Recording stopped to leave room to save.";
@@ -249,7 +237,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     ComponentActivity activity() { return host; }
     void onForeground() {
         foreground = true;
-        lockedRecording = false;
         if (finishIfExpired()) return;
         redraw(); // Resuming the host never implies resuming either input.
     }
@@ -261,11 +248,11 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (finishIfExpired()) return;
         boolean wasTaking = phase == Phase.CAPTURING;
         if (gate.wanted() || gate.closing()) disableCamera();
-        lockedRecording = SessionTimeline.keepLiveMicOnLock(wasTaking, micArmed, "On".equals(micText),
-                screenLocked(), LockedMicService.active(lockMic, host));
-        if (!lockedRecording && (micArmed || (microphone != null && microphone.wanted()))) micOff();
-        if (wasTaking) note = lockedRecording ? "Screen locked. Microphone continues; camera is off."
-                : "Microphone paused outside Recorder. Turn inputs back on when ready.";
+        boolean keepMic = SessionTimeline.keepLiveMicInBackground(wasTaking, micArmed, "On".equals(micText),
+                has(Manifest.permission.RECORD_AUDIO), LockedMicService.active(lockMic, host));
+        if (!keepMic && (micArmed || (microphone != null && microphone.wanted()))) micOff();
+        if (wasTaking) note = keepMic ? "Microphone continues in the background. Camera stays off."
+                : "No input is recording in the background. Turn inputs back on when ready.";
         redraw();
     }
     void dispose() {
@@ -286,7 +273,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         detachHardwareObserver();
         if (detachedStop != null && phase == Phase.SAVING) maybeExport();
         viewport = null;
-        host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     Map<String, Object> snapshot() {
@@ -321,7 +307,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         if (finishIfExpired() || !foreground || phase != Phase.CAPTURING || "Closing".equals(micText)) return;
         if (!enabled) micOff();
         else if (!micArmed && has(Manifest.permission.RECORD_AUDIO)) {
-            armLockMic();
+            missingSource = "";
+            armBackgroundMic();
             micArmed = true;
             micText = "Starting";
             microphone.set(true);
@@ -357,7 +344,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         int revision = gate.open(foreground);
         cameraWarning = "";
         if (revision < 0) return;
-        if (phase == Phase.CAPTURING) host.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         cameraText = "Opening";
         note = "Frame only what participants have agreed to record.";
         redraw();
@@ -490,7 +476,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         detachHardwareObserver();
         gate.closed();
         cameraText = "Off";
-        host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (phase == Phase.CAPTURING) {
             note = micArmed ? "Camera stopped. The microphone can still hear you."
                             : "Camera stopped. Resume only when the scene is safe.";
@@ -556,11 +541,10 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         missingSource = "";
         videoFailure = null;
         phase = Phase.CAPTURING;
-        if (enableMic) armLockMic();
+        if (enableMic) armBackgroundMic();
         startMs = SystemClock.elapsedRealtime();
         nextSpaceCheck = startMs; stopReason = "";
         audioFile = null;
-        if (gate.wanted()) host.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         final File run = sessionDir;
         microphone = new MicrophoneTrack(startMs, new File(run, "speech.wav"),
                 micArmed && has(Manifest.permission.RECORD_AUDIO), handler, new MicrophoneTrack.Listener() {
@@ -848,7 +832,6 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         micText = "Off";
         takeRotation = -1;
         note = result;
-        host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         redraw();
     }
 

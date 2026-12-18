@@ -77,9 +77,9 @@ public final class TimelineTest {
         check(LIMIT == 90 * 60_000L && SessionTimeline.captureMillis(61 * 60_000L) == 61 * 60_000L,
                 "a one-hour mic take must not be silently truncated");
         for (int bits = 0; bits < 32; bits++) {
-            check(SessionTimeline.keepLiveMicOnLock((bits & 1)!=0, (bits & 2)!=0, (bits & 4)!=0,
+            check(SessionTimeline.keepLiveMicInBackground((bits & 1)!=0, (bits & 2)!=0, (bits & 4)!=0,
                     (bits & 8)!=0, (bits & 16)!=0) == (bits == 31),
-                    "every lock condition is required (Home, mute, permission denial and pending start must fail closed)");
+                    "every background condition is required (mute, permission denial and pending start fail closed)");
         }
         check(SessionTimeline.exportReserve(3600_000, true) > 10_000_000_000L
                 && SessionTimeline.exportReserve(3600_000, false) < 400_000_000L

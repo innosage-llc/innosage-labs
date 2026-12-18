@@ -2,14 +2,18 @@ package co.innosage.recorderinterview;
 
 import android.annotation.SuppressLint;
 import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecordingConfiguration;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.Arrays;
+import java.util.List;
 
 /** A bounded mono WAV, with silence (not microphone input) when disabled. */
 final class MicrophoneTrack {
@@ -28,6 +32,7 @@ final class MicrophoneTrack {
     private volatile long finishMs = Long.MAX_VALUE;
     private static final class Request {
         final boolean enabled;
+        volatile boolean systemSilenced;
         Request(boolean enabled) { this.enabled = enabled; }
     }
     private volatile Request request;
@@ -86,6 +91,12 @@ final class MicrophoneTrack {
                     close(recorder);
                     recorder = null;
                 }
+                if (live && snapshot.systemSilenced && denied != snapshot) {
+                    if (recorder != null) close(recorder);
+                    recorder = null;
+                    denied = snapshot;
+                    state(snapshot, "Unavailable");
+                }
                 if (snapshot != previous && !live) state(snapshot, "Off");
                 previous = snapshot;
                 if (recorder == null && live && snapshot != denied) {
@@ -105,7 +116,17 @@ final class MicrophoneTrack {
                             recorder = null;
                             continue;
                         }
+                        // Android can report a silenced AudioRecord while read() still
+                        // successfully returns zeros (sensor privacy or competing input). Latch
+                        // this per request, not per timeline; Android lifting the silence must
+                        // not reactivate us without an explicit user action.
+                        if (Build.VERSION.SDK_INT >= 29) watchSystemSilence(recorder, snapshot);
                         recorder.startRecording();
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            var config = recorder.getActiveRecordingConfiguration();
+                            if (config != null && config.isClientSilenced()) snapshot.systemSilenced = true;
+                        }
+                        if (snapshot.systemSilenced) throw new IllegalStateException("System silenced the microphone");
                         if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                             throw new IllegalStateException("Microphone did not start");
                         }
@@ -134,6 +155,14 @@ final class MicrophoneTrack {
                 int count;
                 if (recorder != null) {
                     count = recorder.read(pcm, 0, CHUNK, AudioRecord.READ_BLOCKING);
+                    if (snapshot.systemSilenced) {
+                        Arrays.fill(pcm, (short) 0);
+                        close(recorder);
+                        recorder = null;
+                        denied = snapshot;
+                        state(snapshot, "Unavailable");
+                        continue;
+                    }
                     long now = elapsed();
                     if (SessionTimeline.failedLiveRead(count, samples, now, request == active, finishMs != Long.MAX_VALUE)) {
                         // Leave the incomplete source private. Do not pad an
@@ -182,6 +211,22 @@ final class MicrophoneTrack {
             boolean hasMicInput = error == null && input.included(finishMs);
             main.post(() -> listener.finished(file, error, hasMicInput));
         }
+    }
+
+    @androidx.annotation.RequiresApi(29)
+    private void watchSystemSilence(AudioRecord input, Request owner) {
+        int id = input.getAudioSessionId();
+        input.registerAudioRecordingCallback(main::post, new AudioManager.AudioRecordingCallback() {
+            @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                for (var info : configs) {
+                    if (info.getClientAudioSessionId() == id && info.isClientSilenced()) {
+                        owner.systemSilenced = true;
+                    }
+                }
+            }
+        });
+        // AudioRecord.release() retires this per-input callback. An in-flight callback
+        // can only mark its old request and so cannot stop or enable a new one.
     }
 
     private static void close(AudioRecord recorder) {

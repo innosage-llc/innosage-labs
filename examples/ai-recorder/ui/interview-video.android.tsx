@@ -287,11 +287,11 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         return;
       }
       // Android already declares this permission for Recorder audio. No recording
-      // has started. If declined, keep foreground recording available and fail closed on lock.
+      // has started. If declined, keep foreground recording available and fail closed outside Recorder.
       if (Number(Platform.Version) >= 33 && AppState.currentState === 'active' &&
           !(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) &&
           (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) !== PermissionsAndroid.RESULTS.GRANTED) {
-        setNotice('Lock-screen audio needs recording notifications. Keep Recorder open or enable notifications in Settings.');
+        setNotice('Background audio needs recording notifications. Keep Recorder open or enable notifications in Settings.');
       }
     });
   }
@@ -359,7 +359,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     </Pressable>
     <Text style={styles.floatLabel}>{live ? 'Stop & save' : 'Record'}</Text>
     {!live && <Text style={styles.statusCaption}>Up to 90 min · space permitting</Text>}
-    {!live && readyMic && !cameraOff && <Text style={styles.statusCaption}>Mic can continue on screen lock</Text>}
+    {!live && readyMic && !cameraOff && <Text style={styles.statusCaption}>Mic can continue outside Recorder</Text>}
   </View>;
   const cameraToggle = <Floating
     label={cameraOff ? (live ? 'Resume camera' : 'Open camera') : cameraClosing ? 'Closing…' : live ? 'Pause camera' : 'Turn camera off'}
@@ -382,7 +382,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           : 'Mic is off. No picture or sound is being captured.'}</Text>
         <Text style={[styles.privacyCopy, { fontSize: 13 }]}>This part of the video will be black.</Text>
       </> : cameraOff ? <Text style={styles.privacyCopy}>{readyMic
-        ? 'Record with sound and a black picture, or turn on the camera. With recording notifications on, locking keeps the mic on; switching apps pauses it.'
+        ? 'Record with sound and a black picture, or turn on the camera. With recording notifications on, the mic keeps recording when you lock or leave. The camera turns off and stays off.'
         : 'Turn on the camera or mic to record.'}</Text> : null}
   </View> : null;
   const displayNote = notice || (live ? snapshot.warning : snapshot.note);
