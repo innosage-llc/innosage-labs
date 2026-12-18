@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
-    [Parameter(Mandatory = $true)][ValidateSet('curate','curation-status','open-curated','start','next','events','event-plan','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','open-curated','start','next','events','event-plan','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback')][string]$Action,
     [string]$Batch,
     [string[]]$Extra,
     [switch]$NoOpen,
@@ -102,10 +102,10 @@ if (-not (Test-Path -LiteralPath $python)) {
 }
 $env:PATH = "$media;$env:PATH"
 $params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
-if ($Action -in ('curate','open-curated','start','next','events','video-review') -and $NoOpen) { $params += '--no-open' }
+if ($Action -in ('curate','curation-step','curation-begin','curation-submit','open-curated','start','next','events','video-review') -and $NoOpen) { $params += '--no-open' }
 if ($ViewResults) { $params += '--view-results' }
 if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
-if ($Action -in ('curate','curation-status','feedback','video-context') -and $Extra) { $params += $Extra }
+if ($Action -in ('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','feedback','video-context') -and $Extra) { $params += $Extra }
 if ($Action -eq 'video-grids' -and $Retention) { $params += '--retention' }
 if ($Action -eq 'video-grids' -and $Discover) { $params += '--discover' }
 if ($Action -eq 'video-grids' -and $Extra) { $params += '--extra'; $params += $Extra }

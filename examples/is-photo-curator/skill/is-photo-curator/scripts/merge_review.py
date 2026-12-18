@@ -118,8 +118,10 @@ def replace_scene_groups(manual, scenes, lookup, items, reviewed):
     return [group for group in remaining if len(group) > 1] + replacements
 
 
-def merge(batch):
+def merge(batch, *, guard=None):
     with operations.exclusive(HERE):
+        if guard:
+            guard()
         state = journal.load(HERE / STATE_FILENAME)
         if state['status'] not in ('awaiting_visual_review', 'adjusting'):
             raise RuntimeError('只能在审核状态发布视觉判断。')

@@ -219,6 +219,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not block: break
                     self.wfile.write(block); remaining-=len(block)
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
+    def send_page(self, page):
+        diagnostics = (ASSETS/'diagnostics.js').read_bytes()
+        page = page.replace(b'</head>', b'<script>'+diagnostics+b'</script></head>', 1)
+        return self.send_bytes(200, page, 'text/html; charset=utf-8')
+
     def do_GET(self):
         parts=urlparse(self.path)
         path=parts.path; base='/'+TOKEN+'/'
@@ -246,7 +251,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 page += (ASSETS/'curation.html').read_bytes().replace(
                     b'<script src="activity.js"></script>',
                     b'<script>' + (ASSETS/'activity.js').read_bytes() + b'</script>')
-                return self.send_bytes(200,page,'text/html; charset=utf-8')
+                return self.send_page(page)
             player = b''
             if query.get('video') == ['1']:
                 player = b'<script src="video-review.js"></script>'
@@ -270,7 +275,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 page = page.split(b'</header>', 1)[0].replace(
                     b'</head>', b'<link rel="stylesheet" href="highlights.css"></head>')
                 page += b'</header><main id="app"></main><script src="highlights.js"></script></body></html>'
-            return self.send_bytes(200,page,'text/html; charset=utf-8')
+            return self.send_page(page)
         if path == base + 'event-run':
             try:
                 import video_jobs
@@ -529,13 +534,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
-        if video_action is None and action not in ('event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
+        if video_action is None and action not in ('diagnostics','event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             limit = 8 * 1024**2 if video_action == 'subtitles' or action in ('event-movie','library-export') else 100000
             if not 0<size<limit: return self.send_error(400)
             payload=json.loads(self.rfile.read(size)); launch=None
             if not isinstance(payload, dict): return self.send_error(400)
+            if action == 'diagnostics':
+                import curation_diagnostics
+                if not isinstance(payload.get('events', []), list):
+                    return self.send_error(400)
+                try:
+                    archive = curation_diagnostics.bundle(HERE, payload)
+                except Exception:
+                    return self.respond(503, {'error':'暂时无法生成诊断包。'})
+                return self.send_bytes(200, archive, 'application/zip')
             # A previous tab may still show editing controls when a run starts.
             if action not in ('restore','resume','open_folder','continue') and journal.event_run(HERE):
                 return self.respond(409, {'error':'事件分析尚未核验，当前仅可预览。'})

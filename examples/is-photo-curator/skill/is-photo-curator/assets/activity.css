@@ -303,3 +303,8 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
  .pc-time{min-width:40px}
  .pc-steps .pc-now{row-gap:3px!important}
 }
+
+/* Waiting can still receive a genuine arrival. Suppress the inspection loop only. */
+.ac-stage.awaiting .ac-path:after,.ac-stage.awaiting .ac-art[data-mode=idle] :is(.ac-body,.ac-lens),
+.ac-stage.awaiting .ac-stack img,.ac-stage.awaiting~.ac-pin .ac-body{animation:none}
+.ac-stage.awaiting~.ac-pin .ac-lens{display:none}

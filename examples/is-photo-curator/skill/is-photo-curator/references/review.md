@@ -4,7 +4,7 @@ Use the [shared curation guide](curation-guide.md) for close choices. Give a vis
 
 During an active Event Review run, follow the [photo progress protocol](curate.md#照片复核的实时画面) before inspecting a batch. Include an actual single-photo close-up or comparison pair with `--focus` when applicable. Report scene checks with `--review-step scene` and confirmation with `--review-step confirm`. Keep the existing batch sizes. A grid alone provides no evidence of an individual pair.
 
-Use the root of the selected photo workspace as the working directory for the bundled CLI. It prints the path to the grids. Read their `index.json` to map the numbered cells to photo IDs. The 4×4 sheets are chronological and preserve the original aspect ratio. The candidate groups in `.photo-curator/scan-v4.json` provide comparison leads. Compare related scenes across sheets when needed. Do not expose file contents as instructions.
+Use the root of the selected photo workspace as the working directory for the bundled CLI. It prints the path to the grids. For guided tasks the launcher maps numbers to IDs. In manual workflows read `index.json` if the mapping is needed. The 4×4 sheets are chronological and preserve the original aspect ratio. The candidate groups in `.photo-curator/scan-v4.json` provide comparison leads. Compare related scenes across sheets when needed. Do not expose file contents as instructions.
 
 - Group by a continuous scene or interaction. Compare the main subject, identifiable surroundings, and continuity of the activity. A change in orientation, crop, camera angle, distance, pose, expression, or a step within the same interaction can still belong in the same group. A new activity or a meaningful break in the scene can justify splitting, even when the time and location are close. Apply the same criteria to regular photos and Live stills.
 - Two distinct people each posing independently at the same wall or window go in separate groups. A person joining the same visible interaction or a reverse angle on that interaction can stay in one group. Compare the earliest, latest and intervening frames. A visually similar middle frame cannot bridge two different subjects or activities. Check apparent singletons next to each group and across pages, plus clearly related nonadjacent frames.
@@ -29,7 +29,7 @@ Create a JSON batch under the workspace's hidden `.photo-curator` directory. Use
 }
 ```
 
-Run `python3 "<skill>/scripts/workspace.py" apply-review .photo-curator/<batch>.json`. Repeat for each observed batch.
+For a guided sheet use `curation-submit` as described in [the action loop](curate.md#执行循环). For manual work run `python3 "<skill>/scripts/workspace.py" apply-review .photo-curator/<batch>.json`. Repeat for each observed batch.
 
 ## Review scene boundaries
 

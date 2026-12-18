@@ -91,6 +91,10 @@ def check(engine):
                        text=True, check=True, timeout=100)
     finally:
         desk.doCleanups()
+    check_video_handoff(engine)
+
+
+def check_video_handoff(engine):
     desk = FeedbackTest()
     try:
         desk.setUp()

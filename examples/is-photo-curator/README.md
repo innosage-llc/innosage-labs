@@ -4,7 +4,7 @@
 
 Let AI handle the first pass of photo selection, while you decide what to keep. Photo Curator is a local-first skill that opens a photo workbench on your computer.
 
-**Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **3**. Explore examples and test results before choosing a folder.
+**Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **4**. Explore examples and test results before choosing a folder.
 
 ## Product demo
 
@@ -57,18 +57,21 @@ AI recommendations require the agent to inspect actual photo previews. See [syst
 
 In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invoke your uploaded skill. Choose a menu option by number, or ask the agent directly:
 
-| Option | What it does |
-| --- | --- |
-| **1. Smart photo selection · Classic** | Start or resume photo review, keeping Live Photo pairs together. Recommended for first use. |
-| **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
-| **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
-| **4. Smart photo and video selection · Beta** | Start or resume review with separate photo and video tabs. |
-| **5. Smart selection by event · Beta** | Review photos and video together by date and event. Browse provisional groups while the assistant works. |
-| **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
+| Option | When to choose it | What the AI does |
+| --- | --- | --- |
+| **1. Automatic photo selection · Classic** | You want to sort photos only | Compares similar shots, recommends the best ones and keeps Live Photos paired |
+| **2. Automatic selection by event · Beta** | Trips, gatherings and family memories | Groups photos and videos by date and event, then recommends photos and video highlights |
+| **3. Update Skill** | You want the latest features | Checks and updates the Skill on this device |
+| **4. Features and test results** | You want to understand the tools and their limits | Shows examples, test results and known limitations |
+| **5. Check installed version** | You want to verify your installation | Shows the short commit hash and a GitHub link |
 
-[Watch your events take shape](docs/live-event-preview.md). Select a media folder and send **`$is-photo-curator 5`**. This starts the same review as “5，帮我按事件筛选这个文件夹”. The assistant prepares previews, compares photos, reviews video and groups events. Repeating the number follows an active review, resumes missing work or opens verified results. You decide when to file originals.
+Reply with a number to start, for example `2, organize the Guilin trip folder on my desktop`.
 
-To browse without new AI review, say **“5, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or 4.
+[Features and test results](skill/is-photo-curator/references/capabilities.md) · [Watch your events take shape](docs/live-event-preview.md). Select a media folder and send **`$is-photo-curator 2`**. This starts the same review as “2，帮我按事件筛选这个文件夹”. The assistant prepares previews, compares photos, reviews video and groups events. Repeating the number follows an active review, resumes missing work or opens verified results. You decide when to file originals.
+
+To browse without new AI review, say **“2, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or “review photos and videos separately”.
+
+[Resume or diagnose a review](docs/reliable-curation.md). When preparation finishes, the assistant waits for the first inspection report. With no task claimed, the page shows the wait after 30 seconds, offers **复制继续指令** at one minute and suggests diagnostics at two minutes. If the original chat ended, select the same folder and paste the copied instruction. Choose **导出诊断** in the progress page or feedback menu to save a local ZIP. If the page is offline, send `$is-photo-curator export diagnostics`. Inspect it before sharing.
 
 [Live checklist and timing report](docs/live-event-preview.md#live-checklist-and-timing-report). Expand any phase under the assistant. After verification, choose **查看本轮用时报告** on the calendar. Elapsed times include waiting between reports.
 
@@ -76,9 +79,9 @@ To browse without new AI review, say **“5, open only”**. On a first visit th
 
 [Follow a long video](docs/live-event-preview.md#progress-inside-one-video). The filmstrip shows sampled frames. The timestamp and percentage track the current pass, such as creating the short preview or the full playback copy. When a local pass has no new reading for 30 seconds, the assistant pauses and shows when progress last changed. During agent review, you can see the last reported batch and keep browsing while results arrive.
 
-Switching between Classic (1) and Event Review (5) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
+Switching between Classic (1) and Event Review (2) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
 
-Option **1** reviews photos. Independent videos remain accessible for manual review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. An explicit viewing request skips AI review, video preparation and export. Check suggested moments against the original.
+Option **1** reviews photos. Independent videos remain accessible for manual review. Say **“review photos and videos separately”** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. An explicit viewing request skips AI review, video preparation and export. Check suggested moments against the original.
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
@@ -88,7 +91,7 @@ Option **1** reviews photos. Independent videos remain accessible for manual rev
 
 ## Review a library by event (Beta)
 
-Choose **5** to review dates, events and daily snapshots. Smart preview plays selected highlights at 1× and the remaining footage at 8× by default, with sound on. Complete each event, then confirm filing originals into **保留**, **待删除**, **截图**, and **录屏**. Restore an existing Classic round before starting a new Event Review filing round.
+Choose **2** to review dates, events and daily snapshots. Smart preview plays selected highlights at 1× and the remaining footage at 8× by default, with sound on. Complete each event, then confirm filing originals into **保留**, **待删除**, **截图**, and **录屏**. Restore an existing Classic round before starting a new Event Review filing round.
 
 The event library stays virtual until you export. Select material across completed events to export a collection or make a local movie. Choose **回忆电影**, **精彩集锦**, or **原声日记**, and optionally add a one-sentence editing brief. See the [Event Review guide](skill/is-photo-curator/references/events.md) and [movie brief guide](skill/is-photo-curator/references/movie-brief.md).
 

@@ -96,6 +96,26 @@ class UpgradeTest(unittest.TestCase):
                     workspace.start(self.runtime, False)
         self.check_old_untouched()
 
+    def test_curation_requires_current_runtime_modules(self):
+        workspace.deploy(self.runtime)
+        (self.runtime/'curation_batch.py').write_text('# obsolete copy')
+        with patch.object(subprocess,'call') as call:
+            with self.assertRaisesRegex(RuntimeError,'旧审核台'):
+                workspace.curation(self.runtime,'curation-step','--run','test')
+            call.assert_not_called()
+
+    def test_guided_submit_reconnects_before_handoff(self):
+        workspace.deploy(self.runtime)
+        progress = self.runtime / 'curation-progress.json'
+        journal.save(progress,dict(run='active',status='review',claimed=2,claim=dict(requirement='finish',ids=[])))
+        args = ['workspace.py','--root',str(self.root),'curation-submit','--batch','2','--run','active']
+        with patch.object(sys,'argv',args), patch.object(workspace,'start',side_effect=RuntimeError(workspace.UPGRADE_WAIT)) as start, \
+                patch.object(workspace,'curation',return_value=0) as submit, patch.object(sys,'stderr',io.StringIO()):
+            self.assertNotEqual(workspace.main(),0)
+            start.assert_called_once_with(self.runtime,False,quiet=True)
+            submit.assert_not_called()
+        self.assertEqual(journal.load(progress)['status'],'review')
+
     def test_stopped_upgrade_compatible_reuse_and_live_build_identity(self):
         # Track the one disposable process started by the production launcher.
         launch = subprocess.Popen

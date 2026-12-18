@@ -529,7 +529,8 @@ window.eventActivity = function(root, panel, run='') {
     }
     phase=waiting?'等待更新 · '+label:label;
     if(photo)phase+=' · 本批 '+work.length+' 张';
-    if(waiting||(current&&clip.stage==='failed'))mode='hold';
+    if(waiting||(current&&clip.stage==='failed')||(reviewing&&stale))mode='hold';
+    stage.classList.toggle('awaiting',mode==='idle');
     if(mode==='hold'){cancelQueue();work=[]}
     stage.classList.toggle('holding',mode==='hold');
     art.classList.toggle('listening',mode==='sound');
@@ -578,7 +579,7 @@ window.eventActivity = function(root, panel, run='') {
 };
 
 // Both surfaces render the same exclusive intervals. Polling never writes timing.
-window.curationTiming = (host, state, stale=false) => {
+window.curationTiming = (host, state, stale=false, quiet=false) => {
   const t=state.timing;
   if(!t || !t.totals || typeof t.active!=='string')return;
   const finished=state.status==='ready', rows=state.rows||{};
@@ -666,7 +667,7 @@ window.curationTiming = (host, state, stale=false) => {
     item.classList.toggle('pc-active',current);
     const done=finished||related.length&&related.every(r=>['ready','limited'].includes(r.status));
     const status=related.some(r=>r.status==='error')?'需要检查':current?
-      (stale?'上次报告':id==='blocked'?'需要处理':id==='paused'?'已暂停':'进行中'):
+      (quiet?'等待复核':stale?'上次报告':id==='blocked'?'需要处理':id==='paused'?'已暂停':'进行中'):
       related.some(r=>r.status==='limited')?'部分完成':done||keys.length===1&&entries.length?'已结束':'待处理';
     const duration=sum(entries);
     const share=total?100*duration/total:0;
@@ -724,7 +725,7 @@ window.curationTiming = (host, state, stale=false) => {
         node(now,'span','');
       }
       now.classList.add('pc-active');
-      now.firstChild.textContent=(stale?'上次报告 · ':'')+label(t.active)+(context?' · '+context:'');
+      now.firstChild.textContent=(quiet?'等待复核 · ':stale?'上次报告 · ':'')+label(t.active)+(context?' · '+context:'');
       now.lastChild.textContent='本次 '+format(Math.max(0,state.now-t.since))+'　累计 '+format(values.get(t.active)||0);
     }
     recent.replaceChildren();

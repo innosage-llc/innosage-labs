@@ -51,14 +51,42 @@ async function check(){
         const changed=Date.now()/1000-age;
         const working=[id,(3).toString(16).padStart(20,'0')];
         const clip={id,number:1,stage:'review',duration:14,changed,frames:[0,null,2]};
-        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working,status,updated:Date.now()/1000,clip}));
+        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working,status,operation_at:changed,updated:Date.now()/1000,clip}));
         fs.renameSync(progress+'.new',progress);
       };
+      // No agent has begun a batch, even when a status poll just ran.
+      const idle=age=>{
+        const now=Date.now()/1000;
+        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working:[],status:'review',
+          counts:{photos:223,videos:4},rows:{photos:{done:0,total:223,status:'running'},videos:{done:0,total:4,status:'waiting'}},
+          operation_at:now-age,updated:now}));
+        fs.renameSync(progress+'.new',progress);
+      };
+      assert.match(await page.locator('.ac-message').innerText(),/等待下一批复核/);
+      idle(35);
+      await page.locator('#pc-attention').filter({hasText:'距上次操作'}).waitFor();
+      assert.equal(await page.locator('#pc-copy').isVisible(),false);
+      idle(107);
+      await page.locator('#pc-copy').waitFor();
+      assert.match(await page.locator('.ac-message').innerText(),/等待 AI 开始复核/);
+      assert.deepEqual(await page.locator('.ac-body').evaluateAll(nodes=>nodes.map(el=>el.getAnimations().length)),[0,0]);
+      idle(260);
+      await page.locator('#pc-attention').filter({hasText:'可先导出诊断'}).waitFor();
+      assert.deepEqual(await page.locator('.ac-body').evaluateAll(nodes=>nodes.map(el=>el.getAnimations().length)),[0,0]);
+      assert.doesNotMatch(await page.locator('#prep').innerText(),/正在筛选照片/);
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,
+        value:{writeText:async value=>{window.copied=value}}}));
+      await page.locator('#pc-copy').click();
+      const prompt=await page.evaluate(()=>window.copied);
+      assert.match(prompt,/^\$is-photo-curator .*不要重新扫描/);
+      assert.ok(!prompt.includes(data.run)&&!prompt.includes(id)&&!prompt.includes('http'));
       review(130);
       await page.locator('.ac-stage.review-batch:not(.holding)').waitFor();
       await page.locator('.ac-print[data-id="'+id+'"] img').waitFor();
       assert.match(await page.locator('.ac-message').innerText(),/复核视频.*本批 2 条/);
       assert.match(await page.locator('.ac-clock').innerText(),/上次报告 2 分/);
+      assert.equal(await page.locator('#pc-copy').isVisible(),true);
+      assert.match(await page.locator('#pc-attention').innerText(),/请勿重复提交.*Extra High/);
       assert.match(await page.locator('.ac-summary').innerText(),/批次示例/);
       assert.equal(await page.locator('.ac-needle').isVisible(),false);
       assert.equal(await page.locator('.ac-warning').innerText(),'');
@@ -70,9 +98,21 @@ async function check(){
       review(270);
       await page.locator('.ac-banner').filter({hasText:'暂无新结果'}).waitFor();
       assert.equal(await page.locator('.ac-counter').innerText(),fixed);
-      assert.equal(await page.locator('.ac-stage.holding').count(),0);
+      assert.equal(await page.locator('.ac-stage.holding').count(),1);
       assert.doesNotMatch(await page.locator('.ac-cards').innerText(),/等待继续/);
+      await page.locator('#pc-copy').waitFor();
+      await page.route('**/curation-progress**',route=>route.abort());
+      await page.locator('#notice').filter({hasText:'正在重试'}).waitFor();
+      assert.equal(await page.locator('#pc-copy').isVisible(),false);
+      await page.unroute('**/curation-progress**');
+      await page.locator('#pc-copy').waitFor();
+      const download=page.waitForEvent('download');
+      await page.locator('#pc-export').click();
+      const diagnostic=await download;
+      assert.match(diagnostic.suggestedFilename(),/^Photo-Curator-Diagnostics-.*\.zip$/);
+      assert.equal(await diagnostic.failure(),null);
       review(275,'paused');
+      await page.locator('#pc-copy').waitFor({state:'hidden'});
       await page.locator('.ac-stage.holding:not(.review-batch)').waitFor();
       assert.equal(await page.locator('.ac-video').isVisible(),false);
       report(7,35);
@@ -110,7 +150,7 @@ async function check(){
     await page.locator('.ev-trail').waitFor();
     assert(new URL(page.url()).searchParams.has('event'));
     assert.deepEqual(errors,[]);
-    assert.deepEqual(writes,phase==='display'?['video/begin']:[]);
+    assert.deepEqual(writes,phase==='display'?['video/begin']:['diagnostics']);
   }finally{await browser.close()}
 }
 check().catch(e=>{console.error(e);process.exitCode=1});

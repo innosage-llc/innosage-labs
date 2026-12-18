@@ -500,6 +500,15 @@ def library(data, records):
     return events
 
 
+def save_plan(data, media, plan):
+    if data['status'] not in vr.EDITABLE or plan.get('inventory')!=digest(media):
+        raise ValueError('素材已改变或正在整理，请重新核对。')
+    validate(plan.get('events'),media)
+    list(related(plan['events'],data,media,strict=True))
+    local(PLAN)
+    journal.save(PLAN,dict(inventory=plan['inventory'],events=plan['events']))
+
+
 def main():
     with operations.exclusive(HERE):
         data=journal.load(vr.PHOTO_STATE)
@@ -511,12 +520,7 @@ def main():
                 for i in sorted(media,key=lambda k:order(media,k))]),ensure_ascii=False))
             return
         plan=journal.load(Path(sys.argv[1]))
-        if data['status'] not in vr.EDITABLE or plan.get('inventory')!=digest(media):
-            raise ValueError('素材已改变或正在整理，请重新核对。')
-        validate(plan.get('events'),media)
-        list(related(plan['events'],data,media,strict=True))
-        local(PLAN)
-        journal.save(PLAN,dict(inventory=plan['inventory'],events=plan['events']))
+        save_plan(data,media,plan)
         print('已保存事件分组',len(plan['events']),'组，',len(media),'项。')
 
 

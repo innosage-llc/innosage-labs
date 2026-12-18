@@ -133,8 +133,10 @@ def combine_first_live_review(state):
             photo['selection'] = True
 
 
-def finish():
+def finish(*, guard=None):
     with operations.exclusive(HERE):
+        if guard:
+            guard()
         state = journal.load(STATE)
         if state['status'] not in ('awaiting_visual_review', 'adjusting'):
             raise RuntimeError('当前不能发布分析结果。')
