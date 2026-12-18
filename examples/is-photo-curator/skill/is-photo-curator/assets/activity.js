@@ -32,7 +32,12 @@ window.eventActivity = function(root, panel, run='') {
   const syncMotion=()=>{
     stage.classList.toggle('still',paused);
     pause.textContent=paused?'开启动效':'暂停动效';
-    if(paused){cancelQueue();sample.remove();delete art.dataset.gesture;inspect()}
+    if(paused){
+      cancelQueue();sample.remove();
+      // The still class suppresses the loop until motion is enabled again.
+      if(!art.classList.contains('ac-loop'))delete art.dataset.gesture;
+      inspect();
+    }
   };
   pause.onclick=()=>{paused=!paused;syncMotion()};
   const buddy=el('div','ac-buddy');
@@ -163,6 +168,7 @@ window.eventActivity = function(root, panel, run='') {
   function clearPhotos(){
     if(!gestureKey)return;
     gestureKey='';
+    art.classList.remove('ac-loop');
     delete art.dataset.gesture;
     photoRail.hidden=true;
     photoRail.replaceChildren();
@@ -224,11 +230,13 @@ window.eventActivity = function(root, panel, run='') {
       picture(target,null);
       destination.textContent=destinations.length?'涉及 '+destinations.length+' 个分组':'正在读取事件';
     }
-    // Start one coordinated gesture after the actual prints have loaded.
-    // A late image or another progress poll cannot replay a previous pair.
+    // Arm the loop only for a reported comparison. Pausing or opening a
+    // preview suppresses it via CSS even when the images finish loading later.
+    const loop=comparing&&photo.step==='compare';
+    art.classList.toggle('ac-loop',loop);
     const photos=comparing?[pair,print]:focus.length?[print]:[];
     const ready=()=>{
-      if(gestureKey!==key||paused||modal.open||document.hidden||active||finish||
+      if(gestureKey!==key||active||finish||(!loop&&(paused||modal.open||document.hidden))||
         !photos.every(node=>node.querySelector('img')?.naturalWidth))return;
       art.dataset.gesture=gesture;
     };

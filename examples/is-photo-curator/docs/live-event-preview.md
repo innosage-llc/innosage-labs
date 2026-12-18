@@ -34,7 +34,7 @@ The assistant picks up a local thumbnail when the reported batch changes, uses t
 The finished count measures recorded results. A batch of 30 can still need a scene check after every photo has a recommendation. Keep the count steady during that check. Show the current task under the assistant and a compact filmstrip of the reported batch, in review order. Distinguish looking at photos, comparing candidates, checking scene continuity, confirming recommendations and grouping events.
 
 - **One photo.** Look toward the reported preview, lift it and scan that image. Use the magnifier for a close look. A larger batch can stay visible underneath.
-- **A specific pair.** Put the first reported photo on the left and the second on the right. Mark the same two positions on the strip. Eyes lead a small head turn, the corresponding hand raises its photo, then a fine beam crosses just that photo. Repeat on the opposite side. Bring both prints closer for a final glance between them. Settle without declaring a winner.
+- **A specific pair.** Put the first reported photo on the left and the second on the right. Mark the same two positions on the strip. Eyes lead a small head turn, the corresponding hand raises its photo, then a fine beam crosses just that photo. Repeat on the opposite side. Bring both prints closer for a final glance between them. During a reported comparison, repeat this 5.4-second sequence with the same two loaded photos. Identical polls preserve the rhythm. Stop on a new focus, step change, pause or stale report. Enabling motion again can restart the comparison without a new agent report. A scene check with two photos still plays once. Only a saved result can indicate a winner.
 - **A larger batch.** If there is no explicit focus, show the batch as a group. Avoid singling out the first two photos. Keep the actual batch size visible, including when only a window of its thumbnails fits. Follow a reported change in focus without restarting on every poll. A missing preview keeps its own place.
 - **A result.** A saved recommendation can trigger a nod, stamp and flight to the matching event. Loading a thumbnail, switching focus or reaching the end of a gesture cannot increment a count or trigger a decision. With no current batch, show the phase without reusing an old photo as the current subject.
 
@@ -43,7 +43,7 @@ The agent reports a real operation and optionally one or two photo IDs from its 
 ### Photo comparison walkthrough
 
 1. On disposable images, report a batch of 30 photos. Check the group label, count and strip. Report a pair away from the beginning, then swap its order. Check both thumbnails, eye direction, hands and beam. Verify that a single close look keeps its batch context.
-2. Repeat a report, refresh, pause motion, open a preview and check a narrow screen. Counts must stay fixed until results are published. Resume with a scene check and no pair. Verify that the old pair disappears.
+2. Observe two complete left and right scans while repeating the same report. Refresh, pause and resume motion, open a preview and check a narrow screen. Counts must stay fixed until results are published. Resume with a scene check and no pair. Verify that the old pair disappears.
 3. Publish real fixture decisions and verify the arrival and eventual editable handoff. Repeat with the older batch-only protocol and with a video to check compatibility.
 
 ## Engineering contract

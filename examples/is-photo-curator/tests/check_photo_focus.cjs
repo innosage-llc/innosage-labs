@@ -52,8 +52,18 @@ async function check(){
     assert.match(await page.locator('.ac-message').innerText(),/构图.*30 张/);
     assert.ok(await rail.locator('img').count()<=9);
     report(...compare);
-    await page.waitForFunction(()=>!document.querySelector('.ac-art .ac-eyes').getAnimations().length);
+    // The same pair must reach a second left and right pass without a poll
+    // restarting the animation or the loop manufacturing a decision.
+    await scan(true);
+    await scan(false);
     assert.equal(await page.evaluate(()=>window.glances),1);
+    assert.equal(await page.locator('.ac-counter').innerText(),counter);
+    assert.deepEqual(await rail.locator('.focus').allTextContents(),['右4','左19']);
+    await page.locator('.ac-pause').click();
+    assert.equal(await art.evaluate(node=>node.getAnimations({subtree:true}).length),0);
+    await page.locator('.ac-pause').click();
+    await scan(true);
+    assert.equal(await page.evaluate(()=>window.glances),2);
     assert.equal(await page.locator('.ac-decide,.ac-arrival').count(),0);
     await page.setViewportSize({width:360,height:740});
     report('--review-step','scene','--focus',ids[3],ids[18]);
@@ -61,6 +71,9 @@ async function check(){
     assert.match(await page.locator('.ac-message').innerText(),/场景连续性/);
     assert.equal(await art.locator('.ac-print').getAttribute('data-id'),ids[18]);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await scan(true);
+    assert.equal(await art.locator('.ac-eyes').evaluate(node=>
+      node.getAnimations()[0].effect.getTiming().iterations),1);
     await page.locator('.ac-pause').click();
     report('--review-step','inspect','--focus',ids[17]);
     await page.locator('[data-mode=close] .ac-print[data-id="'+ids[17]+'"]').waitFor();
@@ -70,13 +83,16 @@ async function check(){
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.reload();
     await page.locator('.still [data-mode=close] .ac-print img').waitFor();
+    report(...compare);
+    await page.locator('.still [data-mode=compare] .ac-pair img').waitFor();
+    assert.equal(await art.evaluate(node=>node.getAnimations({subtree:true}).length),0);
     report('--review-step','confirm');
     await page.locator('[data-mode=batch] .ac-sheet').waitFor();
     assert.equal(await rail.locator('.focus').count(),0);
     assert.match(await page.locator('.ac-message').innerText(),/确认筛选建议/);
     assert.equal(await page.locator('.ac-counter').innerText(),counter);
     assert.deepEqual(errors,[]);
-    console.log(engine,'30 photos → ordered scans → scene → close-up → confirmation passed');
+    console.log(engine,'30 photos → repeated ordered scans → pause/resume → scene → close-up → confirmation passed');
   }finally{await browser.close()}
 }
 check().catch(e=>{console.error(e);process.exitCode=1});
