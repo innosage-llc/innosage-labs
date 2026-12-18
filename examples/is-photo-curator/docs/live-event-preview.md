@@ -105,7 +105,7 @@ Start or resume Event Review with `$is-photo-curator 5` on a selected folder. Un
 | 整理事件 | Content grouping and plan review |
 | 核验并开放编辑 | Final checks and time waiting for verified handoff |
 
-Once verified, open **查看本轮用时报告** on the event calendar. Expand a phase to inspect its breakdown. This is the latest run in the workspace. A new run can replace it. Viewing an unchanged verified result does not extend the completed clock. Viewing only, old receipts without timing and standalone preview upgrades do not manufacture a report.
+Once verified, open **查看本轮用时报告** on the event calendar. Expand a phase to inspect its breakdown. This is the latest run in the workspace. A new run can replace it. The calendar and the CLI summary use the same frozen total for a timed run. Reopening a completed legacy run cannot turn idle time into a new report. Viewing only, old receipts without timing and standalone preview upgrades do not manufacture a report.
 
 ### What the numbers mean
 
@@ -123,9 +123,9 @@ Once verified, open **查看本轮用时报告** on the event calendar. Expand a
 
 ### Keeping a long run readable
 
-The expanded phase starts with one current action and its **本次** and **累计** timers. On narrow screens the pair of timers can wrap below the action. A stale signal changes the label to the last report. Future phases stay visible. The checklist never predicts individual actions.
+The expanded phase starts with one current action and its **本次** and **累计** timers. On narrow screens the pair of timers can wrap below the action. A stale signal changes the label to the last report. Future phases stay visible. After preparation, phases without applicable work drop out of the plan. The checklist never predicts individual actions.
 
-Below the action, two muted rows show the most recently exited distinct operations with at least one second of accumulated time. A repeated action returns to the top and keeps its accumulated duration. **查看更多已处理步骤** reveals older entries. The disclosure keeps keyboard focus and expansion across refresh polls. Subsecond operations remain in the final breakdown, and errors retain a visible status. **如何计时？** explains the accounting on demand.
+Below the action, two muted rows show the most recently exited distinct operations with at least one second of accumulated time. A repeated action returns to the top and keeps its accumulated duration. **查看历史步骤** reveals older entries. The disclosure keeps keyboard focus and expansion across refresh polls. Subsecond operations remain in the final breakdown, and errors retain a visible status. **如何计时？** explains the accounting on demand.
 
 The calendar report uses phase order, shares of total time and duration bars. Expand phases to review all recorded operations. Parent times include their children. Older timing receipts without a recency list can only show stored order until new transitions are observed.
 

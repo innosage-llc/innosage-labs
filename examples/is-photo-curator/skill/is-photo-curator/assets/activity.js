@@ -627,8 +627,13 @@ window.curationTiming = (host, state, stale=false) => {
     const current=keys.includes(active), id=keys[0];
     const entries=[...values].filter(([k])=>keys.includes(k.split('/')[0]));
     const related=keys.map(k=>rows[k]).filter(Boolean);
-    if(!entries.length&&!related.length&&(finished||!['checking','events','photos','prepare'].includes(id)))continue;
     let item=outer.querySelector('.pc-'+id);
+    // Once preparation ends the actual rows identify which planned phases apply.
+    const planned=id==='checking'||(state.status==='preparing'&&['events','photos','prepare'].includes(id));
+    if(!entries.length&&!related.length&&(finished||!planned)){
+      item?.remove();
+      continue;
+    }
     const pending=!entries.length&&!current&&!finished&&!related.some(r=>['error','limited','ready'].includes(r.status));
     if(pending){
       if(!item){

@@ -61,6 +61,9 @@ def record_timing(state, now):
     key = timing_key(state)
     previous = state.get('timing')
     if not previous:
+        # A completed legacy run has no measured interval to close on reopen.
+        if key == 'ready':
+            return
         start = min(state['started'], now)
         previous = dict(active='unknown', since=start, totals={})
     old = previous['active']
@@ -427,8 +430,15 @@ def summary(s,pending=None):
         if until>now and row['status']=='running' and s['status'] not in ('paused','blocked'):
             out['estimated_seconds_left']=max(1,round(until-now))
         rows[name]=out
+    elapsed = now - s['started']
+    timing = s.get('timing')
+    if s['status'] == 'ready' and isinstance(timing, dict) and timing.get('active') == 'ready':
+        totals = timing.get('totals')
+        if isinstance(totals, dict) and all(isinstance(v, (int, float)) and 0 <= v < float('inf')
+                                            for v in totals.values()):
+            elapsed = sum(totals.values())
     report=dict(status=s['status'],counts=s['counts'],steps=rows,
-                elapsed_seconds=max(0,int(now-s['started'])),audio_gaps=s.get('audio_gaps',{}))
+                elapsed_seconds=max(0,int(elapsed)),audio_gaps=s.get('audio_gaps',{}))
     if pending is not None:
         report['pending']=pending
     print(json.dumps(report,ensure_ascii=False),flush=True)

@@ -1,5 +1,8 @@
 """Elapsed intervals are local to one run and include reporting latency."""
 from pathlib import Path
+from contextlib import redirect_stdout
+import io
+import json
 import sys
 import unittest
 
@@ -28,6 +31,21 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(s['timing'], dict(active='ready', since=140,
             recent=['checking','videos/frames','paused','videos/moments'], totals={
             'videos/frames':12, 'videos/moments':5, 'paused':20, 'checking':3}))
+
+    def test_completed_legacy_run_has_no_invented_report(self):
+        s = dict(scope='all', started=100, status='ready', rows={})
+        curation.record_timing(s, 100000)
+        self.assertNotIn('timing', s)
+
+    def test_summary_uses_frozen_report_after_reopening(self):
+        s = dict(scope='all', started=100, status='checking', rows={}, counts={})
+        curation.record_timing(s, 100)
+        s['status'] = 'ready'
+        curation.record_timing(s, 109)
+        curation.record_timing(s, 100000)
+        with redirect_stdout(io.StringIO()) as out:
+            curation.summary(s)
+        self.assertEqual(json.loads(out.getvalue())['elapsed_seconds'], 9)
 
     def test_legacy_and_other_desks(self):
         s = dict(scope='all', desk='split', started=100, status='preparing',

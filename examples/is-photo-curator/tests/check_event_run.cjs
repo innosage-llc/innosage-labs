@@ -85,6 +85,8 @@ async function check(){
     cli('curation-status','--working',...index.map(i=>i.id));
     await page.locator('[data-mode=compare] .ac-pair img').waitFor();
     await page.locator('.pc-steps .pc-active').filter({hasText:'比较照片'}).waitFor();
+    // With photos only there is no playback or audio pass left to start.
+    assert.equal(await page.locator('.pc-prepare.pc-future').count(),0);
     await page.locator('.pc-scan > summary').click();
     await page.waitForTimeout(1550);
     assert.ok(await page.locator('.pc-scan').evaluate(d=>d.open));
