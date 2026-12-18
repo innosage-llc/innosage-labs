@@ -2,6 +2,8 @@
 
 Use the existing local workspace. The calendar is an optional review route. Keep the photo and video desks, their selection state, and their recovery tools available.
 
+**Guided events task.** Use [the numbered loop](curate.md#执行循环). Begin before inspection. Use the returned chronological items as the numbering authority. In each scene use `numbers` in place of `ids`. For a cover use `cover_number`. Read `event-plan` for short clip candidates and bind optional related links programmatically from that inventory. Submit once with `curation-submit`. Only use the direct plan writer below for manual work.
+
 ## Open and review
 
 For **2** alone or **2，帮我按事件筛选这个文件夹**, check switching and recovery first, then run `curate --menu 2`. Continue pending work at step 2. Hand off immediately on verified `ready`. On an open-only first visit, let `events` launch the calendar before scanning. A completed inventory means the desk is ready for manual choices. The local preview button follows its own playback job. Neither action creates AI recommendations.
