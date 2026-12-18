@@ -69,7 +69,10 @@ class VideoProgressTest(unittest.TestCase):
             vp.run_pass(args,'play',timeout=12)
             with self.assertRaises(subprocess.TimeoutExpired):
                 vp.run_pass(args,'skim',timeout=.1,span=1,offset=2)
-        positions = [s['position'] for s in samples if s.get('position')]
+        # Each FFmpeg process has its own clock. Some versions report a
+        # first skim frame before the short timeout expires.
+        positions = [s['position'] for s in samples
+                     if s['stage'] == 'play' and s.get('position') is not None]
         self.assertGreaterEqual(len(set(positions)), 2)
         self.assertLess(positions[0], 3)
         self.assertEqual(positions,sorted(positions))
