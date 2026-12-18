@@ -55,6 +55,10 @@ async function check(){
       const state={status:'preparing',now:151,rows:{},clip:{number:3},timing};
       window.curationTiming(host,state);
       const phase=host.querySelector('.pc-prepare'), more=phase.querySelector('.pc-more');
+      const x=node=>node.getBoundingClientRect().left;
+      const nested=x(host.querySelector('.pc-name'))>x(host.querySelector('strong')) &&
+        x(phase.querySelector('.pc-now strong'))>x(phase.querySelector('.pc-name'));
+      const planned=host.querySelectorAll('div.pc-future').length;
       const live=phase.querySelector('.pc-now').innerText;
       const recent=phase.querySelector('.pc-recent').innerText;
       const hidden=more.open;
@@ -65,8 +69,10 @@ async function check(){
       const retained=more.open&&more.firstChild===document.activeElement;
       const history=more.lastChild.innerText;
       host.remove();
-      return {live,recent,hidden,retained,history};
+      return {live,recent,hidden,retained,history,nested,planned};
     });
+    assert.ok(compact.nested);
+    assert.equal(compact.planned,3);
     assert.match(compact.live,/生成播放副本.*第 3 条视频/s);
     assert.match(compact.live,/00:51.*01:14/s);
     assert.match(compact.recent,/生成短预览.*提取画面/s);

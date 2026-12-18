@@ -128,3 +128,9 @@ The expanded phase starts with one current action and its **本次** and **累�
 Below the action, two muted rows show the most recently exited distinct operations with at least one second of accumulated time. A repeated action returns to the top and keeps its accumulated duration. **查看更多已处理步骤** reveals older entries. The disclosure keeps keyboard focus and expansion across refresh polls. Subsecond operations remain in the final breakdown, and errors retain a visible status. **如何计时？** explains the accounting on demand.
 
 The calendar report uses phase order, shares of total time and duration bars. Expand phases to review all recorded operations. Parent times include their children. Older timing receipts without a recency list can only show stored order until new transitions are observed.
+
+### Reading the plan
+
+**整理进度** owns the run clock. Numbered phases sit one level inside it. The current action, both clocks and recent history sit one level deeper beside a short vertical guide. Phase numbers show plan order, not a time estimate. Planned stages are plain text until they have details to reveal. Click anywhere on a disclosure heading or press Enter or Space to toggle it. **展开** and **收起** replace triangular markers. Timing help follows the plan.
+
+If the local service stops responding, preserve the last observed values and mark them **上次报告** until the next successful poll. A connection loss alone cannot establish whether the worker paused. To test this, interrupt only the progress response in a browser fixture, observe the frozen snapshot, then restore the response. Check that expanded history remains open and the active state returns.

@@ -493,7 +493,7 @@ window.eventActivity = function(root, panel, run='') {
     return {waiting,at,pct:timed?pct:''};
   }
   function progress(key,label,options={}){
-    const {total,done,prefix='',stale,clip,now}=options;
+    const {total,done,prefix='',stale,clip,now,reconnecting}=options;
     work=key?[key]:options.working||[];
     const current=clip&&work.includes(clip.id)&&Object.hasOwn(stages,clip.stage);
     clipId=current?clip.id:'';
@@ -534,9 +534,9 @@ window.eventActivity = function(root, panel, run='') {
     stage.classList.toggle('holding',mode==='hold');
     art.classList.toggle('listening',mode==='sound');
     compact.textContent=pinText.textContent=waiting?'等待视频进度更新':phase+(pct?' · '+pct:'');
-    headline.textContent=reviewing&&stale?'视频复核 · 暂无新结果':mode==='hold'?(stale||waiting?'等待进度更新':'进度已保留'):
+    headline.textContent=reconnecting?'正在重新连接':reviewing&&stale?'视频复核 · 暂无新结果':mode==='hold'?(stale||waiting?'等待进度更新':'进度已保留'):
       mode==='group'?label:options.title||(run?'正在整理你的回忆':'正在更新视频预览');
-    counter.textContent=pinCount.textContent=total?prefix+' '+done+' / '+total+' 项':mode==='hold'?'等待继续':'正在读取';
+    counter.textContent=pinCount.textContent=reconnecting?'上次进度已保留':total?prefix+' '+done+' / '+total+' 项':mode==='hold'?'等待继续':'正在读取';
     for(const bar of [meter,pinMeter]){
       if(total){bar.max=total;bar.value=done}
       else bar.removeAttribute('value');
@@ -613,23 +613,47 @@ window.curationTiming = (host, state, stale=false) => {
   const outer=host.firstElementChild||node(host,'details','pc-breakdown');
   if(!outer.firstElementChild){
     outer.open=!finished;
-    node(outer,'summary','');
+    const title=node(outer,'summary','');
+    node(title,'strong','');
+    node(title,'span','pc-time');
     const help=node(outer,'details','pc-help');
     node(help,'summary','').textContent='如何计时？';
     node(help,'small','').textContent='累计含等待，子项已计入阶段。助手用时按报告间隔统计。';
   }
-  outer.firstElementChild.textContent=(finished?'查看本轮用时报告':'整理进度 · 已用')+'　'+format(total);
+  outer.firstChild.firstChild.textContent=finished?'查看本轮用时报告':'整理进度';
+  outer.firstChild.lastChild.textContent='已用 '+format(total);
+  const help=outer.querySelector('.pc-help');
   for(const [title,keys] of phases){
     const current=keys.includes(active), id=keys[0];
     const entries=[...values].filter(([k])=>keys.includes(k.split('/')[0]));
     const related=keys.map(k=>rows[k]).filter(Boolean);
     if(!entries.length&&!related.length&&(finished||!['checking','events','photos','prepare'].includes(id)))continue;
     let item=outer.querySelector('.pc-'+id);
-    if(!item){
-      item=node(outer,'details','pc-'+id);
+    const pending=!entries.length&&!current&&!finished&&!related.some(r=>['error','limited','ready'].includes(r.status));
+    if(pending){
+      if(!item){
+        item=node(outer,'div','pc-phase pc-future pc-'+id);
+        outer.insertBefore(item,help);
+        node(item,'span','pc-name').textContent=title;
+        node(item,'span','pc-status').textContent='待开始';
+      }
+      continue;
+    }
+    if(item?.classList.contains('pc-future')){
+      const replacement=document.createElement('details');
+      replacement.className='pc-phase pc-'+id;
+      item.replaceWith(replacement);
+      item=replacement;
+    }
+    if(!item||!item.firstChild){
+      if(!item){
+        item=node(outer,'details','pc-phase pc-'+id);
+        outer.insertBefore(item,help);
+      }
       const heading=node(item,'summary','');
-      node(heading,'span','').textContent=title;
-      node(heading,'span','');
+      node(heading,'span','pc-name').textContent=title;
+      node(heading,'span','pc-status');
+      node(heading,'span','pc-time');
       node(item,'div','pc-steps');
       heading.onclick=()=>{item.dataset.manual='yes'};
     }
@@ -641,7 +665,9 @@ window.curationTiming = (host, state, stale=false) => {
       related.some(r=>r.status==='limited')?'部分完成':done||keys.length===1&&entries.length?'已结束':'待处理';
     const duration=sum(entries);
     const share=total?100*duration/total:0;
-    item.firstElementChild.lastChild.textContent=(finished?share.toFixed(1)+'%':status)+'　'+(entries.length?format(duration):'—');
+    item.classList.toggle('pc-wait',current&&stale);
+    item.querySelector('.pc-status').textContent=finished?share.toFixed(1)+'%':status;
+    item.firstElementChild.lastChild.textContent=entries.length?format(duration):'—';
     const body=item.lastChild;
     const labels={scan:'检查素材',poster:'生成封面',prepare:'准备分析',preview:'视频预览',sound:'画面与声音线索',
       photos:'照片复核',videos:'视频复核',review:'等待复核报告',events:'整理事件',checking:'核验结果'};
@@ -706,7 +732,9 @@ window.curationTiming = (host, state, stale=false) => {
     history.forEach(([name,time],i)=>line(i<limit?recent:more.lastChild,label(name),time));
     const count=history.length-Math.min(limit,history.length);
     more.hidden=!count;
-    more.firstChild.textContent=(limit?'查看更多已处理步骤':'查看已处理步骤')+'（'+count+'）';
+    more.dataset.count=count;
+    more.ontoggle=()=>{more.firstChild.textContent=more.open?'收起历史步骤':'查看历史步骤（'+more.dataset.count+'）'};
+    if(!more.open)more.firstChild.textContent='查看历史步骤（'+count+'）';
     if(!entries.length)node(recent,'small','').textContent='暂无用时记录';
     for(const r of related)if(r.status==='limited'||r.status==='error')
       node(recent,'small','pc-alert').textContent=r.note||r.label+'需要检查';
