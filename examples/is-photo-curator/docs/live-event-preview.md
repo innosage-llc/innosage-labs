@@ -120,3 +120,11 @@ Once verified, open **查看本轮用时报告** on the event calendar. Expand a
 2. Expand a different phase, wait for a poll, refresh and join from another tab. Confirm one run, advancing totals and no duplicate work. Pause motion and check keyboard navigation.
 3. Repeat an operation, pause the task explicitly and resume. Compare aggregate durations with the local intervals. Verify skipped or limited evidence is not described as successful listening.
 4. Finish the real judgments and verification. Open the report, reload the calendar and confirm the frozen total. Reopen a legacy workspace and verify existing choices remain intact.
+
+### Keeping a long run readable
+
+The expanded phase starts with one current action and its **本次** and **累计** timers. On narrow screens the pair of timers can wrap below the action. A stale signal changes the label to the last report. Future phases stay visible. The checklist never predicts individual actions.
+
+Below the action, two muted rows show the most recently exited distinct operations with at least one second of accumulated time. A repeated action returns to the top and keeps its accumulated duration. **查看更多已处理步骤** reveals older entries. The disclosure keeps keyboard focus and expansion across refresh polls. Subsecond operations remain in the final breakdown, and errors retain a visible status. **如何计时？** explains the accounting on demand.
+
+The calendar report uses phase order, shares of total time and duration bars. Expand phases to review all recorded operations. Parent times include their children. Older timing receipts without a recency list can only show stored order until new transitions are observed.

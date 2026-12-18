@@ -614,7 +614,9 @@ window.curationTiming = (host, state, stale=false) => {
   if(!outer.firstElementChild){
     outer.open=!finished;
     node(outer,'summary','');
-    node(outer,'small','').textContent='累计含等待，子项已计入阶段。助手用时按报告间隔统计。';
+    const help=node(outer,'details','pc-help');
+    node(help,'summary','').textContent='如何计时？';
+    node(help,'small','').textContent='累计含等待，子项已计入阶段。助手用时按报告间隔统计。';
   }
   outer.firstElementChild.textContent=(finished?'查看本轮用时报告':'整理进度 · 已用')+'　'+format(total);
   for(const [title,keys] of phases){
@@ -637,28 +639,78 @@ window.curationTiming = (host, state, stale=false) => {
     const status=related.some(r=>r.status==='error')?'需要检查':current?
       (stale?'上次报告':id==='blocked'?'需要处理':id==='paused'?'已暂停':'进行中'):
       related.some(r=>r.status==='limited')?'部分完成':done||keys.length===1&&entries.length?'已结束':'待处理';
-    item.firstElementChild.lastChild.textContent=status+'　'+(entries.length?format(sum(entries)):'—');
+    const duration=sum(entries);
+    const share=total?100*duration/total:0;
+    item.firstElementChild.lastChild.textContent=(finished?share.toFixed(1)+'%':status)+'　'+(entries.length?format(duration):'—');
     const body=item.lastChild;
-    const lines=[];
-    for(const key of keys){
-      const r=rows[key], group=entries.filter(([k])=>k.split('/')[0]===key);
-      if(r)lines.push([r.label+' · '+r.done+' / '+r.total+(r.note?' · '+r.note:''),group.length?format(sum(group)):'—']);
-      const labels=['photos','videos'].includes(key)?agent:local;
-      for(const [name,duration] of group){
-        const action=name.split('/')[1];
-        if(!action||action==='general'&&group.length===1&&r)continue;
-        const label=Object.hasOwn(labels,action)?labels[action]:'其他阶段用时';
-        if(name===t.active && values.has(name) && t.totals[name])
-          lines.push(['本次 · '+label,format(Math.max(0,state.now-t.since))]);
-        lines.push([(name===t.active?(stale?'上次 · ':t.totals[name]?'累计 · ':'当前 · '):'')+label,format(duration),name===t.active]);
+    const labels={scan:'检查素材',poster:'生成封面',prepare:'准备分析',preview:'视频预览',sound:'画面与声音线索',
+      photos:'照片复核',videos:'视频复核',review:'等待复核报告',events:'整理事件',checking:'核验结果'};
+    const label=name=>{
+      const [key,action]=name.split('/');
+      const names=['photos','videos'].includes(key)?agent:local;
+      return Object.hasOwn(names,action)?names[action]:labels[key]||title;
+    };
+    const line=(parent,text,time,cls='')=>{
+      const row=node(parent,'div',cls);
+      node(row,'span','').textContent=text;
+      node(row,'span','').textContent=format(time);
+      if(finished){
+        const bar=node(row,'meter','');
+        bar.max=total||1;
+        bar.value=time;
+        bar.setAttribute('aria-label',text+'占总用时');
       }
+    };
+    if(finished){
+      body.replaceChildren();
+      for(const key of keys){
+        const group=entries.filter(([name])=>name.split('/')[0]===key);
+        if(!group.length)continue;
+        if(group.length>1)line(body,labels[key]||title,sum(group),'pc-subtotal');
+        for(const [name,time] of group)
+          line(body,group.length>1&&name.endsWith('/general')?'其他用时':label(name),time);
+      }
+      for(const r of related)if(r.note)node(body,'small','').textContent=r.note;
+      continue;
     }
-    if(!lines.length)lines.push([current?'本阶段已用':entries.length?'累计用时':'等待阶段开始',entries.length?format(sum(entries)):'—']);
-    body.replaceChildren();
-    for(const [label,elapsed,on] of lines){
-      const line=node(body,'div',on?'pc-active':'');
-      node(line,'span','').textContent=label;
-      node(line,'span','').textContent=elapsed;
+    // Keep the disclosure in the DOM so focus and user choices survive each poll.
+    if(!body.firstElementChild){
+      node(body,'div','pc-now');
+      node(body,'div','pc-recent');
+      const more=node(body,'details','pc-more');
+      node(more,'summary','');
+      node(more,'div','');
     }
+    const [now,recent,more]=body.children;
+    now.hidden=!current;
+    if(current){
+      const clip=state.clip, row=rows[active];
+      const context=clip?.stage==='review'&&clip.example?'本批 '+(state.working||[]).length+' 条':
+        clip?.number&&['preview','sound','videos'].includes(active)?'第 '+clip.number+' 条视频':
+        row?.total?row.done+' / '+row.total+' 项':'';
+      if(!now.firstChild){
+        node(now,'strong','');
+        node(now,'span','');
+      }
+      now.classList.add('pc-active');
+      now.firstChild.textContent=(stale?'上次报告 · ':'')+label(t.active)+(context?' · '+context:'');
+      now.lastChild.textContent='本次 '+format(Math.max(0,state.now-t.since))+'　累计 '+format(values.get(t.active)||0);
+    }
+    recent.replaceChildren();
+    more.lastChild.replaceChildren();
+    const order=Array.isArray(t.recent)?t.recent:[];
+    const rank=name=>order.includes(name)?order.indexOf(name):Infinity;
+    const history=entries.filter(([name,time])=>name!==t.active&&time>=1&&!name.endsWith('/failed'))
+      .sort(([a],[b])=>rank(a)-rank(b));
+    const limit=current?2:0;
+    history.forEach(([name,time],i)=>line(i<limit?recent:more.lastChild,label(name),time));
+    const count=history.length-Math.min(limit,history.length);
+    more.hidden=!count;
+    more.firstChild.textContent=(limit?'查看更多已处理步骤':'查看已处理步骤')+'（'+count+'）';
+    if(!entries.length)node(recent,'small','').textContent='暂无用时记录';
+    for(const r of related)if(r.status==='limited'||r.status==='error')
+      node(recent,'small','pc-alert').textContent=r.note||r.label+'需要检查';
+    if(entries.some(([name])=>name.endsWith('/failed')))
+      node(recent,'small','pc-alert').textContent='曾有视频处理失败，请核对结果';
   }
 };

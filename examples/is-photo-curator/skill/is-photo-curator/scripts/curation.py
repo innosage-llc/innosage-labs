@@ -75,7 +75,10 @@ def record_timing(state, now):
     delta = max(0, now - since)
     if delta and (old != 'unknown' or delta >= 1):
         totals[old] = totals.get(old, 0) + delta
-    state['timing'] = dict(active=key, since=max(now, since), totals=totals)
+    # Aggregation order is first occurrence. Preserve recency explicitly across reloads.
+    recent = [old] + [name for name in previous.get('recent', []) if name != old]
+    state['timing'] = dict(active=key, since=max(now, since), totals=totals,
+                           recent=[name for name in recent if name in totals])
 
 
 def publish(state, force=True):

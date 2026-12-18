@@ -45,12 +45,41 @@ async function check(){
     await other.waitForFunction(()=>scrollY===0);
     await other.close();
     await page.bringToFront();
+    // Exercise long and revisited histories without delaying the real worker.
+    const compact=await page.evaluate(()=>{
+      const host=document.createElement('section');
+      document.body.append(host);
+      const timing={active:'preview/play',since:100,totals:{
+        'preview/play':23,'preview/scene':90,'preview/frames':8,'preview/verify':0.1,
+        'preview/skim':8,'preview/probe':3},recent:['preview/skim','preview/frames','preview/scene','preview/probe']};
+      const state={status:'preparing',now:151,rows:{},clip:{number:3},timing};
+      window.curationTiming(host,state);
+      const phase=host.querySelector('.pc-prepare'), more=phase.querySelector('.pc-more');
+      const live=phase.querySelector('.pc-now').innerText;
+      const recent=phase.querySelector('.pc-recent').innerText;
+      const hidden=more.open;
+      more.open=true;
+      more.firstChild.focus();
+      state.now++;
+      window.curationTiming(host,state);
+      const retained=more.open&&more.firstChild===document.activeElement;
+      const history=more.lastChild.innerText;
+      host.remove();
+      return {live,recent,hidden,retained,history};
+    });
+    assert.match(compact.live,/生成播放副本.*第 3 条视频/s);
+    assert.match(compact.live,/00:51.*01:14/s);
+    assert.match(compact.recent,/生成短预览.*提取画面/s);
+    assert.doesNotMatch(compact.recent,/检查镜头/);
+    assert.match(compact.history,/检查镜头/);
+    assert.doesNotMatch(compact.history,/核验副本/);
+    assert.ok(!compact.hidden&&compact.retained);
     const index=JSON.parse(fs.readFileSync(path.join(runtime,'grids','index.json')));
     assert.equal(index.length,2);
     cli('curation-status','--working',...index.map(i=>i.id));
     await page.locator('[data-mode=compare] .ac-pair img').waitFor();
     await page.locator('.pc-steps .pc-active').filter({hasText:'比较照片'}).waitFor();
-    await page.locator('.pc-scan summary').click();
+    await page.locator('.pc-scan > summary').click();
     await page.waitForTimeout(1550);
     assert.ok(await page.locator('.pc-scan').evaluate(d=>d.open));
     assert.equal(await page.locator('.ac-card.working').count(),1);
@@ -84,8 +113,9 @@ async function check(){
     await summary.waitFor();
     assert.match(await summary.innerText(),/查看本轮用时报告/);
     await summary.click();
-    await page.locator('.pc-photos summary').click();
+    await page.locator('.pc-photos > summary').click();
     await page.locator('.pc-steps').filter({hasText:'比较照片'}).waitFor();
+    assert.ok(await page.locator('.pc-photos meter').count()>0);
     assert.deepEqual(errors,[]);
     console.log(engine,'calendar → real review → verified handoff passed');
   }finally{await browser.close()}

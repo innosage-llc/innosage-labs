@@ -25,7 +25,8 @@ class TimingTest(unittest.TestCase):
         s['status'] = 'ready'
         curation.record_timing(s, 140)
         curation.record_timing(s, 900)
-        self.assertEqual(s['timing'], dict(active='ready', since=140, totals={
+        self.assertEqual(s['timing'], dict(active='ready', since=140,
+            recent=['checking','videos/frames','paused','videos/moments'], totals={
             'videos/frames':12, 'videos/moments':5, 'paused':20, 'checking':3}))
 
     def test_legacy_and_other_desks(self):

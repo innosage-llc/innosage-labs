@@ -266,3 +266,14 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .pc-times .pc-active{color:#155f40;font-weight:650}
 .pc-times small{display:block;margin-bottom:8px;font-size:13px}
 @media(max-width:480px){.pc-times{font-size:13px}.pc-steps{padding-left:6px}}
+.pc-steps [hidden]{display:none!important}
+.pc-steps{max-width:540px}
+.pc-steps .pc-recent,.pc-steps .pc-more>div{display:block;color:#54675e}
+.pc-steps .pc-now{padding:8px 0;flex-wrap:wrap;gap:4px 16px}
+.pc-times .pc-more,.pc-times .pc-help{border:0}
+.pc-more summary,.pc-help summary{font-size:13px;font-weight:500;color:#38644a}
+.pc-times .pc-alert{color:#913d08}
+.pc-steps meter{width:34%;height:14px;align-self:center;flex-shrink:0}
+.pc-steps meter::-webkit-meter-optimum-value{background:#347751}
+.pc-steps div:has(>meter) span:first-child{flex:1}
+.pc-subtotal{font-weight:650;border-top:1px solid #24483220}
