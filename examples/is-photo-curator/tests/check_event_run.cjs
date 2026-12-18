@@ -86,7 +86,17 @@ async function check(){
     assert.ok(!compact.hidden&&compact.retained);
     const index=JSON.parse(fs.readFileSync(path.join(runtime,'grids','index.json')));
     assert.equal(index.length,2);
-    cli('curation-status','--working',...index.map(i=>i.id));
+    const step=()=>JSON.parse(cli('curation-step','--no-open','--run',prepared.run));
+    await page.locator('.ac-stage.awaiting').waitFor();
+    assert.match(await page.locator('.ac-message').innerText(),/等待 AI 开始复核/);
+    const first=step();
+    assert.equal(first.task.batch,1);
+    assert.equal(first.task.total_batches,1);
+    assert.deepEqual(first.task.ids,index.map(i=>i.id));
+    assert.equal(first.task.artifact,path.join(runtime,'grids','grid-01.jpg'));
+    assert.equal(step().task.repeated,true);
+    await page.locator('.ac-message').filter({hasText:'已领取任务'}).waitFor();
+    cli('curation-status','--working',...first.task.ids);
     await page.locator('[data-mode=compare] .ac-pair img').waitFor();
     await page.locator('.pc-steps .pc-active').filter({hasText:'比较照片'}).waitFor();
     // With photos only there is no playback or audio pass left to start.
@@ -106,7 +116,9 @@ async function check(){
     });
     await page.locator('.ac-arrival').waitFor();
     assert.equal(await page.locator('.ac-card .ac-stats').innerText().then(s=>s.includes('2 / 2')),true);
+    assert.equal(step().next_action.type,'check_groups_and_finish');
     cli('finish');
+    assert.equal(step().next_action.type,'submit_event_plan');
     const plan=JSON.parse(cli('event-plan'));
     publish('event-plan',{inventory:plan.inventory,events:[{title:'Colour study',daily:true,summary:'Two warm colours.',
       scenes:[{ids:index.map(i=>i.id),advice:'Keep both samples for comparison.'}]}]});
@@ -114,7 +126,7 @@ async function check(){
     assert.equal(JSON.parse(cli('curation-status')).status,'checking');
     await page.locator('.ac-card').first().click();
     assert.equal(follow().next_action.type,'verify');
-    const receipt=JSON.parse(cli('open-curated','--no-open'));
+    const receipt=step();
     assert.equal(receipt.status,'ready');
     assert.equal(receipt.verification.run,prepared.run);
     assert.equal(receipt.may_finish,true);

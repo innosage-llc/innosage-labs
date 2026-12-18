@@ -15,6 +15,14 @@ REPAIRS = ('preview', 'context', 'live_audio', 'stale_photo')
 
 
 def record_requirements(state, pending, final):
+    claim = state.get('claim')
+    if claim:
+        key = claim['requirement']
+        # A status read or a successful command alone cannot acknowledge a task.
+        if key not in pending or (claim['ids'] and not set(claim['ids']).intersection(pending[key])):
+            state.pop('claim')
+            state['submitted'] = state.get('submitted', 0)+1
+            state['submitted_at'] = time.time()
     state['remaining'] = {k: len(v) if isinstance(v, list) else int(bool(v))
                           for k, v in pending.items()}
     state.pop('verification', None)
@@ -51,6 +59,9 @@ def instruction(state, busy=False):
                   if key else dict(type='refresh_requirements', command='curation-status'))
     else:
         action = dict(type='check_workspace')
+    run = state.get('run')
+    if isinstance(run, str) and run.isascii() and run.isalnum() and action['type'] in (*ACTIONS.values(), 'verify', 'wait_for_progress'):
+        action['step'] = 'curation-step --run '+state['run']
     return dict(run=state.get('run'), completed=complete, may_finish=complete, next_action=action)
 
 
@@ -106,4 +117,69 @@ def follow(runtime, timeout=0, expected=None):
                           if row.get('status') == 'running'}
     if result['completed']:
         result['verification'] = state['verification']
+    return result
+
+
+# Task instructions come from the installed package, never from a media folder.
+TASKS = {
+    'photos': ('review.md', 'Inspect the numbered cells. Check adjacent scenes. Submit real decisions with apply-review.'),
+    'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit with video-context review-live.'),
+    'finish': ('review.md', 'Resolve group-check and scene-check findings, then run finish.'),
+    'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit video-review --analysis-batch with current keys.'),
+    'selection': ('video-context.md', 'Review allowed evidence and compare takes. Submit retention and highlights with video-context apply.'),
+    'overview': ('video-context.md', 'Verify full coverage and submit video-context overview.'),
+    'events': ('events.md', 'Check event-plan and submit a complete plan based on the reviewed media.'),
+}
+
+
+def next_batch(runtime, pending, key):
+    guide, task = TASKS[key]
+    batch = dict(requirement=key, guide='references/'+guide, instruction=task)
+    if key == 'photos':
+        folder = runtime / 'grids'
+        index = folder / 'index.json'
+        if is_link(folder) or is_link(index) or not index.is_file():
+            raise ValueError('请先核对本轮照片网格。')
+        entries = json.loads(index.read_text(encoding='utf-8'))
+        wanted = set(pending[key])
+        if not isinstance(entries, list):
+            raise ValueError('照片网格索引异常。')
+        cells = []
+        for n, entry in enumerate(entries, 1):
+            if not isinstance(entry, dict) or entry.get('number') != n:
+                raise ValueError('照片网格序号异常。')
+            if entry.get('id') in wanted:
+                cells.append(dict(number=n, id=entry['id']))
+        if len(cells) != len(wanted) or {c['id'] for c in cells} != wanted:
+            raise ValueError('请核对未复核照片与网格索引。')
+        page = (cells[0]['number']-1)//16 + 1
+        cells = [c for c in cells if c['number'] <= page*16]
+        grid = folder / f'grid-{page:02d}.jpg'
+        if is_link(grid) or not grid.is_file():
+            raise ValueError('本批照片网格缺失，请先检查网格。')
+        batch.update(artifact=str(grid), batch=page, total_batches=(len(entries)+15)//16,
+                     cells=cells, ids=[c['id'] for c in cells])
+    elif isinstance(pending[key], list):
+        # A whole video can have multiple sheets. Keep its evidence together.
+        batch['ids'] = pending[key][:16 if key == 'live_review' else 1]
+    return batch
+
+
+def claim(runtime, state, pending):
+    """Return the same outstanding task until saved evidence changes."""
+    result = instruction(state)
+    key = result['next_action'].get('requirement')
+    if not key:
+        return result
+    batch = next_batch(runtime, pending, key)
+    prior = state.get('claim')
+    identity = dict(requirement=key, ids=batch.get('ids', []))
+    # Keep the original task number when a partial save narrows its sheet.
+    same = bool(prior and prior['requirement']==key and set(identity['ids']) <= set(prior['ids']))
+    if not same:
+        state['claim'] = identity
+        state['claimed'] = state.get('claimed', 0)+1
+        state['claimed_at'] = time.time()
+    result['task'] = dict(batch, number=state['claimed'], repeated=same)
+    result['continue_with'] = result['next_action']['step']
     return result

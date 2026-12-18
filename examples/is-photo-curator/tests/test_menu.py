@@ -72,6 +72,30 @@ class MenuTest(unittest.TestCase):
             self.menu('split', '另一项任务')
             self.assertEqual(journal.load(self.progress), progress)
 
+    def test_step_cannot_claim_replaced_paused_busy_or_interrupted_run(self):
+        self.desk.state.unlink()
+        started = self.menu(2)
+        run = started['run']
+        def step(expected):
+            lines = subprocess.check_output([*self.cli,'curation-step','--run',expected,
+                                             '--timeout','1','--no-open'],text=True,timeout=20)
+            report = json.loads(lines.splitlines()[-1])
+            self.assertFalse(report['may_finish'])
+            self.assertNotIn('task',report)
+            return report
+        before = self.progress.read_bytes()
+        self.assertEqual(step('other')['status'],'changed')
+        self.assertEqual(self.progress.read_bytes(),before)
+        subprocess.check_output([*self.cli,'curation-status','--pause'])
+        self.assertEqual(step(run)['next_action']['type'],'paused')
+        s = journal.load(self.progress)
+        s['status'] = 'preparing'
+        journal.save(self.progress,s)
+        with workspace.file_lock(self.desk.runtime/'curation.lock'):
+            self.assertTrue(step(run)['timed_out'])
+        self.assertEqual(step(run)['next_action']['type'],'resume_interrupted_preparation')
+        self.assertEqual(journal.load(self.progress),s)
+
     def test_changed_inventory_needs_new_review(self):
         d = self.desk
         self.assertEqual(self.menu(1)['status'], 'ready')

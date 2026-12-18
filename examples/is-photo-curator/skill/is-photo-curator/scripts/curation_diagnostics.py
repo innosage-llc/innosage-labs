@@ -9,19 +9,19 @@ import time
 import zipfile
 
 from curation_control import ACTIONS, REPAIRS, snapshot, verified
-from platform_io import STATE_FILENAME, is_link, staged_file
+from platform_io import STATE_FILENAME, file_lock, is_link, staged_file
 
 STATES = ('preparing','review','checking','ready','blocked','paused')
 DESKS = ('classic','split','events')
 ROWS = ('scan','poster','preview','sound','photos','videos','events')
 STAGES = set(('check probe scene frames skim play verify reuse display visual moments compare '
               'context speech ambient checked failed review inspect confirm sound takes general').split())
-COMMANDS = set(('working curate curation-status curation-next curation-wait open-curated apply-review '
+COMMANDS = set(('working curate curation-status curation-next curation-wait curation-step open-curated apply-review '
                 'finish video-review video-context video-grids event-plan grids group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())
 FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review',*STATES,'unknown'),
-          'action': STAGES, 'command': COMMANDS, 'outcome': ('ok','error','pending','version_mismatch')}
-METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','batch')
+          'action': STAGES, 'command': COMMANDS, 'requirement': tuple(ACTIONS), 'outcome': ('started','ok','error','pending','version_mismatch')}
+METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','batch','claimed','submitted','started_ms')
 LIMIT = 512 * 1024
 
 
@@ -69,25 +69,33 @@ def transition(runtime, state, key, now):
     phase, _, action = key.partition('/')
     row = state['rows'].get(phase,{})
     pending = sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values())
-    marker = [key,clip.get('number'),pending, row.get('failed'),state.get('working',[]), (state.get('photo') or {}).get('focus')]
+    marker = [key,clip.get('number'),pending, row.get('failed'),state.get('working',[]),state.get('claimed'),state.get('submitted'), (state.get('photo') or {}).get('focus')]
     if marker == state.get('last_operation'):
         return
     state['last_operation'] = marker
     state['operation_at'] = now
     append(runtime,state,phase=phase,action=action or 'general',clip=clip.get('number'),
            done=row.get('done'),total=row.get('total'),failed=row.get('failed'),
-           pending=pending,batch=len(state.get('working',[])))
+           pending=pending,batch=len(state.get('working',[])),
+           claimed=state.get('claimed'),submitted=state.get('submitted'),
+           requirement=(state.get('claim') or {}).get('requirement'))
 
 
-def command(runtime, name, start, result, mismatch=False):
+def command(runtime, name, start, result, mismatch=False, expected=None):
     try:
         if name not in COMMANDS:
             return
         state = snapshot(runtime)
+        if expected and state.get('run') != expected:
+            return
+        if result is None:
+            append(runtime,state,command=name,outcome='started')
+            return
+        duration=int((time.monotonic()-start)*1000)
         outcome = 'version_mismatch' if mismatch else 'ok' if result == 0 else (
-            'pending' if name == 'open-curated' and result == 2 else 'error')
+            'pending' if name in ('curation-step','open-curated') and result == 2 else 'error')
         append(runtime,state,command=name,outcome=outcome,
-               duration_ms=int((time.monotonic()-start)*1000),pending=sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values()))
+               started_ms=max(0,elapsed(state)-duration),duration_ms=duration,pending=sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values()))
     except Exception:
         pass  # Optional telemetry must never change the launcher result.
 
@@ -135,6 +143,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     state = snapshot(runtime)
     events = history(runtime,state)
     agent = [r for r in events if 'command' in r]
+    ended = [r for r in agent if r.get('outcome')!='started']
     media = [r for r in events if 'clip' in r]
     errors = [r for r in events if r.get('outcome') in ('error','version_mismatch')
               or r.get('failed') or r.get('action')=='failed']
@@ -167,8 +176,35 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
         codes.append('NO_PROGRESS_RECEIPT')
     age = max(0,int(time.time()-state.get('operation_at',state.get('updated',time.time()))))
     summary['last_operation_age_s'] = age
+    lock = runtime/'curation.lock'
+    worker = 'unknown'
+    try:
+        if not is_link(lock) and lock.is_file():
+            with file_lock(lock):
+                worker = 'free'
+        elif not lock.exists() and not is_link(lock):
+            worker = 'absent'
+    except BlockingIOError:
+        worker = 'held'
+    except OSError:
+        pass
+    active = state.get('working') or []
+    claimed = state.get('claim') or {}
+    key = claimed.get('requirement') if isinstance(claimed,dict) else None
+    summary.update(worker_lock=worker, working_count=len(active) if isinstance(active,list) else 0,
+                   claimed=state.get('claimed') if number(state.get('claimed')) else 0,
+                   submitted=state.get('submitted') if number(state.get('submitted')) else 0,
+                   active_requirement=key if isinstance(key,str) and key in ACTIONS else None)
+    summary['last_claimed_requirement'] = next((r['requirement'] for r in reversed(events) if 'requirement' in r),None)
+    summary['first_batch_claimed'] = bool(summary['claimed'])
     if status=='review':
         codes.append('AGENT_REVIEW_PENDING')
+        if not active and not summary['active_requirement']:
+            codes.append('REVIEW_NOT_CLAIMED')
+        elif summary['active_requirement']:
+            codes.append('REVIEW_SUBMISSION_PENDING')
+    if status=='preparing' and worker in ('free','absent'):
+        codes.append('PREPARATION_INTERRUPTED')
     if status in ('review','checking') and age >= 240:
         codes.append('AGENT_ACTIVITY_STALE')
     if status=='preparing' and time.time()-state.get('updated',time.time()) >= 240:
@@ -183,9 +219,9 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
         codes.append('WORKFLOW_BLOCKED')
     if mismatch or any(r.get('outcome')=='version_mismatch' for r in errors):
         codes.append('VERSION_MISMATCH')
-    if status=='review' and len(agent)>=3 and all(
+    if status=='review' and len(ended)>=3 and all(
             r.get('command')=='curation-status' and r.get('pending')==sum(pending.values())
-            for r in agent[-3:]):
+            for r in ended[-3:]):
         codes.append('REPEATED_NO_PROGRESS')
     revision = state.get('skill_revision')
     browser_name = client.get('browser')
@@ -196,6 +232,10 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
                ffmpeg=ffmpeg_version(runtime) if probe_tools else 'unknown')
     advice = ('Rejoin the same review and check pending evidence. Preserve saved choices.' if status=='review'
               else 'Check the latest workspace status before resuming. Never reset an active review.')
+    if 'REVIEW_NOT_CLAIMED' in codes:
+        advice = 'If the original conversation ended, resume the same review and request curation-step. Do not reset.'
+    if worker=='held':
+        advice = 'A local worker lock was held at export. Follow the existing job before taking another action.'
     readme = ('# Photo Curator diagnostics\n\nLast recorded state: '+summary.get('status','unknown')+
               '\n\nFindings: '+(', '.join(codes) or 'No rule matched')+'\n\n'+advice+
               '\n\nTimes are relative to launch. Browser ages are seconds before export. '
@@ -204,7 +244,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('README.md',readme)
-        for name,data in [('diagnosis',dict(schema=1,codes=codes)),('environment',env),
+        for name,data in [('diagnosis',dict(schema=2,codes=codes,advice=advice)),('environment',env),
                           ('run-summary',summary),('pending-work',pending),('timing-report',totals)]:
             archive.writestr(name+'.json',json.dumps(data,indent=2))
         for name,rows in [('execution-timeline',events),('agent-operations',agent),

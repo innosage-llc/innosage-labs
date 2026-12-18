@@ -293,6 +293,10 @@ def main():
         follow.add_argument('--run', help='Reject a change of run')
         if name == 'curation-wait':
             follow.add_argument('--timeout', type=int, default=60)
+    task = sub.add_parser('curation-step')
+    task.add_argument('--run', required=True)
+    task.add_argument('--no-open', action='store_true')
+    task.add_argument('--timeout', type=int, default=60)
     sub.add_parser('diagnostics')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('start', 'next', 'events'):
@@ -319,8 +323,11 @@ def main():
     args = parser.parse_args()
     if args.command == 'curate' and args.menu and (args.scope or args.desk):
         parser.error('--menu selects both desk and scope')
-    if args.command == 'curation-wait' and not 1 <= args.timeout <= 300:
+    if args.command in ('curation-step','curation-wait') and not 1 <= args.timeout <= 300:
         parser.error('--timeout must be 1–300 seconds')
+    run = getattr(args, 'run', None)
+    if run is not None and not (run.isascii() and run.isalnum() and len(run)<=64):
+        parser.error('Invalid review ID')
     runtime = None
     started = time.monotonic()
     result = 1
@@ -334,8 +341,11 @@ def main():
             from workflow import status
             status(runtime_for(args.root, create=False))
             return 0
-        observe = args.command in ('curation-next','curation-wait','diagnostics')
+        observe = args.command in ('curation-next','curation-wait','curation-step','diagnostics')
         runtime = runtime_for(args.root, create=not observe)
+        operation = 'working' if getattr(args, 'working', None) else args.command
+        if operation != 'curate':
+            diagnostics.command(runtime, operation, started, None, expected=getattr(args,'run',None))
         if observe:
             if not runtime.is_dir():
                 raise ValueError('没有可接续的工作台。')
@@ -353,6 +363,11 @@ def main():
             report = control.follow(runtime, getattr(args, 'timeout', 0), args.run)
             if report['status'] == 'changed':
                 runtime = None  # Never append an old wait to the replacement run.
+            elif args.command == 'curation-step' and not report.get('worker_busy') and report.get('status') in ('review','checking','ready'):
+                start(runtime,False,quiet=True)
+                flags = ['--no-open'] if args.no_open else []
+                result = curation(runtime, 'curation-step', '--run', args.run, *flags)
+                return result
             print(json.dumps(report))
             result = 0
             return result
@@ -368,8 +383,7 @@ def main():
         return 1
     finally:
         if runtime is not None:
-            operation = 'working' if getattr(args, 'working', None) else args.command
-            diagnostics.command(runtime, operation, started, result, mismatch)
+            diagnostics.command(runtime, operation, started, result, mismatch, getattr(args,'run',None))
 
 
 def dispatch(args, runtime):

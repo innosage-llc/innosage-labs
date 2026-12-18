@@ -170,3 +170,83 @@ class DiagnosticRouteTest(unittest.TestCase):
         with zipfile.ZipFile(file) as z:
             self.assertIn(b'curation-next',z.read('agent-operations.jsonl'))
         self.assertEqual(before,[p.read_bytes() for p in (record,d.state)])
+
+
+class GuidedReviewTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.grids = self.root/'grids'
+        self.grids.mkdir()
+        self.state = dict(run='test',status='review',desk='events',rows={},started=time.time())
+        self.ids = [f'{n:020x}' for n in range(223)]
+        self.pending = dict(photos=self.ids, finish=True, visual=['v1','v2','v3','v4'], events=True)
+        journal.save(self.grids/'index.json',[dict(number=i,id=uid,path='private') for i,uid in enumerate(self.ids,1)])
+        for n in range(1,15):
+            (self.grids/f'grid-{n:02d}.jpg').touch()
+        self.record()
+
+    def record(self):
+        control.record_requirements(self.state,self.pending,False)
+        diagnostics.transition(self.root,self.state,'photos/general',time.time())
+        journal.save(self.root/'curation-progress.json',self.state)
+
+    def report(self):
+        with zipfile.ZipFile(io.BytesIO(diagnostics.bundle(self.root))) as z:
+            for name in z.namelist():
+                self.assertNotIn(self.ids[0].encode(),z.read(name))
+                self.assertNotIn(b'grid-01',z.read(name))
+            return json.loads(z.read('diagnosis.json')),json.loads(z.read('run-summary.json'))
+
+    def test_handoff_then_14_actual_sheets(self):
+        result,summary=self.report()
+        self.assertIn('REVIEW_NOT_CLAIMED',result['codes'])
+        self.assertFalse(summary['first_batch_claimed'])
+        for n in range(1,15):
+            task=control.claim(self.root,self.state,self.pending)['task']
+            self.assertEqual(task['batch'],n)
+            self.assertEqual(task['total_batches'],14)
+            self.assertEqual(task['ids'],self.ids[16*(n-1):16*n])
+            self.assertNotIn('private',json.dumps(task))
+            self.record()
+            at=self.state['operation_at']
+            self.assertTrue(control.claim(self.root,self.state,self.pending)['task']['repeated'])
+            self.record()
+            self.assertEqual(at,self.state['operation_at'])
+            if n==1:
+                with workspace.file_lock(self.root/'curation.lock'):
+                    result,summary=self.report()
+                self.assertEqual(summary['worker_lock'],'held')
+                self.assertEqual(summary['active_requirement'],'photos')
+                self.assertIn('REVIEW_SUBMISSION_PENDING',result['codes'])
+                self.assertEqual(summary['submitted'],0)
+            left=self.pending.pop('photos')[16:]
+            if left:
+                self.pending['photos']=left
+            self.record()
+        _,summary=self.report()
+        self.assertEqual(summary['submitted'],14)
+        self.assertEqual(summary['claimed'],14)
+        self.assertEqual(summary['last_claimed_requirement'],'photos')
+        self.assertEqual(control.claim(self.root,self.state,self.pending)['task']['requirement'],'finish')
+        del self.pending['finish']
+        self.record()
+        self.assertEqual(control.claim(self.root,self.state,self.pending)['task']['ids'],['v1'])
+
+    def test_grid_integrity_and_partial_batch(self):
+        self.pending['photos']=self.ids[14:20]
+        self.record()
+        task=control.claim(self.root,self.state,self.pending)['task']
+        self.assertEqual([v['number'] for v in task['cells']],[15,16])
+        self.pending['photos']=self.ids[15:20]
+        self.record()
+        self.assertEqual(self.state.get('submitted',0),0)
+        residual=control.claim(self.root,self.state,self.pending)['task']
+        self.assertEqual(residual['ids'],[self.ids[15]])
+        self.assertEqual(residual['number'],task['number'])
+        self.assertTrue(residual['repeated'])
+        (self.grids/'grid-01.jpg').unlink()
+        with self.assertRaises(ValueError):
+            control.claim(self.root,self.state,self.pending)
+        self.assertFalse(control.verified(self.state))

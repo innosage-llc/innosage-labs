@@ -54,6 +54,26 @@ async function check(){
         fs.writeFileSync(progress+'.new',JSON.stringify({...data,working,status,operation_at:changed,updated:Date.now()/1000,clip}));
         fs.renameSync(progress+'.new',progress);
       };
+      // No agent has begun a batch, even when a status poll just ran.
+      const idle=age=>{
+        const now=Date.now()/1000;
+        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working:[],status:'review',
+          counts:{photos:223,videos:4},rows:{photos:{done:0,total:223,status:'running'},videos:{done:0,total:4,status:'waiting'}},
+          operation_at:now-age,updated:now}));
+        fs.renameSync(progress+'.new',progress);
+      };
+      assert.match(await page.locator('.ac-message').innerText(),/等待下一批复核/);
+      idle(35);
+      await page.locator('#pc-attention').filter({hasText:'距上次操作'}).waitFor();
+      assert.equal(await page.locator('#pc-copy').isVisible(),false);
+      idle(107);
+      await page.locator('#pc-copy').waitFor();
+      assert.match(await page.locator('.ac-message').innerText(),/等待 AI 开始复核/);
+      assert.deepEqual(await page.locator('.ac-body').evaluateAll(nodes=>nodes.map(el=>el.getAnimations().length)),[0,0]);
+      idle(260);
+      await page.locator('#pc-attention').filter({hasText:'可先导出诊断'}).waitFor();
+      assert.deepEqual(await page.locator('.ac-body').evaluateAll(nodes=>nodes.map(el=>el.getAnimations().length)),[0,0]);
+      assert.doesNotMatch(await page.locator('#prep').innerText(),/正在筛选照片/);
       review(130);
       await page.locator('.ac-stage.review-batch:not(.holding)').waitFor();
       await page.locator('.ac-print[data-id="'+id+'"] img').waitFor();
@@ -70,7 +90,7 @@ async function check(){
       review(270);
       await page.locator('.ac-banner').filter({hasText:'暂无新结果'}).waitFor();
       assert.equal(await page.locator('.ac-counter').innerText(),fixed);
-      assert.equal(await page.locator('.ac-stage.holding').count(),0);
+      assert.equal(await page.locator('.ac-stage.holding').count(),1);
       assert.doesNotMatch(await page.locator('.ac-cards').innerText(),/等待继续/);
       await page.locator('#pc-copy').waitFor();
       await page.route('**/curation-progress**',route=>route.abort());

@@ -556,13 +556,35 @@ def resume_review(s, no_open):
 
 
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
-        review_step=None, focus=None, criterion=None, resume=False):
+        review_step=None, focus=None, criterion=None, resume=False, expected=None):
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     acquired = False
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
             acquired = True
+            if command=='curation-step':
+                current=load()
+                if not expected or current.get('run') != expected:
+                    print(json.dumps(dict(status='changed', completed=False, may_finish=False,
+                                          next_action=dict(type='check_workspace'))))
+                    return 0
+                if current['status'] in ('preparing','paused','blocked'):
+                    report=control.instruction(current)
+                    if current['status']=='preparing':
+                        report['next_action']=dict(type='resume_interrupted_preparation')
+                    print(json.dumps(dict(report,status=current['status'])))
+                    return 0
+                with operations.exclusive(HERE):
+                    pending=inspect(current,final=False)
+                    if pending:
+                        report=control.claim(HERE,current,pending)
+                        publish(current)
+                        print(json.dumps(dict(report,status=current['status'], remaining=current['remaining'])))
+                        return 0
+                # Use the normal final validator, including current-source checks
+                # and the existing handoff to the editable view.
+                command='open-curated'
             return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion,resume)
     except BlockingIOError:
         if command=='curate' and resume and not acquired:
@@ -607,6 +629,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                 if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
                     raise ValueError('请先完成上一轮整理或还原。')
             publish(s)
+            diagnostics.command(HERE,'curate',time.monotonic(),None,expected=s['run'])
     else:
         s=load()
         if command=='refresh' and (not s or s['status'] in ('ready','preparing')):
@@ -699,7 +722,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=('curate','refresh','curation-status','open-curated'))
+    parser.add_argument('command',choices=('curate','refresh','curation-status','curation-step','open-curated'))
+    parser.add_argument('--run')
     parser.add_argument('--scope',choices=ROUTES,default='all')
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
@@ -714,7 +738,7 @@ if __name__=='__main__':
     args=parser.parse_args()
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
-                     args.review_step,args.focus,args.criterion,args.resume))
+                     args.review_step,args.focus,args.criterion,args.resume,args.run))
     except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

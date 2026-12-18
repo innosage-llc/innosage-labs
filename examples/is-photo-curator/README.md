@@ -71,7 +71,7 @@ Reply with a number to start, for example `2, organize the Guilin trip folder on
 
 To browse without new AI review, say **“2, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or “review photos and videos separately”.
 
-[Resume or diagnose a review](docs/reliable-curation.md). If chat ended before verification, select the same folder and ask to continue the unfinished review. Choose **导出诊断** in the progress page or feedback menu to save a local ZIP. If the page is offline, send `$is-photo-curator export diagnostics`. Inspect it before sharing.
+[Resume or diagnose a review](docs/reliable-curation.md). When preparation finishes, the assistant waits for the first inspection report. With no task claimed, the page shows the wait after 30 seconds, offers **复制继续指令** at one minute and suggests diagnostics at two minutes. If the original chat ended, select the same folder and paste the copied instruction. Choose **导出诊断** in the progress page or feedback menu to save a local ZIP. If the page is offline, send `$is-photo-curator export diagnostics`. Inspect it before sharing.
 
 [Live checklist and timing report](docs/live-event-preview.md#live-checklist-and-timing-report). Expand any phase under the assistant. After verification, choose **查看本轮用时报告** on the calendar. Elapsed times include waiting between reports.
 
