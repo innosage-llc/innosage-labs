@@ -7,23 +7,24 @@ import java.util.List;
 public final class TimelineTest {
     static void check(boolean pass, String rule) { if (!pass) throw new AssertionError(rule); }
 
+    private static final long LIMIT = SessionTimeline.CAPTURE_LIMIT_MS;
     private static void writerAdmission() throws Exception {
         var tasks = new CameraDeadline.WriterTasks();
-        var clock = new java.util.concurrent.atomic.AtomicLong(295_000);
+        var clock = new java.util.concurrent.atomic.AtomicLong(LIMIT - 5000);
         var before = new CameraDeadline(clock.get());
         check(!tasks.start(before, clock::get, remaining -> {
-            clock.set(300_001);
+            clock.set(LIMIT + 1);
             before.stop();
             return () -> { throw new AssertionError("submitted after pre-start cutoff"); };
         }), "a cut at the last preparation boundary prevents start");
 
-        clock.set(295_000);
+        clock.set(LIMIT - 5000);
         var delayed = new CameraDeadline(clock.get());
         var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         var wrote = new java.util.concurrent.atomic.AtomicBoolean();
         var serviced = new java.util.concurrent.CountDownLatch(1);
         check(tasks.start(delayed, clock::get, budget -> {
-            if (budget == 5000) clock.set(299_000);
+            if (budget == 5000) clock.set(LIMIT - 1000);
             return () -> {
                 check(budget <= 1000, "a slow preparation cannot leave the old five-second budget");
                 tasks.execute(() -> {
@@ -31,7 +32,7 @@ public final class TimelineTest {
                     serviced.countDown();
                 });
                 // CameraX has queued activation; start has not returned a handle.
-                clock.set(300_001);
+                clock.set(LIMIT + 1);
                 delayed.stop();
                 return () -> cancelled.set(true);
             };
@@ -44,11 +45,11 @@ public final class TimelineTest {
         var queued = new CameraDeadline(1);
         var stops = new java.util.concurrent.atomic.AtomicInteger();
         var drained = new java.util.concurrent.CountDownLatch(1);
-        clock.set(295_000);
+        clock.set(LIMIT - 5000);
         check(tasks.start(queued, clock::get, budget -> () -> stops::incrementAndGet),
                 "a pending writer has a timely handle");
         check(!queued.closed() && stops.get() == 0, "attached while still in budget");
-        clock.set(300_000);
+        clock.set(LIMIT);
         tasks.execute(() -> {
             if (stops.get() != 1) wrote.set(true);
             drained.countDown();
@@ -63,7 +64,7 @@ public final class TimelineTest {
 
     private static void micEvidence() {
         var input = new SessionTimeline.MicEvidence();
-        check(!input.included(300_000), "failed startup with only padding cannot save a black take");
+        check(!input.included(LIMIT), "failed startup with only padding cannot save a black take");
         input.accept(0, 0);
         check(!input.included(1000), "empty reads are not mic input");
         input.accept(SessionTimeline.captureSamples(500), 960);
@@ -73,13 +74,24 @@ public final class TimelineTest {
 
     public static void main(String[] args) throws Exception {
         micEvidence();
-        check(CameraDeadline.remaining(0) == 300_000 && CameraDeadline.remaining(295_000) == 5000
-                && CameraDeadline.remaining(305_000) == 0, "resume uses only the original remaining budget");
+        check(LIMIT == 90 * 60_000L && SessionTimeline.captureMillis(61 * 60_000L) == 61 * 60_000L,
+                "a one-hour mic take must not be silently truncated");
+        for (int bits = 0; bits < 32; bits++) {
+            check(SessionTimeline.keepLiveMicOnLock((bits & 1)!=0, (bits & 2)!=0, (bits & 4)!=0,
+                    (bits & 8)!=0, (bits & 16)!=0) == (bits == 31),
+                    "every lock condition is required (Home, mute, permission denial and pending start must fail closed)");
+        }
+        check(SessionTimeline.exportReserve(3600_000, true) > 10_000_000_000L
+                && SessionTimeline.exportReserve(3600_000, false) < 400_000_000L
+                && SessionTimeline.exportReserve(Long.MAX_VALUE,true) == SessionTimeline.exportReserve(LIMIT,true),
+                "bounded and mode-specific on-disk export reserve");
+        check(CameraDeadline.remaining(0) == LIMIT && CameraDeadline.remaining(LIMIT - 5000) == 5000
+                && CameraDeadline.remaining(LIMIT + 5000) == 0, "resume uses only the original remaining budget");
         var stopped = new java.util.concurrent.CountDownLatch(1);
         var stale = new java.util.concurrent.atomic.AtomicBoolean();
-        var old = CameraDeadline.arm(299_500, () -> stale.set(true));
+        var old = CameraDeadline.arm((LIMIT - 500), () -> stale.set(true));
         old.cancel(false);
-        var now = CameraDeadline.arm(299_965, stopped::countDown);
+        var now = CameraDeadline.arm((LIMIT - 35), stopped::countDown);
         // Hold the caller (the UI callback thread) through the deadline.
         now.get(2, java.util.concurrent.TimeUnit.SECONDS);
         check(stopped.getCount() == 0 && old.isCancelled() && !stale.get(),
@@ -92,18 +104,18 @@ public final class TimelineTest {
         lateHandle.stop();
         check(stopCalls.get() == 1, "a late handle after Pause must stop immediately and exactly once");
         var expiry = new CameraDeadline(10);
-        expiry.attach(stopCalls::incrementAndGet, 300_008);
+        expiry.attach(stopCalls::incrementAndGet, (LIMIT + 8));
         check(expiry.closed() && stopCalls.get() == 2, "late start after deadline needs no UI callback");
-        var running = new CameraDeadline(299_960);
+        var running = new CameraDeadline(LIMIT - 40);
         var cut = new java.util.concurrent.CountDownLatch(1);
-        running.attach(cut::countDown, 299_965);
+        running.attach(cut::countDown, (LIMIT - 35));
         check(cut.await(2, java.util.concurrent.TimeUnit.SECONDS) && running.closed(),
                 "pre-armed deadline stops the attached writer on a blocked UI");
         // Start dispatched at 360ms, UI receives it only after the full duration.
-        var delayed = SessionTimeline.capturedClip(new File("delayed"), 360, 300_010, 300_530);
-        check(delayed != null && delayed.startMs == 360 && delayed.endMs == 300_000,
+        var delayed = SessionTimeline.capturedClip(new File("delayed"), 360, (LIMIT + 10), (LIMIT + 530));
+        check(delayed != null && delayed.startMs == 360 && delayed.endMs == LIMIT,
                 "queued Start retains real footage up to the elapsed deadline");
-        check(SessionTimeline.capturedClip(new File("late"), 300_010, 500, 300_510) == null,
+        check(SessionTimeline.capturedClip(new File("late"), (LIMIT + 10), 500, (LIMIT + 510)) == null,
                 "a timestamp beyond the cut cannot authorize even one picture");
 
         var entry = new CameraGate();
@@ -122,11 +134,11 @@ public final class TimelineTest {
         writerAdmission();
         var a = new SessionTimeline.Segment(new File("a.mp4"), 20, 4000);
         var b = new SessionTimeline.Segment(new File("b.mp4"), 8000, 11990);
-        for (long cutMs : new long[] { Long.MAX_VALUE, 300_000 }) {
+        for (long cutMs : new long[] { Long.MAX_VALUE, LIMIT }) {
             // Even when failure has caused the UI to stamp a cut, or the
             // callback runs after the deadline, it cannot become a skip.
             for (var failure : List.of(MissingCause.START_FAILED, MissingCause.STORAGE_FAILED, MissingCause.FINALIZE_FAILED)) {
-                for (long delivered : new long[] { 299_999, 300_001 }) {
+                for (long delivered : new long[] { (LIMIT - 1), (LIMIT + 1) }) {
                     check(SessionTimeline.missingSegment(List.of(a), failure, 0, 0, delivered, cutMs)
                             == SessionTimeline.MissingSegment.KEEP_PRIVATE, "failed re-arm never becomes a skip: " + failure);
                 }
@@ -134,16 +146,16 @@ public final class TimelineTest {
                         == SessionTimeline.MissingSegment.KEEP_PRIVATE, "failure-induced cut is not a privacy pause");
             }
             // The 250 ms tick can run before or after the worker skips a re-arm.
-            check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, (LIMIT + 1), cutMs)
                     == SessionTimeline.MissingSegment.FINISH, "deadline skip never poisons prior footage");
-            var retained = SessionTimeline.plan(300_000, List.of(a));
+            var retained = SessionTimeline.plan(LIMIT, List.of(a));
             check(retained.get(1).file == a.file && retained.get(2).black() && retained.get(2).startMs == 4000
-                    && retained.get(2).endMs == 300_000, "retain A, with a black tail through cutoff");
-            check(SessionTimeline.missingSegment(List.of(), MissingCause.SKIPPED_BEFORE_START, 0, 0, 300_001, cutMs)
+                    && retained.get(2).endMs == LIMIT, "retain A, with a black tail through cutoff");
+            check(SessionTimeline.missingSegment(List.of(), MissingCause.SKIPPED_BEFORE_START, 0, 0, (LIMIT + 1), cutMs)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "no valid video never becomes a black success");
-            check(SessionTimeline.missingSegment(List.of(a), MissingCause.FINALIZE_FAILED, 0, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(a), MissingCause.FINALIZE_FAILED, 0, 0, (LIMIT + 1), cutMs)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "a started writer with zero valid data cannot commit");
-            check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 42, 0, 300_001, cutMs)
+            check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 42, 0, (LIMIT + 1), cutMs)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "unverified bytes cannot be treated as an empty skip");
         }
         check(SessionTimeline.missingSegment(List.of(a), MissingCause.SKIPPED_BEFORE_START, 0, 0, 5001, 5000) == SessionTimeline.MissingSegment.PAUSED,
@@ -177,7 +189,7 @@ public final class TimelineTest {
                     "mute supersedes the in-flight read");
             check(!SessionTimeline.failedLiveRead(count, firstBlock, 40, true, true),
                     "Stop supersedes the in-flight read");
-            check(!SessionTimeline.failedLiveRead(count, firstBlock, 300_000, true, false),
+            check(!SessionTimeline.failedLiveRead(count, firstBlock, LIMIT, true, false),
                     "expiry discards an in-flight read");
         }
         check(!SessionTimeline.failedLiveRead(960, firstBlock, 40, true, false)
@@ -191,15 +203,15 @@ public final class TimelineTest {
         check(speechMarker == -1 && SessionTimeline.livePcmContinuous(SessionTimeline.captureSamples(2020), 2040),
                 "never place speech at 20 ms after a two-second stall; an explicit re-arm anchors at 2020 ms");
         check(!SessionTimeline.requestedCut(6000, Long.MAX_VALUE) && !SessionTimeline.requestedCut(6000, 6001)
-                && SessionTimeline.requestedCut(6000, 6000) && SessionTimeline.requestedCut(300_000, Long.MAX_VALUE),
+                && SessionTimeline.requestedCut(6000, 6000) && SessionTimeline.requestedCut(LIMIT, Long.MAX_VALUE),
                 "source-inactive requires a pre-existing cut or deadline, not a later error callback");
-        var noStart = SessionTimeline.emptyFinalization(true, true, -1, 300_001, Long.MAX_VALUE);
+        var noStart = SessionTimeline.emptyFinalization(true, true, -1, (LIMIT + 1), Long.MAX_VALUE);
         check(noStart == MissingCause.CANCELLED_PENDING
-                && SessionTimeline.missingSegment(List.of(a), noStart, 0, 0, 300_002, Long.MAX_VALUE)
+                && SessionTimeline.missingSegment(List.of(a), noStart, 0, 0, (LIMIT + 2), Long.MAX_VALUE)
                     == SessionTimeline.MissingSegment.FINISH
-                && SessionTimeline.missingSegment(List.of(a), noStart, 1, 0, 300_002, Long.MAX_VALUE)
+                && SessionTimeline.missingSegment(List.of(a), noStart, 1, 0, (LIMIT + 2), Long.MAX_VALUE)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE
-                && SessionTimeline.missingSegment(List.of(), noStart, 0, 0, 300_002, Long.MAX_VALUE)
+                && SessionTimeline.missingSegment(List.of(), noStart, 0, 0, (LIMIT + 2), Long.MAX_VALUE)
                     == SessionTimeline.MissingSegment.KEEP_PRIVATE, "retain prior clip only after proven empty cancellation");
         check(SessionTimeline.emptyFinalization(true, true, -1, 6500, 6400) == MissingCause.CANCELLED_PENDING
                 && SessionTimeline.emptyFinalization(true, true, 6100, 6500, 6400) == MissingCause.FINALIZE_FAILED

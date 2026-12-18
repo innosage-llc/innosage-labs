@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import {
-  Alert, AppState, Linking, PermissionsAndroid, Pressable, StatusBar,
+  Alert, AppState, Linking, PermissionsAndroid, Platform, Pressable, StatusBar,
   StyleSheet, Text, View, useWindowDimensions, type ViewProps,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +26,7 @@ type Snapshot = {
   preview: boolean;
   cameraBusy: boolean;
   note: string;
+  stopReason?: string;
   warning: string;
   canRetry: boolean;
   committedId: string | null;
@@ -121,6 +122,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           setReadyMic(true);
           setSelected(false);
           onSaved.current(clip);
+          if (value.stopReason) Alert.alert('Recording saved', value.stopReason);
         }
       }
       if (!value.canRetry) retryDeferred.current = false;
@@ -282,6 +284,14 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           (await PermissionsAndroid.request(mic)) !== PermissionsAndroid.RESULTS.GRANTED) {
         setReadyMic(false);
         setNotice('Microphone access is off. Turn on the camera to record silent video.');
+        return;
+      }
+      // Android already declares this permission for Recorder audio. No recording
+      // has started. If declined, keep foreground recording available and fail closed on lock.
+      if (Number(Platform.Version) >= 33 && AppState.currentState === 'active' &&
+          !(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) &&
+          (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) !== PermissionsAndroid.RESULTS.GRANTED) {
+        setNotice('Lock-screen audio needs recording notifications. Keep Recorder open or enable notifications in Settings.');
       }
     });
   }
@@ -348,7 +358,8 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       <View style={live ? styles.innerStop : styles.innerRecord} />
     </Pressable>
     <Text style={styles.floatLabel}>{live ? 'Stop & save' : 'Record'}</Text>
-    {!live && <Text style={styles.statusCaption}>Up to 5 min</Text>}
+    {!live && <Text style={styles.statusCaption}>Up to 90 min · space permitting</Text>}
+    {!live && readyMic && !cameraOff && <Text style={styles.statusCaption}>Mic can continue on screen lock</Text>}
   </View>;
   const cameraToggle = <Floating
     label={cameraOff ? (live ? 'Resume camera' : 'Open camera') : cameraClosing ? 'Closing…' : live ? 'Pause camera' : 'Turn camera off'}
@@ -371,7 +382,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           : 'Mic is off. No picture or sound is being captured.'}</Text>
         <Text style={[styles.privacyCopy, { fontSize: 13 }]}>This part of the video will be black.</Text>
       </> : cameraOff ? <Text style={styles.privacyCopy}>{readyMic
-        ? 'Record with sound and a black picture, or turn on the camera.'
+        ? 'Record with sound and a black picture, or turn on the camera. With recording notifications on, locking keeps the mic on; switching apps pauses it.'
         : 'Turn on the camera or mic to record.'}</Text> : null}
   </View> : null;
   const displayNote = notice || (live ? snapshot.warning : snapshot.note);
@@ -384,7 +395,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
       {saving ? 'Saving video…' : 'Couldn’t save the video'}
     </Text>
     <Text style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>
-      {saving ? 'Finishing one MP4 on this device. Library opens when it’s saved.'
+      {saving ? [snapshot.stopReason, 'Finishing one MP4 on this device. Library opens when it’s saved.'].filter(Boolean).join(' ')
         : snapshot.canRetry ? 'This take is still on this device and hasn’t been added to Library.'
           : 'No new recording was added to Library.'}
     </Text>
