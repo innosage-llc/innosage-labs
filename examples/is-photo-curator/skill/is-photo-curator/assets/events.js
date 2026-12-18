@@ -173,6 +173,11 @@
     const heading=top((state.roots?.[0]||'选片台').split(/[\\/]/).pop());
     heading.append(link('全部照片  '+np,deskUrl(),'ev-outline'));
     if(nv)heading.append(link('全部视频  '+nv,deskUrl(true),'ev-outline'));
+    if(model.report && window.curationTiming){
+      const report=el('div','pc-times');
+      window.curationTiming(report,model.report);
+      main.append(report);
+    }
     const search=el('input','ev-search');
     search.type='search';search.placeholder='搜索日期、事件或文件名';search.value=filter;
     search.setAttribute('aria-label',search.placeholder);heading.append(search);

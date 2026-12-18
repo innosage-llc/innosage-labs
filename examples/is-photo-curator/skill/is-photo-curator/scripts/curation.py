@@ -32,9 +32,65 @@ def load():
     return journal.load(STATE) if STATE.is_file() else {}
 
 
+def timing_key(state):
+    """One foreground interval at a time. A report describes activity, never CPU use."""
+    status = state['status']
+    if status in ('ready', 'blocked', 'paused', 'checking'):
+        return status
+    rows = state['rows']
+    clip = state.get('clip') or {}
+    if status == 'preparing':
+        for name in ('sound', 'preview', 'poster', 'scan'):
+            if rows.get(name, {}).get('status') == 'running':
+                action = clip.get('stage') if name in ('preview', 'sound') else None
+                return name + '/' + (action or 'general')
+        return 'prepare/general'
+    if clip.get('stage') == 'review':
+        return 'videos/' + (clip.get('task') or 'general')
+    if state.get('photo'):
+        return 'photos/' + state['photo']['step']
+    for name in ('photos', 'videos', 'events'):
+        if rows.get(name, {}).get('status') == 'running':
+            return name + '/general'
+    return 'review/general'
+
+
+def record_timing(state, now):
+    if not event_mode(state):
+        return
+    key = timing_key(state)
+    previous = state.get('timing')
+    if not previous:
+        # A completed legacy run has no measured interval to close on reopen.
+        if key == 'ready':
+            return
+        start = min(state['started'], now)
+        previous = dict(active='unknown', since=start, totals={})
+    old = previous['active']
+    if old == key:
+        return
+    if old == 'ready':
+        # Reopening verified results cannot bill idle time to a later review.
+        previous = dict(active='unknown', since=now, totals={})
+        old = 'unknown'
+    since = previous['since']
+    totals = dict(previous['totals'])
+    delta = max(0, now - since)
+    if delta and (old != 'unknown' or delta >= 1):
+        totals[old] = totals.get(old, 0) + delta
+    # Aggregation order is first occurrence. Preserve recency explicitly across reloads.
+    recent = [old] + [name for name in previous.get('recent', []) if name != old]
+    state['timing'] = dict(active=key, since=max(now, since), totals=totals,
+                           recent=[name for name in recent if name in totals])
+
+
 def publish(state, force=True):
     now = time.time()
     if force or now - state.get('updated', 0) >= .45:
+        try:
+            record_timing(state, now)
+        except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+            state.pop('timing', None)
         state['updated'] = now
         context._write(STATE, state)
 
@@ -374,8 +430,15 @@ def summary(s,pending=None):
         if until>now and row['status']=='running' and s['status'] not in ('paused','blocked'):
             out['estimated_seconds_left']=max(1,round(until-now))
         rows[name]=out
+    elapsed = now - s['started']
+    timing = s.get('timing')
+    if s['status'] == 'ready' and isinstance(timing, dict) and timing.get('active') == 'ready':
+        totals = timing.get('totals')
+        if isinstance(totals, dict) and all(isinstance(v, (int, float)) and 0 <= v < float('inf')
+                                            for v in totals.values()):
+            elapsed = sum(totals.values())
     report=dict(status=s['status'],counts=s['counts'],steps=rows,
-                elapsed_seconds=max(0,int(now-s['started'])),audio_gaps=s.get('audio_gaps',{}))
+                elapsed_seconds=max(0,int(elapsed)),audio_gaps=s.get('audio_gaps',{}))
     if pending is not None:
         report['pending']=pending
     print(json.dumps(report,ensure_ascii=False),flush=True)
@@ -588,6 +651,9 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                     pending=inspect(s,final=True)
         else:
             with operations.exclusive(HERE):
+                if command=='open-curated' and event_mode(s) and s['status']!='ready':
+                    s['status']='checking'
+                    publish(s)
                 pending=inspect(s,final=command=='open-curated')
         if pause:
             s['status']='paused'

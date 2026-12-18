@@ -56,7 +56,7 @@ body{background:#f6f9f7;color:#192e23}
  const estimate=secs=>secs<60?Math.max(5,Math.ceil(secs/5)*5)+' 秒':Math.ceil(secs/60)+' 分钟';
  const finished=r=>['ready','limited'].includes(r?.status);
  const busy=r=>r?.status==='running';
- let stopped=false, activity;
+ let stopped=false, activity, lastSnapshot;
 
  // The launcher owns this inventory. Follow it without creating a review
  // receipt or loading the playback editor before the first progress paint.
@@ -98,7 +98,7 @@ body{background:#f6f9f7;color:#192e23}
     const panel=ref('prep').querySelector('.panel');
     const details=make('details','ac-details','');
     details.append(make('summary','','查看各阶段进度'),ref('steps'),ref('totals'));
-    panel.append(details);
+    panel.append(make('div','pc-times',''),details);
     activity=window.eventActivity(ref('prep'),panel,run);
   }
   if(!complete)activity?.refresh();
@@ -148,6 +148,12 @@ body{background:#f6f9f7;color:#192e23}
   ref('phase').textContent=title;
   document.title=title+' · '+s.folder+' · InnoSage';
   ref('steps').replaceChildren(...list);
+  if(activity&&s.timing&&window.curationTiming){
+    const host=ref('prep').querySelector('.pc-times');
+    window.curationTiming(host,s,stale||waitingForClip);
+    ref('prep').querySelector('.ac-details').hidden=true;
+    host.after(ref('totals'));
+  }
   const extras=[[c.screenshots,' 张截图'],[c.screen,' 条录屏'],[c.uncertain,' 项待确认']]
     .filter(([v])=>v).map(([v,t])=>v+t);
   ref('totals').textContent=extras.length?'单独列出 '+extras.join('、'):'';
@@ -191,7 +197,14 @@ body{background:#f6f9f7;color:#192e23}
     const data=await res.json();
     if(data.run!==run)throw Error();
     draw(data);
-  }catch{activity?.progress(null,'等待连接本机选片台',{mode:'hold'});ref('notice').textContent='暂时连不上本机选片台，正在重试…';ref('timing').textContent='等待更新'}
+    lastSnapshot=data;
+  }catch{
+    activity?.progress(null,'等待连接本机选片台',{mode:'hold',reconnecting:true});
+    ref('notice').textContent='正在重试，以下为上次收到的进度。';
+    ref('timing').textContent='';
+    if(activity&&lastSnapshot?.timing&&window.curationTiming)
+      window.curationTiming(ref('prep').querySelector('.pc-times'),lastSnapshot,true);
+  }
   finally{clearTimeout(timer);if(!stopped)setTimeout(poll,1300)}
  }
  poll();
