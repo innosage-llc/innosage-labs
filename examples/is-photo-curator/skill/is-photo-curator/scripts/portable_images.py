@@ -1,6 +1,6 @@
 """Image previews and numbered contact sheets on Windows."""
 import json
-from platform_io import Path
+from platform_io import Path, staged_file
 import struct
 
 
@@ -84,8 +84,7 @@ def grids(state, folder):
                 sheet.paste(image, (x + (360 - image.width) // 2, y + (258 - image.height) // 2))
             name = Path(item['path']).name[:42]
             draw.text((x + 8, y + 273), f'{start + pos + 1} · {name}', fill='black')
-        sheet.save(folder / f'grid-{start // 16 + 1:02d}.jpg', quality=85)
-    index = folder / 'index.json'
-    staged = index.with_suffix('.tmp')
-    staged.write_text(json.dumps(mapping, ensure_ascii=False), encoding='utf-8')
-    staged.replace(index)
+        with staged_file(folder / f'grid-{start // 16 + 1:02d}.jpg') as staged:
+            sheet.save(staged, 'JPEG', quality=85)
+    with staged_file(folder / 'index.json') as staged:
+        staged.write_text(json.dumps(mapping, ensure_ascii=False), encoding='utf-8')

@@ -19,8 +19,28 @@ _pool = threading.BoundedSemaphore(2)
 
 
 @lru_cache(maxsize=512)
-def _color(source, size, stamp):
-    info, _ = media._tracks(source)
+def _source_video(source, device, inode, size, stamp, changed):
+    # Only source stream metadata. Never reuse verification of an encoded output.
+    return media._tracks(source)[0]
+
+
+_probe_lock = threading.Lock()
+
+
+@lru_cache(maxsize=512)
+def _profile(*identity):
+    info = _source_video(*identity)
+    return _color(info), media.is_sdr(info)
+
+
+def _lookup(source, read):
+    # Concurrent first frames share the same probe and HDR capability check.
+    with _probe_lock:
+        st = source.stat()
+        return read(source, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _color(info):
     if info.get('color_transfer') in media._HDR:
         media.require_hdr_filters()
         return media._to_sdr(info)
@@ -30,28 +50,24 @@ def _color(source, size, stamp):
     return ''
 
 
-@lru_cache(maxsize=512)
-def _hlg(source, size, stamp):
-    return media._tracks(source)[0].get('color_transfer')=='arib-std-b67'
-
-
 def is_hlg(source):
-    st=source.stat()
-    return _hlg(source, st.st_size, st.st_mtime_ns)
+    return _lookup(source, _source_video).get('color_transfer')=='arib-std-b67'
 
 
 def conversion(source):
-    stat = source.stat()
-    return _color(source,stat.st_size,stat.st_mtime_ns)
+    return _lookup(source, _profile)[0]
 
 
-def filters(source, width):
-    color = conversion(source)
+def _filters(color, width):
     shape = f'scale={width}:{width}:force_original_aspect_ratio=decrease:force_divisible_by=2'
     # Preserve the 10-bit base layer through resizing. Transform before 8-bit output.
     if color:
         return shape+','+color, media._SDR_TAGS
     return shape+',format=yuv420p', []
+
+
+def filters(source, width):
+    return _filters(conversion(source), width)
 
 
 def encode(source, target, width=1280, seek=None, span=None, audio=True):
@@ -76,8 +92,9 @@ def encode(source, target, width=1280, seek=None, span=None, audio=True):
 
 
 def still(source, target, at, width=960):
-    vf, tags = filters(source,width)
-    if tags or media.is_sdr(media._tracks(source)[0]):
+    color, sdr = _lookup(source, _profile)
+    vf, tags = _filters(color,width)
+    if tags or sdr:
         vf += ',scale=iw:ih:in_color_matrix=bt709:out_color_matrix=bt601:out_range=full'
     media._run(['ffmpeg','-nostdin','-v','error','-threads','2','-filter_threads','2',
                 *media._LOCAL_INPUT,'-ss',str(at),'-i',os.fspath(source),'-map','0:V:0',

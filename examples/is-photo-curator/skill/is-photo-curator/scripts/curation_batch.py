@@ -11,7 +11,47 @@ import video_review as vr
 import workflow
 
 
-def resolve(state, number, inspect):
+def selection_status(item, entry):
+    old = item.get('discovery', {})
+    protected = bool(old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
+                     or item.get('save_excerpts') or item.get('feedback_text'))
+    saved = (old.get('key') == entry['plan'] and old.get('context_key') == entry['key']
+             and bool(old.get('retention', {}).get('reason')))
+    return saved, protected
+
+
+def video_task(key, item, entry, audio):
+    """Describe evidence and one submission. No paths to originals, notes or transcripts."""
+    clip = dict(id=item['id'], duration=item['analysis']['duration'],
+                audio_enabled=bool(audio and entry.get('audio')))
+    if key == 'visual':
+        clip.update(grid=['video-grids'], index='video-grids/index.json')
+        shape = dict(decisions=[dict(recommendation='keep or review', event='title',
+                     reason='time and visible evidence', highlight='object with frame evidence or null',
+                     highlight_note='why this highlight or none')])
+    elif key == 'selection':
+        clip.update(grid=['video-grids','--retention'], index='video-retention/index.json',
+                    detail=['video-context','detail',item['id'],'START','END'])
+        if clip['audio_enabled']:
+            clip['context'] = ['video-context','show',item['id']]
+        pick = dict(at='start seconds', end='end seconds', kind='type per guide',
+                    sources=['evidence source'], reason='why', use='purpose')
+        shape = dict(context_reviews=[dict(retention=dict(mode='whole, excerpts or review', reason='why'),
+                                           picks=[pick])])
+    else:
+        saved, protected = selection_status(item, entry)
+        old = item.get('discovery') or {'picks': []}
+        clip.update(selection_saved=saved, protected=protected,
+                    picks=[dict(id=p['id'], at=p['at'], end=p['end']) for p in vr._active_picks(old)])
+        shape = dict(items=[dict(summary='whole clip summary',
+                     moments=[dict(pick='current pick ID', at='seconds inside pick', label='up to 16 chars')]
+                     if clip['picks'] else [],
+                     sections=[dict(at='start seconds', end='end seconds', speed='normal, review or fast',
+                                    label='up to 22 chars')])])
+    return dict(video=clip, submission_shape=shape)
+
+
+def resolve(state, number, inspect, *, describe=False):
     pending = inspect(state)
     key = control.instruction(state)['next_action'].get('requirement')
     claim = state.get('claim')
@@ -38,6 +78,8 @@ def resolve(state, number, inspect):
         if not vr.source_current(item):
             raise ValueError('视频已改变或不可用，请重新核对素材。')
         entry = context._context(item)
+        if describe:
+            task.update(video_task(key, item, entry, state['audio']))
         fields = dict(sha256=item['sha256'], key=entry['plan'], context_key=entry['key'],
                       revision=view['revision'])
     elif key == 'live_review':
@@ -55,7 +97,7 @@ def resolve(state, number, inspect):
 
 
 def begin(state, number, inspect, report, step, focus, criterion):
-    task, mapping, _, stamp = resolve(state,number,inspect)
+    task, mapping, _, stamp = resolve(state,number,inspect,describe=True)
     keys = task.get('ids', [])
     if focus:
         focus = [mapping[int(n)] for n in focus]
@@ -80,11 +122,13 @@ def begin(state, number, inspect, report, step, focus, criterion):
         state['clip'] = clip
     if state.get('independent_review') is True and task['requirement'] != 'finish':
         task['review_token'] = stamp[:16]
+        if 'submission_shape' in task:
+            task['submission_shape']['review_token'] = task['review_token']
         task['instruction'] += (' Reinspect this batch independently. Never reuse prior decision files. '
                                 'Include review_token as a top-level JSON string in the new file.')
     return dict(run=state['run'], number=number, requirement=task['requirement'],
                 numbers=list(mapping), may_finish=False,
-                **{k:task[k] for k in ('artifact','items','guide','instruction','review_token') if k in task})
+                **{k:task[k] for k in ('artifact','items','guide','instruction','review_token','video','submission_shape') if k in task})
 
 
 def check_photos(payload, mapping):

@@ -67,7 +67,11 @@
 
 ## 5. 智能速览
 
-完成画面和对白复核后，根据当前选段制作速览。先读本机 `video-state` 的 revision 和实际勾选、手调及移除状态。用 `show ID` 取现有 key，结合已看过的画面和获准查看的原声证据，写入 `overview "本机批次 JSON 绝对路径"`。这一步可以单独更新已手调的视频，无需重新提交精选。示例只说明格式。
+分批复核时，`curation-begin` 返回的 `video.grid` 是启动器参数，`video.index` 相对于 `.photo-curator`。按 `video.id` 找到对应行并实际看图。只在本轮授权范围内用 `video.context` 查看线索，`audio_enabled=false` 时不要读取旧原声记录。按需用 `video.detail` 补看高清画面。
+
+收到 overview 时，上一条 selection 若有 `accepted_batch` 就已保存。按当前 `video.picks` 的编号和起止秒数写 moments。`selection_saved=true` 且 picks 为空也是有效判断，提交空 moments，仍需总结全片并分段。`protected=true` 时保留手调和勾选。直接按 `submission_shape` 提交 items，不查 revision，不重交精选。速览应结合实际证据覆盖从 0 到 `video.duration` 的时间线。
+
+**仅手动流程**。完成画面和对白复核后，根据当前选段制作速览。先读本机 `video-state` 的 revision 和实际勾选、手调及移除状态。用 `show ID` 取现有 key，结合已看过的画面和获准查看的原声证据，写入 `overview "本机批次 JSON 绝对路径"`。这一步可以单独更新已手调的视频，无需重新提交精选。示例只说明格式。
 
 ```json
 {"revision":1,"items":[{"id":"VIDEO_ID","context":"CURRENT_CONTEXT_KEY","summary":"按时间交代发生了什么以及最值得回看的互动。","moments":[{"pick":"D1","at":4.8,"label":"回头招手"}],"sections":[{"at":0,"end":2,"speed":"fast","label":"等待入场"},{"at":2,"end":8,"speed":"normal","label":"回应招呼"},{"at":8,"end":12,"speed":"review","label":"走远后回望"}]}]}

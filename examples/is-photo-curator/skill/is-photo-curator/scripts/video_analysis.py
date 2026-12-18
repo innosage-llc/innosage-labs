@@ -1,4 +1,5 @@
 """Build disposable video previews and conservative local comparison evidence."""
+from concurrent.futures import ThreadPoolExecutor
 import itertools
 import json
 import math
@@ -146,15 +147,25 @@ def analyze(path, directory):
     times = frame_times(metadata['duration'], cuts)
     slots = [None]*len(times)
     vp.step('frames', frames=slots.copy(), times=times)
-    for index, at in enumerate(times):
+
+    def sample(pair):
+        index, at = pair
         out = directory / f'{index:02}.jpg'
         try:
             extract_frame(path, out, at)
-            frames.append({'at': at, 'file': out.name, 'signature': frame_signature(out)})
-            slots[index] = index
-            vp.step('frames', frames=slots.copy())
+            return {'at': at, 'file': out.name, 'signature': frame_signature(out)}
         except (OSError, ValueError, subprocess.SubprocessError):
             out.unlink(missing_ok=True)
+            return None
+
+    # Only independent stills of this clip overlap. Publish in timestamp order
+    # from the coordinator and join before either playback encode starts.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for index, frame in enumerate(pool.map(sample, enumerate(times))):
+            if frame:
+                frames.append(frame)
+                slots[index] = index
+                vp.step('frames', frames=slots.copy())
     if not frames:
         raise ValueError('无法从影片读取关键帧')
     duration = metadata['duration']

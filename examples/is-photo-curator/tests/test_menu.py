@@ -27,6 +27,60 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout.strip().splitlines()[-1])
 
+    def test_resume_repairs_failed_and_missing_previews_before_first_claim(self):
+        d = self.desk
+        d.state.unlink()
+        run = self.menu(2)['run']
+        state = journal.load(d.state)
+        first, second = state['items']
+        first.update(error='missing preview helper', selection=False, user_modified=True)
+        first.pop('preview')
+        for item in state['items']:
+            (d.runtime/'previews'/(item['id']+'.jpg')).unlink()
+        journal.save(d.state, state)
+        index = d.runtime/'grids'/'index.json'
+        journal.save(index, [dict(number=1, id=second['id'], path=second['path'])])
+        self.assertEqual(self.menu(2)['run'], run)
+        restored = journal.load(d.state)['items']
+        self.assertNotIn('error', restored[0])
+        self.assertFalse(restored[0]['selection'])
+        self.assertTrue(restored[0]['user_modified'])
+        for item in restored:
+            self.assertEqual(item['sha256'], journal.digest(item['path']))
+            self.assertTrue((d.runtime/'previews'/(item['id']+'.jpg')).stat().st_size)
+            self.assertIsNone(item['recommendation'])
+        page = index.parent/'grid-01.jpg'
+        for damage in ('partial index', 'missing page'):
+            if damage == 'partial index':
+                journal.save(index, journal.load(index)[:1])
+            else:
+                page.unlink()
+            self.assertEqual(self.menu(2)['run'], run)
+            self.assertEqual(len(journal.load(index)), 2)
+            self.assertGreater(page.stat().st_size, 0)
+        result = subprocess.run([*self.cli, 'curation-step', '--run', run, '--no-open'],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        task = json.loads(result.stdout.splitlines()[-1])['task']
+        self.assertEqual(task['requirement'], 'photos')
+        self.assertEqual(task['number'], 1)
+        page.unlink()
+        self.assertEqual(self.menu(2)['run'], run)
+        result = subprocess.run([*self.cli, 'curation-step', '--run', run, '--no-open'],
+                                text=True, capture_output=True, timeout=30, check=True)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1])['task']['number'], 2)
+
+    def test_failed_decode_blocks_without_making_a_visual_decision(self):
+        d = self.desk
+        d.state.unlink()
+        (d.root/'broken.jpg').write_bytes(b'unreadable')
+        self.menu(2, error='1 张照片缺少预览')
+        self.assertEqual(journal.load(self.progress)['status'], 'blocked')
+        broken = next(i for i in journal.load(d.state)['items'] if i.get('error'))
+        self.assertIsNone(broken['recommendation'])
+        self.assertFalse(broken.get('analysis_unavailable'))
+        self.assertNotIn(broken['id'], [e['id'] for e in journal.load(d.runtime/'grids'/'index.json')])
+
     def test_bound_tasks_reject_stale_duplicate_or_unseen_cells(self):
         d = self.desk
         d.state.unlink()
@@ -66,6 +120,7 @@ class MenuTest(unittest.TestCase):
         journal.save(path,dict(events=[dict(daily=True,title='Study',summary='Two samples',
             scenes=[dict(numbers=[1,2],advice='Keep both colours')])]))
         receipt = command('submit',3,path)
+        self.assertEqual(receipt['accepted_batch'],dict(run=run,number=3,requirement='events'))
         self.assertTrue(receipt['may_finish'])
         self.assertEqual(receipt['verification']['run'],run)
         self.assertEqual(journal.load(self.progress)['submitted'],3)
@@ -117,6 +172,45 @@ class MenuTest(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('不匹配',result.stderr)
         self.assertEqual(self.desk.state.read_bytes(),before)
+
+    def test_guided_clip_receipt_and_empty_selection(self):
+        self.desk.video()
+        run = self.menu(2)['run']
+        flags = ['--run',run,'--no-open']
+        def call(*args):
+            out = subprocess.check_output([*self.cli,*args], text=True,timeout=60)
+            return json.loads(out.splitlines()[-1])
+        response = call('curation-step',*flags)
+        path = self.desk.runtime/'batch.json'
+        for key, field in [('visual','decisions'),('selection','context_reviews'),('overview','items')]:
+            task = response['task']
+            self.assertEqual(task['requirement'],key)
+            options = [*flags,'--batch',str(task['number'])]
+            packet = call('curation-begin',*options)
+            clip = packet['video']
+            self.assertEqual(task['ids'],[clip['id']])
+            self.assertEqual(list(packet['submission_shape']),[field])
+            if key == 'visual':
+                call(*clip['grid'])
+                row = dict(recommendation='review',event='Glance',reason='Look at 00:08',
+                           highlight=None,highlight_note='Check the exchange')
+            elif key == 'selection':
+                call(*clip['grid'])
+                row = dict(retention=dict(mode='review',reason='Check the whole exchange'),picks=[])
+            else:
+                self.assertTrue(clip['selection_saved'])
+                self.assertEqual(clip['picks'],[])
+                self.assertEqual(packet['submission_shape']['items'][0]['moments'],[])
+                row = dict(summary='Two figures',moments=[],
+                           sections=[dict(at=0,end=clip['duration'],speed='normal',label='Glance')])
+            journal.save(path,{field:[row]})
+            response = call('curation-submit',*options,path)
+            self.assertEqual(response['accepted_batch'],dict(run=run,number=task['number'],requirement=key))
+            self.assertFalse(response['may_finish'])
+            recovered = call('curation-step',*flags)
+            self.assertNotIn('accepted_batch',recovered)
+            self.assertEqual(recovered['task']['number'],response['task']['number'])
+        self.assertEqual(response['task']['requirement'],'events')
 
     def test_non_review_numbers_never_start_a_scan(self):
         for number in (3, 4, 5):

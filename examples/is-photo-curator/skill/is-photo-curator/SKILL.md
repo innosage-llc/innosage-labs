@@ -23,7 +23,8 @@ For **处理成片要求** with a 12-character code, go directly to [the open mo
    - **Before opening the evidence**, call `curation-begin --run RUN --batch N` as its own operation. View the returned artifact now. Use its numbers directly. Never hand-copy media IDs or wait until submission to report the work.
    - If `independent_review` is true, revisit the evidence for each pending batch. Reuse previews and frames only. Never recycle previous decision files. When `curation-begin` returns `review_token`, include that exact string at the top level of the new JSON.
    - Judge the actual evidence. Call `curation-submit --run RUN --batch N decisions.json`. For `finish` resolve group and scene checks first and omit the file. [Payloads and recovery](references/curate.md#执行循环).
-   - **The response already contains the next task. Begin it immediately** until verified. If busy or recovering a lost response, return to step 2. Never wait for the user between batches.
+   - Video tasks include `video` and `submission_shape`. Inspect authorized evidence, replace every placeholder with typed judgments per the guide. For `overview` use current pick IDs and times, even when there are zero picks. Never look up a revision or resubmit an accepted selection.
+   - `accepted_batch` confirms that batch only. **The response already contains the next task. Begin it immediately** until verified. If busy or recovering a lost response, return to step 2. Never wait for the user between batches.
 4. Finish only after fresh verification returns `may_finish=true`, same-run passed verification and zero pending. Respect explicit stops and view-only requests. For genuine blockers report remaining work and a safe recovery action. See [the action loop](references/curate.md#执行循环).
 
 ## 筛选并交付 · Curate first
