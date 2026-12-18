@@ -1,5 +1,8 @@
 """Coordinate an explicit review, keeping the decision UI closed until publication."""
 import argparse
+import os
+import curation_control as control
+import curation_diagnostics as diagnostics
 import json
 import secrets
 import subprocess
@@ -91,6 +94,10 @@ def publish(state, force=True):
             record_timing(state, now)
         except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
             state.pop('timing', None)
+        try:
+            diagnostics.transition(HERE, state, timing_key(state), now)
+        except Exception:
+            pass  # The progress receipt and review are independent of telemetry.
         state['updated'] = now
         context._write(STATE, state)
 
@@ -280,6 +287,7 @@ def inspect(s, final=False):
     s['status'] = 'blocked' if any(k in pending for k in ('preview','stale_photo','live_audio','context')) else 'review'
     if not pending:
         s['status'] = 'ready' if final else 'checking'
+    control.record_requirements(s, pending, final)
     return pending
 
 def event_mode(s):
@@ -421,7 +429,7 @@ def prepare(s, reveal=None):
     return inspect(s)
 
 
-def summary(s,pending=None):
+def summary(s,pending=None, *, busy=False):
     now=time.time()
     rows={}
     for name,row in s['rows'].items():
@@ -439,6 +447,9 @@ def summary(s,pending=None):
             elapsed = sum(totals.values())
     report=dict(status=s['status'],counts=s['counts'],steps=rows,
                 elapsed_seconds=max(0,int(elapsed)),audio_gaps=s.get('audio_gaps',{}))
+    report.update(control.instruction(s, busy))
+    if report['completed']:
+        report['verification'] = s['verification']
     if pending is not None:
         report['pending']=pending
     print(json.dumps(report,ensure_ascii=False),flush=True)
@@ -563,7 +574,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                 raise ValueError('请先核对工作台的整理状态。')
             if not no_open and (event_mode(current) or current['rows']['scan']['status']=='ready'):
                 show_review(current)
-            summary(current)
+            summary(current, busy=True)
             return 0
         if command not in ('curation-status','refresh') or pause or working:
             raise
@@ -571,7 +582,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
             current=load()
             if not current:
                 raise ValueError('进度正在初始化。')
-            summary(current)
+            summary(current, busy=True)
         return 0
 
 
@@ -584,7 +595,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
         if desk=='events' and (scope!='all' or standalone):
             desk='split'
         s=dict(run=secrets.token_hex(12), scope=scope, desk=desk, audio=audio, status='preparing',
-               started=now, rows={}, counts={}, folder=HERE.parent.name)
+               started=now, rows={}, counts={}, folder=HERE.parent.name,
+               skill_revision=os.environ.get('PC_SKILL_REVISION'))
         step(s,'scan',0,0,'running')
         with operations.exclusive(HERE):
             if resume:

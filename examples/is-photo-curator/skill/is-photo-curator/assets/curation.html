@@ -33,6 +33,11 @@ body{background:#f6f9f7;color:#192e23}
 @keyframes rotate{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#prep .running .symbol{animation:none}}
 @media(max-width:465px){#prep li{font-size:14px;column-gap:6px}#prep .state{font-size:12px}#prep #percent{font-size:19px}#prep p{font-size:13px}}
+#prep .pc-support{width:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px}
+#prep .pc-support [hidden]{display:none}
+#prep .pc-support span{color:#895020}
+#prep .pc-support button{cursor:pointer;font:inherit;background:none;padding:5px 0;color:#24583e;border:0;text-decoration:underline;text-underline-offset:3px}
+#prep #pc-export{margin-left:auto}
 </style>
 <main id="prep">
  <div class="panel">
@@ -43,6 +48,11 @@ body{background:#f6f9f7;color:#192e23}
   <ul id="steps"></ul>
   <p id="totals"></p>
   <p id="notice" role="alert"></p>
+  <div class="pc-support">
+   <span id="pc-attention" role="status"></span>
+   <button type="button" id="pc-copy" hidden>复制继续指令</button>
+   <button type="button" id="pc-export" title="仅下载步骤、用时和错误代码，不含素材、文件名或对话">导出诊断</button>
+  </div>
  </div>
  <p id="caption">完成后自动打开选片台，原件留在原位。</p>
 </main>
@@ -58,6 +68,27 @@ body{background:#f6f9f7;color:#192e23}
  const busy=r=>r?.status==='running';
  let stopped=false, activity, lastSnapshot;
 
+ let disconnected=false;
+ ref('pc-export').onclick=()=>window.pcDiagnostics.download();
+ ref('pc-copy').onclick=async()=>{
+   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选，沿用本轮范围、授权和已有选择，直到核验完成。';
+   try{
+     await navigator.clipboard.writeText(prompt);
+     window.pcDiagnostics.record('copied');
+     ref('pc-copy').textContent='已复制，请粘贴到原文件夹的对话中';
+   }catch{window.prompt('复制到原文件夹的对话中',prompt)}
+ };
+ function attention(s){
+   if(disconnected)window.pcDiagnostics.record('restored');
+   disconnected=false;
+   const age=Math.floor(s.now-(s.operation_at??s.clip?.changed??s.updated));
+   const waiting=['review','checking'].includes(s.status)&&age>=240;
+   ref('pc-attention').textContent=waiting?
+     (s.status==='checking'?'等待最终核验':'等待 AI 复核更新')+' · '+Math.floor(age/60)+' 分钟未收到新操作。如对话已结束，可继续本轮。':
+     s.status==='blocked'?'本轮受阻，可导出诊断。':'';
+   ref('pc-copy').hidden=!waiting;
+   if(!waiting)ref('pc-copy').textContent='复制继续指令';
+ }
  // The launcher owns this inventory. Follow it without creating a review
  // receipt or loading the playback editor before the first progress paint.
  if(run===null){
@@ -89,6 +120,7 @@ body{background:#f6f9f7;color:#192e23}
  }
 
  function draw(s){
+  attention(s);
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
   // A status query can refresh the run timestamp without a new review report.
@@ -199,6 +231,10 @@ body{background:#f6f9f7;color:#192e23}
     draw(data);
     lastSnapshot=data;
   }catch{
+    disconnected=true;
+    window.pcDiagnostics.record('disconnected');
+    ref('pc-attention').textContent='';
+    ref('pc-copy').hidden=true;
     activity?.progress(null,'等待连接本机选片台',{mode:'hold',reconnecting:true});
     ref('notice').textContent='正在重试，以下为上次收到的进度。';
     ref('timing').textContent='';

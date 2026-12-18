@@ -53,7 +53,9 @@
   const inboxBtn = button('反馈 Beta', () => inbox(), 'fb-inbox');
   const hint = node('div', 'fb-hint', '点击素材或 AI 判断写批注');
   hint.append(button('退出批注', () => setMode(false)));
-  menu.panel.append(modeBtn,inboxBtn);
+  const diagnostics = button('导出诊断', () => window.pcDiagnostics.download(), 'fb-diagnostics');
+  diagnostics.title = '下载本机的步骤、用时和错误代码，不含照片、文件名或对话。';
+  menu.panel.append(modeBtn,inboxBtn,diagnostics);
   toolbar.append(menu.container, hint);
   header.append(toolbar);
   const alert = node('div', 'fb-alert');

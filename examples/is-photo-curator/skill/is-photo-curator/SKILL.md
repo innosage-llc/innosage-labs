@@ -1,6 +1,6 @@
 ---
 name: is-photo-curator
-description: Start or resume Photo Curator with 1 (Classic photos) or 2 (事件整理 Beta, photos and videos grouped by event and 日常随拍). Say 照片与视频分别筛选 for separate tabs. Use 只打开 to browse. Check the installed version and GitHub commit, show the menu or features and tests, install or update, switch workbenches (切换工作台), or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander on macOS and Windows. Review duplicates, Live Photos, videos and screen recordings with local previews, optional local transcription, timed dialogue, sound and visual evidence. Offer smart playback, audiovisual bookmarks, reversible filing and workbench feedback (处理工作台反馈). Browse 精选素材库, export selections (导出精选集), and create movies (一键成片, 回忆电影, 精彩集锦, 原声日记, 一句话补充, 处理成片要求).
+description: Export local diagnostics (导出选片诊断). Start or resume Photo Curator with 1 (Classic photos) or 2 (事件整理 Beta, photos and videos grouped by event and 日常随拍). Say 照片与视频分别筛选 for separate tabs. Use 只打开 to browse. Check the installed version and GitHub commit, show the menu or features and tests, install or update, switch workbenches (切换工作台), or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander on macOS and Windows. Review duplicates, Live Photos, videos and screen recordings with local previews, optional local transcription, timed dialogue, sound and visual evidence. Offer smart playback, audiovisual bookmarks, reversible filing and workbench feedback (处理工作台反馈). Browse 精选素材库, export selections (导出精选集), and create movies (一键成片, 回忆电影, 精彩集锦, 原声日记, 一句话补充, 处理成片要求).
 ---
 
 # is-photo-curator
@@ -8,6 +8,12 @@ description: Start or resume Photo Curator with 1 (Classic photos) or 2 (事件�
 The photo, video and highlights views show the original InnoSage mark and wordmark in the local header. The embedded logo requires no network access.
 
 For **处理成片要求** with a 12-character code, go directly to [the open movie dialog](references/movie-brief.md). Use the existing local session. Do not restart it.
+
+## Completion rule · 筛选任务必须跟进到底
+
+- **导出选片诊断 / export diagnostics** only → use the [platform launcher](references/platforms.md) with `diagnostics` on the selected folder and return the local ZIP path. Never launch a review, restart, upload or read chat history for this request.
+- For **1**, **2**, separate review or **继续当前文件夹未完成的事件筛选**, follow [the action loop](references/curate.md#执行循环). Keep the original folder, mode and privacy choices. After every result take the next action in this turn. Follow a running command until it exits. When rejoining a busy worker, repeat `curation-wait --timeout 60 --run RUN` while busy. A timeout, a live service or previews at 2/25 call for a progress update only. Local preparation cannot perform your AI review.
+- **不得以「后台会继续」结束筛选。** 实际复核、提交、核验。Only report success on a fresh result for this run with `may_finish=true` and matching passed verification. If unable to proceed, explain what remains and how to resume. Honor explicit stops, browse-only requests and recovery boundaries.
 
 ## 筛选并交付 · Curate first
 

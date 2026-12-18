@@ -27,6 +27,10 @@ async function check(){
     const menu2=()=>JSON.parse(cli('curate','--menu','2','--no-open'));
     const prepared=menu2();
     assert.equal(prepared.status,'review');
+    assert.equal(prepared.may_finish,false);
+    assert.equal(prepared.next_action.type,'review_photo_batch');
+    const follow=()=>JSON.parse(cli('curation-next','--run',prepared.run));
+    assert.equal(follow().next_action.type,'review_photo_batch');
     await page.locator('.ac-card').first().waitFor();
     const url=cli('events','--no-open');
     assert.equal(url,page.url());
@@ -109,7 +113,12 @@ async function check(){
     await page.locator('.ac-card').filter({hasText:'Colour study'}).waitFor();
     assert.equal(JSON.parse(cli('curation-status')).status,'checking');
     await page.locator('.ac-card').first().click();
-    assert.equal(JSON.parse(cli('open-curated','--no-open')).status,'ready');
+    assert.equal(follow().next_action.type,'verify');
+    const receipt=JSON.parse(cli('open-curated','--no-open'));
+    assert.equal(receipt.status,'ready');
+    assert.equal(receipt.verification.run,prepared.run);
+    assert.equal(receipt.may_finish,true);
+    assert.equal(follow().verification.pending_count,0);
     await page.getByText('准备完成，关闭预览后继续筛选本组。').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.ev-trail').waitFor();

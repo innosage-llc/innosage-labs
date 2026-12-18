@@ -71,6 +71,8 @@ Reply with a number to start, for example `2, organize the Guilin trip folder on
 
 To browse without new AI review, say **“2, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or “review photos and videos separately”.
 
+[Resume or diagnose a review](docs/reliable-curation.md). If chat ended before verification, select the same folder and ask to continue the unfinished review. Choose **导出诊断** in the progress page or feedback menu to save a local ZIP. If the page is offline, send `$is-photo-curator export diagnostics`. Inspect it before sharing.
+
 [Live checklist and timing report](docs/live-event-preview.md#live-checklist-and-timing-report). Expand any phase under the assistant. After verification, choose **查看本轮用时报告** on the calendar. Elapsed times include waiting between reports.
 
 [Follow a photo comparison](docs/live-event-preview.md#following-a-photo-comparison). The assistant holds the reported pair in order and looks at each photo in turn. A batch overview shows a contact sheet. The gesture illustrates the comparison and cannot reveal where a model is looking.

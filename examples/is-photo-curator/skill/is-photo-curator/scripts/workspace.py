@@ -1,5 +1,8 @@
 """Set up a self-contained local runtime for the current photo workspace."""
 import argparse
+import tempfile
+import curation_control as control
+import curation_diagnostics as diagnostics
 import hashlib
 import json
 import os
@@ -18,14 +21,14 @@ from platform_io import (APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, P
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
 MODULES = (
-    'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
+    'curation_control.py', 'curation_diagnostics.py', 'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py', 'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift', 'movie_cover.swift',
     'video_context.py', 'video_waveform.py', 'video_screen.py', 'screen_ocr.ps1', 'screen_ocr.swift',
     'video_detail.py', 'video_ambience.py', 'video_speech.py',
     'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('activity.js', 'activity.css', 'curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
+ASSETS = ('diagnostics.js', 'activity.js', 'activity.css', 'curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
           'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
           'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
@@ -285,6 +288,12 @@ def main():
     status.add_argument('--pause', action='store_true')
     status.add_argument('--working', nargs='+', metavar='MEDIA_ID')
     sub.add_parser('open-curated').add_argument('--no-open', action='store_true')
+    for name in ('curation-next', 'curation-wait'):
+        follow = sub.add_parser(name)
+        follow.add_argument('--run', help='Reject a change of run')
+        if name == 'curation-wait':
+            follow.add_argument('--timeout', type=int, default=60)
+    sub.add_parser('diagnostics')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('start', 'next', 'events'):
         entry = sub.add_parser(command)
@@ -310,6 +319,12 @@ def main():
     args = parser.parse_args()
     if args.command == 'curate' and args.menu and (args.scope or args.desk):
         parser.error('--menu selects both desk and scope')
+    if args.command == 'curation-wait' and not 1 <= args.timeout <= 300:
+        parser.error('--timeout must be 1–300 seconds')
+    runtime = None
+    started = time.monotonic()
+    result = 1
+    mismatch = False
     try:
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
@@ -319,73 +334,108 @@ def main():
             from workflow import status
             status(runtime_for(args.root, create=False))
             return 0
-        runtime = runtime_for(args.root)
-        if args.command in ('curate','curation-status','open-curated'):
-            start(runtime,False,quiet=True)
-            flags = []
-            if args.command == 'curate':
-                desk, scope = MENU[args.menu] if args.menu else (args.desk or 'events', args.scope or 'all')
-                flags = ['--scope', scope, '--desk', desk]
-                if args.menu:
-                    flags.append('--resume')
-            for flag in ('no_open','visual_only','pause'):
-                if getattr(args, flag, False):
-                    flags.append('--'+flag.replace('_','-'))
-            if getattr(args, 'working', None):
-                flags.extend(['--working', *args.working])
-            if args.command == 'curation-status':
-                if args.review_step:
-                    flags.extend(['--review-step', args.review_step])
-                if args.focus:
-                    flags.extend(['--focus', *args.focus])
-                if args.criterion:
-                    flags.extend(['--criterion', args.criterion])
-            return curation(runtime,args.command,*flags)
-        if args.command == 'feedback':
-            # Execute trusted installed code against the existing local desk.
-            from feedback import main as review_feedback
-            return review_feedback(runtime, args.args)
-        if args.command in ('start', 'next', 'events'):
-            start(runtime, not args.no_open, next_desk=args.command == 'next',
-                  events=args.command == 'events', view_results=getattr(args, 'view_results', False))
-        elif args.command == 'event-plan':
-            start(runtime, False)
-            extra = [os.fspath(args.batch.resolve())] if args.batch else []
-            result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'event_desk.py'),
-                                    *extra], cwd=runtime)
-            return reviewed(runtime,result) if args.batch else result
-        elif args.command == 'video-context':
-            start(runtime, False)
-            extra = args.args
-            if len(extra) >= 2 and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') and not extra[1].startswith('-'):
-                # Resolve the batch from the launch directory before changing cwd.
-                extra[1] = os.fspath(Path(extra[1]).resolve())
-            result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'video_context.py'),
-                                    *extra], cwd=runtime)
-            return reviewed(runtime,result) if extra and extra[0] in ('apply','review-speech','review-live','overview') else result
-        elif args.command == 'video-grids':
-            start(runtime, False)
-            mode = '--retention' if args.retention else '--discover' if args.discover else '--grids'
-            return subprocess.call([sys.executable, '-B', os.fspath(runtime / 'video_review.py'),
-                                    mode, *(args.extra or [])], cwd=runtime)
-        elif args.command == 'video-review':
-            start(runtime, False)
-            extra = [str(args.analysis_batch.resolve())] if args.analysis_batch else []
-            result = subprocess.call([sys.executable, os.fspath(runtime / 'video_review.py'), *extra], cwd=runtime)
-            url = service_url(runtime)
-            if result == 0 and not args.no_open:
-                webbrowser.open(url + '?video=1')
-            return reviewed(runtime,result)
-        else:
-            workflow = runtime / 'workflow.py'
-            if not workflow.is_file():
-                raise RuntimeError('请先启动审核台。')
-            extra = [args.batch] if args.command == 'apply-review' else []
-            result = subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
-            return reviewed(runtime,result) if args.command in ('apply-review','finish') else result
+        observe = args.command in ('curation-next','curation-wait','diagnostics')
+        runtime = runtime_for(args.root, create=not observe)
+        if observe:
+            if not runtime.is_dir():
+                raise ValueError('没有可接续的工作台。')
+            stamp = runtime / 'package.revision'
+            mismatch = is_link(stamp) or not stamp.is_file() or stamp.read_text() != revision()
+            if args.command == 'diagnostics':
+                data = diagnostics.bundle(runtime, mismatch=mismatch, probe_tools=True)
+                with tempfile.NamedTemporaryFile(prefix='Photo-Curator-Diagnostics-', suffix='.zip',
+                                                 delete=False) as out:
+                    out.write(data)
+                print(out.name)
+                return 0
+            if mismatch:
+                raise RuntimeError(UPGRADE_WAIT)
+            report = control.follow(runtime, getattr(args, 'timeout', 0), args.run)
+            if report['status'] == 'changed':
+                runtime = None  # Never append an old wait to the replacement run.
+            print(json.dumps(report))
+            result = 0
+            return result
+        receipt = PACKAGE / '.innosage-labs-revision'
+        if args.command == 'curate' and receipt.is_file() and not is_link(receipt):
+            with receipt.open(encoding='utf-8', errors='replace') as f:
+                os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
+        result = dispatch(args, runtime)
+        return result
     except (OSError, ValueError, RuntimeError) as error:
+        mismatch = str(error) == UPGRADE_WAIT
         print(str(error), file=sys.stderr)
         return 1
+    finally:
+        if runtime is not None:
+            operation = 'working' if getattr(args, 'working', None) else args.command
+            diagnostics.command(runtime, operation, started, result, mismatch)
+
+
+def dispatch(args, runtime):
+    if args.command in ('curate','curation-status','open-curated'):
+        start(runtime,False,quiet=True)
+        flags = []
+        if args.command == 'curate':
+            desk, scope = MENU[args.menu] if args.menu else (args.desk or 'events', args.scope or 'all')
+            flags = ['--scope', scope, '--desk', desk]
+            if args.menu:
+                flags.append('--resume')
+        for flag in ('no_open','visual_only','pause'):
+            if getattr(args, flag, False):
+                flags.append('--'+flag.replace('_','-'))
+        if getattr(args, 'working', None):
+            flags.extend(['--working', *args.working])
+        if args.command == 'curation-status':
+            if args.review_step:
+                flags.extend(['--review-step', args.review_step])
+            if args.focus:
+                flags.extend(['--focus', *args.focus])
+            if args.criterion:
+                flags.extend(['--criterion', args.criterion])
+        return curation(runtime,args.command,*flags)
+    if args.command == 'feedback':
+        # Execute trusted installed code against the existing local desk.
+        from feedback import main as review_feedback
+        return review_feedback(runtime, args.args)
+    if args.command in ('start', 'next', 'events'):
+        start(runtime, not args.no_open, next_desk=args.command == 'next',
+              events=args.command == 'events', view_results=getattr(args, 'view_results', False))
+    elif args.command == 'event-plan':
+        start(runtime, False)
+        extra = [os.fspath(args.batch.resolve())] if args.batch else []
+        result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'event_desk.py'),
+                                *extra], cwd=runtime)
+        return reviewed(runtime,result) if args.batch else result
+    elif args.command == 'video-context':
+        start(runtime, False)
+        extra = args.args
+        if len(extra) >= 2 and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') and not extra[1].startswith('-'):
+            # Resolve the batch from the launch directory before changing cwd.
+            extra[1] = os.fspath(Path(extra[1]).resolve())
+        result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'video_context.py'),
+                                *extra], cwd=runtime)
+        return reviewed(runtime,result) if extra and extra[0] in ('apply','review-speech','review-live','overview') else result
+    elif args.command == 'video-grids':
+        start(runtime, False)
+        mode = '--retention' if args.retention else '--discover' if args.discover else '--grids'
+        return subprocess.call([sys.executable, '-B', os.fspath(runtime / 'video_review.py'),
+                                mode, *(args.extra or [])], cwd=runtime)
+    elif args.command == 'video-review':
+        start(runtime, False)
+        extra = [str(args.analysis_batch.resolve())] if args.analysis_batch else []
+        result = subprocess.call([sys.executable, os.fspath(runtime / 'video_review.py'), *extra], cwd=runtime)
+        url = service_url(runtime)
+        if result == 0 and not args.no_open:
+            webbrowser.open(url + '?video=1')
+        return reviewed(runtime,result)
+    else:
+        workflow = runtime / 'workflow.py'
+        if not workflow.is_file():
+            raise RuntimeError('请先启动审核台。')
+        extra = [args.batch] if args.command == 'apply-review' else []
+        result = subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
+        return reviewed(runtime,result) if args.command in ('apply-review','finish') else result
     return 0
 
 

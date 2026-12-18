@@ -101,6 +101,8 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 只想浏览时说 **「2，只打开」**。首次打开会建立清单，可按需点击「生成本地预览」。选 1 或「照片与视频分别筛选」 时也可加「只打开」。
 
+[接续筛选与排查问题](docs/reliable-curation.md) · 如果对话在核验前结束，在同一素材目录输入 `$is-photo-curator 继续当前文件夹未完成的事件筛选`。排查问题时，先在进度页或「反馈」中选择「导出诊断」。页面离线时可输入 `$is-photo-curator 导出选片诊断`。诊断包保存在本机，分享前请先检查。
+
 [整理进度与用时](docs/live-event-preview.md#live-checklist-and-timing-report) · 助手下方会展开当前阶段，显示已上报的动作和累计用时。核验后可在日历点击「查看本轮用时报告」。用时包括等待，无法据此推算模型计算时间。
 
 [跟随助手对照照片](docs/live-event-preview.md#following-a-photo-comparison) · 助手按上报顺序举起两张照片，依次看向左侧和右侧。整批查看时展示缩略图网格。目光和扫描线用来演示对照过程，无法反映模型内部的注意力。

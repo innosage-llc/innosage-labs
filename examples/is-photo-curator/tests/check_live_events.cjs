@@ -51,7 +51,7 @@ async function check(){
         const changed=Date.now()/1000-age;
         const working=[id,(3).toString(16).padStart(20,'0')];
         const clip={id,number:1,stage:'review',duration:14,changed,frames:[0,null,2]};
-        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working,status,updated:Date.now()/1000,clip}));
+        fs.writeFileSync(progress+'.new',JSON.stringify({...data,working,status,operation_at:changed,updated:Date.now()/1000,clip}));
         fs.renameSync(progress+'.new',progress);
       };
       review(130);
@@ -72,7 +72,19 @@ async function check(){
       assert.equal(await page.locator('.ac-counter').innerText(),fixed);
       assert.equal(await page.locator('.ac-stage.holding').count(),0);
       assert.doesNotMatch(await page.locator('.ac-cards').innerText(),/等待继续/);
+      await page.locator('#pc-copy').waitFor();
+      await page.route('**/curation-progress**',route=>route.abort());
+      await page.locator('#notice').filter({hasText:'正在重试'}).waitFor();
+      assert.equal(await page.locator('#pc-copy').isVisible(),false);
+      await page.unroute('**/curation-progress**');
+      await page.locator('#pc-copy').waitFor();
+      const download=page.waitForEvent('download');
+      await page.locator('#pc-export').click();
+      const diagnostic=await download;
+      assert.match(diagnostic.suggestedFilename(),/^Photo-Curator-Diagnostics-.*\.zip$/);
+      assert.equal(await diagnostic.failure(),null);
       review(275,'paused');
+      await page.locator('#pc-copy').waitFor({state:'hidden'});
       await page.locator('.ac-stage.holding:not(.review-batch)').waitFor();
       assert.equal(await page.locator('.ac-video').isVisible(),false);
       report(7,35);
@@ -110,7 +122,7 @@ async function check(){
     await page.locator('.ev-trail').waitFor();
     assert(new URL(page.url()).searchParams.has('event'));
     assert.deepEqual(errors,[]);
-    assert.deepEqual(writes,phase==='display'?['video/begin']:[]);
+    assert.deepEqual(writes,phase==='display'?['video/begin']:['diagnostics']);
   }finally{await browser.close()}
 }
 check().catch(e=>{console.error(e);process.exitCode=1});
