@@ -29,7 +29,7 @@ ASSETS = ('activity.js', 'activity.css', 'curation.html', 'events.js', 'events.c
           'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
           'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
-MENU = {'1': ('classic', 'photos'), '4': ('split', 'all'), '5': ('events', 'all')}
+MENU = {'1': ('classic', 'photos'), '2': ('events', 'all'), 'split': ('split', 'all')}
 
 
 def runtime_for(root, *, create=True):
@@ -272,7 +272,7 @@ def main():
     parser.add_argument('--root', type=Path, default=Path.cwd())
     sub = parser.add_subparsers(dest='command', required=True)
     prepare = sub.add_parser('curate')
-    prepare.add_argument('--menu', choices=MENU, help='Start or resume a numbered review')
+    prepare.add_argument('--menu', choices=MENU, help='Start or resume a review by number or split mode')
     prepare.add_argument('--scope', choices=('all','photos','videos'))
     prepare.add_argument('--desk',choices=('events','classic','split'))
     prepare.add_argument('--visual-only', action='store_true')

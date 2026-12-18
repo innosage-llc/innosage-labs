@@ -27,6 +27,11 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout.strip().splitlines()[-1])
 
+    def test_non_review_numbers_never_start_a_scan(self):
+        for number in (3, 4, 5):
+            self.menu(number, '--menu')
+        self.assertFalse(self.progress.exists())
+
     def test_classic_reuses_completed_photos_and_split_includes_video(self):
         d = self.desk
         d.video()
@@ -37,7 +42,7 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(journal.load(self.progress)['desk'], 'classic')
         self.assertEqual(self.menu(1)['pending'], {})
         self.assertEqual(d.state.read_bytes(), before)
-        split = self.menu(4)
+        split = self.menu('split')
         self.assertEqual(journal.load(self.progress)['desk'], 'split')
         self.assertEqual(split['counts']['videos'], 2)
         self.assertIn('selection', split['pending'])
@@ -48,7 +53,7 @@ class MenuTest(unittest.TestCase):
     def test_new_folder_resume_pause_and_rejoin_while_locked(self):
         d = self.desk
         d.state.unlink()
-        first = self.menu(5)
+        first = self.menu(2)
         self.assertEqual(first['status'], 'review')
         self.assertEqual(len(first['pending']['photos']), 2)
         self.assertTrue(first['pending']['events'])
@@ -56,15 +61,15 @@ class MenuTest(unittest.TestCase):
         self.assertTrue(run)
         before = d.state.read_bytes()
         subprocess.check_output([*self.cli, 'curation-status', '--pause'])
-        self.assertEqual(self.menu(5)['pending'], first['pending'])
+        self.assertEqual(self.menu(2)['pending'], first['pending'])
         self.assertEqual(journal.event_run(d.runtime), run)
         self.assertEqual(d.state.read_bytes(), before)
         progress = journal.load(self.progress)
         progress['status'] = 'preparing'
         journal.save(self.progress, progress)
         with workspace.file_lock(d.runtime / 'curation.lock'):
-            self.assertEqual(self.menu(5)['status'], 'preparing')
-            self.menu(4, '另一项任务')
+            self.assertEqual(self.menu(2)['status'], 'preparing')
+            self.menu('split', '另一项任务')
             self.assertEqual(journal.load(self.progress), progress)
 
     def test_changed_inventory_needs_new_review(self):
@@ -80,7 +85,7 @@ class MenuTest(unittest.TestCase):
         d = self.desk
         state = journal.load(d.state)
         state.update(status='organized', current_round='existing')
-        for layout, same, other in [(None,1,5), ('unified-v1',5,4)]:
+        for layout, same, other in [(None,1,2), ('unified-v1',2,'split')]:
             state.update(archive_layout=layout)
             journal.save(d.state, state)
             self.menu(other, '一键还原')

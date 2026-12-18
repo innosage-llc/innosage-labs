@@ -124,4 +124,7 @@ inspect_target
 [ "$action" = reuse ] || fail 'Could not verify the installed skill.'
 printf '\nVerified %s/SKILL.md and bundled runtime.\n' "$target"
 printf 'Photo Curator %.7s · https://github.com/innosage-llc/innosage-labs/commit/%s\n\n' "$revision" "$revision"
-sed -n '/^| Option |/,/^$/p' "$target/SKILL.md"
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+    zh*) sed -n '/^| 选项 |/,/^直接回复数字/p' "$target/SKILL.md" ;;
+    *) sed -n '/^| Option |/,/^Reply with a number/p' "$target/SKILL.md" ;;
+esac

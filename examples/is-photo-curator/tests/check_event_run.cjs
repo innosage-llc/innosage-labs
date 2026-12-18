@@ -24,13 +24,13 @@ async function check(){
     const page=await context.newPage(), calendar=base+'?next=1&events=1';
     await page.goto(calendar);
     await page.locator('.ev-title').first().waitFor();
-    const menu5=()=>JSON.parse(cli('curate','--menu','5','--no-open'));
-    const prepared=menu5();
+    const menu2=()=>JSON.parse(cli('curate','--menu','2','--no-open'));
+    const prepared=menu2();
     assert.equal(prepared.status,'review');
     await page.locator('.ac-card').first().waitFor();
     const url=cli('events','--no-open');
     assert.equal(url,page.url());
-    assert.equal(menu5().status,'review');
+    assert.equal(menu2().status,'review');
     assert.equal(cli('events','--no-open'),url);
     await page.reload();
     await page.locator('.ac-card').first().waitFor();
@@ -113,7 +113,7 @@ async function check(){
     await page.getByText('准备完成，关闭预览后继续筛选本组。').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.ev-trail').waitFor();
-    assert.equal(menu5().status,'ready');
+    assert.equal(menu2().status,'ready');
     assert.equal(cli('events','--no-open'),calendar);
     assert.equal(JSON.parse(cli('curation-status')).status,'ready');
     await page.goto(calendar);
