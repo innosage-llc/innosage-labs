@@ -34,7 +34,13 @@ public final class LockedMicService extends Service {
         var lease = new Lease(stop, lost, unlock, dismiss);
         pending = lease;
         try {
-            context.startForegroundService(new Intent(context, LockedMicService.class).putExtra("lease", lease.key));
+            // Called only by the resumed Recorder activity. An immediate Stop/Mute/Home can
+            // retire the lease before onStartCommand runs. A foreground-service *launch*
+            // would still owe Android a promotion for that canceled request, even if the
+            // service stops itself. Use an ordinary visible-activity start instead: only
+            // a current lease promotes to a microphone FGS, synchronously in onStartCommand.
+            if (context.startService(new Intent(context, LockedMicService.class)
+                    .putExtra("lease", lease.key)) == null) { pending = null; return null; }
             return lease;
         } catch (RuntimeException unavailable) {
             pending = null; return null;

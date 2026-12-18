@@ -87,7 +87,8 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     }
 
     private void armLockMic() {
-        if (!foreground || lockMic != null) return;
+        if (!foreground || lockMic != null ||
+                !host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) return;
         lockMic = LockedMicService.request(host, this::finishRecording, this::lostLockMic, () -> {
             // Unlock can return to another activity. A resumed Recorder can keep an
             // already-live mic. A background app never reacquires or retains it on unlock.
