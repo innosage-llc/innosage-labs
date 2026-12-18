@@ -71,6 +71,28 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(journal.load(self.progress)['submitted'],3)
         command('submit',3,path,error=True)
 
+    def test_changed_photo_evidence_preserves_saved_state(self):
+        d = self.desk
+        d.state.unlink()
+        run = self.menu(2)['run']
+        task = json.loads(subprocess.check_output([*self.cli,'curation-step','--run',run]))['task']
+        flags = ['--run',run,'--batch',str(task['number']),'--no-open']
+        subprocess.check_output([*self.cli,'curation-begin',*flags])
+        before = d.state.read_bytes()
+        path = d.runtime/'result.json'
+        journal.save(path,dict(decisions=[dict(numbers=[1,2],keep=True,reason='Two warm colours')]))
+        sheet = d.runtime/'grids'/'grid-01.jpg'
+        original = sheet.read_bytes()
+        for source in (sheet, d.root/'p0.jpg'):
+            with self.subTest(source=source.name):
+                source.write_bytes(b'changed')
+                result = subprocess.run([*self.cli,'curation-submit',*flags,path],
+                                        text=True,capture_output=True,timeout=30)
+                self.assertNotEqual(result.returncode,0,result.stdout)
+                self.assertEqual(before,d.state.read_bytes())
+                self.assertEqual(journal.load(self.progress).get('submitted',0),0)
+                sheet.write_bytes(original)
+
     def test_begun_video_preserves_clock_and_rejects_wrong_clip(self):
         self.desk.video()
         run = self.menu(2)['run']

@@ -35,7 +35,9 @@ def resolve(state, number, inspect):
     elif key in ('visual','selection','overview'):
         view = vr.read()
         item = next(i for i in view['items'] if i['id']==ids[0])
-        entry = context._current(item)
+        if not vr.source_current(item):
+            raise ValueError('视频已改变或不可用，请重新核对素材。')
+        entry = context._context(item)
         fields = dict(sha256=item['sha256'], key=entry['plan'], context_key=entry['key'],
                       revision=view['revision'])
     elif key == 'live_review':
@@ -43,7 +45,11 @@ def resolve(state, number, inspect):
         fields['keys'] = [context._cached_live(pairs[i])['key'] for i in ids]
     elif key == 'photos':
         photos = {i['id']:i for i in journal.load(vr.PHOTO_STATE)['items']}
+        if any(not vr.source_current(photos[i]) for i in ids):
+            raise ValueError('原片已改变或不可用，请重新核对素材。')
         fields['sources'] = [photos[i].get('sha256') for i in ids]
+        # The numbered index can survive replacement of the image being inspected.
+        fields['grid'] = journal.digest(task['artifact'])
     stamp = events.digest([state['run'], number, key, numbers, ids, fields])
     return task, dict(zip(numbers,ids)), fields, stamp
 

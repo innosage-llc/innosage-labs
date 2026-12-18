@@ -261,6 +261,11 @@ def start(runtime, open_browser, *, next_desk=False, events=False, view_results=
 
 
 def curation(runtime, *args):
+    # A running service can retain its original version after files on disk change.
+    for name in MODULES:
+        path = runtime / name
+        if is_link(path) or not path.is_file() or path.read_bytes() != (PACKAGE/'scripts'/name).read_bytes():
+            raise RuntimeError(UPGRADE_WAIT)
     return subprocess.call([sys.executable,'-B','-X','utf8',os.fspath(runtime/'curation.py'),*args],cwd=runtime)
 
 
@@ -372,6 +377,16 @@ def main():
             if mismatch:
                 raise RuntimeError(UPGRADE_WAIT)
             if args.command in ('curation-begin','curation-submit'):
+                current = control.snapshot(runtime)
+                if current.get('run') != args.run:
+                    print(json.dumps(dict(status='changed', completed=False, may_finish=False,
+                                          next_action=dict(type='check_workspace'))))
+                    return 0
+                if current.get('status')!='review' or current.get('claimed')!=args.batch or not current.get('claim'):
+                    raise ValueError('当前任务已改变，请核对本轮与批次。')
+                # A long inspection can outlive the desk. Rejoin before writing or
+                # handing off, then revalidate run and claim under the worker lock.
+                start(runtime,False,quiet=True)
                 flags = ['--no-open'] if args.no_open else []
                 for field in ('decisions','review_step','criterion','focus'):
                     value = getattr(args,field,None)
