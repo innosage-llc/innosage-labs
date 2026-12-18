@@ -88,6 +88,14 @@ async function check() {
     await cover(first).click();
     await page.waitForFunction(() => document.body.dataset.testFastPlayback === 'true'
       && document.body.dataset.testFirstHighlight === 'true', null, {polling: 50});
+    // On a narrow viewport the pointer can land over a player tooltip.
+    // The first Escape belongs to that layer while the player stays open.
+    const tooltip = page.locator('#pc-help[role="tooltip"]');
+    if (await tooltip.isVisible()) {
+      await page.keyboard.press('Escape');
+      await tooltip.waitFor({state:'hidden'});
+      assert(await dialog.isVisible());
+    }
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
     await page.goto(base + '?next=1&events=1');
