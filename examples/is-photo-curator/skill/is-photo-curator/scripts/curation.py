@@ -1,5 +1,9 @@
 """Coordinate an explicit review, keeping the decision UI closed until publication."""
 import argparse
+import os
+import curation_control as control
+import curation_batch as batches
+import curation_diagnostics as diagnostics
 import json
 import secrets
 import subprocess
@@ -91,6 +95,10 @@ def publish(state, force=True):
             record_timing(state, now)
         except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
             state.pop('timing', None)
+        try:
+            diagnostics.transition(HERE, state, timing_key(state), now)
+        except Exception:
+            pass  # The progress receipt and review are independent of telemetry.
         state['updated'] = now
         context._write(STATE, state)
 
@@ -280,6 +288,7 @@ def inspect(s, final=False):
     s['status'] = 'blocked' if any(k in pending for k in ('preview','stale_photo','live_audio','context')) else 'review'
     if not pending:
         s['status'] = 'ready' if final else 'checking'
+    control.record_requirements(s, pending, final)
     return pending
 
 def event_mode(s):
@@ -421,7 +430,7 @@ def prepare(s, reveal=None):
     return inspect(s)
 
 
-def summary(s,pending=None):
+def summary(s,pending=None, *, busy=False):
     now=time.time()
     rows={}
     for name,row in s['rows'].items():
@@ -439,6 +448,9 @@ def summary(s,pending=None):
             elapsed = sum(totals.values())
     report=dict(status=s['status'],counts=s['counts'],steps=rows,
                 elapsed_seconds=max(0,int(elapsed)),audio_gaps=s.get('audio_gaps',{}))
+    report.update(control.instruction(s, busy))
+    if report['completed']:
+        report['verification'] = s['verification']
     if pending is not None:
         report['pending']=pending
     print(json.dumps(report,ensure_ascii=False),flush=True)
@@ -545,13 +557,49 @@ def resume_review(s, no_open):
 
 
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
-        review_step=None, focus=None, criterion=None, resume=False):
-    if (working and command!='curation-status') or ((review_step or focus or criterion) and not working):
+        review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None):
+    if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     acquired = False
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
             acquired = True
+            if command in ('curation-step','curation-begin','curation-submit'):
+                current=load()
+                if not expected or current.get('run') != expected:
+                    print(json.dumps(dict(status='changed', completed=False, may_finish=False,
+                                          next_action=dict(type='check_workspace'))))
+                    return 0
+                if command!='curation-step':
+                    if current['status']!='review' or not batch or batch!=current.get('claimed'):
+                        raise ValueError('当前任务已改变，请核对本轮与批次。')
+                    if command=='curation-begin':
+                        with operations.exclusive(HERE):
+                            report=batches.begin(current,batch,inspect,review_report,review_step,focus,criterion)
+                            publish(current)
+                        print(json.dumps(report,ensure_ascii=False))
+                        return 0
+                    batches.submit(current,batch,decisions,inspect)
+                    for field in ('working','photo','clip','begun'):
+                        current.pop(field,None)
+                if current['status'] in ('preparing','paused','blocked'):
+                    report=control.instruction(current)
+                    if current['status']=='preparing':
+                        report['next_action']=dict(type='resume_interrupted_preparation')
+                    print(json.dumps(dict(report,status=current['status'])))
+                    return 0
+                with operations.exclusive(HERE):
+                    pending=inspect(current,final=False)
+                    if pending:
+                        report=control.claim(HERE,current,pending)
+                        publish(current)
+                        print(json.dumps(dict(report,status=current['status'], remaining=current['remaining'])))
+                        return 0
+                    if command=='curation-submit':
+                        publish(current)
+                # Use the normal final validator, including current-source checks
+                # and the existing handoff to the editable view.
+                command='open-curated'
             return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion,resume)
     except BlockingIOError:
         if command=='curate' and resume and not acquired:
@@ -563,7 +611,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                 raise ValueError('请先核对工作台的整理状态。')
             if not no_open and (event_mode(current) or current['rows']['scan']['status']=='ready'):
                 show_review(current)
-            summary(current)
+            summary(current, busy=True)
             return 0
         if command not in ('curation-status','refresh') or pause or working:
             raise
@@ -571,7 +619,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
             current=load()
             if not current:
                 raise ValueError('进度正在初始化。')
-            summary(current)
+            summary(current, busy=True)
         return 0
 
 
@@ -584,7 +632,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
         if desk=='events' and (scope!='all' or standalone):
             desk='split'
         s=dict(run=secrets.token_hex(12), scope=scope, desk=desk, audio=audio, status='preparing',
-               started=now, rows={}, counts={}, folder=HERE.parent.name)
+               started=now, rows={}, counts={}, folder=HERE.parent.name,
+               skill_revision=os.environ.get('PC_SKILL_REVISION'))
         step(s,'scan',0,0,'running')
         with operations.exclusive(HERE):
             if resume:
@@ -595,6 +644,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                 if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
                     raise ValueError('请先完成上一轮整理或还原。')
             publish(s)
+            diagnostics.command(HERE,'curate',time.monotonic(),None,expected=s['run'])
     else:
         s=load()
         if command=='refresh' and (not s or s['status'] in ('ready','preparing')):
@@ -628,6 +678,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                 publish(s)
             print(json.dumps({'working':len(keys)}))
             return 0
+        if command=='open-curated' or pause:
+            s.pop('begun',None)
         if command in ('refresh','open-curated') or pause:
             s.pop('working',None)
             s.pop('photo',None)
@@ -687,7 +739,10 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=('curate','refresh','curation-status','open-curated'))
+    parser.add_argument('command',choices=('curate','refresh','curation-status','curation-step','curation-begin','curation-submit','open-curated'))
+    parser.add_argument('--run')
+    parser.add_argument('--batch',type=int)
+    parser.add_argument('--decisions')
     parser.add_argument('--scope',choices=ROUTES,default='all')
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
@@ -702,7 +757,7 @@ if __name__=='__main__':
     args=parser.parse_args()
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
-                     args.review_step,args.focus,args.criterion,args.resume))
-    except (ValueError,TypeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
+                     args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions))
+    except (ValueError,TypeError,AttributeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

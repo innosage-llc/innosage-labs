@@ -1,6 +1,6 @@
 # Watch your events take shape
 
-Select a media folder and send `$is-photo-curator 5`. While the local desk prepares the media, browse the groups that are already available. Select a group to enlarge photos or play ready clips. Close the preview to return to the same place. When the checks finish, the desk opens for editing. No original moves until you confirm filing.
+Select a media folder and send `$is-photo-curator 2`. While the local desk prepares the media, browse the groups that are already available. Select a group to enlarge photos or play ready clips. Close the preview to return to the same place. When the checks finish, the desk opens for editing. No original moves until you confirm filing.
 
 ## What the assistant shows
 
@@ -14,9 +14,9 @@ Select a media folder and send `$is-photo-curator 5`. While the local desk prepa
 
 | Request | What you should see |
 | --- | --- |
-| `5` or `5，帮我按事件筛选这个文件夹` | Start or resume review. Watch live preparation and actual reported comparisons. Editing opens after verification. |
-| Repeat `5` | Follow the current run, resume outstanding judgments or open verified results when the inventory is unchanged. |
-| `5，只打开` on a new folder | The assistant appears during inventory. A small folder can finish before the first frame. The calendar opens for manual review. |
+| `2` or `2，帮我按事件筛选这个文件夹` | Start or resume review. Watch live preparation and actual reported comparisons. Editing opens after verification. |
+| Repeat `2` | Follow the current run, resume outstanding judgments or open verified results when the inventory is unchanged. |
+| `2，只打开` on a new folder | The assistant appears during inventory. A small folder can finish before the first frame. The calendar opens for manual review. |
 | Reopen an idle folder for viewing only | The calendar resumes immediately. “生成本地预览” means the video still needs a playback preview. “继续筛选” resumes manual choices. |
 | Choose 生成本地预览 | The calendar switches to the read-only assistant, including real video stages and sampled frames as available. Other visible calendars follow the local job. Close any open preview to return to the same event after processing. |
 | Change filing layouts | With an existing round, follow the prompt for 一键还原 and verify restoration before starting the other layout. Only the owner authorizes this action. |
@@ -25,7 +25,7 @@ An explicit viewing visit only inventories files and creates thumbnails on first
 
 ## Following a live review
 
-The skill runs `curate --menu 5` for either selection prompt and continues the pending review through verification. `events` remains the calendar launcher for explicit viewing. During a full Event Review run, an already open calendar follows the run, and option 5, a refresh or a second tab joins it. The file count describes the current step. The cards track recommendations separately from playable previews and your own decisions.
+The skill runs `curate --menu 2` for either selection prompt and continues the pending review through verification. `events` remains the calendar launcher for explicit viewing. During a full Event Review run, an already open calendar follows the run, and option 2, a refresh or a second tab joins it. The file count describes the current step. The cards track recommendations separately from playable previews and your own decisions.
 
 The assistant picks up a local thumbnail when the reported batch changes, uses the magnifier for an individual still and holds the reported pair when comparing two photos. Headphones and a waveform represent audio processing. A filmstrip represents video work. Saved recommendations can trigger a nod and checkmark. A curved flight and a brief count on the destination mark an observed change. When a card is off screen the matching destination appears beside the assistant. Scroll down for a compact progress strip and select it to return. A pause in updates leaves the last known counts visible.
 
@@ -58,7 +58,7 @@ Use the existing local progress polls and atomic inventory, review and plan snap
 ## Acceptance walkthrough
 
 1. Start a fresh mixed review on disposable media. Check the first available groups before analysis ends. Compare counts and inspect a photo without changing the selection or progress journal.
-2. Rejoin with menu 5, refresh and open a second calendar tab. Verify the same run ID, no edit controls, a working sticky progress strip and no second scan. Publish a batch and then a new event plan. Check that the cards reconcile, including after a reload. Verify that opening a group never starts a second analysis.
+2. Rejoin with menu 2, refresh and open a second calendar tab. Verify the same run ID, no edit controls, a working sticky progress strip and no second scan. Publish a batch and then a new event plan. Check that the cards reconcile, including after a reload. Verify that opening a group never starts a second analysis.
 3. Reopen a reviewed folder with older playback copies. Play a ready clip while another is pending. Interrupt the update, verify a retry is available, and check that saved selections and review evidence survive.
 4. Complete preparation with a preview open. Keep the preview visible until dismissed, then return to the relevant event. Verify editing and a saved change after reload. Check motion preferences, keyboard dismissal, narrow layouts and tab backgrounding.
 5. Measure time to first usable group separately from total processing time. Aim for feedback within two seconds, a first group within ten seconds and cached groups within three on the reference fixture. These are design goals, not completion promises.
@@ -95,7 +95,7 @@ The assistant can breathe and blink between reports. Leave the playhead, counts 
 
 ## Live checklist and timing report
 
-Start or resume Event Review with `$is-photo-curator 5` on a selected folder. Under the buddy, **整理进度** shows elapsed time, the active phase, and the most specific reported operation. Expand a previous phase for its accumulated times. Manual expansion takes precedence over automatic following. Closing the checklist or pausing motion leaves processing and timing alone.
+Start or resume Event Review with `$is-photo-curator 2` on a selected folder. Under the buddy, **整理进度** shows elapsed time, the active phase, and the most specific reported operation. Expand a previous phase for its accumulated times. Manual expansion takes precedence over automatic following. Closing the checklist or pausing motion leaves processing and timing alone.
 
 | Phase | What the time covers |
 | --- | --- |
@@ -116,7 +116,7 @@ Once verified, open **查看本轮用时报告** on the event calendar. Expand a
 
 ### Acceptance
 
-1. Start menu 5 on disposable photos and videos. Follow a playback pass, then a comparison. Confirm the file counter can stay fixed while elapsed time increases.
+1. Start menu 2 on disposable photos and videos. Follow a playback pass, then a comparison. Confirm the file counter can stay fixed while elapsed time increases.
 2. Expand a different phase, wait for a poll, refresh and join from another tab. Confirm one run, advancing totals and no duplicate work. Pause motion and check keyboard navigation.
 3. Repeat an operation, pause the task explicitly and resume. Compare aggregate durations with the local intervals. Verify skipped or limited evidence is not described as successful listening.
 4. Finish the real judgments and verification. Open the report, reload the calendar and confirm the frozen total. Reopen a legacy workspace and verify existing choices remain intact.

@@ -33,6 +33,13 @@ body{background:#f6f9f7;color:#192e23}
 @keyframes rotate{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#prep .running .symbol{animation:none}}
 @media(max-width:465px){#prep li{font-size:14px;column-gap:6px}#prep .state{font-size:12px}#prep #percent{font-size:19px}#prep p{font-size:13px}}
+#prep .pc-support{width:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px}
+#prep .pc-support [hidden]{display:none}
+#prep .pc-support span{color:#895020}
+#prep .pc-support button{cursor:pointer;font:inherit;background:none;padding:5px 0;color:#24583e;border:0;text-decoration:underline;text-underline-offset:3px}
+#prep #pc-batch{margin:10px 0;color:#27583c;font-size:14px;font-weight:600}
+#prep #pc-copy{background:#215d40;color:white;padding:8px 14px;border-radius:8px;text-decoration:none}
+#prep #pc-export{margin-left:auto}
 </style>
 <main id="prep">
  <div class="panel">
@@ -43,6 +50,12 @@ body{background:#f6f9f7;color:#192e23}
   <ul id="steps"></ul>
   <p id="totals"></p>
   <p id="notice" role="alert"></p>
+  <div id="pc-batch" class="numbers" hidden></div>
+  <div class="pc-support">
+   <span id="pc-attention" role="status"></span>
+   <button type="button" id="pc-copy" hidden>复制继续指令</button>
+   <button type="button" id="pc-export" title="仅下载步骤、用时和错误代码，不含素材、文件名或对话">导出诊断</button>
+  </div>
  </div>
  <p id="caption">完成后自动打开选片台，原件留在原位。</p>
 </main>
@@ -58,6 +71,46 @@ body{background:#f6f9f7;color:#192e23}
  const busy=r=>r?.status==='running';
  let stopped=false, activity, lastSnapshot;
 
+ let disconnected=false;
+ ref('pc-export').onclick=()=>window.pcDiagnostics.download();
+ ref('pc-copy').onclick=async()=>{
+   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。';
+   try{
+     await navigator.clipboard.writeText(prompt);
+     window.pcDiagnostics.record('copied');
+     ref('pc-copy').textContent='已复制，请粘贴到原文件夹的对话中';
+   }catch{window.prompt('复制到原文件夹的对话中',prompt)}
+ };
+ function attention(s){
+   if(disconnected)window.pcDiagnostics.record('restored');
+   disconnected=false;
+   const review=s.status==='review', checking=s.status==='checking';
+   const age=Math.max(0,Math.floor(s.now-((review||checking?
+     s.operation_at??s.clip?.changed:null)??s.updated)));
+   const quiet=review&&!s.working?.length&&!s.begun;
+   const unclaimed=quiet&&!s.claim;
+   const stale=age>=240;
+   const waiting=review&&age>=(unclaimed?60:120);
+   const parts=[];
+   if(review&&s.claim?.requirement==='photos'&&s.sheet){
+     const {page,total,count}=s.sheet;
+     parts.push((stale?'上次报告：':quiet?'已领取':'正在复核')+'第 '+page+' / '+total+' 批','本批 '+count+' 张');
+   }
+   if((review||checking)&&s.submitted_at&&s.submitted){
+     parts.push('已提交 '+s.submitted+' 批','距上次提交 '+Math.max(0,Math.floor(s.now-s.submitted_at))+' 秒');
+   }
+   ref('pc-batch').hidden=!parts.length;
+   ref('pc-batch').textContent=parts.join(' · ');
+   const elapsed=age<60?age+' 秒':Math.floor(age/60)+' 分 '+age%60+' 秒';
+   const hint=waiting?'进度已保留。先查看 Codex 对话，仍在运行请勿重复提交。如已结束，请复制继续指令。'+
+     (age>=120?'反复中断时可将推理强度调至 Extra High，或改用更强模型。可先导出诊断。':''):'';
+   ref('pc-attention').textContent=(review||checking)&&age>=30?
+     '距上次操作 '+elapsed+'。'+hint:s.status==='blocked'?'本轮受阻，可导出诊断。':'';
+   ref('pc-copy').hidden=!waiting;
+   if(!waiting)ref('pc-copy').textContent='复制继续指令';
+   return {quiet,stale};
+
+ }
  // The launcher owns this inventory. Follow it without creating a review
  // receipt or loading the playback editor before the first progress paint.
  if(run===null){
@@ -89,11 +142,12 @@ body{background:#f6f9f7;color:#192e23}
  }
 
  function draw(s){
+  const {quiet,stale:expired}=attention(s);
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
-  // A status query can refresh the run timestamp without a new review report.
-  const reported=s.status==='review'&&s.clip?.stage==='review'?s.clip.changed:s.updated;
-  const stale=!hold&&!complete&&s.now-(reported??s.updated)>240;
+  const stale=!hold&&!complete&&expired;
+  const pendingLabel=s.claim?'已领取任务 · 等待复核报告':
+    s.submitted||r.photos?.done||r.videos?.done?'等待下一批复核':'素材已准备好，等待 AI 开始复核';
   if(s.scope==='all'&&(!s.desk||s.desk==='events')&&!activity&&window.eventActivity){
     const panel=ref('prep').querySelector('.panel');
     const details=make('details','ac-details','');
@@ -118,7 +172,7 @@ body{background:#f6f9f7;color:#192e23}
       name,make('span','state numbers',status[state]));
     list.push(li);
   }
-  const selection=(row,n)=>busy(row)?row.done<n?'筛选中 '+row.done+' / '+n:'正在核对':'';
+  const selection=(row,n)=>busy(row)&&quiet?'等待复核':busy(row)?row.done<n?'筛选中 '+row.done+' / '+n:'正在核对':'';
   const checkingLive=reading&&busy(audio)&&live&&videoWork===clips&&liveWork<live;
   const checkingVideo=reading&&busy(audio)&&videoWork<clips;
   const saved=r.photos?.done===c.photos;
@@ -126,22 +180,22 @@ body{background:#f6f9f7;color:#192e23}
        saved?'已有建议':'',r.scan?.status==='error');
   line('视频',clips,'条',r.videos,busy(r.preview)?'准备预览':checkingVideo?'分析中 '+videoWork+' / '+clips:
        selection(r.videos,clips),reading&&finished(r.preview)?'预览已就绪':'',r.preview?.status==='error');
-  if(r.events)line('事件分组',1,'',r.events,busy(r.events)?'分组中':'');
+  if(r.events)line('事件分组',1,'',r.events,busy(r.events)?quiet?'等待复核':'分组中':'');
   ref('folder').textContent=s.folder;
-  const title=complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
+  const title=quiet?pendingLabel:stale?'等待进度更新':complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
      !known?'正在读取文件夹':busy(r.events)?'正在整理事件分组':checkingLive?'正在分析实况照片':
      checkingVideo?'正在分析视频':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选';
   const sound=s.audio&&(checkingVideo||checkingLive);
-  const mode=hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
+  const mode=quiet?'idle':hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
     busy(r.events)||s.status==='checking'||complete?'group':busy(r.videos)?'film':'inspect';
   const row=reading?[r.scan,r.poster,r.preview,audio].find(busy):null;
-  const label=hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
+  const label=quiet?pendingLabel:hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
     busy(r.preview)?'正在生成视频预览':sound?'正在分析画面和原声':busy(r.poster)?'正在生成视频封面':
     busy(r.photos)&&r.photos.done===c.photos?'正在核对相似照片和场景':title;
   const clip=reading||s.status==='review'?s.clip:null;
   const reviewing=s.status==='review'&&clip?.stage==='review'&&s.working?.includes(clip.id);
   const waitingForClip=activity?.progress(reading?s.inspecting:null,label,{
-    mode,clip,now:s.now,photo:s.status==='review'?s.photo:null,
+    mode,clip,now:s.now,title:quiet?'等待 AI 复核':undefined,photo:s.status==='review'?s.photo:null,
     working:s.status==='review'&&(!stale||clip)?s.working:[],
     done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:row?row.total:(c.photos||0)+clips,
     prefix:row?row.label:'已核对',stale});
@@ -150,7 +204,7 @@ body{background:#f6f9f7;color:#192e23}
   ref('steps').replaceChildren(...list);
   if(activity&&s.timing&&window.curationTiming){
     const host=ref('prep').querySelector('.pc-times');
-    window.curationTiming(host,s,stale||waitingForClip);
+    window.curationTiming(host,s,stale||waitingForClip,quiet);
     ref('prep').querySelector('.ac-details').hidden=true;
     host.after(ref('totals'));
   }
@@ -163,7 +217,7 @@ body{background:#f6f9f7;color:#192e23}
   const eta=remaining-s.now;
   const phase=active&&active===audio?(checkingVideo?'视频分析':'实况分析'):active===r.preview?'视频预览':
       active===r.photos?'照片筛选':active===r.videos?'视频筛选':'本步';
-  ref('timing').textContent=reviewing?(stale?'暂未收到下一批结果，请在对话中查看任务状态。':'建议按批次提交，收到结果后更新计数。可先浏览其他事件。'):
+  ref('timing').textContent=quiet?'准备结果已保留，可以先浏览事件。':reviewing?(stale?'暂未收到下一批结果，请在对话中查看任务状态。':'建议按批次提交，收到结果后更新计数。可先浏览其他事件。'):
     waitingForClip?'原件未移动，可以先浏览其他事件。':complete?'正在打开选片台…':hold?'已保留进度':stale?'等待进度更新':
     eta>0?phase+'还需约 '+estimate(eta):s.status==='checking'?'即将完成':activity?'分析期间可先浏览，核验后自动进入筛选。':active?'正在估算用时…':'';
   const portions=rows.map(row=>finished(row)?1:row.total?Math.min(.98,row.done/row.total):0);
@@ -172,7 +226,7 @@ body{background:#f6f9f7;color:#192e23}
   else ref('overall').removeAttribute('value');
   ref('percent').textContent=known||complete?pc+'%':'';
   ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
-    hold?'请回到对话查看原因。':stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
+    hold?'请回到对话查看原因。':reading&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;
@@ -199,6 +253,11 @@ body{background:#f6f9f7;color:#192e23}
     draw(data);
     lastSnapshot=data;
   }catch{
+    disconnected=true;
+    window.pcDiagnostics.record('disconnected');
+    ref('pc-batch').hidden=true;
+    ref('pc-attention').textContent='';
+    ref('pc-copy').hidden=true;
     activity?.progress(null,'等待连接本机选片台',{mode:'hold',reconnecting:true});
     ref('notice').textContent='正在重试，以下为上次收到的进度。';
     ref('timing').textContent='';

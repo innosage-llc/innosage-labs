@@ -24,13 +24,17 @@ async function check(){
     const page=await context.newPage(), calendar=base+'?next=1&events=1';
     await page.goto(calendar);
     await page.locator('.ev-title').first().waitFor();
-    const menu5=()=>JSON.parse(cli('curate','--menu','5','--no-open'));
-    const prepared=menu5();
+    const menu2=()=>JSON.parse(cli('curate','--menu','2','--no-open'));
+    const prepared=menu2();
     assert.equal(prepared.status,'review');
+    assert.equal(prepared.may_finish,false);
+    assert.equal(prepared.next_action.type,'review_photo_batch');
+    const follow=()=>JSON.parse(cli('curation-next','--run',prepared.run));
+    assert.equal(follow().next_action.type,'review_photo_batch');
     await page.locator('.ac-card').first().waitFor();
     const url=cli('events','--no-open');
     assert.equal(url,page.url());
-    assert.equal(menu5().status,'review');
+    assert.equal(menu2().status,'review');
     assert.equal(cli('events','--no-open'),url);
     await page.reload();
     await page.locator('.ac-card').first().waitFor();
@@ -82,7 +86,25 @@ async function check(){
     assert.ok(!compact.hidden&&compact.retained);
     const index=JSON.parse(fs.readFileSync(path.join(runtime,'grids','index.json')));
     assert.equal(index.length,2);
-    cli('curation-status','--working',...index.map(i=>i.id));
+    const step=()=>JSON.parse(cli('curation-step','--no-open','--run',prepared.run));
+    await page.locator('.ac-stage.awaiting').waitFor();
+    assert.match(await page.locator('.ac-message').innerText(),/等待 AI 开始复核/);
+    const first=step();
+    assert.equal(first.task.batch,1);
+    assert.equal(first.task.total_batches,1);
+    assert.deepEqual(first.task.ids,index.map(i=>i.id));
+    assert.equal(first.task.artifact,path.join(runtime,'grids','grid-01.jpg'));
+    assert.equal(step().task.repeated,true);
+    await page.locator('.ac-message').filter({hasText:'已领取任务'}).waitFor();
+    const begin=task=>JSON.parse(cli(...task.begin_command.split(' ')));
+    const submit=(task,payload)=>{
+      const file=path.join(runtime,'decisions.json');
+      if(payload)fs.writeFileSync(file,JSON.stringify(payload));
+      return JSON.parse(cli('curation-submit','--run',prepared.run,'--batch',String(task.number),
+        '--no-open',...(payload?[file]:[])));
+    };
+    assert.deepEqual(begin(first.task).numbers,[1,2]);
+    await page.locator('#pc-batch').filter({hasText:'正在复核第 1 / 1 批 · 本批 2 张'}).waitFor();
     await page.locator('[data-mode=compare] .ac-pair img').waitFor();
     await page.locator('.pc-steps .pc-active').filter({hasText:'比较照片'}).waitFor();
     // With photos only there is no playback or audio pass left to start.
@@ -94,7 +116,7 @@ async function check(){
     // Flights only run with the buddy in view. The checklist can scroll it offscreen.
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.waitForFunction(()=>scrollY===0);
-    publish('apply-review',{decisions:[{numbers:[1,2],keep:true,reason:'Two solid colour swatches with different hues.'}],
+    const finished=submit(first.task,{decisions:[{numbers:[1,2],keep:true,reason:'Two solid colour swatches with different hues.'}],
       groups:[[1,2]],scene_coherence:[{numbers:[1,2],subject:'Colour samples',continuity:'Same full-frame composition.'}]});
     await page.locator('.ac-decide').waitFor().catch(async e=>{
       console.error(await page.locator('main').innerText(), errors);
@@ -102,18 +124,29 @@ async function check(){
     });
     await page.locator('.ac-arrival').waitFor();
     assert.equal(await page.locator('.ac-card .ac-stats').innerText().then(s=>s.includes('2 / 2')),true);
-    cli('finish');
+    assert.equal(step().next_action.type,'check_groups_and_finish');
+    assert.equal(finished.task.requirement,'finish');
+    await page.locator('#pc-batch').filter({hasText:'已提交 1 批'}).waitFor();
+    begin(finished.task);
+    const grouped=submit(finished.task);
+    assert.equal(grouped.task.requirement,'events');
+    assert.equal(step().next_action.type,'submit_event_plan');
     const plan=JSON.parse(cli('event-plan'));
     publish('event-plan',{inventory:plan.inventory,events:[{title:'Colour study',daily:true,summary:'Two warm colours.',
       scenes:[{ids:index.map(i=>i.id),advice:'Keep both samples for comparison.'}]}]});
     await page.locator('.ac-card').filter({hasText:'Colour study'}).waitFor();
     assert.equal(JSON.parse(cli('curation-status')).status,'checking');
     await page.locator('.ac-card').first().click();
-    assert.equal(JSON.parse(cli('open-curated','--no-open')).status,'ready');
+    assert.equal(follow().next_action.type,'verify');
+    const receipt=step();
+    assert.equal(receipt.status,'ready');
+    assert.equal(receipt.verification.run,prepared.run);
+    assert.equal(receipt.may_finish,true);
+    assert.equal(follow().verification.pending_count,0);
     await page.getByText('准备完成，关闭预览后继续筛选本组。').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.ev-trail').waitFor();
-    assert.equal(menu5().status,'ready');
+    assert.equal(menu2().status,'ready');
     assert.equal(cli('events','--no-open'),calendar);
     assert.equal(JSON.parse(cli('curation-status')).status,'ready');
     await page.goto(calendar);
