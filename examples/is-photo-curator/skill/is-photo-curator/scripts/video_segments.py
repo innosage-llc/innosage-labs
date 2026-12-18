@@ -2,6 +2,7 @@
 import atexit
 from bisect import bisect_left
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
 import json
@@ -227,9 +228,9 @@ def quiet_candidates(shots, cues):
     return [v for _, v in sorted(scored, key=lambda row: -row[0])]
 
 
-def find(path, duration, cues=()):
+def find(path, duration, cues=(), *, sampled=None):
     vp.step('moments')
-    frames, cuts = samples(path)
+    frames, cuts = sampled.result() if sampled is not None else samples(path)
     vp.step('compare')
     shots = describe(frames, cuts, duration)
     choices, peaks = ranked_windows(shots, duration)
@@ -263,9 +264,9 @@ def find(path, duration, cues=()):
     return choices, events, [f['t'] for shot in shots for f in shot]
 
 
-def make_plan(path, duration, fingerprint, cues=()):
+def make_plan(path, duration, fingerprint, cues=(), *, sampled=None):
     try:
-        reps, events, visible = find(path, duration, cues or ())
+        reps, events, visible = find(path, duration, cues or (), sampled=sampled)
         source = 'local'
     except (ValueError, OSError, subprocess.SubprocessError):
         start = max(0., (duration - SPAN) / 2)
@@ -327,7 +328,14 @@ def prepare(directory, duration, digest):
             pass
     vp.step('visual')
     start = time.monotonic()
-    plan = make_plan(path, duration, fingerprint, people_cues(path) if duration >= 2 else None)
+    if duration >= 2 and sys.platform == 'darwin':
+        # Two independent reads of the finished player. Join before ranking so
+        # quiet moments still receive all available local presence cues.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            sampled = pool.submit(samples, path)
+            plan = make_plan(path, duration, fingerprint, people_cues(path), sampled=sampled)
+    else:
+        plan = make_plan(path, duration, fingerprint, people_cues(path) if duration >= 2 else None)
     journal.save(cache, dict(fingerprint=fingerprint, plan=plan, elapsed_ms=round((time.monotonic()-start)*1000)))
     return plan
 

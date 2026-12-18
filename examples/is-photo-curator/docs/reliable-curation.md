@@ -106,3 +106,32 @@ The local trace rotates at about 512 KiB. Export keeps up to 2,000 matching reco
 | Run a fresh small-model session on a mixed folder | Observe the entire loop without a reminder. If it stops, capture the ZIP **before** resuming. Confirm restored work and no duplicate submissions. |
 
 Automate local behavior with `python3 -B -m unittest discover -s tests -v` and `python3 -B tests/check_live_events.py chrome` or `webkit` on a configured machine. Browser fixtures exercise the real launcher and simulated quiet periods. Native Windows and individual model behavior need separate validation.
+
+## Faster reviews for video-only folders
+
+The target is a 10% reduction in median elapsed time from launching Event Review to a verified editable desk on a video-only workload. Measure preparation and guided review separately. Local scripted timings exclude model inference and cannot establish a real agent speedup. Mixed photo and video scheduling is outside this change.
+
+### Media processing
+
+- Keep the full 1280-pixel playback derivative, audio, skim, tone mapping, timestamps and highlight criteria. An existing valid preview and plan still bypass generation. No cache migration is needed.
+- Reuse source colour information within the process, keyed by path, file identity, size and change timestamps. Output verification and final checks of original files stay independent.
+- Within one clip, allow two still extractions or two contact sheet cells at a time. Keep sample times, signatures, missing cells and sheet order. Only the coordinator publishes progress. Finish the stills before encoding. Never run two playback encoders at once for this operation.
+- On macOS a finished playback copy can supply motion samples while the local presence detector runs. Wait for both before ranking. Keep quiet moments, failed detector handling and fallback plans. Concurrent work counts once in wall time. These helpers also serve individual videos in other workflows. Photo review still follows the same schedule.
+
+### Guided review
+
+Use the usual workspace launcher. Start each claimed batch with `curation-begin`. Read `video.id` and `video.duration` to identify the current clip. Treat `submission_shape` as field descriptions and produce a fresh judgment following the guide. Keep the top-level review token when supplied. The launcher owns source hashes, context keys and revision binding.
+
+| Requirement | Inspect | Submit one row |
+| --- | --- | --- |
+| visual | Run the grid command, locate this clip in the index, inspect its cells and any required adjacent evidence | decisions |
+| selection | Check coverage and compare takes. Inspect authorized cues and obtain detail frames for visual picks | context_reviews |
+| overview | Use active pick IDs and trimmed times. An explicitly reviewed empty selection is valid. Preserve protected edits | items with a summary, moments and a timeline covering the full duration |
+
+The clip packet excludes original filenames, transcripts and reviewer notes. Evidence commands use launcher arguments. Follow the user's scope even if old audio evidence exists. A successful response can include `accepted_batch` with the previous run, number and requirement alongside the next task. Begin that task directly. Recover a lost response with `curation-step` and never replay the previous selection on the overview task. Completion still requires fresh verification for this run, zero outstanding work and `may_finish=true`.
+
+### Verification
+
+1. Run the same synthetic H.264 clip with audio in fresh folders on the same machine, alternating baseline and candidate order. Use `curate --menu 2 --no-open` and follow the guided loop through visual, selection, overview and event plan. Time to first claim and final verification. For a scripted comparison use identical fixture decisions on both sides.
+2. Compare the playback and skim hashes, sampled JPEGs, signatures, both contact sheets and timings of candidate intervals. Ignore file-specific timestamps and keys. Reopen without clearing caches. Check that user changes persist and originals remain unchanged.
+3. Repeat with a real agent on equivalent fresh inputs using the same model, reasoning level and permissions. Include speech, a quiet action, a late action and a clip with no independent highlight. Record wall time, retries, manual prompts, missed highlights and any unavailable evidence. Stop rollout if playback, evidence, protections or completion checks regress.

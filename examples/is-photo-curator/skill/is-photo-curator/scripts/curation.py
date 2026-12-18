@@ -229,11 +229,8 @@ def inspect(s, final=False):
             assessed.append(ident)
             continue
         old = item.get('discovery',{})
-        protected = (old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
-                     or item.get('save_excerpts') or item.get('feedback_text'))
+        judged, protected = batches.selection_status(item, entry)
         visual = item.get('segments',{}).get('review_key') == entry['plan']
-        judged = (old.get('key') == entry['plan'] and old.get('context_key') == entry['key']
-                  and bool(old.get('retention',{}).get('reason')))
         guide = context._guide(item,entry)
         if not visual and not protected:
             missing('visual',ident)
@@ -461,7 +458,7 @@ def prepare(s, reveal=None):
     return inspect(s)
 
 
-def summary(s,pending=None, *, busy=False):
+def summary(s,pending=None, *, busy=False, accepted=None):
     now=time.time()
     rows={}
     for name,row in s['rows'].items():
@@ -480,6 +477,8 @@ def summary(s,pending=None, *, busy=False):
     report=dict(status=s['status'],counts=s['counts'],steps=rows,
                 elapsed_seconds=max(0,int(elapsed)),audio_gaps=s.get('audio_gaps',{}))
     report.update(control.instruction(s, busy))
+    if accepted:
+        report['accepted_batch'] = accepted
     if report['completed']:
         report['verification'] = s['verification']
     if pending is not None:
@@ -594,6 +593,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     acquired = False
+    accepted = None
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
             acquired = True
@@ -630,6 +630,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                         print(json.dumps(report,ensure_ascii=False))
                         return 0
                     batches.submit(current,batch,decisions,inspect)
+                    accepted = dict(run=current['run'], number=batch, requirement=current['claim']['requirement'])
                     for field in ('working','photo','clip','begun'):
                         current.pop(field,None)
                 if current['status'] in ('preparing','paused','blocked'):
@@ -640,8 +641,13 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                     return 0
                 with operations.exclusive(HERE):
                     pending=inspect(current,final=False)
+                    # Only acknowledge a write once the outstanding claim retired.
+                    if current.get('claim'):
+                        accepted = None
                     if pending:
                         report=control.claim(HERE,current,pending)
+                        if accepted:
+                            report['accepted_batch'] = accepted
                         publish(current)
                         print(json.dumps(dict(report,status=current['status'], remaining=current['remaining'])))
                         return 0
@@ -650,7 +656,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                 # Use the normal final validator, including current-source checks
                 # and the existing handoff to the editable view.
                 command='open-curated'
-            return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion,resume)
+            return locked_run(command,scope,audio,no_open,pause,desk,working,review_step,focus,criterion,resume,accepted)
     except BlockingIOError:
         if command=='curate' and resume and not acquired:
             current = load()
@@ -673,7 +679,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,review_step=None,focus=None,criterion=None,resume=False):
+def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None):
     if command=='curate':
         now=time.time()
         standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
@@ -777,7 +783,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
         publish(s)
         raise
     if command!='refresh':
-        summary(s,pending)
+        summary(s,pending,accepted=accepted)
     if command=='open-curated':
         if pending:
             return 2

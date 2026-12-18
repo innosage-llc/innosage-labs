@@ -15,6 +15,7 @@ import zipfile
 
 import test_feedback
 from test_feedback import journal, workspace
+import curation_batch
 import curation_control as control
 import curation_diagnostics as diagnostics
 
@@ -30,6 +31,26 @@ class ControlTest(unittest.TestCase):
 
     def save(self):
         journal.save(self.path,self.s)
+
+    def test_clip_guidance_respects_audio_scope_and_manual_ranges(self):
+        item = dict(id='0'*20, path='private-path', analysis=dict(duration=12), discovery=dict(
+            key='first', context_key='context', retention=dict(reason='private-note'),
+            picks=[dict(id='D1', at=2, end=9, reason='private-note')],
+            trims=dict(D1=dict(at=4, end=6))))
+        entry = dict(key='context', plan='first', audio=True, cues=['private-transcript'])
+        selection = curation_batch.video_task('selection',item,entry,False)
+        self.assertNotIn('context',selection['video'])
+        self.assertFalse(selection['video']['audio_enabled'])
+        self.assertNotIn('private-',str(selection))
+        entry['audio'] = False
+        self.assertNotIn('context',curation_batch.video_task('selection',item,entry,True)['video'])
+        overview = curation_batch.video_task('overview',item,entry,True)
+        self.assertNotIn('private-',str(overview))
+        self.assertTrue(overview['video']['protected'])
+        self.assertTrue(overview['video']['selection_saved'])
+        self.assertEqual(overview['video']['picks'],[dict(id='D1',at=4,end=6)])
+        entry['key'] = 'new'
+        self.assertEqual(curation_batch.selection_status(item,entry),(False,True))
 
     def test_every_pending_stage_prevents_completion(self):
         s = self.s

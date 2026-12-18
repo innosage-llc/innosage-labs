@@ -131,8 +131,8 @@ TASKS = {
     'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit numbered items.'),
     'finish': ('review.md', 'Resolve group-check and scene-check findings, then submit without a file.'),
     'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit decisions for this clip.'),
-    'selection': ('video-context.md', 'Review allowed evidence and compare takes. Submit retention and highlights in context_reviews.'),
-    'overview': ('video-context.md', 'Verify full coverage. Submit items for this clip via curation-submit.'),
+    'selection': ('video-context.md', 'Compare takes. Add detail and frames for visual picks, cues for nonvisual sources per guide. Use picks=[] if none. Submit context_reviews.'),
+    'overview': ('video-context.md', 'Use current picks from curation-begin. Empty picks are valid. Submit only items covering this clip. Never resubmit selection or supply revision.'),
     'events': ('events.md', 'Use items from curation-begin. Submit events with scene numbers via curation-submit.'),
 }
 

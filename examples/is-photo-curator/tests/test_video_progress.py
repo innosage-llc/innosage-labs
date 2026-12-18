@@ -1,5 +1,6 @@
 """Verify timestamps against local FFmpeg, with no models or network access."""
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -89,7 +90,16 @@ class VideoProgressTest(unittest.TestCase):
             samples = []
             with vp.observe(samples.append):
                 vp.begin('test',1)
-                video_analysis.analyze(path,cache)
+                media = video_analysis.preview_media.media
+                with patch.object(media, '_tracks', wraps=media._tracks) as tracks:
+                    result = video_analysis.analyze(path,cache)
+                    self.assertEqual(sum(c.args[0] == path for c in tracks.call_args_list), 1)
+                    self.assertEqual([f['file'] for f in result['frames']], ['00.jpg','01.jpg','02.jpg'])
+                    # Changing the source invalidates only that source's metadata.
+                    stamp = path.stat().st_mtime_ns + 2_000_000_000
+                    os.utime(path, ns=(stamp, stamp))
+                    video_analysis.preview_media.conversion(path)
+                    self.assertEqual(sum(c.args[0] == path for c in tracks.call_args_list), 2)
                 stages = [s['stage'] for s in samples]
                 self.assertLess(stages.index('scene'), stages.index('frames'))
                 self.assertLess(stages.index('skim'), stages.index('play'))

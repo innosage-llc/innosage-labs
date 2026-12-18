@@ -1,6 +1,7 @@
 """Anonymous, local contact sheets of proposed video segments."""
 import hashlib
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 import json
 import math
@@ -28,6 +29,12 @@ def tile(source, at, width, height):
             return data
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def tiles(source, times, width, height):
+    # Keep the existing seek for every cell and preserve order and missing slots.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(lambda at: tile(source, at, width, height), times))
 
 
 def render(path, pixels, columns, rows, width, height):
@@ -132,7 +139,8 @@ def build(state, cache, folder, extra_ids=(), discover=False):
                 continue
             visible, pixels = [], []
             for row, source in zip(rows, sources):
-                frames = {f['id']: tile(source, f['at'], width, height) for f in row['evidence']}
+                cells = tiles(source, (f['at'] for f in row['evidence']), width, height)
+                frames = dict(zip((f['id'] for f in row['evidence']), cells))
                 missing = [key for key, data in frames.items() if not data]
                 if missing:
                     result['failed'].append({'id': row['id'], 'frames': missing})
@@ -236,7 +244,7 @@ def build_retention(state, cache, folder, extra_ids=()):
         except (OSError, ValueError, subprocess.SubprocessError):
             evidence = []
         width, height = (130, 200) if analysis['height'] > analysis['width'] else (156, 104)
-        pixels = [tile(source, max(0., f['at'] - .0005), width, height) for f in evidence]
+        pixels = tiles(source, (max(0., f['at'] - .0005) for f in evidence), width, height)
         missing = [f['id'] for f, data in zip(evidence, pixels) if not data]
         if not evidence or missing:
             result['failed'].append({'id': identifier, 'frames': missing})
