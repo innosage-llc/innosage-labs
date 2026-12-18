@@ -76,6 +76,12 @@ public final class TimelineTest {
         micEvidence();
         check(LIMIT == 90 * 60_000L && SessionTimeline.captureMillis(61 * 60_000L) == 61 * 60_000L,
                 "a one-hour mic take must not be silently truncated");
+        check(SessionTimeline.hasBackgroundMicDisclosure(33, false)
+                && SessionTimeline.hasBackgroundMicDisclosure(36, false)
+                && SessionTimeline.hasBackgroundMicDisclosure(32, true)
+                && !SessionTimeline.hasBackgroundMicDisclosure(32, false)
+                && !SessionTimeline.hasBackgroundMicDisclosure(29, false),
+                "drawer opt-out has separate foreground disclosure only on Android 13+");
         for (int bits = 0; bits < 32; bits++) {
             check(SessionTimeline.keepLiveMicInBackground((bits & 1)!=0, (bits & 2)!=0, (bits & 4)!=0,
                     (bits & 8)!=0, (bits & 16)!=0) == (bits == 31),

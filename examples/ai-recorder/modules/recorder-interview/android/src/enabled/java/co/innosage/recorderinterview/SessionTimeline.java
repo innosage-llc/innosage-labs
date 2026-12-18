@@ -18,6 +18,12 @@ final class SessionTimeline {
         long seconds = (captureMillis(millis) + 999) / 1000;
         return 128L * 1024 * 1024 + seconds * (mixed ? 3_000_000L : 48_000L);
     }
+    static boolean hasBackgroundMicDisclosure(int apiLevel, boolean notificationInDrawer) {
+        // Android 13+ lists the foreground service in Active apps even when POST_NOTIFICATIONS
+        // or the channel is disabled. Earlier releases require the drawer disclosure in this mode.
+        // The microphone service must always post its notification to startForeground regardless.
+        return apiLevel >= 33 || notificationInDrawer;
+    }
     static boolean keepLiveMicInBackground(boolean capturing, boolean micArmed, boolean confirmedLive,
                                        boolean grantedMic, boolean visibleMicService) {
         return capturing && micArmed && confirmedLive && grantedMic && visibleMicService;

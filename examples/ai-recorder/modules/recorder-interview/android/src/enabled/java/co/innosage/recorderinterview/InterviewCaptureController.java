@@ -78,6 +78,12 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
     private MicrophoneTrack microphone;
     private LockedMicService.Lease lockMic;
 
+    private String backgroundAudioUnavailable() {
+        return android.os.Build.VERSION.SDK_INT >= 33
+                ? "Background audio is unavailable on this take. Keep Recorder open."
+                : "Background audio is unavailable. Keep Recorder open or enable recording notifications.";
+    }
+
     private void armBackgroundMic() {
         if (!foreground || lockMic != null ||
                 !host.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) return;
@@ -86,13 +92,13 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 micOff(); note = "Microphone paused when the recording notification was dismissed."; redraw();
             }
         });
-        if (lockMic == null) missingSource = "Background audio is unavailable. Keep Recorder open or enable recording notifications.";
+        if (lockMic == null) missingSource = backgroundAudioUnavailable();
     }
     private void lostLockMic() {
         lockMic = null;
         if (phase != Phase.CAPTURING || destroyed) return;
         if (!foreground) micOff();
-        missingSource = "Background audio is unavailable. Keep Recorder open or enable recording notifications.";
+        missingSource = backgroundAudioUnavailable();
         redraw();
     }
     private void releaseLockMic() {
@@ -161,7 +167,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
                 if (micArmed && (!has(Manifest.permission.RECORD_AUDIO) ||
                         (!foreground && !LockedMicService.active(lockMic, host)))) {
                     micOff();
-                    missingSource = "Microphone paused. Check access and recording notifications before turning it back on.";
+                    missingSource = "Microphone paused. Check microphone access and return to Recorder before turning it back on.";
                     note = missingSource;
                 }
                 if (!hasExportHeadroom(elapsed(), !clips.isEmpty() || take != null || gate.wanted())) {

@@ -286,12 +286,12 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
         setNotice('Microphone access is off. Turn on the camera to record silent video.');
         return;
       }
-      // Android already declares this permission for Recorder audio. No recording
-      // has started. If declined, keep foreground recording available and fail closed outside Recorder.
+      // Optional drawer control. Android 13+ still discloses the foreground service
+      // under Active apps, even without this permission. Record is always explicit.
       if (Number(Platform.Version) >= 33 && AppState.currentState === 'active' &&
           !(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) &&
           (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) !== PermissionsAndroid.RESULTS.GRANTED) {
-        setNotice('Background audio needs recording notifications. Keep Recorder open or enable notifications in Settings.');
+        setNotice('Recording notifications are off. The mic can still record when you leave. Return to Recorder to stop and save.');
       }
     });
   }
@@ -382,7 +382,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
           : 'Mic is off. No picture or sound is being captured.'}</Text>
         <Text style={[styles.privacyCopy, { fontSize: 13 }]}>This part of the video will be black.</Text>
       </> : cameraOff ? <Text style={styles.privacyCopy}>{readyMic
-        ? 'Record with sound and a black picture, or turn on the camera. With recording notifications on, the mic keeps recording when you lock or leave. The camera turns off and stays off.'
+        ? 'Record with sound and a black picture, or turn on the camera. If background recording is available, the mic keeps recording when you lock or leave. The camera turns off and stays off.'
         : 'Turn on the camera or mic to record.'}</Text> : null}
   </View> : null;
   const displayNote = notice || (live ? snapshot.warning : snapshot.note);

@@ -24,9 +24,11 @@ public final class LockedMicService extends Service {
     }
     private static boolean usable(Context c) {
         var manager = c.getSystemService(NotificationManager.class);
-        if (manager == null || !manager.areNotificationsEnabled()) return false;
+        if (manager == null) return false;
         var channel = manager.getNotificationChannel(CHANNEL);
-        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+        boolean inDrawer = manager.areNotificationsEnabled() &&
+                (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
+        return SessionTimeline.hasBackgroundMicDisclosure(Build.VERSION.SDK_INT, inDrawer);
     }
     static Lease request(Context context, Runnable stop, Runnable lost, Runnable dismiss) {
         if (pending != null || !usable(context)) return null;
@@ -76,7 +78,7 @@ public final class LockedMicService extends Service {
         try {
             var manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Interview microphone", NotificationManager.IMPORTANCE_LOW));
-            if (!usable(this)) throw new IllegalStateException("Recording notification is off");
+            if (!usable(this)) throw new IllegalStateException("Recording foreground controls are unavailable");
             var stop=PendingIntent.getService(this, ID, new Intent(this, LockedMicService.class)
                 .setAction(STOP).setData(android.net.Uri.fromParts("recording",lease.key,null)).putExtra("lease",lease.key),
                 PendingIntent.FLAG_IMMUTABLE);
@@ -85,6 +87,7 @@ public final class LockedMicService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
             var builder=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Recorder · Interview microphone")
+                .setCategory(Notification.CATEGORY_SERVICE)
                 .setContentText("Recording audio. Tap Stop, then return to Recorder to finish saving.").setOngoing(true)
                 .setDeleteIntent(dismissed).setShowWhen(true).setUsesChronometer(true).setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC).addAction(new Notification.Action.Builder(null,"Stop",stop).build());
