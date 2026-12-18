@@ -9,6 +9,7 @@ import ntpath
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 WINDOWS = sys.platform == 'win32'
@@ -99,6 +100,17 @@ def is_link(path):
     return path.is_symlink() or (WINDOWS and hasattr(path, 'is_junction') and path.is_junction())
 
 
+def service_address(runtime):
+    path = runtime / 'service.url'
+    if is_link(path) or not path.is_file():
+        raise ValueError('本机选片台地址不可用。')
+    url = path.read_text('ascii').strip()
+    match = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{1,5})/[A-Za-z0-9_-]+/', url)
+    if not match or not 0 < int(match[1]) < 65536:
+        raise ValueError('本机选片台地址无效。')
+    return url
+
+
 def excerpt_receipt(directory, name):
     return directory / (hashlib.sha256(name.encode('utf-8')).hexdigest() + '.json')
 
@@ -168,6 +180,20 @@ def replace_file(source, destination):
             if not WINDOWS or getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 7:
                 raise
             time.sleep(0.04)
+
+
+@contextmanager
+def staged_file(destination):
+    """Publish through a private sibling, leaving old partial writes untouched."""
+    if is_link(destination):
+        raise ValueError('写入位置不能是链接。')
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.pc-', delete=False) as file:
+        temp = Path(file.name)
+    try:
+        yield temp
+        replace_file(temp, destination)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def move_verified(source, destination, expected, digest):

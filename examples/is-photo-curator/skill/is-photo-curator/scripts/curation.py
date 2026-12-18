@@ -6,7 +6,6 @@ import subprocess
 import sys
 import time
 import webbrowser
-from urllib.parse import urlsplit
 
 import event_desk as events
 import journal
@@ -15,7 +14,7 @@ import video_context as context
 import video_review as vr
 import workflow
 import video_progress as vp
-from platform_io import Path, file_lock, is_link
+from platform_io import Path, file_lock, is_link, service_address
 
 HERE = vr.HERE
 STATE = HERE / 'curation-progress.json'
@@ -412,20 +411,12 @@ def review_report(keys, media, data, step, focus, criterion):
                 focus=focus, criterion=criterion), None
 
 
-def service_address():
-    url=(HERE/'service.url').read_text('ascii').strip()
-    parsed=urlsplit(url)
-    if parsed.scheme!='http' or parsed.hostname!='127.0.0.1' or not parsed.port or not url.endswith('/'):
-        raise ValueError('本机选片台地址无效。')
-    return url
-
-
 def show_review(s):
     if event_mode(s):
         route = ROUTES['all'] if s['status']=='ready' else '?curating='+s['run']
     else:
         route = direct_route(s)
-    webbrowser.open(service_address()+route)
+    webbrowser.open(service_address(HERE)+route)
 
 
 def resume_review(s, no_open):
@@ -578,7 +569,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
             s.pop('working',None)
             s.pop('photo',None)
             s.pop('clip',None)
-    url=service_address()
+    url=service_address(HERE)
     try:
         if command=='curate':
             if not no_open and event_mode(s):

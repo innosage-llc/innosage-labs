@@ -4,6 +4,7 @@ param(
     [string]$Batch,
     [string[]]$Extra,
     [switch]$NoOpen,
+    [switch]$ViewResults,
     [switch]$Setup,
     [switch]$Discover,
     [switch]$Retention,
@@ -11,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ViewResults -and $Action -ne 'events') { throw '-ViewResults requires -Action events.' }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $env:PYTHONUTF8 = '1'
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
@@ -101,6 +103,7 @@ if (-not (Test-Path -LiteralPath $python)) {
 $env:PATH = "$media;$env:PATH"
 $params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
 if ($Action -in ('curate','open-curated','start','next','events','video-review') -and $NoOpen) { $params += '--no-open' }
+if ($ViewResults) { $params += '--view-results' }
 if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
 if ($Action -in ('curate','curation-status','feedback','video-context') -and $Extra) { $params += $Extra }
 if ($Action -eq 'video-grids' -and $Retention) { $params += '--retention' }

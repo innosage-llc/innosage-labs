@@ -12,7 +12,8 @@ import urllib.request
 import webbrowser
 import journal
 import operations
-from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, detached_options, file_lock, hide_directory, is_link, replace_file, Path
+from platform_io import (APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, Path, detached_options,
+                         file_lock, hide_directory, is_link, replace_file, service_address, staged_file)
 
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
@@ -31,7 +32,7 @@ LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
 MENU = {'1': ('classic', 'photos'), '4': ('split', 'all'), '5': ('events', 'all')}
 
 
-def runtime_for(root):
+def runtime_for(root, *, create=True):
     if sys.platform not in ('darwin', 'win32'):
         raise RuntimeError('请在已经选好照片文件夹的 macOS 或 Windows 电脑上启动。')
     root = root.resolve(strict=True)
@@ -40,6 +41,8 @@ def runtime_for(root):
     runtime = root / RUNTIME
     if is_link(runtime):
         raise RuntimeError('工具目录不能是符号链接。')
+    if not create:
+        return runtime
     runtime.mkdir(mode=0o700, exist_ok=True)
     hide_directory(runtime)
     for name in (SHARED_ASSETS, 'previews'):
@@ -56,9 +59,7 @@ UPGRADE_WAIT = ('审核台服务仍在运行，版本不同或暂时无法核实
 
 def service_url(runtime, expected_revision=None):
     try:
-        url = (runtime / 'service.url').read_text().strip()
-        if not url.startswith('http://127.0.0.1:') or not url.endswith('/'):
-            return None
+        url = service_address(runtime)
         with urllib.request.urlopen(url + 'health', timeout=0.5) as response:
             health = json.load(response)
             if health.get('workspace') == str(runtime.parent) and health.get('protocol') == APP_PROTOCOL:
@@ -74,12 +75,11 @@ def service_url(runtime, expected_revision=None):
 def deploy(runtime):
     if (runtime.parent / '.照片整理系统' / 'scan.json').is_file() and not any((runtime / name).exists() for name in ('scan.json', STATE_FILENAME)):
         raise RuntimeError('此文件夹已有旧版整理记录。请使用原审核台继续或还原，避免跨版本混用恢复日志。')
-    for name in MODULES:
-        shutil.copyfile(PACKAGE / 'scripts' / name, runtime / (name + '.incoming'))
-        replace_file(runtime / (name + '.incoming'), runtime / name)
-    for name in ASSETS:
-        shutil.copyfile(PACKAGE / 'assets' / name, runtime / SHARED_ASSETS / (name + '.incoming'))
-        replace_file(runtime / SHARED_ASSETS / (name + '.incoming'), runtime / SHARED_ASSETS / name)
+    for folder, target, names in (('scripts', runtime, MODULES),
+                                  ('assets', runtime / SHARED_ASSETS, ASSETS)):
+        for name in names:
+            with staged_file(target / name) as temp:
+                shutil.copyfile(PACKAGE / folder / name, temp)
     for name, command in LAUNCHERS.items():
         launcher = runtime.parent / (name + ('.cmd' if WINDOWS else '.command'))
         if launcher.exists() or launcher.is_symlink():
@@ -103,7 +103,8 @@ def deploy(runtime):
                 )
         if not WINDOWS:
             launcher.chmod(0o755)
-    (runtime / 'package.revision').write_text(revision())
+    with staged_file(runtime / 'package.revision') as temp:
+        temp.write_text(revision())
 
 
 def revision():
@@ -219,6 +220,8 @@ def start(runtime, open_browser, *, next_desk=False, events=False, view_results=
                     deploy(runtime)
             except BlockingIOError as error:
                 raise RuntimeError(UPGRADE_WAIT) from error
+            if is_link(runtime / 'service.log') or is_link(runtime / 'service.url'):
+                raise RuntimeError('服务文件位置不能是链接。')
             with (runtime / 'service.log').open('ab') as log:
                 subprocess.Popen(
                     [sys.executable, os.fspath(runtime / 'app_v2.py'), '--no-open'],
@@ -310,6 +313,12 @@ def main():
     try:
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
+        if args.command == 'status':
+            # A mode check can precede deployment. Read data with the installed
+            # code, even if the folder contains an older launcher.
+            from workflow import status
+            status(runtime_for(args.root, create=False))
+            return 0
         runtime = runtime_for(args.root)
         if args.command in ('curate','curation-status','open-curated'):
             start(runtime,False,quiet=True)

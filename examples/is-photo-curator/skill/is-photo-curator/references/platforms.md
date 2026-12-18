@@ -9,6 +9,8 @@ Resolve `<skill>` from the location of `SKILL.md`. Use the selected media folder
 - macOS: `python3 -B "<skill>/scripts/workspace.py" --root "<root>" <action>`. For `apply-review`, append the batch path. The source device needs Python 3.9+, Swift Command Line Tools and, for folders containing video or Live motion, ffmpeg and ffprobe. Report a specific missing dependency before asking for normal setup authorization.
 - Windows: `& '<skill>\scripts\launch-windows.ps1' -Root '<root>' -Action '<action>'`. For `apply-review`, add `-Batch '<batch path>'`. Use PowerShell. The launcher reuses an existing private Python installation. If missing, explain the versions of Python, Pillow, pillow-heif and FFmpeg required locally and obtain permission for the first-time download before adding -Setup. Never change machine security settings. No global PATH setting or administrator install is needed. Make initial download progress visible if it takes time.
 
+For a read-only status check, use `status` (Windows `-Action status`). A new folder reports `not_started` without creating a desk. Only when the owner explicitly asks to view filed results, use `events --view-results` (Windows `-Action events -ViewResults`). To change filing layouts, follow the [switching safeguards](../SKILL.md#switch-desks--切换工作台).
+
 ## ChatGPT Web with an authorized Desktop Commander folder
 
 1. Reuse the device selector and exact photo path established in this conversation. Confirm that the authorized device is reachable and the directory exists. Do not substitute a folder from the chat sandbox, infer a different user directory, or ask the user to choose again. An authorization lost or a path rejected by the device must be reported as such.

@@ -19,7 +19,8 @@ import reconcile
 import scan
 import live_preview
 import burst_gif
-from platform_io import WINDOWS, APP_PROTOCOL, KEEP_PHOTOS, SHARED_ASSETS, STATE_FILENAME, file_lock, open_folder, Path
+from platform_io import (WINDOWS, APP_PROTOCOL, KEEP_PHOTOS, SHARED_ASSETS, STATE_FILENAME,
+                         file_lock, open_folder, Path, service_address, staged_file)
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
@@ -787,25 +788,25 @@ def main():
         guard.__enter__()
     except BlockingIOError:
         if not args.no_open and address_file.is_file():
-            url = address_file.read_text().strip()
-            if url.startswith('http://127.0.0.1:') and url.endswith('/'):
-                try:
-                    with urlopen(url + 'health', timeout=1) as response:
-                        health = json.load(response)
-                        if (health.get('workspace') == str(HERE.parent) and health.get('protocol') == APP_PROTOCOL
-                                and LOADED_REVISION and health.get('revision') == LOADED_REVISION):
-                            webbrowser.open(url)
-                        else:
-                            print('请在整理或还原结束后退出旧审核台服务，再重新打开。')
-                except (OSError, ValueError):
-                    print('审核台尚未就绪，请稍后重试。')
+            try:
+                url = service_address(HERE)
+                with urlopen(url + 'health', timeout=1) as response:
+                    health = json.load(response)
+                    if (health.get('workspace') == str(HERE.parent) and health.get('protocol') == APP_PROTOCOL
+                            and LOADED_REVISION and health.get('revision') == LOADED_REVISION):
+                        webbrowser.open(url)
+                    else:
+                        print('请在整理或还原结束后退出旧审核台服务，再重新打开。')
+            except (OSError, ValueError):
+                print('审核台尚未就绪，请稍后重试。')
         return
     try:
         mark_interrupted()
         start_audit()
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             url = f'http://127.0.0.1:{server.server_port}/{TOKEN}/'
-            address_file.write_text(url)
+            with staged_file(address_file) as temp:
+                temp.write_text(url)
             print(url, flush=True)
             if not args.no_open:
                 webbrowser.open(url)

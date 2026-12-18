@@ -85,5 +85,7 @@ class MenuTest(unittest.TestCase):
             journal.save(d.state, state)
             self.menu(other, '一键还原')
             self.menu(same, '继续调整')
+            view = subprocess.check_output([*self.cli, 'events', '--view-results', '--no-open'], text=True)
+            self.assertEqual(view.strip(), d.url+'?next=1&events=1')
             self.assertFalse(self.progress.exists())
             self.assertEqual(journal.load(d.state), state)

@@ -70,19 +70,27 @@ For a browser check use a disposable pair of stills and the synthetic 14-second 
 
 Run the suite above on disposable files. In a mixed folder check the initial photo-only scope, explicit classic archive, and reviewed video scope. Check that opening the video tab or skipping it does not generate playback copies. Remove a synthetic playback copy after opening confirmation and verify rejection of obsolete choices. Restore the standalone round with the independent shortcut. Check incompatible running services remain untouched, then stop the fixture, update and reopen. These checks establish workflow behavior, not highlight recall or agreement with an individual viewer.
 
-Each idle card should have one play icon on its cover and no visible numbered picks. Check the recommendation (such as **精选保留**) and **查看详情** on the right. Click the cover or press Space to open the muted player at 1×. Check the playlist, a numbered pick, a highlight without suggestions and a fallback preview. Verify start, end pause, **重播精选**, **全片播放**, timeline seek and cleanup on Escape. In **C** mode, verify that selecting a numbered pick, representative, highlight or sound interval opens the correct annotation form without starting playback.
+With Node, Playwright and the corresponding browser installed, run
+`python3 -B tests/check_video_playback.py chrome` and
+`python3 -B tests/check_video_playback.py webkit` from the example directory.
+Make Playwright available on Node's module search path. Both commands create
+disposable clips and close the workbench and browser afterward. Add
+`--smart` for just the routing and default speed and sound checks.
 
-With Node, Playwright and the corresponding browser already installed, run `python3 -B tests/check_video_playback.py chrome` and `python3 -B tests/check_video_playback.py webkit` from the example directory. Make the existing Playwright package resolvable through Node's module search path. These optional checks start a temporary workbench, create synthetic clips, and close the browser and server afterward. The last page load varies the generated review response in the browser to exercise a covered highlight and a fallback preview without modifying the stored review.
+Open the cover in the new workbench. **智能速览** should play with sound at
+1× during picks and 8× elsewhere. Verify **原速播放**, changing the speed
+outside picks while muted, and **精选连播**. The two non-adjacent picks
+should play in order and stop at the last boundary. Expect a brief dissolve
+across the gap and a direct cut with reduced motion enabled. In **C** mode,
+check that annotations open for the representative, highlight and specific
+suggestion without starting playback.
 
 ## Everyday discovery on an existing review
 
 The discovery tests use temporary recordings and saved choices. They check
 evidence and interval limits, abstention, scoped feedback, explicit listening,
-copy isolation and opt-in level detection. The browser checks above also select
-**日常发现**, play two independent suggestions in the expanded player and
-check the single mute control. **声音亮点** should temporarily enable sound
-for the cue, then restore the previous mute state. The generated tone checks
-playback state. Audibility and personal relevance still need human judgment.
+copy isolation and opt-in level detection. The generated tone exercises playback
+controls. Audibility and personal relevance still need human judgment.
 Use the [discovery protocol](../skill/is-photo-curator/references/video-review.md#discover-useful-excerpts-without-changing-the-original-review-beta)
 for a new set of suggestions.
 
@@ -91,25 +99,23 @@ for a new set of suggestions.
 Run `python3 -B -m unittest discover -s tests -v`. The retention tests cover
 overview reuse and focus ranges, cuts, duplicate safety, missing or changed
 sources, stale evidence, ordered action frames and isolated advice changes.
-Run both browser checks above for chronological playback, the jump over an
-unselected gap, one completed 220 ms dissolve, the reduced-motion cut,
-terminal stop, replay, per-pick override, file-choice
-independence, and the removal of duplicate advice when no copy is kept.
-Do not run the input-changing browser harness on an owner's library.
+Check that changing the only retained copy removes the duplicate advice.
+Use disposable files for every check that changes a selection.
 
 ## Range edits and MP4 export on synthetic clips
 
-Run both browser checks above. On the generated clip, they move the start by
-0.1 seconds with an arrow key, drag the end, check replay on release, reopen
-after refresh and click **保存精选**. They verify the MP4 duration, unchanged
-source hashes and **恢复推荐**. Record the host OS and browser for each run.
-These checks establish no native Windows, Safari or ChatGPT Web result.
+Both browser checks move the start by 0.1 seconds with an arrow key, drag the
+end, check playback and reopen the workbench through Classic. They select
+both ranges in **精选素材库**, click **导出精选集** and verify two MP4s under
+**精选集** with the expected durations and audio and video tracks. They also
+check **恢复推荐**, saved choices, feedback, the other copy and source hashes.
+Record the host OS and browser for each run. A WebKit run on macOS does
+not establish a native Windows, Safari or ChatGPT Web result.
 
-On disposable fixtures only, also verify the other copy and keep choices stay
-unchanged, and no MP4 appears before the explicit save. Check chronological
-cuts, a brief visual dissolve across a gap and the first audio track when
-present, even with a muted preview. Repeat the save and verify a new filename
-under **精选视频** without overwriting the first file.
+Separately, in the standalone video editor, check that **立即另存** combines
+the picks into a single MP4 in **精选片段**. Check chronological cuts, a
+brief dissolve across a gap and the first audio track when present, even with
+a muted preview. Repeat the save and verify the first file remains intact.
 
 ## Live event groups
 

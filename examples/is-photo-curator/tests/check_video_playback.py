@@ -63,22 +63,32 @@ def check(engine, smart_only=False):
         after = journal.load(desk.state)
         for key in ('items', 'feedback_threads'):
             desk.assertEqual(after[key], before[key])
-        outputs = list((desk.root / EXCERPT_FOLDER).glob('*.mp4'))
+        old, new = before['video_review']['items'], after['video_review']['items']
+        desk.assertEqual(new[1], old[1])
+        for key in ('selection', 'save_excerpts'):
+            desk.assertEqual(new[0].get(key), old[0].get(key))
+        desk.assertEqual(list((desk.root / EXCERPT_FOLDER).glob('*.mp4')), [])
+        outputs = list((desk.root / '精选集').rglob('*.mp4'))
         if smart_only:
             desk.assertEqual(outputs, [])
             print(engine, 'PASS Classic and Event Review routing, 8×/1× playback, sound and source integrity')
             return
-        desk.assertEqual(len(outputs), 1)
-        probe = subprocess.run([
-            'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type',
-            '-of', 'json', str(outputs[0])
-        ], stdout=subprocess.PIPE, text=True, check=True, timeout=10)
-        media = json.loads(probe.stdout)
-        desk.assertIn('video', [s['codec_type'] for s in media['streams']])
-        desk.assertAlmostEqual(float(media['format']['duration']), json.loads(result.stdout)['exportSeconds'],
-                               delta=.2)
-        print(engine, 'PASS covers, highlights, advice, playback, replay, dissolve, reduced motion, '
-                      'sound, annotations, trimming, reload, MP4 export and source integrity')
+        desk.assertEqual(len(outputs), 2)
+        durations = []
+        for path in outputs:
+            probe = subprocess.run([
+                'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type',
+                '-of', 'json', str(path)
+            ], stdout=subprocess.PIPE, text=True, check=True, timeout=10)
+            media = json.loads(probe.stdout)
+            desk.assertCountEqual(['video', 'audio'], [s['codec_type'] for s in media['streams']])
+            durations.append(float(media['format']['duration']))
+        expected = json.loads(result.stdout)['exportSeconds']
+        desk.assertEqual(len(expected), len(durations))
+        for actual, seconds in zip(sorted(durations), sorted(expected)):
+            desk.assertAlmostEqual(actual, seconds, delta=.2)
+        print(engine, 'PASS smart playback, sound, gap transitions, reduced motion, annotations, '
+                      'trimming, reload, collection export and source integrity')
     finally:
         desk.doCleanups()
 

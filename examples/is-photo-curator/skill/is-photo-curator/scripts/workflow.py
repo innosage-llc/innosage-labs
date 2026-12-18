@@ -160,16 +160,26 @@ def finish():
         journal.save(STATE, state)
 
 
-def status():
-    if not STATE.exists() and (run := journal.event_run(HERE)):
-        print(json.dumps(dict(status='scanning', has_current_round=False, event_run=run)))
+def status(runtime=HERE):
+    path = runtime / STATE_FILENAME
+    if is_link(path):
+        raise ValueError('审核记录位置不能是链接。')
+    run = journal.event_run(runtime)
+    if not path.exists():
+        if run:
+            print(json.dumps(dict(status='scanning', has_current_round=False, event_run=run)))
+        elif any((runtime / name).exists() for name in ('scan-v3.json','scan.json','video-review.json')) or (
+                runtime.parent / '.照片整理系统' / 'scan.json').exists():
+            raise RuntimeError('请先核对旧版或独立视频工作台的整理记录。')
+        else:
+            print(json.dumps(dict(status='not_started', has_current_round=False, event_run=None)))
         return
-    state = journal.load(STATE)
+    state = journal.load(path)
     photos = [item for item in state['items'] if item['kind'] == 'photo']
     print(json.dumps({
         'status': state['status'],
         'has_current_round': bool(state.get('current_round')),
-        'event_run': journal.event_run(HERE),
+        'event_run': run,
         'archive_layout': state.get('archive_layout'),
         'last_action': state.get('last_action'),
         'analysis_complete': state.get('analysis_complete', False),

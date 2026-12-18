@@ -983,7 +983,7 @@ License: MIT
       const segment=playbackSegments.get(video);
       const smart=session.smart && !segment;
       let t=video.currentTime;
-      const advancing=smart && !video.paused && !video.seeking && !timeline.dragging;
+      const advancing=smart && video.readyState>0 && !video.paused && !video.seeking && !timeline.dragging;
       if (smart) {
         while (step && plan.spans[step].at>t) --step;
         while (step+1<plan.spans.length && plan.spans[step].end<=t) {
@@ -1028,7 +1028,12 @@ License: MIT
     phases.setAttribute('role', 'group');
     phases.setAttribute('aria-label', '高光关键画面');
     let previousPhaseKey;
-    const sync = () => {
+    const sync = event => {
+      // WebKit can accept a new start time before it reports a seek. An
+      // explicit jump across picks must never trigger missed-pick recovery.
+      if (event?.type === 'reviewsegmentchange' || event?.type === 'seeking' || event?.type === 'seeked') {
+        lastSmartPosition = undefined;
+      }
       session.captionSync?.();
       const {highlight} = preview;
       const segment = playbackSegments.get(video);

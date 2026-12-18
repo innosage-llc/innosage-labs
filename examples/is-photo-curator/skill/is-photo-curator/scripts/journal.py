@@ -6,7 +6,7 @@ import os
 import uuid
 from datetime import datetime
 import asset_manifest
-from platform_io import ARCHIVE_FOLDERS, is_exported_excerpt, is_link, move_verified, replace_file, sync_directory, Path, walk
+from platform_io import ARCHIVE_FOLDERS, is_exported_excerpt, is_link, move_verified, staged_file, sync_directory, Path, walk
 
 
 def stamp():
@@ -36,12 +36,10 @@ def digest(path):
 
 def save(path, data):
     path = Path(path)
-    temp = path.with_name(path.name + '.tmp')
-    with open(temp, 'w', encoding='utf-8') as f:
+    with staged_file(path) as temp, temp.open('w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.flush()
         os.fsync(f.fileno())
-    replace_file(temp, path)
     sync_directory(path.parent)
 
 
