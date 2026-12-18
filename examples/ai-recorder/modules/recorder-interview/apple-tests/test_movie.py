@@ -28,7 +28,7 @@ class MovieTest(unittest.TestCase):
     def test_privacy_intervals_and_recovery(self):
         with TemporaryDirectory() as temp:
             executable = Path(temp) / "MovieTest"
-            check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewStorage.swift", "apple/SmallerVideo.swift",
+            check_call(["xcrun", "swiftc", "-O", "apple/InterviewMovie.swift", "apple/InterviewCapturePolicy.swift", "apple/InterviewStorage.swift", "apple/SmallerVideo.swift",
                         "apple-tests/MovieTest.swift", "-o", executable], cwd=ROOT)
             with TemporaryDirectory() as cache:
                 black, mixed = check_output([executable, cache, "black"], text=True, timeout=45).splitlines()

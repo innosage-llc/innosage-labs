@@ -31,6 +31,7 @@ final class InterviewMovie {
     self.file = file
     let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
     self.writer = writer
+    writer.directoryForTemporaryFiles = file.deletingLastPathComponent()
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
       AVVideoCodecKey: AVVideoCodecType.h264,
       AVVideoWidthKey: Self.width, AVVideoHeightKey: Self.height,

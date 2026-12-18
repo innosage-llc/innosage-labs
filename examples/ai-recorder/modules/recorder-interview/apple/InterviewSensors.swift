@@ -17,7 +17,10 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     var epoch = 0
     var canStart: Bool { camera || mic }
   }
-  enum Command { case preview, start(CGAffineTransform), camera, microphone, interrupt, stop, retry, cancel }
+  enum Command {
+    case preview, start(CGAffineTransform), camera, microphone, stop, retry, cancel
+    case inactive, cameraInterrupted(AVCaptureSession), audioInterrupted
+  }
   private let queue = DispatchQueue(label: "co.innosage.interview.capture", qos: .userInitiated)
   private var state = Snapshot()
   private var output: AVCaptureVideoDataOutput?
@@ -28,6 +31,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
   private var pending: URL?
   private var silentTake: Bool?
   private var origin = 0.0
+  private var originHost = 0.0
   private var pictureAfter = 0.0
   private var lastPicture = 0.0
   private var micAfter = 0.0
@@ -37,13 +41,13 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
   private var closed = false
   private let allowAudio: Bool
   private let storage: InterviewStorage
-  private let gate = NSLock()
-  private var generation = 0
+  private let gate = InterviewCaptureGate()
   var update: ((Snapshot) -> Void)?
   var completed: ((String) -> Void)?
   var progress: ((Int, Float) -> Void)?
 
-  static var now: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+  private static var now: Double { InterviewCaptureClock.now }
+  private static var hostNow: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
   init(storage: InterviewStorage, allowAudio: Bool) {
     self.storage = storage
     self.allowAudio = allowAudio
@@ -51,21 +55,53 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     super.init()
   }
 
-  // Invalidate enqueued gestures synchronously on resignation. A new gesture
-  // after the interrupt transition is required to open either sensor again.
-  var epoch: Int { gate.withLock { generation } }
+  // Lifecycle invalidates pending gestures and camera frames, not audio from
+  // a running, authorized engine. Only an audio interruption revokes its tap.
+  var epoch: Int { gate.epoch }
+  private var micEpoch: Int { gate.microphoneEpoch }
 
   func send(_ action: Command, epoch: Int) {
-    if case .interrupt = action { gate.withLock { generation += 1 } }
+    let boundary = Self.now
+    switch action {
+    case .inactive, .cameraInterrupted:
+      gate.invalidate()
+    case .audioInterrupted:
+      gate.invalidate(audio: true)
+    default: break
+    }
     queue.async { [self] in
       guard !closed else { return }
       switch action {
       case .cancel:
         if movie == nil && !state.saving { close("cancelled") }
         return
-      case .interrupt:
+      case .inactive:
         if state.saving || state.retry { state.epoch = self.epoch; publish(); return }
-        interrupt()
+        stopCamera(at: boundary)
+        // Never initiate or retain a preview mic. Continue only an existing
+        // authorized engine already attached to a recording.
+        if !InterviewCaptureGate.keepsAudio(recording: movie != nil, engine: engine != nil,
+            authorized: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) { stopMic() }
+        state.interrupted = true
+        state.epoch = self.epoch
+        publish()
+        return
+      case .cameraInterrupted(let session):
+        if state.session === session {
+          stopCamera(at: boundary)
+          state.interrupted = true
+        }
+        state.epoch = self.epoch
+        publish()
+        return
+      case .audioInterrupted:
+        if engine != nil || movie != nil {
+          stopMic()
+          state.interrupted = true
+          state.error = "Microphone interrupted by iOS. Tap Unmute mic when ready."
+        }
+        state.epoch = self.epoch
+        publish()
         return
       case .retry: commit(); return
       case .stop: finish(); return
@@ -88,8 +124,9 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
           let writer = try InterviewMovie(file: storage.newFile(), transform: transform,
                                           allowAudio: allowAudio, startedBlack: !state.camera)
           movie = writer
+          originHost = Self.hostNow
           origin = Self.now
-          pictureAfter = origin
+          pictureAfter = originHost
           lastPicture = origin
           lastSound = origin
           lastBlack = origin
@@ -149,7 +186,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
       connection.videoOrientation = .landscapeRight
     }
     guard state.epoch == epoch else { throw InterviewFailure.interrupted }
-    pictureAfter = Self.now
+    pictureAfter = Self.hostNow
     session.startRunning()
     guard session.isRunning && state.epoch == epoch else {
       sink.setSampleBufferDelegate(nil, queue: nil)
@@ -170,12 +207,13 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     }
     guard pts.isNumeric, pts.seconds >= pictureAfter else { return }
     lastPicture = Self.now
-    movie?.picture(frame, at: pts.seconds - origin)
+    movie?.picture(frame, at: InterviewCaptureClock.timeline(sampleHost: pts.seconds,
+      observedHost: Self.hostNow, observedElapsed: lastPicture - origin))
   }
 
-  private func stopCamera() {
+  private func stopCamera(at boundary: Double = InterviewSensors.now) {
     if state.camera, let movie {
-      lastBlack = Self.now
+      lastBlack = max(origin, boundary)
       movie.blackout(at: lastBlack - origin)
     }
     output?.setSampleBufferDelegate(nil, queue: nil)
@@ -205,6 +243,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             let dst = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true),
             let converter = AVAudioConverter(from: src, to: dst) else { throw InterviewFailure.microphone }
       converter.primeMethod = .none
+      let liveMicEpoch = micEpoch
       node.installTap(onBus: 0, bufferSize: 1024, format: src) { [weak self, weak engine] buffer, when in
         guard let self, let engine, when.isHostTimeValid else { return }
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * dst.sampleRate / src.sampleRate)) + 32
@@ -220,18 +259,20 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         let samples = Array(UnsafeBufferPointer(start: data[0], count: Int(converted.frameLength)))
         let timestamp = AVAudioTime.seconds(forHostTime: when.hostTime)
         self.queue.async { [weak self, weak engine] in
-          guard let self, let engine, self.engine === engine, self.state.epoch == self.epoch,
-                timestamp >= max(self.micAfter, self.origin), let movie = self.movie else { return }
+          guard let self, let engine, self.engine === engine, liveMicEpoch == self.micEpoch,
+                timestamp >= max(self.micAfter, self.originHost), let movie = self.movie else { return }
           self.lastSound = Self.now
-          movie.sound(samples, at: timestamp - self.origin)
+          movie.sound(samples, at: InterviewCaptureClock.timeline(sampleHost: timestamp,
+            observedHost: Self.hostNow, observedElapsed: self.lastSound - self.origin))
           self.state.level = min(1, Float(samples.map { abs(Int($0)) }.max() ?? 0) / 9000)
         }
       }
       self.engine = engine
-      micAfter = Self.now
-      lastSound = micAfter
-      guard state.epoch == epoch else { throw InterviewFailure.interrupted }
+      micAfter = Self.hostNow
+      lastSound = Self.now
+      guard state.epoch == epoch, liveMicEpoch == micEpoch else { throw InterviewFailure.interrupted }
       try engine.start()
+      guard state.epoch == epoch, liveMicEpoch == micEpoch else { throw InterviewFailure.interrupted }
       state.mic = true
     } catch {
       stopMic()
@@ -263,10 +304,20 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     let elapsed = max(0, now - origin)
     state.seconds = Int(elapsed)
     if movie.failed { finish(); return }
-    if (state.camera && now - lastPicture > 2) || (state.mic && now - lastSound > 2) {
-      gate.withLock { generation += 1 }
-      interrupt()
-      return
+    if state.camera && now - lastPicture > 2 {
+      gate.invalidate()
+      stopCamera(at: lastPicture)
+      state.interrupted = true
+      state.epoch = epoch
+      publish()
+    }
+    if state.mic && (now - lastSound > 2 || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized) {
+      gate.invalidate(audio: true)
+      stopMic()
+      state.interrupted = true
+      state.error = "Microphone interrupted by iOS. Tap Unmute mic when ready."
+      state.epoch = epoch
+      publish()
     }
     if !state.camera && now - lastBlack >= 0.2 {
       movie.blackout(at: elapsed)
@@ -278,14 +329,6 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
       let seconds = state.seconds, level = state.level
       DispatchQueue.main.async { [weak self] in self?.progress?(seconds, level) }
     }
-  }
-
-  private func interrupt() {
-    stopCamera()
-    stopMic()
-    state.interrupted = true
-    state.epoch = epoch
-    publish()
   }
 
   private func finish() {

@@ -141,6 +141,12 @@ struct InterviewStorage {
     self.root = base
     try Self.createPrivateDirectory(base)
     try Self.createDirectory(staging)
+    #if os(iOS)
+    // Keep unfinished takes encrypted yet writable while an authorized active
+    // microphone continues after lock. Do not change existing saved files.
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                          ofItemAtPath: staging.path)
+    #endif
   }
 
   private static func isDirectory(_ url: URL) -> Bool {
