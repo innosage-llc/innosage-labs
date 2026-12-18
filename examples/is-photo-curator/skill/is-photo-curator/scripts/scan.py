@@ -35,9 +35,13 @@ def video_metadata(path):
         check=True, capture_output=True, text=True, timeout=60,
     )
     data = json.loads(result.stdout)
-    return dict(data.get('format', {}), has_video_stream=any(
+    streams = data.get('streams', [])
+    return dict(data.get('format', {}),
+                has_audio_stream=any(s.get('codec_type') == 'audio' for s in streams),
+                has_timed_metadata=any(s.get('codec_type') == 'data' for s in streams),
+                has_video_stream=any(
         stream.get('codec_type') == 'video' and not stream.get('disposition', {}).get('attached_pic')
-        for stream in data.get('streams', [])
+        for stream in streams
     ))
 
 
@@ -123,6 +127,24 @@ def identify_videos(items, recovered=None):
     classify_unverified_videos(items)
 
 
+def camera_recording(metadata, tags):
+    """Require corroborating capture signals. An extension or timestamp alone is insufficient."""
+    if (not metadata.get('has_audio_stream') or metadata.get('has_timed_metadata') is not False
+            or any('still-image-time' in k.lower() or 'live-photo' in k.lower() for k in tags)):
+        return False
+    apple = (tags.get('com.apple.quicktime.make') == 'Apple'
+             and tags.get('com.apple.quicktime.model', '').startswith(('iPhone', 'iPad'))
+             and tags.get('com.apple.quicktime.full-frame-rate-playback-intent') in ('1', '1.000000'))
+    try:
+        android = (bool(tags.get('com.android.version'))
+                   and 0 < float(tags.get('com.android.capture.fps', 0)) < math.inf)
+        recorded = (tags.get('com.apple.quicktime.creationdate') if apple else tags.get('creation_time'))
+        return bool((apple or android) and recorded and
+                    datetime.datetime.fromisoformat(recorded.replace('Z', '+00:00')).tzinfo)
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def classify_unverified_videos(items):
     from video_screen import capture_marker
     still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo']
@@ -153,6 +175,11 @@ def classify_unverified_videos(items):
               and path.stem.casefold() not in stems and capture_marker(path.name, tags)):
             item['kind'] = 'video'
             item['reason'] = '识别到录屏标记与视频轨，没有实况标识或同名照片'
+        elif (metadata.get('has_video_stream') and 0 < duration <= 15 and not asset
+              and path.stem.casefold() not in stems and not item.get('paired_id')
+              and camera_recording(metadata, tags)):
+            item['kind'] = 'video'
+            item['reason'] = '相机录像标记、拍摄时间及音视频轨完整，未发现实况标识或同名照片'
         elif 15 < duration < math.inf and not asset and path.stem.casefold() not in stems:
             item['kind'] = 'video'
             item['reason'] = '时长超过 15 秒，且没有同名静态照片'

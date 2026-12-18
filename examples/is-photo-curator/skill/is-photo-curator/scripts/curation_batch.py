@@ -1,5 +1,8 @@
 """Bind numbered judgments to one outstanding claim under the existing writer locks."""
+import subprocess
 import time
+
+from platform_io import Path, is_link
 
 import curation_control as control
 import event_desk as events
@@ -51,6 +54,82 @@ def video_task(key, item, entry, audio):
     return dict(video=clip, submission_shape=shape)
 
 
+def clip_sheets(report, checkpoint):
+    """Five ordered views per candidate, sampled from the current original, never a new player."""
+    import video_grids
+    items = {i['id']: i for i in journal.load(vr.PHOTO_STATE)['items']}
+    folder = vr.HERE / 'short-clip-grids'
+    if is_link(folder):
+        raise ValueError('短片预览目录不能是链接。')
+    folder.mkdir(exist_ok=True)
+    for clip in report['candidates']:
+        checkpoint()
+        item = items.get(clip.pop('id'))
+        sha = clip.pop('sha')
+        if not item or item.get('sha256') != sha or not vr.source_current(item):
+            raise ValueError('短片已变化，请重新扫描。')
+        duration = clip['duration']
+        times = [round(duration * p, 4) for p in (.05, .25, .5, .75, .95)] if duration else [0.]
+        path = folder / (events.digest([item['id'], sha, times]) + '.jpg')
+        if is_link(path):
+            raise ValueError('短片预览不能是链接。')
+        try:
+            frames = video_grids.tiles(Path(item['path']), times, 288, 216)
+            cells = [(at, frame) for at, frame in zip(times, frames) if frame]
+            if cells:
+                video_grids.render(path, [frame for _, frame in cells], len(cells), 1, 288, 216)
+                clip.update(artifact=str(path), times=[at for at, _ in cells])
+                continue
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass
+        clip['preview_unavailable'] = True
+
+
+def nearest(clip, media, ids):
+    if not clip['time']:
+        return []
+    def seconds(clock):
+        h, m, s = map(int, clock.split(':'))
+        return 3600*h + 60*m + s
+    when = seconds(clip['time'])
+    nearby = [(seconds(media[i]['time'])-when, n) for n,i in enumerate(ids,1)
+              if media[i]['day'] == clip['day'] and media[i]['time']]
+    return [dict(number=n, offset_seconds=delta) for delta,n in
+            sorted(nearby, key=lambda x: abs(x[0]))[:3]]
+
+
+def bind_clips(payload, fields, unavailable):
+    candidates = fields['candidates']
+    if 'reuse_events' in payload:
+        # A previously verified folder can have a full event map but no short-clip decisions.
+        if ('existing' not in fields or 'events' in payload or payload.pop('reuse_events') is not True):
+            raise ValueError('本轮不能复用旧的事件分组。')
+        payload['events'] = fields['existing']
+        for e in payload['events']:
+            e['related'] = []
+        for row in payload.pop('links', []):
+            target = row.pop('event', None)
+            if type(target) is not int or not 1 <= target <= len(payload['events']):
+                raise ValueError('请按现有事件序号关联短片。')
+            payload['events'][target-1]['related'].append(row)
+    def bind(row):
+        if not isinstance(row, dict):
+            raise ValueError('短片判断必须为对象。')
+        n = row.pop('candidate', None)
+        if type(n) is not int or not 1 <= n <= len(candidates):
+            raise ValueError('请使用本批候选短片编号。')
+        clip = candidates[n-1]
+        supply(row, id=clip['id'], sha=clip['sha'])
+
+    for row in payload.get('unmatched', []):
+        bind(row)
+    for event in payload['events']:
+        for row in event.get('related', []):
+            if isinstance(row, dict) and row.get('candidate') in unavailable:
+                raise ValueError('短片未能生成可复核画面，请检查后重新领取或说明暂不关联的原因。')
+            bind(row)
+
+
 def resolve(state, number, inspect, *, describe=False):
     pending = inspect(state)
     key = control.instruction(state)['next_action'].get('requirement')
@@ -69,6 +148,27 @@ def resolve(state, number, inspect, *, describe=False):
         ids = sorted(media, key=lambda i: events.order(media,i))
         numbers = list(range(1,len(ids)+1))
         fields['inventory'] = events.digest(media)
+        clips = events.candidates(data)
+        fields['candidates'] = sorted(clips.values(), key=lambda c: (c['day'],c['time'],c['id']))
+        if clips:
+            if any(not vr.source_current(i) for i in data['items'] if i['id'] in clips):
+                raise ValueError('短片已变化，请重新扫描。')
+            existing = events.local(events.PLAN)
+            if existing.get('inventory') == fields['inventory'] and not state.get('independent_review'):
+                fields['existing'] = existing['events']
+            if describe:
+                task['candidates'] = [dict(c, candidate=n, nearby=nearest(c, media, ids))
+                                      for n,c in enumerate(fields['candidates'],1)]
+                task['instruction'] += (' Match by local day, nearby activity and observed frames. '
+                    'Use related:[{candidate,title,advice}] on the event or unmatched:[{candidate,reason}] at top level. '
+                    'Candidate numbers are separate from scene numbers. Do not infer a match from time alone.')
+                if 'existing' in fields:
+                    task['instruction'] += (' To keep existing_events intact, submit reuse_events:true and links:'
+                        '[{event,candidate,title,advice}] instead of events. Include unmatched as needed.')
+                    lookup = {i:n for n,i in zip(numbers,ids)}
+                    task['existing_events'] = [dict(event=n, title=e['title'],
+                        numbers=[lookup[i] for sc in e['scenes'] for i in sc['ids']])
+                        for n,e in enumerate(existing['events'], 1)]
         groups = {i:n for n,g in enumerate(data.get('groups',[]),1) for i in g}
         task['items'] = [dict(number=n, group=groups.get(i), **{k:v for k,v in media[i].items() if k!='sha'})
                          for n,i in zip(numbers,ids)]
@@ -128,7 +228,7 @@ def begin(state, number, inspect, report, step, focus, criterion):
                                 'Include review_token as a top-level JSON string in the new file.')
     return dict(run=state['run'], number=number, requirement=task['requirement'],
                 numbers=list(mapping), may_finish=False,
-                **{k:task[k] for k in ('artifact','items','guide','instruction','review_token','video','submission_shape') if k in task})
+                **{k:task[k] for k in ('artifact','items','candidates','existing_events','guide','instruction','review_token','video','submission_shape') if k in task})
 
 
 def check_photos(payload, mapping):
@@ -188,6 +288,10 @@ def submit(state, number, path, inspect):
             check_photos(payload,mapping)
         elif key == 'events':
             supply(payload,inventory=fields['inventory'])
+            reuse = payload.get('reuse_events')
+            bind_clips(payload, fields, state.get('unavailable_clips', []))
+            if reuse:
+                return
             for event in payload['events']:
                 if not event.get('summary','').strip() or not (event.get('daily') or event.get('idea','').strip()):
                     raise ValueError('请补充事件摘要与主题。')

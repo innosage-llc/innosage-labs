@@ -1,5 +1,6 @@
 """Exercise numbered curation through the installed launcher's CLI on synthetic media."""
 import json
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,54 @@ class MenuTest(unittest.TestCase):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_legacy_events_require_short_clip_decisions_before_verified_resume(self):
+        import event_desk as events
+        import scan
+        d = self.desk
+        data = journal.load(d.state)
+        for i in data['items']:
+            i['captured'] = '2026:10:05 10:00:00'
+        path = d.root / '20261005_100005.MOV'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=15',
+                        '-t','2','-c:v','libx264',str(path)],check=True)
+        sha = journal.digest(path)
+        data['items'].append(dict(id='a'*20, path=str(path), kind='video_unverified', sha256=sha,
+                                  size=path.stat().st_size, video_metadata=scan.video_metadata(path)))
+        journal.save(d.state, data)
+        media = events.catalog(data)[0]
+        plan = dict(inventory=events.digest(media), events=[dict(title='Morning',summary='Swatches',
+                    daily=True,scenes=[dict(ids=list(media),advice='Two colours')])])
+        dest = d.runtime / 'event-map.json'
+        journal.save(dest, plan)
+        first = self.menu(2)
+        self.assertTrue(first['pending']['events'])
+        def command(name, *args, error=False):
+            result = subprocess.run([*self.cli, 'curation-'+name, '--run', first['run'], '--no-open', *args],
+                                    text=True,capture_output=True,timeout=40)
+            self.assertEqual(bool(result.returncode), error, result.stderr)
+            if not error:
+                return json.loads(result.stdout.splitlines()[-1])
+        task = command('step')['task']
+        self.assertEqual(task['requirement'], 'events')
+        args = ('--batch',str(task['number']))
+        evidence = command('begin',*args)
+        clip, = evidence['candidates']
+        self.assertEqual(len(clip['times']), 5)
+        self.assertEqual(clip['nearby'][0]['offset_seconds'], -5)
+        self.assertEqual(evidence['existing_events'][0]['title'], 'Morning')
+        self.assertTrue(Path(clip['artifact']).is_file())
+        batch = d.runtime/'clips.json'
+        journal.save(batch,dict(reuse_events=True))
+        command('submit',*args,batch,error=True)
+        self.assertEqual(journal.load(dest),plan)
+        journal.save(batch,dict(reuse_events=True,links=[
+            dict(event=1,candidate=1,title='Pattern',advice='Moving test pattern next to swatches')]))
+        result = command('submit',*args,batch)
+        self.assertTrue(result['may_finish'])
+        self.assertEqual(self.menu(2)['pending'], {})
+        self.assertEqual(journal.load(dest)['events'][0]['related'][0]['sha'],sha)
+        self.assertEqual(journal.digest(path),sha)
 
     def test_resume_repairs_failed_and_missing_previews_before_first_claim(self):
         d = self.desk
