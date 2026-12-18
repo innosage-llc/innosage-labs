@@ -28,7 +28,7 @@ final class BlackoutVerifier {
             for(var part:timeline)if(part.black())span(input,input.getTrackFormat(vi),part.startMs*1000L,part.endMs*1000L);
         } finally {input.release();}
     }
-    private static void span(MediaExtractor input,MediaFormat f,long from,long end)throws IOException{
+    static void span(MediaExtractor input,MediaFormat f,long from,long end)throws IOException{
         // Some indexed seeks round up by a single MP4 timebase tick. Seeking at the
         // start itself (and decoding any preceding keyframe) avoids that dependency.
         input.seekTo(from,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);

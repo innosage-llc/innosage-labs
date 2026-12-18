@@ -158,17 +158,18 @@ public final class InterviewStoreTest {
     private static void delayedWake(File files) throws Exception {
         var store = new InterviewStore(files);
         File dir = store.newDraftDirectory();
-        File audio = wave(new File(dir, "speech.wav"), 300_000);
+        int limit = Math.toIntExact(SessionTimeline.CAPTURE_LIMIT_MS);
+        File audio = wave(new File(dir, "speech.wav"), limit);
         File clip = put(new File(dir, "part-001.mp4"));
-        long wakeMs = 906_000;
+        long wakeMs = limit + 606_000L;
         long cutoff = SessionTimeline.captureMillis(wakeMs);
-        check(cutoff == 300_000 && SessionTimeline.captureMillis(299_999) == 299_999
-                && SessionTimeline.captureMillis(300_000) == cutoff && SessionTimeline.captureMillis(-1) == 0,
+        check(cutoff == limit && SessionTimeline.captureMillis(limit - 1) == limit - 1
+                && SessionTimeline.captureMillis(limit) == cutoff && SessionTimeline.captureMillis(-1) == 0,
                 "late timer and normal stop use the same bounded clock");
-        check(SessionTimeline.captureSamples(wakeMs) == 14_400_000 && SessionTimeline.captureSamples(500) == 24_000,
-                "WAV timeline and silence cannot grow past five minutes");
-        var interrupted = SessionTimeline.capturedClip(clip, 20, wakeMs, 298_750);
-        check(interrupted.endMs == 298_750, "camera cut before sleep wins");
+        check(SessionTimeline.captureSamples(wakeMs) == limit * 48L && SessionTimeline.captureSamples(500) == 24_000,
+                "WAV timeline and silence cannot grow past the bounded horizon");
+        var interrupted = SessionTimeline.capturedClip(clip, 20, wakeMs, (limit - 1250));
+        check(interrupted.endMs == (limit - 1250), "camera cut before sleep wins");
         var late = SessionTimeline.capturedClip(clip, 20, wakeMs, Long.MAX_VALUE);
         check(late.endMs == cutoff && SessionTimeline.capturedClip(clip, cutoff, 10, wakeMs) == null,
                 "an uncut finalization cannot cross the deadline or open a late interval");
@@ -182,11 +183,11 @@ public final class InterviewStoreTest {
                     && ready.audio.equals(audio) && ready.clips.get(0).file.equals(clip)
                     && reopened.savedFiles().length == 0, "retry and cold reopen keep original sources private");
             var plan = SessionTimeline.plan(ready.durationMillis, ready.clips);
-            check(plan.size() == 3 && plan.get(2).black() && plan.get(2).startMs == 298_750
+            check(plan.size() == 3 && plan.get(2).black() && plan.get(2).startMs == (limit - 1250)
                     && plan.get(2).endMs == cutoff, "only the remaining 1250 ms are black after sleep");
         }
         wave(audio, 304_000);
-        store.writeReady(dir, audio, 304_000, List.of(late), FIRST, true);
+        store.writeReady(dir, audio, 304_000, List.of(new SessionTimeline.Segment(clip, 20, 300_000)), FIRST, true);
         check(new InterviewStore(files).recover().durationMillis == 304_000, "do not truncate old ready drafts");
 
         File prior = store.newDraftDirectory();

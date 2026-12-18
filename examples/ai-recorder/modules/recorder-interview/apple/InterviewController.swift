@@ -93,7 +93,6 @@ final class InterviewController: UIViewController {
   private var started = false
   private var cameraPermissionEpoch: Int?
   private var frozenOrientation: UIInterfaceOrientation?
-  private var keepAwake = false
 
   init(storage: InterviewStorage, allowAudio: Bool, done: @escaping (String) -> Void) {
     self.allowAudio = allowAudio
@@ -187,7 +186,11 @@ final class InterviewController: UIViewController {
     nc.addObserver(self, selector: #selector(resigning), name: UIApplication.willResignActiveNotification, object: nil)
     nc.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
     nc.addObserver(self, selector: #selector(activate), name: UIApplication.didBecomeActiveNotification, object: nil)
+    nc.addObserver(self, selector: #selector(sceneChanged(_:)), name: UIScene.willDeactivateNotification, object: nil)
+    nc.addObserver(self, selector: #selector(sceneChanged(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+    nc.addObserver(self, selector: #selector(sceneChanged(_:)), name: UIScene.didActivateNotification, object: nil)
     nc.addObserver(self, selector: #selector(hardwareChanged(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+    nc.addObserver(self, selector: #selector(hardwareChanged(_:)), name: AVAudioSession.mediaServicesWereLostNotification, object: nil)
     nc.addObserver(self, selector: #selector(hardwareChanged(_:)), name: .AVCaptureSessionWasInterrupted, object: nil)
     nc.addObserver(self, selector: #selector(hardwareChanged(_:)), name: .AVCaptureSessionRuntimeError, object: nil)
     render()
@@ -198,37 +201,50 @@ final class InterviewController: UIViewController {
     activate()
   }
 
+  private var recordingViewIsActive: Bool {
+    guard let window = viewIfLoaded?.window, UIApplication.shared.applicationState == .active else { return false }
+    return window.windowScene.map { $0.activationState == .foregroundActive } ?? true
+  }
+
+  @objc private func sceneChanged(_ event: Notification) {
+    guard let scene = event.object as? UIScene, scene === viewIfLoaded?.window?.windowScene else { return }
+    if event.name == UIScene.didActivateNotification { activate() }
+    else if event.name == UIScene.willDeactivateNotification { resigning() }
+    else { backgrounded() }
+  }
+
   @objc private func activate() {
-    guard !started, view.window != nil, UIApplication.shared.applicationState == .active else { return }
+    guard !started, recordingViewIsActive else { return }
     started = true
-    keepAwake = UIApplication.shared.isIdleTimerDisabled
-    UIApplication.shared.isIdleTimerDisabled = true
     sensors.send(.preview, epoch: sensors.epoch)
   }
 
   @objc private func hardwareChanged(_ notification: Notification) {
+    if notification.name == AVAudioSession.interruptionNotification {
+      guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
+        AVAudioSession.InterruptionType.began.rawValue else { return }
+      sensors.send(.audioInterrupted, epoch: sensors.epoch)
+      return
+    }
+    if notification.name == AVAudioSession.mediaServicesWereLostNotification {
+      sensors.send(.audioInterrupted, epoch: sensors.epoch)
+      return
+    }
+    guard let session = notification.object as? AVCaptureSession else { return }
     DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      if notification.name == AVAudioSession.interruptionNotification {
-        guard self.state.recording,
-          notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
-      } else if (notification.object as? AVCaptureSession) !== self.state.session { return }
-      self.inactive()
+      guard let self, self.state.session === session else { return }
+      self.hidePicture()
+      self.sensors.send(.cameraInterrupted(session), epoch: self.sensors.epoch)
     }
   }
 
-  // The OS permission sheet may briefly deactivate the app. Only an
-  // already-running microphone can be active when a camera grant is pending.
+  // A camera permission sheet may resign the app when no camera is open. A
+  // real background transition always closes camera; audio is independent.
   @objc private func resigning() {
     if cameraPermissionEpoch == nil { inactive() }
   }
 
-  @objc private func backgrounded() {
-    // A permission completion may clear its token between resign and
-    // background. A real background always disarms both inputs, even if
-    // resign skipped the interruption for the system permission sheet.
-    inactive()
-  }
+  @objc private func backgrounded() { inactive() }
 
   private func inactive() {
     cameraPermissionEpoch = nil
@@ -236,8 +252,8 @@ final class InterviewController: UIViewController {
     for control in [camera, record, mic] { control.cancelTracking(with: nil) }
     hidePicture()
     waiting = true
+    sensors.send(.inactive, epoch: sensors.epoch)
     render()
-    sensors.send(.interrupt, epoch: sensors.epoch)
   }
 
   private func hidePicture() {
@@ -251,7 +267,9 @@ final class InterviewController: UIViewController {
     state = next
     waiting = false
     if !next.recording { frozenOrientation = nil; setNeedsUpdateOfSupportedInterfaceOrientations() }
-    if let session = next.session, preview?.session !== session {
+    if !recordingViewIsActive {
+      hidePicture()
+    } else if let session = next.session, preview?.session !== session {
       hidePicture()
       let layer = AVCaptureVideoPreviewLayer(session: session)
       layer.videoGravity = .resizeAspect
@@ -270,14 +288,14 @@ final class InterviewController: UIViewController {
   }
 
   private func command(_ action: InterviewSensors.Command) {
-    guard !waiting, state.epoch == sensors.epoch, UIApplication.shared.applicationState == .active else { return }
+    guard !waiting, state.epoch == sensors.epoch, recordingViewIsActive else { return }
     waiting = true
     render()
     sensors.send(action, epoch: state.epoch)
   }
 
   @objc private func toggleCamera() {
-    guard !waiting, UIApplication.shared.applicationState == .active else { return }
+    guard !waiting, recordingViewIsActive else { return }
     if !state.camera, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
       let epoch = state.epoch
       cameraPermissionEpoch = epoch
@@ -304,7 +322,7 @@ final class InterviewController: UIViewController {
   @objc private func retrySave() { command(.retry) }
 
   @objc private func shutter() {
-    guard !waiting, UIApplication.shared.applicationState == .active else { return }
+    guard !waiting, recordingViewIsActive else { return }
     if state.recording { hidePicture(); command(.stop); return }
     guard allowAudio else {
       let alert = UIAlertController(title: "Record without audio?", message: "Microphone access is off. This video will be silent.", preferredStyle: .alert)
@@ -396,14 +414,15 @@ final class InterviewController: UIViewController {
       hint.text = nil
     } else if off {
       heading.text = state.recording ? "Recording interrupted" : "Preview interrupted"
-      explanation.text = "Camera and mic are off."
+      explanation.text = state.error ?? "Camera and mic are off."
       hint.text = "Resume each one when you’re ready."
     } else if paused {
       heading.text = busy ? "Preparing…" : (state.recording ? "Camera paused" : "Camera off")
       explanation.text = busy ? nil : state.error ?? (state.mic && state.recording ? "Your mic is still recording." :
         !allowAudio ? "Microphone access is off." : state.recording ? "Mic is muted." :
         state.mic ? "Record with sound and a black picture, or turn on the camera." : "Turn on the camera or mic to record.")
-      hint.text = !state.recording ? nil : state.mic ? "This part of the video will be black." : "This part will be black and silent."
+      hint.text = !state.recording ? (state.mic ? "An active mic keeps recording when you lock or switch apps." : nil)
+        : state.mic ? "This part of the video will be black." : "This part will be black and silent."
     }
     for label in [heading, explanation, hint] { label.isHidden = label.text?.isEmpty ?? true }
     view.setNeedsLayout()
@@ -464,7 +483,6 @@ final class InterviewController: UIViewController {
     guard let done else { return }
     self.done = nil
     hidePicture()
-    UIApplication.shared.isIdleTimerDisabled = keepAwake
     NotificationCenter.default.removeObserver(self)
     dismiss(animated: true) { done(result) }
   }

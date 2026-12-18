@@ -8,7 +8,26 @@ import java.util.List;
 final class SessionTimeline {
     // The scheduling clock may stop during deep sleep. Every producer uses the same
     // elapsed-realtime cutoff, irrespective of when Android next dispatches a tick.
-    static final long CAPTURE_LIMIT_MS = 5 * 60_000L;
+    static final long CAPTURE_LIMIT_MS = 90 * 60_000L;
+    // Bytes still needed beyond the existing private PCM/CameraX source files.
+    // The black-only mux adds AAC scratch + compact static AVC. The mixed lane can
+    // hold 2 MP4s concurrently (7+5 Mbps targets), with a possible intra retry.
+    // This is conservative admission, NOT a guarantee: codecs may exceed targets,
+    // and other apps can fill the disk. The commit path must remain atomic on ENOSPC.
+    static long exportReserve(long millis, boolean mixed) {
+        long seconds = (captureMillis(millis) + 999) / 1000;
+        return 128L * 1024 * 1024 + seconds * (mixed ? 3_000_000L : 48_000L);
+    }
+    static boolean hasBackgroundMicDisclosure(int apiLevel, boolean notificationInDrawer) {
+        // Android 13+ lists the foreground service in Active apps even when POST_NOTIFICATIONS
+        // or the channel is disabled. Earlier releases require the drawer disclosure in this mode.
+        // The microphone service must always post its notification to startForeground regardless.
+        return apiLevel >= 33 || notificationInDrawer;
+    }
+    static boolean keepLiveMicInBackground(boolean capturing, boolean micArmed, boolean confirmedLive,
+                                       boolean grantedMic, boolean visibleMicService) {
+        return capturing && micArmed && confirmedLive && grantedMic && visibleMicService;
+    }
     static final int AUDIO_RATE = 48_000;
     static final int LIVE_BUFFER_FRAMES = AUDIO_RATE / 2;
 

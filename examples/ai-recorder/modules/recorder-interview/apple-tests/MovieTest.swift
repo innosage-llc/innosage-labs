@@ -5,6 +5,7 @@ import ImageIO
 @main
 struct MovieTest {
   static func main() async throws {
+    checkBackgroundPolicy()
     let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     if CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "black" {
       for file in try record(root, startedBlack: true) { print(file.path) }
@@ -34,6 +35,29 @@ struct MovieTest {
     let files = try record(root)
     try await checkLibrary(root, files: files)
     for file in files { print(file.path) }
+  }
+
+  static func checkBackgroundPolicy() {
+    let gate = InterviewCaptureGate()
+    let cameraTap = gate.epoch, currentMic = gate.microphoneEpoch
+    gate.invalidate() // Sleep, Home, camera interruption
+    precondition(gate.epoch != cameraTap && gate.microphoneEpoch == currentMic)
+    gate.invalidate() // An overlapping background event still cannot revoke the old live mic.
+    precondition(gate.microphoneEpoch == currentMic)
+    gate.invalidate(audio: true)
+    precondition(gate.microphoneEpoch != currentMic)
+    for recording in [false, true] {
+      for engine in [false, true] {
+        for authorized in [false, true] {
+          precondition(InterviewCaptureGate.keepsAudio(recording: recording, engine: engine, authorized: authorized) ==
+                       (recording && engine && authorized))
+        }
+      }
+    }
+    // Device slept 60s while muted. The next captured sample still maps to the
+    // resumed take's wall elapsed time, rather than back into the muted interval.
+    let resumed = InterviewCaptureClock.timeline(sampleHost: 10.9, observedHost: 11.0, observedElapsed: 71.0)
+    precondition(abs(resumed - 70.9) < 0.000_001)
   }
 
   static func checkSmaller(_ root: URL, id: String) async throws {

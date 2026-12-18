@@ -4,20 +4,19 @@ The Record screen starts audio-only. On Android 10+ in the GitHub Release or Pre
 
 **Record** needs at least one input. Start with the mic alone for black video with sound; you can leave the camera off for the entire take or turn it on later. For an audio-only file, use **Record audio** instead.
 
-**Pause camera** closes the camera and clears the preview. Wait for **Camera paused** before showing sensitive material. The microphone is independent, and leaving the foreground turns both inputs off without restarting either on return. **Resume camera** only reopens the camera. **Stop & save** makes one complete local H.264/AAC MP4; deliberately paused camera intervals stay as pure black at their actual times.
+**Pause camera** closes the camera and clears the preview. Wait for **Camera paused** before showing sensitive material. The microphone is independent. An already-live microphone with an active foreground service can continue when the display sleeps, you lock the phone, or you use Home or another app. On Android 13+, the service is still disclosed under Active apps if recording notifications are hidden; return to Recorder to stop and save. On Android 10–12, keep recording notifications enabled for background audio. The camera always closes and stays off until you turn it back on inside Recorder. Muting the mic, losing microphone access, or losing the foreground recording service while the app is in the background pauses audio. Returning to Recorder does not re-arm a paused input. Use **Stop & save** in the app, or tap **Stop** in the recording notification and return to Recorder for long exports. **Resume camera** only reopens the camera. **Stop & save** makes one complete local H.264/AAC MP4; deliberately paused camera intervals stay as pure black at their actual times.
 
 Saving either audio or video opens the on-device Library, even if you never opened the camera. Previously committed videos stay available, and each item can play locally or explicitly open the Android share sheet. Recorder does not upload a take, and does not depend on a share-sheet destination to store it. Existing audio import and transcription are unchanged.
 
 ## GitHub APKs
 
 Recording uses the rear camera, needs at least 512 MiB free to start, and stops
-at five minutes, even if the phone sleeps across the limit. Saving may finish
+at 90 minutes, or earlier if available storage approaches the export allowance. The bound uses elapsed time even if the phone sleeps. Saving may finish
 after wake; time with both inputs off stays black and silent. Each camera part
 gets only the remaining time. A separate timer requests writer stop if the screen
 freezes, and queued camera work rechecks the deadline on wake. Android scheduling
 is not real-time. The preview closes on the UI thread: wait for the camera
-indicator to turn off before exposing anything sensitive. Finalizing a long
-take can require more free space.
+indicator to turn off before exposing anything sensitive. See [long-take export and validation](../../modules/recorder-interview/host-tests/black-only-export.md). See the [Android lock regression and acceptance matrix](android-lock-regression.md). Private PCM consumes about 346 MB/hour. The no-camera path streams AAC alongside a verified repeating black video track. Opening the camera switches to the much more expensive mixed-video encoder: if there is not enough free scratch space, the camera action is refused without stopping the microphone. Free space is checked during recording but other apps and hardware codec behavior can still exhaust it; incomplete output is never published. The upper duration bound is not a device performance guarantee.
 Denying camera access leaves audio recording available; **Mute mic** allows a
 video without microphone input. Opening a saved video never submits it.
 
@@ -56,7 +55,7 @@ disabled module. Android versions before 10 keep audio-only access.
 
 ## Isolated verification builds
 
-The isolated preview camera implementation and permission are enabled with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app, and it is local-only by default. The temporary Staging-only recovery bridge is documented below. The camera feature requires Android 10+ and the verification build caps takes at five minutes. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
+The isolated preview camera implementation and permission are enabled with `RECORDER_ANDROID_INTERVIEW_VERIFICATION=1`. This is a separate Android app ID (`co.innosage.labs.airecorder.cameraverify`); it cannot replace the regular Android app, and it is local-only by default. The temporary Staging-only recovery bridge is documented below. The camera feature requires Android 10+ and the verification build uses the same bounded timeline as the GitHub APK. A generated local Android build can be signed using its default debug signer for installability; do not distribute it through the store.
 
 From a fresh worktree with a compatible JDK and Android SDK:
 
@@ -95,7 +94,7 @@ python3 modules/recorder-interview/host-tests/verify_export.py fixture.mp4 10.17
 
 ## Device acceptance
 
-Use synthetic material. Test audio-only capture and its automatic Library handoff before selecting the camera. Check portrait and landscape, then save a second take; cold-open the Library and play the earlier item. Film a dummy A card, pause and wait for Camera off, change to B, resume, then save. Check that playback and seeking show A, a truly black elapsed interval, and B. Check that muting while the camera is off adds silence without shrinking the timeline, and that background/return does not reopen either input. Use a hand clap or simultaneous visual/audio cue on both sides of the gap to gauge A/V alignment, and verify small text at arm's length. Emulators exercise app wiring and decoded output, not physical sensor-release latency or microphone fidelity.
+Use synthetic material. Test audio-only capture and its automatic Library handoff before selecting the camera. Check portrait and landscape, then save a second take; cold-open the Library and play the earlier item. Film a dummy A card, pause and wait for Camera off, change to B, resume, then save. Check that playback and seeking show A, a truly black elapsed interval, and B. Check that muting while the camera is off adds silence without shrinking the timeline, and that Home/return does not reopen either input. For a lock test, keep the mic on and camera off, lock, speak a distinct word, unlock and Stop; listen to the saved file during the locked interval. Repeat after explicitly muting: expect silence. Do not infer sound from a running timer or microphone indicator. Use a hand clap or simultaneous visual/audio cue on both sides of the gap to gauge A/V alignment, and verify small text at arm's length. Emulators exercise app wiring and decoded output, not physical sensor-release latency or microphone fidelity.
 
 ### Android failed camera activation
 

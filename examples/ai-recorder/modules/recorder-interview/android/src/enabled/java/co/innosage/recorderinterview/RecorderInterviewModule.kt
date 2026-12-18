@@ -51,7 +51,8 @@ class RecorderInterviewModule : Module() {
   }
 
   // A system camera permission dialog pauses the host Activity. Only an
-  // already-running mic may survive that pause, never a real background.
+  // already-running mic may survive that pause; a real background separately
+  // requires the active microphone foreground service.
   private var permissionOwner: ComponentActivity? = null
   private val permissionLifecycle = LifecycleEventObserver { _, event ->
     if (event == Lifecycle.Event.ON_STOP) {

@@ -43,6 +43,8 @@ final class SessionExport {
     static Transformer start(Context context, File sessionDirectory, File audio, long durationMs,
                              List<SessionTimeline.Segment> recordings, boolean portrait, File result, Outcome outcome)
             throws IOException {
+        // Only validated sessions without any camera segment may take this path.
+        if (recordings.isEmpty()) return BlackOnlyExport.start(context, sessionDirectory, audio, durationMs, portrait, result, outcome);
         int width = portrait ? SHORT_EDGE : LONG_EDGE;
         int height = portrait ? LONG_EDGE : SHORT_EDGE;
         File black = blackSource(sessionDirectory, width, height);
@@ -173,7 +175,7 @@ final class SessionExport {
         }
     }
 
-    private static String verify(File file, long duration) {
+    static String verify(File file, long duration) {
         int video = 0, audio = 0;
         var extractor = new MediaExtractor();
         try {

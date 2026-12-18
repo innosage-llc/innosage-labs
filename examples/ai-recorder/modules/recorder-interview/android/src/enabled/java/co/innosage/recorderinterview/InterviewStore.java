@@ -28,7 +28,7 @@ final class InterviewStore {
     private static final int BLACK_ONLY = 0x52434232; // RCB2: accepted live PCM precedes final cut.
     private static final int MAX_CLIPS = 999;
     // Keep valid legacy manifests readable, including their original timeline.
-    private static final long MAX_DURATION_MS = 305_000, MAX_MANIFEST_BYTES = 64 * 1024;
+    private static final long MAX_DURATION_MS = SessionTimeline.CAPTURE_LIMIT_MS, MAX_MANIFEST_BYTES = 64 * 1024;
     private final File exports, drafts;
 
     InterviewStore(File filesDir) {

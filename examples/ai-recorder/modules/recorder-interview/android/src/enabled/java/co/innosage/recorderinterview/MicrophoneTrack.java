@@ -2,14 +2,18 @@ package co.innosage.recorderinterview;
 
 import android.annotation.SuppressLint;
 import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecordingConfiguration;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.Arrays;
+import java.util.List;
 
 /** A bounded mono WAV, with silence (not microphone input) when disabled. */
 final class MicrophoneTrack {
@@ -28,6 +32,7 @@ final class MicrophoneTrack {
     private volatile long finishMs = Long.MAX_VALUE;
     private static final class Request {
         final boolean enabled;
+        volatile boolean systemSilenced;
         Request(boolean enabled) { this.enabled = enabled; }
     }
     private volatile Request request;
@@ -67,6 +72,7 @@ final class MicrophoneTrack {
     @SuppressLint("MissingPermission") // The activity only requests the microphone via a user action.
     private void write() {
         AudioRecord recorder = null;
+        AudioManager.AudioRecordingCallback silencing = null;
         Request active = null, denied = null, previous = null;
         String terminalError = null;
         var pcm = new short[CHUNK];
@@ -83,8 +89,15 @@ final class MicrophoneTrack {
                 // Drop a late read and release the mic even before the main thread wakes.
                 boolean live = snapshot.enabled && samples < MAX_SAMPLES && beforeDeadline();
                 if (recorder != null && (!live || snapshot != active)) {
-                    close(recorder);
+                    close(recorder, silencing); silencing = null;
                     recorder = null;
+                }
+                if (live && snapshot.systemSilenced && denied != snapshot) {
+                    if (recorder != null) close(recorder, silencing);
+                    silencing = null;
+                    recorder = null;
+                    denied = snapshot;
+                    state(snapshot, "Unavailable");
                 }
                 if (snapshot != previous && !live) state(snapshot, "Off");
                 previous = snapshot;
@@ -101,16 +114,29 @@ final class MicrophoneTrack {
                             throw new IllegalStateException("Microphone unavailable");
                         }
                         if (snapshot != request || !beforeDeadline()) {
-                            close(recorder);
+                            close(recorder, silencing); silencing = null;
                             recorder = null;
                             continue;
                         }
+                        // Android can report a silenced AudioRecord while read() still
+                        // successfully returns zeros (sensor privacy or competing input). Latch
+                        // this per request, not per timeline; Android lifting the silence must
+                        // not reactivate us without an explicit user action.
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            silencing = systemSilenceCallback(recorder.getAudioSessionId(), snapshot);
+                            recorder.registerAudioRecordingCallback(main::post, silencing);
+                        }
                         recorder.startRecording();
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            var config = recorder.getActiveRecordingConfiguration();
+                            if (config != null && config.isClientSilenced()) snapshot.systemSilenced = true;
+                        }
+                        if (snapshot.systemSilenced) throw new IllegalStateException("System silenced the microphone");
                         if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                             throw new IllegalStateException("Microphone did not start");
                         }
                         if (snapshot != request || !beforeDeadline()) {
-                            close(recorder);
+                            close(recorder, silencing); silencing = null;
                             recorder = null;
                             continue;
                         }
@@ -124,7 +150,8 @@ final class MicrophoneTrack {
                         }
                         state(snapshot, "On");
                     } catch (RuntimeException failure) {
-                        if (recorder != null) close(recorder);
+                        if (recorder != null) close(recorder, silencing);
+                        silencing = null;
                         recorder = null;
                         denied = snapshot;
                         state(snapshot, "Unavailable");
@@ -134,6 +161,14 @@ final class MicrophoneTrack {
                 int count;
                 if (recorder != null) {
                     count = recorder.read(pcm, 0, CHUNK, AudioRecord.READ_BLOCKING);
+                    if (snapshot.systemSilenced) {
+                        Arrays.fill(pcm, (short) 0);
+                        close(recorder, silencing); silencing = null;
+                        recorder = null;
+                        denied = snapshot;
+                        state(snapshot, "Unavailable");
+                        continue;
+                    }
                     long now = elapsed();
                     if (SessionTimeline.failedLiveRead(count, samples, now, request == active, finishMs != Long.MAX_VALUE)) {
                         // Leave the incomplete source private. Do not pad an
@@ -141,7 +176,7 @@ final class MicrophoneTrack {
                         throw new IOException("Live microphone continuity lost");
                     }
                     if (count <= 0) {
-                        close(recorder); // superseded by mute, Stop or the deadline
+                        close(recorder, silencing); silencing = null; // superseded by mute, Stop or the deadline
                         recorder = null;
                         continue;
                     }
@@ -174,7 +209,7 @@ final class MicrophoneTrack {
         } catch (RuntimeException | IOException failure) {
             terminalError = "Could not finish the local audio timeline.";
         } finally {
-            if (recorder != null) close(recorder);
+            if (recorder != null) close(recorder, silencing);
             Arrays.fill(pcm, (short) 0);
             Arrays.fill(bytes, (byte) 0);
             state(request, "Off");
@@ -184,7 +219,24 @@ final class MicrophoneTrack {
         }
     }
 
-    private static void close(AudioRecord recorder) {
+    @androidx.annotation.RequiresApi(29)
+    private AudioManager.AudioRecordingCallback systemSilenceCallback(int id, Request owner) {
+        return new AudioManager.AudioRecordingCallback() {
+            @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                for (var info : configs) {
+                    if (info.getClientAudioSessionId() == id && info.isClientSilenced()) {
+                        owner.systemSilenced = true;
+                    }
+                }
+            }
+        };
+    }
+
+    private static void close(AudioRecord recorder, AudioManager.AudioRecordingCallback silencing) {
+        // release() alone does not shut down the Java recording monitor or its thread.
+        if (Build.VERSION.SDK_INT >= 29 && silencing != null) {
+            try { recorder.unregisterAudioRecordingCallback(silencing); } catch (RuntimeException ignored) { }
+        }
         try {
             if (recorder.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) recorder.stop();
         } catch (RuntimeException ignored) {
