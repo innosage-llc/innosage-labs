@@ -528,6 +528,8 @@ def show_review(s):
 def resume_review(s, no_open):
     """Called under both locks. Only reuse a review whose inputs still match."""
     prior = load()
+    if prior.get('independent_review') is True and prior.get('status')!='ready':
+        s['independent_review'] = True
     same = (prior.get('desk','events') == s['desk'] and prior.get('scope') == s['scope']
             and prior.get('audio') == s['audio'])
     if same:

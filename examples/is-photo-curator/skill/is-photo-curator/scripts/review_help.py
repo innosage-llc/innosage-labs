@@ -61,6 +61,7 @@ def status():
     return dict(run=state.get('run'), phase=phase, step=current, done=row.get('done'), total=row.get('total'),
                 age=max(0, int(time.time()-stamp)) if stamp else None, filed=filed,
                 desk=state.get('desk'), scope=state.get('scope'), audio=state.get('audio', True),
+                independent_review=state.get('independent_review') is True and phase!='ready',
                 standalone=bool(standalone), can_pause=phase in ACTIVE,
                 recommended=bool(data.get('analysis_complete') and any(i['kind']=='photo' for i in data.get('items',[]))),
                 can_reset=editable(data) and phase in ('idle','paused','blocked','ready'),
@@ -237,6 +238,8 @@ def change(payload):
                 scope=s.get('scope','photos' if desk=='classic' else 'all'),audio=s.get('audio',True),
                 folder=HERE.parent.name,rows={},counts={},started=time.time(),updated=time.time(),
                 resume_preparation=True,skill_revision=s.get('skill_revision'))
+            if action in ('reassess','fresh') or (s.get('independent_review') and s.get('status')!='ready'):
+                after['state']['independent_review']=True
             if 'video_review' in after['data']:
                 after['data']['video_review']['revision']=data.get('video_review',{}).get('revision',0)+1
         context._write(PENDING,before)

@@ -103,8 +103,10 @@ addEventListener('DOMContentLoaded', () => {
   function promptFor(target=desk()){
     const command={classic:'1',events:'2',split:t('照片与视频分别筛选','review photos and videos separately')}[target];
     const audio=current.audio===false?t('仅看画面，保持关闭原声分析。',' Preserve visual-only mode.'):'';
+    const review=current.independent_review?t('本轮已确认重评。可复用预览与抽帧，待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。',
+      ' Reassessment confirmed. Reuse previews and frames. Reinspect pending batches independently. Never reuse prior decision files.'):'';
     return command+t('，请核对当前文件夹的整理状态和工作台，按已授权范围开始或继续。保留选择与有效缓存，逐批处理到核验通过。不要重置、移动原件或启动重复任务。',
-      ' Check this folder and desk. Start or resume within the authorized scope. Keep choices and valid caches. Follow each batch through final verification. Do not reset, move originals or start duplicate work.')+audio;
+      ' Check this folder and desk. Start or resume within the authorized scope. Keep choices and valid caches. Follow each batch through final verification. Do not reset, move originals or start duplicate work.')+audio+review;
   }
   async function api(payload){
     const res=await fetch(location.pathname+'review-help',payload?

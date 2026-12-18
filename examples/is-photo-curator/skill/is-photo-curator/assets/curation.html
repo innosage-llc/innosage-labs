@@ -74,7 +74,8 @@ body{background:#f6f9f7;color:#192e23}
  let disconnected=false;
  ref('pc-export').onclick=()=>window.pcDiagnostics.download();
  ref('pc-copy').onclick=async()=>{
-   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。';
+   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。'+
+     (lastSnapshot?.independent_review?'仅复用本轮已完成的判断。待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。':'');
    try{
      await navigator.clipboard.writeText(prompt);
      window.pcDiagnostics.record('copied');

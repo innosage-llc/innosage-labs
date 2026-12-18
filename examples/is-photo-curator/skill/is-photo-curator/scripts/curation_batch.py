@@ -78,9 +78,13 @@ def begin(state, number, inspect, report, step, focus, criterion):
         state['photo'] = photo
     if clip:
         state['clip'] = clip
+    if state.get('independent_review') is True and task['requirement'] != 'finish':
+        task['review_token'] = stamp[:16]
+        task['instruction'] += (' Reinspect this batch independently. Never reuse prior decision files. '
+                                'Include review_token as a top-level JSON string in the new file.')
     return dict(run=state['run'], number=number, requirement=task['requirement'],
                 numbers=list(mapping), may_finish=False,
-                **{k:task[k] for k in ('artifact','items','guide','instruction') if k in task})
+                **{k:task[k] for k in ('artifact','items','guide','instruction','review_token') if k in task})
 
 
 def check_photos(payload, mapping):
@@ -125,6 +129,11 @@ def submit(state, number, path, inspect):
     payload = journal.load(path) if path else {}
     if not isinstance(payload,dict):
         raise ValueError('需要 JSON 对象。')
+
+    # The command's run and batch flags alone cannot distinguish a prior decision file.
+    if path and state.get('independent_review') is True:
+        if payload.pop('review_token', None) != state['begun'][:16]:
+            raise ValueError('请重新查看本批证据，独立判断，并在新 JSON 顶层填写本批 curation-begin 返回的 review_token。')
 
     # Each writer calls this after acquiring its normal operation lock, before any mutation.
     def guard():

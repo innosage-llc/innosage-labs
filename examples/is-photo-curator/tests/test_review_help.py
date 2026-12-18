@@ -63,6 +63,34 @@ class ReviewHelpTest(unittest.TestCase):
         self.assertEqual(classic['status'],'review')
         self.assertEqual(self.api()['desk'],'classic')
 
+    def test_reset_rejects_previous_judgment_file(self):
+        path = self.runtime / 'judgments.json'
+        payload = dict(decisions=[dict(numbers=[1,2],keep=True,reason='Colour swatches')],
+                       groups=[[1,2]],scene_coherence=[dict(numbers=[1,2],subject='Colours',continuity='Solid swatches')])
+        journal.save(path,payload)
+        for action in ('reassess','fresh'):
+            reset = self.confirm(action)
+            self.assertTrue(reset['independent_review'])
+            run = reset['run']
+            self.assertTrue(self.cli('curation-next')['independent_review'])
+            self.assertEqual(self.cli('curate','--menu','2','--no-open')['run'],run)
+            task = self.cli('curation-step','--run',run,'--no-open')['task']
+            self.assertIn('review_token',task['instruction'])
+            flags = ['--run',run,'--batch',str(task['number']),'--no-open']
+            batch = self.cli('curation-begin',*flags)
+            self.assertNotEqual(payload.get('review_token'),batch['review_token'])
+            before = self.d.state.read_bytes()
+            error = subprocess.run([sys.executable,'-B',workspace.__file__,'--root',str(self.d.root),
+                                    'curation-submit',*flags,str(path)],text=True,capture_output=True,timeout=50)
+            self.assertNotEqual(error.returncode,0)
+            self.assertIn('review_token',error.stdout+error.stderr)
+            self.assertEqual(before,self.d.state.read_bytes())
+            self.assertEqual(self.cli('curation-begin',*flags)['review_token'],batch['review_token'])
+            payload['review_token'] = batch['review_token']
+            journal.save(path,payload)
+            self.assertEqual(self.cli('curation-submit',*flags,str(path))['task']['requirement'],'finish')
+            self.api(op='pause',run=run)
+
     def test_busy_pause_and_filing_guard(self):
         journal.save(self.progress,dict(status='preparing',run='test',desk='events',scope='all',
                      rows={},counts={},started=time.time(),updated=time.time()))

@@ -10,6 +10,7 @@ async function check(){
     const page=await browser.newPage({viewport:{width:1150,height:820}});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
+    await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.promptText=text}}));
     page.setDefaultTimeout(24000);
     await page.goto(base+'?curating=help');
     const drawer=page.locator('#rh');
@@ -18,6 +19,8 @@ async function check(){
     await click('暂停分析');
     await drawer.getByText(/分析已暂停/).first().waitFor();
     await page.locator('.ac-stage').waitFor({state:'attached'});
+    await click('复制继续指令');
+    assert.doesNotMatch(await page.evaluate(()=>window.promptText),/独立判断/);
     await click('想换个模型再试？');
     await drawer.locator('#rh-model').waitFor();
     if(process.env.PC_CAPTURE)await page.screenshot({path:process.env.PC_CAPTURE});
@@ -31,7 +34,11 @@ async function check(){
     await click('Confirm');
     await page.waitForURL(url=>url.search.includes('curating=')&&!url.search.includes('help'));
     await drawer.getByText(/Analysis paused/).first().waitFor();
+    await click('Copy resume prompt');
+    assert.match(await page.evaluate(()=>window.promptText),/Never reuse prior decision files/);
     await click('中文');
+    await click('复制继续指令');
+    assert.match(await page.evaluate(()=>window.promptText),/独立判断/);
     await click('重新开始或撤销重置');
     await click('恢复上次快照');
     await click('取消');

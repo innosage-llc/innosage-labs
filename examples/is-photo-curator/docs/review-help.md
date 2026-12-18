@@ -29,6 +29,14 @@ Open **帮助** in the header on the progress page, Classic, Event Review, separ
 
 These actions cover the shared review in this folder, including videos when invoked from Classic. The selected desk determines which material is analyzed next. Use Event Review for a combined reassessment. A clean round is a logical reset. It does not erase the hidden work directory, delete media or simulate a first installation. Old review metadata may contain private filenames and feedback. Keep snapshots on the local machine and out of diagnostic attachments.
 
+## Independent reassessment
+
+When the user confirms reassessment or a clean round, the copied command and guided tasks ask the agent to inspect each pending batch again. They can reuse valid previews, sampled frames and authorized evidence. A pause within the new round keeps its completed batches. Restoring a snapshot also restores its review intent.
+
+The launcher signals `independent_review`. For each file submission, copy the `review_token` string from `curation-begin` to the top level of a newly written decision object. The token derives from the run, batch and evidence. An unchanged file from an earlier round is rejected before any writer runs. Inspect the current task and evidence again after rejection. The launcher removes the token before invoking existing writers. Ordinary reviews, old workspaces and fileless `finish` keep their existing formats.
+
+This check catches accidental replay. It cannot prove how a model reached its conclusion. Independent reviews may agree. In acceptance testing, inspect the observed evidence reads and decisions in addition to checking the final receipt.
+
 ## State and safety contract
 
 - The local service owns review state. Its existing origin and directory token checks apply to help actions. The drawer polls while open, exposes a single expanded topic, and uses an explicit confirmation screen for reset and recovery. A second window that changes the review invalidates the confirmation.
