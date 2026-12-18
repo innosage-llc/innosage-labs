@@ -156,7 +156,7 @@ def next_batch(runtime, pending, key):
             if entry.get('id') in wanted:
                 cells.append(dict(number=n, id=entry['id']))
         if len(cells) != len(wanted) or {c['id'] for c in cells} != wanted:
-            raise ValueError('请核对未复核照片与网格索引。')
+            raise ValueError('请核对未复核照片与网格索引。使用原菜单重新运行 curate 修复预览和网格，保留本轮进度。')
         page = (cells[0]['number']-1)//16 + 1
         cells = [c for c in cells if c['number'] <= page*16]
         grid = folder / f'grid-{page:02d}.jpg'

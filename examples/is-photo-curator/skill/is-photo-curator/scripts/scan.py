@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from journal import save
-from platform_io import ARCHIVE_FOLDERS, EXPORT_MARKER, is_exported_excerpt, STATE_FILENAME, WINDOWS, is_link, Path, walk, run_media_process
+from platform_io import ARCHIVE_FOLDERS, EXPORT_MARKER, is_exported_excerpt, STATE_FILENAME, WINDOWS, is_link, Path, walk, run_media_process, staged_file
 import portable_images
 from burst_gif import usable_bursts
 
@@ -96,7 +96,7 @@ def candidates(items):
     return sorted(groups, key=lambda ids: sortkey(ids[0]))
 
 
-def identify_videos(items):
+def identify_videos(items, recovered=None):
     """Only identical, unique embedded asset identifiers establish Live pairing."""
     stills = {}
     for item in items:
@@ -113,6 +113,9 @@ def identify_videos(items):
     for asset, matches in videos.items():
         if len(matches) == 1 and len(stills.get(asset, [])) == 1:
             video, still = matches[0], stills[asset][0]
+            if recovered is not None and (still['id'] not in recovered or still.get('paired_id')
+                                          or video.get('paired_id') or video.get('manual_independent_video')):
+                continue
             video['kind'] = 'live_attachment'
             video['paired_id'] = still['id']
             still['paired_id'] = video['id']
@@ -221,6 +224,60 @@ def inventory_paths(roots):
     return paths, errors
 
 
+PREVIEW_FAILURE = '图像预览生成失败。请尝试打开原图，无法查看时保留原位。'
+
+
+def has_preview(item, previews):
+    uid = item.get('id')
+    if not isinstance(uid, str) or not re.fullmatch('[0-9a-f]{20}', uid) or is_link(previews):
+        return False
+    path = previews / (uid + '.jpg')
+    return (item.get('preview') == str(path) and not is_link(path)
+            and path.is_file() and path.stat().st_size > 0)
+
+
+def needs_preview(item, previews):
+    return (item['kind'] in ('photo', 'screenshot')
+            and (item.get('preview') or not item.get('analysis_unavailable'))
+            and not has_preview(item, previews))
+
+
+def prepare_image(item, path, previews, stat):
+    if not re.fullmatch('[0-9a-f]{20}', item['id']) or is_link(previews):
+        raise ValueError('照片预览位置异常。')
+    out = previews / (item['id'] + '.jpg')
+    try:
+        digest = fingerprint(path)
+        if item.get('sha256') and digest != item['sha256']:
+            raise RuntimeError('原始照片已变化，请重新扫描。')
+        item['sha256'] = digest
+        with staged_file(out) as staged:
+            if WINDOWS:
+                import preview_media
+                metadata = portable_images.preview(path, staged)
+                metadata['display_version'] = preview_media.PHOTO_VERSION
+            else:
+                run = subprocess.run([str(HERE / 'preview'), str(path), str(staged)],
+                                     check=True, capture_output=True, text=True, timeout=60)
+                metadata = json.loads(run.stdout)
+            if not staged.stat().st_size:
+                raise ValueError('预览为空。')
+        item.update(metadata)
+        display_time(item, path, stat.st_mtime)
+        item['preview'] = str(out)
+        item.pop('error', None)
+        if item.get('reason') == PREVIEW_FAILURE:
+            item['reason'] = ('按文件名中的截图标记识别' if item['kind'] == 'screenshot'
+                              else '尚未由 Codex 查看画面')
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        # A replacement original at the same path must never inherit old pixels.
+        out.unlink(missing_ok=True)
+        item.pop('preview', None)
+        item['error'] = str(error)
+        if item.get('recommendation') is None and not item.get('analysis_unavailable'):
+            item['reason'] = PREVIEW_FAILURE
+
+
 def scan(roots, output, previews, progress=None, previous=None):
     roots = [Path(x).resolve(strict=True) for x in roots]
     for i, root in enumerate(roots):
@@ -239,6 +296,7 @@ def scan(roots, output, previews, progress=None, previous=None):
         state['feedback_threads'] = previous['feedback_threads']
     previous_items = {item['path']: item for item in (previous or {}).get('items', [])}
     unchanged = set()
+    recovered = set()
     save(output, state)
     for root, p in paths:
         try:
@@ -259,6 +317,11 @@ def scan(roots, output, previews, progress=None, previous=None):
                 same = True
             if same:
                 item = dict(old, mtime_ns=stat.st_mtime_ns)
+                # A matching original says nothing about the local derivative.
+                if needs_preview(item, previews):
+                    prepare_image(item, p, previews, stat)
+                    if item.get('preview') and item['kind'] == 'photo':
+                        recovered.add(item['id'])
                 unchanged.add(item['id'])
                 state['items'].append(item)
                 state['done'] += 1
@@ -270,25 +333,7 @@ def scan(roots, output, previews, progress=None, previous=None):
             item['kind'] = 'screenshot' if re.search(r'(screenshot|screen.?shot|截屏|截图)', p.name, re.I) else 'photo'
             if item['kind'] == 'screenshot':
                 item['reason'] = '按文件名中的截图标记识别'
-            out = previews / (item['id'] + '.jpg')
-            staged = previews / (item['id'] + '.new.jpg')
-            try:
-                item['sha256'] = fingerprint(p)
-                if WINDOWS:
-                    item.update(portable_images.preview(p, staged))
-                    import preview_media
-                    item['display_version']=preview_media.PHOTO_VERSION
-                else:
-                    run = subprocess.run([str(HERE / 'preview'), str(p), str(staged)], check=True, capture_output=True, text=True, timeout=60)
-                    item.update(json.loads(run.stdout))
-                display_time(item, p, stat.st_mtime)
-                staged.replace(out)
-                item['preview'] = str(out)
-            except (OSError, subprocess.SubprocessError, ValueError) as e:
-                staged.unlink(missing_ok=True)
-                out.unlink(missing_ok=True)
-                item['error'] = str(e)
-                item['reason'] = '图像预览生成失败。请尝试打开原图，无法查看时保留原位。'
+            prepare_image(item, p, previews, stat)
         elif ext in VIDEOS:
             item['kind'] = 'video_unverified'
             (previews / (item['id'] + '.jpg')).unlink(missing_ok=True)
@@ -314,7 +359,9 @@ def scan(roots, output, previews, progress=None, previous=None):
     if previous and not errors and old_media == media_ids(state['items']) and old_media <= unchanged:
         state = dict(previous, items=state['items'], total=len(paths), done=len(paths), errors=errors)
         refresh_unverified_videos(state['items'])
-        if any(item['kind'] == 'photo' and 'similarity' not in item for item in state['items']):
+        if recovered:
+            identify_videos(state['items'], recovered)
+        if recovered or any(item['kind'] == 'photo' and 'similarity' not in item for item in state['items']):
             state['candidate_groups'] = candidates(state['items'])
     else:
         by_id = {i['id']: i for i in state['items']}
@@ -354,4 +401,6 @@ def scan(roots, output, previews, progress=None, previous=None):
 
 
 if __name__ == '__main__':
-    scan([HERE.parent], HERE / STATE_FILENAME, HERE / 'previews')
+    # Use the same compiler, lock and saved-review guards as the launcher.
+    import workflow
+    workflow.scan_workspace(posters=False)

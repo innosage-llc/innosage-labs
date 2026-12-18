@@ -58,6 +58,11 @@ def scan_workspace(progress=None, poster_progress=None, posters=True):
         if previous and previous['status'] == 'scanning':
             previous = None
         output = HERE / 'scan.pending.json' if previous else STATE
+        if is_link(HERE / 'grids'):
+            raise RuntimeError('照片网格目录不能是链接。')
+        if previous and any(scan.needs_preview(i, HERE / 'previews') for i in previous['items']):
+            # Even a complete old index may have been drawn with blank cells.
+            (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
         state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous, progress=progress)
         if previous:
             before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
@@ -72,18 +77,55 @@ def scan_workspace(progress=None, poster_progress=None, posters=True):
             video_previews.main(progress=poster_progress)
 
 
+def grid_current(state, runtime=HERE):
+    folder = runtime / 'grids'
+    index = folder / 'index.json'
+    if is_link(folder) or is_link(index) or not index.is_file():
+        return False
+    try:
+        entries = journal.load(index)
+        expected = {i['id']: i['path'] for i in state['items'] if i['kind'] == 'photo' and i.get('preview')}
+        if not isinstance(entries, list) or len(entries) != len(expected):
+            return False
+        for n, entry in enumerate(entries, 1):
+            if (not isinstance(entry, dict) or type(entry.get('number')) is not int
+                    or entry['number'] != n or entry.get('id') not in expected
+                    or entry.get('path') != expected.pop(entry['id'])):
+                return False
+            if (n-1) % 16 == 0:
+                page = folder / f'grid-{(n-1)//16+1:02d}.jpg'
+                if is_link(page) or not page.is_file() or not page.stat().st_size:
+                    return False
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def make_grids():
     with operations.exclusive(HERE):
         state = journal.load(STATE)
         if state['status'] not in ('awaiting_visual_review', 'adjusting'):
             raise RuntimeError('请先完成扫描，或从结果页进入继续调整。')
-        if not (HERE / 'grids' / 'index.json').is_file():
+        folder = HERE / 'grids'
+        if is_link(folder):
+            raise RuntimeError('照片网格目录不能是链接。')
+        photos = [i for i in state['items'] if i['kind'] == 'photo']
+        if any(i.get('preview') and not scan.has_preview(i, HERE / 'previews') for i in photos):
+            raise RuntimeError('照片预览文件缺失，请用原菜单重新运行 curate 修复预览。')
+        if not grid_current(state):
+            (folder / 'index.json').unlink(missing_ok=True)
             if WINDOWS:
                 portable_images.grids(state, HERE / 'grids')
             else:
                 binary = build_helper('grids-tool', 'grids.swift')
                 subprocess.run([str(binary), STATE_FILENAME], cwd=HERE, check=True)
-        print(HERE / 'grids')
+            if not grid_current(state):
+                raise RuntimeError('照片网格生成不完整，请检查空间和写入权限。')
+        missing = sum(not i.get('preview') and not i.get('analysis_unavailable') for i in photos)
+        if missing:
+            raise RuntimeError(f'{missing} 张照片缺少预览。请用原菜单运行 curate 重试。若仍失败，'
+                               '请检查原图和预览工具，仅对确认无法解码的照片按 review.md 记录 unavailable。')
+        print(folder)
 
 
 def scene_check():

@@ -537,6 +537,11 @@ def resume_review(s, no_open):
             raise ValueError('进度编号异常。')
         if prior['status'] != 'ready':
             s['run'] = run
+            # A re-preparation can renumber cells. Never recycle a batch number
+            # within this run or accept a submission from the old sheet.
+            for key in ('claimed', 'submitted'):
+                if key in prior:
+                    s[key] = prior[key]
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
         raise ValueError('请先核对审核记录。')
     if not vr.PHOTO_STATE.is_file():
@@ -574,7 +579,9 @@ def resume_review(s, no_open):
     pending = inspect(candidate, final=True)
     if candidate['status']=='blocked' or (pending and not same):
         return False
-    if ('photos' in pending or 'finish' in pending) and not (HERE/'grids'/'index.json').is_file():
+    if ('photos' in pending or 'finish' in pending) and (
+            any(workflow.scan.needs_preview(i, HERE/'previews') for i in data['items'])
+            or not workflow.grid_current(data)):
         return False
     if not pending:
         for key in ('working','photo','clip','inspecting'):

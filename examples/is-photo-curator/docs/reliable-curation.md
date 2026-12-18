@@ -72,6 +72,19 @@ Use `operation_at` with older clip and update timestamps as fallbacks. Waiting c
 
 > $is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。
 
+## Repair before photo review
+
+An unchanged source can have a missing preview, e.g. after an earlier helper failure. An index can also exist with missing IDs or point at a page generated with blank cells. In either case a running local server and zero claimed batches can look like an idle agent.
+
+1. Rejoin with the same `curate` menu, scope and audio settings. An active archive journal takes precedence. For pending photo work, validate preview presence, the numbered ID and path mapping, and all required 16-cell pages before accepting a fast resume.
+2. On failure, re-enter preparation under the existing locks. Rebuild missing still previews from original files after checking their stored digest. Preserve existing choices, holds and review evidence. Recheck unique embedded Live identifiers for recovered photos, respecting existing pairs and manual video decisions. Invalidate even a complete index if its cells may have been blank.
+3. Publish the index after the pages. A decoder error must never become an invisible cell or an automatic recommendation. A persistent failure blocks guided review with a count. Check permissions, tools, disk space and the original. Follow the manual photo protocol for verified unreadable media only. Repeating `grids` alone cannot repair missing stills.
+4. Request `curation-step` for the returned run. If rebuilding invalidated an outstanding batch, use the new number. Never replay an old sheet. Require final verification as usual.
+
+Diagnostics include `missing_photo_previews` and distinguish `PHOTO_PREVIEW_INCOMPLETE` and `PHOTO_GRID_INCOMPLETE` from inactivity. These findings describe local evidence at export. They include no image data, filenames, helper stderr or original paths.
+
+Regression checks cover cached helper errors, deleted JPEGs, partial indices, missing pages, stale claims, ambiguous Live matches, saved user choices, unreadable originals and redaction. A separate synthetic volume check starts with 223 photos, 115 indexed and 75 cached thumbnails. Expect 14 pages, all 75 valid files reused, 148 restored, an inspectable first batch of 16, and unchanged source digests. This tests recovery through the first batch. It does not measure model quality or mixed-folder performance.
+
 ## Diagnostic handoff
 
 Choose **导出诊断** on the progress page or in **反馈**. If the service is unavailable, select the same folder and send `$is-photo-curator 导出选片诊断`. The launcher prints a temporary ZIP path without starting a service or scanning media. Browser export includes the current tab's recent events. CLI export can probe the local FFmpeg version. Unsupported fields are unknown. Neither route uploads anything.

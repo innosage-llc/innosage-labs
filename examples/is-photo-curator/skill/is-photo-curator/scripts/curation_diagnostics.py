@@ -169,7 +169,18 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
             data = json.loads(inventory.read_text(encoding='utf-8'))
             if data.get('current_round') and data.get('status') not in ('organized','adjusting'):
                 codes.append('RECOVERY_REQUIRED')
-        except (ValueError, AttributeError, OSError):
+            elif state.get('status') in ('review','blocked') and isinstance(data.get('items'),list):
+                import workflow
+                photos = [i for i in data['items'] if i.get('kind') == 'photo']
+                if photos:
+                    missing = sum(workflow.scan.needs_preview(i, runtime/'previews') for i in photos)
+                    summary['missing_photo_previews'] = missing
+                    if missing:
+                        codes.append('PHOTO_PREVIEW_INCOMPLETE')
+                    if (any(not i.get('preview') and not i.get('analysis_unavailable') for i in photos)
+                            or not workflow.grid_current(data, runtime)):
+                        codes.append('PHOTO_GRID_INCOMPLETE')
+        except (ValueError, AttributeError, TypeError, OSError):
             codes.append('INVENTORY_UNREADABLE')
     status = state.get('status')
     if not state:
@@ -234,6 +245,9 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
               else 'Check the latest workspace status before resuming. Never reset an active review.')
     if 'REVIEW_NOT_CLAIMED' in codes:
         advice = 'If the original conversation ended, resume the same review and request curation-step. Do not reset.'
+    if 'PHOTO_PREVIEW_INCOMPLETE' in codes or 'PHOTO_GRID_INCOMPLETE' in codes:
+        advice = ('Resume with curate using the same menu and scope to repair previews and grids. '
+                  'Check persistent decode errors before claiming another batch. Do not reset.')
     if worker=='held':
         advice = 'A local worker lock was held at export. Follow the existing job before taking another action.'
     readme = ('# Photo Curator diagnostics\n\nLast recorded state: '+summary.get('status','unknown')+

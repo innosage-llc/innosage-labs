@@ -145,6 +145,38 @@ class ControlTest(unittest.TestCase):
             self.assertIn('RECOVERY_REQUIRED',codes)
             self.assertIn('VERSION_MISMATCH',codes)
 
+    def test_pair_only_recovered_unambiguous_live_stills(self):
+        import scan
+        def still(key):
+            return dict(id=key, kind='photo', path=key+'.heic', asset_id=key)
+        def motion(key):
+            return dict(id='v'+key, kind='video_unverified', path=key+'.mov',
+                        video_metadata={'tags': {'com.apple.quicktime.content.identifier': key}})
+        photos = [still(k) for k in 'abcd']
+        photos[1]['paired_id'] = 'existing'
+        videos = [motion(k) for k in 'abcd']
+        scan.identify_videos(photos + videos + [dict(still('x'), asset_id='c')], {'a','b','c'})
+        self.assertEqual(photos[0]['paired_id'], 'va')
+        self.assertEqual(videos[0]['paired_id'], 'a')
+        self.assertEqual(photos[1]['paired_id'], 'existing')
+        self.assertTrue(all(i['kind'] == 'video_unverified' for i in videos[1:]))
+
+    def test_missing_photo_evidence_is_diagnosed_without_paths(self):
+        self.s.update(status='review', remaining={'photos':2})
+        self.save()
+        items = [dict(kind='photo', id=str(n)*20, path='private-photo', error='private-error')
+                 for n in range(2)]
+        items[0]['preview'] = str(self.root/'previews'/('0'*20+'.jpg'))
+        journal.save(self.root/diagnostics.STATE_FILENAME, dict(items=items))
+        with zipfile.ZipFile(io.BytesIO(diagnostics.bundle(self.root))) as archive:
+            self.assertEqual(json.loads(archive.read('run-summary.json'))['missing_photo_previews'], 2)
+            result = json.loads(archive.read('diagnosis.json'))
+            self.assertIn('PHOTO_PREVIEW_INCOMPLETE', result['codes'])
+            self.assertIn('PHOTO_GRID_INCOMPLETE', result['codes'])
+            self.assertIn('curate', result['advice'])
+            for name in archive.namelist():
+                self.assertNotIn(b'private-', archive.read(name))
+
     def test_rotation_and_link_guard(self):
         self.save()
         path=self.root/'curation-trace.jsonl'
