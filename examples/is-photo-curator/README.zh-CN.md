@@ -100,6 +100,8 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 只想浏览时说 **「5，只打开」**。首次打开会建立清单，可按需点击「生成本地预览」。选 1 或 4 时也可加「只打开」。
 
+[整理进度与用时](docs/live-event-preview.md#live-checklist-and-timing-report) · 助手下方会展开当前阶段，显示已上报的动作和累计用时。核验后可在日历点击「查看本轮用时报告」。用时包括等待，无法据此推算模型计算时间。
+
 [跟随助手对照照片](docs/live-event-preview.md#following-a-photo-comparison) · 助手按上报顺序举起两张照片，依次看向左侧和右侧。整批查看时展示缩略图网格。目光和扫描线用来演示对照过程，无法反映模型内部的注意力。
 
 [查看单条视频进度](docs/live-event-preview.md#progress-inside-one-video) · 胶片条展示从原片提取的画面。时间码和百分比对应当前步骤，例如生成动态速览或播放预览。本机处理连续 30 秒没有新进度时，助手会暂停动效，显示距上次更新的时间。助手复核视频期间，页面会显示最近上报的批次和时间，收到结果后更新计数。你可以继续浏览其他事件。

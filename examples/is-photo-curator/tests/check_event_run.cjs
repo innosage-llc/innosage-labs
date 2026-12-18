@@ -49,7 +49,14 @@ async function check(){
     assert.equal(index.length,2);
     cli('curation-status','--working',...index.map(i=>i.id));
     await page.locator('[data-mode=compare] .ac-pair img').waitFor();
+    await page.locator('.pc-steps .pc-active').filter({hasText:'比较照片'}).waitFor();
+    await page.locator('.pc-scan summary').click();
+    await page.waitForTimeout(1550);
+    assert.ok(await page.locator('.pc-scan').evaluate(d=>d.open));
     assert.equal(await page.locator('.ac-card.working').count(),1);
+    // Flights only run with the buddy in view. The checklist can scroll it offscreen.
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.waitForFunction(()=>scrollY===0);
     publish('apply-review',{decisions:[{numbers:[1,2],keep:true,reason:'Two solid colour swatches with different hues.'}],
       groups:[[1,2]],scene_coherence:[{numbers:[1,2],subject:'Colour samples',continuity:'Same full-frame composition.'}]});
     await page.locator('.ac-decide').waitFor().catch(async e=>{
@@ -72,6 +79,13 @@ async function check(){
     assert.equal(menu5().status,'ready');
     assert.equal(cli('events','--no-open'),calendar);
     assert.equal(JSON.parse(cli('curation-status')).status,'ready');
+    await page.goto(calendar);
+    const summary=page.locator('.pc-breakdown > summary');
+    await summary.waitFor();
+    assert.match(await summary.innerText(),/查看本轮用时报告/);
+    await summary.click();
+    await page.locator('.pc-photos summary').click();
+    await page.locator('.pc-steps').filter({hasText:'比较照片'}).waitFor();
     assert.deepEqual(errors,[]);
     console.log(engine,'calendar → real review → verified handoff passed');
   }finally{await browser.close()}

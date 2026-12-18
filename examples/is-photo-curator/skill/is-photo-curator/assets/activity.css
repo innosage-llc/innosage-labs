@@ -256,3 +256,13 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .ac-stage.review-batch .ac-clock{font-size:13px;font-weight:500;color:#526a59}
 .ac-stage.review-batch .ac-lens{animation:ac-study 4.5s ease-in-out infinite}
 @keyframes ac-study{50%{transform:translate(3px,3px) rotate(-8deg)}}
+.pc-times{flex:1 0 100%;min-width:0;width:100%;font-size:14px;font-variant-numeric:tabular-nums;color:#405d50;margin:8px 0}
+.pc-times summary{cursor:pointer;padding:6px 0;font-weight:600}
+.pc-times details details{border-top:1px solid #24483220}
+.pc-times summary span:last-child,.pc-steps span:last-child{float:right;white-space:nowrap}
+.pc-times summary:after{content:"";display:block;clear:both}
+.pc-steps{padding:0 0 6px 16px;font-weight:400;color:#466055}
+.pc-steps div{display:flex;justify-content:space-between;gap:10px;padding:3px 0}
+.pc-times .pc-active{color:#155f40;font-weight:650}
+.pc-times small{display:block;margin-bottom:8px;font-size:13px}
+@media(max-width:480px){.pc-times{font-size:13px}.pc-steps{padding-left:6px}}

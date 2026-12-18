@@ -330,6 +330,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import video_jobs
                 result = event_desk.desk(data)
                 result['curating'] = journal.event_run(HERE)
+                if not result['curating']:
+                    import curation
+                    try:
+                        receipt = curation.load()
+                        if receipt.get('status') == 'ready' and receipt.get('timing'):
+                            result['report'] = {k: receipt.get(k) for k in ('timing', 'rows', 'status', 'counts')}
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        pass
                 if result.get('video') is not None:
                     result['video']['preparation'] = video_jobs.status()
                 return self.respond(200, result)

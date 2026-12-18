@@ -92,3 +92,31 @@ The assistant can breathe and blink between reports. Leave the playhead, counts 
 - Watch an uncached recording long enough to see multiple output timestamps before the collection count advances. Check the playhead, progressive frames, scroll indicator, refresh and reduced motion.
 - Compare silent and audio-bearing clips. Check reused previews and a legacy playback refresh. Never show a successful encode for a failed or incomplete file.
 - Hold a progress sample past the stale threshold and then advance it. Verify the warning clears. Confirm unchanged choices, recovery records and cache reuse.
+
+## Live checklist and timing report
+
+Start or resume Event Review with `$is-photo-curator 5` on a selected folder. Under the buddy, **整理进度** shows elapsed time, the active phase, and the most specific reported operation. Expand a previous phase for its accumulated times. Manual expansion takes precedence over automatic following. Closing the checklist or pausing motion leaves processing and timing alone.
+
+| Phase | What the time covers |
+| --- | --- |
+| 读取素材 | Inventory and video covers |
+| 准备预览与线索 | Local preview passes, cache reuse when reported, and visual or audio evidence |
+| 复核照片与视频 | Reported batches and comparisons, including intervals between judgments |
+| 整理事件 | Content grouping and plan review |
+| 核验并开放编辑 | Final checks and time waiting for verified handoff |
+
+Once verified, open **查看本轮用时报告** on the event calendar. Expand a phase to inspect its breakdown. This is the latest run in the workspace. A new run can replace it. Viewing an unchanged verified result does not extend the completed clock. Viewing only, old receipts without timing and standalone preview upgrades do not manufacture a report.
+
+### What the numbers mean
+
+- Times use minutes and seconds. The local coordinator records a single foreground activity per interval on the existing progress receipt. Repeated actions accumulate. Phase totals include their children. Each displayed duration rounds down separately. Total time sums the original intervals before rounding.
+- An assistant interval measures time between observable state changes. It can include thinking, tools, network waits, sleep and time away from the conversation. It cannot establish model compute time or per-file cost inside a batch. Media position, last report age and estimated time remaining are separate signals.
+- A quiet batch keeps accumulating elapsed time in the last reported state. A stale warning qualifies that state. Only explicit pauses and blocks receive separate intervals. An earlier unmeasured span on a legacy run is unclassified. No action history is inferred from counts. Clock changes may affect wall time.
+- Timings store action categories and durations locally. No new model calls, media decoding, extra polling or changes to selections, filing or recovery are needed. Preserve the original completion checks even when the timing data is missing.
+
+### Acceptance
+
+1. Start menu 5 on disposable photos and videos. Follow a playback pass, then a comparison. Confirm the file counter can stay fixed while elapsed time increases.
+2. Expand a different phase, wait for a poll, refresh and join from another tab. Confirm one run, advancing totals and no duplicate work. Pause motion and check keyboard navigation.
+3. Repeat an operation, pause the task explicitly and resume. Compare aggregate durations with the local intervals. Verify skipped or limited evidence is not described as successful listening.
+4. Finish the real judgments and verification. Open the report, reload the calendar and confirm the frozen total. Reopen a legacy workspace and verify existing choices remain intact.

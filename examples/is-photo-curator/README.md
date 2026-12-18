@@ -70,6 +70,8 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 To browse without new AI review, say **“5, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or 4.
 
+[Live checklist and timing report](docs/live-event-preview.md#live-checklist-and-timing-report). Expand any phase under the assistant. After verification, choose **查看本轮用时报告** on the calendar. Elapsed times include waiting between reports.
+
 [Follow a photo comparison](docs/live-event-preview.md#following-a-photo-comparison). The assistant holds the reported pair in order and looks at each photo in turn. A batch overview shows a contact sheet. The gesture illustrates the comparison and cannot reveal where a model is looking.
 
 [Follow a long video](docs/live-event-preview.md#progress-inside-one-video). The filmstrip shows sampled frames. The timestamp and percentage track the current pass, such as creating the short preview or the full playback copy. When a local pass has no new reading for 30 seconds, the assistant pauses and shows when progress last changed. During agent review, you can see the last reported batch and keep browsing while results arrive.

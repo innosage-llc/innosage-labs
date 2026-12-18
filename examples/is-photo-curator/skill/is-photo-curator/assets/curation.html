@@ -98,7 +98,7 @@ body{background:#f6f9f7;color:#192e23}
     const panel=ref('prep').querySelector('.panel');
     const details=make('details','ac-details','');
     details.append(make('summary','','查看各阶段进度'),ref('steps'),ref('totals'));
-    panel.append(details);
+    panel.append(make('div','pc-times',''),details);
     activity=window.eventActivity(ref('prep'),panel,run);
   }
   if(!complete)activity?.refresh();
@@ -148,6 +148,12 @@ body{background:#f6f9f7;color:#192e23}
   ref('phase').textContent=title;
   document.title=title+' · '+s.folder+' · InnoSage';
   ref('steps').replaceChildren(...list);
+  if(activity&&s.timing&&window.curationTiming){
+    const host=ref('prep').querySelector('.pc-times');
+    window.curationTiming(host,s,stale||waitingForClip);
+    ref('prep').querySelector('.ac-details').hidden=true;
+    host.after(ref('totals'));
+  }
   const extras=[[c.screenshots,' 张截图'],[c.screen,' 条录屏'],[c.uncertain,' 项待确认']]
     .filter(([v])=>v).map(([v,t])=>v+t);
   ref('totals').textContent=extras.length?'单独列出 '+extras.join('、'):'';
