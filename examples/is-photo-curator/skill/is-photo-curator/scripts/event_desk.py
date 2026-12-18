@@ -147,6 +147,12 @@ def validate(events, media):
         raise ValueError('事件没有覆盖所有照片和独立视频。')
 
 
+def scenes_reviewed(groups):
+    """A manually saved grouping can still need the guided review's editorial details."""
+    return all(e.get('summary','').strip() and (e.get('daily') or e.get('idea','').strip())
+               and all(sc.get('advice','').strip() for sc in e['scenes']) for e in groups)
+
+
 def candidates(data):
     # Classification controls file movement. A visual scene match is an independent decision.
     found = {}

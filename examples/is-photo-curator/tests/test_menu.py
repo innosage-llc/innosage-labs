@@ -29,6 +29,12 @@ class MenuTest(unittest.TestCase):
         return json.loads(result.stdout.strip().splitlines()[-1])
 
     def test_legacy_events_require_short_clip_decisions_before_verified_resume(self):
+        self.check_legacy_clips(complete=True)
+
+    def test_incomplete_manual_event_requires_full_submission(self):
+        self.check_legacy_clips(complete=False)
+
+    def check_legacy_clips(self, complete):
         import event_desk as events
         import scan
         d = self.desk
@@ -46,6 +52,8 @@ class MenuTest(unittest.TestCase):
         plan = dict(inventory=events.digest(media), events=[dict(title='Morning',summary='Swatches',
                     daily=True,scenes=[dict(ids=list(media),advice='Two colours')])])
         dest = d.runtime / 'event-map.json'
+        if not complete:
+            del plan['events'][0]['scenes'][0]['advice']
         journal.save(dest, plan)
         first = self.menu(2)
         self.assertTrue(first['pending']['events'])
@@ -62,14 +70,22 @@ class MenuTest(unittest.TestCase):
         clip, = evidence['candidates']
         self.assertEqual(len(clip['times']), 5)
         self.assertEqual(clip['nearby'][0]['offset_seconds'], -5)
-        self.assertEqual(evidence['existing_events'][0]['title'], 'Morning')
         self.assertTrue(Path(clip['artifact']).is_file())
         batch = d.runtime/'clips.json'
-        journal.save(batch,dict(reuse_events=True))
+        link = dict(candidate=1,title='Pattern',advice='Moving test pattern next to swatches')
+        reuse = dict(reuse_events=True,links=[dict(link,event=1)])
+        if complete:
+            self.assertEqual(evidence['existing_events'][0]['title'], 'Morning')
+            invalid, valid = dict(reuse_events=True), reuse
+        else:
+            self.assertNotIn('existing_events',evidence)
+            invalid = reuse
+            valid = dict(events=[dict(title='Morning',summary='Swatches',daily=True,related=[link],
+                          scenes=[dict(numbers=[1,2],advice='Two colours')])])
+        journal.save(batch,invalid)
         command('submit',*args,batch,error=True)
         self.assertEqual(journal.load(dest),plan)
-        journal.save(batch,dict(reuse_events=True,links=[
-            dict(event=1,candidate=1,title='Pattern',advice='Moving test pattern next to swatches')]))
+        journal.save(batch,valid)
         result = command('submit',*args,batch)
         self.assertTrue(result['may_finish'])
         self.assertEqual(self.menu(2)['pending'], {})

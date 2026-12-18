@@ -154,7 +154,8 @@ def resolve(state, number, inspect, *, describe=False):
             if any(not vr.source_current(i) for i in data['items'] if i['id'] in clips):
                 raise ValueError('短片已变化，请重新扫描。')
             existing = events.local(events.PLAN)
-            if existing.get('inventory') == fields['inventory'] and not state.get('independent_review'):
+            if (existing.get('inventory') == fields['inventory'] and not state.get('independent_review')
+                    and events.scenes_reviewed(existing['events'])):
                 fields['existing'] = existing['events']
             if describe:
                 task['candidates'] = [dict(c, candidate=n, nearby=nearest(c, media, ids))

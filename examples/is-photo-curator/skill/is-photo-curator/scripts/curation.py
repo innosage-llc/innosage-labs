@@ -268,8 +268,7 @@ def inspect(s, final=False):
         if matched:
             groups = plan_data['events']
             events.validate(groups,media)
-            matched = all(e.get('summary','').strip() and (e.get('daily') or e.get('idea','').strip())
-                          and all(sc.get('advice','').strip() for sc in e['scenes']) for e in groups)
+            matched = events.scenes_reviewed(groups)
         holds = events.verified_holds(plan_data, shorts, media) if matched else None
         matched = holds is not None
         if matched and shorts:
