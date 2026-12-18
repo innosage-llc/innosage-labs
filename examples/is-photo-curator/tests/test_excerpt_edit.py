@@ -7,6 +7,7 @@ import unittest
 
 import test_feedback
 import scan
+from platform_io import EXCERPT_FOLDER
 
 
 class ExcerptEditTest(unittest.TestCase):
@@ -58,7 +59,9 @@ class ExcerptEditTest(unittest.TestCase):
         expected['video_review']['items'][0]['discovery']['trims'] = {'D1':dict(at=.4, end=2.8)}
         expected['video_review']['revision'] += 1
         self.assertEqual(self.journal.load(self.desk.state), expected)
-        self.assertEqual(response, self.desk.api('video-state'))
+        refreshed = self.desk.api('video-state')
+        self.assertFalse(refreshed.pop('preparation')['active'])
+        self.assertEqual(response, refreshed)
         self.desk.api('video/trim', dict(self.payload, revision=response['revision'], pick='D1', reset=True))
         self.data['video_review']['revision'] += 2
         self.assertEqual(self.journal.load(self.desk.state), self.data)
@@ -91,21 +94,25 @@ class ExcerptEditTest(unittest.TestCase):
         self.assertNotIn(str(second), paths)
 
     def test_interrupted_encoder_never_publishes_partial_output(self):
-        # The export module is loaded on demand even after preparing a review.
-        (self.desk.runtime / 'video_export.py').write_text(
-            "def render(source, output, intervals):\n"
-            "    output.write_bytes(b'partial')\n"
-            "    raise OSError('interrupted encoder')\n")
+        # Keep FFprobe and display helpers available while failing only the encoder.
+        self.desk.server.terminate()
+        self.desk.server.wait(timeout=10)
+        with (self.desk.runtime / 'video_export.py').open('a', encoding='utf-8') as module:
+            module.write(
+                "\ndef render(source, output, intervals):\n"
+                "    output.write_bytes(b'partial')\n"
+                "    raise OSError('interrupted encoder')\n")
+        self.desk.launch()
         self.reject('export', dict(self.payload, intervals=[[1, 2], [3, 4]]))
         self.assertFalse(list(self.desk.runtime.glob('export-*.mp4')))
-        self.assertFalse((self.desk.root / '精选视频').exists())
+        self.assertFalse((self.desk.root / EXCERPT_FOLDER).exists())
         self.assertEqual(self.journal.load(self.desk.state), self.data)
         for source in self.data['video_review']['items']:
             self.assertEqual(self.journal.digest(source['path']), source['sha256'])
 
     def test_symlink_or_changed_source_cannot_publish(self):
         request = dict(self.payload, intervals=[[1, 2], [3, 4]])
-        folder = self.desk.root / '精选视频'
+        folder = self.desk.root / EXCERPT_FOLDER
         if os.name != 'nt':
             folder.symlink_to(self.desk.runtime, target_is_directory=True)
             self.reject('export', request)

@@ -5,8 +5,8 @@ from platform_io import file_lock, Path
 
 
 @contextmanager
-def exclusive(state_directory):
-    with_lock = file_lock(Path(state_directory) / 'operation.lock')
+def exclusive(state_directory, *, wait=False):
+    with_lock = file_lock(Path(state_directory) / 'operation.lock', wait=wait)
     try:
         with_lock.__enter__()
     except BlockingIOError as error:

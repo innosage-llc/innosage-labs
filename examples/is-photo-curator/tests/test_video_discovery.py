@@ -96,7 +96,9 @@ class DiscoveryTest(unittest.TestCase):
                     dict(discoveries=[entry], decisions=[]), dict(discoveries=[dict(entry, key='stale')])):
             apply(bad, success=False)
             self.assertEqual(journal.digest(desk.state), original)
-        apply(dict(discoveries=[entry], listen=True))
+        apply(dict(discoveries=[entry], listen=True), success=False)
+        self.assertEqual(journal.digest(desk.state), original)
+        apply(dict(discoveries=[entry]))
         saved = journal.load(desk.state)
         self.assertEqual(saved['video_review']['revision'], view['revision'] + 1)
         for item in saved['video_review']['items']:
@@ -191,7 +193,7 @@ class DiscoveryTest(unittest.TestCase):
         run(entry, success=True)
         after = journal.load(desk.state)
         result = after['video_review']['items'][0]['discovery']
-        self.assertEqual(result['sound'], main['discovery']['sound'])
+        self.assertNotIn('sound', result)
         self.assertEqual(result['retention'], entry['retention'])
         self.assertEqual(len(result['picks'][0]['times']), 3)
         main['discovery'] = result

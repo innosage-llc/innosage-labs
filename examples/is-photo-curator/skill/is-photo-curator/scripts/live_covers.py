@@ -5,7 +5,7 @@ import tempfile
 
 import journal
 import portable_images
-from platform_io import WINDOWS, Path
+from platform_io import WINDOWS, Path, run_media_process
 
 HERE = Path(__file__).resolve().parent
 COVER_VERSION = 1
@@ -13,7 +13,7 @@ COVER_VERSION = 1
 
 def run(args, timeout=20):
     try:
-        result = subprocess.run(
+        result = run_media_process(
             args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout
         )
     except (OSError, subprocess.TimeoutExpired):

@@ -1,15 +1,18 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
-    [Parameter(Mandatory = $true)][ValidateSet('start','next','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','feedback')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('curate','curation-status','open-curated','start','next','events','event-plan','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback')][string]$Action,
     [string]$Batch,
     [string[]]$Extra,
     [switch]$NoOpen,
+    [switch]$ViewResults,
+    [switch]$Setup,
     [switch]$Discover,
     [switch]$Retention,
     [string]$Tools = (Join-Path $env:LOCALAPPDATA 'PhotoCurator\v2')
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ViewResults -and $Action -ne 'events') { throw '-ViewResults requires -Action events.' }
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $env:PYTHONUTF8 = '1'
 $rootPath = (Resolve-Path -LiteralPath $Root).Path
@@ -25,6 +28,9 @@ function Get-CheckedArchive($Url, $Hash, $Path) {
 }
 
 if (-not (Test-Path -LiteralPath $ready)) {
+    if (-not $Setup) {
+        throw 'Photo Curator requires local Python and media tools. Approve first-time setup before using -Setup.'
+    }
     New-Item -ItemType Directory -Force -Path $Tools | Out-Null
     $lock = $null
     for ($attempt = 0; $attempt -lt 150 -and -not $lock; $attempt++) {
@@ -96,12 +102,14 @@ if (-not (Test-Path -LiteralPath $python)) {
 }
 $env:PATH = "$media;$env:PATH"
 $params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
-if ($Action -in ('start','next','video-review') -and $NoOpen) { $params += '--no-open' }
+if ($Action -in ('curate','open-curated','start','next','events','video-review') -and $NoOpen) { $params += '--no-open' }
+if ($ViewResults) { $params += '--view-results' }
 if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
-if ($Action -eq 'feedback') { $params += $Extra }
+if ($Action -in ('curate','curation-status','feedback','video-context') -and $Extra) { $params += $Extra }
 if ($Action -eq 'video-grids' -and $Retention) { $params += '--retention' }
 if ($Action -eq 'video-grids' -and $Discover) { $params += '--discover' }
 if ($Action -eq 'video-grids' -and $Extra) { $params += '--extra'; $params += $Extra }
+if ($Action -eq 'event-plan' -and $Batch) { $params += $Batch }
 if ($Action -eq 'apply-review') {
     if (-not $Batch) { throw 'apply-review requires a review batch path.' }
     $params += $Batch

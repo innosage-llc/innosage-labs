@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 TAGS = ('accurate', 'love', 'incorrect', 'missed', 'prefer', 'timing', 'other')
 LABELS = {'keep': '建议保留', 'discard': '建议淘汰', 'review': '待确认'}
 CATEGORIES = dict(expression='表情', interaction='互动', memory='纪念', scenery='光影与风景', action='动作')
-DISCOVERY_KINDS = dict(visual='视觉', emotion='情感', memory='记忆', narrative='叙事')
+DISCOVERY_KINDS = dict(visual='视觉', emotion='情感', memory='记忆', narrative='叙事', speech='对白', ambient='环境声', screen='录屏', manual='手动添加')
 STALE = '素材或判断已更改，请重新定位后批注。'
 
 
@@ -170,17 +170,19 @@ def photo_effect(item, state, keep):
         if item.get('user_hold'):
             return '待复核，原位保留'
         photo = dict(item, selection=selected)
-        category = reconcile.photo_category(photo, state.get('archive_kept_photos'))
-        result = '移入「' + category + '」' if category else '原位保留'
+        unified = state.get('archive_layout') == 'unified-v1'
+        folder = reconcile.archive_folder if unified else lambda category: category
+        category = reconcile.photo_category(photo, unified or state.get('archive_kept_photos', False))
+        result = '移入「' + folder(category) + '」' if category else '原位保留'
         if item.get('paired_id'):
-            motion = reconcile.live_category(photo, category)
+            motion = folder(reconcile.live_category(photo, category)) if category else None
             result += '，实况附件' + ('移入「' + motion + '」' if motion else '原位保留')
         return result
 
     selected = item.get('selection', True)
     protected = bool(item.get('user_modified') or item.get('user_hold'))
     basis = [identity(item), selected, protected, item.get('user_hold'), item.get('live_mode'),
-             item.get('paired_id'), state.get('archive_kept_photos'), keep]
+             item.get('paired_id'), state.get('archive_layout'), state.get('archive_kept_photos'), keep]
     return dict(token=fingerprint(basis), current=outcome(selected), protected=protected,
                 alternative=outcome(keep) if selected != keep and not protected else None)
 
@@ -377,7 +379,8 @@ def revise_pick(thread, item, field, value):
     picks = discovery_picks(item)
     revised = dict(picks[field])
     if 'kind' in value:
-        check(value['kind'] in DISCOVERY_KINDS)
+        check(value['kind'] in DISCOVERY_KINDS and value['kind'] != 'manual' and not revised.get('manual')
+              and (value['kind'] not in ('speech','ambient','screen') or value['kind'] in revised.get('sources', [])))
         revised['kind'] = value['kind']
     for key, limit in [('reason', 100), ('use', 50)]:
         if key in value:
@@ -392,7 +395,7 @@ def revise_pick(thread, item, field, value):
               '建议区间不能与其他值得留下的片段重叠')
         revised.update(at=at, end=end, frames=value['frames'], times=times)
     if motion:
-        check(len(set(revised['times'])) == 3, '动作与表情变化需要三帧前后对照')
+        check(len(set(revised['times'])) >= 3, '动作与表情变化需要三帧前后对照')
     return revised
 
 
@@ -450,6 +453,8 @@ def accept(thread, item, state, payload):
             item[field] = text(value)
         item['feedback_fields'] = sorted(set(item.get('feedback_fields', [])) | {field})
         return
+    # Do not replay an older pick snapshot over an accepted correction.
+    item.get('discovery', {}).pop('undo', None)
     # Keep an independent per-file decision even for a duplicate of this clip.
     if field.startswith('discovery:'):
         pick = discovery_picks(item)[field]

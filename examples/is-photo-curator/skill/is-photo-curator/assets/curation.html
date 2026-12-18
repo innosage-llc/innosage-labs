@@ -1,0 +1,199 @@
+<link rel="stylesheet" href="activity.css">
+<style>
+body{background:#f6f9f7;color:#192e23}
+.header-sub{display:none}
+#prep{width:min(92%,580px);margin:clamp(22px,9vh,96px) auto;padding:0}
+#prep .panel{margin:0;border:1px solid #dfe8e1;border-radius:20px;padding:clamp(18px,4vw,36px);background:white;box-shadow:0 6px 24px #18462a06}
+#prep h1{font-size:clamp(22px,3.8vw,29px);letter-spacing:.01em;line-height:1.35;margin:0}
+#prep p{font-size:14px;line-height:1.6;color:#607168;margin:0;overflow-wrap:anywhere}
+#prep #folder{color:#28573e;font-weight:600;margin-bottom:10px}
+#prep #totals:not(:empty){margin-top:14px;font-size:13px}
+#prep .quantity{font-size:14px;font-weight:400;color:#65746b;margin-left:10px;white-space:nowrap}
+#prep .across{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;justify-content:space-between}
+#prep .numbers{font-variant-numeric:tabular-nums}
+#prep #percent{font-weight:650;color:#255c3e;font-size:23px}
+#prep progress{width:100%;height:9px;border:none;display:block;appearance:none;background:#e9efeb;border-radius:9px;overflow:hidden;accent-color:#337956;margin:24px 0 11px}
+#prep progress::-webkit-progress-bar{background:#e9efeb}
+#prep progress::-webkit-progress-value{background:#327652;border-radius:8px;transition:width .35s}
+#prep progress::-moz-progress-bar{background:#327652}
+#prep #timing{color:#255c3e;font-weight:600}
+#prep #steps{margin:21px 0 0;padding:0;list-style:none}
+#prep li{padding:13px 0;border-top:1px solid #edf1ee;display:grid;align-items:center;grid-template-columns:22px 1fr auto;gap:3px 10px;font-size:15px}
+#prep li small{grid-column:2/-1;line-height:1.55;color:#65746b;overflow-wrap:anywhere}
+#prep .symbol{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:12px;line-height:1;border:1.5px solid #ccd7cf;color:#7c8a82}
+#prep .label{font-weight:550}
+#prep .state{color:#77847d;font-size:14px;text-align:right}
+#prep .ready .symbol{color:white;background:#327552;border-color:#327552}
+#prep .ready .state,#prep .running .state{color:#2b6447}
+#prep .running .symbol{border:2px solid #cce2d4;border-top-color:#2b6447;animation:rotate 1s linear infinite}
+#prep :is(.error,.limited) :is(.state,.symbol),#prep #notice{color:#945114}
+#prep :is(.error,.limited) .symbol{border-color:#ddaf72}
+#prep #notice:not(:empty){margin:10px 0 0}
+#prep #caption{margin:14px 4px}
+@keyframes rotate{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#prep .running .symbol{animation:none}}
+@media(max-width:465px){#prep li{font-size:14px;column-gap:6px}#prep .state{font-size:12px}#prep #percent{font-size:19px}#prep p{font-size:13px}}
+</style>
+<main id="prep">
+ <div class="panel">
+  <p id="folder"></p>
+  <div class="across"><h1 id="phase">正在准备筛选</h1><span id="percent" class="numbers"></span></div>
+  <progress id="overall" aria-label="筛选进度" max="100"></progress>
+  <div class="across numbers"><p id="timing" role="status">正在估算用时…</p></div>
+  <ul id="steps"></ul>
+  <p id="totals"></p>
+  <p id="notice" role="alert"></p>
+ </div>
+ <p id="caption">完成后自动打开选片台，原件留在原位。</p>
+</main>
+<script src="activity.js"></script>
+<script>
+(()=>{
+ const ref=id=>document.getElementById(id);
+ const run=new URLSearchParams(location.search).get('curating');
+ const paths={all:'?next=1&events=1',photos:'?next=1',videos:'?next=1&video=1'};
+ const make=(kind,cls,text)=>{const e=document.createElement(kind);e.className=cls;e.textContent=text;return e};
+ const estimate=secs=>secs<60?Math.max(5,Math.ceil(secs/5)*5)+' 秒':Math.ceil(secs/60)+' 分钟';
+ const finished=r=>['ready','limited'].includes(r?.status);
+ const busy=r=>r?.status==='running';
+ let stopped=false, activity;
+
+ // The launcher owns this inventory. Follow it without creating a review
+ // receipt or loading the playback editor before the first progress paint.
+ if(run===null){
+  document.title='正在读取素材 · InnoSage 选片台';
+  const panel=make('div','panel',''), note=make('p','','可以先浏览暂定分组。清单完成后自动打开日历。');
+  panel.append(note);
+  activity=window.eventActivity(ref('prep'),panel);
+  const show=scan=>{
+   activity.progress(null,scan.posters?'正在生成视频封面':'正在读取照片和视频',{
+     mode:'discover',title:'正在建立素材清单',prefix:scan.posters?'封面':'已读取',done:scan.done,total:scan.total});
+   activity.refresh();
+  };
+  const inventory=async()=>{
+   try{
+    const response=await fetch(location.pathname+'events',{cache:'no-store'});
+    const data=await response.json();
+    if(response.ok&&data.initial_scan)show(data.initial_scan);
+    else if(response.ok||response.status===409){
+     note.textContent=response.ok?'正在打开事件日历…':'正在核对素材清单…';
+     activity.progress(null,note.textContent,{mode:'group'});
+     return activity.complete(id=>location.replace(location.pathname+paths.all+(id?'&focus='+encodeURIComponent(id):'')));
+    }else throw Error();
+   }catch{activity.progress(null,'正在重新连接本机…',{mode:'hold'})}
+   setTimeout(inventory,800);
+  };
+  show({});
+  inventory();
+  return;
+ }
+
+ function draw(s){
+  const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
+  const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
+  // A status query can refresh the run timestamp without a new review report.
+  const reported=s.status==='review'&&s.clip?.stage==='review'?s.clip.changed:s.updated;
+  const stale=!hold&&!complete&&s.now-(reported??s.updated)>240;
+  if(s.scope==='all'&&(!s.desk||s.desk==='events')&&!activity&&window.eventActivity){
+    const panel=ref('prep').querySelector('.panel');
+    const details=make('details','ac-details','');
+    details.append(make('summary','','查看各阶段进度'),ref('steps'),ref('totals'));
+    panel.append(details);
+    activity=window.eventActivity(ref('prep'),panel,run);
+  }
+  if(!complete)activity?.refresh();
+  const reading=s.status==='preparing', clips=c.videos||0;
+  const audio=r.sound, live=Math.max(0,(audio?.total||0)-clips);
+  const videoWork=Math.min(clips,audio?.done||0), liveWork=Math.max(0,(audio?.done||0)-clips);
+  const list=[];
+  function line(title,n,unit,row,working,waiting,bad){
+    if(!n)return;
+    let state=bad||row?.status==='error'?'error':finished(row)?row.status:working?'running':'waiting';
+    if(hold&&state==='running')state='waiting';
+    const status={error:'需要检查',ready:'已完成',limited:'部分完成',waiting:hold?'未完成':waiting||'等待中',running:working};
+    const li=make('li',state,'');
+    const name=make('span','label',title);
+    if(unit)name.append(make('span','quantity',n+' '+unit));
+    li.append(make('span','symbol',state==='ready'?'✓':state==='limited'||state==='error'?'!':''),
+      name,make('span','state numbers',status[state]));
+    list.push(li);
+  }
+  const selection=(row,n)=>busy(row)?row.done<n?'筛选中 '+row.done+' / '+n:'正在核对':'';
+  const checkingLive=reading&&busy(audio)&&live&&videoWork===clips&&liveWork<live;
+  const checkingVideo=reading&&busy(audio)&&videoWork<clips;
+  const saved=r.photos?.done===c.photos;
+  line('照片',c.photos,'张',r.photos,checkingLive?'分析实况 '+liveWork+' / '+live:selection(r.photos,c.photos),
+       saved?'已有建议':'',r.scan?.status==='error');
+  line('视频',clips,'条',r.videos,busy(r.preview)?'准备预览':checkingVideo?'分析中 '+videoWork+' / '+clips:
+       selection(r.videos,clips),reading&&finished(r.preview)?'预览已就绪':'',r.preview?.status==='error');
+  if(r.events)line('事件分组',1,'',r.events,busy(r.events)?'分组中':'');
+  ref('folder').textContent=s.folder;
+  const title=complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
+     !known?'正在读取文件夹':busy(r.events)?'正在整理事件分组':checkingLive?'正在分析实况照片':
+     checkingVideo?'正在分析视频':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选';
+  const sound=s.audio&&(checkingVideo||checkingLive);
+  const mode=hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
+    busy(r.events)||s.status==='checking'||complete?'group':busy(r.videos)?'film':'inspect';
+  const row=reading?[r.scan,r.poster,r.preview,audio].find(busy):null;
+  const label=hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
+    busy(r.preview)?'正在生成视频预览':sound?'正在分析画面和原声':busy(r.poster)?'正在生成视频封面':
+    busy(r.photos)&&r.photos.done===c.photos?'正在核对相似照片和场景':title;
+  const clip=reading||s.status==='review'?s.clip:null;
+  const reviewing=s.status==='review'&&clip?.stage==='review'&&s.working?.includes(clip.id);
+  const waitingForClip=activity?.progress(reading?s.inspecting:null,label,{
+    mode,clip,now:s.now,photo:s.status==='review'?s.photo:null,
+    working:s.status==='review'&&(!stale||clip)?s.working:[],
+    done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:row?row.total:(c.photos||0)+clips,
+    prefix:row?row.label:'已核对',stale});
+  ref('phase').textContent=title;
+  document.title=title+' · '+s.folder+' · InnoSage';
+  ref('steps').replaceChildren(...list);
+  const extras=[[c.screenshots,' 张截图'],[c.screen,' 条录屏'],[c.uncertain,' 项待确认']]
+    .filter(([v])=>v).map(([v,t])=>v+t);
+  ref('totals').textContent=extras.length?'单独列出 '+extras.join('、'):'';
+  const active=rows.find(row=>busy(row)&&row.done<row.total);
+  // One estimate per type. A 3-second Live Photo must not count as a full-length recording.
+  const remaining=active&&active===audio?s.part?.until:active?.until;
+  const eta=remaining-s.now;
+  const phase=active&&active===audio?(checkingVideo?'视频分析':'实况分析'):active===r.preview?'视频预览':
+      active===r.photos?'照片筛选':active===r.videos?'视频筛选':'本步';
+  ref('timing').textContent=reviewing?(stale?'暂未收到下一批结果，请在对话中查看任务状态。':'建议按批次提交，收到结果后更新计数。可先浏览其他事件。'):
+    waitingForClip?'原件未移动，可以先浏览其他事件。':complete?'正在打开选片台…':hold?'已保留进度':stale?'等待进度更新':
+    eta>0?phase+'还需约 '+estimate(eta):s.status==='checking'?'即将完成':activity?'分析期间可先浏览，核验后自动进入筛选。':active?'正在估算用时…':'';
+  const portions=rows.map(row=>finished(row)?1:row.total?Math.min(.98,row.done/row.total):0);
+  const pc=complete?100:Math.floor(100*portions.reduce((a,b)=>a+b,0)/(rows.length+1));
+  if(known||complete)ref('overall').value=pc;
+  else ref('overall').removeAttribute('value');
+  ref('percent').textContent=known||complete?pc+'%':'';
+  ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
+    hold?'请回到对话查看原因。':stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
+     Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
+  if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
+    stopped=true;
+    const open=id=>location.replace(location.pathname+paths[s.scope]+(id?'&focus='+encodeURIComponent(id):''));
+    if(activity)activity.complete(open);
+    else open('');
+  }
+ }
+ async function poll(){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6500);
+  try{
+    const res=await fetch(location.pathname+'curation-progress?run='+encodeURIComponent(run),{cache:'no-store',signal:controller.signal});
+    if(res.status===410){
+      const {run:next}=await res.json();
+      if(next)return location.replace(location.pathname+'?curating='+encodeURIComponent(next));
+      stopped=true;
+      ref('prep').querySelector('dialog[open]')?.close();
+      ref('prep').replaceChildren(make('p','notice','本轮进度已结束，请查看最新打开的进度页。'));
+      return;
+    }
+    if(!res.ok)throw Error();
+    const data=await res.json();
+    if(data.run!==run)throw Error();
+    draw(data);
+  }catch{activity?.progress(null,'等待连接本机选片台',{mode:'hold'});ref('notice').textContent='暂时连不上本机选片台，正在重试…';ref('timing').textContent='等待更新'}
+  finally{clearTimeout(timer);if(!stopped)setTimeout(poll,1300)}
+ }
+ poll();
+})();
+</script></body></html>

@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import journal
 import live_covers
@@ -21,16 +22,21 @@ STATE = HERE / STATE_FILENAME
 def build_helper(name, source):
     binary = HERE / name
     source = HERE / source
+    if is_link(binary) or is_link(source):
+        raise RuntimeError('本机预览工具位置异常。')
     if binary.is_file() and binary.stat().st_mtime_ns >= source.stat().st_mtime_ns:
         return binary
-    subprocess.run(
-        ['swiftc', '-module-cache-path', str(HERE / 'swift-cache'), str(source), '-o', str(binary)],
-        check=True,
-    )
+    # Reuse the compiler's SDK module cache across folders. Only the helper
+    # source goes to swiftc. Its executable and all media stay in this workspace.
+    with tempfile.TemporaryDirectory(prefix='build-', dir=HERE) as folder:
+        output = Path(folder) / name
+        subprocess.run(['swiftc', str(source), '-o', str(output)],
+                       check=True, timeout=120)
+        replace_file(output, binary)
     return binary
 
 
-def scan_workspace():
+def scan_workspace(progress=None, poster_progress=None, posters=True):
     with operations.exclusive(HERE):
         video_state = HERE / 'video-review.json'
         if video_state.exists() or is_link(video_state):
@@ -52,7 +58,7 @@ def scan_workspace():
         if previous and previous['status'] == 'scanning':
             previous = None
         output = HERE / 'scan.pending.json' if previous else STATE
-        state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous)
+        state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous, progress=progress)
         if previous:
             before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
             after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
@@ -61,9 +67,9 @@ def scan_workspace():
             replace_file(output, STATE)
             print('已更新素材清单，沿用未变化照片的已保存选择。')
         live_covers.repair(state, STATE)
-        if any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
+        if posters and any(item['kind'] in ('video', 'video_unverified', 'live_attachment') for item in state['items']):
             import video_previews
-            video_previews.main()
+            video_previews.main(progress=poster_progress)
 
 
 def make_grids():
@@ -110,6 +116,23 @@ def pending_scene_boundaries(state):
     return merge_review.pending_scene_boundaries(state, review_index(state))
 
 
+def combine_first_live_review(state):
+    # Saved decisions and later sound passes are advice-only. Never persist cue text.
+    initial = [i for i in state['items'] if i.pop('first_live_review', False)]
+    if not initial or state.get('current_round'):
+        return
+    import video_context
+    transient = dict(state, items=[i.copy() for i in state['items']])
+    video_context.attach_live(transient)
+    supported = {i['id'] for i in transient['items'] if i.get('live_sound_keep')}
+    for photo in initial:
+        if (photo['kind']=='photo' and photo['id'] in supported
+                and photo.get('recommendation') is False and not photo.get('user_hold')
+                and not photo.get('user_modified') and not photo.get('feedback_fields')
+                and not photo.get('analysis_unavailable') and photo.get('live_mode','complete')=='complete'):
+            photo['selection'] = True
+
+
 def finish():
     with operations.exclusive(HERE):
         state = journal.load(STATE)
@@ -131,16 +154,34 @@ def finish():
         boundaries = merge_review.pending_scene_boundaries(state, index)
         if boundaries:
             raise RuntimeError(f'仍有 {len(boundaries)} 处场景分界未复核。请运行 scene-check。')
+        combine_first_live_review(state)
         state['analysis_complete'] = True
         state['review_strength'] = state.get('desired_strength', 'smart')
         journal.save(STATE, state)
 
 
-def status():
-    state = journal.load(STATE)
+def status(runtime=HERE):
+    path = runtime / STATE_FILENAME
+    if is_link(path):
+        raise ValueError('审核记录位置不能是链接。')
+    run = journal.event_run(runtime)
+    if not path.exists():
+        if run:
+            print(json.dumps(dict(status='scanning', has_current_round=False, event_run=run)))
+        elif any((runtime / name).exists() for name in ('scan-v3.json','scan.json','video-review.json')) or (
+                runtime.parent / '.照片整理系统' / 'scan.json').exists():
+            raise RuntimeError('请先核对旧版或独立视频工作台的整理记录。')
+        else:
+            print(json.dumps(dict(status='not_started', has_current_round=False, event_run=None)))
+        return
+    state = journal.load(path)
     photos = [item for item in state['items'] if item['kind'] == 'photo']
     print(json.dumps({
         'status': state['status'],
+        'has_current_round': bool(state.get('current_round')),
+        'event_run': run,
+        'archive_layout': state.get('archive_layout'),
+        'last_action': state.get('last_action'),
         'analysis_complete': state.get('analysis_complete', False),
         'review_strength': state.get('review_strength'),
         'desired_strength': state.get('desired_strength', 'smart'),
@@ -148,7 +189,7 @@ def status():
         'reviewed_photos': sum(item.get('recommendation') is not None for item in photos),
         'unavailable_photos': sum(bool(item.get('analysis_unavailable')) for item in photos),
         'pending_photos': sum(item.get('recommendation') is None and not item.get('analysis_unavailable') for item in photos),
-        'errors': state['errors'],
+        'errors': state.get('errors', []),
         'last_error': state.get('last_error'),
     }, ensure_ascii=False))
 

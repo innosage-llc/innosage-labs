@@ -59,12 +59,24 @@ In a fresh local Codex chat, select **$is-photo-curator**. In ChatGPT Web, invok
 
 | Option | What it does |
 | --- | --- |
-| **1. Open the photo workbench** | Open the workbench for a photo folder in the photo device's browser. Recommended for first use. |
+| **1. Smart photo selection · Classic** | Start or resume photo review, keeping Live Photo pairs together. Recommended for first use. |
 | **2. Update is-photo-curator** | Check and update the installed skill and bundled runtime. |
 | **3. Explore features and test results** | See [what to try, what was tested and what to check yourself](skill/is-photo-curator/references/capabilities.md). No folder needed. |
-| **4. Open the photo and video workbench · Beta** | Review photos, videos or a mixed folder. Adjust suggested moments and save a new MP4. |
+| **4. Smart photo and video selection · Beta** | Start or resume review with separate photo and video tabs. |
+| **5. Smart selection by event · Beta** | Review photos and video together by date and event. Browse provisional groups while the assistant works. |
+| **6. Check installed version** | See the installed short commit hash and its GitHub link. No folder needed. |
 
-Option **1** remains the default, including basic video review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. Opening either view alone does not run AI, render playable previews or export. Check suggested moments against the original.
+[Watch your events take shape](docs/live-event-preview.md). Select a media folder and send **`$is-photo-curator 5`**. This starts the same review as “5，帮我按事件筛选这个文件夹”. The assistant prepares previews, compares photos, reviews video and groups events. Repeating the number follows an active review, resumes missing work or opens verified results. You decide when to file originals.
+
+To browse without new AI review, say **“5, open only”**. On a first visit the calendar inventories the folder. **生成本地预览** prepares local playback on demand. You can also add “open only” to 1 or 4.
+
+[Follow a photo comparison](docs/live-event-preview.md#following-a-photo-comparison). The assistant holds the reported pair in order and looks at each photo in turn. A batch overview shows a contact sheet. The gesture illustrates the comparison and cannot reveal where a model is looking.
+
+[Follow a long video](docs/live-event-preview.md#progress-inside-one-video). The filmstrip shows sampled frames. The timestamp and percentage track the current pass, such as creating the short preview or the full playback copy. When a local pass has no new reading for 30 seconds, the assistant pauses and shows when progress last changed. During agent review, you can see the last reported batch and keep browsing while results arrive.
+
+Switching between Classic (1) and Event Review (5) opens an editable desk. If you already filed originals in the other mode, click **一键还原** on the photo page when prompted. After verification, switch with your saved choices intact. Ask to view results only to browse without restoring.
+
+Option **1** reviews photos. Independent videos remain accessible for manual review. Choose **4** for the new player and excerpt controls below. Both views use the same local selections, feedback and recovery history. A new folder gets an inventory and still thumbnails. Mixed folders start on photos. Switch via **视频 Beta**. Confirmed video-only folders start on video. An explicit viewing request skips AI review, video preparation and export. Check suggested moments against the original.
 
 1. **Choose a folder.** Tell the agent which photos to organize. It opens the local workbench and scans the folder.
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
@@ -72,23 +84,29 @@ Option **1** remains the default, including basic video review. Choose **4** for
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
 5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
 
+## Review a library by event (Beta)
+
+Choose **5** to review dates, events and daily snapshots. Smart preview plays selected highlights at 1× and the remaining footage at 8× by default, with sound on. Complete each event, then confirm filing originals into **保留**, **待删除**, **截图**, and **录屏**. Restore an existing Classic round before starting a new Event Review filing round.
+
+The event library stays virtual until you export. Select material across completed events to export a collection or make a local movie. Choose **回忆电影**, **精彩集锦**, or **原声日记**, and optionally add a one-sentence editing brief. See the [Event Review guide](skill/is-photo-curator/references/events.md) and [movie brief guide](skill/is-photo-curator/references/movie-brief.md).
+
 ## Choose videos alongside photos (Beta)
 
 **Photos work on their own.** In a mixed folder **仅整理照片** is the default. Independent videos stay put. Screenshots and Live Photos keep their usual behavior. Before starting video review, **沿用原归档方式** can still file all classified recordings under **独立视频** without generating previews.
 
-**Watch the picks.** Hover over a cover for a silent skim. Click its play icon to open the expanded player. It starts muted and plays the picks in order at normal speed. A brief dissolve bridges gaps unless reduced motion is enabled. With no picks, it plays a confirmed highlight or a short sample. In the player, click a numbered pick to watch it alone, **重播精选** to replay the sequence or **全片播放** to watch the whole recording. Click the timeline to start there. Use the speaker icon to toggle sound. Closing the player stops playback.
+**Watch the video.** In the new workbench, click the cover to start **智能速览** with sound. Picks play at 1× and everything else at 8× by default. For a slower skim, choose 2× or 4×. Choose **原速播放** to watch the full recording at normal speed or **精选连播** for just the picks. Click a filmstrip frame to jump to that moment. The speaker icon toggles sound.
 
 A star marks a confirmed highlight in the player. The assistant looks for a beginning, a change and an outcome in the same shot. Filter by **有高光**, then open **查看详情** on the right to check the sample times and reasons. Learn the criteria with the [illustrated photo and video guide](skill/is-photo-curator/references/curation-guide.md) (Chinese). Filter personal moments when other kinds of highlights are also present. Optional local Vision face cues on macOS 13+ help choose where to look without identifying people or inferring emotions. Localized change detection also works without Vision.
 
 Try “Compare these videos by event and show me moments worth revisiting.” The local planner works without a model. The current assistant can review small contact sheets to refine the picks. Sparse samples may miss an event. A missing highlight never triggers rejection. Only extra byte-identical copies get automatic discard suggestions.
 
-**What should I keep from ordinary clips?** Ask the assistant for an everyday discovery pass. **日常发现** shows useful details in recordings without a confirmed highlight. Press **C** and click a numbered pick to comment on that suggestion. If the device detects a rise in volume, **声音亮点** briefly plays that interval with sound. You decide whether the sound matters.
+**Find everyday moments.** Ask the assistant to look for quieter moments worth revisiting, even when a video has no clear highlight. Check the suggested ranges and the reasons under **查看详情**. Press **C** and select a suggestion to comment on it.
 
-**Keep the whole recording or just a few seconds?** Ask for a retention review. Look for **精选保留** on the right or filter by that label. **建议复核** asks for your judgment. **可考虑舍弃** is limited to exact duplicates with a retained copy. Estimated savings assume keeping only the shorter version at the original average bitrate.
+**Keep the whole recording or just a few seconds?** The card shows how many excerpts the assistant found under **局部精彩**. Use **保留原片** to decide whether to keep the recording. You can change a suggested range independently of this choice.
 
 **Adjust a pick.** In the player, select a numbered pick and drag either edge of its range on the original timeline. Release to replay it. With an edge focused, use the arrow keys for 0.1-second steps. Adjustments persist for this copy only. Choose **恢复推荐** to reset the edited range.
 
-**Save a highlights video.** Export starts only when you click **保存精选**. The workbench re-encodes all current picks from one original in time order, with a brief dissolve across gaps. Even with the player muted, the MP4 includes the first audio track if present. Each save adds a uniquely named file in the local **精选视频** subfolder (numbered if needed) and uses extra space. Adjusting and saving run locally without AI and leave originals and keep choices unchanged. There is no batch export.
+**Export your picks.** Open **精选素材库** in the mixed workbench, check the clips you want and click **导出精选集**. Each selected range becomes a separate normal-speed MP4 under **精选集**, with source audio when available. The standalone video editor also offers **立即另存** to combine the current picks from one recording into a single MP4 under **精选片段**. These local exports use extra disk space and leave originals and keep choices unchanged.
 
 Open the original folder once and select **视频 Beta**. Choose **生成本地预览** to build filmstrips and seekable previews. This takes time and disk space. Your photo selections stay saved. Confirm a keeper, uncheck an unwanted clip or leave it pending. Use **完成复核，返回照片页** to review the combined counts. To include reviewed videos, choose **按视频选片结果整理** and confirm. Kept videos go to **独立视频**, rejects to **待删除视频** under their respective source folders. Held and unplayable clips stay put. Restore both views from the photo page. Earlier photo-only archive rounds retain their original behavior until restored.
 

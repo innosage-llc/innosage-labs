@@ -2,10 +2,14 @@
 from contextlib import contextmanager
 from pathlib import Path as NativePath
 import errno
+import hashlib
+import json
+import re
 import ntpath
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 WINDOWS = sys.platform == 'win32'
@@ -15,7 +19,9 @@ STATE_FILENAME = f'scan-v{APP_PROTOCOL}.json'
 KEEP_PHOTOS = '保留照片'
 DISCARD_PHOTOS = '待删除照片'
 DISCARD_VIDEOS = '待删除视频'
-ARCHIVE_FOLDERS = frozenset({KEEP_PHOTOS, DISCARD_PHOTOS, DISCARD_VIDEOS, '截图', '独立视频', 'Live动态附件'})
+EXCERPT_FOLDER = '精选片段'
+EXPORT_MARKER = '.photo-curator-excerpts'
+ARCHIVE_FOLDERS = frozenset({'保留', '待删除', KEEP_PHOTOS, DISCARD_PHOTOS, DISCARD_VIDEOS, '截图', '录屏', '独立视频', 'Live动态附件'})
 
 if WINDOWS:
     import ctypes
@@ -94,6 +100,56 @@ def is_link(path):
     return path.is_symlink() or (WINDOWS and hasattr(path, 'is_junction') and path.is_junction())
 
 
+def service_address(runtime):
+    path = runtime / 'service.url'
+    if is_link(path) or not path.is_file():
+        raise ValueError('本机选片台地址不可用。')
+    url = path.read_text('ascii').strip()
+    match = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{1,5})/[A-Za-z0-9_-]+/', url)
+    if not match or not 0 < int(match[1]) < 65536:
+        raise ValueError('本机选片台地址无效。')
+    return url
+
+
+def excerpt_receipt(directory, name):
+    return directory / (hashlib.sha256(name.encode('utf-8')).hexdigest() + '.json')
+
+
+def is_exported_excerpt(root, path):
+    """Ignore only our completed renders. Never claim a user's whole directory."""
+    if path.parent.parent == root / '精选集' and not is_link(path):
+        receipts = root / '.photo-curator' / 'library-exports'
+        name = path.relative_to(root).as_posix()
+        record = excerpt_receipt(receipts, name)
+        try:
+            if any(is_link(p) for p in (receipts.parent, receipts, record)) or not record.is_file():
+                return False
+            info = path.stat()
+            data = json.loads(record.read_text(encoding='utf-8'))
+            return (isinstance(data, dict) and data.get('name') == name and
+                    data.get('size') == info.st_size and data.get('mtime_ns') == info.st_mtime_ns)
+        except (OSError, ValueError):
+            return False
+    if path.parent == root or not re.fullmatch(r'.+_精选(?: \(\d+\))?\.mp4', path.name) or is_link(path):
+        return False
+    marker = path.parent / EXPORT_MARKER
+    if marker.is_file() and not is_link(marker):  # Earlier versions marked their own export directory.
+        return True
+    if path.parent.name != EXCERPT_FOLDER:
+        return False
+    receipts = path.parent.parent / '.photo-curator' / 'video-exports'
+    record = excerpt_receipt(receipts, path.name)
+    try:
+        if any(is_link(p) for p in (receipts.parent, receipts, record)) or not record.is_file():
+            return False
+        data = json.loads(record.read_text(encoding='utf-8'))
+        status = path.stat()
+        return (isinstance(data, dict) and data.get('name') == path.name
+                and data.get('size') == status.st_size and data.get('mtime_ns') == status.st_mtime_ns)
+    except (OSError, ValueError):
+        return False
+
+
 def sync_directory(path):
     if WINDOWS:
         # The journal contents are flushed explicitly. Windows does not open directories
@@ -126,6 +182,20 @@ def replace_file(source, destination):
             time.sleep(0.04)
 
 
+@contextmanager
+def staged_file(destination):
+    """Publish through a private sibling, leaving old partial writes untouched."""
+    if is_link(destination):
+        raise ValueError('写入位置不能是链接。')
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.pc-', delete=False) as file:
+        temp = Path(file.name)
+    try:
+        yield temp
+        replace_file(temp, destination)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def move_verified(source, destination, expected, digest):
     """Move on one volume without ever replacing the destination."""
     if destination.exists():
@@ -144,6 +214,22 @@ def move_verified(source, destination, expected, digest):
         raise RuntimeError('移动后的文件内容与原始清单不一致：' + str(destination))
     os.unlink(source)
     sync_directory(source.parent)
+
+
+def run_media_process(args, **options):
+    """Keep FFmpeg and ffprobe off the Windows desktop, including worker threads."""
+    if WINDOWS:
+        options['creationflags'] = subprocess.CREATE_NO_WINDOW
+    try:
+        return subprocess.run(args, **options)
+    except subprocess.CalledProcessError as error:
+        # Older FFmpeg installations lack the per-stream fps_mode option.
+        # Never retry a codec failure, a bad input, or a timeout.
+        if '-fps_mode' not in args or b"Unrecognized option 'fps_mode'" not in (error.stderr or b''):
+            raise
+        pos = args.index('-fps_mode')
+        legacy = '0' if args[pos + 1] == 'passthrough' else args[pos + 1]
+        return subprocess.run([*args[:pos], '-vsync', legacy, *args[pos + 2:]], **options)
 
 
 def detached_options():

@@ -12,9 +12,11 @@ from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skill' / 'is-photo-curator' / 'scripts'))
 import workspace
+import journal
 from platform_io import APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, file_lock
 
 
+@unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'local workbench requires macOS or Windows')
 class UpgradeTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -35,6 +37,51 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(self.asset.read_text(), 'old asset')
         self.assertFalse((self.runtime / STATE_FILENAME).exists())
         self.assertTrue(self.legacy.exists())
+
+    def check_status(self):
+        return subprocess.run([sys.executable, '-B', workspace.__file__, '--root', str(self.root),
+                               'status'], capture_output=True, text=True, timeout=10)
+
+    def test_status_is_read_only_before_deployment_and_during_upgrade(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = subprocess.check_output([sys.executable, '-B', workspace.__file__,
+                                              '--root', folder, 'status'])
+            self.assertEqual(json.loads(output)['status'], 'not_started')
+            self.assertEqual(list(Path(folder).iterdir()), [])
+        self.assertNotEqual(self.check_status().returncode, 0)
+        self.check_old_untouched()
+        workspace.migrate_state(self.runtime)
+        state = self.runtime / STATE_FILENAME
+        before = state.read_bytes()
+        (self.runtime / 'workflow.py').write_text('obsolete helper')
+        result = self.check_status()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['status'], 'awaiting_visual_review')
+        self.assertEqual(state.read_bytes(), before)
+        self.assertEqual(self.marker.read_text(), 'old')
+
+    def test_staging_preserves_leftovers_and_last_valid_journal(self):
+        incoming = self.runtime / 'workflow.py.incoming'
+        incoming.write_bytes(b'prior staging file')
+        workspace.deploy(self.runtime)
+        self.assertEqual(incoming.read_bytes(), b'prior staging file')
+        record = self.runtime / 'example.json'
+        leftover = self.runtime / 'example.json.tmp'
+        leftover.write_bytes(b'prior write')
+        journal.save(record, {'count': 1})
+        with self.assertRaises(TypeError):
+            journal.save(record, {'invalid': object()})
+        self.assertEqual(journal.load(record), {'count': 1})
+        self.assertEqual(leftover.read_bytes(), b'prior write')
+        self.assertEqual(list(self.runtime.glob('.pc-*')), [])
+
+    def test_service_address_requires_an_exact_local_origin(self):
+        with patch('urllib.request.urlopen') as request:
+            for address in ('http://127.0.0.1:0/desk/', 'http://127.0.0.1:8080/desk/extra/',
+                            'http://127.0.0.1:8080@other.invalid/desk/'):
+                self.address.write_text(address)
+                self.assertIsNone(workspace.service_url(self.runtime))
+            request.assert_not_called()
 
     def test_live_pre_beta_server_and_unreachable_busy_server(self):
         # Older builds shared the journal protocol but omitted the application revision.

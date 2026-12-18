@@ -61,11 +61,11 @@ three ordered frames for a narrative action or emotional change. Switching to ei
 timing needs three distinct existing frame times. Keep the new interval
 separate from other suggestions on this recording. The owner can replay and
 accept it independently. The representative, highlights, file choices and
-other copies stay unchanged. In comment mode, use **批注原声** to mark the detected sound interval.
+other copies stay unchanged. Use a timestamp and the specific numbered pick for a sound correction. Keep the original sources and never relabel a visual-only pick as verified speech.
 Use the owner's description, never infer speech or private meaning from volume.
 
 Change only the named field. For a whole-media note choose one unambiguous field. For praise or agreement omit change and acknowledge via apply. If unclear, evidence is insufficient, or the preview cannot be judged, omit change and use block with a specific explanation. A stale or missing source requires the owner to locate it again. Never bypass a version conflict or replay an earlier write. Inspect the current status after any ambiguous outcome.
 
 ## Hand back for verification
 
-Report counts for pending owner review, blocked and remaining open items. The owner opens **反馈 Beta → 待我验证**, checks the previous judgment, rationale and any proposed range, then accepts or returns it. Only acceptance changes a judgment. Reopening asks for another review and retains the accepted result until a new change is accepted. Do not use browser actions to approve your own proposal. Do not change selections, confirm organization, or promote a preference into general rules.
+Report counts for pending owner review, blocked and remaining open items. The owner opens **反馈 → 查看反馈 Beta → 待我验证**, checks the previous judgment, rationale and any proposed range, then accepts or returns it. Only acceptance changes a judgment. Reopening asks for another review and retains the accepted result until a new change is accepted. Do not use browser actions to approve your own proposal. Do not change selections, confirm organization, or promote a preference into general rules.

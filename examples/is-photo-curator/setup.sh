@@ -122,5 +122,6 @@ if [ "$action" != reuse ]; then
 fi
 inspect_target
 [ "$action" = reuse ] || fail 'Could not verify the installed skill.'
-printf '\nVerified %s/SKILL.md and bundled runtime.\n\n' "$target"
+printf '\nVerified %s/SKILL.md and bundled runtime.\n' "$target"
+printf 'Photo Curator %.7s · https://github.com/innosage-llc/innosage-labs/commit/%s\n\n' "$revision" "$revision"
 sed -n '/^| Option |/,/^$/p' "$target/SKILL.md"

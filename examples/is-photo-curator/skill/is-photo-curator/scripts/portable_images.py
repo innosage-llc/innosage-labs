@@ -31,6 +31,22 @@ def apple_asset_id(note):
     return ''
 
 
+def to_srgb(image, profile):
+    """Convert tagged Display P3 and other RGB sources before stripping camera metadata."""
+    if not profile or len(profile)>4*1024*1024:
+        return image
+    from io import BytesIO
+    try:
+        from PIL import ImageCms
+        src=ImageCms.ImageCmsProfile(BytesIO(profile))
+        dst=ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB'))
+        return ImageCms.profileToProfile(image,src,dst,outputMode='RGB')
+    except (ImportError, OSError, TypeError, ValueError, RuntimeError):
+        return image
+    except ImageCms.PyCMSError:
+        return image
+
+
 def preview(source, output):
     Image, _, ImageOps = image_tools()
     with Image.open(source) as original:
@@ -39,7 +55,8 @@ def preview(source, output):
         width, height = original.size
         thumb = ImageOps.exif_transpose(original).convert('RGB')
         thumb.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
-        thumb.save(output, 'JPEG', quality=83)
+        thumb = to_srgb(thumb, original.info.get('icc_profile'))
+        thumb.save(output,'JPEG',quality=90,icc_profile=thumb.info.get('icc_profile'))
         pixels = list(thumb.convert('L').resize((9, 8), Image.Resampling.BILINEAR).getdata())
     bits = 0
     for y in range(8):

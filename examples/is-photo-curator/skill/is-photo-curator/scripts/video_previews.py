@@ -2,11 +2,11 @@
 import subprocess
 import os
 import journal
-from platform_io import STATE_FILENAME, Path
+from platform_io import STATE_FILENAME, Path, run_media_process
 
 HERE = Path(__file__).resolve().parent
 
-def main():
+def main(progress=None):
     state = journal.load(HERE / STATE_FILENAME)
     round_path = state.get('current_round')
     ops = {o['source']:o for o in journal.load(round_path)['operations']} if round_path else {}
@@ -19,12 +19,14 @@ def main():
         if not output.exists() or not output.stat().st_size:
             try:
                 for second in ('0.3', '0'):
-                    result = subprocess.run(['ffmpeg','-nostdin','-v','error','-ss',second,'-i',os.fspath(src),'-frames:v','1','-vf','scale=640:640:force_original_aspect_ratio=decrease','-y',os.fspath(output)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=30)
+                    result = run_media_process(['ffmpeg','-nostdin','-v','error','-ss',second,'-i',os.fspath(src),'-frames:v','1','-vf','scale=640:640:force_original_aspect_ratio=decrease','-y',os.fspath(output)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=30)
                     if not result.returncode and output.exists() and output.stat().st_size:
                         break
                 if not output.exists() or output.stat().st_size == 0: raise RuntimeError('未生成画面')
             except (OSError, subprocess.SubprocessError, RuntimeError) as e:
                 failures.append({'id':item['id'], 'reason':str(e)})
+        if progress:
+            progress(i,len(videos),len(failures))
         journal.save(HERE/'video-preview-progress.json', {'done':i,'total':len(videos),'failures':failures})
     print('视频预览',len(videos),'失败',len(failures),flush=True)
 

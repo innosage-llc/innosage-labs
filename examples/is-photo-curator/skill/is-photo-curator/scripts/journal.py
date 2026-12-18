@@ -6,7 +6,7 @@ import os
 import uuid
 from datetime import datetime
 import asset_manifest
-from platform_io import ARCHIVE_FOLDERS, is_link, move_verified, replace_file, sync_directory, Path, walk
+from platform_io import ARCHIVE_FOLDERS, is_exported_excerpt, is_link, move_verified, staged_file, sync_directory, Path, walk
 
 
 def stamp():
@@ -36,12 +36,10 @@ def digest(path):
 
 def save(path, data):
     path = Path(path)
-    temp = path.with_name(path.name + '.tmp')
-    with open(temp, 'w', encoding='utf-8') as f:
+    with staged_file(path) as temp, temp.open('w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.flush()
         os.fsync(f.fileno())
-    replace_file(temp, path)
     sync_directory(path.parent)
 
 
@@ -58,6 +56,8 @@ def inventory(roots, progress=None):
             dirs[:] = [x for x in dirs if not x.startswith('.') and not is_link(Path(parent, x))]
             for name in names:
                 p = Path(parent, name)
+                if is_exported_excerpt(root, p):
+                    continue
                 if name.startswith('.') or (Path(parent) == root and name in ('照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd')):
                     continue
                 if p.is_symlink():
@@ -123,6 +123,31 @@ def new_round(journal_path, roots, moves, progress=None, expected=None, only_sou
 def load(path):
     with open(Path(path), encoding='utf-8') as f:
         return json.load(f)
+
+
+def event_run(runtime):
+    """Shared by the launcher, API and stale tabs. Recovery always wins."""
+    from platform_io import STATE_FILENAME
+    progress = runtime / 'curation-progress.json'
+    if is_link(progress):
+        raise ValueError('进度记录位置异常。')
+    if not progress.is_file():
+        return None
+    s = load(progress)
+    if (s.get('scope') != 'all' or s.get('desk', 'events') != 'events'
+            or s.get('status') not in ('preparing','review','checking','blocked','paused')):
+        return None
+    run = s.get('run')
+    if not isinstance(run, str) or not run.isascii() or not run.isalnum():
+        raise ValueError('进度编号异常。')
+    state = runtime / STATE_FILENAME
+    if is_link(state):
+        raise ValueError('审核记录位置异常。')
+    if state.is_file():
+        data = load(state)
+        if data.get('current_round') or data.get('status') not in ('scanning','awaiting_visual_review','adjusting'):
+            return None
+    return run
 
 
 def matches_inventory_file(path, item):

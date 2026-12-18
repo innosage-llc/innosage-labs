@@ -1,34 +1,75 @@
 ---
 name: is-photo-curator
-description: Explain Photo Curator features, examples and test coverage, open its menu or HTML workbench, install or update the skill, or review real photos from the current Codex workspace or a folder already authorized through Desktop Commander in ChatGPT Web. Process local workbench feedback (Beta, 处理工作台反馈) and propose targeted corrections. Optionally review videos (Beta) in mixed folders, find representative clips and complete highlights, group scenes and duplicates, make AI recommendations, and open the same local review desk with Live Photo playback and reversible archiving on macOS and Windows.
+description: Start or resume Photo Curator with 1 (Classic photos), 4 (separate photo and video tabs) or 5 (事件整理 Beta, photos and videos grouped by event and 日常随拍). Use 只打开 to browse. Check the installed version and GitHub commit, show the menu or features and tests, install or update, switch workbenches (切换工作台), or curate media (帮我筛选, 筛好后打开) in Codex or via Desktop Commander on macOS and Windows. Review duplicates, Live Photos, videos and screen recordings with local previews, optional local transcription, timed dialogue, sound and visual evidence. Offer smart playback, audiovisual bookmarks, reversible filing and workbench feedback (处理工作台反馈). Browse 精选素材库, export selections (导出精选集), and create movies (一键成片, 回忆电影, 精彩集锦, 原声日记, 一句话补充, 处理成片要求).
 ---
 
 # is-photo-curator
 
+The photo, video and highlights views show the original InnoSage mark and wordmark in the local header. The embedded logo requires no network access.
+
+For **处理成片要求** with a 12-character code, go directly to [the open movie dialog](references/movie-brief.md). Use the existing local session. Do not restart it.
+
+## 筛选并交付 · Curate first
+
+**A bare `1`, `4` or `5` starts or resumes intelligent curation.** This includes a number after the skill name, a reply to the menu, or a number with a folder. `5` and `5，帮我按事件筛选这个文件夹` mean exactly the same thing. Use the selected or explicitly authorized media folder. If none is clear, ask for it once. Never infer a media folder from the skill location.
+
+After [switch and recovery checks](#switch-desks--切换工作台), use the [platform launcher](references/platforms.md) and [complete the review](references/curate.md).
+
+- **1** → `curate --menu 1` for Classic photos, including paired Live Photos. Skip independent video review.
+- **4** → `curate --menu 4` for photo and video review on separate tabs.
+- **5** → `curate --menu 5` for photos and videos together by event. Verify the live progress view. Never start with an idle calendar, a separate scan or a request to click **生成本地预览**.
+
+A successful launch prepares evidence. Continue through the actual pending AI judgments and verification in this session. Rejoin work in progress. If already verified and unchanged, open the editable result immediately. Never reset choices, move originals or export based on a menu number.
+
+Explicit limits take precedence. **只打开**, **不要分析**, **open only** or a plain request to reopen a desk without a number use the viewing routes below. Respect narrower tasks, recovery and results-only requests. A question about a number or an example is not a selection.
+
+For **帮我筛选**, **筛好后打开**, “curate this folder”, or full photo, video or event selection, use [the complete curation workflow](references/curate.md) first. Run the chosen command once on the authorized device. The combined event Beta shows live, read-only groups during preparation. Users can enlarge photos and play ready clips. During Event Review, report the IDs about to be inspected with `curation-status --working ID [ID ...]` per real batch and publish completed recommendations promptly. For photos, include the [actual review step](references/curate.md#照片复核的实时画面) in that command. Include `--focus ID` for an individual close look or `--focus LEFT_ID RIGHT_ID` when actually comparing a pair. Keep a grid-only review at batch scope. For videos, [report the current sheet or batch](references/curate.md#视频批次) and actual review step as it changes. Never split batches to animate them. Continue all review steps through `open-curated` before editing. Respect the desk the user chose. For equivalent requests by name, use the same numbered routes. For a different explicit scope follow the curation guide. On Classic and separate tabs, keep preparation running in the background and review photos as soon as grids are ready. Continue with actual AI judgments, resolve pending items and check `open-curated` without disturbing a user's active selection. Default to mixed event curation when no desk or scope was specified. Preserve explicit open-only requests, targeted edits and recovery.
+
+## Switch desks · 切换工作台
+
+**A mode switch means editable review.** Apply this before any open-only or numbered route in an existing workspace. Live review is read-only until verification. A filed, read-only calendar cannot fulfill a request to switch. Only explicit “只看结果” requests may use `events --view-results`. Never use that flag to bypass a blocked switch.
+
+1. Check **当前工作台的整理状态** with [the launcher](references/platforms.md) `status` on an existing inventory. For a new folder go straight to the requested route. Check for live work, pending saves and incompatible versions. Rejoin the same review through its numbered command, including during inventory. For a viewing request with an active `event_run`, use `events`. Follow existing work without duplicate processing or competing submissions. Before changing desks finish or safely pause an outstanding review. Wait for filing or restoration to finish. Show recovery options on failure.
+2. With `has_current_round`, a missing layout means Classic and `unified-v1` means Event Review. **When changing layouts, even during adjustment, stop before opening the target.** Open or link the current photo page (`start`) and prompt in the user's language. For example, “当前已按经典模式整理。要切换到可编辑的事件整理 Beta，请在照片页点击「一键还原」。本轮原件会回到原位，已保存的选择会保留。核验完成后我会继续切换。” Wait for the owner's click. Never invoke restore, restart, reset selections, or confirm filing yourself. If the owner declines, stay on the current desk.
+3. After restoration verify success and recheck `status` for `awaiting_visual_review` with no active round. For an already organized **same-layout** edit, prompt for **继续调整** instead and verify `adjusting`. With no round and no pending writes, proceed directly.
+4. Continue the requested numbered review above. For an explicit viewing request use `start` (Classic), `next` (separate tabs), or `events` (event calendar). Verify editability via `state` or `events` after review or adjustment. Check for `awaiting_visual_review` or `adjusting`, compatible layout, event state for 5 and no pending task. Never change a real choice to test this.
+
 ## User manual
 
 When the user invokes the skill without a specific task, asks for the menu,
-or asks how to use it, show only the four numbered options below in order.
+or asks how to use it, show only the six numbered options below in order.
 Recommend the first for new users ready to review a folder. Use the user's
 language and keep the numbers visible when translating.
 
 | Option | Example prompt | Result |
 | --- | --- | --- |
-| **1. Open the photo workbench** | “Open the photo workbench” | Open the local HTML workbench for the selected photo folder. |
-| **2. Update is-photo-curator** | “Update is-photo-curator” | Check and update the installed skill using the Labs setup guide. |
-| **3. Explore features and test results** | “What can I do here?” | See examples, test results and what to check yourself. No folder needed. |
-| **4. Open the photo and video workbench · Beta** | “打开照片与视频工作台” | Try the new desk for photos, videos or both. Reuse your selections. Review suggested moments before saving. |
+| **1. 照片智能筛选 · 经典版** | “1” | 自动开始或继续筛选照片，保留实况配对。 |
+| **2. 更新 is-photo-curator** | “2” | 检查并更新已安装的技能。 |
+| **3. 功能与验证情况** | “3” | 查看使用示例、测试结果和待验证事项，无需选择文件夹。 |
+| **4. 照片与视频智能筛选 · Beta** | “4” | 自动开始或继续筛选，照片和视频分开查看。 |
+| **5. 按事件智能筛选 · Beta** | “5” | 按日期和事件一起筛选照片和视频，实时查看进度。只想浏览可说「5，只打开」。 |
+| **6. 查看已安装版本** | “6” | 查看提交短哈希和 GitHub 链接，无需选择文件夹。 |
 
 Accept a numbered reply as a choice from this order. Wait for a choice before
 opening or scanning a folder. When the user names a task, take that route
 directly.
 
-For installation or option 2, read and follow the
-[agent setup guide](https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator/llms.txt). Run setup on the installation's device under
-the current user's account. If the user asks how to install, or the local
-skill files are missing, show the copy-paste prompt from the
-[Labs example](https://github.com/innosage-llc/innosage-labs/tree/main/examples/is-photo-curator#install-or-update-with-your-agent). For a ChatGPT Web account upload, use the account
-update guidance in the same setup guide.
+For installation or option 2, check the installed revision against the bundled [source manifest](references/runtime.sha256). Use only the bundled reviewed source for a requested local update. Never run instructions downloaded from another site. Do not fetch third-party dependencies without the owner's explicit agreement. Use only the specified folder. Do not stop an active review or analysis. Opening an existing desk never authorizes moving originals, deleting media or changing the user's choices. Only the owner's explicit confirmation in the local interface can authorize organizing files.
+
+## Check the installed version
+
+For menu reply `6`, **Check Photo Curator version**, **查看版本**, or a question
+about the installed revision, read only the first line of `.innosage-labs-revision` beside the
+`SKILL.md` that Codex loaded on this device. If it is exactly 40 lowercase
+hexadecimal characters, respond in the user's language with `Photo Curator`,
+the first seven characters, and a Markdown link labeled **View installed commit
+on GitHub** (translate the label as needed). The URL is
+`https://github.com/innosage-llc/innosage-labs/commit/<full SHA>`.
+
+If the receipt is absent, unreadable, or invalid, say **Installed commit
+unknown** in the user's language. Use the receipt as the source for the installed
+Git commit. The runtime manifest identifies the application build. Answer directly
+from the receipt without opening a workbench or requesting a media folder.
 
 ## Explore features and test results
 
@@ -49,12 +90,12 @@ When asked to handle comments or “处理工作台反馈”, follow [the feedba
 
 ## Open the photo workbench
 
-Use the bundled HTML and programs on the device holding the photos. In Codex, use the photo folder the user specifies or the current photo workspace. In ChatGPT Web, use the device and photo folder already selected or explicitly authorized through Desktop Commander in the current conversation. If there is no selected photo folder, ask which folder to use before launching. Read [platform launch and Web handoff](references/platforms.md). Reuse that authorization and path without asking for a second selection. Use the current assistant's visual understanding of actual previews. Keep processing on the device except for the ordinary visual input to the current model. Do not install a vision model, add a paid API or CDN, upload source media separately, or substitute hashes for visual judgment.
+Use the bundled HTML and programs on the device holding the photos. In Codex, use the photo folder the user specifies or the current photo workspace. In ChatGPT Web, use the device and photo folder already selected or explicitly authorized through Desktop Commander in the current conversation. If there is no selected photo folder, ask which folder to use before launching. Read [platform launch and Web handoff](references/platforms.md). Reuse that authorization and path without asking for a second selection. Use the current assistant's visual understanding of actual previews. Keep processing on the device except for authorized sampled images and the relevant text evidence for the current assistant. Do not install a vision model, add a paid API or CDN, upload source media separately, or substitute hashes for visual judgment.
 
 ## Open the photo and video workbench · Beta
 
-Option 1 and unqualified requests to open the workbench keep the classic photo view.
-For **4**, **打开照片与视频工作台** or an explicit request for the new Beta, use the
+For **1，只打开** or a plain request to open the photo desk, use `start`.
+For **4，只打开** or **打开照片与视频工作台**, use the
 same authorized folder and [platform launcher](references/platforms.md) with
 `next` instead of `start`. A new folder gets a local inventory and still thumbnails.
 Existing reviews resume without rescanning. Photos and mixed folders open on photos.
@@ -62,17 +103,33 @@ Only confirmed independent videos open directly on video when no photos or uncer
 media need attention. Use **视频 Beta** to switch. Both desks share decisions,
 feedback and recovery. Return to **1** anytime.
 
-For an open-only request stop there. Do not start a visual assessment, prepare
+For an open-only visit to the classic or split desk, stop there. Do not start a visual assessment, prepare
 video playback copies, export or organize. For an explicit curation request,
 follow the relevant review protocol below. To show new picks, open the same
 local URL with `?next=1&video=1`. Basic video access in Classic stays available.
 Picking moments is experimental. Check the source for context and sound.
 
-## Start and resume
+## 事件整理 Beta · Calendar
 
-1. Run `start` through the platform launcher to open the same local review page in the default browser of the photo device before scanning. Share the returned local URL when useful on that device. The runtime creates the local review and recovery launchers.
-2. Run `scan`, then `status`. It recurses, skips tool and archive directories, extracts metadata and generates previews. It reuses unchanged sources and saved selections when there is no active archival round. Only matching, unique embedded asset IDs confirm Live pairing. Short clips with a readable video track and recognized recording metadata can be classified as independent. Keep unsupported media and ambiguous videos in place pending user review. An organized or interrupted round always takes precedence over a new scan. Surface its stored results or recovery error and preserve the logs.
-3. When visual review is needed, run `grids` and follow [the shared review protocol](references/review.md). Inspect the previews and publish actual recommendations with `apply-review`. Review both the boundaries between groups (`scene-check`) and the members within each group (`group-check`). Subject changes, independent portraits, and a new activity matter more than similar backgrounds. Preserve distinct valuable frames within a continuous scene. Then run `finish` and `status`. Report actual review coverage, unavailable images and unresolved pairs. If no image-capable tool is available on the authorized device, explain the limitation and leave those items unassessed.
+For **5，只打开** or a request just to open the event calendar, follow **Switch desks** and use `events`. Let the launcher show the first inventory. **生成本地预览** on an idle calendar starts local playback preparation only. For **5** use `curate --menu 5` and [review the events](references/events.md) through [verification](references/curate.md). Preserve compatible playback copies and saved choices. Only the owner finishes groups or confirms organization.
+
+## 精选素材库 · Event library
+
+In the original desks keep the photo and video selection pages separate. For “打开精选素材库”, use the same authorized local desk and open its base URL with `?next=1&library=1` (Classic uses `?library=1`). A visit reads current decisions only. Do not rescan, review, organize, export or change choices to populate the library.
+
+- Include kept photos with a review or an explicit choice, using the still for a Live Photo. Include each current, valid pick from kept videos, including manual additions and trims. For a kept, fully reviewed everyday video with no picks, use **整段可用** only when the whole recording contributes. Set retention to whole with empty picks and explain why. For a verified journey with no important sound or action, mark the [overview](references/video-context.md#5-智能速览) with `"use":"route"`. The library references the entire source once. Only selected journey shots can be sped up during movie creation, across all styles. Leave out held, rejected and unavailable media. No copy is required to use the library.
+- Reuse existing video event groups within a day. Match nearby stills by capture time and separate distant activities. These groups are estimates. Video cards show the original filename and recording date and time. Keep inferred filename times, modification times and unknown times labeled as such.
+- **导出精选集** and **一键成片** share a selection across events. Only the owner starts an export. **导出精选集** makes a separate copy of each checked still, complete Live pair or whole-source reference, and renders each checked range with its original sound and speed. Find them under **精选集 / 日期 事件名** in the selected root. Previously exported, unchanged copies can be reused. The library depends on the originals. Before moving a folder externally or deleting media, export anything needed separately.
+- Search finds whole events. Click a tile to preview. Use the checkboxes or **全选** on an event (includes collapsed tiles). Movie selections stay separate from review and file decisions. The fixed footer counts picks across events, including hidden results. Use **一键成片** in the footer to choose **回忆电影** (piano, dissolves and full excerpts), **精彩集锦** (rhythmic cuts around reviewed moments), or **原声日记** (source sound and nearby photo cutaways). Render only the owner's chosen style, never on entry. See [movie behavior and limits](references/capabilities.md#精选素材库). Keep the source files and desk together.
+- **一句话补充** is optional. The desk previews the rules it recognizes. A duration ceiling or a filter can omit items from a movie without changing review choices. For local limits and opt-in planning in this conversation, follow the [movie request guide](references/movie-brief.md).
+- Treat the selected excerpts and stills as the complete input set. Use existing review evidence. Never infer dialogue, add unselected context, or alter saved picks to improve a movie. A style change affects the temporary preview only. Switch styles in the open dialog for comparison. **下载 MP4** saves the active 1080p version.
+- For linked unresolved clips in event review, provide a visual reason and, when supported, an advisory replay range as described in [the event workflow](references/events.md). These do not classify the file or add it to the movie library.
+
+## Photo review steps within curation
+
+1. Use `curate` for a selection request. Its preparation includes scanning and grids. For viewing an existing desk only, `start` opens the classic photo page without initiating curation.
+2. Check `status`. The scan recurses, skips tool and archive directories, extracts metadata and generates previews. It reuses unchanged sources and saved selections when there is no active archival round. Only matching, unique embedded asset IDs confirm Live pairing. Short clips with a readable video track and recognized recording metadata can be classified as independent. Keep unsupported media and ambiguous videos in place pending user review. An organized or interrupted round always takes precedence over a new scan. Surface its stored results or recovery error and preserve the logs.
+3. When visual review is needed, run `grids` and follow [the shared review protocol](references/review.md). Inspect the previews and publish actual recommendations with `apply-review`. For confirmed Live Photos, include available local speech and ambience in curation when authorized. Follow [Live evidence](references/review.md#live-photo-sound), compare sounds within each group, and write supported reasons with `video-context review-live`. Missing sound never downgrades a photo. A request to open the desk alone starts no sound analysis. Review both the boundaries between groups (`scene-check`) and the members within each group (`group-check`). Subject changes, independent portraits, and a new activity matter more than similar backgrounds. Preserve distinct valuable frames within a continuous scene. Then run `finish` and `status`. Report actual review coverage, unavailable images and unresolved pairs. If no image-capable tool is available on the authorized device, explain the limitation and leave those items unassessed.
 4. If asked only to correct an existing grouping, reuse the saved recommendations, preview grids and selections. Publish only scene corrections and their evidence. Recheck affected groups and boundaries, then finish the review.
 
 ## Shared photo and video judgment
@@ -81,15 +138,23 @@ For visual selection and coaching, consult the [shared curation guide](reference
 
 ## Mixed photo and video folders · Video Beta
 
-The standard photo flow works without video review. In a mixed folder the confirmation defaults to **仅整理照片**. This keeps independent videos where they are, including previous video selections. Screenshots and confirmed Live Photo pairs still follow the photo rules. Before video review starts, **沿用原归档方式** explicitly files all classified independent recordings in **独立视频** without video curation. Never silently select a scope.
+The standard photo flow works without video review. In a mixed folder the confirmation defaults to **仅整理照片**. This keeps independent videos where they are, including previous video selections. Screenshots and confirmed Live Photo pairs still follow the photo rules. Before video review starts, **保留全部视频** files regular recordings in **保留** and recognized screen recordings in **录屏**. Never silently select a scope.
 
-Only prepare video previews when requested. After scanning, use **视频 Beta** → **生成本地预览** in the same workbench to review only classified standalone videos. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
+A full selection request includes preparation. For open-only visits to a new mixed workspace, **视频 Beta · 生成本地预览** explicitly starts local preparation in one click. With local speech already configured, **生成预览并转写对白** also queues missing transcripts on the device. Opening a folder alone never starts new video analysis. An existing event desk can update outdated display copies automatically. Classic and direct video entry offer **生成本地预览**. Use **重新生成预览** for failed items. Check the playable count, not just the page status. Only classified standalone videos enter review. To prepare or open that view directly, run `video-review` through the same launcher with the **original workspace root**. Do not create an independent video journal or move clips into another folder. Use **截图与视频** on the photo page for ambiguous clips. Keep Live attachments paired with the original photo. Video review never counts as photo review.
 
-For recording curation, follow the [video review protocol](references/video-review.md) to compare small local contact sheets, choose representative windows and confirm only supported highlights. If the user selected a standalone **独立视频** folder, use `video-review` directly. Do not scan its parent. A request to open an existing desk alone does not require rejudging saved choices.
+For recording curation, compare repeated takes within a scene across orientations after reviewing visual and sound evidence. Submit supported same-scene comparisons separately from highlights and preserve all user choices. Follow the [video review protocol](references/video-review.md) to compare small local contact sheets, choose representative windows and confirm only supported highlights. If the user selected a standalone **独立视频** folder, use `video-review` directly. Do not scan its parent. A request to open an existing desk alone does not require rejudging saved choices.
 
-For “整段还是只留一部分”, requests about what to save and full video curation, use [retention review](references/video-review.md#whole-recording-or-excerpts-beta). For lightweight suggestions alone, use [everyday discovery](references/video-review.md#discover-useful-excerpts-without-changing-the-original-review-beta). Reuse verified sheets. For actions and changes in expression, check the before, change and result in the same shot. Never infer private intent. Local sound cues only locate level changes for the owner to hear. Keep viewing suggestions, highlights and file choices independent.
+For full video curation, “综合复核”, “精选”, “原声”, screen recordings, or “整段还是只留一部分”, use [combined review](references/video-context.md). Give picture and sound equal consideration. The local analyzer gathers time-coded candidates. Inspect the relevant frames and text and actually write verified recommendations, reasons and tags with `video-context apply` before reporting AI review complete. Look closely at a small or ambiguous subject in the original across neighboring frames. Do not infer personal meaning from volume, motion or OCR. No automatic model downloads. Reuse an existing local model or specified subtitles. If unavailable, continue with supported evidence and state exactly what was missed. Keep the [visual-only protocol](references/video-review.md) available for narrowly scoped visual requests.
 
-For manual timing or export questions, explain the [player controls](references/video-review.md#preview-adjust-and-save-picks-owner-controls). Only the user adjusts ranges or clicks **保存精选** to save one recording’s picks as a separate local MP4. Never perform these actions on the user’s media. Neither action needs AI or changes keep choices.
+On a request to curate video, include recognized dialogue automatically when a local engine or supplied subtitle file is available and speech is in scope. Use automatic language detection without dialect badges or dialect guesses. For a speech-only pass or existing selections, inspect timed lines in context and run `video-context review-speech` as described in [combined review](references/video-context.md). Include only meaningful, reliable moments in the sequence. A valid speech review can recommend none. A reviewed line plays with its original video and audio, once, inside the expanded player. Respect the owner's edits, removals, queued copies and instructions to leave the sequence alone. Pass `--advice-only` for advice without joining. Ask before reading private transcript evidence. For local transcription alone, never read lines or submit a review. All available captions follow playback and can be hidden. **查找对白** or **查找字幕** stays folded until needed for search, playback, manual addition or SRT download. No burnt-in text in copies.
+
+For a combined review, publish the [playback overview](references/video-context.md#5-智能速览) after reviewing the current picks. Cover the entire source including quieter passages and any important context outside the picks. Preserve original decisions. Each Beta card has one cover, a continuous filmstrip and a summary. The cover starts **智能速览** from the beginning. A frame or moment label starts there and continues through the rest of the video. Play current AI and manual picks at 1×. Play everything else at the selected speed (default 8×), including unselected speech. If 8× stalls, only the affected video can fall back to 4× in this view. The player automatically retries a frozen preview once at its last position. Sound starts on and follows the user's mute setting across speed changes. **原速播放** stays at the current position. **精选连播** plays just the chosen intervals. Speed affects viewing only.
+
+On the photo and Beta video pages, the top summary always counts the whole collection for that media type. Click a nonzero decision count to see that category across the folder. Click the active count again to return to all. Use **全部照片** for additional views, including **截图与视频**, **需复核的组** and **实况原声** when available. **待复核** in the summary counts only manual holds. **批量操作** covers all photos, including hidden ones, with actions for selection, Live Photo handling and resetting AI suggestions. **更多** contains photo review strength, the kept-photo archive option, the original folder and recovery actions when available. Open **反馈** for comments or press **C** to annotate.
+
+On the Beta video page, use **全部视频** to filter by decision, content or recommendation. Find dialogue status, transcription when available, **批量分析** and **恢复视频推荐** under **更多**. Reset affects original-file decisions across the workspace.
+
+For manual edits and export questions, explain [the player controls](references/video-review.md#preview-adjust-and-save-picks-owner-controls). **记下这一刻** adds the picture and original sound around the current position. Open the player to adjust ranges directly. Expand **查找对白** for transcript search. On **原片时间轴**, the filmstrip and waveform share a playhead and trim handles. Each colored interval and detail row share a number and reason label. The owner can click the bar or its detail to continue from that point, or drag a range on the waveform, preview it and click **加入精选**, or click **移除** beside a numbered pick. The waveform works without a speech model. Never infer words or importance from its height. Preserve owner edits during later review. In mixed workspaces, **保留原片** controls the original recording. Use **精选素材库 → 导出精选集** for separately chosen files. Never mark boxes, confirm organization or export on the owner's behalf.
 
 Leave manual choices intact. Only the user completes video review and explicitly chooses **按视频选片结果整理** on the photo page. A held clip or a failed preview stays in place. The shared journal restores the original locations and any supported Diffusion manifest changes.
 
@@ -97,8 +162,8 @@ Leave manual choices intact. Only the user completes video review and explicitly
 
 An older desk can keep running after a skill update. If the launcher reports a version mismatch, wait for active file operations to finish, exit that workspace's old server, and reopen with the updated skill. Closing the browser tab alone does not stop a background server. Never replace files under a running incompatible service. For an independent video round use its own **一键还原** shortcut. Preserve both journals and stop if two rounds claim the same workspace.
 
-Send the user to the real HTML page for choices. Only the user clicks **确认整理** for a real collection. The local server handles moves after that click. Keep selections, original SHA-256 manifests, archive destinations and run histories for incremental changes and restore. Keep selected originals in place by default. The user can enable **将保留照片归入「保留照片」文件夹** to archive selected, reviewable photos under each originating folder and keep confirmed Live pairs together when the complete Live Photo is selected. Photos held for review or marked unassessable stay in their current locations. Pair a rejected Live still and its confirmed video in the same pending-deletion directory. The user can choose to keep a selected Live still separately from its motion file. The tool never permanently deletes media or overwrites occupied paths.
+Send the user to the real HTML page for choices. Only the user clicks **确认整理** for a real collection. The local server handles moves after that click. Keep selections, original SHA-256 manifests, archive destinations and run histories for incremental changes and restore. For new Event Review confirmations, route photos and videos together under each selected root into **保留** or **待删除**. Place screenshots and recognized screen recordings in **截图** and **录屏**. Leave held, unavailable and unresolved items in place. Preserve recognized Live pairs together unless the owner chooses a static still only, in which case move its motion component into **待删除**. The confirmation summarizes this choice. The Classic workbench keeps its source-folder destinations and optional retained-photo archiving. Restore a Classic round before starting an Event Review filing round. Never automatically export excerpts when filing. Old standalone video rounds and interrupted journals keep their original recovery rules. The tool never permanently deletes media or overwrites occupied paths.
 
-The page offers filtering, zoom, clickable LIVE covers, group and batch selection, autosave, AI default reset, incremental confirmation and full restore. A manual **待复核** hold preserves the current physical placement of the photo and motion companion until the user resolves it. Confirmed bursts have an optional GIF download. After **还原并重新开始**, the user can change the standard and invoke this skill again. Reuse existing previews, recheck the relevant images, and preserve explicit overrides. The independent **一键还原** launcher (`.command` or `.cmd`) works without the review page. Verify completion from the recorded file operation result.
+The page offers filtering, zoom, clickable LIVE covers, group and batch selection, autosave, AI default reset, incremental confirmation and full restore. In a photo group, open a photo or **放大封面** and use the previous and next buttons, ← / → keys, or a horizontal swipe to compare the visible photos. Navigation stops at the group boundaries and leaves selections untouched. A manual **待复核** hold preserves the current physical placement of the photo and motion companion until the user resolves it. Confirmed bursts have an optional GIF download. After **还原并重新开始**, the user can change the standard and invoke this skill again. Reuse existing previews, recheck the relevant images, and preserve explicit overrides. The independent **一键还原** launcher (`.command` or `.cmd`) works without the review page. Verify completion from the recorded file operation result.
 
 In **截图与视频**, the user can mark a playable ambiguous file as **标为独立视频**. Pending videos move only on **确认整理**. For a Diffusion Studio workspace, the runtime updates local `path` and `source` entries in its root `assets.yml` using the move journal, and restores the original manifest with the media.

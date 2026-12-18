@@ -20,6 +20,9 @@ from platform_io import STATE_FILENAME
 
 class FeedbackTest(unittest.TestCase):
     def setUp(self):
+        # Other suites reuse this fixture directly, so gate before deploying here.
+        if sys.platform not in ('darwin', 'win32'):
+            self.skipTest('local workbench requires macOS or Windows')
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()

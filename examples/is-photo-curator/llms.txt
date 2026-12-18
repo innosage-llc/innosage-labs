@@ -26,11 +26,13 @@ For a question about installation, show the copy-paste prompt in README.md.
    `bash setup.sh --revision "$REV" --expect-plan TOKEN` with the token printed
    after PLAN. If the plan changes, inspect the new plan and apply it when the
    user's request still covers the changes. Setup writes only the managed skill
-   directory and installer staging files under the user skill directory. The
-   workbench is launched on demand from option 1 (classic photos) or option 4 (photo and video workbench · Beta).
+   directory and installer staging files under the user skill directory.
+   On a selected media folder, 1 starts or resumes Classic photo review,
+   4 reviews photos and videos in separate tabs and 5 reviews both by event.
+   Add “open only” or “只打开” to browse without starting AI review.
 
-5. Report the action and verification result. Show the numbered manual
-   printed by setup.sh. In a fresh local Codex chat, select
+5. Report the action and verification result. Show the installed short commit
+   hash, GitHub commit link, and numbered manual printed by setup.sh. In a fresh local Codex chat, select
    `$is-photo-curator`. If setup fails, name the failing step and report
    any changes already applied.
 

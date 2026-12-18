@@ -13,8 +13,11 @@ import operations
 import reconcile
 import scan
 import video_analysis
+import preview_media
 import video_segments
-from platform_io import ARCHIVE_FOLDERS, DISCARD_VIDEOS, STATE_FILENAME, Path, file_lock, is_link
+import video_progress as vp
+from platform_io import (ARCHIVE_FOLDERS, DISCARD_VIDEOS, EXCERPT_FOLDER, STATE_FILENAME,
+                         Path, excerpt_receipt, file_lock, is_link, sync_directory)
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / 'video-review.json'
@@ -63,7 +66,19 @@ def source_current(item):
     return (item['size'], item.get('mtime_ns')) == (info.st_size, info.st_mtime_ns)
 
 
-def check_previews(view):
+def archive_locations(data):
+    log = data.get('current_round')
+    if not log:
+        return {}
+    path = Path(log)
+    if path.parent != HERE / 'rounds' or is_link(path):
+        raise ValueError('整理记录不可用')
+    journal.check_parents(path)
+    return {op['source']: op['destination'] for op in journal.load(path)['operations']
+            if op['state'] == 'moved'}
+
+
+def check_previews(view, moved=None):
     """Hold stale choices in the view only. A rebuilt preview can recover the user's choice."""
     if view['status'] == 'review':
         for item in view['items']:
@@ -74,7 +89,8 @@ def check_previews(view):
                 directory = CACHE / digest
                 stamp = video_segments.fingerprint_for(directory, item['analysis']['duration'], digest)
                 plan = item.get('segment_plan')
-                if source_current(item) and (directory / 'play.mp4').is_file() and stamp[2] and (
+                current = dict(item, path=(moved or {}).get(item['path'], item['path']))
+                if source_current(current) and video_analysis.playback_current(directory, item['analysis']) and (
                         not plan or video_segments.plan_key(plan, stamp) == plan.get('key')):
                     continue
             except (OSError, RuntimeError, KeyError, ValueError):
@@ -93,10 +109,14 @@ def mixed_view(data, *, verify=True):
     view = dict(review, mixed=True, status='review' if data['status'] in EDITABLE else 'locked')
     if data.get('current_round'):
         view['archive_active'] = True
-    if verify:
+    if verify and view['status'] == 'review':
         view['items'] = [dict(item) for item in review['items']]
-        check_previews(view)
+        check_previews(view, archive_locations(data))
     return view
+
+
+def excerpt_ids(state):
+    return [item['id'] for item in state['items'] if item.get('save_excerpts')]
 
 
 def confirmation(data, *, view=None):
@@ -110,7 +130,8 @@ def confirmation(data, *, view=None):
     counts = {choice: choices.count(choice) for choice in ('keep', 'discard', 'review')}
     snapshot = json.dumps([{k: v for k, v in data.items() if k != 'feedback_threads'}, choices],
                           sort_keys=True).encode()
-    return dict(counts, total=len(sources), ready=bool(view.get('reviewed')),
+    return dict(counts, total=len(sources), ready=bool(view.get('reviewed')), excerpt_ids=[],
+                unprepared=view['status'] == 'unprepared',
                 can_archive='video_review' not in data, token=hashlib.sha256(snapshot).hexdigest())
 
 
@@ -119,10 +140,11 @@ def bind_choices(data, payload):
     summary = confirmation(data, view=view)
     scope = payload.get('scope')
     if not summary:
-        if payload.get('mixed_token') or scope is not None:
+        if payload.get('mixed_token') or scope is not None or payload.get('excerpt_ids'):
             raise ValueError('视频范围已改变，请刷新后重新确认。')
         return
-    if payload.get('mixed_token') != summary['token']:
+    if (payload.get('mixed_token') != summary['token']
+            or payload.get('excerpt_ids', []) != summary['excerpt_ids']):
         raise ValueError('素材或选择已变化，请刷新后重新确认。')
     sources = mixed_sources(data)
     if scope == 'photos':
@@ -134,7 +156,10 @@ def bind_choices(data, payload):
     else:
         raise ValueError('请确认整理范围，或先完成视频复核。')
     data['video_scope'] = scope
+    from video_screen import capture_marker
     for source, choice in zip(sources, choices):
+        source['screen_archive'] = bool(capture_marker(Path(source['path']).name,
+            (source.get('video_metadata') or {}).get('tags') or {}))
         source['video_choice'] = choice
 
 
@@ -163,9 +188,9 @@ def round_file(state):
     return path
 
 
-def prepare():
+def prepare(progress=None, *, inspecting=None):
     if PHOTO_STATE.is_file():
-        return prepare_mixed()
+        return prepare_mixed(progress, inspecting=inspecting)
     with operations.exclusive(HERE):
         guard_scope()
         previous = read()
@@ -176,7 +201,7 @@ def prepare():
             if path.suffix.lower() in scan.VIDEOS and not is_link(path) and path.is_file():
                 identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
                 sources.append({'id': identifier, 'path': str(path)})
-        state = analyze_sources(sources, previous)
+        state = analyze_sources(sources, previous, progress=progress)
         save_standalone(state)
         return state
 
@@ -186,7 +211,20 @@ def save_standalone(state):
     journal.save(STATE, dict(state, feedback_threads=threads) if threads else state)
 
 
-def prepare_mixed():
+# One HTTP server per workspace. Publish counts only, never partial choices.
+_progress = dict(active=False, done=0, total=0, failed=0)
+
+
+def preparation_progress():
+    return _progress
+
+
+def _report_progress(done, total, failed):
+    global _progress
+    _progress = dict(active=done < total, done=done, total=total, failed=failed)
+
+
+def prepare_mixed(progress=None, *, inspecting=None):
     # Decode outside the photo lock. Re-read the latest choices before publishing.
     with file_lock(HERE / 'video-prepare.lock'):
         guard_parent(HERE.parent.parent)
@@ -204,8 +242,15 @@ def prepare_mixed():
                 raise ValueError('整理记录路径异常')
             locations = {op['source']: op['destination'] for op in journal.load(log)['operations']
                          if op['state'] == 'moved'}
-        state = analyze_sources(sources, previous, locations)
-        with operations.exclusive(HERE):
+        _report_progress(0, len(sources), 0)
+        try:
+            if progress:
+                progress(0, len(sources), 0)
+            state = analyze_sources(sources, previous, locations, progress=progress or _report_progress, inspecting=inspecting)
+        finally:
+            if _progress['active']:
+                _report_progress(0, 0, 0)
+        with operations.exclusive(HERE, wait=True):
             latest = journal.load(PHOTO_STATE)
             if (latest['status'] not in EDITABLE or latest.get('current_round') != data.get('current_round')
                     or identities(mixed_sources(latest)) != identities(sources)
@@ -218,10 +263,14 @@ def prepare_mixed():
             return mixed_view(latest)
 
 
-def analyze_sources(sources, previous, locations=None):
+def analyze_sources(sources, previous, locations=None, *, progress=None, inspecting=None):
+    failed = 0
     old = {item['path']: item.get('pending_review', item) for item in previous.get('items', [])}
     items = []
     for source in sources:
+        vp.begin(source['id'], len(items)+1)
+        if inspecting:
+            inspecting(source['id'])
         original = Path(source['path'])
         path = Path((locations or {}).get(str(original), str(original)))
         item = {'id': source['id'], 'name': original.name, 'path': str(original), 'recommendation': 'review',
@@ -259,22 +308,40 @@ def analyze_sources(sources, previous, locations=None):
             if prior.get('id') == item['id'] and prior.get('sha256') == digest:
                 if prior.get('discovery', {}).get('key') == plan['key']:
                     item['discovery'] = prior['discovery']
-                for key in ('selection', 'visual_review', 'feedback_text'):
+                    if prior.get('save_excerpts') and prior['discovery'].get('picks'):
+                        item['save_excerpts'] = True
+                for key in ('selection', 'visual_review', 'feedback_text', 'take_comparison'):
                     if key in prior:
                         if key == 'visual_review' and prior.get('segments', {}).get('review_key') not in (None, plan['key']):
                             continue
                         item[key] = prior[key]
             attach_review_frames(item)
+            vp.step('checked')
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
-            item['reason'] = f'视频待复核：{error.stderr.decode(errors="replace")[-200:] if isinstance(error, subprocess.CalledProcessError) else error}'
-            for field in ('analysis', 'selection', 'visual_review', 'segments', 'segment_plan', 'discovery'):
+            vp.step('failed')
+            if isinstance(error, subprocess.CalledProcessError):
+                # Preview encodes intentionally discard stderr. Keep the clip
+                # recoverable even when FFmpeg provides no diagnostic output.
+                detail = (error.stderr or b'').decode(errors='replace').strip()[-200:]
+                item['reason'] = '视频待复核：' + (detail or '视频处理失败，请检查原片后重试。')
+            elif isinstance(error, subprocess.TimeoutExpired):
+                item['reason'] = '视频待复核：视频处理超时，请稍后重试。'
+            else:
+                item['reason'] = f'视频待复核：{error}'
+            for field in ('analysis', 'selection', 'visual_review', 'segments', 'segment_plan', 'discovery', 'save_excerpts'):
                 item.pop(field, None)
             # Never apply a choice while unreadable. Recheck the content digest before recovering it.
             if prior.get('id') == item['id'] and prior.get('sha256') and (
                     'selection' in prior or 'visual_review' in prior or 'discovery' in prior or prior.get('segments', {}).get('feedback_override')):
-                item['pending_review'] = {k: prior[k] for k in ('id', 'sha256', 'selection', 'visual_review', 'segments', 'feedback_text', 'discovery')
+                item['pending_review'] = {k: prior[k] for k in ('id', 'sha256', 'selection', 'visual_review', 'segments', 'feedback_text', 'discovery', 'save_excerpts')
                                           if k in prior}
+                if prior.get('save_excerpts') and item.get('sha256') == prior['sha256']:
+                    # Keep a failed request visible so it can be retried or explicitly cleared.
+                    item['save_excerpts'] = True
         items.append(item)
+        if progress:
+            failed += int('analysis' not in item)
+            progress(len(items), len(sources), failed)
         print(f'{len(items)} / {len(sources)}', flush=True)
     groups = video_analysis.comparison_groups(items)
     copies = {identifier for group in groups for identifier in group['ids'][1:]}
@@ -327,10 +394,30 @@ def effective(item):
     return item.get('selection', item.get('visual_review', {}).get('recommendation', item['recommendation']))
 
 
+def prepare_display(items, progress, *, inspecting=None):
+    # Same path for curation and an existing event desk after an upgrade.
+    # The caller owns curation.lock. Never scan, review or save decisions here.
+    queue = [item for item in items if preview_media.pending_display(item)]
+    if not queue:
+        return
+    progress(0,len(queue))
+    for done, item in enumerate(queue,1):
+        vp.begin(item['id'], done, item['analysis'])
+        if inspecting:
+            inspecting(item['id'])
+        if not source_current(item):
+            raise ValueError('原片已改变，请核对后再生成预览。')
+        preview_media.prepare_display(Path(item['path']), item, CACHE/item['sha256'])
+        progress(done,len(queue))
+
+
 def asset(identifier, name):
     item = next((v for v in read(verify=False)['items'] if v['id'] == identifier and v.get('analysis')), None)
     if not item:
         return None
+    if re.fullmatch(r'moment-[0-9]{1,14}\.jpg', name):
+        import video_context
+        return video_context.moment_asset(item, name)
     names = {'skim.mp4', 'play.mp4', *(f['file'] for f in item['analysis']['frames'])}
     cover = item.get('segments', {}).get('representative', {}).get('poster')
     if cover and Path(cover).name == cover:
@@ -339,6 +426,12 @@ def asset(identifier, name):
         path = CACHE / item['sha256'] / name
         journal.check_parents(path)
         if path.is_file() and not is_link(path):
+            if item['analysis'].get('display_version') != preview_media.VERSION:
+                source=Path(item['path'])
+                if PHOTO_STATE.is_file():
+                    source=Path(archive_locations(journal.load(PHOTO_STATE)).get(str(source),str(source)))
+                if source_current(dict(item,path=str(source))):
+                    return preview_media.legacy_video(source,item,name,path)
             return path
     return None
 
@@ -420,6 +513,10 @@ def discovery_updates(state, entries, retention=False):
                 or item['sha256'] != entry.get('sha256') or item['sha256'] in updates
                 or entry.get('key') != item['segment_plan']['key']):
             raise ValueError('发现与当前选片记录不符或有重复，请核对')
+        if item.get('save_excerpts'):
+            raise ValueError('请先取消另存精选勾选，再更新这条视频的推荐。')
+        if item.get('discovery', {}).get('owner_edited'):
+            raise ValueError('这条视频有手动增删的精选，已保留你的编辑。')
         if item.get('discovery', {}).get('feedback_override') or item.get('discovery', {}).get('trims'):
             raise ValueError('请先复核已采纳的发现或手动调整的精选区间')
         plan, digest = item['segment_plan'], item['sha256']
@@ -446,17 +543,8 @@ def apply_discoveries(batch):
         raise ValueError('请单独提交发现，勿混入选片决定')
     entries = batch['discoveries']
     retention = isinstance(entries, list) and any(isinstance(e, dict) and 'retention' in e for e in entries)
-    sounds = {}
     if batch.get('listen'):
-        import video_sound
-        # Only inspect validated playback copies. Never hold a review lock while decoding.
-        snapshot = read()
-        candidates = discovery_updates(snapshot, entries, retention)
-        for item in snapshot['items']:
-            digest = item.get('sha256')
-            if (digest in candidates and digest not in sounds and not item.get('preview_unavailable')
-                    and item.get('analysis', {}).get('has_audio')):
-                sounds[digest] = video_sound.suggest(CACHE / digest / 'play.mp4', item['analysis']['duration'])
+        raise ValueError('声音分析已升级，请使用 video-context，音量不再作为精选依据。')
     with operations.exclusive(HERE):
         state = read()
         updates = discovery_updates(state, entries, retention)
@@ -467,16 +555,13 @@ def apply_discoveries(batch):
                 continue
             if item['segment_plan']['key'] != discovery['key']:
                 raise ValueError('同一视频的取样记录不一致')
-            if item.get('discovery', {}).get('feedback_override') or item.get('discovery', {}).get('trims'):
+            if (item.get('save_excerpts') or item.get('discovery', {}).get('owner_edited')
+                    or item.get('discovery', {}).get('feedback_override') or item.get('discovery', {}).get('trims')):
                 continue
             if not retention and item.get('discovery', {}).get('retention'):
                 continue
             if not source_current(item):
                 raise ValueError('原视频已改变，请重新核对')
-            if sounds.get(digest):
-                discovery['sound'] = sounds[digest]
-            elif not batch.get('listen') and item.get('discovery', {}).get('sound'):
-                discovery = dict(discovery, sound=item['discovery']['sound'])
             item['discovery'] = discovery
         # Update only the discovery field and revision on the stored record.
         # The view includes transient mixed/availability flags that must not leak into it.
@@ -491,6 +576,9 @@ def apply_discoveries(batch):
 
 
 def apply_visual_review(batch):
+    if 'comparisons' in batch:
+        import video_context
+        return video_context.compare_takes(batch)
     if 'discoveries' in batch:
         return apply_discoveries(batch)
     with operations.exclusive(HERE):
@@ -604,8 +692,13 @@ def organize(state, action):
     if action == 'confirm':
         guard_scope()
         rejected = [item for item in state['items'] if item.get('analysis') and effective(item) == 'discard']
+        if not rejected and not excerpt_ids(state):
+            raise ValueError('当前没有待删除的视频或待保存的精选')
+        state['excerpts'] = export_queued(state)
         if not rejected:
-            raise ValueError('当前没有待删除的视频')
+            # With no file moves, there is no archive round to restore.
+            save(state)
+            return
         log_id = uuid.uuid4().hex
         state['round'] = log_id
         log = round_file(state)
@@ -637,34 +730,68 @@ def organize(state, action):
     save(state)
 
 
-def excerpt_source(state, payload):
+def excerpt_source(state, payload, *, allow_empty=False):
     if (state['status'] != 'review' or state.get('round') or state.get('archive_active') or
             type(payload.get('revision')) is not int or payload['revision'] != state['revision']):
         raise ValueError('选片记录已改变或正在整理，请刷新后再试。')
     item = next((v for v in state['items'] if v['id'] == payload.get('id')), None)
     if (not item or item.get('preview_unavailable') or not item.get('analysis')
-            or not item.get('discovery', {}).get('picks') or not payload.get('key')
-            or payload['key'] != item['discovery']['key'] or payload['key'] != item['segment_plan']['key']
+            or not payload.get('key') or payload['key'] != item.get('segment_plan', {}).get('key')
+            or (not allow_empty and not item.get('discovery', {}).get('picks'))
+            or ('discovery' in item and payload['key'] != item['discovery'].get('key'))
             or payload.get('sha256') != item['sha256'] or not source_current(item)):
         raise ValueError('精选或原片已改变，请刷新后核对。')
     return item
 
 
-def selected_intervals(item):
-    review = item['discovery']
+def _valid_span(at, end, duration, minimum=.2):
+    return (all(type(n) in (int, float) and 0 <= n <= duration for n in (at, end))
+            and at < end and end - at + 1e-8 >= min(minimum, duration))
+
+
+def _active_picks(review):
     trims = review.get('trims', {})
-    result = []
-    last = 0
-    for pick in sorted(review['picks'], key=lambda p: p['at']):
-        selected = trims.get(pick['id'], pick)
-        at, end = selected['at'], selected['end']
-        # Leave room to restore either neighbouring recommendation independently.
-        if (not all(type(n) in (int, float) and 0 <= n <= item['analysis']['duration'] for n in (at, end))
-                or min(at, pick['at']) < last or end - at + 1e-8 < min(.2, pick['end'] - pick['at'])):
-            raise ValueError('请在原片内调整，保留至少 0.2 秒，避免与相邻片段重叠。')
-        result.append((at, end))
-        last = max(end, pick['end'])
-    return result
+    return [dict(pick, **trims.get(pick['id'], {})) for pick in review['picks']]
+
+
+def selected_intervals(item):
+    # A trimmed-away area is available for a new pick. Check the visible
+    # ranges, including on a later trim reset, in playback order.
+    review = item['discovery']
+    duration = item['analysis']['duration']
+    spans = []
+    for original, pick in zip(review['picks'], _active_picks(review)):
+        if not _valid_span(pick['at'], pick['end'], duration, min(.2, original['end'] - original['at'])):
+            raise ValueError('请在原片内调整，保留至少 0.2 秒。')
+        spans.append((pick['at'], pick['end']))
+    spans.sort()
+    if any(end > start for (_, end), (start, _) in zip(spans, spans[1:])):
+        raise ValueError('这段时间已被其他精选占用，请先调整相邻区间。')
+    return spans
+
+
+def _save_edits(state, item):
+    # Read the actual record so ephemeral UI flags, local transcripts and
+    # preview warnings can never be written to the shared review journal.
+    path = PHOTO_STATE if state.get('mixed') else STATE
+    journal.check_parents(path)
+    if is_link(path) or is_link(path.with_name(path.name + '.tmp')):
+        raise ValueError('精选记录不可使用链接。')
+    data = journal.load(path)
+    stored = data.get('video_review', data)
+    target = next((v for v in stored['items'] if v['id'] == item['id']), None)
+    if (stored['revision'] != state['revision'] or not target or target.get('sha256') != item.get('sha256')
+            or not source_current(item)):
+        raise ValueError('选片记录或原片已改变，请刷新后重试。')
+    for key in ('discovery', 'save_excerpts'):
+        if key in item:
+            target[key] = item[key]
+        else:
+            target.pop(key, None)
+    stored.pop('excerpts', None)
+    stored['revision'] += 1
+    journal.save(path, data)
+    return read()
 
 
 def trim_excerpt(state, payload):
@@ -678,51 +805,282 @@ def trim_excerpt(state, payload):
         trims.pop(pick['id'], None)
     else:
         trims[pick['id']] = dict(at=payload.get('at'), end=payload.get('end'))
-        selected_intervals(item)
-        if all(trims[pick['id']][k] == pick[k] for k in ('at', 'end')):
+        if all(type(trims[pick['id']][k]) in (int, float) and trims[pick['id']][k] == pick[k] for k in ('at', 'end')):
             del trims[pick['id']]
     if not trims:
-        review.pop('trims')
-    # Preserve the review, evidence, decisions and the original recommended times.
-    path = PHOTO_STATE if state.get('mixed') else STATE
-    data = journal.load(path)
-    stored = data.get('video_review', data)
-    next(i for i in stored['items'] if i['id'] == item['id'])['discovery'] = review
-    stored['revision'] += 1
-    journal.save(path, data)
+        review.pop('trims', None)
+    selected_intervals(item)
+    review.pop('undo', None)
+    return _save_edits(state, item)
+
+
+def _manual_pick(item, payload):
+    duration = item['analysis']['duration']
+    at, end = payload.get('at'), payload.get('end')
+    pick = dict(id='M' + uuid.uuid4().hex[:16], kind='manual', manual=True,
+                reason='手动添加的片段', use='手动添加', sources=[], times=[], tags=[])
+    if 'cue' in payload or 'context_key' in payload:
+        import video_context
+        context = video_context._context(item)
+        cue = next((c for c in context['cues'] if c['id'] == payload.get('cue')), None)
+        if not cue or cue['kind'] not in ('speech', 'ambient') or context['key'] != payload.get('context_key'):
+            raise ValueError('原声线索已改变，请刷新后重新选取。')
+        if not {'at', 'end'}.intersection(payload):
+            at, end = cue['at'], cue['end']
+            if end - at < .2:
+                at = max(0, min(at, duration - .2))
+                end = min(duration, at + .2)
+        if not _valid_span(at, end, duration) or at > cue['at'] or end < cue['end']:
+            raise ValueError('请完整保留选中的原声线索，或改为手动选取时间范围。')
+        label = ('环境声' if cue['kind'] == 'ambient' else
+                 '字幕' if context['speech']['engine'] in video_context.SUBTITLES else '对白')
+        # Store an evidence reference only. Leave sensitive text in its local cache.
+        pick.update(cue=cue['id'], context_key=context['key'], sources=[cue['kind']],
+                    reason='手动添加 · ' + label)
+    if not _valid_span(at, end, duration):
+        raise ValueError('请在原片范围内选择至少 0.2 秒的片段。')
+    return dict(pick, at=at, end=end)
+
+
+def edit_excerpt(state, payload):
+    """Persist a single owner edit. Undo is bounded to the last add or removal."""
+    item = excerpt_source(state, payload, allow_empty=True)
+    op = payload.get('op')
+    fields = {'id', 'key', 'sha256', 'revision', 'op'}
+    if op == 'add':
+        fields.update(('at', 'end', 'cue', 'context_key'))
+    elif op == 'remove':
+        fields.add('pick')
+    if op not in ('add', 'remove', 'restore') or set(payload) - fields:
+        raise ValueError('请核对精选编辑操作。')
+    old = item.get('discovery')
+    if op == 'restore':
+        undo = (old or {}).get('undo')
+        if not undo:
+            raise ValueError('暂无可撤销的精选编辑。')
+        prior = undo['prior']
+        if prior is None:
+            item.pop('discovery')
+        else:
+            if prior.get('owner_edited') and 'owner_original' in old:
+                prior['owner_original'] = old['owner_original']
+            item['discovery'] = prior
+            selected_intervals(item)
+        if undo.get('queue_cleared'):
+            item['save_excerpts'] = True
+        if not (prior or {}).get('picks'):
+            item.pop('save_excerpts', None)
+        return _save_edits(state, item)
+
+    review = dict(old or {'key': payload['key'], 'picks': []})
+    # Keep a pristine copy of the pre-edit evidence and any owner trims, even
+    # after the single undo slot has advanced. Never nest successive undos.
+    prior = None if old is None else {k: v for k, v in old.items() if k not in ('undo', 'owner_original')}
+    if old and not old.get('owner_edited'):
+        review['owner_original'] = prior
+    review.update(owner_edited=True, undo=dict(op=op, prior=prior))
+    visible = _active_picks(review)
+    if op == 'add':
+        new = _manual_pick(item, payload)
+        at, end = new['at'], new['end']
+        collisions = [p for p in visible if at < p['end'] and end > p['at']]
+        if any(p['at'] <= at and end <= p['end'] for p in collisions):
+            raise ValueError('这段时间已在精选中。')
+        if collisions:
+            new['at'] = min(at, *(p['at'] for p in collisions))
+            new['end'] = max(end, *(p['end'] for p in collisions))
+            new['reason'] += '（已合并重叠片段）'
+            new['tags'] = list(dict.fromkeys(t for p in collisions for t in p.get('tags', ())))
+        removed = {p['id'] for p in collisions}
+    else:
+        removed = {p['id'] for p in visible if p['id'] == payload.get('pick')}
+        if not removed:
+            raise ValueError('未找到要移除的精选，请刷新后重试。')
+        # Store only excluded times. Undo restores the prior list by value.
+        ranges = list(review.get('excluded_ranges', []))
+        ranges.extend([p['at'], p['end']] for p in visible if p['id'] in removed)
+        merged = []
+        for a, b in sorted(ranges):
+            if merged and a <= merged[-1][1]:
+                merged[-1][1] = max(b, merged[-1][1])
+            else:
+                merged.append([a,b])
+        review['excluded_ranges'] = merged
+    review['picks'] = [p for p in review['picks'] if p['id'] not in removed]
+    trims = {k: v for k, v in review.get('trims', {}).items() if k not in removed}
+    if trims:
+        review['trims'] = trims
+    else:
+        review.pop('trims', None)
+    if op == 'add':
+        review['picks'].append(new)
+    review['picks'].sort(key=lambda p: trims.get(p['id'], p)['at'])
+    item['discovery'] = review
+    spans = selected_intervals(item)
+    review.pop('note', None)
+    if spans:
+        review['retention'] = dict(mode='excerpts', reason='精选已按你的选择更新，原片去向由保留勾选决定。')
+    else:
+        review['retention'] = dict(mode='review', reason='你已移除全部精选，原片选择不变。')
+        if item.pop('save_excerpts', False):
+            review['undo']['queue_cleared'] = True
+    return _save_edits(state, item)
+
+
+def queue_excerpts(state, payload):
+    """Persist only the copy checkboxes, never the choices about the originals."""
+    ids, checked = payload.get('ids'), payload.get('checked')
+    if (state['status'] != 'review' or state.get('round') or state.get('archive_active')
+            or type(payload.get('revision')) is not int or payload['revision'] != state['revision']
+            or type(checked) is not bool or not isinstance(ids, list) or not ids
+            or not all(isinstance(i, str) for i in ids) or len(ids) != len(set(ids))):
+        raise ValueError('选片状态或另存范围已改变，请刷新后重试。')
+    requested = set(ids)
+    targets = [item for item in state['items'] if item['id'] in requested]
+    if len(targets) != len(ids):
+        raise ValueError('没有找到要另存的视频。')
+    for item in targets:
+        # Undo must never silently change a copy selection made later.
+        for version in (item, item.get('pending_review', {})):
+            if bool(version.get('save_excerpts')) != checked or not checked:
+                version.get('discovery', {}).pop('undo', None)
+        if checked:
+            _check_copy(item)
+            item['save_excerpts'] = True
+        else:
+            item.pop('save_excerpts', None)
+            item.get('pending_review', {}).pop('save_excerpts', None)
+    state.pop('excerpts', None)
+    save(state, reviewed=state.get('reviewed', False))
     return read()
+
+
+def _check_copy(item):
+    discovery = item.get('discovery', {})
+    if (item.get('preview_unavailable') or not item.get('analysis') or not discovery.get('picks')
+            or not discovery.get('key') or discovery['key'] != item.get('segment_plan', {}).get('key')
+            or not source_current(item)):
+        raise ValueError('精选或原片已改变，请核对该视频或取消另存。')
+    return selected_intervals(item)
+
+
+def _copy_key(item, intervals):
+    import video_export
+    parts = [item['id'], item['sha256'], intervals]
+    profile = video_export.copy_profile(Path(item['path']))
+    if profile:
+        parts.append(profile)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def _receipts():
+    directory = HERE / 'video-exports'
+    journal.check_parents(directory / 'index')
+    directory.mkdir(mode=0o700, exist_ok=True)
+    return directory
+
+
+def _saved_copies():
+    """Only identical source, selected intervals and verified output bytes qualify for reuse."""
+    saved = {}
+    directory = _receipts()
+    for record in directory.glob('*.json'):
+        if is_link(record) or not record.is_file():
+            continue
+        try:
+            data = journal.load(record)
+            name = data['name']
+            if (not isinstance(name, str) or name != Path(name).name or not name.endswith('.mp4')
+                    or record != excerpt_receipt(directory, name)):
+                continue
+            saved.setdefault(data['key'], []).append((HERE.parent / EXCERPT_FOLDER / name, data['sha256']))
+        except (ValueError, TypeError, OSError, KeyError):
+            continue
+    return saved
 
 
 def publish_excerpts(temp, item):
     root = HERE.parent
-    for n in range(1, 1000):
-        directory = root / ('精选视频' if n == 1 else f'精选视频 ({n})')
-        marker = directory / scan.EXPORT_MARKER
-        if is_link(directory):
-            raise ValueError('精选目录不能是链接。')
-        if not directory.exists():
-            directory.mkdir(mode=0o700)
-            marker.touch(exist_ok=False)
-        if directory.is_dir() and not is_link(marker) and marker.is_file():
-            break
-    else:
-        raise ValueError('无法创建精选目录。')
+    directory = root / EXCERPT_FOLDER
+    journal.check_parents(directory / 'output')
+    directory.mkdir(mode=0o700, exist_ok=True)
+    receipts = _receipts()
     name = item.get('visual_review', {}).get('event') or Path(item['name']).stem
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', name)[:48].strip(' .') or '视频'
+    info = temp.stat()
+    receipt = dict(key=_copy_key(item, selected_intervals(item)), sha256=journal.digest(temp),
+                   size=info.st_size, mtime_ns=info.st_mtime_ns)
     for n in range(1, 10000):
         suffix = '' if n == 1 else f' ({n})'
         dest = directory / f'{name}_精选{suffix}.mp4'
         journal.check_parents(dest)
+        if dest.exists() or is_link(dest):
+            continue
+        record = excerpt_receipt(receipts, dest.name)
+        if is_link(record) or is_link(record.with_name(record.name + '.tmp')):
+            raise ValueError('精选记录不能是链接。')
+        # Record the bytes before publication, so a crash immediately after it is retry-safe.
+        journal.save(record, dict(receipt, name=dest.name))
         try:
-            # Both operations publish the complete MP4 without replacing an existing name.
             if os.name == 'nt':
                 os.rename(temp, dest)
             else:
                 os.link(temp, dest, follow_symlinks=False)
         except FileExistsError:
             continue
+        sync_directory(directory)
         return {'path': dest.relative_to(root).as_posix()}
     raise ValueError('同名文件过多，请先整理精选目录。')
+
+
+def export_queued(snapshot, report=None):
+    """Caller holds the operation lock. Finish all copies before the first source move."""
+    mixed = 'video_review' in snapshot
+    state = mixed_view(snapshot) if mixed else snapshot
+    selected = [item for item in state['items'] if item.get('save_excerpts')]
+    if not selected:
+        return []
+    if state['status'] != 'review' or state.get('round') or state.get('archive_active'):
+        # New marks are disabled during incremental archive adjustments. The earlier copies stand.
+        if mixed and state.get('archive_active'):
+            return (snapshot.get('last_result') or {}).get('excerpts', [])
+        raise ValueError('请先还原本轮整理，再另存精选。')
+    paths = []
+    try:
+        import video_export
+        with file_lock(HERE / 'video-export.lock'):
+            saved = _saved_copies()
+            for item in selected:
+                if report:
+                    report('另存精选片段', len(paths), len(selected))
+                intervals = _check_copy(item)
+                source = Path(item['path'])
+                if journal.digest(source) != item['sha256']:
+                    raise ValueError('原片内容发生变化，请重新核对。')
+                existing = saved.get(_copy_key(item, intervals), [])
+                reused = None
+                for path, expected in existing:
+                    journal.check_parents(path)
+                    if not is_link(path) and path.is_file() and journal.digest(path) == expected:
+                        reused = path.relative_to(HERE.parent).as_posix()
+                        break
+                if reused:
+                    paths.append(reused)
+                    continue
+                temp = HERE / ('export-' + uuid.uuid4().hex + '.mp4')
+                try:
+                    video_export.render(source, temp, intervals)
+                    if not source_current(item) or journal.digest(source) != item['sha256']:
+                        raise ValueError('导出期间原片发生变化，请重新核对。')
+                    paths.append(publish_excerpts(temp, item)['path'])
+                finally:
+                    temp.unlink(missing_ok=True)
+            if report:
+                report('另存精选片段', len(paths), len(selected))
+        return paths
+    except (ImportError, SyntaxError, ValueError, RuntimeError, OSError) as error:
+        raise RuntimeError(f'已保存 {len(paths)}/{len(selected)} 份精选，本次未移动原片。'
+                           f'可重试，已保存且未更改的副本会被复用。{error}') from error
 
 
 def export_excerpts(payload):
@@ -752,15 +1110,45 @@ def export_excerpts(payload):
             temp.unlink(missing_ok=True)
 
 
+def desk_state(view=None):
+    import video_context
+    import highlights
+    view = video_context.desk(read() if view is None else view)
+    sources = {i['id']:i for i in mixed_sources(journal.load(PHOTO_STATE))} if view.get('mixed') else {}
+    return highlights.add_dates(view, sources)
+
+
 def update(action, payload):
+    if action == 'subtitles':
+        import video_context
+        video_context.import_subtitles(payload)
+        return read()
+    if action in ('context', 'transcribe'):
+        import video_context
+        if action == 'transcribe':
+            if set(payload) != {'id', 'revision'}:
+                raise ValueError('请核对视频与选片记录。')
+            item = video_context._item(read(), payload['id'], payload['revision'])
+            old = video_context._current(item) or {}
+            if not item['analysis'].get('has_audio') or old.get('audio') is False:
+                raise ValueError('没有音轨或已选择仅分析画面。')
+            video_context.prepare(dict(payload, mode=old.get('requested', 'auto'),
+                                       language='auto', audio=True), reuse=True)
+        else:
+            video_context.prepare(payload)
+        return read()
     if action == 'prepare':
         return prepare_mixed()
     if action == 'export':
         return export_excerpts(payload)
     with operations.exclusive(HERE):
         state = read()
+        if action == 'edit':
+            return edit_excerpt(state, payload)
         if action == 'trim':
             return trim_excerpt(state, payload)
+        if action == 'queue':
+            return queue_excerpts(state, payload)
         if state['revision'] != payload.get('revision'):
             raise ValueError('选片记录已有更新，请刷新后重试')
         if state.get('mixed') and action not in ('choose', 'reset', 'done'):
@@ -783,6 +1171,8 @@ def update(action, payload):
         elif ((action == 'confirm' and state['status'] == 'review')
               or (action == 'restore' and state['status'] in ('organized', 'operation_failed', 'moving'))
               or (action == 'resume' and state['status'] in ('operation_failed', 'moving'))):
+            if action == 'confirm' and payload.get('excerpt_ids', []) != excerpt_ids(state):
+                raise ValueError('另存精选的选择已改变，请刷新后重新确认。')
             if action == 'confirm' and payload.get('discard_ids') != [
                     item['id'] for item in state['items'] if effective(item) == 'discard']:
                 raise ValueError('视频选择或预览已改变，请核对后重新确认。')
