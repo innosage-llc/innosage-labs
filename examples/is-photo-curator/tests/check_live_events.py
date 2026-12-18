@@ -70,6 +70,19 @@ def check_photos(engine):
         desk.doCleanups()
 
 
+def check_help(engine):
+    desk = FeedbackTest()
+    try:
+        desk.setUp()
+        journal.save(desk.runtime/'curation-progress.json',dict(run='help',scope='all',desk='events',
+            status='review',counts=dict(photos=2,videos=0),rows={'photos':dict(status='running',done=0,total=2)},folder='Synthetic',audio=False,
+            started=time.time(),updated=time.time()))
+        subprocess.run(['node', str(Path(__file__).with_name('check_review_help.cjs')), engine],
+                       input=json.dumps(dict(base=desk.url)), text=True, check=True, timeout=70)
+    finally:
+        desk.doCleanups()
+
+
 def check(engine):
     if engine not in ('chrome', 'webkit'):
         raise SystemExit('Choose chrome or webkit')
@@ -92,6 +105,7 @@ def check(engine):
     finally:
         desk.doCleanups()
     check_video_handoff(engine)
+    check_help(engine)
 
 
 def check_video_handoff(engine):

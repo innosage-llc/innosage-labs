@@ -535,7 +535,7 @@ window.eventActivity = function(root, panel, run='') {
     stage.classList.toggle('holding',mode==='hold');
     art.classList.toggle('listening',mode==='sound');
     compact.textContent=pinText.textContent=waiting?'等待视频进度更新':phase+(pct?' · '+pct:'');
-    headline.textContent=reconnecting?'正在重新连接':reviewing&&stale?'视频复核 · 暂无新结果':mode==='hold'?(stale||waiting?'等待进度更新':'进度已保留'):
+    headline.textContent=reconnecting?'正在重新连接':reviewing&&stale?'视频复核 · 暂无新结果':mode==='hold'?(options.title||(stale||waiting?'等待进度更新':'进度已保留')):
       mode==='group'?label:options.title||(run?'正在整理你的回忆':'正在更新视频预览');
     counter.textContent=pinCount.textContent=reconnecting?'上次进度已保留':total?prefix+' '+done+' / '+total+' 项':mode==='hold'?'等待继续':'正在读取';
     for(const bar of [meter,pinMeter]){

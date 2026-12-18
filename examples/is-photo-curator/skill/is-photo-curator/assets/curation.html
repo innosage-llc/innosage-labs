@@ -195,7 +195,7 @@ body{background:#f6f9f7;color:#192e23}
   const clip=reading||s.status==='review'?s.clip:null;
   const reviewing=s.status==='review'&&clip?.stage==='review'&&s.working?.includes(clip.id);
   const waitingForClip=activity?.progress(reading?s.inspecting:null,label,{
-    mode,clip,now:s.now,title:quiet?'等待 AI 复核':undefined,photo:s.status==='review'?s.photo:null,
+    mode,clip,now:s.now,title:s.status==='paused'?'分析已暂停':quiet?'等待 AI 复核':undefined,photo:s.status==='review'?s.photo:null,
     working:s.status==='review'&&(!stale||clip)?s.working:[],
     done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:row?row.total:(c.photos||0)+clips,
     prefix:row?row.label:'已核对',stale});
@@ -226,7 +226,7 @@ body{background:#f6f9f7;color:#192e23}
   else ref('overall').removeAttribute('value');
   ref('percent').textContent=known||complete?pc+'%':'';
   ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
-    hold?'请回到对话查看原因。':reading&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
+    s.status==='paused'?'已暂停分析。打开「帮助」继续、换模型或重新开始。':hold?'请回到对话查看原因。':reading&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;

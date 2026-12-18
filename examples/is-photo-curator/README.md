@@ -6,6 +6,8 @@ Let AI handle the first pass of photo selection, while you decide what to keep. 
 
 **Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **4**. Explore examples and test results before choosing a folder.
 
+Open **帮助** in the workbench and choose **English** for [pause, resume and reset instructions](docs/review-help.md). Pause analysis before switching models. Use the resume prompt for remaining work or reassess for new advice.
+
 ## Product demo
 
 Chinese · 66 seconds

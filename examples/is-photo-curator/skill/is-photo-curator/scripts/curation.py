@@ -303,6 +303,33 @@ def direct_route(s):
     return query
 
 
+class PauseRequested(Exception):
+    pass
+
+
+def requested(state):
+    marker = context._safe(HERE/'pause-request.json')
+    return marker.is_file() and journal.load(marker).get('run') == state['run']
+
+
+def checkpoint(state):
+    if requested(state):
+        raise PauseRequested()
+
+
+def acknowledge(state):
+    # Only the curation lock owner can invalidate a claim. A late submission
+    # must fail even if the next model has already resumed this round.
+    if state['status'] not in ('preparing', 'review', 'checking'):
+        return
+    if state['status']=='preparing':
+        state['resume_preparation']=True
+    for field in ('claim','sheet','working','photo','clip','begun','inspecting','verification'):
+        state.pop(field,None)
+    state['status']='paused'
+    publish(state)
+
+
 def prepare(s, reveal=None):
     """Prepare local inputs once. The current assistant still authors the actual decisions."""
     standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
@@ -318,11 +345,13 @@ def prepare(s, reveal=None):
             if old.get('current_round') or old['status'] not in (*vr.EDITABLE,'scanning'):
                 raise ValueError('请先完成上一轮整理或还原。')
         def posters(n,total,failed):
+            checkpoint(s)
             scan = s['rows']['scan']
             scan['status']='ready'
             meter('poster',n,total,failed)
         workflow.scan_workspace(progress=lambda x:meter('scan',x['done'],x['total']),
                                 poster_progress=posters, posters=event_mode(s))
+        checkpoint(s)
         data = journal.load(vr.PHOTO_STATE)
         if data.get('errors') or data['status'] not in vr.EDITABLE:
             raise ValueError('请核对扫描和整理记录。')
@@ -366,6 +395,7 @@ def prepare(s, reveal=None):
                 row['status']='limited' if row['failed'] else 'ready'
                 publish(s)
     def inspecting(key):
+        checkpoint(s)
         if event_mode(s):
             first = 'inspecting' not in s
             s['inspecting'] = key
@@ -393,6 +423,7 @@ def prepare(s, reveal=None):
     if total:
         # Keep separate timing windows for recordings and paired Live Photos.
         def sound_meter(n):
+            checkpoint(s)
             name = 'videos' if n <= len(targets) and targets else 'photos'
             current = n if name == 'videos' else n-len(targets)
             size = len(targets) if name == 'videos' else len(pairs)
@@ -530,7 +561,7 @@ def resume_review(s, no_open):
         raise ValueError('请先处理未完成的整理或扫描错误。')
     if not same and prior.get('status') in ('review','checking'):
         raise ValueError('另一个工作台仍在复核，请先完成或暂停该任务。')
-    if prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
+    if prior.get('resume_preparation') or prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
         return False
     paths, errors = workflow.scan.inventory_paths([HERE.parent])
     if errors:
@@ -564,9 +595,26 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
     try:
         with file_lock(context._safe(HERE/'curation.lock')):
             acquired = True
+            if (HERE/'review-transition.json').exists():
+                raise ValueError('上次重置中断，请在帮助中恢复。')
+            prior = load()
+            if expected and expected!=prior.get('run'):
+                print(json.dumps(dict(status='changed', completed=False, may_finish=False,
+                                      next_action=dict(type='check_workspace'))))
+                return 0
+            if prior and requested(prior):
+                acknowledge(prior)
+                (HERE/'pause-request.json').unlink(missing_ok=True)
+                if prior['status']=='paused':
+                    summary(prior)
+                    return 0
+            if prior.get('status')=='paused' and command!='curate':
+                if command!='refresh':
+                    summary(prior)
+                return 0
             if command in ('curation-step','curation-begin','curation-submit'):
-                current=load()
-                if not expected or current.get('run') != expected:
+                current=prior
+                if not expected:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
                     return 0
@@ -678,9 +726,13 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                 publish(s)
             print(json.dumps({'working':len(keys)}))
             return 0
-        if command=='open-curated' or pause:
+        if pause:
+            acknowledge(s)
+            summary(s)
+            return 0
+        if command=='open-curated':
             s.pop('begun',None)
-        if command in ('refresh','open-curated') or pause:
+        if command in ('refresh','open-curated'):
             s.pop('working',None)
             s.pop('photo',None)
             s.pop('clip',None)
@@ -707,9 +759,13 @@ def locked_run(command,scope,audio,no_open,pause,desk='events',working=None,revi
                     s['status']='checking'
                     publish(s)
                 pending=inspect(s,final=command=='open-curated')
-        if pause:
-            s['status']='paused'
+        if s['status'] in ('review','checking'):
+            checkpoint(s)
         publish(s)
+    except PauseRequested:
+        acknowledge(s)
+        summary(s)
+        return 0
     except (Exception,KeyboardInterrupt):
         s.pop('clip', None)
         s.pop('inspecting', None)

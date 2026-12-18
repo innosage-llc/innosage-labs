@@ -153,3 +153,9 @@ The live browser checks above use a controlled progress record to hold a
 timestamp for more than 30 seconds, then advance it. Check that the warning
 clears and motion resumes. For a real long clip, follow the
 [per-video walkthrough](../docs/live-event-preview.md#progress-inside-one-video).
+
+## Help and recovery
+
+Use disposable media only. Run `python3 -B -m unittest discover -s tests -p test_review_help.py -v` in this example on macOS or Windows. The fixture covers request and acknowledgement, stale claims, desk switching, reset preview and conflicts, protected choices, snapshot recovery, filing guards and unchanged source bytes.
+
+With Playwright available, run `python3 -B tests/check_live_events.py chrome` and repeat with `webkit`. These include the shared help drawer, English at narrow width, reset confirmation, reopening and diagnostic download. For manual acceptance, follow the [seven journeys](../docs/review-help.md) in a disposable folder. Compare resuming with a different model against reassessing the same media. Check that the first resumes pending work, the second requires fresh judgments, and neither changes the original media. Browser tests do not control Codex or evaluate model quality.

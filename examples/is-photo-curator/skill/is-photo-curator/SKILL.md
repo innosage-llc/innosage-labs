@@ -13,6 +13,8 @@ For **处理成片要求** with a 12-character code, go directly to [the open mo
 
 - **导出选片诊断 / export diagnostics** only → use the [platform launcher](references/platforms.md) with `diagnostics` on the selected folder and return the local ZIP path. Never launch a review, restart, upload or read chat history for this request.
 
+**Help and explicit pauses · 帮助与暂停**. The workbench Help drawer can request a pause or prepare a new round. A `paused` response is an explicit user stop. Report saved progress and end the current loop, including after an in-flight batch. Do not retry, resume or claim another batch until a new user instruction. A copied resume prompt is that instruction. Check the selected folder with `status` and `curation-next`, then use the requested numbered route below to resume a paused round. Preserve visual-only mode with `--visual-only`. Discard old batch numbers. A reset or model change is never implicit permission to delete workspace files or move originals. See [help and recovery](references/curate.md#帮助与暂停).
+
 **Review loop for 1, 2 and separate review · 不得以「后台会继续」结束筛选**
 
 1. Check recovery and the selected folder. Start the numbered command below once. While the tool returns a process handle, **keep reading that same process**. The local worker prepares evidence only. A timeout or a web page opening calls for a progress update and continued work.
