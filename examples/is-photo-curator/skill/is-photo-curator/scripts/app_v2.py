@@ -221,7 +221,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
     def send_page(self, page):
         diagnostics = (ASSETS/'diagnostics.js').read_bytes()
-        page = page.replace(b'</head>', b'<script>'+diagnostics+b'</script></head>', 1)
+        help_script = (ASSETS/'review-help.js').read_bytes()
+        page = page.replace(b'</head>', b'<script>'+diagnostics+b'\n'+help_script+b'</script></head>', 1)
         return self.send_bytes(200, page, 'text/html; charset=utf-8')
 
     def do_GET(self):
@@ -276,6 +277,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     b'</head>', b'<link rel="stylesheet" href="highlights.css"></head>')
                 page += b'</header><main id="app"></main><script src="highlights.js"></script></body></html>'
             return self.send_page(page)
+        if path == base + 'review-help':
+            import review_help
+            try:
+                return self.respond(200,review_help.status())
+            except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+                return self.respond(409, {})
         if path == base + 'event-run':
             try:
                 import video_jobs
@@ -534,13 +541,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
-        if video_action is None and action not in ('diagnostics','event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
+        if video_action is None and action not in ('review-help','diagnostics','event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             limit = 8 * 1024**2 if video_action == 'subtitles' or action in ('event-movie','library-export') else 100000
             if not 0<size<limit: return self.send_error(400)
             payload=json.loads(self.rfile.read(size)); launch=None
             if not isinstance(payload, dict): return self.send_error(400)
+            if action == 'review-help':
+                import review_help
+                try:
+                    with LOCK:
+                        result = review_help.handle(payload)
+                    return self.respond(200,result)
+                except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
+                    return self.respond(409,dict(error='unfinished' if str(error)=='unfinished' else 'changed'))
             if action == 'diagnostics':
                 import curation_diagnostics
                 if not isinstance(payload.get('events', []), list):

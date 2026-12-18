@@ -74,7 +74,8 @@ body{background:#f6f9f7;color:#192e23}
  let disconnected=false;
  ref('pc-export').onclick=()=>window.pcDiagnostics.download();
  ref('pc-copy').onclick=async()=>{
-   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。';
+   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。'+
+     (lastSnapshot?.independent_review?'仅复用本轮已完成的判断。待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。':'');
    try{
      await navigator.clipboard.writeText(prompt);
      window.pcDiagnostics.record('copied');
@@ -195,7 +196,7 @@ body{background:#f6f9f7;color:#192e23}
   const clip=reading||s.status==='review'?s.clip:null;
   const reviewing=s.status==='review'&&clip?.stage==='review'&&s.working?.includes(clip.id);
   const waitingForClip=activity?.progress(reading?s.inspecting:null,label,{
-    mode,clip,now:s.now,title:quiet?'等待 AI 复核':undefined,photo:s.status==='review'?s.photo:null,
+    mode,clip,now:s.now,title:s.status==='paused'?'分析已暂停':quiet?'等待 AI 复核':undefined,photo:s.status==='review'?s.photo:null,
     working:s.status==='review'&&(!stale||clip)?s.working:[],
     done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:row?row.total:(c.photos||0)+clips,
     prefix:row?row.label:'已核对',stale});
@@ -226,7 +227,7 @@ body{background:#f6f9f7;color:#192e23}
   else ref('overall').removeAttribute('value');
   ref('percent').textContent=known||complete?pc+'%':'';
   ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
-    hold?'请回到对话查看原因。':reading&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
+    s.status==='paused'?'已暂停分析。打开「帮助」继续、换模型或重新开始。':hold?'请回到对话查看原因。':reading&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;

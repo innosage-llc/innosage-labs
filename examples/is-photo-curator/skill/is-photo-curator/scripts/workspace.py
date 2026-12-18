@@ -21,14 +21,14 @@ from platform_io import (APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS, P
 PACKAGE = Path(__file__).resolve().parents[1]
 RUNTIME = '.photo-curator'
 MODULES = (
-    'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py', 'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
+    'review_help.py', 'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py', 'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py', 'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py', 'feedback.py', 'feedback_evidence.py', 'scan.py', 'merge_review.py', 'recover.py', 'live_preview.py',
     'journal.py', 'operations.py', 'reconcile.py', 'preview.swift', 'grids.swift', 'movie_cover.swift',
     'video_context.py', 'video_waveform.py', 'video_screen.py', 'screen_ocr.ps1', 'screen_ocr.swift',
     'video_detail.py', 'video_ambience.py', 'video_speech.py',
     'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift', 'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py', 'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
-ASSETS = ('diagnostics.js', 'activity.js', 'activity.css', 'curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
+ASSETS = ('review-help.js', 'diagnostics.js', 'activity.js', 'activity.css', 'curation.html', 'events.js', 'events.css', 'review_v2.html', 'live.js', 'video-review.js', 'video-review.css',
           'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
           'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css')
 LAUNCHERS = {'照片审核台': 'app_v2.py', '一键还原': 'recover.py'}
@@ -381,6 +381,9 @@ def main():
                 if current.get('run') != args.run:
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
+                    return 0
+                if current.get('status')=='paused':
+                    print(json.dumps(dict(control.instruction(current), status='paused')))
                     return 0
                 if current.get('status')!='review' or current.get('claimed')!=args.batch or not current.get('claim'):
                     raise ValueError('当前任务已改变，请核对本轮与批次。')

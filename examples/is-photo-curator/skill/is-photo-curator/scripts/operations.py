@@ -5,13 +5,15 @@ from platform_io import file_lock, Path
 
 
 @contextmanager
-def exclusive(state_directory, *, wait=False):
+def exclusive(state_directory, *, wait=False, recovering=False):
     with_lock = file_lock(Path(state_directory) / 'operation.lock', wait=wait)
     try:
         with_lock.__enter__()
     except BlockingIOError as error:
         raise RuntimeError('另一个整理或还原操作正在运行') from error
     try:
+        if not recovering and (Path(state_directory)/'review-transition.json').exists():
+            raise RuntimeError('上次重置中断，请在帮助中恢复。')
         yield
     finally:
         with_lock.__exit__(None, None, None)

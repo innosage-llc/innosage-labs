@@ -64,7 +64,10 @@ def instruction(state, busy=False):
     run = state.get('run')
     if isinstance(run, str) and run.isascii() and run.isalnum() and action['type'] in (*ACTIONS.values(), 'verify', 'wait_for_progress'):
         action['step'] = 'curation-step --run '+state['run']
-    return dict(run=state.get('run'), completed=complete, may_finish=complete, next_action=action)
+    result = dict(run=state.get('run'), completed=complete, may_finish=complete, next_action=action)
+    if state.get('independent_review') is True and not complete:
+        result['independent_review'] = True
+    return result
 
 
 def snapshot(runtime):
@@ -174,6 +177,8 @@ def claim(runtime, state, pending):
     if not key:
         return result
     batch = next_batch(runtime, pending, key)
+    if result.get('independent_review') and key != 'finish':
+        batch['instruction'] += ' Reinspect evidence. Write new judgments with the top-level review_token from curation-begin.'
     prior = state.get('claim')
     identity = dict(requirement=key, ids=batch.get('ids', []))
     # Keep the original task number when a partial save narrows its sheet.
