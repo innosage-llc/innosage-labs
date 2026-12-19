@@ -46,22 +46,49 @@ def video_task(key, item, entry, audio):
     if key == 'video':
         clip.update(grid=['video-grids'],
                     detail=['video-context', 'detail', item['id'], 'START', 'END'])
-        if audio_enabled and visible_cues:
-            clip['context'] = ['video-context', 'show', item['id']]
-        pick = dict(at='start seconds', end='end seconds', kind='type per guide',
-                    sources=['evidence source'], reason='why', use='purpose')
+        if visible_cues:
+            clip['context'] = ['video-context', 'show', item['id']] + ([] if audio_enabled else ['--visual-only'])
+        pick = dict(
+            at='start seconds (number)',
+            end='end seconds (number, <= duration, >= at + 0.2)',
+            kind='visual|speech|ambient|screen|narrative|emotion|memory',
+            sources=['visual|speech|ambient|screen'],
+            detail='detail_id (required when sources has visual/screen; from video.evidence.detail_id or video-context detail)',
+            frames=['F1 (or >=3 ordered frame IDs inside [at,end) if motion is true or kind is narrative/emotion/screen)'],
+            cues=['S1/A1/U1 (required for each non-visual source; omit if visual-only)'],
+            motion='optional boolean (true for action/change; needs >=3 ordered frames)',
+            reason='why worth keeping (<=180 chars)',
+            use='purpose (<=80 chars)',
+            tags=['optional short searchable tags'],
+        )
         shape = dict(
-            decision=dict(recommendation='keep or review', event='title',
-                          reason='time and visible evidence',
-                          highlight='object with frame evidence or null',
-                          highlight_note='why this highlight or none'),
-            selection=dict(retention=dict(mode='whole, excerpts or review', reason='why'),
-                           picks=[pick]),
-            overview=dict(summary='whole clip summary',
-                          moments=[dict(pick='D1 (1-based pick ID matching selection.picks)',
-                                        at='seconds inside pick', label='up to 16 chars')],
-                          sections=[dict(at='start seconds', end='end seconds',
-                                         speed='normal, review or fast', label='up to 22 chars')]),
+            decision=dict(
+                recommendation='keep or review',
+                event='short event title',
+                reason='time and visible evidence',
+                highlight=dict(
+                    id='H1 (from video.evidence.events)',
+                    frames=['A-', 'A', 'A+'],
+                    phases=['before', 'change', 'outcome'],
+                    kind='expression|interaction|memory|scenery|action',
+                    reason='visible evidence',
+                ),
+                highlight_note='why this highlight or none (highlight may be null)',
+            ),
+            selection=dict(
+                retention=dict(mode='whole, excerpts or review', reason='why (<=180 chars)'),
+                picks=[pick],
+            ),
+            overview=dict(
+                summary='whole clip summary (<=120 chars)',
+                moments=[dict(
+                    pick='D1 (1-based pick ID matching selection.picks; use [] when picks is empty)',
+                    at='seconds inside pick (at < end)',
+                    label='up to 16 chars',
+                )],
+                sections=[dict(at='start seconds', end='end seconds',
+                               speed='normal, review or fast', label='up to 22 chars')],
+            ),
         )
     elif key == 'visual':
         clip.update(grid=['video-grids'], index='video-grids/index.json')
@@ -103,10 +130,10 @@ def prepare_video_evidence(report, checkpoint):
         raise ValueError('视频已改变或不可用，请重新核对素材。')
     entry = context._context(item)
     evidence = {}
-    with file_lock(vr.HERE / 'video-grids.lock'):
-        if key in ('video', 'visual'):
+    if key in ('video', 'visual'):
+        with file_lock(vr.HERE / 'video-grids.lock'):
             checkpoint()
-            grid_index = video_grids.build(view, vr.CACHE, vr.HERE / 'video-grids', (), False)
+            grid_index = video_grids.build(view, vr.CACHE, vr.HERE / 'video-grids', (), False, only_id=item['id'])
             for sheet in grid_index.get('sheets', []):
                 row = next((r for r in sheet.get('rows', []) if r['id'] == item['id']), None)
                 if row:
@@ -121,7 +148,7 @@ def prepare_video_evidence(report, checkpoint):
             if plan_events:
                 checkpoint()
                 extra_specs = [f"{item['id']}:{e['id']}" for e in plan_events[:2]]
-                extra_index = video_grids.build(view, vr.CACHE, vr.HERE / 'video-extra', extra_specs, False)
+                extra_index = video_grids.build(view, vr.CACHE, vr.HERE / 'video-extra', extra_specs, False, only_id=item['id'])
                 extra_frames = []
                 extra_image = None
                 for sheet in extra_index.get('sheets', []):
@@ -132,35 +159,36 @@ def prepare_video_evidence(report, checkpoint):
                             extra_frames.extend(row['evidence'])
                 if extra_image:
                     evidence.update(extra_image=extra_image, extra_frames=extra_frames)
-        if key in ('video', 'selection'):
+    if key in ('video', 'selection'):
+        checkpoint()
+        duration = entry['duration']
+        detail_data = None
+        if 0 < duration <= 12.0:
+            try:
+                detail_data = context.detail_cached(item, 0, duration)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                detail_data = None
+        if detail_data:
+            evidence.update(
+                detail_image=str(vr.HERE / 'video-context' / 'details' / detail_data['file']),
+                detail_id=detail_data['detail'],
+                detail_range=[detail_data['at'], detail_data['end']],
+                detail_frames=detail_data['frames'],
+                detail_windows=detail_data['windows'],
+            )
+        else:
             checkpoint()
-            duration = entry['duration']
-            detail_data = None
-            if 0 < duration <= 30.0:
-                try:
-                    detail_data = context.detail_cached(item, 0, duration)
-                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                    detail_data = None
-            if detail_data:
-                evidence.update(
-                    detail_image=str(vr.HERE / 'video-context' / 'details' / detail_data['file']),
-                    detail_id=detail_data['detail'],
-                    detail_range=[detail_data['at'], detail_data['end']],
-                    detail_frames=detail_data['frames'],
-                    detail_windows=detail_data['windows'],
-                )
-            else:
-                checkpoint()
-                ret_index = video_grids.build_retention(view, vr.CACHE, vr.HERE / 'video-retention', ())
-                for sheet in ret_index.get('sheets', []):
-                    row = next((r for r in sheet.get('rows', []) if r['id'] == item['id']), None)
-                    if row:
-                        evidence.update(
-                            retention_image=str(vr.HERE / 'video-retention' / sheet['file']),
-                            retention_frames=row['evidence'],
-                            retention_windows=row['windows'],
-                        )
-                        break
+            with file_lock(vr.HERE / 'video-grids.lock'):
+                ret_index = video_grids.build_retention(view, vr.CACHE, vr.HERE / 'video-retention', (), only_id=item['id'])
+            for sheet in ret_index.get('sheets', []):
+                row = next((r for r in sheet.get('rows', []) if r['id'] == item['id']), None)
+                if row:
+                    evidence.update(
+                        retention_image=str(vr.HERE / 'video-retention' / sheet['file']),
+                        retention_frames=row['evidence'],
+                        retention_windows=row['windows'],
+                    )
+                    break
     video['evidence'] = evidence
 
 

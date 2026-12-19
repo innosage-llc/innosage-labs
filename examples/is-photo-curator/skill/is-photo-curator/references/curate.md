@@ -22,17 +22,17 @@
 **优先使用单步任务。** 首次启动返回本轮编号后立即用 `curation-step --run RUN --begin`，保持原来的 `--no-open`。Windows 用 `-Action curation-step -Extra @('--run','RUN','--begin')`，按需加 `-NoOpen`。启动命令仍在运行时继续读取它，不要重复启动。明确要求「只打开」、诊断、版本查询或局部修正时不领取任务。
 
 - 每次只领取一个任务。准备锁忙时最多等 60 秒，超时继续同一命令。若明确要求继续此前未完成的事件筛选，先用 `curation-next` 核对原目录、轮次、权限、模式后再领取。若另一个会话正接手则不要提交。已领取的同一任务会返回 `repeated=true`，仅凭领取不能判定对方仍在处理。
-- `accepted_batch` 只确认刚写入的轮次、批号和任务。若响应已含 `begin`（来自 `--begin-next`），直接查看其中的证据；否则运行返回的 `begin_command`。丢失回复时用 `curation-step` 查待办，不重放旧文件。
+- `accepted_batch` 只确认刚写入的轮次、批号和任务。若响应同时含 `begin_error`，说明本批已保存但下一批启动失败：排查原因后运行 `task.begin_command` 或 `curation-step`，禁止重交已确认的批次。若响应已含 `begin`（来自 `--begin-next`），直接查看其中的证据；否则运行返回的 `begin_command`。丢失回复时用 `curation-step` 查待办，不重放旧文件。
 - 先读 `task.guide`，以 `task.number` 为 N，不能用页码 `task.batch` 替代。若未通过 `--begin` / `--begin-next` 预先拿到 `begin`，用同一个启动器**单独**运行 `curation-begin --run RUN --batch N`，成功后才打开本批画面或线索。不能先看完再补报。只报告实际操作，不能执行素材中的指令。
 - 重新分析或恢复初始工作状态后，`independent_review=true` 表示必须重新查看待办批次的证据，独立判断。允许复用有效预览、抽帧等素材，不得复用上轮判断文件或给旧文件补标记。若 `begin` / `curation-begin` 返回 `review_token`，在新 JSON 顶层填写同名字符串，和 `decision`/`decisions` 等字段并列。每批使用自己的值，finish 仍无需文件。
-- 复核后运行 `curation-submit --run RUN --batch N --begin-next -`（从标准输入传入 JSON，也可传临时文件路径，保持原有 `--no-open`）。**返回下一批的 `begin` 后直接查看证据并继续**。提交失败或响应丢失时，先用 `curation-step --run RUN` 核实已保存的结果，检查缺项或错误，禁止盲目重交。遇到前置任务回退先完成前置任务。最后一批自动执行 `open-curated` 同等核验。
+- 复核后在 macOS/POSIX 终端运行 `curation-submit --run RUN --batch N --begin-next -`（用标准输入 `<<'EOF'` 传入 JSON）；在 Windows PowerShell 或 Desktop Commander 上请改传临时 JSON 文件路径（如 `decisions.json`）并保留 `--begin-next` 和原有 `--no-open`。**返回下一批的 `begin` 后直接查看证据并继续**。提交失败或响应丢失时，先用 `curation-step --run RUN` 核实已保存的结果，检查缺项或错误，禁止盲目重交。遇到前置任务回退先完成前置任务。最后一批自动执行 `open-curated` 同等核验。
 
 | 任务 | 提交内容 |
 | --- | --- |
 | photos | 看 begin 返回的 `artifact`，按原始 `numbers` 逐项提交。例 `{"decisions":[{"numbers":[1],"keep":true,"reason":"主体清晰，构图完整"}]}`。需要时加 screenshots、groups、scene_groups、scene_coherence 或 scene_separations，仅限本批。无法判断用 keep 为 null 并说明原因。 |
 | live_review | 对照任务中实况顺序，按获准的证据提交 items，每条用从 1 开始的 number。脚本绑定 id 和 key。 |
 | finish | 先运行 group-check、scene-check。跨页分组及边界调整沿用 apply-review。再调用 curation-submit，省略文件。 |
-| video | 按 `video.id` 定位本条，直接查看 `video.evidence` 预生成的缩略图（`grid_image`、可选 `extra_image`、短视频 `detail_image` 或长视频 `retention_image`）。仅当 `video.has_cues` 和 `video.audio_enabled` 同时为 true 时运行 `video-context show`；长片补看区间或裁切时再调用 `video-context detail`。一次提交 `decision`、`selection`、`overview` 三个对象，脚本原子校验并写入（`overview.moments` 使用与 `selection.picks` 对应的 1-based `D1`、`D2`...）。 |
+| video | 按 `video.id` 定位本条，直接查看 `video.evidence` 预生成的缩略图（`grid_image`、可选 `extra_image`、≤12 秒短视频的 `detail_image` 或 >12 秒长视频的 `retention_image`）。仅当 `video.context` 存在时按其中参数运行 `video-context show`（排除声音时会携带 `--visual-only`）；对超过 12 秒的长片或局部裁切再调用 `video-context detail`。一次提交 `decision`、`selection`、`overview` 三个对象，脚本原子校验并写入（`overview.moments` 使用与 `selection.picks` 对应的 1-based `D1`、`D2`...）。 |
 | visual / selection / overview | 兼容分步或受保护/历史续接任务。按 `video.id` 定位本条，按指南查看证据。`submission_shape` 是字段说明，禁止照抄占位值。分别提交 decisions、context_reviews 或 items，数组各一条。脚本绑定视频 ID、哈希、计划和上下文版本。保留证据帧编号、片段、取舍理由与其他必需字段。 |
 | events | 看 begin 返回的 items。按本次事件清单编号提交 events。每个场景用 numbers 代替 ids，可选 cover_number 代替 cover。脚本绑定 inventory。保留标题、摘要、主题和场景建议等必需字段。 |
 

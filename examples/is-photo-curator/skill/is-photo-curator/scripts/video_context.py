@@ -674,11 +674,20 @@ def apply_unified(payload, *, guard=None):
         if decision.get('id') != item['id'] or summary_row.get('id') != item['id']:
             raise ValueError('提交内容与本批证据不匹配。')
         entry = _context(item)
-        visual = vr.validate_visual_entry(view, item, decision, vr.shown_evidence())
+        try:
+            visual = vr.validate_visual_entry(view, item, decision, vr.shown_evidence())
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'[decision] {exc}') from exc
         if visual is None:
-            raise ValueError('重复副本无需单独复核。')
-        new_discovery = validate_selection_entry(view, item, selection)
-        note_path, note = validate_overview_entry(dict(item, discovery=new_discovery), entry, summary_row)
+            raise ValueError('[decision] 重复副本无需单独复核。')
+        try:
+            new_discovery = validate_selection_entry(view, item, selection)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'[selection] {exc}') from exc
+        try:
+            note_path, note = validate_overview_entry(dict(item, discovery=new_discovery), entry, summary_row)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'[overview] {exc}') from exc
         vr.commit_visual_entry(items, item, *visual)
         item['discovery'] = new_discovery
         vr.save(view)
@@ -988,6 +997,7 @@ def main():
     show.add_argument('id')
     show.add_argument('--from', dest='start', type=float, default=0)
     show.add_argument('--to', type=float, default=float('inf'))
+    show.add_argument('--visual-only', action='store_true')
     frames = commands.add_parser('detail')
     frames.add_argument('id')
     frames.add_argument('at', type=float)
@@ -1053,8 +1063,13 @@ def main():
     if args.action == 'detail':
         return detail(item, args.at, args.end, args.crop)
     data = _context(item)
-    data['voice_review'] = _voice_review(item, data)
-    data['cues'] = [c for c in data['cues'] if args.start < c['end'] and c['at'] < args.to]
+    if args.visual_only:
+        data['voice_review'] = None
+        data['audio'] = False
+        data['cues'] = [c for c in data['cues'] if c.get('kind') == 'screen' and args.start < c['end'] and c['at'] < args.to]
+    else:
+        data['voice_review'] = _voice_review(item, data)
+        data['cues'] = [c for c in data['cues'] if args.start < c['end'] and c['at'] < args.to]
     old = item.get('discovery')
     if old:
         data['reviewed'] = old.get('context_key') == data['key']

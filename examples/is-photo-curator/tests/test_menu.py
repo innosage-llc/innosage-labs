@@ -225,8 +225,8 @@ class MenuTest(unittest.TestCase):
         packet = call('curation-begin',*flags)
         evidence = packet['video']['evidence']
         self.assertTrue(Path(evidence['grid_image']).is_file())
-        self.assertTrue(Path(evidence['detail_image']).is_file())
-        self.assertTrue(evidence['detail_id'])
+        self.assertTrue(Path(evidence['retention_image']).is_file())
+        self.assertNotIn('detail_image', evidence)
         self.assertNotIn('one.mp4', json.dumps(evidence))
         self.assertNotIn('two.mp4', json.dumps(evidence))
         for k, v in evidence.items():
@@ -235,7 +235,7 @@ class MenuTest(unittest.TestCase):
         first = journal.load(self.progress)
         self.assertGreater(first['clip']['changed'],0)
         repeat = call('curation-begin',*flags)
-        self.assertEqual(repeat['video']['evidence']['detail_id'], evidence['detail_id'])
+        self.assertEqual(repeat['video']['evidence']['retention_image'], evidence['retention_image'])
         second = journal.load(self.progress)
         self.assertEqual(first['clip'],second['clip'])
         self.assertEqual(first['operation_at'],second['operation_at'])
@@ -246,6 +246,19 @@ class MenuTest(unittest.TestCase):
                                 capture_output=True,text=True,timeout=30)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('decision',result.stderr)
+        self.assertEqual(self.desk.state.read_bytes(),before)
+        bad_decision = dict(
+            decision=dict(recommendation='invalid',event='Glance',reason='Check 00:08',
+                          highlight=None,highlight_note='None'),
+            selection=dict(retention=dict(mode='review',reason='Check'),picks=[]),
+            overview=dict(summary='Glance',moments=[],
+                          sections=[dict(at=0,end=packet['video']['duration'],speed='normal',label='Glance')]),
+        )
+        journal.save(path, bad_decision)
+        result = subprocess.run([*self.cli,'curation-submit','--run',run,*flags,path],
+                                capture_output=True,text=True,timeout=30)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('[decision]',result.stderr)
         self.assertEqual(self.desk.state.read_bytes(),before)
 
     def test_guided_clip_receipt_and_empty_selection(self):
@@ -266,7 +279,8 @@ class MenuTest(unittest.TestCase):
         self.assertEqual(task['ids'],[clip['id']])
         self.assertEqual(set(packet['submission_shape']),{'decision','selection','overview'})
         self.assertTrue(Path(clip['evidence']['grid_image']).is_file())
-        self.assertTrue(Path(clip['evidence']['detail_image']).is_file())
+        self.assertTrue(Path(clip['evidence']['retention_image']).is_file())
+        self.assertNotIn('detail_image', clip['evidence'])
         options = [*flags,'--batch',str(task['number'])]
         valid_payload = dict(
             decision=dict(recommendation='review',event='Glance',reason='Look at 00:08',
@@ -283,7 +297,8 @@ class MenuTest(unittest.TestCase):
         ]
         before = self.desk.state.read_bytes()
         note_path = self.desk.runtime/'video-context'/(clip['id']+'.overview.json')
-        call('curation-submit',*options,'--', '-', stdin=json.dumps(bad_overview), error=True)
+        err = call('curation-submit',*options,'--', '-', stdin=json.dumps(bad_overview), error=True)
+        self.assertIn('[overview]', err)
         self.assertEqual(self.desk.state.read_bytes(), before)
         self.assertFalse(note_path.exists())
         self.assertEqual(journal.load(self.progress).get('submitted',0), 0)
@@ -291,8 +306,9 @@ class MenuTest(unittest.TestCase):
         bad_selection = json.loads(json.dumps(valid_payload))
         bad_selection['selection']['picks'] = [dict(
             at=0,end=clip['duration']+5,kind='visual',sources=['visual'],
-            reason='Out of range',use='Invalid',detail=clip['evidence']['detail_id'],frames=['F1'])]
-        call('curation-submit',*options,'--', '-', stdin=json.dumps(bad_selection), error=True)
+            reason='Out of range',use='Invalid',detail='d'*16,frames=['F1'])]
+        err = call('curation-submit',*options,'--', '-', stdin=json.dumps(bad_selection), error=True)
+        self.assertIn('[selection]', err)
         self.assertEqual(self.desk.state.read_bytes(), before)
         self.assertFalse(note_path.exists())
         # Valid unified single-pass submission via stdin with --begin-next advances directly to events.
@@ -356,6 +372,9 @@ class MenuTest(unittest.TestCase):
             seen.append(clip['id'])
             self.assertTrue(Path(ev['grid_image']).is_file())
             self.assertTrue(Path(ev['detail_image']).is_file())
+            grid_index = journal.load(d.runtime / 'video-grids' / 'index.json')
+            self.assertEqual(len(grid_index['sheets']), idx + 1)
+            self.assertTrue(all(len(sheet['rows']) == 1 for sheet in grid_index['sheets']))
             f0 = ev['detail_frames'][0]
             start = max(0.0, f0['at'] - 0.1)
             end = min(clip['duration'], max(f0['at'] + 0.5, start + 0.5))
@@ -465,21 +484,92 @@ class MenuTest(unittest.TestCase):
         journal.save(self.progress, prog)
         protected = call('curation-step', *flags)
         self.assertEqual(protected['task']['requirement'], 'overview')
-        # Verify >30s clip uses retention_image instead of full-clip detail_image.
+        # Verify 12s < duration <= 30s clip uses single-clip retention_image instead of full-clip detail_image.
         report = dict(requirement='selection', video=dict(id=vid['id']))
-        long_item = dict(vid, analysis=dict(vid['analysis'], duration=45.0))
+        long_item = dict(vid, analysis=dict(vid['analysis'], duration=15.0))
         fake_view = dict(status='review', items=[long_item], groups=[], revision=1, mixed=True)
-        fake_entry = dict(duration=45.0, plan=vid['segment_plan']['key'], key='k', sha256=vid['sha256'])
+        fake_entry = dict(duration=15.0, plan=vid['segment_plan']['key'], key='k', sha256=vid['sha256'])
         fake_sheet = dict(sheets=[dict(file='overview-abc.jpg', rows=[dict(id=vid['id'], evidence=[dict(id='F1', at=0.0)], windows=[])])])
         with patch.object(curation_batch.vr, 'HERE', self.desk.runtime), \
              patch.object(curation_batch.vr, 'read', return_value=fake_view), \
              patch.object(curation_batch.vr, 'source_current', return_value=True), \
              patch.object(curation_batch.context, '_context', return_value=fake_entry), \
-             patch.object(curation_batch.context, 'detail_cached', side_effect=AssertionError('must not detail >30s')), \
-             patch('video_grids.build_retention', return_value=fake_sheet):
+             patch.object(curation_batch.context, 'detail_cached', side_effect=AssertionError('must not detail >12s')), \
+             patch('video_grids.build_retention', return_value=fake_sheet) as mock_ret:
             curation_batch.prepare_video_evidence(report, lambda: None)
+        mock_ret.assert_called_once()
+        self.assertEqual(mock_ret.call_args.kwargs.get('only_id'), vid['id'])
         self.assertIn('retention_image', report['video']['evidence'])
         self.assertNotIn('detail_image', report['video']['evidence'])
+
+    def test_begin_next_preserves_accepted_batch_on_pause_and_begin_error(self):
+        self.desk.video()
+        run = self.menu(2)['run']
+        flags = ['--run', run, '--no-open']
+        def call(*args, stdin=None):
+            result = subprocess.run([*self.cli, *args], input=stdin, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout.splitlines()[-1])
+        first = call('curation-step', *flags, '--begin')
+        task = first['task']
+        clip = first['begin']['video']
+        payload_path = self.desk.runtime / 'valid-video.json'
+        journal.save(payload_path, dict(
+            decision=dict(recommendation='review', event='Glance', reason='Look at 00:08',
+                          highlight=None, highlight_note='Check'),
+            selection=dict(retention=dict(mode='review', reason='Keep for review'), picks=[]),
+            overview=dict(summary='Two figures', moments=[],
+                          sections=[dict(at=0, end=clip['duration'], speed='normal', label='Glance')]),
+        ))
+        script = (
+            "import json, sys; from unittest.mock import patch; "
+            f"sys.path.insert(0, {str(self.desk.runtime)!r}); import curation; "
+            "err = RuntimeError('simulated begin failure'); "
+            f"rc = None\n"
+            "with patch.object(curation, '_begin_claimed', side_effect=err): "
+            f"rc = curation.run('curation-submit', no_open=True, expected={run!r}, batch={task['number']!r}, decisions={str(payload_path)!r}, begin_next=True); "
+            "sys.exit(rc)"
+        )
+        proc = subprocess.run([sys.executable, '-B', '-c', script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        recovered = json.loads(proc.stdout.splitlines()[-1])
+        self.assertEqual(recovered['accepted_batch'], dict(run=run, number=task['number'], requirement='video'))
+        self.assertEqual(recovered['begin_error'], 'simulated begin failure')
+        self.assertEqual(recovered['task']['requirement'], 'events')
+        self.assertNotIn('begin', recovered)
+        next_begin = call('curation-begin', *flags, '--batch', str(recovered['task']['number']))
+        self.assertEqual(next_begin['requirement'], 'events')
+        # Also verify PauseRequested preserves accepted_batch.
+        # Reset to a fresh video workspace using a second copy with a pause triggered after batch 1.
+        d2 = test_feedback.FeedbackTest()
+        self.addCleanup(d2.doCleanups)
+        d2.setUp()
+        d2.video()
+        cli2 = [sys.executable, '-B', workspace.__file__, '--root', str(d2.root)]
+        run2 = json.loads(subprocess.check_output([*cli2, 'curate', '--menu', '2', '--no-open'],
+                                                  text=True, timeout=90).splitlines()[-1])['run']
+        first2 = json.loads(subprocess.check_output([*cli2, 'curation-step', '--run', run2, '--no-open', '--begin'],
+                                                    text=True, timeout=60).splitlines()[-1])
+        p2 = d2.runtime / 'valid-video.json'
+        journal.save(p2, dict(
+            decision=dict(recommendation='review', event='Glance', reason='Look at 00:08',
+                          highlight=None, highlight_note='Check'),
+            selection=dict(retention=dict(mode='review', reason='Keep for review'), picks=[]),
+            overview=dict(summary='Two figures', moments=[],
+                          sections=[dict(at=0, end=first2['begin']['video']['duration'], speed='normal', label='Glance')]),
+        ))
+        pause_script = (
+            "import sys\nfrom unittest.mock import patch\n"
+            f"sys.path.insert(0, {str(d2.runtime)!r})\nimport curation\n"
+            "with patch.object(curation, '_begin_claimed', side_effect=curation.PauseRequested()):\n"
+            f"    rc = curation.run('curation-submit', no_open=True, expected={run2!r}, batch={first2['task']['number']!r}, decisions={str(p2)!r}, begin_next=True)\n"
+            "sys.exit(rc)\n"
+        )
+        proc2 = subprocess.run([sys.executable, '-B', '-c', pause_script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        paused = json.loads(proc2.stdout.splitlines()[-1])
+        self.assertEqual(paused['status'], 'paused')
+        self.assertEqual(paused['accepted_batch'], dict(run=run2, number=first2['task']['number'], requirement='video'))
 
     def test_non_review_numbers_never_start_a_scan(self):
         for number in (3, 4, 5):

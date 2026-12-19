@@ -52,7 +52,7 @@ def render(path, pixels, columns, rows, width, height):
     return hashlib.sha256(jpg).hexdigest()
 
 
-def candidates(state, cache, extra_ids, discover=False):
+def candidates(state, cache, extra_ids, discover=False, only_id=None):
     # Nominate only a center seen in the first pass. A bare ID means H1.
     requested = defaultdict(list)
     for spec in extra_ids:
@@ -72,6 +72,8 @@ def candidates(state, cache, extra_ids, discover=False):
             seen.add(digest)
             continue
         identifier = item['id']
+        if only_id is not None and identifier != only_id:
+            continue
         if extra_ids and identifier not in requested:
             continue
         seen.add(digest)
@@ -117,12 +119,28 @@ def _index(folder):
     return index, previous, cached
 
 
-def build(state, cache, folder, extra_ids=(), discover=False):
+def _keep_other(folder, previous, only_id):
+    kept = []
+    for sheet in previous.get('sheets') or []:
+        if not isinstance(sheet, dict):
+            continue
+        name, rows = sheet.get('file'), sheet.get('rows')
+        if not isinstance(name, str) or not name or not isinstance(rows, list):
+            continue
+        if not all(isinstance(r, dict) and r.get('id') != only_id for r in rows):
+            continue
+        candidate = folder / name
+        if candidate.parent == folder and not is_link(candidate) and candidate.is_file():
+            kept.append(sheet)
+    return kept
+
+
+def build(state, cache, folder, extra_ids=(), discover=False, only_id=None):
     cache, folder = Path(cache), Path(folder)
     index, previous, cached = _index(folder)
     result = {'sheets': [], 'failed': []}
     batches = defaultdict(list)
-    for layout, item in candidates(state, cache, extra_ids, discover):
+    for layout, item in candidates(state, cache, extra_ids, discover, only_id=only_id):
         batches[layout].append(item)
     for ((width, height), count), batch in batches.items():
         items = iter(batch)
@@ -152,8 +170,11 @@ def build(state, cache, folder, extra_ids=(), discover=False):
                 digest = render(path, pixels, count, len(visible), width, height)
                 result['sheets'].append({'file': path.name, 'digest': digest, 'rows': visible,
                                          'pixels': [width * count, height * len(visible)]})
-    if result != previous:
-        journal.save(index, result)
+    persisted = ({'sheets': _keep_other(folder, previous, only_id) + result['sheets'],
+                  'failed': result['failed']}
+                 if only_id is not None else result)
+    if persisted != previous or not index.is_file():
+        journal.save(index, persisted)
     return result
 
 
@@ -197,7 +218,7 @@ def _overview(source, duration, spans, focus):
     return evidence, windows
 
 
-def build_retention(state, cache, folder, extra_ids=()):
+def build_retention(state, cache, folder, extra_ids=(), only_id=None):
     """One overview per distinct recording, including previously reviewed clips."""
     cache, folder = Path(cache), Path(folder)
     index, previous, cached = _index(folder)
@@ -215,6 +236,8 @@ def build_retention(state, cache, folder, extra_ids=()):
                 or not re.fullmatch('[0-9a-f]{64}', digest or '')):
             continue
         identifier = item['id']
+        if only_id is not None and identifier != only_id:
+            continue
         analysis = item['analysis']
         duration = analysis['duration']
         focus = requested.pop(identifier, [])
@@ -259,6 +282,9 @@ def build_retention(state, cache, folder, extra_ids=()):
                                      pixels=[columns * width, lines * height]))
     if requested:
         raise ValueError('请指定可复核视频的预览网格标识')
-    if result != previous or not index.is_file():
-        journal.save(index, result)
+    persisted = ({'sheets': _keep_other(folder, previous, only_id) + result['sheets'],
+                  'failed': result['failed']}
+                 if only_id is not None else result)
+    if persisted != previous or not index.is_file():
+        journal.save(index, persisted)
     return result

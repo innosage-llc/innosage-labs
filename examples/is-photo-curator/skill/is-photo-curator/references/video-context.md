@@ -2,7 +2,7 @@
 
 用户要筛视频、找原声、整理录屏、判断整段或精选、按口播找素材时，走这套流程。仅要求打开工作台、生成预览或本机分析就做到对应步骤。不要把本机候选说成已完成 AI 复核。臆测人物、对白或用户的私人记忆会降低推荐价值。
 
-**分批复核优先走[执行循环](curate.md#执行循环)。** 对 `video` 合并批次，直接使用 `curation-step --begin` / `curation-submit --begin-next` 返回的 `video.evidence` 缩略图（`grid_image`、可选 `extra_image`、`detail_image` 或 `retention_image`）。仅当 `video.has_cues` 与 `video.audio_enabled` 同时为 true 时再运行 `video-context show`；仅对超过 30 秒的视频或局部裁切再调用 `video-context detail`。一次向 `curation-submit` 提交 `decision`、`selection`、`overview`（`overview.moments` 对应 `selection.picks` 的 1-based `D1`、`D2`...）。分步兼容任务仍按 selection 交一条 context_reviews、overview 交一条 items，省略素材 ID、哈希和版本字段。下文的准备和直接写入命令用于手动复核，避免重复运行。
+**分批复核优先走[执行循环](curate.md#执行循环)。** 对 `video` 合并批次，直接使用 `curation-step --begin` / `curation-submit --begin-next` 返回的 `video.evidence` 缩略图（`grid_image`、可选 `extra_image`、≤12 秒的 `detail_image` 或 >12 秒的 `retention_image`）。仅当 `video.context` 存在时按其中参数运行 `video-context show`（排除声音时会携带 `--visual-only`）；仅对超过 12 秒的视频或局部裁切再调用 `video-context detail`。一次向 `curation-submit` 提交 `decision`、`selection`、`overview`（`overview.moments` 对应 `selection.picks` 的 1-based `D1`、`D2`...）。分步兼容任务仍按 selection 交一条 context_reviews、overview 交一条 items，省略素材 ID、哈希和版本字段。下文的准备和直接写入命令用于手动复核，避免重复运行。
 
 ## 1. 在素材所在的电脑准备
 

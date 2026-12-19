@@ -774,8 +774,15 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                         report['begin'] = _begin_claimed(current, report['task']['number'])
                     except PauseRequested:
                         acknowledge(current)
-                        summary(current)
+                        summary(current, accepted=accepted)
                         return 0
+                    except (ValueError, TypeError, AttributeError, RuntimeError, OSError, KeyError, subprocess.SubprocessError) as exc:
+                        if command == 'curation-submit' and accepted:
+                            print(json.dumps(dict(report, status=current['status'],
+                                                  remaining=current['remaining'],
+                                                  begin_error=str(exc)), ensure_ascii=False))
+                            return 0
+                        raise
                     print(json.dumps(dict(report,status=current['status'], remaining=current['remaining']), ensure_ascii=False))
                     return 0
                 # Use the normal final validator, including current-source checks

@@ -138,7 +138,7 @@ TASKS = {
     'photos': ('review.md', 'Inspect the numbered cells. Check adjacent scenes. Submit numbered decisions with curation-submit.'),
     'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit numbered items.'),
     'finish': ('review.md', 'Resolve group-check and scene-check findings, then submit without a file.'),
-    'video': ('video-context.md', 'Inspect the pre-generated sheet(s) in video.evidence. Run video-context show only when video.has_cues and video.audio_enabled are both true. Call video-context detail only for extra intervals on clips >30s or crops. Submit decision, selection, and overview together per submission_shape.'),
+    'video': ('video-context.md', 'Inspect the pre-generated sheet(s) in video.evidence. Run video.context (video-context show) only when video.context is present. Call video-context detail only for extra intervals on clips >12s or crops. Submit decision, selection, and overview together per submission_shape.'),
     'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit decisions for this clip.'),
     'selection': ('video-context.md', 'Compare takes. Add detail and frames for visual picks, cues for nonvisual sources per guide. Use picks=[] if none. Submit context_reviews.'),
     'overview': ('video-context.md', 'Use current picks from curation-begin. Empty picks are valid. Submit only items covering this clip. Never resubmit selection or supply revision.'),
