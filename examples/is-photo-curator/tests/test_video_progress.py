@@ -120,6 +120,28 @@ class VideoProgressTest(unittest.TestCase):
         self.assertEqual(samples[-1]['offset'],2)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs FFmpeg')
+    def test_container_audio_tail_is_not_the_video_clock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, cache = root/'tail.mkv', root/'cache'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
+                            'testsrc2=s=320x180:duration=2:rate=24','-f','lavfi','-i',
+                            'sine=duration=5','-c:v','libx264','-c:a','pcm_s16le',str(source)],check=True)
+            self.assertAlmostEqual(video_analysis.probe(source)['duration'],5,delta=.1)
+            reports = []
+            with vp.observe(reports.append):
+                vp.begin('one',1)
+                result = video_analysis.analyze(source,cache)
+                self.assertAlmostEqual(result['duration'],2,delta=.1)
+                self.assertTrue(all(f['at']<2 for f in result['frames']))
+                self.assertAlmostEqual(reports[-1]['duration'],2,delta=.1)
+                vp.begin('one',1)
+                cached = video_analysis.analyze(source,cache)
+                self.assertEqual(reports[-1]['stage'],'reuse')
+                self.assertEqual(cached['duration'],result['duration'])
+                self.assertEqual(reports[-1]['duration'],result['duration'])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs FFmpeg')
     def test_proxy_gates_scene_frames_and_skim(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
