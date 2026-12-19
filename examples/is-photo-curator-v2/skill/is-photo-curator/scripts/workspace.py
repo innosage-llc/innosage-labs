@@ -37,7 +37,7 @@ MODULES = (
     'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
 ASSETS = (
-    'icon.svg', 'workbench.html', 'workbench.css', 'workbench.js',
+    'icon.svg', 'innosage-mark.png', 'workbench.html', 'workbench.css', 'workbench.js',
     'review-help.js', 'diagnostics.js', 'activity.js', 'activity.css', 'curation.html',
     'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
     'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css',

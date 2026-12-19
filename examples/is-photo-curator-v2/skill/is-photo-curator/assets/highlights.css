@@ -1,12 +1,7 @@
-body {background:#f6f8f6;color:#19281f;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-body>header {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 4%;gap:12px}
-body>header .header-sub {display:none}
-body>header .video-links {display:flex;margin-left:auto;flex-wrap:wrap}
-.video-links a {border:0;font-weight:500}
-#app {width:92%;max-width:1490px;margin:28px auto 60px;padding:0}
-#app h1,#app h2,.lib-view h2 {line-height:1.35;margin:0;letter-spacing:.01em;color:#15241b}
-#app h1 {font-size:29px}
-#app h2,.lib-view h2 {font-size:21px;overflow-wrap:anywhere}
+/* Library styles scoped cleanly inside the unified Photo Curator v2 shell. */
+.lib-top h1,.lib-event h2,.lib-view h2 {line-height:1.35;margin:0;letter-spacing:-.01em;color:var(--text-primary,#17251D)}
+.lib-top h1 {font-size:22px;font-weight:700}
+.lib-event h2,.lib-view h2 {font-size:18px;font-weight:700;overflow-wrap:anywhere}
 .lib-top,.lib-heading,.lib-head,.lib-foot,.lib-caption {display:flex;align-items:center;justify-content:space-between;gap:16px}
 .lib-heading {align-items:baseline;justify-content:flex-start;flex-wrap:wrap;gap:8px 16px}
 .lib-top {margin-bottom:22px;flex-wrap:wrap}
@@ -30,19 +25,19 @@ button.lib-tile {display:block;min-width:0;padding:0;border:0;border-radius:9px;
 .lib-caption time {font-size:13px;white-space:nowrap}
 button.lib-more {display:block;margin:14px auto 0;border:none;background:transparent;font-size:14px;color:#235b40;padding:6px 12px}
 button.lib-more:hover {background:#eff5f0}
-dialog.lib-view {width:min(94vw,1000px);max-width:94vw;max-height:94vh;border:0;padding:18px;background:white;color:#1e3226;border-radius:16px}
-.lib-view::backdrop {background:#0c1712c9}
-.lib-stage {border-radius:10px;display:grid;place-items:center;overflow:hidden;background:#101b15;margin:14px 0}
+dialog.lib-view {width:min(94vw,1000px);max-width:94vw;max-height:94vh;border:1px solid var(--border-subtle,#DCE8DF);padding:18px 22px;background:var(--bg-surface,#fff);color:var(--text-primary,#17251D);border-radius:18px;box-shadow:var(--shadow-lg)}
+.lib-view::backdrop {background:rgba(16,35,24,.48);backdrop-filter:blur(2px)}
+.lib-stage {border-radius:12px;display:grid;place-items:center;overflow:hidden;background:#101b15;margin:14px 0}
 .lib-stage :is(video,img) {display:block;position:static;width:100%;max-height:70vh;object-fit:contain}
 .lib-busy {color:white;line-height:1.8;padding:80px 18px;text-align:center}
-.lib-close {background:none;border:none;font-size:24px;line-height:1.1;padding:5px 9px}
+.lib-close {width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;background:var(--bg-muted,#F0F4F1);color:var(--text-secondary,#4B5E53);border:none;border-radius:9px;font-size:20px;line-height:1;padding:0;cursor:pointer}
+.lib-close:hover {background:var(--bg-brand-subtle,#EAF4EC);color:var(--bg-brand,#185E39)}
 .lib-foot {flex-wrap:wrap}
 .lib-foot .lib-hint {overflow-wrap:anywhere;margin:0}
 .lib-view button:disabled {opacity:.4;cursor:default}
-:focus-visible {outline:3px solid #7d9f89;outline-offset:3px}
 @media(max-width:1150px){.lib-caption{align-items:flex-start;flex-direction:column;gap:2px}.lib-caption b{max-width:100%}.lib-event{padding:18px}.lib-grid{gap:14px 10px}}
 @media(max-width:850px){.lib-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.lib-hint{font-size:13px}.lib-create,button.lib-create{font-size:14px;padding:9px 12px}.lib-foot .lib-hint{order:3;width:100%}}
-@media(max-width:610px){.lib-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#app{width:94%;margin:18px auto}#app h1{font-size:24px}#app h2,.lib-view h2{font-size:17px}.lib-top{gap:12px;margin-bottom:15px}.lib-search{width:100%}.lib-head{align-items:flex-start;gap:8px}.lib-event{padding:13px 12px}.lib-caption b{font-size:14px}.lib-create,button.lib-create{padding:8px 10px;gap:4px}.lib-star{font-size:16px}.lib-hint{font-size:12px}.lib-duration{bottom:5px;right:5px;font-size:12px}.video-links a{padding:7px 10px;font-size:14px}body>header .video-links{margin:0}}
+@media(max-width:610px){.lib-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lib-top h1{font-size:20px}.lib-event h2,.lib-view h2{font-size:17px}.lib-top{gap:12px;margin-bottom:15px}.lib-search{width:100%}.lib-head{align-items:flex-start;gap:8px}.lib-event{padding:13px 12px}.lib-caption b{font-size:14px}.lib-create,button.lib-create{padding:8px 10px;gap:4px}.lib-star{font-size:16px}.lib-hint{font-size:12px}.lib-duration{bottom:5px;right:5px;font-size:12px}}
 .lib-single {display:grid;grid-template-columns:144px minmax(0,1fr) auto;align-items:center;gap:20px;padding-block:16px}
 .lib-single .lib-thumb {aspect-ratio:1.62}
 .lib-subject {font-size:15px;color:#354d3f;line-height:1.4;margin-top:5px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
@@ -54,7 +49,6 @@ dialog.lib-view {width:min(94vw,1000px);max-width:94vw;max-height:94vh;border:0;
 }
 
 /* Selection here belongs only to the movie. Opening a thumbnail still previews it. */
-#app{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 .lib-item{position:relative;min-width:0}
 .lib-item .lib-tile{width:100%}
 .lib-picked .lib-thumb{box-shadow:0 0 0 2px white,0 0 0 4px #246842}
@@ -65,8 +59,8 @@ dialog.lib-view {width:min(94vw,1000px);max-width:94vw;max-height:94vh;border:0;
 .lib-all,.lib-in-view{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px;cursor:pointer;white-space:nowrap;min-height:40px;color:#21583c;flex:none}
 .lib-all small{color:#65776c;font-size:13px;font-weight:400;font-variant-numeric:tabular-nums}
 .lib-all small:empty{display:none}
-.lib-bar{position:fixed;bottom:0;inset-inline:0;background:#fffffff7;backdrop-filter:blur(16px);border-top:1px solid #dce6df;box-shadow:0 -6px 18px #233b2907;padding:13px 0 calc(13px + env(safe-area-inset-bottom));z-index:6}
-.lib-inner{width:92%;max-width:1490px;margin:auto;display:flex;align-items:center;gap:18px}
+.lib-bar{position:fixed;bottom:0;inset-inline:0;background:#fffffff7;backdrop-filter:blur(16px);border-top:1px solid #dce6df;box-shadow:0 -6px 18px #233b2907;padding:13px 0 calc(13px + env(safe-area-inset-bottom));z-index:35}
+.lib-inner{max-width:1240px;margin:0 auto;padding:0 24px;display:flex;align-items:center;gap:18px}
 .lib-stats{display:flex;align-items:baseline;gap:18px;min-width:0;flex:1}
 .lib-stats strong{color:#184b32;font-size:16px;flex:none;font-variant-numeric:tabular-nums}
 .lib-stats span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin:0}

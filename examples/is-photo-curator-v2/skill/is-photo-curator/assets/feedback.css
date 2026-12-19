@@ -1,17 +1,9 @@
-body > header { flex-wrap:wrap; }
-body > header .video-links { margin-left:auto; }
-.fb-toolbar { order:3; display:flex; align-items:center; gap:6px; }
-.fb-toolbar button, .fb-card button { padding:7px 11px; font-size:13px; }
+.fb-toolbar { display:flex; align-items:center; gap:6px; }
+.fb-card button { padding:5px 8px; font-size:12px; border:1px solid var(--border-subtle,#DCE8DF); background:var(--bg-surface,#fff); color:var(--text-primary,#17251D); border-radius:7px; cursor:pointer; }
 .fb-toolbar > .desk-menu > summary {font-size:13px;min-height:34px;padding:7px 10px}
 .fb-toolbar .desk-menu-panel {width:min(174px,88vw)}
 .fb-active .fb-toolbar .desk-menu>summary {background:#edf7ed;border-color:#619070}
 .fb-active .fb-toolbar .desk-menu[open]+.fb-hint {display:none}
-@media(max-width:450px){
-  body > header:has(.video-links) strong{font-size:14px}
-  body > header:has(.video-links){gap:5px}
-  body > header .video-links{gap:3px}
-  body > header .video-links a,.fb-toolbar > .desk-menu > summary{font-size:13px;padding:6px 7px;min-height:32px}
-}
 .fb-mode kbd { margin-left:6px; padding:1px 4px; border:1px solid #85ab9480; border-radius:4px; font:11px system-ui; }
 .fb-mode[aria-pressed=true], .fb-write { background:#235d3e; color:white; border-color:#235d3e; }
 .fb-hint { display:none; position:absolute; top:100%; right:4%; border:1px solid #bddac6; padding:7px 10px; align-items:center; gap:10px; color:#215438; background:#edf7ed; border-radius:0 0 10px 10px; box-shadow:0 3px 9px #244a3512; font-size:13px; }
@@ -23,12 +15,15 @@ body > header .video-links { margin-left:auto; }
 .fb-active .fb-eligible { border-color:#a8c9b4; }
 .fb-active .fb-eligible:hover, .fb-found { outline:3px solid #43875e; outline-offset:2px; }
 .fb-active .fb-eligible, .fb-active .fb-eligible :is(img, p, .badge, .video-frame, .video-preview-screen) { cursor:crosshair; }
-.fb-dialog { width:min(94vw,940px); max-height:92dvh; padding:0; background:#fff; color:#1e3026; box-shadow:0 12px 60px #142e2352; font-size:14px; }
-.fb-dialog::backdrop { background:#0e251b80; }
+.fb-dialog { width:min(94vw,940px); max-height:92dvh; padding:0; border:1px solid var(--border-subtle,#DCE8DF); border-radius:18px; background:#fff; color:#1e3026; box-shadow:0 20px 56px rgba(16,35,24,.22); font-size:14px; }
+.fb-dialog::backdrop { background:rgba(16,35,24,.48); backdrop-filter:blur(2px); }
 .fb-dialog[aria-busy] button { pointer-events:none; opacity:.6; }
-.fb-dialog button { padding:8px 12px; font-size:13px; }
+.fb-dialog button { padding:8px 13px; font-size:13px; font-weight:500; border:1px solid var(--border-subtle,#DCE8DF); border-radius:9px; background:#fff; color:var(--text-primary,#17251D); cursor:pointer; }
+.fb-dialog button:hover { background:var(--bg-brand-subtle,#EAF4EC); border-color:var(--border-control,#6D917B); color:var(--bg-brand,#185E39); }
+.fb-dialog button.primary { background:var(--bg-brand,#185E39); border-color:var(--bg-brand,#185E39); color:#fff; font-weight:600; }
+.fb-dialog button.primary:hover { background:var(--bg-brand-hover,#134C2E); border-color:var(--bg-brand-hover,#134C2E); color:#fff; }
 .fb-dialog .fb-link { color:#23603e; border-color:transparent; background:transparent; }
-.fb-dialog .fb-link:hover { background:#f0f6f1; }
+.fb-dialog .fb-link:hover { background:#f0f6f1; border-color:transparent; }
 .fb-heading { display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; background:white; padding:10px 12px 10px 20px; border-bottom:1px solid #e3ebe4; z-index:3; }
 .fb-body { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(290px,1fr); align-items:start; }
 .fb-preview { background:#f4f7f4; color:#596a5e; padding:16px; position:sticky; top:56px; }
@@ -64,9 +59,7 @@ body > header .video-links { margin-left:auto; }
 .fb-alert { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:9; background:#18462e; color:white; padding:12px 18px; font-size:14px; border-radius:12px; max-width:90vw; }
 .fb-alert:empty, .fb-prior:empty, .fb-footer:empty { display:none; }
 @media (max-width:760px) {
-  body > header { padding:10px 4%; gap:8px; }
-  body > header .header-sub, .fb-mode kbd { display:none; }
-  .fb-toolbar button { font-size:13px; padding:7px; }
+  .fb-mode kbd { display:none; }
   .fb-hint { right:2%; }
   .fb-body { display:block; }
   .fb-side, .fb-list .fb-body, .fb-preview { padding:12px; }
