@@ -4,6 +4,8 @@ In 精选素材库, check materials, choose 一键成片 and optionally add a sh
 
 Preview cards show an estimate of the number of materials and duration. A time limit may omit entire shots. An excerpt with speech or a manual adjustment cannot be cut in half to fit. 原声日记 needs a chosen clip with an audio track. Only generate a preview when the user picks a style.
 
+The downloaded MP4 opens directly on its first shot with the title already visible. There is no extra still, silent lead-in, or separate cover file to send. A sharing app that samples the first frame can use it as the thumbnail; an app that picks a different frame may show a different preview. Re-export to update an old movie.
+
 A selected `whole` item spans its original start and end. Only a reviewed `route` shot is eligible for acceleration. Every style uses the same pacing rule, targeting about 9 seconds by default, 6 for a quick pace or 12 for calm, in half-speed increments up to 16×. Short shots stay at normal speed. The local estimate and preview show the applied change. “保留原速” or “不要加速” keeps the original speed. Audio follows the picture with pitch preserved. Avoid promising to fit an entire shot into an arbitrary time budget.
 
 ## 处理成片要求
