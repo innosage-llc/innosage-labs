@@ -16,6 +16,45 @@ import video_progress as vp
 
 
 class VideoProgressTest(unittest.TestCase):
+    def test_early_slots_require_atomic_completion_and_do_not_replace_scene_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'pending'
+            folder.mkdir()
+            strip = vp.Filmstrip(folder, 40)
+            (root / '00.jpg').write_bytes(b'final')
+            (root / '12.jpg').write_bytes(b'old')
+            (folder / '12.jpg.tmp').write_bytes(b'pending')
+            self.assertEqual(strip.collect(), {})
+            (folder / '12.jpg.tmp').rename(folder / '12.jpg')
+            first = strip.collect()
+            self.assertEqual(first['frames'], [12] + [None]*9)
+            self.assertEqual((root / '12.jpg').read_bytes(), b'pending')
+            (folder / '13.jpg').write_bytes(b'next')
+            second = strip.collect()
+            self.assertIsNone(first['frames'][1])
+            self.assertEqual(second['frames'][:2], [12,13])
+            self.assertEqual(second['times'][1], 4)
+            self.assertEqual((root / '00.jpg').read_bytes(), b'final')
+
+    def test_optional_strip_failure_retries_without_changing_the_input(self):
+        with tempfile.TemporaryDirectory() as tmp, vp.observe(lambda sample: None):
+            vp.begin('one',1)
+            source, target = Path(tmp)/'camera.mp4', Path(tmp)/'play.mp4'
+            def write(path, dest, width, *, strip=None):
+                self.assertEqual(path, source)
+                if strip:
+                    dest.write_bytes(b'partial')
+                    raise subprocess.CalledProcessError(1, 'ffmpeg')
+                self.assertFalse(dest.exists())
+                dest.write_bytes(b'complete')
+            with patch.object(video_analysis.preview_media, 'encode', side_effect=write) as encoder, \
+                 patch.object(video_analysis, 'verify_player') as verify:
+                video_analysis.encode(source, target, original={'duration':10})
+                self.assertEqual(encoder.call_count,2)
+                verify.assert_called_once()
+            self.assertEqual(target.read_bytes(),b'complete')
+
     def test_stall_and_regression_do_not_advance_the_clock(self):
         samples = []
         reporter = vp.Reporter(samples.append)
@@ -81,6 +120,63 @@ class VideoProgressTest(unittest.TestCase):
         self.assertEqual(samples[-1]['offset'],2)
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs FFmpeg')
+    def test_container_audio_tail_is_not_the_video_clock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, cache = root/'tail.mkv', root/'cache'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
+                            'testsrc2=s=320x180:duration=2:rate=24','-f','lavfi','-i',
+                            'sine=duration=5','-c:v','libx264','-c:a','pcm_s16le',str(source)],check=True)
+            self.assertAlmostEqual(video_analysis.probe(source)['duration'],5,delta=.1)
+            reports = []
+            with vp.observe(reports.append):
+                vp.begin('one',1)
+                result = video_analysis.analyze(source,cache)
+                self.assertAlmostEqual(result['duration'],2,delta=.1)
+                self.assertTrue(all(f['at']<2 for f in result['frames']))
+                self.assertAlmostEqual(reports[-1]['duration'],2,delta=.1)
+                vp.begin('one',1)
+                cached = video_analysis.analyze(source,cache)
+                self.assertEqual(reports[-1]['stage'],'reuse')
+                self.assertEqual(cached['duration'],result['duration'])
+                self.assertEqual(reports[-1]['duration'],result['duration'])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs FFmpeg')
+    def test_proxy_gates_scene_frames_and_skim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, cache = root/'camera.mp4', root/'cache'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
+                            'testsrc2=s=320x180:duration=2:rate=24','-f','lavfi','-i',
+                            'sine=duration=2','-c:a','aac',str(source)],check=True)
+            digest = video_review.journal.digest(source)
+            player = cache/'play.mp4'
+            cache.mkdir()
+            player.write_bytes(b'previous')
+            with patch.object(video_analysis,'verify_player',side_effect=ValueError('invalid')), \
+                 patch.object(video_analysis,'inspect_scene') as scene:
+                with self.assertRaisesRegex(ValueError,'invalid'):
+                    video_analysis.analyze(source,cache)
+                scene.assert_not_called()
+                self.assertEqual(player.read_bytes(),b'previous')
+                self.assertFalse(list(cache.glob('*.partial.mp4')))
+                self.assertFalse((cache/'analysis.json').exists())
+            with patch.object(video_analysis,'inspect_scene',wraps=video_analysis.inspect_scene) as scene, \
+                 patch.object(video_analysis,'extract_frame',wraps=video_analysis.extract_frame) as frames, \
+                 patch.object(video_analysis,'encode',wraps=video_analysis.encode) as encode:
+                result = video_analysis.analyze(source,cache)
+                scene.assert_called_once_with(player)
+                self.assertEqual([c.args[:2] for c in encode.call_args_list],
+                                 [(source,player),(player,cache/'skim.mp4')])
+                self.assertEqual({c.args[0] for c in frames.call_args_list},{player})
+                self.assertEqual(result['width'],320)
+                self.assertTrue(video_analysis.probe(player)['has_audio'])
+                self.assertFalse(video_analysis.probe(cache/'skim.mp4')['has_audio'])
+                self.assertEqual(video_review.journal.digest(source),digest)
+                with self.assertRaises(ValueError):
+                    video_analysis.verify_player(player,dict(result,duration=10))
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs FFmpeg')
     def test_silent_clip_and_cache_reuse(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'private.mp4'
@@ -102,7 +198,10 @@ class VideoProgressTest(unittest.TestCase):
                     self.assertEqual(sum(c.args[0] == path for c in tracks.call_args_list), 2)
                 stages = [s['stage'] for s in samples]
                 self.assertLess(stages.index('scene'), stages.index('frames'))
-                self.assertLess(stages.index('skim'), stages.index('play'))
+                self.assertLess(stages.index('play'), stages.index('verify'))
+                self.assertLess(stages.index('verify'), stages.index('scene'))
+                self.assertLess(stages.index('frames'), stages.index('skim'))
+                self.assertTrue(any(s['stage']=='play' and 12 in s['frames'] for s in samples))
                 self.assertNotIn('speech', stages)
                 self.assertNotIn('ambient', stages)
                 self.assertNotIn(str(path), str(samples))

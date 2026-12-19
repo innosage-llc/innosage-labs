@@ -119,6 +119,10 @@ def check_video_handoff(engine):
             item['captured'] = f'2026-01-0{min(3, i+1)} 10:00:00'
         journal.save(desk.state, state)
         subprocess.run([sys.executable, '-B', 'video_previews.py'], cwd=desk.runtime, check=True)
+        # Replay the early display slots beside the separately verified scene samples.
+        cache = desk.runtime / 'video-preview' / state['items'][2]['sha256']
+        shutil.copyfile(cache / '00.jpg', cache / '12.jpg')
+        shutil.copyfile(cache / '01.jpg', cache / '13.jpg')
         progress = desk.runtime / 'curation-progress.json'
         journal.save(progress, dict(run='test', scope='all', desk='events', rows={
             'photos': dict(status='running', done=1, total=2)}, counts=dict(photos=2, videos=2),

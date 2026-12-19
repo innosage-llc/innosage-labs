@@ -6,11 +6,12 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 
 import journal
 import preview_media
 import video_progress as vp
-from platform_io import is_link, run_media_process
+from platform_io import Path, is_link, run_media_process
 
 CACHE_VERSION = 1
 
@@ -30,13 +31,17 @@ def probe(path):
         raise ValueError('未读到视频画面轨')
     info = data.get('format', {})
     # The container duration can include an initial PTS offset or a longer audio tail.
-    duration = float(video.get('duration') or info.get('duration') or 0)
+    stream_duration = video.get('duration')
+    if stream_duration in (None, '', 'N/A', '0', 0) or float(stream_duration) <= 0:
+        stream_duration = None
+    duration = float(stream_duration or info.get('duration') or 0)
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError('未读到有效时长')
     tags = [info.get('tags', {}), *(stream.get('tags', {}) for stream in streams)]
     live_id = any(value for group in tags for key, value in group.items()
                   if key.casefold() == 'com.apple.quicktime.content.identifier')
-    return {'duration': duration, 'width': video['width'], 'height': video['height'],
+    return {'duration': duration, 'duration_source': 'video' if stream_duration else 'container',
+            'width': video['width'], 'height': video['height'],
             'codec': video.get('codec_name'),
             'shooting_date': next((g['com.apple.quicktime.creationdate'] for g in tags
                                    if g.get('com.apple.quicktime.creationdate')), None),
@@ -89,12 +94,40 @@ def frame_signature(path):
     return f'{signature:016x}'
 
 
-def encode(path, target, seek=None, span=None, width=1280, audio=True):
+def verify_player(path, original):
+    # Check the video clock, not the container duration (audio can have a tail).
+    player = probe(path)
+    comparable = original.get('duration_source') != 'container' and player['duration_source'] == 'video'
+    if (player['codec'] != 'h264' or player['has_audio'] != original['has_audio']
+            or (comparable and abs(player['duration'] - original['duration']) > max(.5, original['duration'] * .001))):
+        raise ValueError('播放副本与原片的画面、音轨或时长不符')
+    frame = run_media(['ffmpeg','-nostdin','-v','error','-xerror','-i',os.fspath(path),
+                       '-map','0:V:0','-frames:v','1','-vf','scale=2:2,format=gray',
+                       '-f','rawvideo','-'], timeout=30)
+    if len(frame.stdout) != 4:
+        raise ValueError('播放副本首帧无法解码')
+    return player['duration'] if player['duration_source'] == 'video' else None
+
+
+def encode(path, target, seek=None, span=None, width=1280, audio=True, *, original=None):
     import uuid
     temporary=target.with_name(uuid.uuid4().hex+'.partial.mp4')
     try:
-        preview_media.encode(path,temporary,width,seek,span,audio)
+        if original and vp.observing():
+            # Optional live samples must never make an otherwise playable file fail.
+            try:
+                with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+                    strip = vp.Filmstrip(Path(folder), original['duration'])
+                    preview_media.encode(path, temporary, width, strip=strip)
+            except (OSError, subprocess.CalledProcessError):
+                temporary.unlink(missing_ok=True)
+                vp.step('play', frames=[], times=[])
+                preview_media.encode(path, temporary, width)
+        else:
+            preview_media.encode(path,temporary,width,seek,span,audio)
+        clock = verify_player(temporary, original) if original else None
         os.replace(temporary,target)
+        return clock
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -135,11 +168,18 @@ def analyze(path, directory):
             (directory / f['file']).is_file() and (directory / f['file']).stat().st_size
             for f in cached['frames']
         ):
-            vp.step('reuse', **vp.frame_slots(cached['frames']))
+            if metadata['duration_source'] == 'container' and cached.get('duration_source') == 'player':
+                metadata.update(duration=cached['duration'], duration_source='player')
+            vp.step('reuse', duration=metadata['duration'], **vp.frame_slots(cached['frames']))
             return dict(cached, **metadata)
+    player = directory / 'play.mp4'
+    clock = encode(path, player, original=metadata)
+    if metadata['duration_source'] == 'container' and clock:
+        metadata.update(duration=clock, duration_source='player')
+        vp.step('verify', duration=clock)
     notes = []
     try:
-        cuts, flags = inspect_scene(path)
+        cuts, flags = inspect_scene(player)
     except subprocess.SubprocessError:
         cuts, flags = [], []
         notes.append('镜头与质量检测未完成，胶片条采用均匀采样')
@@ -152,7 +192,7 @@ def analyze(path, directory):
         index, at = pair
         out = directory / f'{index:02}.jpg'
         try:
-            extract_frame(path, out, at)
+            extract_frame(player, out, at)
             return {'at': at, 'file': out.name, 'signature': frame_signature(out)}
         except (OSError, ValueError, subprocess.SubprocessError):
             out.unlink(missing_ok=True)
@@ -174,8 +214,7 @@ def analyze(path, directory):
     start = max(0, min(duration - span, max(starts, key=lambda t: sum(t <= cut < t + span for cut in cuts))))
     if not cuts:
         start = max(0, (duration - span) * .35)
-    encode(path, directory / 'skim.mp4', seek=round(start, 3), span=span, width=540, audio=False)
-    encode(path, directory / 'play.mp4')
+    encode(player, directory / 'skim.mp4', seek=round(start, 3), span=span, width=540, audio=False)
     data = {**metadata, 'version': CACHE_VERSION, 'display_version':preview_media.VERSION, 'frames': frames, 'flags': flags,
             'preview_stamps': [preview_stamp(directory / name) for name in ('play.mp4', 'skim.mp4')],
             'scene_notes': notes, 'skim_start': round(start, 3), 'skim_seconds': round(span, 2)}

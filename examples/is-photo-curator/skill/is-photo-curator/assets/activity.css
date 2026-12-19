@@ -143,7 +143,9 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .ac-ribbon span{flex:1;min-width:0;height:clamp(36px,5vw,60px);background:#1f4034}
 .ac-ribbon img{display:block;width:100%;height:100%;object-fit:cover;animation:ac-frame .3s ease-out}
 .ac-ribbon img[hidden]{display:none}
-.ac-track.empty{height:5px}
+.ac-track.ac-no-frames{height:5px}
+.ac-track.ac-no-frames .ac-ribbon{display:none}
+.ac-ribbon span:empty{background:#c8d6cb}
 .ac-needle{position:absolute;inset:-3px auto -3px var(--seek);width:3px;border-radius:3px;
   background:#f99a42;box-shadow:0 0 0 1px white,0 0 6px #18221888;transform:translateX(-50%)}
 .ac-needle:after{content:'';position:absolute;width:9px;height:9px;background:#ff9a37;border:1px solid white;left:-4px;bottom:-3px;border-radius:50%}

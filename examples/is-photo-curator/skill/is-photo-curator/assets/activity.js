@@ -476,10 +476,16 @@ window.eventActivity = function(root, panel, run='') {
       clip.stage==='frames'?'已提取 '+extracted+' / '+frames.length+' 张':
       clip.stage==='display'?'第 '+clip.picture+' / '+clip.pictures+' 张':
       ['speech','ambient'].includes(clip.stage)?'第 '+clip.part+' / '+clip.parts+' 段':'';
+    const early=frames.some(i=>i>=12);
+    if(clip.stage==='play'&&timed&&early){
+      ordinal.textContent+=' · 已取样 '+extracted+' 帧';
+    }
     if(review)elapsed.textContent='上次报告 '+(age<60?age+' 秒':Math.floor(age/60)+' 分 '+age%60+' 秒')+'前';
     warning.textContent=waiting?'等待视频进度更新 · 上次更新于 '+age+' 秒前':'';
-    if(ribbon.dataset.id!==clip.id||ribbon.childElementCount!==frames.length){
-      ribbon.dataset.id=clip.id;
+    // Early samples and final scene frames can have exactly the same slot count.
+    const stripKey=clip.id+(early?'-early':'');
+    if(ribbon.dataset.id!==stripKey||ribbon.childElementCount!==frames.length){
+      ribbon.dataset.id=stripKey;
       ribbon.replaceChildren(...frames.map(()=>el('span')));
     }
     frames.forEach((index,n)=>{
@@ -493,7 +499,7 @@ window.eventActivity = function(root, panel, run='') {
     });
     track.hidden=!frames.length&&!timed;
     needle.hidden=!timed;
-    track.classList.toggle('empty',!frames.length);
+    track.classList.toggle('ac-no-frames',!extracted);
     stage.classList.toggle('clocked',timed);
     const at=timed?position+(clip.offset||0):null;
     const ratio=timed&&clip.duration>0?Math.min(1,at/clip.duration):fraction;
