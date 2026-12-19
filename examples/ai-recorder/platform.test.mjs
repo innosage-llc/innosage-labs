@@ -211,7 +211,9 @@ test('camera-enabled Android uses the Record home slots without replacing Materi
     'only the idle screen may show the camera home');
   assert.ok(camera.includes('Ready to record') && camera.includes('Start with audio, or add a camera.'));
   assert.ok(camera.includes('Record audio') && camera.includes('Recordings stay on this device.'));
-  assert.ok(camera.includes('icon="library_camera"') && camera.includes('onPress={addCamera}'));
+  assert.ok(camera.includes('<AddCameraButton') && camera.includes('onPress={addCamera}'));
+  const action = android.get(resolve(root, 'ui/AddCameraButton.tsx'));
+  assert.ok(action.includes('<AddCameraGlyph') && action.includes('accessibilityLabel="Add camera"'));
   assert.ok(camera.includes('Retry pending save') && camera.includes('Open Android settings'));
   assert.ok(android.has(resolve(root, 'ui/RootShell.tsx')));
   assert.ok(!android.has(resolve(root, 'ui/RootShell.ios.tsx')));

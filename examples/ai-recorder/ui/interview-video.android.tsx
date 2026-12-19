@@ -9,6 +9,7 @@ import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { Host, Icon } from '@expo/ui/jetpack-compose';
 import MobileIcon from '@expo/material-symbols/mobile.xml';
 import { ActionButton } from './ActionButton';
+import { AddCameraButton } from './AddCameraButton';
 import { InterviewDetail, type SavedVideoService } from './InterviewDetail';
 import { RecorderGlyph } from './RecorderGlyph';
 import { formatRecordingTime } from './recording-display';
@@ -429,8 +430,6 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     </View> : null}
   </View> : null;
 
-  // A compact Compose Host aligns itself to the start. Center a content-sized
-  // wrapper instead, without changing the alignment of other Material buttons.
   const cameraHome = enabled && !visible && !snapshot.canRetry ? {
     heading: notice ? null : <View style={{ alignItems: 'center', gap: spacing.sm, paddingBottom: spacing.xxxl + spacing.sm }}>
       <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface, textAlign: 'center' }]}>Ready to record</Text>
@@ -439,7 +438,7 @@ export function useInterviewVideo(enabled: boolean, beforeStart: () => void, int
     actions: <View style={{ alignItems: 'center', paddingTop: spacing.md, gap: spacing.sm }}>
       <Text style={[typography.body, { fontWeight: '600', color: palette.onSurface }]}>Record audio</Text>
       <View style={{ marginTop: spacing.xxxl }}>
-        <ActionButton title="Add camera" icon="library_camera" fullWidth={false} disabled={inFlight} onPress={addCamera} />
+        <AddCameraButton disabled={inFlight} onPress={addCamera} />
       </View>
       {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, { color: palette.onSurfaceVariant, textAlign: 'center' }]}>{notice}</Text> : null}
     </View>,

@@ -3,6 +3,7 @@ import { AccessibilityInfo, AppState, Linking, Text, View } from 'react-native';
 import { Host, Image } from '@expo/ui/swift-ui';
 import { requireOptionalNativeModule } from 'expo';
 import type { CameraOptions, RecordCamera } from './record-camera';
+import { AddCameraButton } from './AddCameraButton';
 import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
 
@@ -111,9 +112,7 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
       actions: <View style={{ alignItems: 'center', gap: spacing.xxxl + spacing.sm, paddingTop: spacing.md }}>
         {micBlocked ? link : <Text style={[typography.body, { fontWeight: '600', color: palette.onSurface }]}>Record audio</Text>}
         {cameraBlocked && !micBlocked ? link : null}
-        {cameraBlocked && micBlocked ? null : <View>
-          <ActionButton title="Add camera" icon="library_camera" fullWidth={false} disabled={busy} onPress={open} />
-        </View>}
+        {cameraBlocked && micBlocked ? null : <AddCameraButton disabled={busy} onPress={open} />}
       </View>,
       footer: <View style={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
         <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48,
