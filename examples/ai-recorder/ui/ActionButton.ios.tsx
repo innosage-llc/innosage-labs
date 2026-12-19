@@ -1,5 +1,4 @@
-import { Host } from '@expo/ui';
-import { Button as SwiftButton, HStack, Text as SwiftText } from '@expo/ui/swift-ui';
+import { Button as SwiftButton, Host, HStack, Text as SwiftText } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel as a11yLabel,
   background,
@@ -19,9 +18,9 @@ import type { RecorderGlyphName } from './RecorderGlyph.types';
 import { useTheme } from './theme';
 
 type Props = { title: string; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
-  variant?: 'primary' | 'primaryContainer' | 'tonal' | 'outlined' | 'text'; fullWidth?: boolean; icon?: RecorderGlyphName };
+  variant?: 'primary' | 'primaryContainer' | 'tonal' | 'outlined' | 'text'; fullWidth?: boolean; compactAlignment?: 'center'; icon?: RecorderGlyphName };
 
-export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true, icon }: Props) {
+export function ActionButton({ title, onPress, disabled = false, accessibilityLabel, variant = 'tonal', fullWidth = true, compactAlignment, icon }: Props) {
   const { mode, palette, spacing } = useTheme();
   const filledContainer = variant === 'primaryContainer';
   const swiftStyle = filledContainer ? 'plain' : variant === 'primary'
@@ -36,6 +35,8 @@ export function ActionButton({ title, onPress, disabled = false, accessibilityLa
       : filledContainer ? palette.onPrimaryContainer : palette.primary;
   return (
     <Host
+      // Pin the same point in SwiftUI and Yoga while an intrinsic size is outstanding.
+      alignment={fullWidth ? undefined : compactAlignment}
       matchContents={{ vertical: true, horizontal: !fullWidth }}
       colorScheme={mode}
       seedColor={disabled ? palette.outline : palette.primary}

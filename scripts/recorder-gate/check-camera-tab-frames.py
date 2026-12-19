@@ -53,12 +53,12 @@ def main(movie, reference, log):
     if current:
         entries.append(current)
     # A cold launch may also show Record. We only exercise the six warm tab entries.
+    assert len(entries) in (6, 7), f"Expected six tab returns and optionally a cold launch, found {len(entries)}"
     entries = entries[-6:]
-    assert len(entries) == 6, f"Expected six tab returns, found {len(entries)}"
     bad = []
     for i, offsets in enumerate(entries, start=1):
         assert len(offsets) >= 2, f"Entry {i} lacks consecutive frames"
-        drift = max((max(abs(x), abs(y)) for entry in offsets if entry for x, y in [entry]), default=None)
+        drift = max((max(map(abs, xy)) for xy in offsets if xy is not None), default=None)
         print(f"Entry {i}: {len(offsets)} presented frames, first offset {offsets[0]} pt, max drift {drift} pt")
         if None in offsets or drift is None or drift > 1:
             bad.append(i)
