@@ -36,10 +36,10 @@ async function check(){
       assert.equal(await page.evaluate(()=>window.landings),0); // first snapshot is the baseline
       const data=JSON.parse(fs.readFileSync(progress,'utf8'));
       const id=(2).toString(16).padStart(20,'0');
-      const report=(position,age,stage='play')=>{
+      const report=(position,age,stage='play',frames=[0,null,2])=>{
         const now=Date.now()/1000;
         const clip={id,number:1,stage,duration:14,length:14,position,changed:now-age,
-          frames:[0,null,2],times:[1,4,8]};
+          frames,times:[1,4,8]};
         const preview={label:'视频预览',done:0,total:2,status:'running'};
         fs.writeFileSync(progress+'.new',JSON.stringify({...data,rows:{preview},status:'preparing',
           inspecting:id,updated:now,clip}));
@@ -115,7 +115,23 @@ async function check(){
       await page.locator('#pc-copy').waitFor({state:'hidden'});
       await page.locator('.ac-stage.holding:not(.review-batch)').waitFor();
       assert.equal(await page.locator('.ac-video').isVisible(),false);
+      report(1,0,'play',[]);
+      const thin=page.locator('.ac-track.ac-no-frames');
+      await thin.waitFor();
+      assert.equal(await thin.evaluate(t=>t.offsetHeight),5);
+      const loaded=n=>page.waitForFunction(n=>[...document.querySelectorAll('.ac-ribbon img')]
+        .some(i=>i.naturalWidth&&i.src.endsWith('/'+n)),n);
+      report(2,0,'play',[12,null,null]);
+      await loaded(12);
+      assert.equal(await page.locator('.ac-ribbon img').count(),1);
+      report(5,0,'play',[12,13,null]);
+      await loaded(13);
+      report(1,0,'scene',[12,13,null]);
+      await page.locator('.ac-message').filter({hasText:'检测镜头'}).waitFor();
+      await loaded(13);
       report(7,35);
+      await loaded(0);
+      assert.equal(await page.locator('.ac-ribbon img[src$="/12"]').count(),0);
       await page.locator('.ac-stage.holding .ac-warning').waitFor();
       assert.match(await page.locator('.ac-clock').innerText(),/00:07 .*50%/);
       assert.match(await page.locator('.ac-warning').innerText(),/上次更新/);

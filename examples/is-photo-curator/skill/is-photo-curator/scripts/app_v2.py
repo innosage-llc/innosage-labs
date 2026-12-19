@@ -391,7 +391,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import event_desk
             import video_jobs
             try:
-                match = re.fullmatch(r'([0-9a-f]{20})/([0-9]|1[01])', path[len(base+'event-frame/'):])
+                match = re.fullmatch(r'([0-9a-f]{20})/([0-9]|1[0-9]|2[01])', path[len(base+'event-frame/'):])
                 if match:
                     clip = video_jobs.status().get('clip')
                     if not clip:

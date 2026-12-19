@@ -38,7 +38,7 @@ class Reporter:
             # Missing telemetry cannot invalidate a playable video.
             pass
 
-    def read_clock(self, pipe):
+    def read_clock(self, pipe, strip=None):
         for line in pipe:
             if not line.startswith(b'out_time_us='):
                 continue
@@ -47,7 +47,7 @@ class Reporter:
             except (ValueError, OverflowError):
                 continue
             if seconds > (self.data.get('position') or 0):
-                self.update(position=seconds)
+                self.update(position=seconds, **(strip.collect() if strip else {}))
 
 
 def begin(key, number, analysis=None):
@@ -72,7 +72,34 @@ def step(stage, **fields):
         reporter.update(stage=stage, position=None, length=None, **fields)
 
 
-def run_pass(args, stage, *, timeout, span=None, offset=0, stderr=subprocess.DEVNULL):
+def observing():
+    reporter = _current.get()
+    return bool(reporter and reporter.data)
+
+
+class Filmstrip:
+    """Promote only atomically closed JPEGs. Slots 0..11 are reserved for final evidence."""
+    def __init__(self, folder, duration):
+        self.folder = folder
+        self.interval = duration / 10
+        self.count = 0
+
+    def collect(self):
+        before = self.count
+        while self.count < 10:
+            path = self.folder / f'{12+self.count}.jpg'
+            try:
+                os.replace(path, self.folder.parent / path.name)
+            except OSError:
+                break
+            self.count += 1
+        if before == self.count:
+            return {}
+        return dict(frames=[12+i if i < self.count else None for i in range(10)],
+                    times=[self.interval*i for i in range(10)])
+
+
+def run_pass(args, stage, *, timeout, span=None, offset=0, stderr=subprocess.DEVNULL, strip=None):
     """Consume FFmpeg's clock only for passes whose stdout carries no media."""
     reporter = _current.get()
     options = dict(stdin=subprocess.DEVNULL, stderr=stderr, timeout=timeout, check=True)
@@ -81,7 +108,8 @@ def run_pass(args, stage, *, timeout, span=None, offset=0, stderr=subprocess.DEV
     length = span or reporter.data.get('duration')
     if not isinstance(length, (int, float)) or not math.isfinite(length) or length <= 0:
         length = None
-    reporter.update(stage=stage, position=None, length=length, offset=offset)
+    reporter.update(stage=stage, position=None, length=length, offset=offset,
+                    **(dict(frames=[], times=[]) if strip else {}))
     # subprocess.run still owns timeout, process cleanup and stderr. Drain stdout
     # concurrently, including on Windows where select cannot poll anonymous pipes.
     try:
@@ -89,7 +117,7 @@ def run_pass(args, stage, *, timeout, span=None, offset=0, stderr=subprocess.DEV
     except OSError:
         return run_media_process(args, stdout=subprocess.PIPE, **options)
     with os.fdopen(read_fd, 'rb') as pipe:
-        reader = threading.Thread(target=reporter.read_clock, args=(pipe,), daemon=True)
+        reader = threading.Thread(target=reporter.read_clock, args=(pipe, strip), daemon=True)
         with os.fdopen(write_fd, 'wb') as writer:
             try:
                 reader.start()
@@ -101,3 +129,5 @@ def run_pass(args, stage, *, timeout, span=None, offset=0, stderr=subprocess.DEV
             finally:
                 writer.close()
                 reader.join()
+                if strip:
+                    reporter.update(**strip.collect())

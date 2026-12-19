@@ -70,14 +70,15 @@ The collection counter measures finished items. For a long clip, keep that count
 | Local signal | Visible behavior |
 | --- | --- |
 | File verification and probing | Show the cover while checking the file. Add duration when known. |
-| Scene detection | Indicate the search for cuts and quality issues. |
+| Playback copy | Show a thin track until the first real sample arrives. Fill the strip progressively during the full encode. Verify the player before scene inspection. |
+| Scene detection | Keep the early samples while inspecting the verified player for cuts and quality issues. |
 | Frame extraction | Fill the filmstrip with actual completed samples and show the count. Preserve gaps for missing frames. |
-| Short preview and full playback copy | Distinguish the two passes. Move the playhead using reported output timestamps and the duration of that pass. |
+| Short preview | Generate the skim from the player. Move the playhead using reported output timestamps and the duration of that pass. |
 | Visual analysis | Inspect candidate moments. A local candidate is provisional until reviewed. |
 | Speech and ambience | Show the listening animation only for audio work in scope. Skip absent audio. |
 | Review and publication | Show reported batches and animate real recommendations. Unlock editing only after verification. |
 
-Use the existing work. Do not decode extra frames, replay cached steps or add model calls for animation. Reuse verified playback and filmstrip assets. The old-preview upgrade must describe playback work without implying a new review. Keep the current step visible while scrolling and respect reduced motion.
+Follow the [verified player workflow](video-preparation.md) for independent recordings. Use the existing work. Do not decode extra frames, replay cached steps or add model calls for animation. Reuse verified playback and filmstrip assets. The old-preview upgrade must describe playback work without implying a new review. Keep the current step visible while scrolling and respect reduced motion.
 
 For stages without a meaningful fraction, show a label instead of an invented percentage. If a local processing stage makes no measurable advance for 30 seconds, preserve the last result, stop suggesting forward motion and show how long ago it changed. A repeated timestamp or successful browser poll is not progress. Resume on new evidence. A missed update alone does not mean failure. Show actual failures as needing review and retain the originals. Per-video time estimates and automatic miniature playback are outside this version.
 

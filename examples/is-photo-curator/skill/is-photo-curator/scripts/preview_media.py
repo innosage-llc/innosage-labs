@@ -70,20 +70,32 @@ def filters(source, width):
     return _filters(conversion(source), width)
 
 
-def encode(source, target, width=1280, seek=None, span=None, audio=True):
+def encode(source, target, width=1280, seek=None, span=None, audio=True, *, strip=None):
     vf, tags = filters(source,width)
     args = ['ffmpeg','-nostdin','-v','error','-n','-threads','3','-filter_threads','2',
             *media._LOCAL_INPUT]
     if seek is not None:
         args += ['-ss',str(seek)]
-    args += ['-i',os.fspath(source),'-map','0:V:0']
+    args += ['-i',os.fspath(source)]
+    if strip:
+        # Split after the display transform: one decode and one tone map.
+        graph = (f'[0:V:0]{vf},split=2[player][tap];'
+                 f"[tap]select='gte(t-start_t,selected_n*{strip.interval:.9f})',"
+                 'scale=240:180:force_original_aspect_ratio=decrease:force_divisible_by=2[thumbs]')
+        args += ['-filter_complex_threads','2','-filter_complex',graph,'-map','[player]']
+    else:
+        args += ['-map','0:V:0','-vf',vf]
     if span is not None:
         args += ['-t',str(span)]
     args += ['-map','0:a:0?','-c:a','aac','-ac','2','-ar','48000'] if audio else ['-an']
-    vp.run_pass([*args,'-map_metadata','-1','-map_chapters','-1','-vf',vf,
-                '-fps_mode','vfr','-c:v','libx264','-pix_fmt','yuv420p','-threads','3',
-                '-preset','veryfast','-crf','22',*tags,'-movflags','+faststart',os.fspath(target)],
-                'skim' if span else 'play', span=span, offset=seek or 0, timeout=900)
+    args += ['-map_metadata','-1','-map_chapters','-1','-fps_mode','vfr',
+             '-c:v','libx264','-pix_fmt','yuv420p','-threads','3',
+             '-preset','veryfast','-crf','22',*tags,'-movflags','+faststart',os.fspath(target)]
+    if strip:
+        pattern = os.fspath(strip.folder).replace('%','%%') + os.sep + '%02d.jpg'
+        args += ['-map','[thumbs]','-an','-frames:v','10','-fps_mode','vfr','-c:v','mjpeg',
+                 '-threads','1','-q:v','4','-f','image2','-atomic_writing','1','-start_number','12',pattern]
+    vp.run_pass(args, 'skim' if span else 'play', span=span, offset=seek or 0, timeout=900, strip=strip)
     vp.step('verify')
     if not target.stat().st_size:
         raise ValueError('未生成可播放的预览')
