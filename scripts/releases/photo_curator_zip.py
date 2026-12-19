@@ -14,8 +14,6 @@ import unicodedata
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-import yaml
-
 PRODUCT = 'is-photo-curator'
 SOURCE = 'examples/is-photo-curator/skill/' + PRODUCT
 FILE_LIMIT = 25_000_000
@@ -76,9 +74,21 @@ def validate(files):
     body = files['SKILL.md'][1].decode()
     block = re.match(r'\A---\r?\n(.+?)\r?\n---\r?\n(.+)\Z', body, re.S)
     require(block is not None and block[2].strip(), 'Missing YAML header or instructions')
-    fields = yaml.safe_load(block[1])
-    require(isinstance(fields, dict) and fields.get('name') == PRODUCT and
-            isinstance(fields.get('description'), str) and 0 < len(fields['description'].strip()) <= 1024,
+    # This exporter handles only the checked-in Curator manifest, not arbitrary
+    # YAML skills. Require a two-key plain-string subset of the OpenAI format
+    # so the same validator runs on the offline branch gate and release job.
+    fields = {}
+    for line in block[1].splitlines():
+        row = re.fullmatch(r'(name|description): ([^\x00-\x1f]+)', line)
+        require(row is not None, 'Expected one plain name and description in SKILL.md')
+        key, value = row.groups()
+        require(key not in fields, 'Duplicate front-matter key')
+        require(value[0].isalnum() and value == value.strip() and ': ' not in value and
+                ' #' not in value and not re.fullmatch(r'[+-]?[0-9][.0-9eE+-]*', value) and
+                value.casefold() not in {'yes', 'no', 'on', 'off', 'y', 'n', 'true', 'false', 'null'},
+                'Invalid plain front-matter string')
+        fields[key] = value
+    require(fields.get('name') == PRODUCT and 0 < len(fields.get('description', '')) <= 1024,
             'Invalid skill name or description')
     index = files['references/runtime.sha256'][1].decode().splitlines()
     require(index and re.fullmatch(r'# App revision [0-9a-f]{64}', index[0]), 'Invalid runtime revision')
@@ -150,5 +160,5 @@ if __name__ == '__main__':
     args=parser.parse_args()
     try:
         print(json.dumps(pack(args.repo,args.commit,args.out), sort_keys=True))
-    except (ValueError, KeyError, OSError, subprocess.CalledProcessError, yaml.YAMLError, SyntaxError) as e:
+    except (ValueError, KeyError, OSError, subprocess.CalledProcessError, SyntaxError) as e:
         sys.exit('Not packaged: '+str(e))

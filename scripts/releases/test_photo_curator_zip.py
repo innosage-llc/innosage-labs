@@ -110,3 +110,10 @@ class PackageTest(unittest.TestCase):
         with patch('photo_curator_zip.subprocess.check_output', side_effect=tree_command):
             with self.assertRaisesRegex(ValueError,'collide'):
                 self.build()
+
+    def test_duplicate_frontmatter_key_rejected(self):
+        manifest=self.skill/'SKILL.md'
+        manifest.write_text(f'---\nname: {PRODUCT}\nname: {PRODUCT}\ndescription: test\n---\nHi')
+        self.commit()
+        with self.assertRaisesRegex(ValueError,'Duplicate front-matter'):
+            self.build()
