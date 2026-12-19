@@ -18,7 +18,7 @@ async function check() {
       if (request.method() === 'POST') writes.push(new URL(request.url()).pathname.split('/').at(-1));
     });
     const name = label => ({ name: label, exact: true });
-    const primary = page.locator('.result-actions .primary');
+    const primary = page.locator('.result-actions .primary:visible');
     const library = page.locator('main').getByRole('link', name('打开精选素材库'));
     const result = page.getByRole('heading', name('整理完成'));
 
@@ -65,18 +65,34 @@ async function check() {
       await result.waitFor();
       assert.equal(new URL(page.url()).search, query ? '?' + query : '');
     }
-    await page.goto(fixture.empty);
-    await result.waitFor();
+    // The result stays usable while availability is unknown, without flashing a wrong primary action.
+    let releaseLookup;
+    const waiting = new Promise(resolve => { releaseLookup = resolve; });
+    const indexUrl = fixture.empty + 'highlights';
+    await page.route(indexUrl, async route => { await waiting; await route.continue(); });
+    const folder = page.getByRole('button', name('打开原文件夹'));
+    try {
+      await page.goto(fixture.empty);
+      await result.waitFor();
+      await page.getByText('正在检查精选素材…', { exact: true }).waitFor();
+      assert.equal(await primary.count(), 0);
+      assert(await folder.isEnabled());
+      assert(await page.getByRole('button', name('继续调整')).isEnabled());
+      await folder.focus();
+    } finally {
+      releaseLookup();
+    }
     await page.getByText('当前没有可用的精选素材。', { exact: true }).waitFor();
     assert.equal(await primary.innerText(), '打开原文件夹');
+    assert(await folder.evaluate(button => button === document.activeElement));
+    await page.unroute(indexUrl);
     // A failed lookup means availability is unknown. The library can retry.
-    await page.route(fixture.empty + 'highlights', route => route.fulfill({ status: 409 }));
-    const lookup = page.waitForResponse(fixture.empty + 'highlights');
+    await page.route(indexUrl, route => route.fulfill({ status: 409 }));
     await page.reload();
-    await lookup;
+    await page.getByText('暂时无法读取精选素材。可打开素材库重试。', { exact: true }).waitFor();
     await library.waitFor();
     assert.equal(await primary.innerText(), '打开精选素材库');
-    await page.unroute(fixture.empty + 'highlights');
+    await page.unroute(indexUrl);
     await page.goto(fixture.pending + '?next=1');
     await result.waitFor();
     await page.getByText('当前没有可用的精选素材。', { exact: true }).waitFor();

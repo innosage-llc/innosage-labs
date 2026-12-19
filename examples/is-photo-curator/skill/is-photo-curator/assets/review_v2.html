@@ -88,6 +88,7 @@ main:has(> .desk-totals){padding-top:18px}
 .desk-menu-panel .menu-section:first-child{border:0;margin:0}
 .result-actions{margin:16px 0 8px}
 .result-primary-link{display:inline-block;text-decoration:none;border-width:1px;border-style:solid;border-radius:10px;padding:10px 16px}
+.result-primary-link[hidden]{display:none}
 .result-primary-link:hover{background:#194a30}
 .result-options{position:relative}
 .result-options .desk-menu{position:static}
@@ -365,6 +366,22 @@ async function adjustResult(media=false){
     busy=false;
   }
 }
+async function resultLibraryCount(byEvent){
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),6500);
+  try{
+    const response=await fetch(base+'highlights'+(byEvent?'?events=1':''),{
+      cache:'no-store',signal:controller.signal
+    });
+    if(!response.ok)return null;
+    const {events}=await response.json();
+    return events.reduce((total,event)=>total+event.tiles.length,0);
+  }catch{
+    return null;
+  }finally{
+    clearTimeout(timeout);
+  }
+}
 function drawResult(){
   main.replaceChildren();
   const r=state.current_summary||state.last_result;
@@ -389,11 +406,12 @@ function drawResult(){
   if(pending.length)
     main.append(make('p','notice',pending.join('，')+'。可继续调整，复核后再确认整理。'));
 
-  const nextStep=make('p','','预览精选素材，或勾选后导出、成片。');
+  const nextStep=make('p','','正在检查精选素材…');
   nextStep.setAttribute('aria-live','polite');
   const actions=make('div','bar result-actions'), options=make('div','bar result-options');
   const library=make('a','result-primary-link primary','打开精选素材库');
   library.href=resultLibraryUrl();
+  library.hidden=true;
   library.onclick=e=>{if(busy)e.preventDefault()};
   const adjust=btn('继续调整','continue');
   adjust.onclick=()=>adjustResult(!!r.videos_pending);
@@ -416,25 +434,23 @@ function drawResult(){
   details.append(make('summary','','整理详情'),grid,note);
   main.append(details);
 
-  fetch(base+'highlights'+(byEvent?'?events=1':''),{cache:'no-store'}).then(response=>{
-    if(response.ok)return response.json();
-  }).then(data=>{
-    if(!data||!actions.isConnected)return;
-    const count=data.events.reduce((total,event)=>total+event.tiles.length,0);
-    if(count){
-      nextStep.textContent=`有 ${count} 项精选素材可预览，勾选后可导出或成片。`;
+  resultLibraryCount(byEvent).then(count=>{
+    if(!actions.isConnected)return;
+    if(count!==0){
+      nextStep.textContent=count===null?'暂时无法读取精选素材。可打开素材库重试。':
+        `有 ${count} 项精选素材可预览，勾选后可导出或成片。`;
+      library.hidden=false;
       return;
     }
     nextStep.textContent='当前没有可用的精选素材。';
-    library.remove();
     if(pending.length){
       adjust.classList.add('primary');
     }else{
+      const restoreFocus=document.activeElement===folder;
       folder.classList.replace('result-folder','primary');
       actions.prepend(folder);
+      if(restoreFocus)folder.focus({preventScroll:true});
     }
-  }).catch(()=>{
-    // Keep the library entry available so its own screen can retry.
   });
 }
 function drawMediaResult(){main.replaceChildren();title('截图与视频','动态实况请在对应照片卡片打开。类型不明确的视频仍在原位。');let b=make('div','bar');let back=make('button','','返回整理结果');back.onclick=drawResult;const adjust=btn('继续调整','continue',true);
