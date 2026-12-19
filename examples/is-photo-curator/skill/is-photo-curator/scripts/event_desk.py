@@ -178,17 +178,32 @@ def candidates(data):
     return found
 
 
+def clip_groups(plan):
+    """Preview-only events stay out of the selectable scene partition."""
+    groups = plan.get('clip_events', [])
+    if not isinstance(groups, list):
+        raise ValueError('短片事件列表无效。')
+    for group in groups:
+        if (not isinstance(group, dict) or set(group) != {'title', 'related'}
+                or not isinstance(group['title'], str) or not 0 < len(group['title'].strip()) <= 100
+                or not isinstance(group['related'], list) or not group['related']):
+            raise ValueError('短片事件需要标题和至少一条关联短片。')
+    return groups
+
+
 def related(events, eligible, media, strict=False):
     used=set()
     for e in events:
         links=e.get('related',[])
         if not isinstance(links,list):
             raise ValueError('关联短片清单无效。')
-        day=media[e['scenes'][0]['ids'][0]]['day']
+        day = media[e['scenes'][0]['ids'][0]]['day'] if e.get('scenes') else None
         result=[]
         for link in links:
             key = link.get('id') if isinstance(link,dict) else None
             clip = eligible.get(key) if isinstance(key, str) else None
+            if clip and day is None:
+                day = clip['day']
             if (not clip or day == UNKNOWN or clip['day']!=day or clip['id'] in used or link.get('sha')!=clip['sha']
                     or not isinstance(link.get('title'),str) or not 0<len(link['title'].strip())<=100):
                 if strict:
@@ -196,6 +211,8 @@ def related(events, eligible, media, strict=False):
                 continue
             used.add(clip['id'])
             scene=dict(ids=[],short_id=clip['id'],time=clip['time'],title=link['title'],advice='')
+            if link.get('manual') is True:
+                scene['manual'] = True
             # A reviewed suggestion can be played without moving or classifying the source.
             if 'advice' in link or 'pick' in link:
                 reason, pick = link.get('advice'), link.get('pick')
@@ -218,7 +235,7 @@ def related(events, eligible, media, strict=False):
 def review_clips(plan, eligible, media):
     """Every candidate needs one current, explicit decision. Never change filing eligibility."""
     linked = set()
-    for scenes in related(plan['events'], eligible, media, strict=True):
+    for scenes in related(plan['events'] + clip_groups(plan), eligible, media, strict=True):
         for scene in scenes:
             if not scene['advice']:
                 raise ValueError('每条关联短片都需要说明画面依据。')
@@ -260,7 +277,22 @@ def build(data, view):
     videos = {i['id']: i for i in view.get('items', [])}
     results = []
     eligible = candidates(data)
-    for e,linked in zip(events, related(events, eligible, media)):
+    groups = events + (clip_groups(plan) if curated else [])
+    for index, (e,linked) in enumerate(zip(groups, related(groups, eligible, media))):
+        if not e.get('scenes'):
+            if not linked:
+                continue
+            linked.sort(key=lambda s: s['time'])
+            keys = [s['short_id'] for s in linked]
+            identity = digest(['shorts', sorted((k, eligible[k]['sha']) for k in keys)])[:24]
+            revision = digest([identity, linked])
+            old = progress.get(identity, {})
+            results.append(dict(plan_index=index, key=identity, revision=revision, day=eligible[keys[0]]['day'],
+                                status=old.get('status','new') if old.get('revision') == revision else 'new',
+                                start=linked[0]['time'], end=linked[-1]['time'], related_count=len(keys),
+                                title=e['title'], daily=False, summary='', idea='', cover=keys[0],
+                                scenes=linked, photos=0, videos=0, clips_only=True))
+            continue
         scenes = []
         for s in e['scenes']:
             ids = sorted(s['ids'], key=lambda k: order(media,k))
@@ -286,7 +318,7 @@ def build(data, view):
         status = old.get('status','new')
         if status == 'done' and old.get('revision') != revision:
             status = 'active'
-        results.append(dict(key=identity,revision=revision,status=status,day=media[keys[0]]['day'],
+        results.append(dict(plan_index=index,key=identity,revision=revision,status=status,day=media[keys[0]]['day'],
                             start=scenes[0]['time'],end=max([media[i]['time'] for i in keys]+[x['time'] for x in linked]),
                             related_count=len(linked),
                             title=e['title'],summary=e.get('summary',''),idea=e.get('idea',''),
@@ -294,9 +326,23 @@ def build(data, view):
                             photos=len(stills),videos=len(clips)))
     results.sort(key=lambda r:(r['day'],r['daily'],r['start']))
     holds = verified_holds(plan, eligible, media) if curated else None
-    return dict(events=results,media=media,extras=extras,inventory=inventory,curated=curated,
-                clip_holds=holds or {},
-                token=digest([inventory,results,extras,data.get('archive_kept_photos'),
+    linked_ids = {s['short_id'] for e in results for s in e['scenes'] if 'short_id' in s}
+    independent = sum(e['videos'] for e in results)
+    unresolved = set(extras.get('video_unverified', [])) - linked_ids
+    reasons = {}
+    for item in data['items']:
+        key = item['id']
+        if key in unresolved:
+            reasons[key] = ((holds or {}).get(key) or
+                            ('等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'))
+    # Include protected, unresolved files in the denominator so gaps remain visible.
+    grouped = independent + len(linked_ids)
+    coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved))
+    return dict(can_assign=holds is not None and plan.get('rechecked') is True,
+                events=results,media=media,extras=extras,inventory=inventory,curated=curated,
+                clip_holds=holds or {}, clip_reasons=reasons, coverage=coverage,
+                assignable={key:c['day'] for key,c in eligible.items() if c['day']!=UNKNOWN},
+                token=digest([inventory,results,extras,eligible,reasons,plan.get('rechecked'),data.get('archive_kept_photos'),
                               data.get('status'),view.get('revision'),view.get('status')]))
 
 
@@ -490,6 +536,46 @@ def preview(ident):
     return preview_media.cached(source,sha,'play.mp4',lambda temp:preview_media.encode(source,temp))
 
 
+def assign_clip(data, payload):
+    """Change association only, under the desk writer lock. Never change file type or selection."""
+    if data.get('status') not in vr.EDITABLE:
+        raise ValueError('当前不能调整事件。')
+    view = build(data, vr.mixed_view(data))
+    key = payload.get('id')
+    if (not view['can_assign'] or view['token'] != payload.get('token')
+            or not isinstance(key, str) or key not in view['clip_holds']):
+        raise ValueError('短片或分组已变化，请刷新后再试。')
+    item = next(i for i in data['items'] if i['id'] == key)
+    if not vr.source_current(item) or journal.digest(Path(item['path'])) != item.get('sha256'):
+        raise ValueError('短片已改变，请重新扫描。')
+    plan = local(PLAN)
+    hold = next(r for r in plan['unmatched'] if r['id'] == key)
+    if payload.get('action') == 'keep':
+        hold['reason'] = '已选择保持独立'
+    else:
+        day = view['assignable'].get(key)
+        if not day:
+            raise ValueError('需要可靠的拍摄日期才能关联。')
+        if payload.get('action') == 'new':
+            title = payload.get('title')
+            if not isinstance(title, str) or not 0 < len(title.strip()) <= 100:
+                raise ValueError('请填写 100 字以内的事件名。')
+            group = dict(title=title.strip(), related=[])
+            plan.setdefault('clip_events', []).append(group)
+        elif payload.get('action') == 'link':
+            event = next((e for e in view['events'] if e['key'] == payload.get('event') and e['day'] == day), None)
+            if not event:
+                raise ValueError('请选择同一天的事件。')
+            group = (plan['events'] + clip_groups(plan))[event['plan_index']]
+        else:
+            raise ValueError('请选择短片归属。')
+        group.setdefault('related', []).append(dict(id=key, sha=hold['sha'], title='手动关联的短片',
+                                                   advice='由你指定所属事件', manual=True))
+        plan['unmatched'].remove(hold)
+    save_plan(data, view['media'], plan)
+    return {'saved': True}
+
+
 def mark(data, payload):
     if data.get('status') not in vr.EDITABLE or payload.get('status') not in ('done','later','active'):
         raise ValueError('当前不能保存事件进度。')
@@ -549,13 +635,14 @@ def library(data, records):
     return events
 
 
-def save_plan(data, media, plan):
+def save_plan(data, media, plan, *, rechecked=True):
     if data['status'] not in vr.EDITABLE or plan.get('inventory')!=digest(media):
         raise ValueError('素材已改变或正在整理，请重新核对。')
     validate(plan.get('events'),media)
     review_clips(plan, candidates(data), media)
     local(PLAN)
     journal.save(PLAN,dict(inventory=plan['inventory'],events=plan['events'],
+                           clip_events=clip_groups(plan), rechecked=rechecked,
                            unmatched=plan.get('unmatched', [])))
 
 

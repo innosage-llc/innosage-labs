@@ -27,16 +27,48 @@ def fingerprint(path):
     return h.hexdigest()
 
 
+def header_excludes_motion_pair(path):
+    """Inspect QuickTime track keys ffprobe may omit, without reading the video payload."""
+    try:
+        with path.open('rb') as source:
+            size = os.fstat(source.fileno()).st_size
+            for _ in range(128):
+                offset = source.tell()
+                header = source.read(8)
+                if len(header) != 8:
+                    break
+                length = int.from_bytes(header[:4], 'big')
+                if length == 1:
+                    length = int.from_bytes(source.read(8), 'big')
+                remaining = offset + length - source.tell()
+                if remaining < 0 or offset + length > size:
+                    break
+                if header[4:] == b'moov':
+                    if not 0 < remaining <= 8 * 1024**2:
+                        break
+                    keys = source.read(remaining).lower()
+                    return (len(keys) == remaining and b'still-image-time' not in keys
+                            and b'com.apple.quicktime.content.identifier' not in keys)
+                source.seek(offset + length)
+    except OSError:
+        pass
+    return False
+
+
 def video_metadata(path):
     result = run_media_process(
         ['ffprobe', '-v', 'error', '-show_entries',
-         'format=duration:format_tags:stream=codec_type:stream_disposition=attached_pic',
+         'format=duration:format_tags:stream=codec_type,codec_tag_string:stream_disposition=attached_pic',
          '-of', 'json', os.fspath(path)],
         check=True, capture_output=True, text=True, timeout=60,
     )
     data = json.loads(result.stdout)
     streams = data.get('streams', [])
+    audio = {s.get('codec_tag_string') for s in streams if s.get('codec_type') == 'audio'}
+    dual = {'mp4a','apac'} <= audio
     return dict(data.get('format', {}),
+                dual_camera_audio=dual,
+                motion_keys_clear=dual and header_excludes_motion_pair(Path(path)),
                 has_audio_stream=any(s.get('codec_type') == 'audio' for s in streams),
                 has_timed_metadata=any(s.get('codec_type') == 'data' for s in streams),
                 has_video_stream=any(
@@ -129,12 +161,22 @@ def identify_videos(items, recovered=None):
 
 def camera_recording(metadata, tags):
     """Require corroborating capture signals. An extension or timestamp alone is insufficient."""
-    if (not metadata.get('has_audio_stream') or metadata.get('has_timed_metadata') is not False
+    if (not metadata.get('has_audio_stream')
             or any('still-image-time' in k.lower() or 'live-photo' in k.lower() for k in tags)):
         return False
-    apple = (tags.get('com.apple.quicktime.make') == 'Apple'
-             and tags.get('com.apple.quicktime.model', '').startswith(('iPhone', 'iPad'))
-             and tags.get('com.apple.quicktime.full-frame-rate-playback-intent') in ('1', '1.000000'))
+    # Recent iPhone recordings can carry timed tracks alongside AAC and APAC.
+    # Keep ambiguous single-track clips and very short motion assets protected.
+    apple_device = (tags.get('com.apple.quicktime.make') == 'Apple'
+                    and tags.get('com.apple.quicktime.model', '').startswith(('iPhone', 'iPad')))
+    intent = tags.get('com.apple.quicktime.full-frame-rate-playback-intent')
+    if metadata.get('dual_camera_audio') and not metadata.get('motion_keys_clear'):
+        return False
+    dual = (apple_device and metadata.get('dual_camera_audio') is True
+            and intent in ('0','0.000000','1','1.000000')
+            and 4 < float(metadata['duration']) <= 15)
+    if metadata.get('has_timed_metadata') is not False and not dual:
+        return False
+    apple = apple_device and (dual or intent in ('1', '1.000000'))
     try:
         android = (bool(tags.get('com.android.version'))
                    and 0 < float(tags.get('com.android.capture.fps', 0)) < math.inf)

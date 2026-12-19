@@ -14,12 +14,20 @@ ACTIONS = {
 REPAIRS = ('preview', 'context', 'live_audio', 'stale_photo')
 
 
+def batch_identity(key, ids, pending):
+    identity = dict(requirement=key, ids=ids)
+    if key == 'events' and pending.get(key) == 'recheck':
+        identity['recheck'] = True
+    return identity
+
+
 def record_requirements(state, pending, final):
     claim = state.get('claim')
     if claim:
         key = claim['requirement']
         # A status read or a successful command alone cannot acknowledge a task.
-        if key not in pending or (claim['ids'] and not set(claim['ids']).intersection(pending[key])):
+        if (key not in pending or (claim['ids'] and not set(claim['ids']).intersection(pending[key]))
+                or (key == 'events' and claim != batch_identity(key, [], pending))):
             state.pop('claim')
             for field in ('begun','working','photo','clip'):
                 state.pop(field,None)
@@ -179,8 +187,10 @@ def claim(runtime, state, pending):
     batch = next_batch(runtime, pending, key)
     if result.get('independent_review') and key != 'finish':
         batch['instruction'] += ' Reinspect evidence. Write new judgments with the top-level review_token from curation-begin.'
+    if pending.get(key) == 'recheck':
+        batch['instruction'] = 'Second pass. Call curation-begin and review only the remaining clips with the new numbers.'
     prior = state.get('claim')
-    identity = dict(requirement=key, ids=batch.get('ids', []))
+    identity = batch_identity(key, batch.get('ids', []), pending)
     # Keep the original task number when a partial save narrows its sheet.
     same = bool(prior and prior['requirement']==key and set(identity['ids']) <= set(prior['ids']))
     if not same:

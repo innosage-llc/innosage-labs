@@ -147,3 +147,12 @@ html[data-events] #app{max-width:1400px;padding:26px 3.8% 115px}
 .ev-related-info .ev-advice{margin:12px 0;line-height:1.65}
 
 .ev-save-note{display:block;font-size:12px;color:#607166;font-weight:400;line-height:1.5;margin-top:2px}
+
+.ev-coverage{margin:12px 0 22px;font-size:14px;font-variant-numeric:tabular-nums}
+.ev-assign-cell{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:4px}
+.ev-assign-cell .ev-file{width:100%;overflow-wrap:anywhere}
+.ev-files .ev-assign-cell .ev-text{margin-left:0}
+.ev-assign select,.ev-assign input{box-sizing:border-box;width:100%;padding:10px;margin:0 0 14px;border:1px solid var(--line);border-radius:8px;font:inherit;color:inherit;background:white}
+.ev-assign p{overflow-wrap:anywhere}
+.ev-assign .ev-controls{justify-content:flex-end}
+.ev-extra{scroll-margin-top:90px}

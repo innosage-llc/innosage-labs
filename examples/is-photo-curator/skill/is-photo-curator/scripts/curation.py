@@ -308,16 +308,17 @@ def inspect(s, final=False):
             events.validate(groups,media)
             matched = events.scenes_reviewed(groups)
         holds = events.verified_holds(plan_data, shorts, media) if matched else None
-        matched = holds is not None
+        recheck = bool(holds) and not plan_data.get('rechecked')
+        matched = holds is not None and not recheck
         if matched and shorts:
             s['counts'].update(linked_clips=len(shorts)-len(holds), unmatched_clips=len(holds))
         if final and shorts and any(i['id'] in shorts and not vr.source_current(i) for i in data['items']):
             raise ValueError('短片已更改，请重新扫描后复核事件。')
         if not matched:
-            pending['events'] = True
+            pending['events'] = 'recheck' if recheck else True
         active = not (pending.keys()-{'events'})
         step(s,'events',int(matched),1,'ready' if matched else ('running' if active else 'waiting'),
-             (f'{len(groups)} 组' if matched else ('核对活动与场景' if active else '等待内容分组'))
+             (f'{len(groups)+len(events.clip_groups(plan_data))} 组' if matched else ('再次核对未归组短片' if recheck else '核对活动与场景' if active else '等待内容分组'))
              + (f' · 含 {len(shorts)} 条候选短片' if shorts else ''))
     if not pending and final and event_mode(s):
         events.build(data,view)
