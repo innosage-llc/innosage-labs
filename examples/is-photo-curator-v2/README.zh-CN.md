@@ -4,7 +4,9 @@
 
 **一个文件夹 · 一个工作台 · 正交视角与筛选 · 默认不移动原件。**
 
-Photo Curator v2（`is-photo-curator-v2`）是在 [Photo Curator v1](../is-photo-curator/README.zh-CN.md) 基础上全新设计的统一工作台，彻底消除「经典版 / 分别筛选 / 事件整理 Beta」多模式割裂、双视频播放器、`完成本组` 阻塞素材库，以及移动原件后必须点「一键还原」才能继续调整的负担。
+Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill 名 **`is-photo-curator`**）是在 [Photo Curator v1](../is-photo-curator/README.zh-CN.md) 基础上全新设计的统一工作台，彻底消除「经典版 / 分别筛选 / 事件整理 Beta」多模式割裂、双视频播放器、`完成本组` 阻塞素材库，以及移动原件后必须点「一键还原」才能继续调整的负担。
+
+通过本目录安装会**直接原地安装或升级 `$is-photo-curator`**，不会在 Codex/ChatGPT 中留下两个互相抢触发的重复 Skill；如果旧目录仍有未完成的 v1 整理轮次，仍可通过该目录自带的 `一键还原.command`（Windows 为 `.cmd`）随时还原。
 
 - **产品与 UX 规范**：[docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
 - **Penpot 设计稿**：`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`
@@ -36,14 +38,14 @@ Photo Curator v2（`is-photo-curator-v2`）是在 [Photo Curator v1](../is-photo
 在存放照片的电脑上打开对话，复制并发送以下完整指令（这是发给 AI 的指令，不是终端命令）：
 
 ~~~text
-请按照以下指南在当前电脑上安装或更新 Photo Curator v2（is-photo-curator-v2），验证安装成功后用中文展示使用菜单。
+请按照以下指南在当前电脑上安装或升级 Photo Curator v2（Skill 名：is-photo-curator），验证安装成功后用中文展示使用菜单。
 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator-v2/llms.txt
 ~~~
 
 ### 本地直接打开（从仓库克隆目录）
 
 ```bash
-python3 -B examples/is-photo-curator-v2/skill/is-photo-curator-v2/scripts/workspace.py \
+python3 -B examples/is-photo-curator-v2/skill/is-photo-curator/scripts/workspace.py \
   --root /path/to/your-photo-folder open
 ```
 
@@ -61,4 +63,4 @@ python3 -B examples/is-photo-curator-v2/skill/is-photo-curator-v2/scripts/worksp
 python3 -B -m unittest discover -s tests -v
 ```
 
-测试范围与平台说明见 [tests/README.md](tests/README.md) 和 [skill/is-photo-curator-v2/references/features-and-tests.md](skill/is-photo-curator-v2/references/features-and-tests.md)。
+测试范围与平台说明见 [tests/README.md](tests/README.md) 和 [skill/is-photo-curator/references/features-and-tests.md](skill/is-photo-curator/references/features-and-tests.md)。

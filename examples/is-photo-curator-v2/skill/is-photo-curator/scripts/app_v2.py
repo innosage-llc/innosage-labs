@@ -122,6 +122,7 @@ def build_workbench_payload():
 
     raw_video_view = video_api().mixed_view(data)
     cleanup_plan = cleanup.plan(data, raw_video_view, include_tidy=False)
+    cleanup_plan_tidy = cleanup.plan(data, raw_video_view, include_tidy=True)
     desk = event_desk.desk(data)
     video_desk = desk.get('video') or {'items': [], 'groups': [], 'status': 'empty'}
     video_desk['preparation'] = video_jobs.status()
@@ -252,6 +253,7 @@ def build_workbench_payload():
         },
         'cleanup': {
             'token': cleanup_plan['token'],
+            'token_with_tidy': cleanup_plan_tidy['token'],
             'discard_primary_count': cleanup_plan['discard_primary_count'],
             'discard_file_count': cleanup_plan['discard_file_count'],
             'discard_bytes': cleanup_plan['discard_bytes'],
@@ -751,11 +753,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action == 'cleanup':
                     mode = payload.get('mode', 'trash')
                     include_tidy = bool(payload.get('include_tidy', False))
+                    req_token = payload.get('token')
+                    if not isinstance(req_token, str) or not req_token:
+                        return self.respond(409, {'error': '清理摘要缺少校验令牌，请刷新后重试。'})
                     view = video_api().mixed_view(data)
                     result = cleanup.execute(
                         HERE, data, view,
                         mode=mode, include_tidy=include_tidy,
-                        token=payload.get('token'),
+                        token=req_token,
                     )
                     journal.save(STATE, data)
                     return self.respond(200, result)

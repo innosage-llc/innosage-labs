@@ -104,13 +104,13 @@ addEventListener('DOMContentLoaded', () => {
   const copy = (label, message) => button(label, async e => {
     const b = e.currentTarget;
     try {
-      await navigator.clipboard.writeText('$is-photo-curator-v2 ' + message);
+      await navigator.clipboard.writeText('$is-photo-curator ' + message);
       b.textContent = t('已复制，请粘贴到对话', 'Copied. Paste in chat');
       window.pcDiagnostics?.record('copied');
     } catch {
       const field = el('textarea');
       field.readOnly = true;
-      field.value = '$is-photo-curator-v2 ' + message;
+      field.value = '$is-photo-curator ' + message;
       b.replaceWith(field); field.focus(); field.select();
     }
   }, 'rh-action');

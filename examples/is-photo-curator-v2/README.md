@@ -4,7 +4,9 @@
 
 **One Folder. One Workbench. Orthogonal Lenses & Filters. Non-Destructive by Default.**
 
-Photo Curator v2 (`is-photo-curator-v2`) is a clean-slate redesign of [Photo Curator v1](../is-photo-curator/README.md) that eliminates competing modes ("Classic" vs. "Split" vs. "Event Beta"), redundant video players, mandatory event-completion locks, and the `待删除` / `一键还原` filing trap.
+Photo Curator v2 (example `examples/is-photo-curator-v2/`, canonical skill name **`is-photo-curator`**) is a clean-slate redesign of [Photo Curator v1](../is-photo-curator/README.md) that eliminates competing modes ("Classic" vs. "Split" vs. "Event Beta"), redundant video players, mandatory event-completion locks, and the `待删除` / `一键还原` filing trap.
+
+Installing from this example **installs or upgrades `$is-photo-curator` in place** so you keep one canonical skill without duplicate triggers. Any folder with an unfinished legacy v1 round stays recoverable via its local `一键还原.command` (or `.cmd`) launcher.
 
 - **Design Spec**: [docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
 - **Design System & Wireframes**: Penpot (`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`)
@@ -36,14 +38,14 @@ Photo Curator v2 (`is-photo-curator-v2`) is a clean-slate redesign of [Photo Cur
 Copy this prompt into a chat on the computer holding your photos:
 
 ~~~text
-Follow the guide below to install or update Photo Curator v2 (is-photo-curator-v2) on this computer. Verify the installation and show me the menu in English.
+Follow the guide below to install or upgrade Photo Curator v2 (skill: is-photo-curator) on this computer. Verify the installation and show me the menu in English.
 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator-v2/llms.txt
 ~~~
 
 ### Manual Local Launch (From a Cloned Checkout)
 
 ```bash
-python3 -B examples/is-photo-curator-v2/skill/is-photo-curator-v2/scripts/workspace.py \
+python3 -B examples/is-photo-curator-v2/skill/is-photo-curator/scripts/workspace.py \
   --root /path/to/your-photo-folder open
 ```
 
@@ -61,4 +63,4 @@ Run the automated test suite from `examples/is-photo-curator-v2/`:
 python3 -B -m unittest discover -s tests -v
 ```
 
-See [tests/README.md](tests/README.md) and [skill/is-photo-curator-v2/references/features-and-tests.md](skill/is-photo-curator-v2/references/features-and-tests.md) for what is verified and platform boundaries.
+See [tests/README.md](tests/README.md) and [skill/is-photo-curator/references/features-and-tests.md](skill/is-photo-curator/references/features-and-tests.md) for what is verified and platform boundaries.

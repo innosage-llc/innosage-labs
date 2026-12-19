@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[1]
-SKILL_DIR = EXAMPLE_DIR / 'skill' / 'is-photo-curator-v2'
+SKILL_DIR = EXAMPLE_DIR / 'skill' / 'is-photo-curator'
 
 
 class TestV2SetupAndManifest(unittest.TestCase):
@@ -59,14 +59,14 @@ class TestV2SetupAndManifest(unittest.TestCase):
 
     def test_skill_md_bilingual_five_option_menu(self):
         text = (SKILL_DIR / 'SKILL.md').read_text(encoding='utf-8')
-        self.assertIn('name: is-photo-curator-v2', text)
+        self.assertIn('name: is-photo-curator\n', text)
         for zh in ('1. 智能筛选文件夹（默认）', '2. 仅快速筛选照片', '3. 仅打开工作台', '4. 功能与验证情况', '5. 更新 Skill / 查看版本'):
             self.assertIn(zh, text)
         for en in ('1. Smart folder review (Default)', '2. Fast photos-only review', '3. Open workbench only', '4. Features and test status', '5. Update skill / check version'):
             self.assertIn(en, text)
         self.assertNotIn('事件整理 Beta', text)
 
-    def test_setup_sh_plan_install_reuse_and_tamper_detection(self):
+    def test_setup_sh_install_upgrade_from_v1_reuse_and_tamper_detection(self):
         with tempfile.TemporaryDirectory(prefix='pc-v2-setup-') as tmp:
             repo = Path(tmp) / 'repo'
             ex = repo / 'examples' / 'is-photo-curator-v2'
@@ -79,17 +79,30 @@ class TestV2SetupAndManifest(unittest.TestCase):
             rev = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
 
             skills_dir = Path(tmp) / 'skills'
+            target = skills_dir / 'is-photo-curator'
             setup = ex / 'setup.sh'
 
-            # 1. Plan install
+            # 0. Simulate an existing managed v1 install at ~/.agents/skills/is-photo-curator
+            target.mkdir(parents=True)
+            (target / 'SKILL.md').write_text('---\nname: is-photo-curator\n---\nv1 legacy\n', encoding='utf-8')
+            v1_blob = subprocess.check_output(
+                ['git', 'hash-object', '--no-filters', str(target / 'SKILL.md')], text=True,
+            ).strip()
+            v1_hash = subprocess.check_output(
+                ['git', 'hash-object', '--stdin'],
+                input=b'./SKILL.md\x00' + v1_blob.encode('ascii') + b'\n',
+            ).decode('ascii').strip()
+            (target / '.innosage-labs-revision').write_text('0' * 40 + '\n' + v1_hash + '\n', encoding='utf-8')
+
+            # 1. Plan upgrades managed v1 in place to v2 canonical skill
             plan_out = subprocess.check_output(
                 ['bash', str(setup), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
                 text=True,
             )
-            self.assertIn('Action: install', plan_out)
+            self.assertIn('Action: update', plan_out)
             token = re.search(r'PLAN ([0-9a-f]{40})', plan_out).group(1)
 
-            # 2. Execute install
+            # 2. Execute upgrade
             env = dict(os.environ, LC_ALL='zh_CN.UTF-8')
             install_out = subprocess.check_output(
                 ['bash', str(setup), '--revision', rev, '--expect-plan', token, '--skills-dir', str(skills_dir)],
@@ -97,7 +110,8 @@ class TestV2SetupAndManifest(unittest.TestCase):
             )
             self.assertIn('Verified', install_out)
             self.assertIn('1. 智能筛选文件夹（默认）', install_out)
-            self.assertTrue((skills_dir / 'is-photo-curator-v2' / 'SKILL.md').is_file())
+            self.assertTrue((target / 'SKILL.md').is_file())
+            self.assertTrue((target / 'assets' / 'workbench.html').is_file())
 
             # 3. Re-plan reports reuse
             reuse_out = subprocess.check_output(
@@ -107,7 +121,7 @@ class TestV2SetupAndManifest(unittest.TestCase):
             self.assertIn('Action: reuse', reuse_out)
 
             # 4. Local edit is caught and blocked
-            (skills_dir / 'is-photo-curator-v2' / 'SKILL.md').write_text('tampered\n', encoding='utf-8')
+            (target / 'SKILL.md').write_text('tampered\n', encoding='utf-8')
             res = subprocess.run(
                 ['bash', str(setup), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
                 capture_output=True, text=True,

@@ -1,4 +1,4 @@
-# Platform Prerequisites & Runtime Details (`is-photo-curator-v2`)
+# Platform Prerequisites & Runtime Details (Photo Curator v2 / `is-photo-curator`)
 
 ## macOS (Recommended)
 - macOS with Apple Command Line Tools (`swiftc`) and `/usr/bin/python3` (or Homebrew `python3`).
@@ -13,5 +13,5 @@
 - Git Bash is required to run `setup.sh` when installing from `innosage-labs`.
 
 ## ChatGPT Web + Desktop Commander
-- Package the complete `skill/is-photo-curator-v2/` directory as `is-photo-curator-v2.zip` with `is-photo-curator-v2/` as the top-level directory.
+- Package the complete `skill/is-photo-curator/` directory as `is-photo-curator.zip` with `is-photo-curator/` as the top-level directory.
 - Authorize the local media folder through Desktop Commander when running `workspace.py`.

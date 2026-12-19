@@ -154,20 +154,6 @@ def default_events(data, media):
         scenes.sort(key=lambda s: min(order(media, i) for i in s['ids']))
         daily, block, end, last_gps = [], [], None, None
 
-        def flush():
-            count = sum(len(s['ids']) for s in block)
-            if day != UNKNOWN and (count >= 5 or (count >= 2 and any(_scene_gps(s, media) for s in block))) and len(block) >= 1:
-                # Only promote smaller (<5) clusters to named events if multiple GPS-distinct blocks exist on this day
-                if count >= 5 and len(block) > 1:
-                    clock = media[block[0]['ids'][0]]['time'][:5]
-                    result.append(dict(title=(clock + ' 拍摄记录').strip(), scenes=block, daily=False))
-                    return
-                if count >= 2 and last_gps is not None:
-                    clock = media[block[0]['ids'][0]]['time'][:5]
-                    result.append(dict(title=(clock + ' 拍摄记录').strip(), scenes=block, daily=False))
-                    return
-            daily.extend(block)
-
         # Check if this day actually has >1km GPS separation before promoting small GPS blocks
         day_coords = [_scene_gps(s, media) for s in scenes]
         day_coords = [c for c in day_coords if c is not None]

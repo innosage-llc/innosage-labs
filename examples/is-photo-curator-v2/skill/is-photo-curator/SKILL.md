@@ -1,7 +1,7 @@
 ---
-name: is-photo-curator-v2
+name: is-photo-curator
 description: >
-  Unified local Photo Curator v2 workbench for photos, Live Photos, and videos.
+  Photo Curator v2 unified local workbench for photos, Live Photos, and videos.
   Start or resume smart folder review with 1 (auto-adapts to photos, videos, or mixed events)
   or 2 (fast photos-only review). Say "只打开" or "open only" to browse without new AI review.
   Browse by Event, Similar & Duplicates, or Timeline combined with All / Photos / Videos / Other
@@ -9,7 +9,7 @@ description: >
   disk cleanup (OS Trash or deletable outbox folder) while keeping retained originals in place.
 ---
 
-# Photo Curator v2 (`is-photo-curator-v2`)
+# Photo Curator v2 (`is-photo-curator`)
 
 One Folder. One Workbench. Orthogonal Lenses & Filters. Non-Destructive by Default.
 

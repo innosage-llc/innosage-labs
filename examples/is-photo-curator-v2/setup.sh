@@ -2,12 +2,12 @@
 set -euo pipefail
 
 fail() {
-    printf 'is-photo-curator-v2 setup: %s\n' "$*" >&2
+    printf 'is-photo-curator (v2) setup: %s\n' "$*" >&2
     exit 1
 }
 
 example_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
-source_dir="$example_dir/skill/is-photo-curator-v2"
+source_dir="$example_dir/skill/is-photo-curator"
 receipt=.innosage-labs-revision
 revision=
 plan_only=false
@@ -35,7 +35,7 @@ if [ "$plan_only" = false ] && [ -z "$expected_plan" ]; then
     fail 'Run --plan first and pass its token with --expect-plan.'
 fi
 
-target="$skills_dir/is-photo-curator-v2"
+target="$skills_dir/is-photo-curator"
 checkout="$(git -C "$example_dir" rev-parse HEAD)"
 [ "$checkout" = "$revision" ] || fail 'Pass the full revision of the reviewed checkout with --revision.'
 [ -z "$(git -C "$example_dir" status --porcelain --untracked-files=all -- .)" ] ||
@@ -87,7 +87,7 @@ if [ "$plan_only" = true ]; then
 fi
 [ "$expected_plan" = "$plan" ] || fail 'The plan changed. Review a fresh plan.'
 mkdir -p -- "$skills_dir"
-lock="$skills_dir/.is-photo-curator-v2.lock"
+lock="$skills_dir/.is-photo-curator.lock"
 mkdir -- "$lock" 2>/dev/null || fail "Another setup may be running. Check $lock."
 
 stage=
@@ -110,7 +110,7 @@ trap 'exit 1' HUP INT TERM
 inspect_target
 [ "$expected_plan" = "$plan" ] || fail 'The plan changed. Review a fresh plan.'
 if [ "$action" != reuse ]; then
-    stage="$(mktemp -d "$skills_dir/.is-photo-curator-v2.XXXXXX")"
+    stage="$(mktemp -d "$skills_dir/.is-photo-curator.XXXXXX")"
     cp -R -- "$source_dir" "$stage/next"
     [ "$(fingerprint "$stage/next")" = "$source_hash" ] ||
         fail 'The staged files differ from the reviewed checkout.'

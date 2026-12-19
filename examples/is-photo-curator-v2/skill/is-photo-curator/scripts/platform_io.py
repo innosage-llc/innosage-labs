@@ -128,8 +128,9 @@ def active_v1_round(root):
             continue
         status = data.get('status')
         if data.get('current_round') or status in ('organized', 'organizing', 'restoring', 'auditing', 'operation_failed'):
-            return ('此文件夹仍有旧版 Photo Curator (v1) 的未完成整理/归档记录。'
-                    '为避免跨版本冲突，请先在旧版工作台完成调整或点击「一键还原」，再在 v2 中执行清理。')
+            launcher = '一键还原.cmd' if WINDOWS else '一键还原.command'
+            return (f'此文件夹仍有旧版 Photo Curator (v1) 的未完成整理/归档记录。'
+                    f'为避免跨版本冲突，请先双击目录中的「{launcher}」（或在旧版工作台完成调整），再在 v2 中执行清理。')
     return None
 
 

@@ -38,7 +38,16 @@
   const btn = (label, cls, onClick) => {
     const b = el('button', cls, label);
     b.type = 'button';
-    b.addEventListener('click', onClick);
+    b.addEventListener('click', (e) => {
+      try {
+        const res = onClick(e);
+        if (res && typeof res.catch === 'function') {
+          res.catch((err) => showToast(err?.message || '操作未保存，请刷新重试。'));
+        }
+      } catch (err) {
+        showToast(err?.message || '操作未保存，请刷新重试。');
+      }
+    });
     return b;
   };
   const fmtBytes = (bytes) => {
@@ -428,11 +437,10 @@
       errBox.hidden = true;
       confirmBtn.textContent = '正在执行清理…';
       try {
-        // Re-fetch token if tidy toggled so token matches exact server plan
         const res = await postJson('cleanup', {
           mode,
           include_tidy: includeTidy,
-          token: includeTidy ? undefined : cl.token,
+          token: includeTidy ? cl.token_with_tidy : cl.token,
         });
         dlg.close();
         await load(true);
@@ -637,8 +645,12 @@
     chk.setAttribute('aria-label', chk.title);
     chk.addEventListener('click', async (e) => {
       e.stopPropagation();
-      await postJson('selection', { id: item.id, selection: st !== 'keep' });
-      await load(true);
+      try {
+        await postJson('selection', { id: item.id, selection: st !== 'keep' });
+        await load(true);
+      } catch (err) {
+        showToast(err?.message || '操作未保存，请刷新重试。');
+      }
     });
     thumb.append(chk);
 
@@ -1573,9 +1585,14 @@
             const payload = val === 'keep'
               ? { id, action: 'keep', token: model.token }
               : { id, action: 'link', event: val.slice(5), token: model.token };
-            await postJson('event-clip', payload);
-            await load(true);
-            showToast('已更新短片事件归属。');
+            try {
+              await postJson('event-clip', payload);
+              await load(true);
+              showToast('已更新短片事件归属。');
+            } catch (err) {
+              sel.value = '';
+              showToast(err?.message || '操作未保存，请刷新重试。');
+            }
           });
           acts.append(sel);
         } else if (hasStream) {

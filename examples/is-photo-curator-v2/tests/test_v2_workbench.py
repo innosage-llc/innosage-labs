@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[1]
-SCRIPTS_DIR = EXAMPLE_DIR / 'skill' / 'is-photo-curator-v2' / 'scripts'
+SCRIPTS_DIR = EXAMPLE_DIR / 'skill' / 'is-photo-curator' / 'scripts'
 
 
 def write_synthetic_jpeg(path, *, width=32, height=24, seed=1):
@@ -297,6 +297,13 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             code, _ = post_json('selection', {'id': p2['id'], 'selection': True}, with_origin=False)
             self.assertEqual(code, 403)
 
+            # 6b. Cleanup requires valid token (both with and without tidy)
+            self.assertTrue(wb3['cleanup']['token'])
+            self.assertTrue(wb3['cleanup']['token_with_tidy'])
+            code, err = post_json('cleanup', {'mode': 'folder', 'include_tidy': True})
+            self.assertEqual(code, 409)
+            self.assertIn('令牌', err['error'])
+
             # 7. Active legacy v1 .photo-curator round guard blocks cleanup cleanly
             v1_dir = self.root / '.photo-curator'
             v1_dir.mkdir()
@@ -305,7 +312,9 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             }), encoding='utf-8')
             _, wb_guard = get_json('workbench')
             self.assertTrue(wb_guard['v1_guard'])
-            code, err = post_json('cleanup', {'mode': 'folder', 'include_tidy': False})
+            code, err = post_json('cleanup', {
+                'mode': 'folder', 'include_tidy': False, 'token': wb_guard['cleanup']['token'],
+            })
             self.assertEqual(code, 409)
             self.assertIn('旧版', err['error'])
         finally:

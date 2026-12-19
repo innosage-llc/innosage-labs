@@ -58,7 +58,7 @@ def inventory(roots, progress=None):
                 p = Path(parent, name)
                 if is_exported_excerpt(root, p):
                     continue
-                if name.startswith('.') or (Path(parent) == root and name in ('照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd')):
+                if name.startswith('.') or (Path(parent) == root and name in ('选片台.command', '选片台.cmd', '照片审核台.command', '一键还原.command', '照片审核台.cmd', '一键还原.cmd')):
                     continue
                 if p.is_symlink():
                     files.append({'path': str(p), 'type': 'symlink', 'target': os.readlink(p)})
