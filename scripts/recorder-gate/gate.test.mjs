@@ -477,7 +477,7 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
     });
   };
   const counts = {
-    'ai-cmo-workbench': 1, 'is-clean-my-mac': 1, 'is-photo-curator': 1,
+    'ai-cmo-workbench': 1, 'is-clean-my-mac': 1, 'is-penpot-studio': 1, 'is-photo-curator': 1,
     'studio-workspace': 3, 'tibo-reset-post-generator': 1,
   };
   for (const [owner, count] of Object.entries(counts)) {
@@ -488,6 +488,9 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   }
   assert.equal(check(['examples/README.md']).commands.length, 1);
   assert.equal(check(['README.md']).commands.length, 1);
+  const studio = check(['examples/is-penpot-studio/skill/is-penpot-studio/scripts/app-snapshot.mjs']);
+  assert.equal(studio.commands[1].command, process.execPath);
+  assert.deepEqual(studio.commands[1].args, ['--test', 'connections.test.mjs', 'ios-snapshot.test.mjs', 'setup.test.mjs']);
   const curator = check(['examples/is-photo-curator/README.md']);
   assert.equal(curator.commands[1].command, 'python3');
   assert.deepEqual(curator.commands[1].args, ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v']);

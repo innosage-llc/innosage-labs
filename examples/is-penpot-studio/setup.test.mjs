@@ -57,17 +57,18 @@ test('installs the whole skill, shows both menus and reuses an unchanged copy', 
   const en = run(0, '--verify')
   for (const [output, doc] of [[zh, 'README.zh-CN.md'], [en, 'README.md']]) {
     const choices = output.match(/^\d+\. .+$/gm)
-    assert.equal(choices.length, 11)
+    assert.equal(choices.length, 12)
     assert.match(choices[7], /^8\. (Capture an iOS app in Penpot|将 iOS 应用界面快照导入 Penpot)$/)
     assert.match(choices[8], /^9\. (Capture an Android app in Penpot|将 Android 应用界面快照导入 Penpot)$/)
     assert.match(choices[9], /^10\. (Learn the Studio workflow with Field Notes|用 Field Notes 学习快照与设计提案)$/)
     assert.match(choices[10], /^11\. (Design an app or feature|设计应用或功能)$/)
+    assert.match(choices[11], /^12\. (Capture fixture-driven web app states in Penpot|将测试数据驱动的网页应用状态导入 Penpot)$/)
     assert.ok(read(join(import.meta.dirname, doc)).includes(choices.join('\n')))
   }
   for (const file of [
     'SKILL.md', 'agents/openai.yaml', 'references/android-snapshot.md', 'references/canvas.md', 'references/connections.md',
     'references/app-design.md', 'references/field-notes.md', 'references/first-feature.md',
-    'references/ios-snapshot.md', 'references/recorder.md',
+    'references/ios-snapshot.md', 'references/recorder.md', 'references/web-snapshot.md',
     'scripts/app-snapshot.mjs', 'scripts/assert-design-page.js', 'scripts/inspect-tab.js', 'scripts/ios-snapshot.mjs',
   ]) {
     assert.equal(read(join(target, file)), read(join(source, file)))

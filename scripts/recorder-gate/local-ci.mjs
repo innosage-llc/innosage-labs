@@ -36,6 +36,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
       check('npm', ['test'], cwd);
       check('npm', ['run', 'build'], cwd);
     }
+    if (owner === 'is-penpot-studio') check(process.execPath, ['--test', 'connections.test.mjs', 'ios-snapshot.test.mjs', 'setup.test.mjs'], join(source, 'examples', owner));
     if (owner === 'studio-workspace') npm(owner);
     if (owner === 'ai-cmo-workbench') check('bash', ['scripts/run-checks.sh'], join(source, 'examples', owner));
     if (['is-photo-curator', 'tibo-reset-post-generator'].includes(owner)) {

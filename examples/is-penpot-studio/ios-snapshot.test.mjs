@@ -274,7 +274,7 @@ test('design writes reject a snapshot, a stale tab and a different file', () => 
   const check = guard(penpot)
   assert.equal(check(fileId, pageId, 'runtime-page'), page)
   assert.throws(() => check(fileId, pageId, pageId), /feature design page/)
-  for (const [platform, label] of [['ios', 'iOS'], ['android', 'Android']]) {
+  for (const [platform, label] of [['ios', 'iOS'], ['android', 'Android'], ['web', 'Web']]) {
     page.name = label + ' · Latest main'
     assert.throws(() => check(fileId, pageId), /feature design page/)
     page.name = 'Retitled snapshot page'
@@ -287,4 +287,31 @@ test('design writes reject a snapshot, a stale tab and a different file', () => 
   }
   assert.throws(() => check(fileId, 'different-page'), /destination changed/)
   assert.throws(() => check('different-file', pageId), /destination changed/)
+})
+
+test('web bundles require fixture evidence and cannot overwrite native runtime pages', async t => {
+  const { spec, prepare, request } = sample(t)
+  spec.platform = 'web'
+  for (const name of ['iOS · Latest main', 'Android · Latest main']) {
+    spec.target.pageName = name
+    assert.throws(prepare, /platform must match/)
+  }
+  spec.target = {fileId, pageId, pageName:'Browser fixture'}
+  assert.throws(prepare, /fixture ID/)
+  spec.states[0].fixture = 'synthetic.notes'
+  assert.throws(prepare, /visible landmark/)
+  spec.states[0].landmark = 'No notes yet'
+  spec.scale = 0
+  assert.throws(prepare, /positive/)
+  spec.scale = 1.25
+  const bundle = prepare()
+  assert.equal(bundle.platform, 'web')
+  assert.equal(bundle.states[0].fixture, 'synthetic.notes')
+  assert.equal(bundle.states[0].landmark, 'No notes yet')
+  const preflight = request('00-preflight.js')
+  for (const platform of ['ios', 'android']) {
+    const p = {id: pageId, name: spec.target.pageName,
+      getSharedPluginData: (_, key) => key === platform + '-snapshot' ? '{}' : ''}
+    await assert.rejects(preflight({currentFile:{id:fileId}}, {getPageById:()=>p}, {}), /platform must match/)
+  }
 })

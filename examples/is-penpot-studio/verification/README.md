@@ -78,3 +78,27 @@ switch presets, then Tab to the slider and use Home and Right Arrow to reach
 1°. Check the focus ring and the angle readout. The mobile layout places the
 reveal button above the presets. The runtime keyboard order starts with the
 presets. Record the difference in the handoff.
+
+## Web workbench snapshots with Photo Curator
+
+On macOS or Windows, use Python 3.9+, ffmpeg, Node, a Playwright installation
+resolvable by Node, and installed Chrome. Run from this verification folder:
+
+```sh
+python3 -B capture-photo-curator.py /path/to/clean/innosage-labs /path/to/new/captures
+```
+
+For Windows use `py -3 -B` in place of `python3 -B`. The driver reuses Photo
+Curator's synthetic EventDesk fixture: two colored stills, on separate days.
+It runs the real workbench on loopback, opens an isolated browser, clicks
+the real controls and waits for visible landmarks. Confirming organization
+operates on the fixture's temporary directory only. Five viewport PNGs cover
+the event list, photo selection, confirmation, result, and selected highlights.
+The temporary folder's generated display name can differ between runs.
+No personal media, public upload, or Penpot connection is needed to capture.
+
+Inspect the PNGs; merge the `capture.json` fields into the
+[web snapshot spec](../skill/is-penpot-studio/references/web-snapshot.md) using
+the actual revision, verified file ID and capture date. The output directory
+must be new and outside the source checkout. A failed capture may leave PNGs
+for diagnosis, but no completed capture.json. The script does not publish.

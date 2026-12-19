@@ -27,6 +27,7 @@ Codex previews the changes, installs the official Penpot AI Kit and reads the me
 9. Capture an Android app in Penpot
 10. Learn the Studio workflow with Field Notes
 11. Design an app or feature
+12. Capture fixture-driven web app states in Penpot
 
 Reply with a number. Later, type `$is-penpot-studio` to reopen the menu or go straight to a task like “Use Penpot Studio to compare two layouts for this monthly report.” If the skill doesn’t appear in the [Codex skill list](https://developers.openai.com/codex/skills/), restart Codex.
 
@@ -43,6 +44,8 @@ Try a complete first feature in a blank project with the [Field Notes design exa
 Choose **8** or ask **Use Penpot Studio to capture the empty inbox, populated inbox and offline retry from my iOS app's latest main.** Use a Mac with Xcode and a runnable Simulator build, or supply verified Simulator screenshots and their build details. Studio links **iOS · Latest main** from the file index and refreshes it in place. Proposals go to the corresponding feature design page. [Capture guide and Recorder example](skill/is-penpot-studio/references/ios-snapshot.md)
 
 Choose **9** or ask **Use Penpot Studio to capture Android from latest main. Include Record, an empty Library and playback.** Run the build in a dedicated Android emulator or supply verified captures and their build details. Studio links **Android · Latest main** in the same file and refreshes it in place. [Android capture guide and Recorder example](skill/is-penpot-studio/references/android-snapshot.md)
+
+Choose **12** to capture real browser states from synthetic fixtures, publish them to **Web · Latest main**, and refresh the same boards. [Web capture guide](skill/is-penpot-studio/references/web-snapshot.md).
 
 Choose **10** for a short walkthrough of both requests from a new app file. [Field Notes how-to](skill/is-penpot-studio/references/field-notes.md)
 
