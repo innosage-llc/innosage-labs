@@ -41,7 +41,7 @@ def entries(repo, commit):
     require(git(repo, 'cat-file', '-t', commit) == b'commit\n', 'Expected a commit')
     rows = git(repo, 'ls-tree', '-rlz', commit, '--', SOURCE, 'LICENSE').split(b'\0')[:-1]
     require(1 <= len(rows) <= COUNT_LIMIT, 'Too many or no files')
-    result, seen, total = {}, set(), 0
+    result, seen, directories, total = {}, set(), {}, 0
     for row in rows:
         header, raw = row.split(b'\t', 1)
         mode, kind, oid, size = header.split()
@@ -54,6 +54,13 @@ def entries(repo, commit):
                     p.lower() not in ('__macosx','__pycache__') for p in parts), 'Invalid file name: ' + name)
         key = unicodedata.normalize('NFC', name).casefold()
         require(key not in seen and not key.endswith(('.pyc','.pyo')), 'Duplicate or cached path: ' + name)
+        require(key not in directories, 'File shadows a directory: ' + name)
+        for i in range(1,len(parts)):
+            parent = '/'.join(parts[:i])
+            folded = unicodedata.normalize('NFC', parent).casefold()
+            require(folded not in seen and directories.get(folded, parent) == parent,
+                    'Archive paths collide: ' + name)
+            directories[folded] = parent
         seen.add(key)
         total += int(size)
         require(int(size) <= FILE_LIMIT and total <= ZIP_LIMIT, 'Source exceeds package budget')

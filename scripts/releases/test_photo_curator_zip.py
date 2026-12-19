@@ -97,3 +97,16 @@ class PackageTest(unittest.TestCase):
         self.git('mv','examples/is-photo-curator','examples/renamed')
         self.commit()
         with self.assertRaises(ValueError): self.build()
+
+    def test_casefolded_directory_collision_is_rejected(self):
+        original = subprocess.check_output
+        def tree_command(args, **kw):
+            output = original(args, **kw)
+            if 'ls-tree' in args:
+                row = next(r for r in output.split(b'\0') if b'/references/runtime.sha256' in r)
+                return output + row.replace(b'/references/runtime.sha256',b'/References/Test.txt') + b'\0'
+            return output
+        from unittest.mock import patch
+        with patch('photo_curator_zip.subprocess.check_output', side_effect=tree_command):
+            with self.assertRaisesRegex(ValueError,'collide'):
+                self.build()
