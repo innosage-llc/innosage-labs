@@ -25,7 +25,7 @@ RECORDER_ASSETS = (
     ('ai-recorder-web.zip', 'Web ZIP'),
     ('SHA256SUMS', 'Checksums'),
 )
-CATALOG_TAG = re.compile(r'labs-downloads-([0-9a-f]{40})')
+CATALOG_TAG = re.compile(r'labs-downloads-([0-9a-f]{40})-r([1-9][0-9]*)')
 OID = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 
@@ -60,13 +60,11 @@ def select(repo, head, baseline, cursor):
             'Baseline or preceding catalog is not on GitHub main first-parent history')
     if cursor is None:
         # First release also ships the approved current bootstrap, not all old history.
-        return baseline, True, True
+        return baseline
     require(history.index(cursor) <= history.index(baseline), 'Catalog predates bootstrap')
     for commit in reversed(history[:history.index(cursor)]):
-        curator = changed(repo, commit+'^1', commit, CURATOR)
-        recorder = changed(repo, commit+'^1', commit, RECORDER)
-        if curator or recorder:
-            return commit, curator, recorder
+        if changed(repo, commit+'^1', commit, CURATOR):
+            return commit
     return None
 
 
@@ -129,21 +127,27 @@ def asset_set(release):
     return assets
 
 
-def recorder_product(api, releases, repo, commit):
+def recorder_product(api, releases, repo, commit, *, pinned_tag=None):
     history = set(local(repo, 'rev-list', '--first-parent', commit).splitlines())
     candidates = [(m, r) for r in releases if not r['draft'] and r['prerelease']
                   if (m := RECORDER_TAG.fullmatch(r['tag_name']))]
     for match, r in sorted(candidates, key=lambda pair: int(pair[0][1]), reverse=True):
         tag, source = r['tag_name'], r['target_commitish']
+        if pinned_tag and tag != pinned_tag:
+            continue
         require(OID.fullmatch(source) and source.startswith(match[2]), 'Invalid Recorder provenance')
-        if source not in history or changed(repo, source, commit, RECORDER):
+        if source not in history:
             continue
         require(api.resolved(tag) == source, 'Recorder GitHub tag does not match release commit')
         assets = asset_set(r)
         require(set(assets) == {name for name, _ in RECORDER_ASSETS}, 'Incomplete or unexpected Recorder asset set')
-        return product('AI Recorder', 'Preview', tag, source,
+        status = ('Preview · last verified build' if changed(repo, source, commit, RECORDER)
+                  else 'Preview')
+        return product('AI Recorder', status, tag, source,
                        [{**assets[name], 'label': label} for name, label in RECORDER_ASSETS])
-    raise Hold('Waiting for the signed Recorder release matching the catalog source tree')
+    if pinned_tag:
+        raise ValueError('Pinned draft Recorder release no longer resolves')
+    raise Hold('No eligible verified Recorder release exists at this source revision')
 
 
 def product(title, status, tag, source, assets):
@@ -154,7 +158,7 @@ def product(title, status, tag, source, assets):
 
 def prior_curator(api, previous, repo, selected):
     body = previous['body']
-    marker = re.search(r'\n<!-- curator-origin:(labs-downloads-[0-9a-f]{40}) ([0-9a-f]{64}) ([1-9][0-9]*) -->\Z', body)
+    marker = re.search(r'\n<!-- curator-origin:(labs-downloads-[0-9a-f]{40}-r[1-9][0-9]*) ([0-9a-f]{64}) ([1-9][0-9]*) -->\Z', body)
     require(marker is not None, 'Previous catalog does not identify its Photo Curator ZIP')
     tag = marker[1]
     source = CATALOG_TAG.fullmatch(tag)[1]
@@ -192,7 +196,7 @@ def source_examples(repo, commit):
                'url': f'{prefix}/tree/{commit}/{path}', 'source': commit}
 
 
-def render(catalog):
+def render(catalog, manifest_digest):
     commit = catalog['catalog_source']
     curator = catalog['photo_curator']
     download = curator['assets'][0]
@@ -208,6 +212,8 @@ def render(catalog):
     lines.extend(f'- [{e["title"]}]({e["url"]}) (source and instructions)' for e in catalog['examples'])
     lines += ['', f'[All examples and hosted projects](https://github.com/{REPO}/blob/{commit}/examples/README.md).',
               f'Build receipts and SHA-256 digests: `{MANIFEST}`.',
+              f'<!-- recorder-origin:{catalog["recorder"]["tag"]} -->',
+              f'<!-- catalog-digest:{manifest_digest} -->',
               f'<!-- curator-origin:{curator["tag"]} {download["sha256"]} {download["bytes"]} -->']
     return '\n'.join(lines)
 
@@ -216,24 +222,49 @@ def plan(api, repo, baseline, folder):
     releases = list(api.releases())
     head = local(repo, 'rev-parse', 'refs/remotes/origin/main')
     history = local(repo, 'rev-list', '--first-parent', head).splitlines()
-    published = []
+    published, drafts = [], []
     for r in releases:
         m = CATALOG_TAG.fullmatch(r['tag_name'])
-        if m and not r['draft']:
+        if m:
             require(m[1] in history and not r['prerelease'] and r['target_commitish'] == m[1],
                     'Existing catalog is not an exact main release')
-            published.append((history.index(m[1]), m[1], r))
+            row = ((history.index(m[1]), -int(m[2])), m[1], r)
+            (drafts if r['draft'] else published).append(row)
+    require(len(drafts) <= 1, 'Multiple pending drafts require reconciliation')
     latest = min(published, key=lambda row: row[0]) if published else None
+    previous_build = 0
     if latest:
         prev = latest[2]
-        require(api.resolved(prev['tag_name']) == latest[1] and MANIFEST in asset_set(prev),
+        prev_assets = asset_set(prev)
+        receipt = re.search(r'<!-- catalog-digest:([0-9a-f]{64}) -->', prev['body'])
+        require(api.resolved(prev['tag_name']) == latest[1] and MANIFEST in prev_assets
+                and receipt and receipt[1] == prev_assets[MANIFEST]['sha256'],
                 'Latest prior catalog has invalid provenance')
+        previous_build = -latest[0][1]
     selected = select(repo, head, baseline, latest and latest[1])
-    if selected is None:
+    pinned_tag = None
+    if drafts:
+        pending_key, commit, existing = drafts[0]
+        if latest:
+            require(pending_key < latest[0], 'Draft predates latest catalog')
+        pinned = re.search(r'<!-- recorder-origin:(recorder-v[0-9.]+-b[1-9][0-9]*-[0-9a-f]{12}) -->',
+                           existing['body'])
+        require(pinned and RECORDER_TAG.fullmatch(pinned[1]), 'Draft does not have a valid Recorder pin')
+        require(latest or commit == baseline, 'Initial draft does not match bootstrap')
+        require(selected is None or history.index(commit) >= history.index(selected),
+                'Draft would skip a pending Curator commit')
+        pinned_tag = pinned[1]
+    else:
+        commit, existing = selected or head, None
+    rebuild = commit == selected
+    recorder = recorder_product(api, releases, repo, commit, pinned_tag=pinned_tag)
+    recorder_build = int(RECORDER_TAG.fullmatch(recorder['tag'])[1])
+    require(recorder_build >= previous_build, 'Previously verified Recorder build cannot be replaced with an older one')
+    if not rebuild and recorder_build == previous_build:
+        require(not existing, 'Draft does not extend a verified release')
         return None
-    commit, rebuild, _ = selected
-    tag = 'labs-downloads-'+commit
-    recorder = recorder_product(api, releases, repo, commit)
+    tag = f'labs-downloads-{commit}-r{recorder_build}'
+    require(not existing or existing['tag_name'] == tag, 'Draft Recorder pin conflicts with tag')
     assets = {}
     if rebuild:
         receipt = pack(repo, commit, folder/SKILL)
@@ -247,7 +278,10 @@ def plan(api, repo, baseline, folder):
     result = dict(schema=1, catalog_source=commit, photo_curator=curator, recorder=recorder,
                   examples=list(source_examples(repo, commit)))
     assets[MANIFEST] = data(result)
-    return tag, commit, head, render(result), assets, [r for r in releases if r['tag_name'] == tag]
+    body = render(result, sha(assets[MANIFEST]))
+    require(not existing or existing['body'] == body, 'Draft provenance or asset bytes changed')
+    return tag, commit, head, body, assets, ([existing] if existing else [])
+
 
 
 def publish(api, payload):

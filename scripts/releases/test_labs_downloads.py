@@ -130,8 +130,7 @@ class CatalogTest(unittest.TestCase):
         original=self.start()
         self.put('examples/ai-recorder/README.md','new recorder')
         head=self.commit()
-        with self.assertRaises(d.Hold):
-            self.plan()
+        self.assertIsNone(self.plan())
         rec=self.recorder(head,6)
         candidate=self.plan()
         self.assertEqual({d.MANIFEST},set(candidate[4]))
@@ -140,16 +139,27 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(original,m['photo_curator']['tag'])
         d.publish(self.api,candidate)
 
-    def test_both_changes_require_new_recorder_and_curator_build(self):
+    def test_both_changes_get_curator_now_and_recorder_refresh_after_signed_build(self):
         self.start()
         self.put('examples/ai-recorder/README.md','new recorder')
         self.put('examples/is-photo-curator/README.md','new curator')
         head=self.commit()
-        with self.assertRaises(d.Hold): self.plan()
-        self.recorder(head,6)
-        m=json.loads(self.plan()[4][d.MANIFEST])
-        self.assertEqual(head, m['recorder']['source'])
+        first=self.plan()
+        m=json.loads(first[4][d.MANIFEST])
+        self.assertEqual(self.base, m['recorder']['source'])
+        self.assertIn('last verified build', m['recorder']['status'])
         self.assertEqual(head, m['photo_curator']['source'])
+        d.publish(self.api,first)
+        self.assertIsNone(self.plan())
+        self.recorder(head,6)
+        refresh=self.plan()
+        self.assertEqual(head,refresh[1])
+        self.assertNotEqual(first[0],refresh[0])
+        self.assertEqual({d.MANIFEST}, set(refresh[4]))
+        m=json.loads(refresh[4][d.MANIFEST])
+        self.assertEqual(head, m['recorder']['source'])
+        self.assertEqual(first[0],m['photo_curator']['tag'])
+        d.publish(self.api,refresh)
 
     def test_missing_recorder_assets_stop_all_publication(self):
         self.rec['assets'].pop()
@@ -208,3 +218,45 @@ class CatalogTest(unittest.TestCase):
              patch.dict(d.os.environ, {'LABS_RELEASE_GITHUB_TOKEN':'fake','CI_PIPELINE_SOURCE':'api'}, clear=True):
             with self.assertRaisesRegex(ValueError,'limited to trusted scheduled GitLab main'):
                 d.main()
+
+    def test_unreleased_recorder_commit_does_not_block_later_curator(self):
+        self.start()
+        self.put('examples/ai-recorder/README.md','delayed Recorder')
+        self.commit()
+        self.put('examples/is-photo-curator/README.md','new curator')
+        head=self.commit()
+        x=self.plan()
+        self.assertEqual(head,x[1])
+        self.assertIn('last verified build',x[3])
+        self.assertIn(d.SKILL,x[4])
+
+    def test_compatible_newer_recorder_cannot_change_a_pending_draft(self):
+        tag,commit,_,body,files,_=self.plan()
+        self.api.add(tag,commit,draft=True,body=body,assets=[asset(d.SKILL,files[d.SKILL])])
+        self.recorder(commit,6)
+        candidate=self.plan()
+        self.assertEqual(tag,candidate[0])
+        self.assertEqual(files,candidate[4])
+        d.publish(self.api,candidate)
+        refreshed=self.plan()
+        self.assertTrue(refreshed[0].endswith('-r6'))
+        self.assertEqual({d.MANIFEST},set(refreshed[4]))
+
+    def test_recorder_mutated_after_draft_is_real_conflict(self):
+        tag,commit,_,body,files,_=self.plan()
+        self.api.add(tag,commit,draft=True,body=body,assets=[asset(d.SKILL,files[d.SKILL])])
+        self.rec['assets'][0]['digest']='sha256:'+'e'*64
+        with self.assertRaisesRegex(ValueError,'Draft provenance'):
+            self.plan()
+        self.assertFalse(self.api.writes)
+
+    def test_draft_staged_before_main_advances_remains_publishable_then_pending_curator_runs(self):
+        tag,commit,_,body,files,_=self.plan()
+        self.api.add(tag,commit,draft=True,body=body,assets=[asset(d.SKILL,files[d.SKILL])])
+        self.put('examples/is-photo-curator/README.md','next edit')
+        next_head=self.commit()
+        old=self.plan()
+        self.assertEqual(commit,old[1])
+        self.assertEqual(next_head,old[2])
+        d.publish(self.api,old)
+        self.assertEqual(next_head,self.plan()[1])
