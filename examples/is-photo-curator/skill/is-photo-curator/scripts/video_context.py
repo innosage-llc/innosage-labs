@@ -684,8 +684,11 @@ def apply_unified(payload, *, guard=None):
             new_discovery = validate_selection_entry(view, item, selection)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ValueError(f'[selection] {exc}') from exc
+        preview_item = dict(item, visual_review=visual[1], discovery=new_discovery)
+        if visual[0] is not None:
+            preview_item['segments'] = visual[0]
         try:
-            note_path, note = validate_overview_entry(dict(item, discovery=new_discovery), entry, summary_row)
+            note_path, note = validate_overview_entry(preview_item, entry, summary_row)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ValueError(f'[overview] {exc}') from exc
         vr.commit_visual_entry(items, item, *visual)

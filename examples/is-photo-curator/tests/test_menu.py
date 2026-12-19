@@ -691,3 +691,64 @@ class MenuTest(unittest.TestCase):
         receipt = command('submit', *flags,batch)
         self.assertTrue(receipt['may_finish'])
         self.assertEqual(self.menu(2)['pending'],{})
+
+    def test_unified_video_route_validates_against_new_decision(self):
+        d = self.desk
+        for item in d.items:
+            Path(item['path']).unlink()
+        path = d.root / '20261005_101501.mp4'
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',
+                        'testsrc2=size=320x180:d=3:r=15','-an','-c:v','libx264',
+                        '-preset','ultrafast',str(path)],check=True)
+        uid = 'd'*20
+        journal.save(d.state, dict(status='awaiting_visual_review', roots=[str(d.root)],
+                                   items=[dict(id=uid, kind='video', path=str(path),
+                                               size=path.stat().st_size, sha256=journal.digest(path))],
+                                   groups=[], analysis_complete=True,
+                                   review_strength='smart', desired_strength='smart'))
+        d.api('video/prepare', {'action': 'prepare'})
+        # Case 1: local recommendation is 'keep', but new decision is 'review' -> route must be rejected.
+        state = journal.load(d.state)
+        vid = state['video_review']['items'][0]
+        vid['recommendation'] = 'keep'
+        vid['analysis']['flags'] = []
+        journal.save(d.state, state)
+        run = self.menu(2)['run']
+        flags = ['--run', run, '--no-open']
+        def call(*args, stdin=None, error=False):
+            result = subprocess.run([*self.cli, *args], input=stdin, capture_output=True, text=True, timeout=60)
+            self.assertEqual(bool(result.returncode), error, result.stderr if not error else result.stdout)
+            return json.loads(result.stdout.splitlines()[-1]) if not error else result.stderr
+        resp = call('curation-step', *flags, '--begin')
+        task = resp['task']
+        clip = resp['begin']['video']
+        opts = [*flags, '--batch', str(task['number'])]
+        reject_payload = dict(
+            decision=dict(recommendation='review', event='Walk', reason='00:01 · Check steadiness.',
+                          highlight=None, highlight_note='Unconfirmed'),
+            selection=dict(retention=dict(mode='whole', reason='Quiet path.'), picks=[]),
+            overview=dict(summary='Walk', moments=[],
+                          sections=[dict(at=0, end=clip['duration'], speed='fast', label='Walk')],
+                          use='route'),
+        )
+        before = d.state.read_bytes()
+        err = call('curation-submit', *opts, '--', '-', stdin=json.dumps(reject_payload), error=True)
+        self.assertIn('[overview]', err)
+        self.assertEqual(d.state.read_bytes(), before)
+        # Case 2: local recommendation is 'review', but new decision is 'keep' -> route must be accepted.
+        state = journal.load(d.state)
+        state['video_review']['items'][0]['recommendation'] = 'review'
+        state['video_review']['items'][0]['analysis']['flags'] = []
+        journal.save(d.state, state)
+        accept_payload = dict(
+            decision=dict(recommendation='keep', event='Walk', reason='00:01 · Steady path.',
+                          highlight=None, highlight_note='No single peak'),
+            selection=dict(retention=dict(mode='whole', reason='Steady walk along path.'), picks=[]),
+            overview=dict(summary='Steady walk', moments=[],
+                          sections=[dict(at=0, end=clip['duration'], speed='fast', label='Steady walk')],
+                          use='route'),
+        )
+        accepted = call('curation-submit', *opts, '--', '-', stdin=json.dumps(accept_payload))
+        self.assertEqual(accepted['accepted_batch'], dict(run=run, number=task['number'], requirement='video'))
+        note = journal.load(d.runtime / 'video-context' / (uid + '.overview.json'))
+        self.assertEqual(note['use'], 'route')
