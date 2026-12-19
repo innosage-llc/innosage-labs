@@ -624,6 +624,92 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     parent.append(child);
     return child;
   };
+  const labels={scan:'检查素材',poster:'生成封面',prepare:'准备分析',preview:'视频预览',sound:'画面与声音线索',
+      photos:'照片复核',videos:'视频复核',review:'等待复核报告',events:'整理事件',checking:'核验结果'};
+
+  // The phase clock is authoritative. Each closed interval belongs to at most
+  // one subject. Traverse backwards so revisits move to the front of the list.
+  const subjectName=id=>{
+    const [kind,n,round]=id.split(':');
+    const name=kind==='video'?'第 '+n+' 条视频':'第 '+n+' 批照片';
+    return round?name+' · 清单 '+round:name;
+  };
+  const validSubject=id=>typeof id==='string'&&/^(video|photos):[1-9]\d*(?::[1-9]\d*)?$/.test(id);
+  const subject=!finished&&validSubject(t.item)?t.item:null;
+  const intervals=Array.isArray(t.intervals)?t.intervals:[];
+  const byItem=keys=>{
+    const groups=new Map();
+    for(let i=intervals.length-1;i>=0;i--){
+      const pair=intervals[i];
+      if(!Array.isArray(pair))continue;
+      const [id,key,seconds]=pair;
+      if(!validSubject(id)||typeof key!=='string'||!Number.isFinite(seconds)||seconds<=0)continue;
+      if(keys&&!keys.includes(key.split('/')[0]))continue;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push([key,seconds]);
+    }
+    return groups;
+  };
+  const actionName=name=>{
+    const [key,action]=name.split('/');
+    const names=['photos','videos'].includes(key)?agent:local;
+    return Object.hasOwn(names,action)?names[action]:labels[key]||'其他用时';
+  };
+  const itemTime=seconds=>seconds<1?'不足 1 秒':format(seconds);
+  // Refreshes reuse disclosure nodes. A reload can re-open them in this tab.
+  const remember=(details,key)=>{
+    if(!state.run)return;
+    const name='pc-history:'+state.run+':'+(finished?'report:':'live:')+key;
+    try{
+      const saved=sessionStorage.getItem(name);
+      if(saved!==null){
+        details.open=saved==='open';
+        details.dataset.manual='yes';
+      }
+    }catch{}
+    details.firstChild.addEventListener('click',()=>{
+      const next=details.open?'closed':'open';
+      try{sessionStorage.setItem(name,next)}catch{}
+    });
+  };
+  const steps=(parent,entries,report=false)=>{
+    for(const [key,seconds] of entries){
+      const row=node(parent,'div','pc-operation');
+      const phase=key.split('/')[0];
+      const prefix=report?(['videos','photos'].includes(phase)?'复核 · ':'准备 · '):'';
+      node(row,'span','').textContent=prefix+actionName(key);
+      node(row,'span','').textContent=itemTime(seconds);
+    }
+  };
+  const renderGroups=(parent,groups,scope)=>{
+    // Avoid disturbing focus when a newer item arrives above an open one.
+    const nodes=new Map(Array.from(parent.children,d=>[d.dataset.subject,d]));
+    for(const [id,d] of nodes)if(!groups.has(id))d.remove();
+    let cursor=parent.firstElementChild;
+    for(const [id,records] of groups){
+      let d=nodes.get(id);
+      if(!d){
+        d=node(parent,'details','pc-record');
+        d.dataset.subject=id;
+        const summary=node(d,'summary','');
+        node(summary,'span','').textContent=subjectName(id);
+        node(summary,'span','pc-time');
+        node(d,'section','pc-operations');
+        remember(d,scope+':'+id);
+      }
+      if(d!==cursor)parent.insertBefore(d,cursor);
+      cursor=d.nextElementSibling;
+      if(Number(d.dataset.count)===records.length)continue;
+      d.dataset.count=records.length;
+      d.firstChild.lastChild.textContent=itemTime(sum(records));
+      d.lastChild.replaceChildren();
+      // Long runs keep the individual action rows out of the collapsed DOM.
+      d.ontoggle=()=>{
+        if(d.open&&!d.lastChild.childElementCount)steps(d.lastChild,records,finished);
+      };
+      d.ontoggle();
+    }
+  };
   host.classList.add('pc-times');
   const outer=host.firstElementChild||node(host,'details','pc-breakdown');
   if(!outer.firstElementChild){
@@ -631,13 +717,24 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     const title=node(outer,'summary','');
     node(title,'strong','');
     node(title,'span','pc-time');
+    remember(outer,'all');
     const help=node(outer,'details','pc-help');
     node(help,'summary','').textContent='如何计时？';
-    node(help,'small','').textContent='累计含等待，子项已计入阶段。助手用时按报告间隔统计。';
+    node(help,'small','').textContent='阶段用时包含等待。素材用时只统计明确对应到该视频或照片批次的报告间隔，已计入阶段。';
   }
   outer.firstChild.firstChild.textContent=finished?'查看本轮用时报告':'整理进度';
   outer.firstChild.lastChild.textContent='已用 '+format(total);
   const help=outer.querySelector('.pc-help');
+  if(finished && intervals.length && !outer.querySelector('.pc-report-items')){
+    const groups=byItem();
+    if(groups.size){
+      const report=node(outer,'details','pc-report-items');
+      node(report,'summary','').textContent='按视频和照片批次查看（'+groups.size+'）';
+      remember(report,'items');
+      renderGroups(node(report,'section','pc-records'),groups,'items');
+      outer.insertBefore(report,help);
+    }
+  }
   for(const [title,keys] of phases){
     const current=keys.includes(active), id=keys[0];
     const entries=[...values].filter(([k])=>keys.includes(k.split('/')[0]));
@@ -675,6 +772,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
       node(heading,'span','pc-status');
       node(heading,'span','pc-time');
       node(item,'div','pc-steps');
+      remember(item,id);
       heading.onclick=()=>{item.dataset.manual='yes'};
     }
     if(!item.dataset.manual&&!item.contains(document.activeElement))item.open=current;
@@ -689,13 +787,6 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     item.querySelector('.pc-status').textContent=finished?share.toFixed(1)+'%':status;
     item.firstElementChild.lastChild.textContent=entries.length?format(duration):'—';
     const body=item.lastChild;
-    const labels={scan:'检查素材',poster:'生成封面',prepare:'准备分析',preview:'视频预览',sound:'画面与声音线索',
-      photos:'照片复核',videos:'视频复核',review:'等待复核报告',events:'整理事件',checking:'核验结果'};
-    const label=name=>{
-      const [key,action]=name.split('/');
-      const names=['photos','videos'].includes(key)?agent:local;
-      return Object.hasOwn(names,action)?names[action]:labels[key]||title;
-    };
     const line=(parent,text,time,cls='')=>{
       const row=node(parent,'div',cls);
       node(row,'span','').textContent=text;
@@ -714,7 +805,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
         if(!group.length)continue;
         if(group.length>1)line(body,labels[key]||title,sum(group),'pc-subtotal');
         for(const [name,time] of group)
-          line(body,group.length>1&&name.endsWith('/general')?'其他用时':label(name),time);
+          line(body,group.length>1&&name.endsWith('/general')?'其他用时':actionName(name),time);
       }
       for(const r of related)if(r.note)node(body,'small','').textContent=r.note;
       continue;
@@ -723,15 +814,26 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     if(!body.firstElementChild){
       node(body,'div','pc-now');
       node(body,'div','pc-recent');
+      const own=node(body,'details','pc-own');
+      node(own,'summary','');
+      node(own,'section','pc-operations');
       const more=node(body,'details','pc-more');
       node(more,'summary','');
       node(more,'div','');
+      remember(more,id+':history');
     }
-    const [now,recent,more]=body.children;
+    const [now,recent,,more]=body.children;
     now.hidden=!current;
+    const grouped=id==='prepare'||id==='photos';
+    const groups=grouped?byItem(keys):new Map();
+    const focus=current&&grouped?subject:null;
+    const past=groups.get(focus)||[];
+    groups.delete(focus);
+    const attributed=Boolean(focus||groups.size);
     if(current){
       const clip=state.clip, row=rows[active];
-      const context=clip?.stage==='review'&&clip.example?'本批 '+(state.working||[]).length+' 条':
+      const context=focus?subjectName(focus):
+        clip?.stage==='review'&&clip.example?'本批 '+(state.working||[]).length+' 条':
         clip?.number&&['preview','sound','videos'].includes(active)?'第 '+clip.number+' 条视频':
         row?.total?row.done+' / '+row.total+' 项':'';
       if(!now.firstChild){
@@ -739,22 +841,45 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
         node(now,'span','');
       }
       now.classList.add('pc-active');
-      now.firstChild.textContent=(quiet?'等待复核 · ':stale?'上次报告 · ':'')+label(t.active)+(context?' · '+context:'');
-      now.lastChild.textContent='本次 '+format(Math.max(0,state.now-t.since))+'　累计 '+format(values.get(t.active)||0);
+      const elapsed=Math.max(0,state.now-t.since);
+      const prefix=quiet?'等待复核 · ':stale?'上次报告 · ':'';
+      now.firstChild.textContent=prefix+(focus?context+' · '+actionName(t.active):actionName(t.active)+(context?' · '+context:''));
+      now.lastChild.textContent=focus?'这一步 '+format(elapsed)+'　'+(focus.startsWith('video:')?'本条 ':'本批 ')+format(sum(past)+elapsed):
+        '本次 '+format(elapsed)+'　累计 '+format(values.get(t.active)||0);
     }
     recent.replaceChildren();
-    more.lastChild.replaceChildren();
-    const order=Array.isArray(t.recent)?t.recent:[];
-    const rank=name=>order.includes(name)?order.indexOf(name):Infinity;
-    const history=entries.filter(([name,time])=>name!==t.active&&time>=1&&!name.endsWith('/failed'))
-      .sort(([a],[b])=>rank(a)-rank(b));
-    const limit=current?2:0;
-    history.forEach(([name,time],i)=>line(i<limit?recent:more.lastChild,label(name),time));
-    const count=history.length-Math.min(limit,history.length);
+    const own=body.querySelector('.pc-own');
+    own.hidden=past.length<=2;
+    own.firstChild.textContent='其余步骤（'+Math.max(0,past.length-2)+'）';
+    own.lastChild.replaceChildren();
+    let count;
+    if(attributed){
+      steps(recent,past.slice(0,2));
+      steps(own.lastChild,past.slice(2));
+      count=groups.size;
+      if(more.dataset.size!==String(intervals.length)||more.dataset.focus!==(focus||'')){
+        renderGroups(more.lastChild,groups,id);
+        more.dataset.size=intervals.length;
+        more.dataset.focus=focus||'';
+      }
+    }else{
+      // Legacy phase totals have no reliable per-item attribution.
+      more.lastChild.replaceChildren();
+      const order=Array.isArray(t.recent)?t.recent:[];
+      const rank=name=>order.includes(name)?order.indexOf(name):Infinity;
+      const history=entries.filter(([name,time])=>name!==t.active&&time>=1&&!name.endsWith('/failed'))
+        .sort(([a],[b])=>rank(a)-rank(b));
+      const limit=current?2:0;
+      history.forEach(([name,time],i)=>line(i<limit?recent:more.lastChild,actionName(name),time));
+      count=Math.max(0,history.length-limit);
+    }
     more.hidden=!count;
-    more.dataset.count=count;
-    more.ontoggle=()=>{more.firstChild.textContent=more.open?'收起历史步骤':'查看历史步骤（'+more.dataset.count+'）'};
-    if(!more.open)more.firstChild.textContent='查看历史步骤（'+count+'）';
+    const noun=attributed?'历史记录':'历史步骤';
+    more.ontoggle=()=>{
+      const heading=more.open?'收起'+noun:'查看'+noun+'（'+count+'）';
+      if(more.firstChild.textContent!==heading)more.firstChild.textContent=heading;
+    };
+    more.ontoggle();
     if(!entries.length)node(recent,'small','').textContent='暂无用时记录';
     for(const r of related)if(r.status==='limited'||r.status==='error')
       node(recent,'small','pc-alert').textContent=r.note||r.label+'需要检查';

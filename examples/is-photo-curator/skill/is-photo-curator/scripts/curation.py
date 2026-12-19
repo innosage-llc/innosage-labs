@@ -59,6 +59,32 @@ def timing_key(state):
     return 'review/general'
 
 
+def timing_inventory(state, photos, clips):
+    """Do not pool reused ordinals after a re-scan changes the inventory."""
+    stamp = events.digest([[i.get('id'), i.get('size'), i.get('mtime_ns')]
+                           for i in (*photos, *clips)])
+    if state.get('timing_inventory', stamp) != stamp:
+        state['timing_round'] = state.get('timing_round', 1) + 1
+    state['timing_inventory'] = stamp
+
+
+def timing_item(state, key):
+    """Use observed subjects only. A representative clip is not a focused review."""
+    suffix = f":{state['timing_round']}" if 'timing_round' in state else ''
+    phase = key.partition('/')[0]
+    clip = state.get('clip') or {}
+    if phase in ('preview', 'sound', 'videos') and not clip.get('example'):
+        number = clip.get('number')
+        if type(number) is int and number > 0:
+            return f'video:{number}{suffix}'
+    if phase == 'photos' and state.get('photo'):
+        # The task counter also includes non-photo work and changes after pauses.
+        page = (state.get('sheet') or {}).get('page')
+        if (state.get('claim') or {}).get('requirement') == 'photos' and type(page) is int and page > 0:
+            return f'photos:{page}{suffix}'
+    return None
+
+
 def record_timing(state, now):
     if not event_mode(state):
         return
@@ -71,7 +97,9 @@ def record_timing(state, now):
         start = min(state['started'], now)
         previous = dict(active='unknown', since=start, totals={})
     old = previous['active']
-    if old == key:
+    item = timing_item(state, key)
+    prior_item = previous.get('item')
+    if old == key and prior_item == item:
         return
     if old == 'ready':
         # Reopening verified results cannot bill idle time to a later review.
@@ -80,12 +108,22 @@ def record_timing(state, now):
     since = previous['since']
     totals = dict(previous['totals'])
     delta = max(0, now - since)
+    # Item intervals are a projection of the phase clock, never extra elapsed time.
+    intervals = previous.get('intervals')
+    if not isinstance(intervals, list):
+        intervals = []
+    if delta and prior_item:
+        intervals.append([prior_item, old, delta])
     if delta and (old != 'unknown' or delta >= 1):
         totals[old] = totals.get(old, 0) + delta
     # Aggregation order is first occurrence. Preserve recency explicitly across reloads.
     recent = [old] + [name for name in previous.get('recent', []) if name != old]
     state['timing'] = dict(active=key, since=max(now, since), totals=totals,
                            recent=[name for name in recent if name in totals])
+    if intervals:
+        state['timing']['intervals'] = intervals
+    if item:
+        state['timing']['item'] = item
 
 
 def publish(state, force=True):
@@ -372,6 +410,8 @@ def prepare(s, reveal=None):
             raise ValueError('请先处理上轮视频归档。')
         step(s,'scan',1,1,'ready')
     photos,clips,targets,pairs,media = plan(s,data,view)
+    if event_mode(s):
+        timing_inventory(s, photos, clips)
     if clips or standalone:
         step(s,'preview',0,len(clips),'waiting')
     if photos:
@@ -416,8 +456,11 @@ def prepare(s, reveal=None):
         usable = [i for i in view['items'] if i.get('analysis') and not i.get('preview_unavailable')]
         # A valid old analysis can coexist with an outdated playback file.
         # Prepare only missing display derivatives without replacing edit fingerprints.
+        # Display repairs and audio may skip files. Keep the inventory ordinals
+        # used by the original encode and the subsequent AI review.
+        numbers = {item['id']: n for n,item in enumerate(view['items'], 1)}
         vr.prepare_display((i for i in usable if i['id'] in targets),
-            lambda n,t:meter('preview',len(usable)-t+n,len(clips),note=note), inspecting=inspecting)
+            lambda n,t:meter('preview',len(usable)-t+n,len(clips),note=note), inspecting=inspecting, numbers=numbers)
         s.pop('inspecting', None)
         s.pop('clip', None)
         failed=len(clips)-len(usable)
@@ -443,10 +486,10 @@ def prepare(s, reveal=None):
             meter('sound',n,total)
         sound_meter(0)
         done=0
-        for item in view['items']:
+        for number, item in enumerate(view['items'], 1):
             if item['id'] not in targets or not item.get('analysis') or item.get('preview_unavailable'):
                 continue
-            vp.begin(item['id'],done+1,item['analysis'])
+            vp.begin(item['id'],number,item['analysis'])
             inspecting(item['id'])
             prior = context._current(item) or {}
             protected = item.get('discovery') or item.get('save_excerpts')
@@ -461,7 +504,13 @@ def prepare(s, reveal=None):
         s.pop('inspecting', None)
         s.pop('clip', None)
         if pairs:
-            context.live_audio(progress=lambda n:sound_meter(done+n))
+            # Close the last recording before any Live Photo work, including
+            # time before the first callback. Speech uses the same reporter.
+            if targets:
+                s['part'] = dict(name='photos', start=time.time(), base=0)
+                publish(s)
+            with vp.observe(None):
+                context.live_audio(progress=lambda n:sound_meter(done+n))
     return inspect(s)
 
 
@@ -546,7 +595,9 @@ def resume_review(s, no_open):
             s['run'] = run
             # A re-preparation can renumber cells. Never recycle a batch number
             # within this run or accept a submission from the old sheet.
-            for key in ('claimed', 'submitted'):
+            # Re-preparation during the same run keeps measured history and closes
+            # any explicit pause when the first new scan report is published.
+            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round'):
                 if key in prior:
                     s[key] = prior[key]
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):

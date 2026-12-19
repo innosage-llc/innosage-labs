@@ -296,8 +296,18 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .pc-now span{font-weight:500;white-space:nowrap}
 .pc-recent,.pc-more>div{color:#54675e;font-size:13px}
 .pc-more>div,.pc-help small{padding-inline-start:18px}
-.pc-more summary,.pc-help summary{font-size:13px;font-weight:500;color:#316649;text-decoration:underline;text-underline-offset:3px}
+.pc-more>summary,.pc-help summary{font-size:13px;font-weight:500;color:#316649;text-decoration:underline;text-underline-offset:3px}
 .pc-help{margin:4px 0 0 46px}
+.pc-own>summary,.pc-record>summary,.pc-report-items>summary{font-size:13px;font-weight:500;color:#365949}
+.pc-report-items{margin:0 0 10px 46px;max-width:590px}
+.pc-report-items>summary{font-weight:650;font-size:14px;color:#216443}
+.pc-record>summary{border-top:1px solid #24483218;min-height:38px}
+.pc-record>summary span:first-child{flex:1}
+:is(.pc-own,.pc-record,.pc-report-items)>summary:after{content:'展开';margin-left:auto;color:#266246;font-size:13px;white-space:nowrap}
+:is(.pc-own,.pc-record,.pc-report-items)[open]>summary:after{content:'收起'}
+.pc-operations,.pc-records{margin:0 0 6px 6px;border-left:1px solid #bdcebf;padding-left:16px;color:#54675e;font-size:13px}
+.pc-operations .pc-operation{display:flex;justify-content:space-between;gap:6px;padding:3px 0}
+.pc-operation span:last-child{white-space:nowrap}
 .pc-times small{display:block;font-size:13px}
 .pc-steps meter{width:32%;height:14px;flex-shrink:0}
 .pc-steps meter::-webkit-meter-optimum-value{background:#347751}
@@ -309,7 +319,8 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
  .pc-phase>summary,.pc-future{gap:4px}
  .pc-future{padding-right:82px}
  .pc-steps{margin-left:5px;padding-left:10px}
- .pc-help{margin-left:29px}
+ .pc-help,.pc-report-items{margin-left:29px}
+ .pc-operations,.pc-records,.pc-more>div{padding-inline-start:10px}
  .pc-time{min-width:40px}
  .pc-steps .pc-now{row-gap:3px!important}
 }
