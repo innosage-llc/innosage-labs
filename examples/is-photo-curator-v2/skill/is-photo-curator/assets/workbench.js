@@ -1152,12 +1152,20 @@
         // Cover
         const cover = el('div', 'wb-event-cover');
         const coverPhoto = maps.photos.get(ev.cover);
+        const coverVideo = maps.videos.get(ev.cover);
+        const videoPoster = coverVideo?.segments?.representative?.poster || coverVideo?.analysis?.frames?.[0]?.file;
         if (coverPhoto?.preview) {
           const img = el('img');
           img.alt = ev.title;
           img.src = base + 'preview/' + ev.cover;
           cover.append(img);
-        } else if (ev.cover) {
+        } else if (coverVideo && videoPoster && !coverVideo.preview_unavailable) {
+          const img = el('img');
+          img.alt = ev.title;
+          img.src = base + 'video-asset/' + ev.cover + '/' + videoPoster;
+          img.onerror = () => img.remove();
+          cover.append(img);
+        } else if (ev.cover && coverPhoto) {
           const img = el('img');
           img.alt = ev.title;
           img.src = base + 'preview/' + ev.cover;

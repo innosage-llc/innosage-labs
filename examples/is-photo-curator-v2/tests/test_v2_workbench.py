@@ -248,12 +248,29 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
                     e.close()
                     return code, (json.loads(raw) if raw.startswith('{') else {'raw': raw})
 
-            # 1. Single HTML shell served at root (no legacy video-review.js)
+            # 1. Single HTML shell served at root (no legacy video-review.js) + host contract
             with urllib.request.urlopen(base_url + '?tab=curate', timeout=5) as r:
                 html = r.read().decode('utf-8')
             self.assertIn('workbench.js', html)
             self.assertIn('精选素材库', html)
+            self.assertIn('innosage-mark.png', html)
+            self.assertIn('window.closeDeskMenus', html)
+            self.assertIn("tip.id = 'pc-help'", html)
             self.assertNotIn('video-review.js', html)
+
+            # 1b. Brand mark PNG and scoped CSS host contracts
+            with urllib.request.urlopen(base_url + 'innosage-mark.png', timeout=5) as r:
+                self.assertEqual(r.status, 200)
+                self.assertEqual(r.headers.get_content_type(), 'image/png')
+                self.assertTrue(r.read().startswith(b'\x89PNG'))
+            with urllib.request.urlopen(base_url + 'next-video.css', timeout=5) as r:
+                nv_css = r.read().decode('utf-8')
+            self.assertIn('.video-dialog header { position:static; display:flex; align-items:center;', nv_css)
+            with urllib.request.urlopen(base_url + 'highlights.css', timeout=5) as r:
+                hl_css = r.read().decode('utf-8')
+            self.assertNotIn('#app {', hl_css)
+            self.assertNotIn('#app{', hl_css)
+            self.assertNotIn('#app h1', hl_css)
 
             # 2. Unified /workbench payload
             code, wb = get_json('workbench')

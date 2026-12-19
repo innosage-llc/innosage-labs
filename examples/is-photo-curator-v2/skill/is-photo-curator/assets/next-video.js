@@ -2371,6 +2371,7 @@ License: MIT
       m.summary = line ? words.textContent : label;
       const star = highlight && pick.at <= highlight.at && pick.end >= highlight.end;
       action.classList.toggle('is-highlight', !!star);
+      action.classList.toggle('is-highlight-only', !number && pick === highlight);
       const icon = text.querySelector('.video-pick-star');
       if (star && !icon) text.prepend(node('span', 'video-pick-star', '★'));
       if (!star && icon) icon.remove();

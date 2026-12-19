@@ -5,7 +5,7 @@ addEventListener('DOMContentLoaded', () => {
   const css = document.createElement('style');
   css.textContent = `
     #rh-open{padding:6px 12px;font-size:13px;font-weight:500;line-height:1.4;min-height:36px;
-      background:#fff;color:#17251D;border:1px solid #6D917B;border-radius:10px;cursor:pointer;white-space:nowrap}
+      background:#fff;color:#17251D;border:1px solid #DCE8DF;border-radius:10px;cursor:pointer;white-space:nowrap}
     #rh-open:hover{background:#EAF4EC;color:#185E39;border-color:#185E39}
     #rh{position:fixed;inset:0 0 0 auto;margin:0;padding:0;border:0;border-radius:0;
       width:min(455px,100vw);max-width:100vw;height:100%;max-height:100%;overflow:auto;

@@ -50,10 +50,10 @@
   modeBtn.setAttribute('aria-keyshortcuts', 'C');
   modeBtn.title = '切换批注模式 (C)';
   modeBtn.append(node('kbd', '', 'C'));
-  const inboxBtn = button('反馈 Beta', () => inbox(), 'fb-inbox');
+  const inboxBtn = button('反馈 Beta', () => { closeDeskMenus(null); inbox(); }, 'fb-inbox');
   const hint = node('div', 'fb-hint', '点击素材或 AI 判断写批注');
   hint.append(button('退出批注', () => setMode(false)));
-  const diagnostics = button('导出诊断', () => window.pcDiagnostics.download(), 'fb-diagnostics');
+  const diagnostics = button('导出诊断', () => { closeDeskMenus(null); window.pcDiagnostics.download(); }, 'fb-diagnostics');
   diagnostics.title = '下载本机的步骤、用时和错误代码，不含照片、文件名或对话。';
   menu.panel.append(modeBtn,inboxBtn,diagnostics);
   toolbar.append(menu.container, hint);
@@ -121,7 +121,7 @@
   new MutationObserver(warnMixed).observe(document.body, {childList:true});
   function decorate() {
     const count = items.filter(t => t.status !== 'resolved').length;
-    menu.trigger.textContent = count ? '反馈 · '+count : '反馈';
+    menu.trigger.textContent = count ? '反馈 · ' + count + ' ▾' : '反馈 ▾';
     inboxBtn.textContent = '查看反馈 Beta' + (count?' · '+count:'');
     modeBtn.disabled = locked || (!targets.size && !cards().length);
     if (locked && active) setMode(false);
