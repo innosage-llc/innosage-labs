@@ -1,0 +1,317 @@
+"""End-to-end tests for Photo Curator v2 unified workbench, GPS signal, live library, and HTTP API."""
+import http.server
+import importlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+EXAMPLE_DIR = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = EXAMPLE_DIR / 'skill' / 'is-photo-curator-v2' / 'scripts'
+
+
+def write_synthetic_jpeg(path, *, width=32, height=24, seed=1):
+    """Create a tiny valid baseline JPEG via ffmpeg or minimal fallback so zero external Pillow dep is needed."""
+    if shutil.which('ffmpeg'):
+        color = ('red', 'blue', 'green', 'yellow', 'cyan', 'magenta')[seed % 6]
+        subprocess.run(
+            ['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', f'color=c={color}:s={width}x{height}:d=0.1',
+             '-frames:v', '1', str(path)],
+            check=True,
+        )
+        return
+    raise RuntimeError('ffmpeg required for synthetic JPEG fixture')
+
+
+def write_synthetic_mp4(path, *, duration=1.5, location=None):
+    cmd = [
+        'ffmpeg', '-v', 'error', '-y',
+        '-f', 'lavfi', '-i', f'testsrc=duration={duration}:size=160x120:rate=15',
+        '-f', 'lavfi', '-i', f'sine=frequency=440:duration={duration}',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+    ]
+    if location:
+        cmd.extend(['-metadata', f'location={location}'])
+    cmd.append(str(path))
+    subprocess.run(cmd, check=True)
+
+
+def load_runtime_modules(runtime_dir):
+    """Import deployed v2 modules bound to an isolated workspace runtime directory."""
+    saved_path = list(sys.path)
+    saved_mods = {}
+    module_names = [
+        'platform_io', 'journal', 'operations', 'portable_images', 'burst_gif',
+        'scan', 'cleanup', 'highlights', 'event_desk', 'video_review',
+        'video_context', 'video_analysis', 'video_segments', 'video_screen',
+        'video_jobs', 'video_progress', 'preview_media', 'live_preview',
+        'live_covers', 'merge_review', 'workflow', 'feedback', 'review_help',
+        'curation', 'curation_control', 'curation_batch', 'curation_diagnostics',
+        'app_v2',
+    ]
+    for name in module_names:
+        if name in sys.modules:
+            saved_mods[name] = sys.modules.pop(name)
+    sys.path.insert(0, str(runtime_dir))
+    loaded = {}
+    try:
+        for name in ('platform_io', 'journal', 'scan', 'cleanup', 'highlights', 'event_desk', 'app_v2'):
+            loaded[name] = importlib.import_module(name)
+    except Exception:
+        sys.path[:] = saved_path
+        sys.modules.update(saved_mods)
+        raise
+
+    def restore():
+        for name in module_names:
+            sys.modules.pop(name, None)
+        sys.modules.update(saved_mods)
+        sys.path[:] = saved_path
+
+    return loaded, restore
+
+
+class TestPhotoCuratorV2Workbench(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='pc-v2-wb-')
+        self.root = (Path(self.tmp.name).resolve() / 'trip-folder')
+        self.root.mkdir()
+        # Deploy runtime via workspace.py
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        try:
+            import workspace
+            self.runtime = workspace.runtime_for(self.root, create=True)
+            workspace.deploy(self.runtime)
+        finally:
+            if str(SCRIPTS_DIR) in sys.path:
+                sys.path.remove(str(SCRIPTS_DIR))
+            for k in list(sys.modules):
+                if k in ('workspace', 'platform_io', 'journal', 'curation_control', 'curation_diagnostics'):
+                    sys.modules.pop(k, None)
+
+        self.mods, self.restore = load_runtime_modules(self.runtime)
+
+    def tearDown(self):
+        self.restore()
+        self.tmp.cleanup()
+
+    def _make_photo(self, name, *, captured='2026:10:05 09:20:00', selection=True, gps=None,
+                    size=None, reason='清晰人像', recommendation=True, user_hold=False, paired_id=None,
+                    live_mode=None, similarity=None):
+        p = self.root / name
+        if not p.exists():
+            write_synthetic_jpeg(p, seed=sum(ord(c) for c in name))
+        st = p.stat()
+        digest = self.mods['scan'].fingerprint(p)
+        uid = self.mods['event_desk'].digest(str(p))[:20]
+        preview = self.runtime / 'previews' / f'{uid}.jpg'
+        shutil.copyfile(p, preview)
+        item = {
+            'id': uid, 'path': str(p), 'root': str(self.root),
+            'size': size if size is not None else st.st_size,
+            'mtime_ns': st.st_mtime_ns, 'sha256': digest,
+            'kind': 'photo', 'captured': captured, 'display_time': captured,
+            'time_source': '原始拍摄时间', 'preview': str(preview),
+            'selection': selection, 'recommendation': recommendation,
+            'reason': reason, 'similarity': similarity or [],
+        }
+        if gps:
+            item['gps'] = gps
+        if user_hold:
+            item['user_hold'] = True
+        if paired_id:
+            item['paired_id'] = paired_id
+        if live_mode:
+            item['live_mode'] = live_mode
+        return item
+
+    def test_gps_iso6709_parsing_and_event_splitting(self):
+        scan = self.mods['scan']
+        ed = self.mods['event_desk']
+
+        # ISO 6709 positive / negative / altitude parsing
+        self.assertEqual(scan.parse_iso6709('+24.7821+110.4962+150.000/'), {'lat': 24.7821, 'lon': 110.4962})
+        self.assertEqual(scan.parse_iso6709('-33.8688+151.2093/'), {'lat': -33.8688, 'lon': 151.2093})
+        self.assertIsNone(scan.parse_iso6709('+0.0+0.0/'))
+        self.assertIsNone(scan.parse_iso6709('not-a-location'))
+
+        # Video metadata GPS extraction via real ffprobe if available
+        if shutil.which('ffmpeg') and shutil.which('ffprobe'):
+            vid = self.root / 'gps_clip.mp4'
+            write_synthetic_mp4(vid, duration=1.0, location='+24.7821+110.4962/')
+            meta = scan.video_metadata(vid)
+            self.assertEqual(scan.video_gps(meta), {'lat': 24.7821, 'lon': 110.4962})
+
+        # Two pairs of photos taken ONLY 2 minutes apart on the same day,
+        # but 5.5 km apart -> local GPS signal splits them into 2 separate events!
+        p1 = self._make_photo('locA_1.jpg', captured='2026:10:05 10:00:00', gps={'lat': 24.7821, 'lon': 110.4962})
+        p2 = self._make_photo('locA_2.jpg', captured='2026:10:05 10:00:30', gps={'lat': 24.7825, 'lon': 110.4965})
+        p3 = self._make_photo('locB_1.jpg', captured='2026:10:05 10:02:00', gps={'lat': 24.8321, 'lon': 110.4962})
+        p4 = self._make_photo('locB_2.jpg', captured='2026:10:05 10:02:30', gps={'lat': 24.8324, 'lon': 110.4966})
+
+        state = {
+            'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+            'items': [p1, p2, p3, p4], 'groups': [], 'errors': [], 'analysis_complete': True,
+        }
+        media, _ = ed.catalog(state)
+        events = ed.default_events(state, media)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(sum(len(s['ids']) for s in events[0]['scenes']), 2)
+        self.assertEqual(sum(len(s['ids']) for s in events[1]['scenes']), 2)
+
+        clusters = ed.gps_clusters(media)
+        self.assertEqual(clusters['tagged_count'], 4)
+        self.assertEqual(clusters['cluster_count'], 2)
+
+    def test_unified_workbench_http_api_live_library_and_guards(self):
+        journal = self.mods['journal']
+        app = self.mods['app_v2']
+
+        # Build rich synthetic workspace: 2 GPS-separated events, 1 duplicate group, 1 screenshot, 1 unverified clip
+        p1 = self._make_photo('img_01.jpg', captured='2026:10:05 09:20:00', selection=True,
+                              gps={'lat': 24.7821, 'lon': 110.4962}, similarity=['near'])
+        p2 = self._make_photo('img_02.jpg', captured='2026:10:05 09:20:01', selection=False,
+                              reason='轻微模糊，已保留清晰主图', recommendation=False,
+                              gps={'lat': 24.7821, 'lon': 110.4962}, similarity=['near'])
+        p3 = self._make_photo('img_03.jpg', captured='2026:10:05 18:10:00', selection=True,
+                              gps={'lat': 24.8321, 'lon': 110.4962})
+        p4 = self._make_photo('img_04.jpg', captured='2026:10:05 18:11:00', selection=True,
+                              gps={'lat': 24.8322, 'lon': 110.4963}, user_hold=True)
+
+        # Screenshot
+        ss_path = self.root / 'Screenshot_20261005.jpg'
+        write_synthetic_jpeg(ss_path, seed=9)
+        ss_id = self.mods['event_desk'].digest(str(ss_path))[:20]
+        ss_prev = self.runtime / 'previews' / f'{ss_id}.jpg'
+        shutil.copyfile(ss_path, ss_prev)
+        ss_item = {
+            'id': ss_id, 'path': str(ss_path), 'root': str(self.root),
+            'size': ss_path.stat().st_size, 'mtime_ns': ss_path.stat().st_mtime_ns,
+            'sha256': self.mods['scan'].fingerprint(ss_path), 'kind': 'screenshot',
+            'display_time': '2026:10:05 12:00:00', 'preview': str(ss_prev),
+            'selection': True, 'reason': '按文件名中的截图标记识别',
+        }
+
+        # Short unverified video clip (inline promotion test)
+        clip_path = self.root / 'clip_short.mp4'
+        write_synthetic_mp4(clip_path, duration=1.2)
+        clip_id = self.mods['event_desk'].digest(str(clip_path))[:20]
+        clip_item = {
+            'id': clip_id, 'path': str(clip_path), 'root': str(self.root),
+            'size': clip_path.stat().st_size, 'mtime_ns': clip_path.stat().st_mtime_ns,
+            'sha256': self.mods['scan'].fingerprint(clip_path), 'kind': 'video_unverified',
+            'display_time': '2026:10:05 11:00:00',
+            'video_metadata': {'duration': '1.2', 'has_video_stream': True, 'tags': {}},
+            'selection': True, 'reason': '未识别出录像来源，请复核后标记',
+        }
+
+        state = {
+            'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+            'items': [p1, p2, p3, p4, ss_item, clip_item],
+            'groups': [[p1['id'], p2['id']]], 'candidate_groups': [[p1['id'], p2['id']]],
+            'errors': [], 'analysis_complete': True, 'review_strength': 'smart', 'desired_strength': 'smart',
+        }
+        journal.save(self.runtime / self.mods['platform_io'].STATE_FILENAME, state)
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        port = server.server_address[1]
+        base_url = f'http://127.0.0.1:{port}/{app.TOKEN}/'
+        origin = f'http://127.0.0.1:{port}'
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def get_json(sub):
+                with urllib.request.urlopen(base_url + sub, timeout=5) as r:
+                    return r.status, json.loads(r.read().decode('utf-8'))
+
+            def post_json(sub, body, *, with_origin=True):
+                req = urllib.request.Request(
+                    base_url + sub,
+                    data=json.dumps(body).encode('utf-8'),
+                    method='POST',
+                    headers={'Content-Type': 'application/json', **({'Origin': origin} if with_origin else {})},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read().decode('utf-8'))
+                except urllib.error.HTTPError as e:
+                    raw = e.read().decode('utf-8', errors='replace')
+                    code = e.code
+                    e.close()
+                    return code, (json.loads(raw) if raw.startswith('{') else {'raw': raw})
+
+            # 1. Single HTML shell served at root (no legacy video-review.js)
+            with urllib.request.urlopen(base_url + '?tab=curate', timeout=5) as r:
+                html = r.read().decode('utf-8')
+            self.assertIn('workbench.js', html)
+            self.assertIn('精选素材库', html)
+            self.assertNotIn('video-review.js', html)
+
+            # 2. Unified /workbench payload
+            code, wb = get_json('workbench')
+            self.assertEqual(code, 200)
+            self.assertEqual(wb['folder'], 'trip-folder')
+            self.assertEqual(len(wb['events']), 2)
+            self.assertEqual(wb['duplicates']['total_groups'], 1)
+            self.assertEqual(wb['duplicates']['grouped_photo_count'], 2)
+            self.assertEqual(wb['duplicates']['unique_photo_count'], 2)
+            self.assertEqual(wb['counts']['photos'], 4)
+            self.assertEqual(wb['counts']['other'], 2)
+            self.assertEqual(wb['counts']['keep'], 2)     # p1 + p3 (p4 is held)
+            self.assertEqual(wb['counts']['discard'], 1)  # p2
+            self.assertEqual(wb['counts']['hold'], 1)     # p4
+
+            # 3. Always-live Curated Library (/highlights) WITHOUT marking any event seen/done!
+            code, lib = get_json('highlights')
+            self.assertEqual(code, 200)
+            self.assertEqual(lib['total_tiles'], 2)  # p1 and p3 immediately live
+            tile_ids = {t['id'] for e in lib['events'] for t in e['tiles']}
+            self.assertEqual(tile_ids, {p1['id'], p3['id']})
+
+            # 4. Soft event pacing toggle (POST /event-seen)
+            ev0_key = wb['events'][0]['key']
+            code, seen_res = post_json('event-seen', {'key': ev0_key, 'seen': True})
+            self.assertEqual(code, 200)
+            self.assertTrue(seen_res['seen'])
+            _, wb2 = get_json('workbench')
+            self.assertTrue(wb2['events'][0]['seen'])
+            self.assertEqual(wb2['counts']['unviewed_events'], 1)
+
+            # 5. Inline unverified clip promotion (标为独立视频)
+            code, vk = post_json('video_kind', {'id': clip_id, 'independent': True})
+            self.assertEqual(code, 200)
+            self.assertTrue(vk['saved'])
+            _, wb3 = get_json('workbench')
+            self.assertEqual(wb3['counts']['other'], 1)  # only screenshot remains in other
+            self.assertEqual(wb3['counts']['videos'], 1)
+
+            # 6. CSRF Origin check rejects missing/mismatched Origin
+            code, _ = post_json('selection', {'id': p2['id'], 'selection': True}, with_origin=False)
+            self.assertEqual(code, 403)
+
+            # 7. Active legacy v1 .photo-curator round guard blocks cleanup cleanly
+            v1_dir = self.root / '.photo-curator'
+            v1_dir.mkdir()
+            (v1_dir / 'scan-v4.json').write_text(json.dumps({
+                'status': 'organized', 'current_round': str(v1_dir / 'rounds' / 'abc.json'),
+            }), encoding='utf-8')
+            _, wb_guard = get_json('workbench')
+            self.assertTrue(wb_guard['v1_guard'])
+            code, err = post_json('cleanup', {'mode': 'folder', 'include_tidy': False})
+            self.assertEqual(code, 409)
+            self.assertIn('旧版', err['error'])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == '__main__':
+    unittest.main()

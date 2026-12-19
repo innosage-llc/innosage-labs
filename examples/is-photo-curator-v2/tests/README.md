@@ -1,0 +1,29 @@
+# Photo Curator v2 Automated Tests
+
+Run from `examples/is-photo-curator-v2/`:
+
+```bash
+python3 -B -m unittest discover -s tests -v
+```
+
+## Suites
+
+- **`test_v2_workbench.py`**: End-to-end synthetic workspace and live loopback HTTP server checks:
+  - Unified `workbench.html` shell & `/workbench` API payload
+  - Orthogonal Lens (`events` / `duplicates` / `time`) × Media (`all` / `photos` / `videos` / `other`) × Status (`keep` / `discard` / `hold`) data model
+  - Offline GPS parsing (ISO 6709 QuickTime tags & macOS EXIF ImageIO) and >1 km automatic event splitting
+  - Always-live `精选素材库` (`/highlights`) without requiring `完成本组`
+  - Soft event pacing (`POST /event-seen`)
+  - Inline unverified clip promotion (`POST /video_kind`)
+  - Origin CSRF guard (`403`) and active legacy v1 `.photo-curator/` round protection
+- **`test_v2_cleanup.py`**: Non-locking disk cleanup verification:
+  - Keepers, held (`待复核`), and unverified clips remain untouched in place
+  - Discarded photos + paired Live Photo `.mov` attachments, plus kept static-only Live `.mov` attachments
+  - OS Trash mode (via deterministic test seam) and root `待清理/` outbox mode with SHA-256 verification and collision-safe naming
+  - Optional `截图与录屏/` tidy + non-locking `cleanup-undo`
+  - Graceful sync when the user deletes `待清理/` directly in Finder/Explorer (no crash or `operation_failed`)
+- **`test_v2_setup_and_manifest.py`**: Packaging & installer verification:
+  - `references/runtime.sha256` exact match across all `assets/` and `scripts/`
+  - `workspace.MODULES` / `workspace.ASSETS` completeness (no legacy v1 modes/modules)
+  - `SKILL.md` bilingual 5-option menu parity
+  - `setup.sh` `--plan` / install / `reuse` / tamper rejection in an isolated git fixture

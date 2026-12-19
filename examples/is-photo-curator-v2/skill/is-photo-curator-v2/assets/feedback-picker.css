@@ -1,0 +1,26 @@
+.fp-picker { color:#31503d; font-size:12px; min-width:0; }
+.fp-stage { position:relative; display:grid; place-items:center; border-radius:10px; overflow:hidden; background:#14221b; }
+.fp-stage .fp-media { display:block; width:100%; height:clamp(165px,32vh,370px); object-fit:contain; }
+.fp-plane { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); pointer-events:none; }
+.fp-plane.fp-marking { cursor:crosshair; pointer-events:auto; }
+.fp-dot { position:absolute; width:16px; height:16px; border:3px solid white; background:#d46b24; border-radius:50%; transform:translate(-50%,-50%); box-shadow:0 1px 5px #15291fc9; pointer-events:none; }
+.fp-picker .fp-tools,.fp-line { display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
+.fp-tools:has(button:not([hidden])),.fp-line { margin-top:8px; }
+.fp-tools button { font-size:12px; border-radius:7px; padding:6px 9px; font-weight:500; }
+.fp-tools button[aria-pressed=true],.fp-tools button:hover { background:#e5f3e8; border-color:#82a98b; }
+.fp-line { justify-content:space-between; font-variant-numeric:tabular-nums; }
+.fp-tip:not(:empty) { color:#516d5b; margin-top:6px; line-height:1.5; }
+.fp-track { height:28px; display:flex; position:relative; align-items:center; margin:0 8px; }
+.fp-editable { cursor:crosshair; touch-action:none; user-select:none; }
+.fp-track::before,.fp-zone { position:absolute; height:8px; border-radius:8px; background:#d5e4da; }
+.fp-track::before { content:""; inset-inline:0; }
+.fp-zone { background:#60a681; }
+.fp-head { position:absolute; height:22px; width:2px; background:#ca6b1f; pointer-events:none; }
+.fp-start,.fp-end { position:absolute; width:12px; height:20px; background:#205b3c; border-radius:4px; border:1px solid white; box-shadow:0 1px 3px #12392342; }
+.fp-start { transform:translateX(-95%); }
+.fp-end { transform:translateX(-5%); }
+.fp-editable i { cursor:ew-resize; }
+.fp-editable i::before { content:""; position:absolute; inset:-5px; }
+.fp-editable .fp-start::before { right:0; }
+.fp-editable .fp-end::before { left:0; }
+.fp-track:not(.fp-editable) i { width:5px; height:14px; }

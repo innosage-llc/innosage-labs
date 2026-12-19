@@ -1,0 +1,1788 @@
+(() => {
+  'use strict';
+
+  const base = location.pathname;
+  const main = document.querySelector('#app');
+  const footer = document.querySelector('#wb-footer');
+  const toastEl = document.querySelector('#wb-toast');
+  const libCountEl = document.querySelector('#wb-lib-count');
+  const audioBtn = document.querySelector('#wb-audio-btn');
+  const tabButtons = [...document.querySelectorAll('.wb-tab[data-tab]')];
+
+  // ── State ──
+  let model = null;
+  let busy = false;
+  let toastTimer = null;
+  let lightboxState = null;
+
+  const ui = {
+    tab: 'curate',        // 'curate' | 'library'
+    group: 'events',      // 'events' | 'duplicates' | 'time'
+    media: 'all',         // 'all' | 'photos' | 'videos' | 'other'
+    status: 'all',        // 'all' | 'keep' | 'discard' | 'hold'
+    eventKey: null,       // single event detail key or null
+    focusLib: null,       // focus event key when opening library
+    search: '',
+    similarOnly: false,   // inside single event detail
+    smart: new Set(),     // 'live_sound' | 'video_highlight' | 'needs_review' | 'modified' | 'unavailable'
+    collapsed: new Set(), // collapsed event section keys in auto-expanded mode
+  };
+
+  // ── DOM & Format Helpers ──
+  const el = (tag, cls = '', text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const btn = (label, cls, onClick) => {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const fmtBytes = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 ** 2) return (n / 1024).toFixed(0) + ' KB';
+    if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1) + ' MB';
+    return (n / 1024 ** 3).toFixed(2) + ' GB';
+  };
+  const fmtDay = (day) => {
+    if (!day || day === '时间待确认') return '时间待确认';
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+    return m ? `${m[1]}年${Number(m[2])}月${Number(m[3])}日` : day;
+  };
+  const basename = (p) => (p || '').split(/[\\/]/).pop() || '';
+  const norm = (s) => String(s || '').toLocaleLowerCase().replace(/\s+/g, '');
+
+  function showToast(text, actions = []) {
+    clearTimeout(toastTimer);
+    toastEl.replaceChildren(el('span', '', text));
+    for (const [label, fn] of actions) {
+      toastEl.append(btn(label, '', () => {
+        toastEl.hidden = true;
+        fn();
+      }));
+    }
+    toastEl.hidden = false;
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 6500);
+  }
+
+  // ── URL Routing ──
+  function readUrl() {
+    const q = new URLSearchParams(location.search);
+    ui.tab = q.get('tab') === 'library' ? 'library' : 'curate';
+    ui.group = ['events', 'duplicates', 'time'].includes(q.get('group')) ? q.get('group') : 'events';
+    ui.media = ['all', 'photos', 'videos', 'other'].includes(q.get('media')) ? q.get('media') : 'all';
+    ui.status = ['all', 'keep', 'discard', 'hold'].includes(q.get('status')) ? q.get('status') : 'all';
+    ui.eventKey = q.get('event') || null;
+    ui.focusLib = q.get('focus') || null;
+  }
+
+  function writeUrl(push = false) {
+    const q = new URLSearchParams();
+    q.set('tab', ui.tab);
+    if (ui.tab === 'curate') {
+      if (ui.eventKey) {
+        q.set('event', ui.eventKey);
+      } else if (ui.group !== 'events') {
+        q.set('group', ui.group);
+      }
+      if (ui.media !== 'all') q.set('media', ui.media);
+      if (ui.status !== 'all') q.set('status', ui.status);
+    } else if (ui.focusLib) {
+      q.set('focus', ui.focusLib);
+    }
+    const next = base + '?' + q.toString();
+    if (next !== location.pathname + location.search) {
+      if (push) history.pushState(null, '', next);
+      else history.replaceState(null, '', next);
+    }
+  }
+
+  // ── API Helper ──
+  async function postJson(endpoint, payload = {}) {
+    if (busy) return null;
+    busy = true;
+    try {
+      const res = await fetch(base + endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '操作未保存，请刷新重试。');
+      return data;
+    } finally {
+      busy = false;
+    }
+  }
+
+  // ── Media Status Helpers ──
+  function photoStatus(item) {
+    if (item.user_hold) return 'hold';
+    return item.selection === false ? 'discard' : 'keep';
+  }
+
+  function videoStatus(v) {
+    if (!v) return 'hold';
+    if (v.preview_unavailable) return 'hold';
+    const eff = v.selection || v.visual_review?.recommendation || v.recommendation || 'review';
+    if (eff === 'keep') return 'keep';
+    if (eff === 'discard') return 'discard';
+    return 'hold';
+  }
+
+  function itemMaps() {
+    const photos = new Map();
+    const allItems = new Map();
+    const videos = new Map();
+    for (const item of model?.items || []) {
+      allItems.set(item.id, item);
+      if (item.kind === 'photo') photos.set(item.id, item);
+    }
+    const screenSet = new Set(model?.extras?.screen || []);
+    for (const v of model?.video?.items || []) {
+      videos.set(v.id, v);
+    }
+    // Include unprepared independent videos so they remain visible under 视频 & Event Detail
+    for (const item of model?.items || []) {
+      if (item.kind === 'video' && !item.paired_id && !screenSet.has(item.id) && !videos.has(item.id)) {
+        videos.set(item.id, {
+          id: item.id, path: item.path, name: basename(item.path),
+          size: item.size || 0, recorded_at: item.recorded_at || item.display_time || '',
+          unprepared: true, reason: item.reason || '尚未准备视频预览',
+        });
+      }
+    }
+    const groupedPhotoIds = new Set();
+    for (const g of model?.duplicates?.photo_groups || []) {
+      for (const id of g.ids) groupedPhotoIds.add(id);
+    }
+    const itemToEvent = new Map();
+    for (const ev of model?.events || []) {
+      for (const sc of ev.scenes || []) {
+        for (const id of sc.ids || []) itemToEvent.set(id, ev);
+      }
+    }
+    return { photos, allItems, videos, groupedPhotoIds, itemToEvent };
+  }
+
+  function matchesSmartAndSearch(item, isVideo, maps) {
+    const q = norm(ui.search);
+    if (q) {
+      const ev = maps.itemToEvent.get(item.id);
+      const hay = norm([
+        basename(item.path || item.name),
+        item.reason,
+        item.visual_review?.reason,
+        item.visual_review?.event,
+        item.live_sound_advice,
+        ev?.title,
+        ev?.summary,
+      ].join(' '));
+      if (!hay.includes(q)) return false;
+    }
+    if (ui.smart.size === 0) return true;
+    for (const flag of ui.smart) {
+      if (flag === 'live_sound') {
+        if (isVideo || !(item.live_sound_advice || item.live_sound_keep)) return false;
+      } else if (flag === 'video_highlight') {
+        if (!isVideo) return false;
+        const hasPick = (item.discovery?.picks?.length > 0) || item.segments?.highlight?.source === 'visual';
+        if (!hasPick) return false;
+      } else if (flag === 'needs_review') {
+        const st = isVideo ? videoStatus(item) : photoStatus(item);
+        const inDup = !isVideo && maps.groupedPhotoIds.has(item.id);
+        if (st !== 'hold' && !inDup) return false;
+      } else if (flag === 'modified') {
+        const mod = isVideo ? Boolean(item.selection) : Boolean(item.user_modified || item.user_hold);
+        if (!mod) return false;
+      } else if (flag === 'unavailable') {
+        const bad = isVideo ? Boolean(item.preview_unavailable || !item.analysis) : Boolean(item.analysis_unavailable || item.error);
+        if (!bad) return false;
+      }
+    }
+    return true;
+  }
+
+  function matchesStatus(st) {
+    return ui.status === 'all' || ui.status === st;
+  }
+
+  // ── Header Sync ──
+  function syncHeader() {
+    for (const b of tabButtons) {
+      const active = b.dataset.tab === ui.tab;
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    }
+    if (model) {
+      const libCount = model.counts?.library_count ?? model.counts?.keep ?? 0;
+      libCountEl.textContent = String(libCount);
+      const ready = Boolean(model.audio?.ready);
+      audioBtn.classList.toggle('is-ready', ready);
+      audioBtn.querySelector('.wb-audio-label').textContent = ready ? '声音能力 · 已就绪' : '声音能力 · 未配置';
+      document.title = (ui.tab === 'library' ? '精选素材库' : (model.folder || '选片台')) + ' · InnoSage';
+    }
+  }
+
+  // ── Sticky Footer (Curate Tab Only) ──
+  function renderFooter() {
+    if (!model || ui.tab !== 'curate' || model.status === 'scanning' || model.status === 'not_started') {
+      footer.hidden = true;
+      return;
+    }
+    footer.hidden = false;
+    const c = model.counts || {};
+    const cl = model.cleanup || {};
+    const discardCount = cl.discard_primary_count ?? c.discard ?? 0;
+    const discardBytes = cl.discard_bytes ?? 0;
+    const libCount = c.library_count ?? c.keep ?? 0;
+
+    const inner = el('div', 'wb-footer-inner');
+    const summary = el('div', 'wb-footer-summary');
+    if (ui.status === 'discard') {
+      summary.append(
+        el('strong', '', `共 ${discardCount} 项待淘汰（约 ${fmtBytes(discardBytes)}） · 原件未移动`),
+        el('span', '', '随时可切换单张保留/淘汰状态，保留的原件永远留在原位。')
+      );
+    } else {
+      summary.append(
+        el('strong', '', `已保留 ${c.keep ?? 0} 项 · 精选素材库已随时可用`),
+        el('span', '', '原件留在原位，无需先标记完成即可导出精选集或一键成片。')
+      );
+    }
+
+    const actions = el('div', 'wb-footer-actions');
+    const cleanLabel = discardCount > 0
+      ? `清理 ${discardCount} 项淘汰素材…`
+      : '清理淘汰素材…';
+    const cleanBtn = btn(cleanLabel, 'wb-btn', () => openCleanupModal());
+    if (discardCount === 0 && (cl.screenshot_count || 0) + (cl.screen_video_count || 0) === 0) {
+      cleanBtn.disabled = true;
+      cleanBtn.title = '当前没有待淘汰或待整理的素材';
+    }
+    if (model.v1_guard) {
+      cleanBtn.disabled = true;
+      cleanBtn.title = model.v1_guard;
+    }
+
+    const libBtn = btn(`前往精选素材库 (${libCount}) →`, 'wb-btn wb-btn-primary', () => switchTab('library'));
+    actions.append(cleanBtn, libBtn);
+    inner.append(summary, actions);
+    footer.replaceChildren(inner);
+  }
+
+  // ── Audio Capability Discovery Modal ──
+  function openAudioModal() {
+    const dlg = el('dialog', 'wb-dialog');
+    const ready = Boolean(model?.audio?.ready);
+    const head = el('div', 'wb-dlg-head');
+    head.append(el('h2', '', '本地声音分析能力'), btn('×', 'wb-dlg-close', () => dlg.close()));
+    const body = el('div', 'wb-dlg-body');
+    const statusBox = el('div', 'wb-cleanup-summary');
+    statusBox.append(
+      el('strong', '', ready ? '● 当前状态：已就绪（本地语音与环境声分析可用）' : '○ 当前状态：未配置本地语音识别（仅使用画面分析）'),
+      el('span', '', '全部音频分析均在本机完成，音频与照片绝不上传云端。')
+    );
+    body.append(statusBox);
+    body.append(el('p', '', '开启声音能力后，选片台会自动解锁三项能力：'));
+    const ul = el('ul');
+    ul.style.margin = '0';
+    ul.style.paddingLeft = '20px';
+    ul.style.color = 'var(--text-secondary)';
+    for (const line of [
+      '实况照片原声保护：听出笑声、祝福或清晰人声，避免误删带珍贵声音的 Live Photo。',
+      '视频对白检索与高光定位：自动提取时间轴对白，一键跳播关键片段。',
+      '原声日记成片：在精选素材库中保留现场对话，让声音自然衔接同事件照片。',
+    ]) {
+      ul.append(el('li', '', line));
+    }
+    body.append(ul);
+    if (!ready) {
+      body.append(el('p', 'wb-reassure', '提示：在终端安装本地 whisper-cli 或在视频卡片中导入 .srt/.vtt 字幕，即可启用对白线索。未配置时所有画面选片、去重、事件整理与成片仍可正常使用。'));
+    }
+    const foot = el('div', 'wb-dlg-foot');
+    foot.append(el('span', 'wb-reassure', '隐私承诺：100% 本地处理'), btn('知道了', 'wb-btn wb-btn-primary', () => dlg.close()));
+    dlg.append(head, body, foot);
+    document.body.append(dlg);
+    dlg.onclose = () => dlg.remove();
+    dlg.showModal();
+  }
+
+  // ── Non-Locking Cleanup Modal (Penpot Board 05) ──
+  function openCleanupModal() {
+    if (!model) return;
+    if (model.v1_guard) {
+      showToast(model.v1_guard);
+      return;
+    }
+    const cl = model.cleanup || {};
+    const c = model.counts || {};
+    let mode = 'trash';
+    let includeTidy = false;
+
+    const dlg = el('dialog', 'wb-dialog');
+    dlg.id = 'wb-cleanup-dialog';
+    const head = el('div', 'wb-dlg-head');
+    head.append(el('h2', '', '清理淘汰素材'), btn('×', 'wb-dlg-close', () => dlg.close()));
+
+    const body = el('div', 'wb-dlg-body');
+
+    // Summary card
+    const summary = el('div', 'wb-cleanup-summary');
+    const row1 = el('div', 'wb-cs-row');
+    row1.append(
+      el('span', '', '保留的原件（不移动）'),
+      el('span', 'wb-cs-keep', `${cl.kept_photos ?? 0} 张照片 · ${cl.kept_videos ?? 0} 段视频留在原位`)
+    );
+    const row2 = el('div', 'wb-cs-row');
+    row2.append(
+      el('span', '', '本次待清理淘汰素材'),
+      el('span', 'wb-cs-discard', `${cl.discard_primary_count ?? 0} 项（含附件共 ${cl.discard_file_count ?? 0} 个文件 · 约 ${fmtBytes(cl.discard_bytes)}）`)
+    );
+    summary.append(row1, row2);
+    if ((cl.held_count || 0) + (cl.unverified_count || 0) > 0) {
+      const row3 = el('div', 'wb-cs-row');
+      row3.append(
+        el('span', '', '待复核与待确认素材'),
+        el('span', '', `${(cl.held_count || 0) + (cl.unverified_count || 0)} 项保持原位不动`)
+      );
+      summary.append(row3);
+    }
+    body.append(summary);
+
+    // Soft unviewed events hint + 1-click audit jump
+    if ((c.unviewed_events || 0) > 0 || (cl.discard_primary_count || 0) > 0) {
+      const hint = el('div', 'wb-banner is-warn');
+      hint.style.marginBottom = '0';
+      const msg = (c.unviewed_events || 0) > 0
+        ? `提示：还有 ${c.unviewed_events} 个事件尚未标为「已查看」（不阻塞清理，但建议先确认淘汰列表）。`
+        : '清理后选片台仍可随时继续浏览、导出精选集或调整剩余素材，不会被锁定。';
+      hint.append(el('span', '', msg));
+      if ((cl.discard_primary_count || 0) > 0) {
+        hint.append(btn(`← 先检查这 ${cl.discard_primary_count} 项`, 'wb-btn wb-btn-sm wb-btn-warn', () => {
+          dlg.close();
+          ui.eventKey = null;
+          ui.status = 'discard';
+          ui.media = 'all';
+          writeUrl(true);
+          render();
+        }));
+      }
+      body.append(hint);
+    }
+
+    // Radio 1: OS Trash (Recommended)
+    const rTrash = el('label', 'wb-radio-card');
+    const inTrash = el('input');
+    inTrash.type = 'radio'; inTrash.name = 'cleanup-mode'; inTrash.value = 'trash'; inTrash.checked = true;
+    const dTrash = el('div');
+    dTrash.append(
+      el('strong', '', '移入系统废纸篓（推荐）'),
+      el('p', '', '直接移入 macOS 废纸篓 / Windows 回收站。随时可用系统「放回原处」恢复，清空废纸篓即释放空间，不在目录残留垃圾文件夹。')
+    );
+    rTrash.append(inTrash, dTrash);
+
+    // Radio 2: Root 待清理 outbox folder
+    const rFolder = el('label', 'wb-radio-card');
+    const inFolder = el('input');
+    inFolder.type = 'radio'; inFolder.name = 'cleanup-mode'; inFolder.value = 'folder';
+    const dFolder = el('div');
+    dFolder.append(
+      el('strong', '', '移入根目录「待清理」文件夹'),
+      el('p', '', '集中移到根目录「待清理/」供你最后核对。你随时可以在 Finder / 资源管理器直接删掉整个文件夹，工作台会自动同步，不会报错或要求还原。')
+    );
+    rFolder.append(inFolder, dFolder);
+    body.append(rTrash, rFolder);
+
+    // Optional tidy checkbox (off by default)
+    const tidyTotal = (cl.screenshot_count || 0) + (cl.screen_video_count || 0);
+    if (tidyTotal > 0) {
+      const tidyLabel = el('label', 'wb-tidy-check');
+      const tidyInput = el('input');
+      tidyInput.type = 'checkbox';
+      tidyInput.checked = false;
+      tidyInput.addEventListener('change', () => {
+        includeTidy = tidyInput.checked;
+        syncSubmitLabel();
+      });
+      const tidyText = el('span', '',
+        `同时将截图 (${cl.screenshot_count || 0}) 与录屏 (${cl.screen_video_count || 0}) 整理到根目录「截图与录屏」（可选，默认关闭）`);
+      tidyLabel.append(tidyInput, tidyText);
+      body.append(tidyLabel);
+    }
+
+    const errBox = el('p', 'wb-reassure');
+    errBox.style.color = 'var(--text-danger)';
+    errBox.style.margin = '0';
+    errBox.hidden = true;
+    body.append(errBox);
+
+    const foot = el('div', 'wb-dlg-foot');
+    const cancelBtn = btn('取消', 'wb-btn wb-btn-subtle', () => dlg.close());
+    const confirmBtn = btn('', 'wb-btn wb-btn-primary', async () => {
+      confirmBtn.disabled = true;
+      errBox.hidden = true;
+      confirmBtn.textContent = '正在执行清理…';
+      try {
+        // Re-fetch token if tidy toggled so token matches exact server plan
+        const res = await postJson('cleanup', {
+          mode,
+          include_tidy: includeTidy,
+          token: includeTidy ? undefined : cl.token,
+        });
+        dlg.close();
+        await load(true);
+        const actions = [];
+        if (res.outbox_path || res.tidy_path) {
+          actions.push(['打开文件夹', () => postJson('open_folder', { path: res.outbox_path || res.tidy_path })]);
+        }
+        if (res.undo?.available) {
+          actions.push(['撤销上次清理', () => runUndoCleanup()]);
+        }
+        const msg = mode === 'trash'
+          ? `已将 ${res.trashed_count} 个文件移入系统废纸篓（释放约 ${fmtBytes(res.freed_bytes)}）${res.moved_tidy_count ? `，另整理 ${res.moved_tidy_count} 项截图/录屏` : ''} · 选片台可继续使用`
+          : `已将 ${res.moved_outbox_count} 个文件移入「待清理」文件夹（约 ${fmtBytes(res.freed_bytes)}）${res.moved_tidy_count ? `，另整理 ${res.moved_tidy_count} 项截图/录屏` : ''}`;
+        showToast(msg, actions);
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        confirmBtn.disabled = false;
+        syncSubmitLabel();
+      }
+    });
+
+    function syncSubmitLabel() {
+      const hasDiscard = (cl.discard_file_count || 0) > 0;
+      const hasTidy = includeTidy && tidyTotal > 0;
+      confirmBtn.disabled = !hasDiscard && !hasTidy;
+      if (!hasDiscard && hasTidy) {
+        confirmBtn.textContent = `确认整理 ${tidyTotal} 项截图与录屏`;
+      } else if (mode === 'trash') {
+        confirmBtn.textContent = `确认移入废纸篓 (${cl.discard_primary_count || 0} 项 · ${fmtBytes(cl.discard_bytes)})`;
+      } else {
+        confirmBtn.textContent = `确认移入「待清理」(${cl.discard_primary_count || 0} 项 · ${fmtBytes(cl.discard_bytes)})`;
+      }
+    }
+
+    inTrash.addEventListener('change', () => { if (inTrash.checked) { mode = 'trash'; syncSubmitLabel(); } });
+    inFolder.addEventListener('change', () => { if (inFolder.checked) { mode = 'folder'; syncSubmitLabel(); } });
+    syncSubmitLabel();
+
+    foot.append(cancelBtn, confirmBtn);
+    dlg.append(head, body, foot);
+    document.body.append(dlg);
+    dlg.onclose = () => dlg.remove();
+    dlg.showModal();
+  }
+
+  async function runUndoCleanup() {
+    try {
+      const res = await postJson('cleanup-undo', {});
+      await load(true);
+      showToast(`已恢复 ${res.restored} 个文件到原始位置。`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  // ── Photo Lightbox + Live Photo Player ──
+  function openLightbox(photoList, startIndex, autoPlayLive = false) {
+    let idx = startIndex;
+    let zoomed = false;
+    let playingLive = autoPlayLive;
+
+    const dlg = el('dialog', 'wb-dialog wb-lightbox');
+    const head = el('div', 'wb-dlg-head');
+    const titleEl = el('h2', '', '');
+    const headRight = el('div', 'wb-event-actions');
+    const zoomBtn = btn('放大', 'wb-btn wb-btn-sm', () => {
+      zoomed = !zoomed;
+      stage.classList.toggle('is-zoomed', zoomed);
+      zoomBtn.textContent = zoomed ? '还原比例' : '放大';
+    });
+    const liveToggleBtn = btn('▶ 播放实况', 'wb-btn wb-btn-sm', () => {
+      playingLive = !playingLive;
+      drawSlide();
+    });
+    headRight.append(liveToggleBtn, zoomBtn, btn('×', 'wb-dlg-close', () => dlg.close()));
+    head.append(titleEl, headRight);
+
+    const body = el('div', 'wb-dlg-body');
+    const stage = el('div', 'wb-lb-stage');
+    const infoBar = el('p', 'wb-scene-advice');
+    infoBar.style.margin = '0';
+    body.append(stage, infoBar);
+
+    const foot = el('div', 'wb-dlg-foot');
+
+    function currentItem() {
+      const freshMap = new Map((model?.items || []).map(i => [i.id, i]));
+      const ref = photoList[idx];
+      return freshMap.get(ref.id) || ref;
+    }
+
+    function drawSlide() {
+      const item = currentItem();
+      const st = photoStatus(item);
+      const hasLive = Boolean(item.paired_id);
+      if (!hasLive) playingLive = false;
+      zoomed = false;
+      stage.classList.remove('is-zoomed');
+      zoomBtn.textContent = '放大';
+      zoomBtn.hidden = playingLive;
+      liveToggleBtn.hidden = !hasLive;
+      liveToggleBtn.textContent = playingLive ? '查看静图' : '▶ 播放实况';
+
+      titleEl.textContent = `${basename(item.path)}  (${idx + 1} / ${photoList.length})`;
+      stage.replaceChildren();
+      if (playingLive && hasLive) {
+        const video = el('video');
+        video.controls = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.src = base + 'live/' + item.id;
+        stage.append(video);
+      } else {
+        const img = el('img');
+        img.alt = basename(item.path);
+        img.src = base + 'preview/' + item.id;
+        img.addEventListener('click', () => zoomBtn.click());
+        stage.append(img);
+      }
+
+      const bits = [
+        item.display_time || '',
+        fmtBytes(item.size),
+        item.reason || '',
+        item.live_sound_advice ? `实况原声：${item.live_sound_advice}` : '',
+      ].filter(Boolean);
+      infoBar.textContent = bits.join(' · ');
+
+      foot.replaceChildren();
+      const navLeft = el('div', 'wb-event-actions');
+      const prevBtn = btn('‹ 上一张', 'wb-btn wb-btn-sm', () => { if (idx > 0) { idx--; playingLive = false; drawSlide(); } });
+      prevBtn.disabled = idx === 0;
+      const nextBtn = btn('下一张 ›', 'wb-btn wb-btn-sm', () => { if (idx < photoList.length - 1) { idx++; playingLive = false; drawSlide(); } });
+      nextBtn.disabled = idx === photoList.length - 1;
+      navLeft.append(prevBtn, nextBtn);
+
+      const decRight = el('div', 'wb-event-actions');
+      decRight.append(
+        btn(st === 'keep' ? '✓ 已保留' : '保留', 'wb-btn wb-btn-sm' + (st === 'keep' ? ' wb-btn-primary' : ''), async () => {
+          await postJson('selection', { id: item.id, selection: true });
+          await load(true);
+          drawSlide();
+        }),
+        btn(st === 'discard' ? '✕ 待淘汰' : '淘汰', 'wb-btn wb-btn-sm' + (st === 'discard' ? ' wb-btn-warn' : ''), async () => {
+          await postJson('selection', { id: item.id, selection: false });
+          await load(true);
+          drawSlide();
+        }),
+        btn(st === 'hold' ? '取消待复核' : '标为待复核', 'wb-btn wb-btn-sm', async () => {
+          await postJson('hold', { id: item.id, hold: st !== 'hold' });
+          await load(true);
+          drawSlide();
+        })
+      );
+      foot.append(navLeft, decRight);
+    }
+
+    dlg.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' && idx > 0) { e.preventDefault(); idx--; playingLive = false; drawSlide(); }
+      else if (e.key === 'ArrowRight' && idx < photoList.length - 1) { e.preventDefault(); idx++; playingLive = false; drawSlide(); }
+      else if (e.key === 'l' || e.key === 'L') { if (!liveToggleBtn.hidden) liveToggleBtn.click(); }
+    });
+
+    dlg.append(head, body, foot);
+    document.body.append(dlg);
+    dlg.onclose = () => {
+      stage.querySelector('video')?.pause();
+      lightboxState = null;
+      dlg.remove();
+    };
+    lightboxState = { dlg, drawSlide };
+    drawSlide();
+    dlg.showModal();
+  }
+
+  // ── Photo Card Component ──
+  function renderPhotoCard(item, peerList, peerIndex) {
+    const st = photoStatus(item);
+    const card = el('article', `wb-photo-card is-${st}`);
+    card.dataset.feedbackId = item.id;
+    card.id = 'feedback-' + item.id;
+
+    const thumb = el('div', 'wb-photo-thumb');
+    if (item.preview) {
+      const img = el('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.alt = basename(item.path);
+      img.src = base + 'preview/' + item.id;
+      img.addEventListener('click', () => openLightbox(peerList, peerIndex, false));
+      thumb.append(img);
+    } else {
+      thumb.append(el('div', 'wb-photo-placeholder', item.error ? '预览失败' : '暂无预览'));
+    }
+
+    // Instant keep/discard toggle
+    const chk = el('button', 'wb-check-btn' + (st === 'keep' ? ' is-checked' : st === 'hold' ? ' is-hold' : ''),
+      st === 'keep' ? '✓' : st === 'hold' ? '?' : '');
+    chk.type = 'button';
+    chk.title = st === 'keep' ? '当前保留，点击改为待淘汰' : '点击改为保留';
+    chk.setAttribute('aria-label', chk.title);
+    chk.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await postJson('selection', { id: item.id, selection: st !== 'keep' });
+      await load(true);
+    });
+    thumb.append(chk);
+
+    // Live Photo badge
+    if (item.paired_id) {
+      const hasSound = Boolean(item.live_sound_advice || item.live_sound_keep);
+      const liveBtn = btn(hasSound ? '▶ LIVE · 有原声' : '▶ LIVE',
+        'wb-live-pill' + (hasSound ? ' has-sound' : ''), (e) => {
+          e.stopPropagation();
+          openLightbox(peerList, peerIndex, true);
+        });
+      thumb.append(liveBtn);
+    }
+
+    const body = el('div', 'wb-photo-body');
+    const top = el('div', 'wb-photo-top');
+    const nameEl = el('span', 'wb-photo-name', basename(item.path));
+    nameEl.title = basename(item.path);
+    const verdict = st === 'hold'
+      ? el('span', 'wb-badge is-warn', '待复核')
+      : st === 'discard'
+        ? el('span', 'wb-badge is-warn', item.user_modified ? '已标淘汰' : '待淘汰')
+        : el('span', 'wb-badge is-keep', item.user_modified ? '已保留' : (item.recommendation === true ? 'AI 推荐保留' : '保留'));
+    top.append(nameEl, verdict);
+
+    const reasonText = [
+      item.reason && !item.reason.includes('尚未由') ? item.reason : '',
+      item.live_sound_advice ? `原声：${item.live_sound_advice}` : '',
+    ].filter(Boolean).join(' · ') || '默认保留在原位';
+    const reason = el('p', 'wb-photo-reason', reasonText);
+
+    const foot = el('div', 'wb-photo-foot');
+    const metaBits = [fmtBytes(item.size)];
+    if (item.paired_id) metaBits.push(item.live_mode === 'static' ? '仅留静态图' : '完整实况');
+    foot.append(el('span', 'wb-photo-meta', metaBits.join(' · ')));
+
+    const btns = el('div', 'wb-photo-btns');
+    if (item.paired_id && st === 'keep') {
+      const nextMode = item.live_mode === 'static' ? 'complete' : 'static';
+      btns.append(btn(item.live_mode === 'static' ? '改回实况' : '仅留静图', 'wb-mini-btn', async () => {
+        await postJson('live_mode', { id: item.id, value: nextMode });
+        await load(true);
+      }));
+    }
+    btns.append(btn(st === 'hold' ? '已待复核' : '标为待复核', 'wb-mini-btn' + (st === 'hold' ? ' is-active' : ''), async () => {
+      await postJson('hold', { id: item.id, hold: st !== 'hold' });
+      await load(true);
+    }));
+    foot.append(btns);
+
+    body.append(top, reason, foot);
+    card.append(thumb, body);
+    return card;
+  }
+
+  // ── Video Card Wrapper (Embeds next-video.js) ──
+  function renderVideoBlock(videoItem) {
+    const slot = el('div', 'wb-video-slot');
+    if (window.eventVideo && videoItem && !videoItem.unprepared) {
+      slot.append(window.eventVideo.card(videoItem));
+      return slot;
+    }
+    const fallback = el('div', 'wb-other-card');
+    fallback.append(
+      el('strong', '', videoItem?.name || '独立视频'),
+      el('p', 'wb-photo-reason', videoItem?.reason || '视频预览尚未准备。准备好即可启用智能速览与高光剪辑。'),
+      btn('准备视频预览', 'wb-btn wb-btn-sm wb-btn-primary', async () => {
+        await postJson('video/begin', {});
+        showToast('已开始在后台准备视频预览，完成后自动刷新。');
+        setTimeout(() => load(true), 2500);
+      })
+    );
+    slot.append(fallback);
+    return slot;
+  }
+
+  // ── Controls Bar (Folder Level) ──
+  function renderFolderControls(maps) {
+    const c = model.counts || {};
+    const cl = model.cleanup || {};
+    const dup = model.duplicates || {};
+
+    const box = el('section', 'wb-controls');
+
+    // Row 1: Title + reassurance
+    const r1 = el('div', 'wb-title-row');
+    const left1 = el('div', 'wb-title-left');
+    left1.append(
+      el('h1', 'wb-folder-title', model.folder || '选片工作台'),
+      el('span', 'wb-reassure', '已自动保存 · 原件未移动')
+    );
+    if (model.cleared_count > 0) {
+      left1.append(el('span', 'wb-cleared-chip', `已清理 ${model.cleared_count} 项`));
+    }
+    r1.append(left1);
+    box.append(r1);
+
+    // Row 2: Orthogonal Lens (Left) × Media Type (Right)
+    const r2 = el('div', 'wb-axis-row');
+
+    const lensSeg = el('div', 'wb-seg');
+    lensSeg.setAttribute('role', 'group');
+    lensSeg.setAttribute('aria-label', '组织方式');
+    const lenses = [
+      ['events', '按事件', `${(model.events || []).length}`],
+      ['duplicates', '相似与重复', `${dup.total_groups || 0}组`],
+      ['time', '按时间', ''],
+    ];
+    for (const [key, label, count] of lenses) {
+      const b = el('button', 'wb-seg-btn');
+      b.type = 'button';
+      b.dataset.lens = key;
+      b.setAttribute('aria-pressed', String(ui.media !== 'other' && ui.group === key));
+      b.append(document.createTextNode(label));
+      if (count) b.append(el('span', 'wb-seg-count', count));
+      b.addEventListener('click', () => {
+        ui.group = key;
+        if (ui.media === 'other') ui.media = 'all';
+        writeUrl(false);
+        render();
+      });
+      lensSeg.append(b);
+    }
+    r2.append(lensSeg);
+
+    // Media type filter (auto-hide empty types; collapse if only 1 type exists)
+    const mediaCandidates = [
+      ['photos', '照片', c.photos || 0],
+      ['videos', '视频', c.videos || 0],
+      ['other', '其他', c.other || 0],
+    ].filter(([, , n]) => n > 0);
+
+    if (mediaCandidates.length >= 2) {
+      const mediaSeg = el('div', 'wb-seg');
+      mediaSeg.setAttribute('role', 'group');
+      mediaSeg.setAttribute('aria-label', '素材类型');
+      const tabs = [['all', '全部', c.all || 0], ...mediaCandidates];
+      for (const [key, label, n] of tabs) {
+        const b = el('button', 'wb-seg-btn');
+        b.type = 'button';
+        b.dataset.media = key;
+        b.setAttribute('aria-pressed', String(ui.media === key));
+        b.append(document.createTextNode(label), el('span', 'wb-seg-count', String(n)));
+        b.addEventListener('click', () => {
+          ui.media = key;
+          writeUrl(false);
+          render();
+        });
+        mediaSeg.append(b);
+      }
+      r2.append(mediaSeg);
+    }
+    box.append(r2);
+
+    // Row 3: Status Audit Pills (Left) + Search / Filter / Batch (Right)
+    const r3 = el('div', 'wb-audit-row');
+    const pills = el('div', 'wb-status-pills');
+    pills.append(el('span', 'wb-total-label', `共 ${c.all || 0} 项`));
+
+    const statusDefs = [
+      ['keep', 'is-keep', `保留 ${c.keep || 0}`],
+      ['discard', 'is-discard', `待淘汰 ${c.discard || 0}` + (cl.discard_bytes ? ` · ${fmtBytes(cl.discard_bytes)}` : '')],
+      ['hold', 'is-hold', `待复核 ${c.hold || 0}`],
+    ];
+    for (const [key, cls, label] of statusDefs) {
+      const p = el('button', `wb-pill ${cls}`);
+      p.type = 'button';
+      p.dataset.status = key;
+      p.setAttribute('aria-pressed', String(ui.status === key));
+      p.append(el('span', 'wb-dot'), document.createTextNode(label));
+      p.addEventListener('click', () => {
+        ui.status = ui.status === key ? 'all' : key;
+        writeUrl(false);
+        render();
+      });
+      pills.append(p);
+    }
+    r3.append(pills);
+
+    const tools = el('div', 'wb-tools');
+    const searchInput = el('input', 'wb-search');
+    searchInput.type = 'search';
+    searchInput.placeholder = '搜索事件、画面或文件名';
+    searchInput.value = ui.search;
+    searchInput.addEventListener('input', () => {
+      ui.search = searchInput.value;
+      renderContent(maps);
+    });
+    tools.append(searchInput);
+
+    // Smart Filter popover
+    const filterMenu = window.deskMenu(ui.smart.size ? `筛选 (${ui.smart.size})` : '筛选');
+    const smartDefs = [
+      ['live_sound', `实况原声 (${c.live_sound || 0})`],
+      ['video_highlight', `视频高光 (${c.video_highlights || 0})`],
+      ['needs_review', '需复核或有相似对比'],
+      ['modified', '已手动修改'],
+      ['unavailable', '预览或分析异常'],
+    ];
+    for (const [key, label] of smartDefs) {
+      const row = el('label', 'wb-check-row');
+      const cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = ui.smart.has(key);
+      cb.addEventListener('change', () => {
+        if (cb.checked) ui.smart.add(key);
+        else ui.smart.delete(key);
+        filterMenu.close();
+        render();
+      });
+      row.append(cb, document.createTextNode(label));
+      filterMenu.panel.append(row);
+    }
+    if (ui.smart.size) {
+      filterMenu.panel.append(el('div', 'wb-menu-sep'), btn('清除所有筛选', '', () => {
+        ui.smart.clear();
+        filterMenu.close();
+        render();
+      }));
+    }
+    tools.append(filterMenu.container);
+
+    // Batch & Settings menu
+    const batchMenu = window.deskMenu('批量与设置');
+    const visiblePhotoIds = () => [...maps.photos.values()]
+      .filter(p => matchesStatus(photoStatus(p)) && matchesSmartAndSearch(p, false, maps))
+      .map(p => p.id);
+
+    batchMenu.panel.append(
+      el('div', 'wb-menu-label', '批量选择'),
+      btn('将当前筛选照片全部保留', '', async () => {
+        const ids = visiblePhotoIds();
+        if (!ids.length) return showToast('当前没有可批量操作的照片。');
+        batchMenu.close();
+        await postJson('selection_batch', { ids, selection: true });
+        await load(true);
+        showToast(`已将 ${ids.length} 张照片设为保留。`);
+      }),
+      btn('将当前筛选照片全部淘汰', '', async () => {
+        const ids = visiblePhotoIds();
+        if (!ids.length) return showToast('当前没有可批量操作的照片。');
+        batchMenu.close();
+        await postJson('selection_batch', { ids, selection: false });
+        await load(true);
+        showToast(`已将 ${ids.length} 张照片标为待淘汰。`);
+      }),
+      btn('恢复全部照片为 AI 推荐', '', async () => {
+        batchMenu.close();
+        await postJson('reset', {});
+        await load(true);
+        showToast('已恢复 AI 照片推荐。');
+      })
+    );
+
+    if ((c.live || 0) > 0) {
+      batchMenu.panel.append(
+        el('div', 'wb-menu-sep'),
+        el('div', 'wb-menu-label', '实况照片模式'),
+        btn('全部实况保留完整动态', '', async () => {
+          batchMenu.close();
+          await postJson('live_mode_all', { value: 'complete' });
+          await load(true);
+          showToast('已将全部实况照片设为保留完整动态。');
+        }),
+        btn('全部实况仅留静态图（省空间）', '', async () => {
+          batchMenu.close();
+          await postJson('live_mode_all', { value: 'static' });
+          await load(true);
+          showToast('已将全部实况照片设为仅留静态图，清理时将移除动态附件。');
+        })
+      );
+    }
+
+    // Strength preference
+    const curStrength = model.analysis?.desired_strength || 'smart';
+    batchMenu.panel.append(el('div', 'wb-menu-sep'), el('div', 'wb-menu-label', '筛选标准偏好'));
+    for (const [val, label] of [['light', '宽松（少淘汰）'], ['smart', '智能平衡（默认）'], ['strict', '严格（只留精选）']]) {
+      batchMenu.panel.append(btn((curStrength === val ? '✓ ' : '') + label, '', async () => {
+        batchMenu.close();
+        await postJson('strength', { value: val });
+        await load(true);
+        showToast(`筛选标准已设为「${label}」。`);
+      }));
+    }
+
+    batchMenu.panel.append(el('div', 'wb-menu-sep'), el('div', 'wb-menu-label', '工具与目录'));
+    if (model.video?.status === 'unprepared') {
+      batchMenu.panel.append(btn('准备全部视频预览', '', async () => {
+        batchMenu.close();
+        await postJson('video/begin', {});
+        showToast('已开始在后台准备视频预览，稍后将自动更新。');
+        setTimeout(() => load(true), 2500);
+      }));
+    }
+    batchMenu.panel.append(btn('在系统文件夹中打开原目录', '', async () => {
+      batchMenu.close();
+      await postJson('open_folder', {});
+    }));
+    if (cl.undo?.available) {
+      batchMenu.panel.append(
+        el('div', 'wb-menu-sep'),
+        btn(`撤销上次清理（恢复 ${cl.undo.restorable_count} 个文件）`, '', () => {
+          batchMenu.close();
+          runUndoCleanup();
+        })
+      );
+    }
+
+    tools.append(batchMenu.container);
+    r3.append(tools);
+    box.append(r3);
+
+    // Active smart filter chips
+    if (ui.smart.size > 0) {
+      const chipNames = Object.fromEntries(smartDefs);
+      const chips = el('div', 'wb-active-chips');
+      for (const flag of ui.smart) {
+        const chip = el('span', 'wb-chip', chipNames[flag] || flag);
+        chip.append(btn('×', '', () => { ui.smart.delete(flag); render(); }));
+        chips.append(chip);
+      }
+      box.append(chips);
+    }
+
+    return box;
+  }
+
+  // ── Controls Bar (Single Event Detail, Penpot Board 02) ──
+  function renderEventDetailControls(ev, maps) {
+    const box = el('section', 'wb-controls');
+
+    // Compute event-scoped photo/video/status counts
+    const evIds = (ev.scenes || []).flatMap(s => s.ids || []);
+    const evPhotos = evIds.map(id => maps.photos.get(id)).filter(Boolean);
+    const evVideos = evIds.map(id => maps.videos.get(id)).filter(Boolean);
+    const keepN = evPhotos.filter(p => photoStatus(p) === 'keep').length + evVideos.filter(v => videoStatus(v) === 'keep').length;
+    const discardN = evPhotos.filter(p => photoStatus(p) === 'discard').length + evVideos.filter(v => videoStatus(v) === 'discard').length;
+    const holdN = evPhotos.filter(p => photoStatus(p) === 'hold').length + evVideos.filter(v => videoStatus(v) === 'hold').length;
+
+    // Row 1: Back + Title + Seen toggle (left) | Media filter (right)
+    const r1 = el('div', 'wb-axis-row');
+    const left = el('div', 'wb-detail-head');
+    left.append(
+      btn('‹ 返回事件列表', 'wb-back-btn', () => {
+        ui.eventKey = null;
+        ui.similarOnly = false;
+        if (ui.media === 'other') ui.media = 'all';
+        writeUrl(true);
+        render();
+      }),
+      el('h1', 'wb-folder-title', ev.title),
+      el('span', 'wb-reassure', `${fmtDay(ev.day)} · ${(ev.start || '').slice(0, 5)}–${(ev.end || '').slice(0, 5)}`)
+    );
+    const seenBtn = btn(ev.seen ? '已查看 ✓' : '标为已查看',
+      'wb-seen-toggle' + (ev.seen ? ' is-seen' : ''), async () => {
+        await postJson('event-seen', { key: ev.key, seen: !ev.seen });
+        await load(true);
+      });
+    left.append(seenBtn);
+    r1.append(left);
+
+    // Same orthogonal media filter scoped to this event!
+    if (evPhotos.length > 0 && evVideos.length > 0) {
+      const mediaSeg = el('div', 'wb-seg');
+      mediaSeg.setAttribute('role', 'group');
+      mediaSeg.setAttribute('aria-label', '本事件素材类型');
+      for (const [key, label, n] of [
+        ['all', '全部', evPhotos.length + evVideos.length],
+        ['photos', '照片', evPhotos.length],
+        ['videos', '视频', evVideos.length],
+      ]) {
+        const b = el('button', 'wb-seg-btn');
+        b.type = 'button';
+        b.dataset.media = key;
+        b.setAttribute('aria-pressed', String(ui.media === key));
+        b.append(document.createTextNode(label), el('span', 'wb-seg-count', String(n)));
+        b.addEventListener('click', () => {
+          ui.media = key;
+          writeUrl(false);
+          render();
+        });
+        mediaSeg.append(b);
+      }
+      r1.append(mediaSeg);
+    }
+    box.append(r1);
+
+    // Row 2: Scoped status pills + Similar-only toggle + Batch + Next Event
+    const r2 = el('div', 'wb-audit-row');
+    const pills = el('div', 'wb-status-pills');
+    for (const [key, cls, label] of [
+      ['keep', 'is-keep', `保留 ${keepN}`],
+      ['discard', 'is-discard', `待淘汰 ${discardN}`],
+      ['hold', 'is-hold', `待复核 ${holdN}`],
+    ]) {
+      const p = el('button', `wb-pill ${cls}`);
+      p.type = 'button';
+      p.setAttribute('aria-pressed', String(ui.status === key));
+      p.append(el('span', 'wb-dot'), document.createTextNode(label));
+      p.addEventListener('click', () => {
+        ui.status = ui.status === key ? 'all' : key;
+        writeUrl(false);
+        render();
+      });
+      pills.append(p);
+    }
+    r2.append(pills);
+
+    const tools = el('div', 'wb-tools');
+    const simBtn = btn(ui.similarOnly ? '✓ 仅看相似对比' : '仅看相似对比',
+      'wb-btn wb-btn-sm' + (ui.similarOnly ? ' wb-btn-primary' : ' wb-btn-subtle'), () => {
+        ui.similarOnly = !ui.similarOnly;
+        render();
+      });
+    tools.append(simBtn);
+
+    const evMenu = window.deskMenu('本事件批量');
+    evMenu.panel.append(
+      btn('本事件照片全部保留', '', async () => {
+        if (!evPhotos.length) return;
+        evMenu.close();
+        await postJson('selection_batch', { ids: evPhotos.map(p => p.id), selection: true });
+        await load(true);
+      }),
+      btn('本事件照片全部淘汰', '', async () => {
+        if (!evPhotos.length) return;
+        evMenu.close();
+        await postJson('selection_batch', { ids: evPhotos.map(p => p.id), selection: false });
+        await load(true);
+      }),
+      el('div', 'wb-menu-sep'),
+      btn('在精选素材库预览本事件', '', () => {
+        evMenu.close();
+        switchTab('library', ev.key);
+      })
+    );
+    tools.append(evMenu.container);
+
+    // Next Event button
+    const events = model.events || [];
+    const curIdx = events.findIndex(e => e.key === ev.key);
+    if (curIdx >= 0 && events.length > 1) {
+      const nextEv = events[(curIdx + 1) % events.length];
+      tools.append(btn(`下一事件：${nextEv.title.slice(0, 10)} →`, 'wb-btn wb-btn-sm', () => {
+        ui.eventKey = nextEv.key;
+        ui.similarOnly = false;
+        writeUrl(true);
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }));
+    }
+
+    r2.append(tools);
+    box.append(r2);
+
+    return box;
+  }
+
+  // ── Render: Event Overview Cards (Board 01) ──
+  function renderEventOverview(container, maps) {
+    const events = model.events || [];
+    if (!events.length) {
+      container.append(el('div', 'wb-empty', '此文件夹暂无可展示的事件素材。'));
+      return;
+    }
+
+    // Group events by day
+    const byDay = new Map();
+    for (const ev of events) {
+      const list = byDay.get(ev.day) || [];
+      list.push(ev);
+      byDay.set(ev.day, list);
+    }
+
+    const totalEvents = events.length;
+    const seenEvents = events.filter(e => e.seen).length;
+    let firstDay = true;
+
+    for (const [day, dayEvents] of byDay.entries()) {
+      const head = el('div', 'wb-day-head');
+      head.append(el('h2', '', fmtDay(day)));
+      if (firstDay) {
+        firstDay = false;
+        const pacing = el('div', 'wb-pacing');
+        pacing.append(el('span', '', `已查看 ${seenEvents}/${totalEvents} 个事件（可选）`));
+        const track = el('div', 'wb-pacing-track');
+        const fill = el('div', 'wb-pacing-fill');
+        fill.style.width = `${totalEvents ? Math.round((seenEvents / totalEvents) * 100) : 0}%`;
+        track.append(fill);
+        pacing.append(track);
+        head.append(pacing);
+      }
+      container.append(head);
+
+      const list = el('div', 'wb-event-list');
+      for (const ev of dayEvents) {
+        const card = el('article', 'wb-event-card');
+
+        // Cover
+        const cover = el('div', 'wb-event-cover');
+        const coverPhoto = maps.photos.get(ev.cover);
+        if (coverPhoto?.preview) {
+          const img = el('img');
+          img.alt = ev.title;
+          img.src = base + 'preview/' + ev.cover;
+          cover.append(img);
+        } else if (ev.cover) {
+          const img = el('img');
+          img.alt = ev.title;
+          img.src = base + 'preview/' + ev.cover;
+          img.onerror = () => img.remove();
+          cover.append(img);
+        }
+        const mediaParts = [];
+        if (ev.photos) mediaParts.push(`${ev.photos} 张照片`);
+        if (ev.videos) mediaParts.push(`${ev.videos} 条视频`);
+        if (ev.related_count) mediaParts.push(`${ev.related_count} 条关联短片`);
+        cover.append(el('span', 'wb-event-cover-meta', mediaParts.join(' · ') || '事件素材'));
+        cover.addEventListener('click', () => enterEvent(ev.key));
+
+        // Body
+        const body = el('div', 'wb-event-body');
+        const evHead = el('div', 'wb-event-head');
+        evHead.append(el('h3', 'wb-event-title', ev.title));
+        evHead.append(el('span', 'wb-badge ' + (ev.seen ? 'is-seen' : 'is-unseen'), ev.seen ? '已查看 ✓' : '待查看'));
+        if (ev.hold_count > 0) {
+          evHead.append(el('span', 'wb-badge is-warn', `${ev.hold_count} 项待复核`));
+        }
+        body.append(evHead);
+
+        const timeSpan = ev.start ? `${ev.start.slice(0, 5)}–${(ev.end || ev.start).slice(0, 5)}` : '时间待确认';
+        const stats = [
+          timeSpan,
+          ...mediaParts,
+          `已保留 ${ev.kept_count} 项`,
+          ev.discard_count ? `待淘汰 ${ev.discard_count} 项` : '',
+        ].filter(Boolean).join(' · ');
+        body.append(el('div', 'wb-event-stats', stats));
+
+        if (ev.summary) {
+          body.append(el('p', 'wb-event-summary', ev.summary));
+        }
+
+        const foot = el('div', 'wb-event-foot');
+        if (ev.idea) {
+          foot.append(el('div', 'wb-ai-idea', `✦ AI 建议：${ev.idea}`));
+        } else {
+          foot.append(el('span', 'wb-reassure', '点击进入查看本事件照片、视频与相似对比'));
+        }
+        const acts = el('div', 'wb-event-actions');
+        if (ev.kept_count > 0) {
+          acts.append(btn(`素材库预览 (${ev.kept_count})`, 'wb-btn wb-btn-sm', () => switchTab('library', ev.key)));
+        }
+        acts.append(btn('进入查看 →', 'wb-btn wb-btn-sm wb-btn-primary', () => enterEvent(ev.key)));
+        foot.append(acts);
+        body.append(foot);
+
+        card.append(cover, body);
+        list.append(card);
+      }
+      container.append(list);
+    }
+  }
+
+  function enterEvent(key) {
+    ui.eventKey = key;
+    ui.similarOnly = false;
+    if (ui.media === 'other') ui.media = 'all';
+    writeUrl(true);
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // ── Render: Single Event Detail OR Auto-Expanded Event Sections ──
+  function renderScenesForEvent(target, ev, maps, { similarOnly = false } = {}) {
+    let shown = 0;
+    for (const sc of ev.scenes || []) {
+      if (sc.short_id) {
+        if (ui.media === 'photos' || similarOnly) continue;
+        const shortItem = maps.allItems.get(sc.short_id);
+        if (!shortItem) continue;
+        shown++;
+        const card = el('div', 'wb-group-card');
+        const head = el('div', 'wb-group-head');
+        head.append(el('h3', '', `关联短片 · ${sc.title || basename(shortItem.path)}`));
+        head.append(btn('标为独立视频', 'wb-btn wb-btn-sm', async () => {
+          await postJson('video_kind', { id: shortItem.id, independent: true });
+          await load(true);
+          showToast('已标为独立视频。');
+        }));
+        card.append(head);
+        if (sc.advice) card.append(el('p', 'wb-scene-advice', sc.advice));
+        const vid = el('video');
+        vid.controls = true; vid.preload = 'metadata'; vid.style.width = '100%'; vid.style.maxHeight = '320px'; vid.style.borderRadius = '10px';
+        vid.src = base + 'event-preview/' + shortItem.id;
+        card.append(vid);
+        target.append(card);
+        continue;
+      }
+
+      const scenePhotos = (sc.ids || [])
+        .map(id => maps.photos.get(id))
+        .filter(Boolean)
+        .filter(p => (ui.media === 'all' || ui.media === 'photos')
+          && matchesStatus(photoStatus(p))
+          && matchesSmartAndSearch(p, false, maps));
+
+      const sceneVideos = (sc.ids || [])
+        .map(id => maps.videos.get(id))
+        .filter(Boolean)
+        .filter(v => (ui.media === 'all' || ui.media === 'videos')
+          && matchesStatus(videoStatus(v))
+          && matchesSmartAndSearch(v, true, maps));
+
+      if (similarOnly) {
+        const hasDupPhoto = scenePhotos.length > 1 || scenePhotos.some(p => maps.groupedPhotoIds.has(p.id));
+        if (!hasDupPhoto) continue;
+      }
+
+      if (scenePhotos.length > 0) {
+        shown += scenePhotos.length;
+        const isGroup = scenePhotos.length > 1 || Boolean(sc.title || sc.advice);
+        if (isGroup) {
+          const wrap = el('div', 'wb-group-card');
+          const head = el('div', 'wb-group-head');
+          const left = el('div', 'wb-group-title');
+          left.append(
+            el('h3', '', sc.title || (scenePhotos.length > 1 ? `相似对比 · ${scenePhotos.length} 张` : '照片')),
+            el('span', 'wb-group-meta', (sc.time || '').slice(0, 8))
+          );
+          const right = el('div', 'wb-group-actions');
+          if (scenePhotos.length > 1) {
+            const ids = scenePhotos.map(p => p.id);
+            const burst = (model.bursts || []).find(b => (b.ids || []).some(id => ids.includes(id)));
+            if (burst) {
+              right.append(btn('下载连拍 GIF', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+                const res = await postJson('burst_export', { id: burst.id });
+                if (res?.path) window.open(base + res.path, '_blank');
+              }));
+            }
+            right.append(
+              btn('本组全保留', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+                await postJson('selection_batch', { ids, selection: true });
+                await load(true);
+              }),
+              btn('本组全淘汰', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+                await postJson('selection_batch', { ids, selection: false });
+                await load(true);
+              })
+            );
+          }
+          head.append(left, right);
+          wrap.append(head);
+          if (sc.advice) wrap.append(el('p', 'wb-scene-advice', sc.advice));
+          const grid = el('div', 'wb-photo-grid');
+          scenePhotos.forEach((p, i) => grid.append(renderPhotoCard(p, scenePhotos, i)));
+          wrap.append(grid);
+          target.append(wrap);
+        } else {
+          const grid = el('div', 'wb-photo-grid');
+          scenePhotos.forEach((p, i) => grid.append(renderPhotoCard(p, scenePhotos, i)));
+          target.append(grid);
+        }
+      }
+
+      if (!similarOnly && sceneVideos.length > 0) {
+        shown += sceneVideos.length;
+        for (const v of sceneVideos) {
+          target.append(renderVideoBlock(v));
+        }
+      }
+    }
+    return shown;
+  }
+
+  function renderEventDetail(container, ev, maps) {
+    if (ev.summary || ev.idea) {
+      const intro = el('div', 'wb-banner is-info');
+      const text = [ev.summary, ev.idea ? `✦ AI 建议：${ev.idea}` : ''].filter(Boolean).join('　·　');
+      intro.append(el('span', '', text));
+      container.append(intro);
+    }
+    const shown = renderScenesForEvent(container, ev, maps, { similarOnly: ui.similarOnly });
+    if (shown === 0) {
+      container.append(el('div', 'wb-empty', '本事件下没有符合当前筛选条件的素材。'));
+    }
+  }
+
+  function renderAutoExpandedEvents(container, maps) {
+    let totalShown = 0;
+    for (const ev of model.events || []) {
+      const body = el('div', 'wb-event-section-body');
+      const count = renderScenesForEvent(body, ev, maps);
+      if (count === 0) continue;
+      totalShown += count;
+      const section = el('section', 'wb-event-section');
+      const head = el('div', 'wb-event-section-head');
+      const isCollapsed = ui.collapsed.has(ev.key);
+      const h3 = el('h3', '', `${ev.title}`);
+      h3.append(
+        el('span', 'wb-reassure', `${fmtDay(ev.day)} · 匹配 ${count} 项`),
+        el('span', 'wb-badge ' + (ev.seen ? 'is-seen' : 'is-unseen'), ev.seen ? '已查看 ✓' : '待查看')
+      );
+      const acts = el('div', 'wb-event-actions');
+      acts.append(
+        btn(isCollapsed ? '展开 ▾' : '收起 ▴', 'wb-btn wb-btn-sm wb-btn-subtle', () => {
+          if (isCollapsed) ui.collapsed.delete(ev.key);
+          else ui.collapsed.add(ev.key);
+          render();
+        }),
+        btn('进入事件 →', 'wb-btn wb-btn-sm', () => enterEvent(ev.key))
+      );
+      head.append(h3, acts);
+      body.hidden = isCollapsed;
+      section.append(head, body);
+      container.append(section);
+    }
+    if (totalShown === 0) {
+      container.append(el('div', 'wb-empty', '当前筛选条件下没有匹配的素材。'));
+    }
+  }
+
+  // ── Render: 相似与重复 Lens (Penpot Board 03) ──
+  function renderDuplicates(container, maps) {
+    const dup = model.duplicates || {};
+    const banner = el('div', 'wb-banner is-info');
+    const parts = [];
+    if (ui.media !== 'videos') {
+      parts.push(`仅显示需对比去重的 ${dup.grouped_photo_count || 0} 张照片（${(dup.photo_groups || []).length} 组） · 其余 ${dup.unique_photo_count || 0} 张无重复默认保留`);
+    }
+    if (ui.media !== 'photos' && (dup.video_groups || []).length > 0) {
+      parts.push(`相似/重复视频 ${(dup.video_groups || []).length} 组`);
+    }
+    banner.append(
+      el('span', '', parts.join('；') || '正在查看相似与重复素材'),
+      btn('查看全部按时间 →', 'wb-btn wb-btn-sm wb-btn-subtle', () => {
+        ui.group = 'time';
+        writeUrl(false);
+        render();
+      })
+    );
+    container.append(banner);
+
+    let shown = 0;
+
+    if (ui.media !== 'videos') {
+      for (const grp of dup.photo_groups || []) {
+        const items = grp.ids
+          .map(id => maps.photos.get(id))
+          .filter(Boolean)
+          .filter(p => matchesStatus(photoStatus(p)) && matchesSmartAndSearch(p, false, maps));
+        if (!items.length) continue;
+        shown += items.length;
+
+        const card = el('section', 'wb-group-card');
+        const head = el('div', 'wb-group-head');
+        const left = el('div', 'wb-group-title');
+        const kindLabel = grp.kind === 'burst' ? '连拍组' : grp.kind === 'exact' ? '完全重复' : '相似组';
+        left.append(el('h3', '', `${kindLabel} ${grp.index} · ${grp.ids.length} 张`));
+        if (grp.event) {
+          left.append(btn(`所属事件：${grp.event.title} ↗`, 'wb-btn wb-btn-sm wb-btn-subtle', () => enterEvent(grp.event.key)));
+        }
+        if (grp.time) left.append(el('span', 'wb-group-meta', grp.time));
+
+        const right = el('div', 'wb-group-actions');
+        if (grp.burst_id) {
+          right.append(btn('下载连拍 GIF', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+            const res = await postJson('burst_export', { id: grp.burst_id });
+            if (res?.path) window.open(base + res.path, '_blank');
+          }));
+        }
+        right.append(
+          btn('本组全保留', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+            await postJson('selection_batch', { ids: grp.ids, selection: true });
+            await load(true);
+          }),
+          btn('本组全淘汰', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+            await postJson('selection_batch', { ids: grp.ids, selection: false });
+            await load(true);
+          })
+        );
+        head.append(left, right);
+        card.append(head);
+
+        const grid = el('div', 'wb-photo-grid');
+        items.forEach((p, i) => grid.append(renderPhotoCard(p, items, i)));
+        card.append(grid);
+        container.append(card);
+      }
+    }
+
+    if (ui.media !== 'photos') {
+      for (const grp of dup.video_groups || []) {
+        const vids = grp.ids
+          .map(id => maps.videos.get(id))
+          .filter(Boolean)
+          .filter(v => matchesStatus(videoStatus(v)) && matchesSmartAndSearch(v, true, maps));
+        if (!vids.length) continue;
+        shown += vids.length;
+
+        const card = el('section', 'wb-group-card');
+        const head = el('div', 'wb-group-head');
+        const left = el('div', 'wb-group-title');
+        left.append(el('h3', '', `${grp.label} · ${vids.length} 段`));
+        if (grp.event) {
+          left.append(btn(`所属事件：${grp.event.title} ↗`, 'wb-btn wb-btn-sm wb-btn-subtle', () => enterEvent(grp.event.key)));
+        }
+        head.append(left);
+        card.append(head);
+        for (const v of vids) card.append(renderVideoBlock(v));
+        container.append(card);
+      }
+    }
+
+    if (shown === 0) {
+      container.append(el('div', 'wb-empty', dup.total_groups === 0
+        ? '没有检测到重复或连拍组，所有素材均为独立画面（默认保留）。'
+        : '当前筛选条件下没有匹配的相似/重复素材。'));
+    }
+  }
+
+  // ── Render: 按时间 Flat Timeline Lens ──
+  function renderTimeline(container, maps) {
+    const entries = [];
+    if (ui.media !== 'videos') {
+      for (const p of maps.photos.values()) {
+        if (!matchesStatus(photoStatus(p)) || !matchesSmartAndSearch(p, false, maps)) continue;
+        const stamp = p.recorded_at || p.display_time || '';
+        const day = stamp.slice(0, 10).replace(/:/g, '-') || '时间待确认';
+        entries.push({ isVideo: false, item: p, day, sort: stamp || '9999' });
+      }
+    }
+    if (ui.media !== 'photos') {
+      const screenSet = new Set(model.extras?.screen || []);
+      for (const v of maps.videos.values()) {
+        if (screenSet.has(v.id)) continue;
+        if (!matchesStatus(videoStatus(v)) || !matchesSmartAndSearch(v, true, maps)) continue;
+        const stamp = v.recorded_at || '';
+        const day = stamp.slice(0, 10) || '时间待确认';
+        entries.push({ isVideo: true, item: v, day, sort: stamp || '9999' });
+      }
+    }
+    entries.sort((a, b) => a.sort.localeCompare(b.sort));
+    if (!entries.length) {
+      container.append(el('div', 'wb-empty', '没有符合当前筛选条件的照片或视频。'));
+      return;
+    }
+
+    const byDay = new Map();
+    for (const e of entries) {
+      const list = byDay.get(e.day) || [];
+      list.push(e);
+      byDay.set(e.day, list);
+    }
+
+    for (const [day, dayEntries] of byDay.entries()) {
+      const head = el('div', 'wb-day-head');
+      head.append(el('h2', '', `${fmtDay(day)} · ${dayEntries.length} 项`));
+      container.append(head);
+
+      const dayPhotos = dayEntries.filter(e => !e.isVideo).map(e => e.item);
+      if (dayPhotos.length > 0) {
+        const grid = el('div', 'wb-photo-grid');
+        dayPhotos.forEach((p, i) => grid.append(renderPhotoCard(p, dayPhotos, i)));
+        container.append(grid);
+      }
+      for (const e of dayEntries.filter(x => x.isVideo)) {
+        container.append(renderVideoBlock(e.item));
+      }
+    }
+  }
+
+  // ── Render: 其他 (Unverified Clips + Screenshots + Screen Recordings) ──
+  function renderOtherTray(container, maps) {
+    const extras = model.extras || {};
+    const unverifiedIds = extras.video_unverified || [];
+    const screenshotIds = extras.screenshot || [];
+    const screenIds = extras.screen || [];
+
+    let any = false;
+
+    // 1. Unverified clips — inline 标为独立视频 + 设置事件归属 side-by-side!
+    if (unverifiedIds.length > 0) {
+      any = true;
+      const head = el('div', 'wb-day-head');
+      head.append(el('h2', '', `待确认短片 (${unverifiedIds.length})`),
+        el('span', 'wb-reassure', '默认保留在原位；你可以直接标为独立视频，或指定所属事件'));
+      container.append(head);
+
+      const grid = el('div', 'wb-other-grid');
+      for (const id of unverifiedIds) {
+        const item = maps.allItems.get(id);
+        if (!item) continue;
+        const card = el('article', 'wb-other-card');
+        const mediaBox = el('div', 'wb-other-media');
+        const hasStream = item.video_metadata?.has_video_stream;
+        if (hasStream) {
+          const vid = el('video');
+          vid.controls = true; vid.preload = 'metadata';
+          vid.src = base + 'event-preview/' + id;
+          mediaBox.append(vid);
+        } else {
+          mediaBox.append(el('span', 'wb-reassure', '无可播放视频轨'));
+        }
+        card.append(
+          mediaBox,
+          el('strong', '', basename(item.path)),
+          el('p', 'wb-photo-reason', model.clip_reasons?.[id] || item.reason || '未确认视频类型，保留在原位')
+        );
+
+        const acts = el('div', 'wb-other-actions');
+        if (hasStream) {
+          acts.append(btn('标为独立视频', 'wb-btn wb-btn-sm wb-btn-primary', async () => {
+            await postJson('video_kind', { id, independent: true });
+            await load(true);
+            showToast(`已将「${basename(item.path)}」标为独立视频。`);
+          }));
+        }
+
+        // Inline event assignment if assignable
+        const day = model.assignable?.[id];
+        if (model.can_assign && day && model.clip_holds?.[id]) {
+          const sameDayEvents = (model.events || []).filter(e => e.day === day);
+          const sel = el('select');
+          sel.setAttribute('aria-label', '设置事件归属');
+          sel.add(new Option('设置事件归属…', ''));
+          for (const ev of sameDayEvents) sel.add(new Option(`归入：${ev.title}`, 'link:' + ev.key));
+          sel.add(new Option('保持独立（不关联）', 'keep'));
+          sel.addEventListener('change', async () => {
+            const val = sel.value;
+            if (!val) return;
+            const payload = val === 'keep'
+              ? { id, action: 'keep', token: model.token }
+              : { id, action: 'link', event: val.slice(5), token: model.token };
+            await postJson('event-clip', payload);
+            await load(true);
+            showToast('已更新短片事件归属。');
+          });
+          acts.append(sel);
+        } else if (hasStream) {
+          acts.append(el('span', 'wb-reassure', '需要拍摄日期与 AI 事件分组后才可指定归属'));
+        }
+        card.append(acts);
+        grid.append(card);
+      }
+      container.append(grid);
+    }
+
+    // 2. Screenshots
+    if (screenshotIds.length > 0) {
+      any = true;
+      const head = el('div', 'wb-day-head');
+      head.append(el('h2', '', `截图 (${screenshotIds.length})`),
+        el('span', 'wb-reassure', '默认留在原位；清理时可勾选整理到根目录「截图与录屏」'));
+      container.append(head);
+
+      const grid = el('div', 'wb-other-grid');
+      for (const id of screenshotIds) {
+        const item = maps.allItems.get(id);
+        if (!item) continue;
+        const card = el('article', 'wb-other-card');
+        const mediaBox = el('div', 'wb-other-media');
+        if (item.preview) {
+          const img = el('img');
+          img.loading = 'lazy'; img.src = base + 'preview/' + id; img.alt = basename(item.path);
+          mediaBox.append(img);
+        }
+        card.append(mediaBox, el('strong', '', basename(item.path)),
+          el('span', 'wb-reassure', `${item.display_time || ''} · ${fmtBytes(item.size)}`));
+        grid.append(card);
+      }
+      container.append(grid);
+    }
+
+    // 3. Screen Recordings
+    if (screenIds.length > 0) {
+      any = true;
+      const head = el('div', 'wb-day-head');
+      head.append(el('h2', '', `录屏 (${screenIds.length})`),
+        el('span', 'wb-reassure', '默认留在原位；清理时可勾选整理到根目录「截图与录屏」'));
+      container.append(head);
+
+      const grid = el('div', 'wb-other-grid');
+      for (const id of screenIds) {
+        const item = maps.allItems.get(id);
+        if (!item) continue;
+        const card = el('article', 'wb-other-card');
+        const mediaBox = el('div', 'wb-other-media');
+        const vid = el('video');
+        vid.controls = true; vid.preload = 'metadata'; vid.src = base + 'event-preview/' + id;
+        mediaBox.append(vid);
+        card.append(mediaBox, el('strong', '', basename(item.path)),
+          el('span', 'wb-reassure', `${item.display_time || ''} · ${fmtBytes(item.size)}`));
+        grid.append(card);
+      }
+      container.append(grid);
+    }
+
+    if (!any) {
+      container.append(el('div', 'wb-empty', '没有截图、录屏或待确认短片。'));
+    }
+  }
+
+  // ── Content Dispatcher (Curate Tab) ──
+  function renderContent(maps) {
+    let contentSlot = document.querySelector('#wb-content');
+    if (!contentSlot) {
+      contentSlot = el('div');
+      contentSlot.id = 'wb-content';
+      main.append(contentSlot);
+    }
+    contentSlot.replaceChildren();
+
+    if (ui.eventKey) {
+      const ev = (model.events || []).find(e => e.key === ui.eventKey);
+      if (ev) {
+        renderEventDetail(contentSlot, ev, maps);
+        return;
+      }
+      ui.eventKey = null;
+    }
+
+    if (ui.media === 'other') {
+      renderOtherTray(contentSlot, maps);
+      return;
+    }
+
+    if (ui.group === 'duplicates') {
+      renderDuplicates(contentSlot, maps);
+      return;
+    }
+
+    if (ui.group === 'time') {
+      renderTimeline(contentSlot, maps);
+      return;
+    }
+
+    // group === 'events': Overview vs Smart Auto-Expand!
+    const events = model.events || [];
+    const filtered = ui.media !== 'all' || ui.status !== 'all' || Boolean(ui.search.trim()) || ui.smart.size > 0;
+    if (!filtered && events.length >= 2) {
+      renderEventOverview(contentSlot, maps);
+    } else {
+      renderAutoExpandedEvents(contentSlot, maps);
+    }
+  }
+
+  // ── Full Render ──
+  function render() {
+    syncHeader();
+    renderFooter();
+    if (!model) return;
+
+    if (ui.tab === 'library') {
+      window.v2Library?.mount(main, {
+        focus: ui.focusLib,
+        onCount(n) { libCountEl.textContent = String(n); },
+      });
+      return;
+    }
+
+    window.v2Library?.unmount();
+
+    if (model.status === 'scanning') {
+      const done = model.initial_scan?.done ?? model.done ?? 0;
+      const total = model.initial_scan?.total ?? model.total ?? 0;
+      main.replaceChildren(el('div', 'wb-loading', total ? `正在建立素材清单（${done} / ${total}）…` : '正在扫描文件夹…'));
+      setTimeout(() => load(true), 1200);
+      return;
+    }
+    if (model.status === 'not_started') {
+      main.replaceChildren(el('div', 'wb-empty', '当前文件夹尚未建立素材清单。请从终端或对话启动选片台。'));
+      return;
+    }
+
+    // Sync embedded next-video.js state
+    if (window.eventVideo && model.video) {
+      window.eventVideo.setState(model.video);
+    }
+
+    // Normalize media filter if that media bucket is now empty
+    const c = model.counts || {};
+    if ((ui.media === 'videos' && !c.videos) || (ui.media === 'other' && !c.other) || (ui.media === 'photos' && !c.photos)) {
+      ui.media = 'all';
+    }
+
+    const maps = itemMaps();
+    main.replaceChildren();
+
+    if (model.v1_guard) {
+      const warn = el('div', 'wb-banner is-warn');
+      warn.append(el('strong', '', '检测到旧版 v1 未完成归档：'), el('span', '', model.v1_guard));
+      main.append(warn);
+    }
+
+    if (ui.eventKey) {
+      const ev = (model.events || []).find(e => e.key === ui.eventKey);
+      if (ev) {
+        main.append(renderEventDetailControls(ev, maps));
+      } else {
+        ui.eventKey = null;
+        main.append(renderFolderControls(maps));
+      }
+    } else {
+      main.append(renderFolderControls(maps));
+    }
+
+    renderContent(maps);
+  }
+
+  function switchTab(nextTab, focusEventKey = null) {
+    ui.tab = nextTab;
+    ui.focusLib = nextTab === 'library' ? focusEventKey : null;
+    writeUrl(true);
+    render();
+    window.scrollTo({ top: 0 });
+  }
+
+  async function load(silent = false) {
+    if (!silent && !model) {
+      main.replaceChildren(el('div', 'wb-loading', '正在读取统一选片台…'));
+    }
+    try {
+      const res = await fetch(base + 'workbench', { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '暂时无法读取工作台。');
+      model = data;
+      render();
+    } catch (err) {
+      main.replaceChildren(el('div', 'wb-empty', err.message));
+    }
+  }
+
+  // Wire primary tabs & header controls
+  for (const b of tabButtons) {
+    b.addEventListener('click', () => switchTab(b.dataset.tab));
+  }
+  audioBtn.addEventListener('click', openAudioModal);
+
+  // Hook for next-video.js embedded mutations
+  window.eventReload = () => load(true);
+  window.addEventListener('popstate', () => { readUrl(); render(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
+
+  readUrl();
+  load(false);
+})();
