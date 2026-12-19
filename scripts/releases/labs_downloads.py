@@ -202,7 +202,7 @@ def render(catalog):
         p = catalog[key]
         links = ' · '.join(f'[{a["label"]}]({a["url"]})' for a in p['assets'])
         lines.append(f'| **{p["title"]}** ({p["status"]}) | {links} | `{p["source"][:12]}` |')
-    lines += ['', 'For Photo Curator, choose **Settings → Skills → Add → Upload a skill** in ChatGPT, '
+    lines += ['', 'For Photo Curator, choose **Plugins → Skills → Add → Upload from your computer** in ChatGPT, '
               'where skill uploads are enabled. Upload the skill ZIP, not GitHub’s automatic Source code ZIP.',
               '', '### Other examples', '']
     lines.extend(f'- [{e["title"]}]({e["url"]}) (source and instructions)' for e in catalog['examples'])
