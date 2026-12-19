@@ -541,7 +541,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Origin')!='http://127.0.0.1:'+str(self.server.server_port): return self.send_error(403)
         base='/'+TOKEN+'/'; action=self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
-        if video_action is None and action not in ('review-help','diagnostics','event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
+        if video_action is None and action not in ('review-help','diagnostics','event-clip','event-progress','event-movie','library-export','feedback','selection','selection_batch','hold','reset','confirm','resume','restore','restart','strength','open_folder','continue','end','live_mode','live_mode_all','burst_export','video_kind','kept_archive'): return self.send_error(404)
         try:
             size=int(self.headers.get('Content-Length','0'))
             limit = 8 * 1024**2 if video_action == 'subtitles' or action in ('event-movie','library-export') else 100000
@@ -640,6 +640,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 data=journal.load(STATE); status=data['status']
                 if action not in ('restore','resume','open_folder','continue') and journal.event_run(HERE):
                     return self.respond(409, {'error':'事件分析尚未核验，当前仅可预览。'})
+                if action=='event-clip':
+                    import event_desk
+                    return self.respond(200,event_desk.assign_clip(data,payload))
                 if action=='event-progress':
                     import event_desk
                     return self.respond(200,event_desk.mark(data,payload))

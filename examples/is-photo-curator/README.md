@@ -8,6 +8,8 @@ Let AI handle the first pass of photo selection, while you decide what to keep. 
 
 Open **帮助** in the workbench and choose **English** for [pause, resume and reset instructions](docs/review-help.md). Pause analysis before switching models. Use the resume prompt for remaining work or reassess for new advice.
 
+Menu **2** shows [video coverage by event](docs/short-clip-review.md). After a second look at unmatched clips, open **查看未归组** to see the reasons. Use **设置归属** on eligible shorts to choose a same-day event, create one or keep the clip separate. Preview links leave the originals in place.
+
 ## Product demo
 
 Chinese · 66 seconds

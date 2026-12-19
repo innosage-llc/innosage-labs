@@ -368,3 +368,32 @@ class MenuTest(unittest.TestCase):
             self.assertEqual(view.strip(), d.url+'?next=1&events=1')
             self.assertFalse(self.progress.exists())
             self.assertEqual(journal.load(d.state), state)
+
+    def test_only_short_clips_can_form_their_own_event(self):
+        d = self.desk
+        # Remove the two synthetic stills from this disposable fixture.
+        for item in d.items:
+            Path(item['path']).unlink()
+        d.state.unlink()
+        for n in range(2):
+            path = d.root / f'20261005_10150{n}.MOV'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=15',
+                            '-t','1','-c:v','libx264',str(path)], check=True)
+        run = self.menu(2)['run']
+
+        def command(name,*args):
+            out = subprocess.check_output([*self.cli, 'curation-'+name, '--run',run,'--no-open',*args],
+                                          text=True,timeout=90)
+            return json.loads(out.splitlines()[-1])
+        task = command('step')['task']
+        self.assertEqual(task['requirement'],'events')
+        flags = ['--batch',str(task['number'])]
+        evidence = command('begin',*flags)
+        self.assertEqual(len(evidence['candidates']),2)
+        self.assertFalse(evidence['items'])
+        batch = d.runtime/'clips.json'
+        journal.save(batch, dict(events=[],clip_events=[dict(title='Test patterns',related=[
+            dict(candidate=n,title='Colours',advice='Matching rotating shapes') for n in (1,2)])]))
+        receipt = command('submit', *flags,batch)
+        self.assertTrue(receipt['may_finish'])
+        self.assertEqual(self.menu(2)['pending'],{})

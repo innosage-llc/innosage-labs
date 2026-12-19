@@ -81,16 +81,17 @@
     const title=el('div','ev-inline');
     title.append(button(e.title,open(e),'ev-name'),status(e));
     const info=el('div','ev-info',range(e)+'　 ·　'+e.photos+' 张照片　 ·　'+e.videos+' 条视频'+(e.related_count?'　 ·　'+e.related_count+' 条关联短片':''));
+    if(e.clips_only)info.textContent=range(e)+'　 ·　'+e.related_count+' 条短片 · 仅预览';
     block.append(title,info);
     if(e.summary)block.append(el('p','ev-story',e.summary));
     else block.append(el('p','ev-story',e.scenes.length+' 组记录，按拍摄时间排列。'));
     const foot=el('div','ev-line'), idea=el('div','ev-idea');
     if(e.idea)idea.append(el('strong','',e.daily?'✧  筛选建议':'✧  AI 创作建议'),el('span','',e.idea));
     const controls=el('div','ev-controls');
-    if(e.status==='done'){
+    if(e.status==='done'&&!e.clips_only){
       controls.append(link('查看精选集',library+'&focus='+e.key,'ev-outline'));
     }
-    controls.append(button(locked?'查看':e.status==='done'?'重新查看':e.status==='new'?'开始筛选  →':'继续筛选  →',open(e),
+    controls.append(button(locked?'查看':e.clips_only?'查看短片':e.status==='done'?'重新查看':e.status==='new'?'开始筛选  →':'继续筛选  →',open(e),
                            e.status==='done'?'ev-text':'primary'));
     foot.append(idea,controls);block.append(foot);card.append(thumb,block);
     return card;
@@ -131,9 +132,46 @@
     stamp.title=i.recorded_source||'';
     if(i.recorded_source==='文件修改时间'&&i.recorded_at)stamp.textContent+=' · 修改';
     tile.append(stamp);
-    const reason=model.clip_holds?.[i.id];
+    const reason=model.clip_reasons?.[i.id];
     if(reason)tile.append(el('span','ev-info','暂未关联 · '+reason));
     return tile;
+  }
+  function assignClip(item){
+    const dialog=el('dialog','ev-confirm ev-assign');
+    dialog.setAttribute('aria-label','设置短片归属');
+    const day=model.assignable[item.id];
+    const select=el('select'), title=el('input');
+    select.setAttribute('aria-label','短片归属');
+    title.setAttribute('aria-label','新事件名称');
+    title.placeholder='新事件名称';title.maxLength=100;
+    select.add(new Option('选择所属事件',''));
+    if(day){
+      for(const e of model.events.filter(e=>e.day===day))
+        select.add(new Option(range(e)+'　'+e.title,e.key));
+      select.add(new Option('新建事件','new'));
+    }
+    select.add(new Option('保持独立','keep'));
+    const controls=el('div','ev-controls');
+    const save=button('保存归属',action(async()=>{
+      const target=select.value;
+      const payload={token:model.token,id:item.id,action:'link',event:target};
+      if(target==='new'){payload.action='new';payload.title=title.value.trim()}
+      if(target==='keep')payload.action='keep';
+      dialog.close();
+      await post('event-clip',payload);
+      await load();
+      toast('归属已保存，原件未移动');
+    }),'primary');
+    function update(){
+      title.hidden=select.value!=='new';
+      save.disabled=!select.value||(!title.hidden&&!title.value.trim());
+    }
+    select.onchange=title.oninput=update;update();
+    controls.append(button('取消',()=>dialog.close()),save);
+    dialog.append(el('h2','','设置短片归属'),el('p','',name(item)),
+      el('p','ev-info',day?dayText(day)+' · 仅关联到同日事件，原件留在原位。':'缺少可靠的拍摄日期，暂时只能保持独立。'),
+      select,title,controls);
+    document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
   }
   function addExtras(){
     const linked=new Set(model.events.flatMap(e=>e.scenes.map(s=>s.short_id).filter(Boolean)));
@@ -152,9 +190,20 @@
         .sort((a,b)=>(a.recorded_at||'~').localeCompare(b.recorded_at||'~')||name(a).localeCompare(name(b)));
       const area=el('section','ev-files '+k),title=el('div','ev-inline');
       title.append(el('strong','',labels[k]),el('span','ev-info',notes[k]));
-      if(k==='video_unverified')title.append(link('到原版确认类型',base+'?types=1','ev-text'));
+      if(k==='video_unverified'){
+        title.append(link('到原版确认类型',base+'?types=1','ev-text'));
+        if(!locked&&!model.can_assign)title.append(el('span','ev-info','在对话中用菜单 2 继续复核短片。'));
+      }
       const grid=el('div','ev-file-grid');
-      for(const i of group)grid.append(extraTile(i,group));
+      for(const i of group){
+        const tile=extraTile(i,group);
+        if(!locked&&model.can_assign&&model.clip_holds?.[i.id]){
+          const cell=el('div','ev-assign-cell');
+          const edit=button('设置归属',()=>assignClip(i),'ev-text');
+          edit.setAttribute('aria-label','设置归属 '+name(i));
+          cell.append(tile,edit);grid.append(cell);
+        }else grid.append(tile);
+      }
       area.append(title,grid);details.append(area);
     }
     main.append(details);
@@ -177,6 +226,22 @@
     if(nv)heading.append(link('独立视频  '+nv,deskUrl(true),'ev-outline'));
     const linked=all.reduce((n,e)=>n+(e.related_count||0),0);
     if(linked)heading.append(el('span','ev-info','已关联短片 '+linked+' 条 · 原件留在原位'));
+    const coverage=model.coverage;
+    if(coverage?.total){
+      const {grouped,total,pending}=coverage;
+      const summary=el('div','ev-inline ev-coverage');
+      const percent=Math.floor(grouped*1000/total)/10;
+      summary.append(el('strong','',(model.curated?'视频归组 ':'视频初分 ')+grouped+' / '+total+' · '+percent+'%'));
+      if(pending)summary.append(button('查看未归组的 '+pending+' 条',()=>{
+        const panel=document.getElementById('extras');
+        if(panel){
+          panel.open=true;
+          (panel.querySelector('.video_unverified')||panel).scrollIntoView({block:'center'});
+        }
+      },'ev-text'));
+      summary.append(el('span','ev-info','含关联短片，已配对实况和录屏另计'));
+      main.append(summary);
+    }
     if(model.report && window.curationTiming){
       const report=el('div','pc-times');
       window.curationTiming(report,model.report);
@@ -217,6 +282,10 @@
     const todo=all.find(e=>e.status==='active')||all.find(e=>e.status==='new')||all.find(e=>e.status!=='done');
     const finish=button('确认整理全部文件',confirmFiles,'primary');
     finish.disabled=!!todo||!all.length&&!(model.extras.screenshot?.length||model.extras.screen?.length);
+    if(!todo&&!np&&!nv&&!model.extras.screenshot?.length&&!model.extras.screen?.length){
+      bottom('短片已保留在原位，确认类型后可参与筛选',link('确认文件类型',base+'?types=1','ev-outline'));
+      return;
+    }
     const buttons=todo?[button('继续筛选  →',open(todo),'primary')]:[finish];
     bottom('已完成 '+count+' / '+all.length+' 组　·　'+(todo?'进度自动保存，原件未移动':'全部筛选完毕，等待确认整理'),...buttons);
   }
@@ -313,7 +382,7 @@
       text.append(heading);
       if(scene.advice){
         const advice=el('div','ev-advice');
-        advice.append(el('strong','','✧  AI 建议'),el('span','',scene.advice));
+        advice.append(el('strong','',scene.manual?'归属说明':'✧  AI 建议'),el('span','',scene.advice));
         text.append(advice);
         if(scene.pick){
           const stamp=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+(n%60).toFixed(1).padStart(4,'0');
@@ -377,7 +446,7 @@
     main.append(trail);
     const heading=top(e.title,status(e));
     const info=el('div','ev-controls');
-    info.append(el('span','ev-info',range(e)+'　 ·　'+e.photos+' 张照片'));
+    info.append(el('span','ev-info',range(e)+(e.clips_only?'　 ·　仅预览':'　 ·　'+e.photos+' 张照片')));
     if(e.videos||e.related_count){
       let cursor=0;
       const jump=button([e.videos?e.videos+' 条视频':'',e.related_count?e.related_count+' 条关联短片':''].filter(Boolean).join(' · ')+'  ↓',()=>{
@@ -397,7 +466,7 @@
     }
     list.append(...e.scenes.map(scene=>sceneCard(scene,byPhoto)));main.append(list);
     const n=p.filter(kept).length, c=v.filter(i=>choice(i)==='keep').length;
-    const lines=['已选 '+n+' 张照片'];
+    const lines=[e.clips_only?'仅预览 · 原件留在原位':'已选 '+n+' 张照片'];
     if(e.videos)lines.push(c+' 条原视频');
     if(locked){bottom(lines.join('　·　'),link('返回事件',home,'ev-outline'));return}
     const indexInList=model.events.indexOf(e);
