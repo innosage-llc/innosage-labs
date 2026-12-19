@@ -83,8 +83,8 @@ def validate(files):
         require(row is not None, 'Expected one plain name and description in SKILL.md')
         key, value = row.groups()
         require(key not in fields, 'Duplicate front-matter key')
-        require(value[0].isalnum() and value == value.strip() and ': ' not in value and
-                ' #' not in value and not re.fullmatch(r'[+-]?[0-9][.0-9eE+-]*', value) and
+        require(value[0].isalpha() and value == value.strip() and ': ' not in value and
+                ' #' not in value and not value.endswith(':') and
                 value.casefold() not in {'yes', 'no', 'on', 'off', 'y', 'n', 'true', 'false', 'null'},
                 'Invalid plain front-matter string')
         fields[key] = value
