@@ -30,7 +30,7 @@ function readCapture(directory, state, scale) {
   const bytes = readFileSync(file)
   if (bytes.length < 33 || !bytes.subarray(0, 8).equals(png) ||
       bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') {
-    throw new Error('Expected a simulator PNG or emulator PNG for ' + id)
+    throw new Error('Expected a simulator PNG, emulator PNG or browser PNG for ' + id)
   }
   const width = bytes.readUInt32BE(16)
   const height = bytes.readUInt32BE(20)
@@ -46,17 +46,16 @@ function readCapture(directory, state, scale) {
 
 function snapshotPlatform(spec) {
   const platform = spec.platform === undefined ? 'ios' : spec.platform
-  if (platform !== 'ios' && platform !== 'android') throw new Error('Use ios or android as the capture platform')
+  if (!['ios', 'android', 'web'].includes(platform)) throw new Error('Use ios, android or web as the capture platform')
   return platform
 }
 
 function latestMainPage(platform) {
-  return platform === 'android' ? 'Android · Latest main' : 'iOS · Latest main'
+  return { ios: 'iOS', android: 'Android', web: 'Web' }[platform] + ' · Latest main'
 }
 
 function verifyMainSource(specFile, spec, platform) {
-  const otherPlatform = platform === 'android' ? 'ios' : 'android'
-  if (spec.target?.pageName === latestMainPage(otherPlatform)) {
+  if (['ios', 'android', 'web'].some(p => p !== platform && spec.target?.pageName === latestMainPage(p))) {
     throw new Error('The capture platform must match the latest-main page')
   }
   if (spec.source === undefined) {
@@ -126,12 +125,19 @@ export function prepareSnapshot(specPath, outputPath) {
   if (platform === 'ios' && ![1, 2, 3].includes(scale)) {
     throw new Error('Use a display scale of 1, 2 or 3')
   }
-  if (platform === 'android' && (!Number.isFinite(scale) || scale <= 0)) {
-    throw new Error('Use a positive Android display scale')
+  if (platform !== 'ios' && (!Number.isFinite(scale) || scale <= 0)) {
+    throw new Error('Use a positive ' + (platform === 'android' ? 'Android' : 'web') + ' display scale')
   }
   if (!Array.isArray(spec.states) || !spec.states.length) throw new Error('Supply at least one captured state')
   const captures = spec.states.map(state => readCapture(dirname(specFile), state, scale))
-  const states = captures.map(capture => capture.state)
+  const states = captures.map(({state}, i) => {
+    if (platform === 'web') {
+      state.fixture = field(spec.states[i].fixture, 'fixture ID')
+      if (!stateId.test(state.fixture)) throw new Error('Use a stable, non-sensitive fixture ID')
+      state.landmark = field(spec.states[i].landmark, 'visible landmark')
+    }
+    return state
+  })
   if (new Set(states.map(state => state.id)).size !== states.length) throw new Error('State IDs must be unique')
   if (spec.target.adopt !== undefined) {
     const { boards, captionId = null } = spec.target.adopt ?? {}
@@ -150,7 +156,7 @@ export function prepareSnapshot(specPath, outputPath) {
   }
   // Keep the original iOS plan shape and run ID so older bundles can resume.
   const snapshot = {
-    target, app, ...(platform === 'android' ? { platform } : {}), ...(source ? { source } : {}),
+    target, app, ...(platform !== 'ios' ? { platform } : {}), ...(source ? { source } : {}),
     capturedAt: field(spec.capturedAt, 'capture date'), states,
   }
   const plan = { ...snapshot, runId: hash(JSON.stringify(snapshot)) }
@@ -198,9 +204,9 @@ export function prepareSnapshot(specPath, outputPath) {
 export async function executeSnapshot(action, plan, input, penpot, penpotUtils, storage) {
   const { app, runId, target, states, source, platform = 'ios' } = plan
   const namespace = 'penpot-studio'
-  const label = platform === 'android' ? 'Android' : 'iOS'
-  const otherPlatform = platform === 'android' ? 'ios' : 'android'
-  const otherLabel = platform === 'android' ? 'iOS' : 'Android'
+  const labels = { ios: 'iOS', android: 'Android', web: 'Web' }
+  const label = labels[platform]
+  const others = Object.keys(labels).filter(p => p !== platform)
   const latestMainName = label + ' · Latest main'
   const pageKey = platform + '-snapshot'
   const boardKey = platform + '-state'
@@ -209,7 +215,7 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
   if (penpot.currentFile?.id !== target.fileId) throw new Error('The current Penpot file changed')
   const latestMain = source?.branch === 'main' && source.commit === app.revision &&
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(source.commit)
-  if (target.pageName === otherLabel + ' · Latest main') {
+  if (others.some(p => target.pageName === labels[p] + ' · Latest main')) {
     throw new Error('The capture platform must match the latest-main page')
   }
   if ((target.pageName === latestMainName || target.adopt) && !latestMain) {
@@ -233,7 +239,7 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
       if (target.pageId) throw new Error('The requested snapshot page was not found')
       return null
     }
-    if (read(page, otherPlatform + '-snapshot')) {
+    if (others.some(p => read(page, p + '-snapshot'))) {
       throw new Error('The capture platform must match the existing snapshot page')
     }
     const saved = metadata(page)
@@ -380,7 +386,8 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
         !near(photo.width, width) || !near(photo.height, height)) {
       throw new Error('Penpot read-back did not match ' + state.id)
     }
-    return { id: state.id, boardId: board.id, imageId: image.id, sha256: state.sha256 }
+    return { id: state.id, boardId: board.id, imageId: image.id, sha256: state.sha256,
+      ...(platform === 'web' ? { fixture: state.fixture, landmark: state.landmark } : {}) }
   }
 
   function setCaption(text) {
@@ -439,7 +446,7 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
       let photo = adoptedBoardId ? board.children[0] : tagged(board.children, imageKey, state.id)
       if (!photo) {
         photo = penpot.createRectangle()
-        photo.name = platform === 'android' ? 'Emulator screenshot' : 'Simulator screenshot'
+        photo.name = { ios: 'Simulator screenshot', android: 'Emulator screenshot', web: 'Browser screenshot' }[platform]
         board.appendChild(photo)
         write(photo, imageKey, state.id)
       }
@@ -469,7 +476,8 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
   const verified = states.map(state => {
     const saved = info.states?.find(saved => saved.id === state.id)
     const result = receipt(state, saved?.imageId)
-    if (saved?.sha256 !== state.sha256 || saved.boardId !== result.boardId) {
+    if (saved?.sha256 !== state.sha256 || saved.boardId !== result.boardId ||
+        (platform === 'web' && (saved.fixture !== state.fixture || saved.landmark !== state.landmark))) {
       throw new Error('Published snapshot did not match ' + state.id)
     }
     return result

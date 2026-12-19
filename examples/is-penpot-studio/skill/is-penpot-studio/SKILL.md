@@ -1,6 +1,6 @@
 ---
 name: is-penpot-studio
-description: Use Penpot Studio to browse connected files, design an app or feature, compare or refine designs, implement or review a board, and capture or refresh a running iOS or Android app in Penpot. Also handles practice, setup, updates and connection checks.
+description: Use Penpot Studio to browse connected files, design an app or feature, compare or refine designs, implement or review a board, and capture or refresh a running iOS, Android or fixture-driven web app in Penpot. Also handles practice, setup, updates and connection checks.
 ---
 
 # Penpot Studio
@@ -32,6 +32,7 @@ Penpot Studio
 9. Capture an Android app in Penpot
 10. Learn the Studio workflow with Field Notes
 11. Design an app or feature
+12. Capture fixture-driven web app states in Penpot
 
 Reply with a number or describe your task. Try 1 or 10 without a Penpot connection.
 ```
@@ -52,6 +53,7 @@ Penpot Studio
 9. 将 Android 应用界面快照导入 Penpot
 10. 用 Field Notes 学习快照与设计提案
 11. 设计应用或功能
+12. 将测试数据驱动的网页应用状态导入 Penpot
 
 回复编号或直接说你的需求。还没连接 Penpot 也可以先试 1 或 10。
 ```
@@ -108,6 +110,11 @@ files is read-only by default. No menu selection is required.
     route. Start with the user's journey and platform, resolve an editable
     destination and use the official kit to build and review the work.
     Return the design and handoff. Use 4 when asked to implement in code.
+
+12. **Capture web.** Follow [fixture-driven web snapshots](references/web-snapshot.md).
+    Drive the running app with a reproducible fixture and verify a visible landmark
+    before capturing each state. Publish or refresh **Web · Latest main** by stable
+    state ID. For editable proposals instead of screenshot evidence, use 11.
 
 ## Remote Penpot MCP only
 

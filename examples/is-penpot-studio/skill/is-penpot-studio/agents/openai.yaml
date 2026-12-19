@@ -1,4 +1,4 @@
 interface:
   display_name: "Penpot Studio"
-  short_description: "Design app features, compare options, and capture mobile app states"
+  short_description: "Design app features, compare options, and capture mobile and web app states"
   default_prompt: "Show me the $is-penpot-studio menu."

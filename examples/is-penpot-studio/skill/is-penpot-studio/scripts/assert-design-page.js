@@ -5,9 +5,9 @@ function assertDesignPage(fileId, pageId, snapshotPageId) {
   if (!fileId || !pageId || file?.id !== fileId || page?.id !== pageId) {
     throw new Error('The Penpot design destination changed')
   }
-  const runtimePlatforms = ['ios', 'android']
+  const runtimePlatforms = ['ios', 'android', 'web']
   if (page.id === snapshotPageId ||
-      ['iOS · Latest main', 'Android · Latest main'].includes(page.name) ||
+      ['iOS · Latest main', 'Android · Latest main', 'Web · Latest main'].includes(page.name) ||
       runtimePlatforms.some(platform => page.getSharedPluginData('penpot-studio', platform + '-snapshot')) ||
       file.pages.some(candidate => candidate.name === '00 · Start here' && runtimePlatforms.some(platform =>
         candidate.getSharedPluginData('penpot-studio', platform + '-runtime-page') === page.id))) {
