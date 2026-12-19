@@ -86,6 +86,15 @@ main:has(> .desk-totals){padding-top:18px}
 .desk-menu-panel button:enabled:hover{background:#eef6ef}
 .desk-menu-panel .menu-section{padding:9px 11px;border-top:1px solid #e7ede8;margin-top:5px}
 .desk-menu-panel .menu-section:first-child{border:0;margin:0}
+.result-actions{margin:16px 0 8px}
+.result-primary-link{display:inline-block;text-decoration:none;border-width:1px;border-style:solid;border-radius:10px;padding:10px 16px}
+.result-primary-link:hover{background:#194a30}
+.result-options{position:relative}
+.result-options .desk-menu{position:static}
+.result-options .desk-menu-panel{left:0;right:auto;width:min(238px,92vw)}
+.result-folder{border-color:transparent;background:none;text-decoration:underline;text-underline-offset:3px}
+.result-details{margin-top:22px}
+.result-details>summary{width:fit-content;cursor:pointer;color:#335844}
 .desk-menu-panel p{font-size:12px;color:#586e61;margin:4px 0 0}
 .desk-menu-panel label{display:block}
 .desk-menu-panel select{display:block;width:100%;margin:6px 0 0}
@@ -225,6 +234,14 @@ function deskUrl(video = false) {
   if (video) query.set('video', '1');
   return base + (query.toString() ? '?' + query : '');
 }
+function resultLibraryUrl() {
+  const query = new URLSearchParams();
+  if (nextDesk || state.archive_layout === 'unified-v1') query.set('next', '1');
+  if (state.archive_layout === 'unified-v1') query.set('events', '1');
+  query.set('library', '1');
+  query.set('from', 'result');
+  return base + '?' + query;
+}
 if (nextDesk) {
   document.title = 'Photo Curator · 照片与视频工作台 Beta';
   document.querySelector('body > header strong').textContent = '照片与视频 · Beta';
@@ -331,14 +348,97 @@ async function choose(item,input){busy=true;try{await post('selection',{id:item.
 function title(t,desc){main.append(make('h1','',t));if(desc)main.append(make('p','',desc))}
 function drawProgress(){main.replaceChildren();let s=state.status, p=state.progress||{}, titleText=s==='auditing'?'正在核验上次整理':s==='restoring'?'正在还原文件':'正在执行整理';title(titleText,'请保持本地程序运行；页面会自动显示实际进度和最终结果。');let panel=make('section','panel'),info=make('p','',p.stage||'正在准备…');panel.append(info);let bar=make('div','progressbar'),fill=make('span');fill.style.width=p.total?Math.min(100,100*p.done/p.total)+'%':'0%';bar.append(fill);panel.append(bar,make('p','',p.total?`${p.done} / ${p.total}`:`已处理 ${p.done||0} 个文件`));main.append(panel)}
 function drawError(){main.replaceChildren();title('操作未完成','未显示整理成功。请根据以下信息处理，已有移动记录仍会保留。');let n=make('div','notice error error-text',state.last_error||'操作中断。');main.append(n);let b=make('div','bar actions');b.append(btn('打开原文件夹','open_folder'));if(state.current_round)b.append(btn('一键还原','restore',true),btn('还原并重新开始','restart'));else b.append(btn('继续调整','continue',true));main.append(b)}
-function drawResult(){main.replaceChildren();let r=state.current_summary||state.last_result;if(!r||!state.last_result||!state.last_result.verified){title('整理结果待核验','请重新打开审核台，程序会核验实际文件后展示结果。');return}title(state.finished?'整理结果已保存':'整理完成','文件已按上次确认的选择归档，校验通过。你可以继续调整或还原。');let n=make('div','notice',state.finished?'已结束本轮整理；重新打开审核台后仍可查看、修改和还原。':'整理及文件完整性核验成功。已确认的分类文件均保留在对应归档目录。');main.append(n);let grid=make('div','stats');[['整理前照片',r.before_photos],['原位保留',r.kept_photos],['保留照片已归档',r.kept_archived_photos||0],['待删除照片',r.archived_photos],['截图已归档',r.screenshots],['保留视频',r.videos],['录屏',r.recordings||0],['实况附件已归档',r.live],['待删除占用',size(r.pending_bytes)],['实际释放','0 MiB']].forEach(x=>grid.append(stat(x[0],x[1])));main.append(grid);let note=make('div','panel');note.append(make('h2','','视频与文件状态'),make('p','',`已归档 ${r.videos} 个独立视频和 ${r.live} 个已确认的 Live Photo 动态附件。另有 ${r.unknown_videos} 个视频缺少足够的配对或类型证据，保留原位。`),make('p','',`待删除文件占用 ${size(r.pending_bytes)}；只有你自行永久删除这些文件后才可能释放空间。程序未永久删除文件。`));if (r.videos_pending) {
-  main.append(make('p', '', `另有 ${r.videos_pending} 个独立视频待归档。点击“继续调整”，复核后确认整理。`));
+async function adjustResult(media=false){
+  if(busy)return;
+  if(state.archive_layout!=='unified-v1'){
+    mode=media?4:0;
+    await perform('continue');
+    return;
+  }
+  busy=true;
+  try{
+    await post('continue');
+    location.assign(base+'?next=1&events=1');
+  }catch(error){
+    alert(error.message);
+  }finally{
+    busy=false;
+  }
 }
-main.append(note);let actions=make('div','bar actions');const adjust=btn('继续调整','continue',true);
-if(r.videos_pending) adjust.onclick=()=>{mode=4;perform('continue')};
-actions.append(btn('打开原文件夹','open_folder'),adjust,btn(state.finished?'已结束并保存':'结束整理','end'),btn('一键还原','restore'),btn('还原并重新开始','restart'));main.append(actions);let link=make('button','','查看截图与视频预览');link.onclick=()=>{mode=4;drawMediaResult()};main.append(link)}
+function drawResult(){
+  main.replaceChildren();
+  const r=state.current_summary||state.last_result;
+  if(!r||!state.last_result?.verified){
+    title('整理结果待核验','请重新打开审核台，程序会核验实际文件后展示结果。');
+    return;
+  }
+  const byEvent=state.archive_layout==='unified-v1';
+  const summary=[
+    r.kept_photos && `${r.kept_photos} 张照片原位保留`,
+    r.kept_archived_photos && `已归档 ${r.kept_archived_photos} 张保留照片`,
+    r.videos && `已保留 ${r.videos} 段视频`,
+    r.archived_photos && `${r.archived_photos} 张照片移入待删除`
+  ].filter(Boolean);
+  title(r.live_pending?'实况处理待确认':'整理完成',
+    summary.length?summary.join('，')+'。':'本轮结果已保存，文件完整性核验通过。');
+  const pending=[
+    r.live_pending && `${r.live_pending} 对实况尚未应用当前保留规则`,
+    r.videos_pending && `${r.videos_pending} 个独立视频待归档`,
+    r.kept_photos_pending && `${r.kept_photos_pending} 张保留照片的位置待调整`
+  ].filter(Boolean);
+  if(pending.length)
+    main.append(make('p','notice',pending.join('，')+'。可继续调整，复核后再确认整理。'));
+
+  const nextStep=make('p','','预览精选素材，或勾选后导出、成片。');
+  nextStep.setAttribute('aria-live','polite');
+  const actions=make('div','bar result-actions'), options=make('div','bar result-options');
+  const library=make('a','result-primary-link primary','打开精选素材库');
+  library.href=resultLibraryUrl();
+  library.onclick=e=>{if(busy)e.preventDefault()};
+  const adjust=btn('继续调整','continue');
+  adjust.onclick=()=>adjustResult(!!r.videos_pending);
+  const folder=btn('打开原文件夹','open_folder');
+  folder.classList.add('result-folder');
+  const more=deskMenu('更多');
+  const preview=make('button','','查看截图与视频预览');
+  preview.onclick=()=>{if(!busy){mode=4;drawMediaResult()}};
+  more.panel.append(preview,btn('一键还原','restore'),btn('还原并重新开始','restart'));
+  actions.append(library,adjust);
+  options.append(folder,more.container);
+  main.append(nextStep,actions,options);
+
+  const details=make('details','result-details'), grid=make('div','stats'), note=make('div','panel');
+  const stats=[['整理前照片',r.before_photos],['原位保留',r.kept_photos],
+    ['保留照片已归档',r.kept_archived_photos||0],['待删除照片',r.archived_photos],
+    ['截图已归档',r.screenshots],['保留视频',r.videos],['录屏',r.recordings||0],
+    ['实况附件已归档',r.live],['待删除占用',size(r.pending_bytes)],['实际释放','0 MiB']];
+  grid.append(...stats.map(([label,value])=>stat(label,value)));
+  details.append(make('summary','','整理详情'),grid,note);
+  main.append(details);
+
+  fetch(base+'highlights'+(byEvent?'?events=1':''),{cache:'no-store'}).then(response=>{
+    if(response.ok)return response.json();
+  }).then(data=>{
+    if(!data||!actions.isConnected)return;
+    const count=data.events.reduce((total,event)=>total+event.tiles.length,0);
+    if(count){
+      nextStep.textContent=`有 ${count} 项精选素材可预览，勾选后可导出或成片。`;
+      return;
+    }
+    nextStep.textContent='当前没有可用的精选素材。';
+    library.remove();
+    if(pending.length){
+      adjust.classList.add('primary');
+    }else{
+      folder.classList.replace('result-folder','primary');
+      actions.prepend(folder);
+    }
+  }).catch(()=>{
+    // Keep the library entry available so its own screen can retry.
+  });
+}
 function drawMediaResult(){main.replaceChildren();title('截图与视频','动态实况请在对应照片卡片打开。类型不明确的视频仍在原位。');let b=make('div','bar');let back=make('button','','返回整理结果');back.onclick=drawResult;const adjust=btn('继续调整','continue',true);
-adjust.onclick=()=>{mode=4;perform('continue')};
+adjust.onclick=()=>adjustResult(true);
 b.append(back,adjust,btn('打开原文件夹','open_folder'));main.append(b);drawMedia()}
 function card(x,editable,group){let c=make('article','card'),med=make('div','media'),img=make('img');img.loading='lazy';img.alt=(x.path||'').split(/[\\/]/).pop();img.src=base+'preview/'+x.id;img.onclick=()=>openPhotoViewer(x,group);img.tabIndex=0;img.setAttribute('role','button');img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};img.onerror=()=>{med.replaceChildren(make('span','muted','暂无预览'))};med.append(img);c.append(med);let m=make('div','meta');if(x.kind==='photo'){c.dataset.feedbackId=x.id;let label=make('label'),input=document.createElement('input');input.type='checkbox';input.checked=!!x.selection;input.disabled=!editable||busy;input.onchange=()=>choose(x,input);label.append(input,document.createTextNode(' 保留'));m.append(label)}m.append(make('div','filename',(x.path||'').split(/[\\/]/).pop()),make('p','',date(x)));let kind=x.kind==='photo'?(x.recommendation==null?'尚未分析':x.recommendation?'AI 建议保留':'AI 建议淘汰'):({'screenshot':'截图','video':state.mixed_video?'独立视频 · 在视频页复核':state.archive_map?.[x.path]?'独立视频 · 已归档':'独立视频 · 待归档','live_attachment':'Live Photo 动态附件','video_unverified':'视频类型未确认 · 保留原位'}[x.kind]||x.kind);m.append(make('span',x.kind==='video_unverified'?'badge warn':'badge',kind));if(x.reason)m.append(make('p','',x.reason));
 if (editable && x.kind==='video_unverified' && x.video_metadata?.has_video_stream) {

@@ -3,6 +3,7 @@
   const base = location.pathname, main = document.querySelector('#app');
   const header = document.querySelector('body > header');
   const params=new URLSearchParams(location.search), byEvent=params.get('events')==='1';
+  const fromResult=params.get('from')==='result';
   let focus=params.get('focus');
   const home = document.documentElement.hasAttribute('data-next') ? '?next=1' : '';
   const el = (tag, cls='', label='') => {
@@ -23,9 +24,13 @@
   function nav(videos) {
     header.querySelector('nav')?.remove();
     const links=el('nav','video-links');
-    const pages=[['照片',base+home]];
-    if (videos) pages.push(['视频 Beta',base+(home ? home+'&' : '?')+'video=1']);
-    if(byEvent) pages.splice(0,pages.length,['事件整理 Beta',base+'?next=1&events=1']);
+    const pages=[];
+    if(fromResult)pages.push(['返回整理结果',base+home]);
+    if(byEvent)pages.push(['事件整理 Beta',base+'?next=1&events=1']);
+    else{
+      if(!fromResult)pages.push(['照片',base+home]);
+      if(videos)pages.push(['视频 Beta',base+(home?'?next=1&':'?')+'video=1']);
+    }
     pages.push(['精选素材库',location.href]);
     for (const [name,url] of pages) {
       const a=el('a','',name); a.href=url;

@@ -13,6 +13,8 @@ Run from `examples/is-photo-curator` in a clean reviewed checkout. Set `REV` to 
 
 The local automated regression test is [test_incremental_archive.py](test_incremental_archive.py).
 
+For the verified completion page, run `python3 -B tests/check_completion.py chrome` or `python3 -B tests/check_completion.py webkit` with Playwright on Node's module search path. This uses disposable workspaces to check event grouping, the Classic and split library routes, older saved results, and the empty-library actions. See the [completion PRD](../docs/organization-completion-prd.md) for the owner walkthrough.
+
 ## Advanced integration
 
 In a Diffusion Studio workspace, organization incrementally updates both local path fields (`path` and `source`) in the root `assets.yml`. Restore recovers the original paths and manifest contents. See the [skill contract](../skill/is-photo-curator/SKILL.md).

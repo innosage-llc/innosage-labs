@@ -509,7 +509,8 @@ draw=function(){
     links.append(photos);
     if (showVideo) links.append(videos);
     const library = make('a', '', '精选素材库');
-    library.href = base + (nextDesk ? '?next=1&library=1' : '?library=1');
+    library.href = state.status==='organized' ? resultLibraryUrl() :
+      base + (nextDesk ? '?next=1&library=1' : '?library=1');
     library.onclick = e => { if (busy) e.preventDefault(); };
     links.append(library);
     if(!state.standalone_video){
@@ -535,7 +536,6 @@ drawResult=function(){
   if(!r||!state.last_result||!state.last_result.verified)return;
   for(const el of main.querySelectorAll('.stat span'))if(el.textContent==='实况附件已归档')el.textContent='仅静态（实况）';
   if(r.held_photos)main.querySelector('.stats')?.append(stat('待复核暂缓',r.held_photos));
-  if(r.kept_photos_pending)main.querySelector('.notice')?.after(make('p','',`有 ${r.kept_photos_pending} 张保留照片的位置待调整。点击“继续调整”，复核后确认整理。`));
   const panel=main.querySelector('.panel');
   if(panel){panel.replaceChildren(make('h2','','实况与视频状态'),
     make('p','',`已确认 ${r.live_total||0} 对实况：完整保留 ${r.live_complete||0} 对，仅保留静态 ${r.live||0} 对，两部分均在待删除目录 ${r.live_discarded||0} 对；还有 ${r.live_mismatch||0} 对沿用上一轮分离状态。`),
@@ -548,11 +548,5 @@ drawResult=function(){
     output.append(make('p', 'muted', '一键还原会保留这些精选副本。'));
     panel.append(output);
   }
-  if(r.live_pending){
-    const heading=main.querySelector('h1');if(heading)heading.textContent='实况处理待确认';
-    const intro=main.querySelector('p');if(intro)intro.textContent='上一轮文件已核验；新的实况保留规则尚未执行。';
-    const n=main.querySelector('.notice');if(n)n.textContent=`上轮文件完整性已核对。有 ${r.live_pending} 对实况的当前位置与当前选择不同；点击“继续调整”并确认后才会应用新规则。默认保留完整 Live Photo。`;
-  }
-  if(r.live_pending)for(const b of main.querySelectorAll('button'))if(b.textContent==='结束整理'){b.disabled=true;b.title='请先确认并应用实况照片处理方式';}
 };
 if(state)draw();

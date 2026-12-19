@@ -91,7 +91,7 @@ Option **1** reviews photos. Independent videos remain accessible for manual rev
 2. **Review AI suggestions.** Inspect the recommended photos and reasons. Click a photo to zoom in, click a **LIVE** cover to play its motion, or choose to keep only its still image. Change selections freely; your choices save automatically.
 3. **Review screenshots and videos.** Use **截图与视频** (Screenshots and videos). If an ambiguous clip is actually a standalone video, choose **标为独立视频** (Mark as standalone video).
 4. **Confirm organization.** Click **确认整理** (Confirm organization) to move files. Kept photos stay in their original folders by default. Enable **将保留照片归入「保留照片」文件夹** (Archive kept photos) to group them in a **保留照片** subfolder under each originating folder. Rejected photos go to a pending-deletion folder. Items marked **待复核** (Hold for review) or unavailable for visual review stay in place.
-5. **Adjust or restore.** Click **继续调整** (Continue adjusting) to change selections and confirm the new changes, or **一键还原** (Restore) to restore original paths.
+5. **Use the result.** After verification, click **打开精选素材库** (Open curated media library) to browse picks. Choose **继续调整** (Continue adjusting) to edit and confirm another change. Find **一键还原** (Restore) under **更多** (More) to recover original paths.
 
 ## Review a library by event (Beta)
 
