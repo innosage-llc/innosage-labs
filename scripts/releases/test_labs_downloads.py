@@ -260,3 +260,29 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(next_head,old[2])
         d.publish(self.api,old)
         self.assertEqual(next_head,self.plan()[1])
+
+    def test_prefetch_uses_one_fixed_origin_operation_only_for_packaging(self):
+        self.git('remote','add','origin',f'https://github.com/{d.REPO}.git')
+        import subprocess
+        original=subprocess.run
+        fetched=[]
+        def capture(args, **kw):
+            if 'fetch' in args:
+                fetched.append((args,kw))
+                return None
+            return original(args,**kw)
+        with patch('labs_downloads.subprocess.run', side_effect=capture):
+            with tempfile.TemporaryDirectory() as folder:
+                x=d.plan(self.api,self.repo,self.base,Path(folder),prefetch=True)
+            self.assertEqual(1,len(fetched))
+            args,kwargs=fetched[0]
+            self.assertIn('--stdin',args)
+            self.assertNotIn('LABS_RELEASE_GITHUB_TOKEN',kwargs['env'])
+            self.assertEqual(5,len(kwargs['input'].splitlines()))
+        d.publish(self.api,x)
+        self.put('examples/ai-recorder/README.md','new release')
+        self.recorder(self.commit(),6)
+        with patch('labs_downloads.prefetch_skill') as run:
+            with tempfile.TemporaryDirectory() as folder:
+                d.plan(self.api,self.repo,self.base,Path(folder),prefetch=True)
+            run.assert_not_called()

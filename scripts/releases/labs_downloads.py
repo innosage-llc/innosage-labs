@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from photo_curator_zip import PRODUCT, git, pack, require, sha
+from photo_curator_zip import COUNT_LIMIT, PRODUCT, SOURCE, git, pack, require, sha
 
 REPO = 'innosage-llc/innosage-labs'
 SKILL = 'is-photo-curator.zip'
@@ -218,7 +218,24 @@ def render(catalog, manifest_digest):
     return '\n'.join(lines)
 
 
-def plan(api, repo, baseline, folder):
+def prefetch_skill(repo, commit):
+    """Fetch selected immutable blobs in one public GitHub request on the CI clone."""
+    require(local(repo, 'remote', 'get-url', 'origin') == f'https://github.com/{REPO}.git',
+            'Bulk prefetch requires the canonical public GitHub origin')
+    rows = git(repo, 'ls-tree', '-rz', commit, '--', SOURCE, 'LICENSE').split(b'\0')[:-1]
+    require(1 <= len(rows) <= COUNT_LIMIT, 'Unexpected skill entry count')
+    oids = set()
+    for row in rows:
+        mode, kind, oid = row.split(b'\t', 1)[0].split(b' ')
+        require(mode in (b'100644', b'100755') and kind == b'blob'
+                and OID.fullmatch(oid.decode('ascii')), 'Unsupported skill Git object')
+        oids.add(oid)
+    subprocess.run(['git', '--no-replace-objects', '-C', str(repo), 'fetch', '--quiet', '--stdin',
+                    '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', 'origin'],
+                   input=b'\n'.join(sorted(oids))+b'\n', env=git_env(), check=True, timeout=180)
+
+
+def plan(api, repo, baseline, folder, *, prefetch=False):
     releases = list(api.releases())
     head = local(repo, 'rev-parse', 'refs/remotes/origin/main')
     history = local(repo, 'rev-list', '--first-parent', head).splitlines()
@@ -267,6 +284,8 @@ def plan(api, repo, baseline, folder):
     require(not existing or existing['tag_name'] == tag, 'Draft Recorder pin conflicts with tag')
     assets = {}
     if rebuild:
+        if prefetch:
+            prefetch_skill(repo, commit)
         receipt = pack(repo, commit, folder/SKILL)
         assets[SKILL] = (folder/SKILL).read_bytes()
         curator = product('Photo Curator', 'ChatGPT skill', tag, commit,
@@ -328,6 +347,7 @@ def main():
     p.add_argument('--repo', type=Path, required=True)
     p.add_argument('--baseline', required=True)
     p.add_argument('--publish', action='store_true')
+    p.add_argument('--prefetch', action='store_true', help='Bulk fetch when using a partial CI clone')
     args = p.parse_args()
     token = os.environ.pop('LABS_RELEASE_GITHUB_TOKEN', '') if args.publish else ''
     if args.publish:
@@ -338,7 +358,7 @@ def main():
                 and os.getenv('CI_COMMIT_REF_PROTECTED') == 'true', 'Write is limited to trusted scheduled GitLab main')
     api = GitHub(token)
     with tempfile.TemporaryDirectory(prefix='labs-release-') as folder:
-        result = plan(api, args.repo, args.baseline, Path(folder))
+        result = plan(api, args.repo, args.baseline, Path(folder), prefetch=args.prefetch)
         if result is None:
             print('No pending product commits')
         elif args.publish:
