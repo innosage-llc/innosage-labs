@@ -1,10 +1,11 @@
 """Elapsed intervals are local to one run and include reporting latency."""
 from pathlib import Path
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 import io
 import json
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skill' / 'is-photo-curator' / 'scripts'))
 import curation
@@ -124,3 +125,48 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(s['timing']['intervals'],[['video:1','preview/play',2]])
         self.assertEqual(s['timing']['item'],'video:1:2')
         self.assertNotIn('private',json.dumps(s))
+
+    def test_live_photo_speech_does_not_extend_last_video(self):
+        # Run the preparation loop with a cached preview and uncached audio.
+        s = dict(scope='all', started=100, status='preparing', rows={}, audio=True, counts={'screen':0})
+        clip = dict(id='v1', analysis={'duration':10})
+        view = dict(items=[clip], status='review', revision=1)
+        now = 100
+
+        def publish(state, force=True):
+            if force:
+                curation.record_timing(state, now)
+
+        def detail(sample):
+            s.update(clip=sample, inspecting=sample['id'])
+            publish(s)
+
+        def video(*args, **kwargs):
+            nonlocal now
+            now += 2
+
+        def live(progress):
+            nonlocal now
+            now += 3  # Before the first speech callback.
+            curation.vp.step('speech', part=1, parts=1)
+            now += 5
+            progress(1)
+
+        data = dict(status=next(iter(curation.vr.EDITABLE)), items=[])
+        with ExitStack() as stack:
+            stack.enter_context(patch.multiple(curation, publish=publish, checkpoint=lambda s: None,
+                                inspect=lambda s: {}, plan=lambda *args: ([], [clip], {'v1'}, [1], {})))
+            stack.enter_context(patch.multiple(curation.vr, guard_parent=lambda path: None,
+                                mixed_view=lambda data: view, prepare_display=lambda *args, **kwargs: None))
+            stack.enter_context(patch.object(curation.workflow, 'scan_workspace'))
+            stack.enter_context(patch.object(curation.journal, 'load', return_value=data))
+            stack.enter_context(patch.multiple(curation.context, _current=lambda item: None,
+                                              prepare=video, live_audio=live))
+            stack.enter_context(curation.vp.observe(detail))
+            curation.prepare(s)
+        self.assertNotIn('clip', s)
+        self.assertNotIn('inspecting', s)
+        self.assertEqual(s['rows']['sound']['done'], 2)
+        self.assertEqual(s['timing']['intervals'], [['video:1','sound/context',2]])
+        self.assertEqual(s['timing']['active'], 'sound/general')
+        self.assertEqual(now - s['timing']['since'], 8)

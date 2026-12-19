@@ -504,7 +504,13 @@ def prepare(s, reveal=None):
         s.pop('inspecting', None)
         s.pop('clip', None)
         if pairs:
-            context.live_audio(progress=lambda n:sound_meter(done+n))
+            # Close the last recording before any Live Photo work, including
+            # time before the first callback. Speech uses the same reporter.
+            if targets:
+                s['part'] = dict(name='photos', start=time.time(), base=0)
+                publish(s)
+            with vp.observe(None):
+                context.live_audio(progress=lambda n:sound_meter(done+n))
     return inspect(s)
 
 
