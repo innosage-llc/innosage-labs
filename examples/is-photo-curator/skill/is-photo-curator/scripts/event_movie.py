@@ -115,15 +115,15 @@ def _piece(shot, dest, style, title, total, previous=None):
     if offset < intro:
         idx = add('-framerate','30','-i',os.fspath(title))
         fade = min(.12 if style=='reel' else .4,intro*.25)
-        # Use the movie clock so the title can span several short shots.
+        # Show the title over the real image from frame zero, including on naturally dark footage.
+        # Use the movie clock so its fade-out can span several short shots.
         graph.append(f'[{idx}:v]format=yuva420p,tpad=stop_mode=clone:stop={math.ceil(intro*FPS)},'
-                     f'setpts=PTS+{offset:.6f}/TB,fade=in:st=0:d={fade:.5f}:alpha=1,'
+                     f'setpts=PTS+{offset:.6f}/TB,'
                      f'fade=out:st={intro-fade:.5f}:d={fade:.5f}:alpha=1,setpts=PTS-STARTPTS[caption]')
         graph.append(f'[{current}][caption]overlay=eof_action=pass:repeatlast=0[title]')
         current = 'title'
     fades = ''
-    if not previous:
-        fades += f'fade=t=in:st=0:d={min(seconds*.12,.42 if style=="memory" else .09):.5f},'
+    # The opening frame doubles as the poster in share previews: never fade it up from black.
     if shot['offset']+n==total:
         fade = min(seconds*.28,{'memory':1.0,'reel':.2,'diary':.5}[style])
         fades += f'fade=t=out:st={seconds-fade:.6f}:d={fade:.6f},'
