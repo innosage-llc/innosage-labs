@@ -3,7 +3,8 @@ import { AccessibilityInfo, AppState, Linking, Text, View } from 'react-native';
 import { Host, Image } from '@expo/ui/swift-ui';
 import { requireOptionalNativeModule } from 'expo';
 import type { CameraOptions, RecordCamera } from './record-camera';
-import { ActionButton } from './ActionButton.ios';
+import { AddCameraButton } from './AddCameraButton';
+import { ActionButton } from './ActionButton';
 import { useTheme } from './theme';
 
 type Access = { cameraBlocked: boolean; micBlocked: boolean };
@@ -97,7 +98,7 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
     : micBlocked ? 'You can still record silent video.'
     : cameraBlocked ? 'You can still record audio.' : 'Start with audio, or add a camera.';
   const ink = receipt ? palette.success : palette.onSurfaceVariant;
-  const link = <View><ActionButton title="Open Settings" fullWidth={false} compactAlignment="center" variant="text" onPress={settings} /></View>;
+  const link = <View><ActionButton title="Open Settings" fullWidth={false} variant="text" onPress={settings} /></View>;
   return {
     busy, audioSaved, clear: () => setReceipt(''),
     home: {
@@ -111,9 +112,7 @@ export function useRecordCamera({ interlock, ready, beforeOpen, message }: Camer
       actions: <View style={{ alignItems: 'center', gap: spacing.xxxl + spacing.sm, paddingTop: spacing.md }}>
         {micBlocked ? link : <Text style={[typography.body, { fontWeight: '600', color: palette.onSurface }]}>Record audio</Text>}
         {cameraBlocked && !micBlocked ? link : null}
-        {cameraBlocked && micBlocked ? null : <View>
-          <ActionButton title="Add camera" icon="library_camera" fullWidth={false} compactAlignment="center" disabled={busy} onPress={open} />
-        </View>}
+        {cameraBlocked && micBlocked ? null : <AddCameraButton disabled={busy} onPress={open} />}
       </View>,
       footer: <View style={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
         <View accessible style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48,

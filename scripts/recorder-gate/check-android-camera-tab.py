@@ -30,7 +30,7 @@ start()
 for _ in range(5):
     adb('shell', 'uiautomator', 'dump', remote+'.xml')
     root = ET.fromstring(adb('shell', 'cat', remote+'.xml'))
-    if any(n.get('text') == 'Add camera' for n in root.iter('node')): break
+    if any('Add camera' in (n.get('text'), n.get('content-desc')) for n in root.iter('node')): break
     time.sleep(0.5)
 
 def bounds(label):
@@ -57,7 +57,10 @@ def dp(values): return tuple(round(v/density, 3) for v in values)
 (out/'rects.log').write_text(f'CAMERA_TAB_RECTS screen={dp((0,0,width,height))} shutter={dp(shutter)} camera={dp(camera)}\n')
 # Capture before launch; never wait for UI idle to take the first frame.
 movie=remote+'.mp4'
-script = [f'am force-stop {package}', f'screenrecord --bit-rate 15000000 {movie} >/dev/null 2>&1 & r=$!', 'sleep 1',
+adb('shell', 'am', 'force-stop', package)
+adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+time.sleep(1)  # Exclude Android's closing task/window animation from the capture.
+script = [f'screenrecord --bit-rate 15000000 {movie} >/dev/null 2>&1 & r=$!', 'sleep 1',
           f'am start -W -n {shlex.quote(component)} >/dev/null', 'sleep 2']
 for other in ['Library','Settings']*3:
     script += [tabs[other], 'sleep 0.7', tabs['Record'], 'sleep 0.8']
@@ -68,4 +71,4 @@ try:
 finally:
     adb('shell','rm','-f',movie,remote+'.xml')
 sp.run([sys.executable, str(Path(__file__).with_name('check-camera-tab-frames.py')), str(out/'entry.mp4'),
-        str(out/'settled.png'), str(out/'rects.log')], check=True)
+        str(out/'settled.png'), str(out/'rects.log'), '--include-cold'], check=True)

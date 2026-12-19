@@ -1,4 +1,4 @@
-"""Check every presented frame of the six tab returns in testRecordTabCameraEntries.
+"""Check captured display frames of six native returns to Record.
 
 Usage: python check-camera-tab-frames.py capture.mov settled.png xctest.log
 Requires opencv-python-headless (local QA only). Capture the portrait Simulator
@@ -11,7 +11,8 @@ import sys
 import cv2
 
 
-def main(movie, reference, log):
+def main(movie, reference, log, mode=None):
+    assert mode in (None, "--include-cold")
     with open(log) as f:
         line = next(line for line in f if "CAMERA_TAB_RECTS screen=" in line)
     coords = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", line.split("screen=", 1)[1])]
@@ -36,7 +37,7 @@ def main(movie, reference, log):
 
     anchor, pill = patch(shutter), patch(camera)
     capture = cv2.VideoCapture(movie)
-    assert capture.isOpened(), "Unreadable simulator capture"
+    assert capture.isOpened(), "Unreadable native display capture"
     entries, current = [], []
     while True:
         ok, image = capture.read()
@@ -52,17 +53,20 @@ def main(movie, reference, log):
         current.append(offset if score >= 0.85 else None)
     if current:
         entries.append(current)
-    # A cold launch may also show Record. We only exercise the six warm tab entries.
-    assert len(entries) in (6, 7), f"Expected six tab returns and optionally a cold launch, found {len(entries)}"
-    entries = entries[-6:]
+    # Android explicitly records the launch from Home; the XCTest screen movie
+    # can begin with the runner or an already-presented initial Record tab.
+    expected = (7,) if mode else (6, 7)
+    assert len(entries) in expected, f"Expected {expected} Record appearances, found {len(entries)}"
+    if not mode:
+        entries = entries[-6:]
     bad = []
     for i, offsets in enumerate(entries, start=1):
         assert len(offsets) >= 2, f"Entry {i} lacks consecutive frames"
         drift = max((max(map(abs, xy)) for xy in offsets if xy is not None), default=None)
-        print(f"Entry {i}: {len(offsets)} presented frames, first offset {offsets[0]} pt, max drift {drift} pt")
+        print(f"Entry {i}: {len(offsets)} presented frames, first offset {offsets[0]} units, max drift {drift} units")
         if None in offsets or drift is None or drift > 1:
             bad.append(i)
-    assert not bad, f"Add camera absent or moved more than 1 pt on tab returns {bad}"
+    assert not bad, f"Add camera absent or moved more than one layout unit (iOS pt / Android dp) on Record appearances {bad}"
 
 
 if __name__ == "__main__":

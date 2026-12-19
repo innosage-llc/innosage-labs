@@ -38,7 +38,7 @@ This is a packaging guard, not a signature check or substitute for testing
 [Add camera → pause/resume → save → Library](../../examples/ai-recorder/docs/interview-camera/README.md)
 on Android 10 or later. Play, non-GitHub builds, and iOS are not selected.
 
-## iOS Add camera: first visible frame
+## Record tab camera controls: first visible frame
 
 The normal accessibility check waits for idle, so it cannot catch a native button
 that moves on its first frame. For changes to the Record home or compact button
@@ -64,6 +64,26 @@ It fails if the button is missing or its offset exceeds 1 pt in either axis.
 Inspect `entry.mov`, `test.log`, and the exported screenshot in the output
 directory. Repeat in dark mode and larger Dynamic Type; do not use a screenshot
 from one configuration as the reference for another.
+
+**Android:** use the same OpenCV environment, a disposable portrait AVD with the
+camera-enabled GitHub or verification APK installed and `adb` on PATH:
+```sh
+/tmp/recorder-frame-qa/bin/python scripts/recorder-gate/check-android-camera-tab.py \
+  "$EMULATOR_SERIAL" co.innosage.labs.airecorder.github "$NEW_OUTPUT_DIR"
+```
+The test captures the device’s own screen, uses UIAutomator bounds rather than
+hard-coded taps, and normalizes pixels by Android density. Pixel matching checks
+the visible button, not merely the final accessibility bounds.
+
+**Web:** the corresponding entry is **Screen + camera** on desktop or **Preview
+camera** on mobile, not the native Add camera pill. In `examples/ai-recorder`,
+serve a local Release export and run:
+```sh
+node scripts/verify-record-camera-tab.web.mjs http://127.0.0.1:5300
+```
+Chrome checks first-to-settled geometry for a cold entry and the same six warm
+returns at desktop and mobile viewports. Set `BROWSER=webkit` to test the same
+journey in Playwright WebKit. No capture permission is needed.
 
 ## Library Import
 

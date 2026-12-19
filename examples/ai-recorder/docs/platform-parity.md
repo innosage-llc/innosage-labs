@@ -2,6 +2,8 @@
 
 **A feature request covers Android, iOS and Web by default.** Plan the smallest useful outcome that works across all three. The device in a screenshot tells you where to reproduce the problem. Respect explicit limits. A repair that restores existing behavior on one platform can stay local. If the scope needs to shrink, surface the gap before implementing a one-platform feature.
 
+For a reported UI transition, check the same journey on iOS, Android and Web by default. A settled screenshot cannot disprove a snap: compare the first visible frame with the settled control, and identify equivalent or missing controls explicitly.
+
 ## Camera recordings in Library
 
 A saved camera take has one local Library entry. Open the entry to play the original offline. On desktop Web switch between the screen and camera at the same position. Mobile captures one camera view. [GitHub Android APKs](./interview-camera/README.md) (Android 10+) and internal iOS TestFlight builds list saved MP4s and MOVs alongside audio using the shared interview model. A silent video is still playable. When audio is available, the existing transcription flow asks for confirmation before sending audio. Keep the original video local and available if transcription fails. Confirming deletion in video detail removes local audio and transcription data as well as the video. Shared exports and service copies remain separate.
