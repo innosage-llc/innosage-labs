@@ -1,0 +1,134 @@
+"""Verify runtime.sha256 integrity, workspace manifests, SKILL.md menu, and setup.sh lifecycle."""
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+EXAMPLE_DIR = Path(__file__).resolve().parents[1]
+SKILL_DIR = EXAMPLE_DIR / 'skill' / 'is-photo-curator'
+
+
+class TestV2SetupAndManifest(unittest.TestCase):
+    def test_runtime_sha256_matches_all_assets_and_scripts(self):
+        manifest = SKILL_DIR / 'references' / 'runtime.sha256'
+        self.assertTrue(manifest.is_file())
+        recorded = {}
+        for line in manifest.read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            digest, rel = line.split('  ', 1)
+            recorded[rel] = digest
+
+        actual = {}
+        for folder in ('assets', 'scripts'):
+            for path in sorted((SKILL_DIR / folder).iterdir()):
+                if path.is_file():
+                    rel = f'{folder}/{path.name}'
+                    actual[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+        self.assertEqual(set(recorded), set(actual), 'runtime.sha256 file list drifted from assets/ and scripts/')
+        for rel, digest in actual.items():
+            self.assertEqual(recorded[rel], digest, f'SHA-256 mismatch for {rel}')
+
+    def test_workspace_modules_and_assets_clean_of_v1_legacy(self):
+        sys.path.insert(0, str(SKILL_DIR / 'scripts'))
+        try:
+            import workspace
+            for name in workspace.MODULES:
+                self.assertTrue((SKILL_DIR / 'scripts' / name).is_file(), f'Missing script {name}')
+            for name in workspace.ASSETS:
+                self.assertTrue((SKILL_DIR / 'assets' / name).is_file(), f'Missing asset {name}')
+            # Legacy v1 split/locking modules must NOT exist in v2
+            self.assertNotIn('video-review.js', workspace.ASSETS)
+            self.assertNotIn('review_v2.html', workspace.ASSETS)
+            self.assertNotIn('reconcile.py', workspace.MODULES)
+            self.assertNotIn('recover.py', workspace.MODULES)
+            self.assertEqual(set(workspace.MENU), {'1', '2'})
+            self.assertEqual(set(workspace.LAUNCHERS), {'选片台'})
+        finally:
+            if str(SKILL_DIR / 'scripts') in sys.path:
+                sys.path.remove(str(SKILL_DIR / 'scripts'))
+            for k in list(sys.modules):
+                if k in ('workspace', 'platform_io', 'journal', 'curation_control', 'curation_diagnostics'):
+                    sys.modules.pop(k, None)
+
+    def test_skill_md_bilingual_five_option_menu(self):
+        text = (SKILL_DIR / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('name: is-photo-curator\n', text)
+        for zh in ('1. 智能筛选文件夹（默认）', '2. 仅快速筛选照片', '3. 仅打开工作台', '4. 功能与验证情况', '5. 更新 Skill / 查看版本'):
+            self.assertIn(zh, text)
+        for en in ('1. Smart folder review (Default)', '2. Fast photos-only review', '3. Open workbench only', '4. Features and test status', '5. Update skill / check version'):
+            self.assertIn(en, text)
+        self.assertNotIn('事件整理 Beta', text)
+
+    def test_setup_sh_install_upgrade_from_v1_reuse_and_tamper_detection(self):
+        with tempfile.TemporaryDirectory(prefix='pc-v2-setup-') as tmp:
+            repo = Path(tmp) / 'repo'
+            ex = repo / 'examples' / 'is-photo-curator-v2'
+            shutil.copytree(EXAMPLE_DIR, ex, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.com'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'commit', '-q', '-m', 'init'], check=True)
+            rev = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+
+            skills_dir = Path(tmp) / 'skills'
+            target = skills_dir / 'is-photo-curator'
+            setup = ex / 'setup.sh'
+
+            # 0. Simulate an existing managed v1 install at ~/.agents/skills/is-photo-curator
+            target.mkdir(parents=True)
+            (target / 'SKILL.md').write_text('---\nname: is-photo-curator\n---\nv1 legacy\n', encoding='utf-8')
+            v1_blob = subprocess.check_output(
+                ['git', 'hash-object', '--no-filters', str(target / 'SKILL.md')], text=True,
+            ).strip()
+            v1_hash = subprocess.check_output(
+                ['git', 'hash-object', '--stdin'],
+                input=b'./SKILL.md\x00' + v1_blob.encode('ascii') + b'\n',
+            ).decode('ascii').strip()
+            (target / '.innosage-labs-revision').write_text('0' * 40 + '\n' + v1_hash + '\n', encoding='utf-8')
+
+            # 1. Plan upgrades managed v1 in place to v2 canonical skill
+            plan_out = subprocess.check_output(
+                ['bash', str(setup), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
+                text=True,
+            )
+            self.assertIn('Action: update', plan_out)
+            token = re.search(r'PLAN ([0-9a-f]{40})', plan_out).group(1)
+
+            # 2. Execute upgrade
+            env = dict(os.environ, LC_ALL='zh_CN.UTF-8')
+            install_out = subprocess.check_output(
+                ['bash', str(setup), '--revision', rev, '--expect-plan', token, '--skills-dir', str(skills_dir)],
+                text=True, env=env,
+            )
+            self.assertIn('Verified', install_out)
+            self.assertIn('1. 智能筛选文件夹（默认）', install_out)
+            self.assertTrue((target / 'SKILL.md').is_file())
+            self.assertTrue((target / 'assets' / 'workbench.html').is_file())
+
+            # 3. Re-plan reports reuse
+            reuse_out = subprocess.check_output(
+                ['bash', str(setup), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
+                text=True,
+            )
+            self.assertIn('Action: reuse', reuse_out)
+
+            # 4. Local edit is caught and blocked
+            (target / 'SKILL.md').write_text('tampered\n', encoding='utf-8')
+            res = subprocess.run(
+                ['bash', str(setup), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn('local changes', res.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

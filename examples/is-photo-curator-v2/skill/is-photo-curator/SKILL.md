@@ -1,0 +1,78 @@
+---
+name: is-photo-curator
+description: >
+  Photo Curator v2 unified local workbench for photos, Live Photos, and videos.
+  Start or resume smart folder review with 1 (auto-adapts to photos, videos, or mixed events)
+  or 2 (fast photos-only review). Say "只打开" or "open only" to browse without new AI review.
+  Browse by Event, Similar & Duplicates, or Timeline combined with All / Photos / Videos / Other
+  filters, use the always-live Curated Library (export & one-click movie), and run non-locking
+  disk cleanup (OS Trash or deletable outbox folder) while keeping retained originals in place.
+---
+
+# Photo Curator v2 (`is-photo-curator`)
+
+One Folder. One Workbench. Orthogonal Lenses & Filters. Non-Destructive by Default.
+
+## Quick Menu
+
+### 中文菜单
+
+| 选项 | 适用场景 | 执行方式 |
+| --- | --- | --- |
+| **1. 智能筛选文件夹（默认）** | 任意照片、视频或混合文件夹 | 自动适配目录内容：混合素材按事件整理照片与视频，纯照片目录进入相似去重与选片，纯视频目录直接分析视频；原件保留在原位。 |
+| **2. 仅快速筛选照片** | 混合文件夹里只想快速筛照片与实况，跳过视频转码 | 仅分析照片与 Live Photo，打开工作台并预筛至「照片」（视频保持原位，随时可在工作台按需准备预览）。 |
+| **3. 仅打开工作台** | 不重新跑 AI 分析，直接浏览或调整当前文件夹 | 立即打开统一选片台（也可直接说「只打开」）。 |
+| **4. 功能与验证情况** | 先了解支持范围、隐私边界与测试记录 | 不扫描任何素材，直接展示说明与验证记录。 |
+| **5. 更新 Skill / 查看版本** | 核对当前安装提交或升级到最新版 | 核对安装回执，或按安全安装指南更新。 |
+
+直接回复数字（例如 `1`、`2` 或 `3`），或直接说「帮我筛选」「只打开」「导出精选集」「一键成片」「处理工作台反馈」「导出选片诊断」。
+
+### English Menu
+
+| Option | When to choose | What AI does |
+| --- | --- | --- |
+| **1. Smart folder review (Default)** | Any photo, video, or mixed folder | Auto-adapts to folder contents: curates photos, Live Photos, and videos into events on mixed folders, fast photo dedupe on photo-only folders, video review on video-only folders. Originals stay in place. |
+| **2. Fast photos-only review** | Mixed folder where you want to skip video transcoding for speed | Curates photos and Live Photos only; opens the workbench filtered to **Photos** (videos remain untouched and can be prepared on demand). |
+| **3. Open workbench only** | Browse or adjust an existing folder without running AI analysis | Opens the unified workbench immediately (or say "open only"). |
+| **4. Features and test status** | Learn capabilities, privacy boundaries, and test coverage | Shows capability guide without scanning media. |
+| **5. Update skill / check version** | Check installed revision or upgrade | Verifies the installed commit receipt or runs the safe installer. |
+
+Reply with a number (`1`, `2`, `3`, `4`, or `5`), or ask to curate, open only, export highlights, make a movie, handle workbench feedback, or export diagnostics.
+
+---
+
+## Core Mental Model & Commands
+
+Run all commands through the bundled `scripts/workspace.py` targeting the user's selected media folder (`--root <FOLDER>`). The local runtime lives strictly inside `<FOLDER>/.photo-curator-v2/` and never touches legacy `<FOLDER>/.photo-curator/` records.
+
+### 1. Opening or Starting Review
+- **Option 1 (Smart default)**:
+  `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1`
+- **Option 2 (Fast photos-only)**:
+  `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 2`
+- **Option 3 (Open only / 只打开)**:
+  `python3 -B scripts/workspace.py --root "<FOLDER>" open`
+- **Check workspace status**:
+  `python3 -B scripts/workspace.py --root "<FOLDER>" status`
+- **Export privacy-safe diagnostics**:
+  `python3 -B scripts/workspace.py --root "<FOLDER>" diagnostics`
+
+### 2. Batch Curation Loop (When Running AI Review)
+Follow the verified batch loop (`curation-step`, `curation-begin`, `curation-submit`, `open-curated`) documented in [references/curation-guide.md](references/curation-guide.md):
+- Never invent visual verdicts without inspecting the generated contact sheets (`grids`), video frames (`video-grids`), or audio cues (`video-context`).
+- After publishing all photo & video batches and `event-plan`, finish with `open-curated` so the progress view hands off seamlessly to `?tab=curate`.
+
+### 3. Unified Web Workbench Design Guarantees
+- **Two Top Tabs Only**: `选片` (Curate) and `精选素材库` (Curated Library, always live — no mandatory event completion gate).
+- **Three Orthogonal Axes inside `选片`**:
+  - Organization Lens: `按事件` | `相似与重复` | `按时间` (plus local EXIF/QuickTime GPS extracted offline as a silent signal inside `按事件`).
+  - Media Type Filter: `全部` | `照片` | `视频` | `其他` (empty types auto-hide; identical switcher works inside any Single Event Detail).
+  - Status Pills: `保留` | `待淘汰 (GB)` | `待复核` + `筛选 ▾` + `批量与设置 ▾`.
+- **Non-Destructive First & Non-Locking Cleanup**:
+  - Kept photos, kept videos, held (`待复核`), and unverified items **always stay in place**.
+  - Explicit cleanup (`清理淘汰素材…`) moves **only** discarded items either to **OS Trash** (default/recommended, native Put Back) or to a user-deletable root folder **`待清理/`** (deleting `待清理/` in Finder/Explorer is handled gracefully with zero errors).
+  - Never asks users to press `一键还原` to unlock the workbench.
+
+### 4. Safety & Legacy v1 Coexistence
+- If a folder still has an active un-restored legacy `.photo-curator` (v1) round, v2 refuses disk cleanup and clearly guides the user to finish or restore that v1 round in v1 first.
+- All file hashes, previews, GPS extraction, audio analysis, and cleanup happen **100% locally**. See [references/platforms.md](references/platforms.md) and [references/features-and-tests.md](references/features-and-tests.md).

@@ -2,6 +2,10 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+> **Maintenance Mode — Use Photo Curator v2 for New Work:**
+> This v1 example is now in maintenance mode (data-safety fixes and legacy `.photo-curator` recovery only).
+> For the simplified unified workbench (orthogonal Event / Duplicate / Timeline lenses × Photo / Video filters, always-live Curated Library, and non-locking cleanup without the `一键还原` lock), use **[Photo Curator v2 (`is-photo-curator-v2`)](../is-photo-curator-v2/README.md)**.
+
 Let AI handle the first pass of photo selection, while you decide what to keep. Photo Curator is a local-first skill that opens a photo workbench on your computer.
 
 **Curious what it can do?** Ask `$is-photo-curator` for the menu and reply **4**. Explore examples and test results before choosing a folder.

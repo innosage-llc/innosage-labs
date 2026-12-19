@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-v2 data-events>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>选片台 · InnoSage</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="next-video.css">
+  <link rel="stylesheet" href="highlights.css">
+  <link rel="stylesheet" href="activity.css">
+  <link rel="stylesheet" href="feedback-picker.css">
+  <link rel="stylesheet" href="feedback.css">
+  <script>
+    window.eventDesk = true;
+    window.deskUrl = function(video) {
+      return location.pathname + (video ? '?tab=curate&media=videos' : '?tab=curate');
+    };
+    window.deskMenu = function(label) {
+      const container = document.createElement('div');
+      container.className = 'wb-menu';
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'wb-menu-btn';
+      trigger.textContent = label + ' ▾';
+      trigger.setAttribute('aria-haspopup', 'menu');
+      trigger.setAttribute('aria-expanded', 'false');
+      const panel = document.createElement('div');
+      panel.className = 'wb-menu-panel';
+      panel.setAttribute('role', 'menu');
+      panel.hidden = true;
+      function close() {
+        panel.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+      }
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = panel.hidden;
+        document.querySelectorAll('.wb-menu-panel').forEach(p => {
+          if (p !== panel) {
+            p.hidden = true;
+            p.previousElementSibling?.setAttribute('aria-expanded', 'false');
+          }
+        });
+        panel.hidden = !open;
+        trigger.setAttribute('aria-expanded', String(open));
+      });
+      document.addEventListener('click', (e) => {
+        if (!container.contains(e.target)) close();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') close();
+      });
+      container.append(trigger, panel);
+      return { container, trigger, panel, close };
+    };
+  </script>
+</head>
+<body>
+  <header class="wb-header">
+    <div class="wb-brand">
+      <img src="icon.svg" alt="" class="wb-logo" width="24" height="24">
+      <span class="wb-brand-name">InnoSage</span>
+      <span class="wb-brand-sep" aria-hidden="true"></span>
+      <strong class="wb-app-name">选片台</strong>
+    </div>
+    <nav class="wb-primary-tabs" aria-label="主工作区">
+      <button type="button" class="wb-tab" data-tab="curate" aria-current="page">选片</button>
+      <button type="button" class="wb-tab" data-tab="library">精选素材库 <span class="wb-tab-badge" id="wb-lib-count">0</span></button>
+    </nav>
+    <div class="wb-utils">
+      <button type="button" class="wb-audio-pill" id="wb-audio-btn" title="查看本地声音分析能力">
+        <span class="wb-dot" aria-hidden="true"></span>
+        <span class="wb-audio-label">声音能力</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="app" class="wb-main" aria-live="polite">
+    <div class="wb-loading">正在读取本地素材清单…</div>
+  </main>
+
+  <footer id="wb-footer" class="wb-footer" hidden></footer>
+  <div id="wb-toast" class="wb-toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="next-video.js"></script>
+  <script src="highlights.js"></script>
+  <script src="workbench.js"></script>
+  <script src="feedback-picker.js"></script>
+  <script src="feedback.js"></script>
+</body>
+</html>
