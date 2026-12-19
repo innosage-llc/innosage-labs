@@ -67,3 +67,30 @@ final class StartupGateTests: XCTestCase {
         print("LABS85_OBSERVATION_JSON \(String(decoding: data, as: UTF8.self))")
     }
 }
+
+// Focused internal, camera-enabled Simulator test. Capture with simctl recordVideo;
+// the frame check uses the settled screenshot and bounds, not XCTest's idle timing.
+extension StartupGateTests {
+    func testRecordTabCameraEntries() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "co.innosage.labs.airecorder")
+        app.launch()
+        let add = app.buttons["Add camera"].firstMatch
+        let shutter = app.buttons["Start recording"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "Use the internal camera-enabled build")
+        for tab in ["Library", "Settings", "Library", "Settings", "Library", "Settings"] {
+            app.buttons[tab].firstMatch.tap()
+            XCTAssertFalse(add.exists)
+            app.buttons["Record"].firstMatch.tap()
+            XCTAssertTrue(add.waitForExistence(timeout: 3) && add.isHittable)
+            XCTAssertEqual(add.frame.midX, shutter.frame.midX, accuracy: 1)
+            XCTAssertLessThan(add.frame.width, app.frame.width * 0.9, "Keep the visible button compact")
+            XCTAssertGreaterThanOrEqual(add.frame.height, 44)
+        }
+        print("CAMERA_TAB_RECTS screen=\(app.frame) shutter=\(shutter.frame) camera=\(add.frame)")
+        let reference = XCTAttachment(screenshot: app.screenshot())
+        reference.name = "Settled Record tab"
+        reference.lifetime = .keepAlways
+        self.add(reference)
+    }
+}
