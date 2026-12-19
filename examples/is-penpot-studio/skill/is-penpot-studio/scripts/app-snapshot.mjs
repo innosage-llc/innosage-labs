@@ -44,6 +44,99 @@ function readCapture(directory, state, scale) {
   }
 }
 
+// Structured evidence is an opt-in web contract. Legacy plans remain byte-stable.
+function webCoverage(spec, states) {
+  if (spec.coverage === undefined) {
+    if (spec.states.some(state => state.evidence !== undefined)) {
+      throw new Error('Use coverage to classify all captures and list uncovered states')
+    }
+    return null
+  }
+  if (!spec.coverage || typeof spec.coverage !== 'object' || Array.isArray(spec.coverage)) {
+    throw new Error('Expected a web coverage object')
+  }
+  const unexpected = Object.keys(spec.coverage).find(key => !['uncovered', 'motion'].includes(key))
+  if (unexpected) throw new Error('Unknown coverage field: ' + unexpected)
+  const byId = new Map(states.map(state => [state.id, state]))
+  const captureOrder = new Map(states.map((state, index) => [state.id, index]))
+  const used = new Set(byId.keys())
+  const motionFrames = new Set()
+  function uniqueId(value, name) {
+    const id = field(value, name)
+    if (!stateId.test(id) || id.length > 80 || used.has(id)) throw new Error('Invalid or duplicate ' + name + ': ' + id)
+    used.add(id)
+    return id
+  }
+  function entries(name) {
+    const rows = spec.coverage[name]
+    if (rows === undefined) return []
+    if (!Array.isArray(rows)) throw new Error('Expected a coverage array for ' + name)
+    return rows
+  }
+  for (const [index, state] of states.entries()) {
+    const input = spec.states[index].evidence
+    if (!input || !['observed', 'replayed'].includes(input.kind)) {
+      throw new Error('Classify captured state as observed or replayed: ' + state.id)
+    }
+    if (input.kind === 'observed' && input.reason !== undefined) {
+      throw new Error('Use a replay reason only for replayed states: ' + state.id)
+    }
+    state.evidence = { kind: input.kind,
+      ...(input.kind === 'replayed' ? { reason: field(input.reason, 'replay reason') } : {}) }
+    if (input.kind === 'replayed') state.label = 'Replay · ' + state.label
+  }
+  const uncovered = entries('uncovered').map(row => ({
+    id: uniqueId(row?.id, 'uncovered state ID'),
+    label: field(row?.label, 'uncovered state label'),
+    reason: field(row?.reason, 'uncovered state reason'),
+  }))
+  const motion = entries('motion').map(group => {
+    const id = uniqueId(group?.id, 'motion sequence ID')
+    const trigger = field(group.trigger, 'motion trigger')
+    if (!Array.isArray(group.frames) || group.frames.length < 2) {
+      throw new Error('Name at least two timed motion frames: ' + id)
+    }
+    const first = byId.get(group.frames[0]?.stateId)
+    function matched(stateId, role) {
+      const state = byId.get(stateId)
+      if (!state || !first || motionFrames.has(state.id) ||
+          ['fixture', 'width', 'height', 'scale'].some(key => state[key] !== first[key])) {
+        throw new Error('Use distinct matching captures for ' + role + ': ' + id)
+      }
+      motionFrames.add(state.id)
+      return state
+    }
+    let last = -1, lastIndex = -1
+    const hashes = new Set()
+    const frames = group.frames.map(frame => {
+      const state = matched(frame?.stateId, 'motion frames')
+      if (!Number.isSafeInteger(frame.ms) || frame.ms <= last || hashes.has(state.sha256)) {
+        throw new Error('Use increasing nonnegative milliseconds and distinct frame images: ' + id)
+      }
+      const index = captureOrder.get(state.id)
+      if (index <= lastIndex) throw new Error('List motion captures in playback order: ' + id)
+      lastIndex = index
+      last = frame.ms
+      hashes.add(state.sha256)
+      state.label += ' · +' + frame.ms + ' ms'
+      return { stateId: state.id, ms: frame.ms }
+    })
+    const reduced = group.reducedMotion
+    if (!reduced || (reduced.stateId === undefined) === (reduced.uncoveredId === undefined)) {
+      throw new Error('Supply a reduced-motion capture or name its uncovered state: ' + id)
+    }
+    if (reduced.stateId !== undefined) {
+      matched(reduced.stateId, 'reduced motion').label += ' · Reduced motion'
+    } else if (!uncovered.some(row => row.id === reduced.uncoveredId)) {
+      throw new Error('Reduced motion must reference an existing uncovered state: ' + id)
+    }
+    return { id, trigger, frames, reducedMotion: reduced.stateId !== undefined
+      ? { stateId: reduced.stateId } : { uncoveredId: reduced.uncoveredId } }
+  })
+  for (const state of states) state.label = field(state.label, 'rendered state label')
+  return { uncovered, motion }
+}
+
 function snapshotPlatform(spec) {
   const platform = spec.platform === undefined ? 'ios' : spec.platform
   if (!['ios', 'android', 'web'].includes(platform)) throw new Error('Use ios, android or web as the capture platform')
@@ -139,6 +232,10 @@ export function prepareSnapshot(specPath, outputPath) {
     return state
   })
   if (new Set(states.map(state => state.id)).size !== states.length) throw new Error('State IDs must be unique')
+  if (platform !== 'web' && (spec.coverage !== undefined || spec.states.some(state => state.evidence !== undefined))) {
+    throw new Error('Structured coverage is for browser snapshots')
+  }
+  const coverage = platform === 'web' ? webCoverage(spec, states) : null
   if (spec.target.adopt !== undefined) {
     const { boards, captionId = null } = spec.target.adopt ?? {}
     if (!source || !target.pageId || target.pageName !== latestMainPage(platform)) {
@@ -157,7 +254,7 @@ export function prepareSnapshot(specPath, outputPath) {
   // Keep the original iOS plan shape and run ID so older bundles can resume.
   const snapshot = {
     target, app, ...(platform !== 'ios' ? { platform } : {}), ...(source ? { source } : {}),
-    capturedAt: field(spec.capturedAt, 'capture date'), states,
+    capturedAt: field(spec.capturedAt, 'capture date'), states, ...(coverage ? { coverage } : {}),
   }
   const plan = { ...snapshot, runId: hash(JSON.stringify(snapshot)) }
   const requests = []
@@ -202,7 +299,7 @@ export function prepareSnapshot(specPath, outputPath) {
 
 // Stringified into each request and run by the verified remote Penpot session.
 export async function executeSnapshot(action, plan, input, penpot, penpotUtils, storage) {
-  const { app, runId, target, states, source, platform = 'ios' } = plan
+  const { app, runId, target, states, source, coverage, platform = 'ios' } = plan
   const namespace = 'penpot-studio'
   const labels = { ios: 'iOS', android: 'Android', web: 'Web' }
   const label = labels[platform]
@@ -249,6 +346,7 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
       throw new Error('Choose an existing Studio snapshot for this app by page ID, or use a new page name')
     }
     const info = saved ?? { appId: app.id }
+    if (info.coverage && !coverage) throw new Error('Keep structured evidence on this snapshot page')
     if (info.source?.branch === 'main' && !latestMain) {
       throw new Error('Publish verified latest-main captures to this snapshot page')
     }
@@ -363,9 +461,12 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
   if (info.pending !== runId && info.published !== runId) throw new Error('Open the snapshot page with this run first')
   const children = () => page.root.children
   const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 0.01
-  const sourceLabel = latestMain
+  const sourceLabel = (latestMain
     ? 'main · ' + app.revision.slice(0, 12) + ' · ' + plan.capturedAt + '\n' + app.device + ' · ' + app.runtime
-    : app.name + ' · ' + label + '\n' + app.revision + ' · ' + app.device + ' · ' + app.runtime + '\nCaptured ' + plan.capturedAt
+    : app.name + ' · ' + label + '\n' + app.revision + ' · ' + app.device + ' · ' + app.runtime + '\nCaptured ' + plan.capturedAt) +
+    (coverage ? '\nCoverage · ' + states.filter(state => state.evidence.kind === 'observed').length +
+      ' observed · ' + states.filter(state => state.evidence.kind === 'replayed').length +
+      ' replayed · ' + coverage.uncovered.length + ' uncovered' : '')
 
   function tagged(shapes, key, value) {
     const matches = shapes.filter(shape => read(shape, key) === value)
@@ -387,7 +488,8 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
       throw new Error('Penpot read-back did not match ' + state.id)
     }
     return { id: state.id, boardId: board.id, imageId: image.id, sha256: state.sha256,
-      ...(platform === 'web' ? { fixture: state.fixture, landmark: state.landmark } : {}) }
+      ...(platform === 'web' ? { fixture: state.fixture, landmark: state.landmark,
+        ...(state.evidence ? { evidence: state.evidence } : {}) } : {}) }
   }
 
   function setCaption(text) {
@@ -464,7 +566,7 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
     const verified = states.map(state => receipt(state, run.media[state.id]?.id))
     setCaption(sourceLabel)
     write(page, pageKey, JSON.stringify({ appId: app.id, published: runId, app, ...(source ? { source } : {}), capturedAt: plan.capturedAt,
-      states: verified }))
+      states: verified, ...(coverage ? { coverage } : {}) }))
     return { pageId: page.id, states: verified.length, revision: app.revision }
   }
 
@@ -473,16 +575,20 @@ export async function executeSnapshot(action, plan, input, penpot, penpotUtils, 
   if (tagged(children(), captionKey, app.id)?.characters !== sourceLabel) {
     throw new Error('Published snapshot source label did not pass read-back')
   }
+  if (JSON.stringify(info.coverage) !== JSON.stringify(coverage)) {
+    throw new Error('Published snapshot coverage did not pass read-back')
+  }
   const verified = states.map(state => {
     const saved = info.states?.find(saved => saved.id === state.id)
     const result = receipt(state, saved?.imageId)
     if (saved?.sha256 !== state.sha256 || saved.boardId !== result.boardId ||
-        (platform === 'web' && (saved.fixture !== state.fixture || saved.landmark !== state.landmark))) {
+        (platform === 'web' && (saved.fixture !== state.fixture || saved.landmark !== state.landmark ||
+          JSON.stringify(saved.evidence) !== JSON.stringify(state.evidence)))) {
       throw new Error('Published snapshot did not match ' + state.id)
     }
     return result
   })
-  return { url: penpot.location.href, pageId: page.id, app, states: verified }
+  return { url: penpot.location.href, pageId: page.id, app, states: verified, ...(coverage ? { coverage } : {}) }
 }
 
 export function runSnapshotCli(args, entry) {

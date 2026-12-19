@@ -315,3 +315,102 @@ test('web bundles require fixture evidence and cannot overwrite native runtime p
     await assert.rejects(preflight({currentFile:{id:fileId}}, {getPageById:()=>p}, {}), /platform must match/)
   }
 })
+
+function motionSample(t) {
+  const f = sample(t)
+  const { directory, spec } = f
+  spec.platform = 'web'
+  spec.target = {fileId, pageId, pageName: 'Browser evidence'}
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64')
+  writeFileSync(join(directory, 'next.png'), image)
+  const base = { label: 'Panel', fixture: 'synthetic.notes', landmark: 'Panel expanded',
+    evidence: { kind: 'observed' }, png: 'empty.png' }
+  spec.states = [
+    {...base, id:'panel.step-one'},
+    {...base, id:'panel.step-two', png:'next.png'},
+    {...base, id:'panel.reduced'},
+    {...base, id:'panel.offline', evidence:{ kind:'replayed', reason:'Loopback request aborted' }},
+  ]
+  spec.coverage = {
+    uncovered:[{ id:'panel.server-stopped', label:'Server unavailable', reason:'No local crash fixture' }],
+    motion:[{ id:'panel.expand', trigger:'Click Expand',
+      frames:[{ stateId:'panel.step-one', ms:0 }, { stateId:'panel.step-two', ms:250 }],
+      reducedMotion:{ stateId:'panel.reduced' } }],
+  }
+  return f
+}
+
+test('web coverage publishes readable motion labels and verifies evidence after finish', async t => {
+  const { spec, prepare } = motionSample(t)
+  const plan = prepare()
+  assert.deepEqual(plan.coverage, spec.coverage)
+  assert.deepEqual(plan.states.map(s => s.label), ['Panel · +0 ms', 'Panel · +250 ms',
+    'Panel · Reduced motion', 'Replay · Panel'])
+  assert.equal(plan.requests.filter(name => name.startsWith('30-')).length, 4)
+  assert.ok(!plan.requests.some(name => name.includes('server-stopped')))
+
+  const tag = (metadata = {}) => ({
+    getSharedPluginData: (_, k) => metadata[k],
+    setSharedPluginData: (_, k, v) => { metadata[k] = v },
+  })
+  const caption = { characters:'Not yet published', ...tag({'web-source':spec.app.id}) }
+  const boards = plan.states.map((s, i) => ({
+    id:'board-'+i, type:'board', name:s.label, width:1, height:1, ...tag({'web-state':s.id}),
+    children:[{ parentX:0, parentY:0, width:1, height:1, fills:[{fillImage:{id:'media-'+i,width:1,height:1}}],
+      ...tag({'web-screenshot':s.id}) }],
+  }))
+  const page = { id:pageId, name:spec.target.pageName, root:{ children:[caption,...boards] },
+    ...tag({'web-snapshot':JSON.stringify({appId:spec.app.id,pending:plan.runId})}) }
+  const penpot = { currentFile:{id:fileId}, currentPage:page, location:{href:'https://example.test/runtime'} }
+  const utils = { getPageById:() => page }
+  const storage = { webSnapshots:{ [plan.runId]:{ media:Object.fromEntries(plan.states.map((s,i) => [s.id,{id:'media-'+i}])) } } }
+  await executeSnapshot('finish',plan,{},penpot,utils,storage)
+  assert.match(caption.characters, /3 observed · 1 replayed · 1 uncovered/)
+  const receipt = await executeSnapshot('verify',plan,{},penpot,utils,storage)
+  assert.deepEqual(receipt.coverage,spec.coverage)
+  assert.deepEqual(receipt.states[3].evidence,spec.states[3].evidence)
+
+  const saved = JSON.parse(page.getSharedPluginData('penpot-studio','web-snapshot'))
+  const replace = data => page.setSharedPluginData('penpot-studio','web-snapshot',JSON.stringify(data))
+  replace({...saved, coverage:{...saved.coverage, uncovered:[]}})
+  await assert.rejects(executeSnapshot('verify',plan,{},penpot,utils,storage), /coverage did not pass/)
+  replace({...saved, states:saved.states.map(s => s.id==='panel.offline' ? {...s,evidence:{kind:'observed'}} : s)})
+  await assert.rejects(executeSnapshot('verify',plan,{},penpot,utils,storage), /did not match panel.offline/)
+  replace(saved)
+  await assert.rejects(executeSnapshot('preflight',{...plan,coverage:undefined},{},penpot,utils,storage), /Keep structured evidence/)
+})
+
+test('web coverage rejects missing provenance and unusable motion sequences', t => {
+  const { spec, prepare, output } = motionSample(t)
+  const states = spec.states, original = structuredClone(spec.coverage)
+  const bad = (edit, pattern) => {
+    spec.states = structuredClone(states)
+    spec.coverage = structuredClone(original)
+    edit(spec, spec.coverage.motion[0])
+    assert.throws(prepare, pattern)
+    assert.ok(!existsSync(output))
+  }
+  bad(s => delete s.coverage, /Use coverage/)
+  bad(s => {s.coverage.gaps = []}, /Unknown coverage field/)
+  bad(s => delete s.states[0].evidence, /Classify captured state/)
+  bad(s => delete s.states[3].evidence.reason, /replay reason/)
+  bad(s => {s.coverage.uncovered[0].id = 'panel.step-one'}, /duplicate uncovered state/)
+  bad((s,m) => {m.frames[1].ms = 0}, /increasing nonnegative/)
+  bad((s,m) => {m.frames[1].ms = 0.5}, /increasing nonnegative/)
+  bad((s,m) => {m.frames[0].ms = -1}, /increasing nonnegative/)
+  bad((s,m) => {m.frames[1].stateId = 'panel.step-one'}, /distinct matching/)
+  bad((s,m) => {m.frames[1].stateId = 'missing.frame'}, /distinct matching/)
+  bad(s => {s.states.reverse()}, /in playback order/)
+  bad(s => {s.states[1].png = 'empty.png'}, /distinct frame images/)
+  bad(s => {s.states[1].fixture = 'other.fixture'}, /distinct matching/)
+  bad((s,m) => delete m.reducedMotion, /reduced-motion capture/)
+  bad((s,m) => {m.reducedMotion = {stateId:'panel.step-one'}}, /distinct matching/)
+  bad((s,m) => {m.reducedMotion = {uncoveredId:'missing.reduced'}}, /existing uncovered state/)
+  bad(s => {s.platform = 'android'}, /for browser snapshots/)
+
+  spec.platform = 'web'
+  spec.states = structuredClone(states)
+  spec.coverage = structuredClone(original)
+  spec.coverage.motion[0].reducedMotion = { uncoveredId:'panel.server-stopped' }
+  assert.deepEqual(prepare().coverage.motion[0].reducedMotion, { uncoveredId:'panel.server-stopped' })
+})

@@ -113,8 +113,10 @@ files is read-only by default. No menu selection is required.
 
 12. **Capture web.** Follow [fixture-driven web snapshots](references/web-snapshot.md).
     Drive the running app with a reproducible fixture and verify a visible landmark
-    before capturing each state. Publish or refresh **Web · Latest main** by stable
-    state ID. For editable proposals instead of screenshot evidence, use 11.
+    before capturing each state. For audits and moving UI, [classify coverage and
+    storyboard timed frames](references/web-snapshot.md#coverage-and-motion), with
+    a separate reduced-motion case. Publish or refresh **Web · Latest main** by
+    stable state ID. For editable proposals instead of screenshot evidence, use 11.
 
 ## Remote Penpot MCP only
 

@@ -45,7 +45,7 @@ Codex 会先说明需要改动什么，按官方流程配置 Penpot AI Kit，再
 
 选择 **9**，或直接说 **用 Penpot Studio 捕捉 Android 最新 main 的录制、空资料库和播放界面。** 在专用 Android 模拟器运行当前构建，也可以提供已验证的截图和构建信息。Studio 在同一文件中链接 **Android · Latest main**，以后原地刷新。[Android 快照指南与 Recorder 示例](skill/is-penpot-studio/references/android-snapshot.md)
 
-选择 **12**，用合成测试数据驱动真实浏览器，按状态抓取界面，发布到 **Web · Latest main**，后续原地更新同一画板。[网页快照指南](skill/is-penpot-studio/references/web-snapshot.md)。
+选择 **12**，用合成测试数据驱动真实浏览器，按状态抓取界面，发布到 **Web · Latest main**，后续原地更新同一画板。审查时区分实测、故障重放和未覆盖的状态；动效使用带时间点的截图，并单独核对减少动态效果的表现。[网页快照指南](skill/is-penpot-studio/references/web-snapshot.md)。
 
 选择 **10**，看看新应用文件如何处理快照刷新和设计提案。[Field Notes 使用示例](skill/is-penpot-studio/references/field-notes.md)
 
