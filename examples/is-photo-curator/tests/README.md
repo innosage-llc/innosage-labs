@@ -139,7 +139,7 @@ and no curation or event decisions are created.
 
 The [photo comparison check](check_photo_focus.cjs) reports a 30-photo batch,
 a specific pair, a scene check in reverse order, a single photo and confirmation.
-It checks the eyes, scan beam and raised photo together on both sides.
+It checks the eyes, scan beam and raised photo together on both sides across repeated cycles, unchanged progress polls, pause and resume, and reduced motion.
 The video fixture reloads a 130-second-old review and checks the quiet state
 after 270 seconds, an explicit pause and a stalled local encode separately.
 

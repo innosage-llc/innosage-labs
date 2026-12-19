@@ -133,7 +133,7 @@ TASKS = {
     'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit decisions for this clip.'),
     'selection': ('video-context.md', 'Compare takes. Add detail and frames for visual picks, cues for nonvisual sources per guide. Use picks=[] if none. Submit context_reviews.'),
     'overview': ('video-context.md', 'Use current picks from curation-begin. Empty picks are valid. Submit only items covering this clip. Never resubmit selection or supply revision.'),
-    'events': ('events.md', 'Use items from curation-begin. Submit events with scene numbers via curation-submit.'),
+    'events': ('events.md', 'Use items from curation-begin. Inspect every candidate sheet. Submit events with scene numbers and account for each candidate once in related or unmatched.'),
 }
 
 

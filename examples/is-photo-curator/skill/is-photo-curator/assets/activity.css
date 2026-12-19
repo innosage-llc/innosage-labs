@@ -156,8 +156,8 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 @keyframes ac-frame{from{opacity:.35;transform:scale(1.06)}}
 @media(max-width:580px){.ac-summary,.ac-warning:not(:empty){font-size:12px}.ac-video{margin-bottom:12px}.ac-pin:not([hidden]){flex-wrap:wrap;gap:5px}}
 
-/* A finite glance, lift and scan for a reported focus. The two prints and
-   their hands share one transform. A second poll leaves the pose alone. */
+/* The prints and hands share one transform. Only an active comparison
+   repeats. The eye, head, hands and both beams use the same cycle. */
 .ac-arms{display:none}
 .ac-art[data-mode=compare] .ac-arms{display:block}
 .ac-art[data-mode=compare] .ac-robot{overflow:visible}
@@ -203,12 +203,20 @@ dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:aut
 .ac-slot.focus{outline:2px solid #df7829}
 .ac-slot.focus b{background:#a64c0c}
 .ac-art[data-mode=group] .ac-print:after,.ac-art.ac-decide .ac-print:after{display:none}
-.ac-art[data-gesture=compare] .ac-eyes{animation:ac-glance 5.4s ease-in-out}
-.ac-art[data-gesture=compare] .ac-body{animation:ac-turn 5.4s ease-in-out}
-.ac-art[data-gesture=compare] .ac-pair{animation:ac-left 5.4s ease-in-out}
-.ac-art[data-gesture=compare] .ac-print{animation:ac-right 5.4s ease-in-out}
-.ac-art[data-gesture=compare] .ac-pair:after{animation:ac-read 1.25s .62s ease-in-out}
-.ac-art[data-gesture=compare] .ac-print:after{animation:ac-read 1.25s 2.56s ease-in-out}
+.ac-art[data-gesture=compare]{--ac-cycle:5.4s ease-in-out var(--ac-passes,1)}
+.ac-art.ac-loop{--ac-passes:infinite}
+.ac-art[data-gesture=compare] .ac-eyes{animation:ac-glance var(--ac-cycle)}
+.ac-art[data-gesture=compare] .ac-body{animation:ac-turn var(--ac-cycle)}
+.ac-art[data-gesture=compare] .ac-pair{animation:ac-left var(--ac-cycle)}
+.ac-art[data-gesture=compare] .ac-print{animation:ac-right var(--ac-cycle)}
+.ac-art[data-gesture=compare] .ac-pair:after{animation:ac-pair-read var(--ac-cycle) .62s}
+.ac-art[data-gesture=compare] .ac-print:after{animation:ac-pair-read var(--ac-cycle) 2.56s}
+/* Each beam is visible for just the lifted portion of its delayed cycle. */
+@keyframes ac-pair-read{
+  0%{top:7%;opacity:0}
+  3%,20%{opacity:1}
+  23%,100%{top:81%;opacity:0}
+}
 .ac-art[data-gesture=close] .ac-eyes{animation:ac-close-eyes 3s ease-in-out}
 .ac-art[data-gesture=close] .ac-body{animation:ac-close-head 3s ease-in-out}
 .ac-art[data-gesture=close] .ac-print{animation:ac-lift 3s ease-in-out}

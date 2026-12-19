@@ -261,19 +261,26 @@ def inspect(s, final=False):
         status = 'waiting' if rows.get('photos',{}).get('status')=='running' else 'running'
         step(s,'videos',complete,len(targets),'ready' if complete==len(targets) else status,
              '核对画面、取舍理由和速览' if complete<len(targets) else '')
-    if event_mode(s) and media:
+    shorts = events.candidates(data) if event_mode(s) and data else {}
+    if event_mode(s) and (media or shorts):
         plan_data = events.local(events.PLAN)
         matched = plan_data.get('inventory')==events.digest(media)
         if matched:
             groups = plan_data['events']
             events.validate(groups,media)
-            matched = all(e.get('summary','').strip() and (e.get('daily') or e.get('idea','').strip())
-                          and all(sc.get('advice','').strip() for sc in e['scenes']) for e in groups)
+            matched = events.scenes_reviewed(groups)
+        holds = events.verified_holds(plan_data, shorts, media) if matched else None
+        matched = holds is not None
+        if matched and shorts:
+            s['counts'].update(linked_clips=len(shorts)-len(holds), unmatched_clips=len(holds))
+        if final and shorts and any(i['id'] in shorts and not vr.source_current(i) for i in data['items']):
+            raise ValueError('短片已更改，请重新扫描后复核事件。')
         if not matched:
             pending['events'] = True
         active = not (pending.keys()-{'events'})
         step(s,'events',int(matched),1,'ready' if matched else ('running' if active else 'waiting'),
-             f'{len(groups)} 组' if matched else ('核对活动与场景' if active else '等待内容分组'))
+             (f'{len(groups)} 组' if matched else ('核对活动与场景' if active else '等待内容分组'))
+             + (f' · 含 {len(shorts)} 条候选短片' if shorts else ''))
     if not pending and final and event_mode(s):
         events.build(data,view)
     if 'poster' in rows and rows['poster'].get('failed'):
@@ -633,7 +640,19 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                     if command=='curation-begin':
                         with operations.exclusive(HERE):
                             report=batches.begin(current,batch,inspect,review_report,review_step,focus,criterion)
-                            publish(current)
+                        current.pop('unavailable_clips', None)
+                        if report.get('candidates'):
+                            # Keep the curation lock but release the desk writer during decoding.
+                            try:
+                                batches.clip_sheets(report, lambda: checkpoint(current))
+                                current['unavailable_clips'] = [c['candidate'] for c in report['candidates']
+                                                                if c.get('preview_unavailable')]
+                                checkpoint(current)
+                            except PauseRequested:
+                                acknowledge(current)
+                                summary(current)
+                                return 0
+                        publish(current)
                         print(json.dumps(report,ensure_ascii=False))
                         return 0
                     batches.submit(current,batch,decisions,inspect)

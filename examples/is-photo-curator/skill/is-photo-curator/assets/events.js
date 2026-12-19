@@ -131,6 +131,8 @@
     stamp.title=i.recorded_source||'';
     if(i.recorded_source==='文件修改时间'&&i.recorded_at)stamp.textContent+=' · 修改';
     tile.append(stamp);
+    const reason=model.clip_holds?.[i.id];
+    if(reason)tile.append(el('span','ev-info','暂未关联 · '+reason));
     return tile;
   }
   function addExtras(){
@@ -172,7 +174,9 @@
     const np=all.reduce((n,e)=>n+e.photos,0), nv=all.reduce((n,e)=>n+e.videos,0);
     const heading=top((state.roots?.[0]||'选片台').split(/[\\/]/).pop());
     heading.append(link('全部照片  '+np,deskUrl(),'ev-outline'));
-    if(nv)heading.append(link('全部视频  '+nv,deskUrl(true),'ev-outline'));
+    if(nv)heading.append(link('独立视频  '+nv,deskUrl(true),'ev-outline'));
+    const linked=all.reduce((n,e)=>n+(e.related_count||0),0);
+    if(linked)heading.append(el('span','ev-info','已关联短片 '+linked+' 条 · 原件留在原位'));
     if(model.report && window.curationTiming){
       const report=el('div','pc-times');
       window.curationTiming(report,model.report);
