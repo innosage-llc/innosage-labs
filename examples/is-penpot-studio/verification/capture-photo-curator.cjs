@@ -9,9 +9,10 @@ async function capture() {
   assert.equal(origin.hostname, '127.0.0.1');
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
-    const page = await browser.newPage({viewport, deviceScaleFactor: 1, locale:'zh-CN', reducedMotion:'reduce'});
-    await page.route('**/*', route => new URL(route.request().url()).origin === origin.origin
+    const context = await browser.newContext({viewport, deviceScaleFactor: 1, locale:'zh-CN', reducedMotion:'reduce', serviceWorkers:'block'});
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin.origin
       ? route.continue() : route.abort());
+    const page = await context.newPage();
     page.setDefaultTimeout(14000);
     const button = name => page.getByRole('button', {name, exact:true});
     const states = [], errors = [];

@@ -18,7 +18,8 @@ prototype. Use the design workflow for editable proposals.
    device pixel ratio, locale and fixture recipe. Git proves source identity,
    not which app produced the pixels.
 3. **Use known data and ordinary UI actions.** Start an isolated browser
-   context and a disposable fixture workspace. Use synthetic or explicitly
+   context and a disposable fixture workspace in a trusted app checkout. A
+   browser routing rule is a fixture aid, not a security sandbox for app code. Use synthetic or explicitly
    authorized media only. Decide each state's stable ID, fixture and expected
    visible landmark *before* capturing. Seed the backing data through the
    app's supported fixture harness; drive real links, buttons and dialogs.
