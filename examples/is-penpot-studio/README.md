@@ -45,7 +45,7 @@ Choose **8** or ask **Use Penpot Studio to capture the empty inbox, populated in
 
 Choose **9** or ask **Use Penpot Studio to capture Android from latest main. Include Record, an empty Library and playback.** Run the build in a dedicated Android emulator or supply verified captures and their build details. Studio links **Android · Latest main** in the same file and refreshes it in place. [Android capture guide and Recorder example](skill/is-penpot-studio/references/android-snapshot.md)
 
-Choose **12** to capture real browser states from synthetic fixtures, publish them to **Web · Latest main**, and refresh the same boards. [Web capture guide](skill/is-penpot-studio/references/web-snapshot.md).
+Choose **12** to capture real browser states from synthetic fixtures, publish them to **Web · Latest main**, and refresh the same boards. For an audit, separate observed, replayed and uncovered states; capture motion as timed stills with a reduced-motion check. [Web capture guide](skill/is-penpot-studio/references/web-snapshot.md).
 
 Choose **10** for a short walkthrough of both requests from a new app file. [Field Notes how-to](skill/is-penpot-studio/references/field-notes.md)
 
