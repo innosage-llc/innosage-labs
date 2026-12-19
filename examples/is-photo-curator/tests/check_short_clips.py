@@ -46,14 +46,28 @@ def check(engine):
         assert len(clips)==14 and all(4 <= len(c['times']) <= 5 and Path(c['artifact']).is_file() for c in clips)
         path = desk.runtime/'decisions.json'
         journal.save(path,dict(reuse_events=True,links=[dict(event=1,candidate=n,title=f'Pattern {n}',
-                    advice='Test movement beside still swatches') for n in range(1,14)],
-                    unmatched=[dict(candidate=14,reason='Insufficient scene evidence')]))
+                    advice='Test movement beside still swatches') for n in range(1,12)],
+                    unmatched=[dict(candidate=n,reason=f'Check pattern {n}') for n in (12,13,14)]))
+        receipt = cli('curation-submit', *args, str(path))
+        assert not receipt['may_finish'] and receipt['accepted_batch']['number']==task['number']
+        second = receipt['task']
+        assert second['number'] != task['number'] and second['requirement']=='events'
+        args = ['--run',run,'--batch',str(second['number'])]
+        retry = cli('curation-begin',*args)
+        assert len(retry['candidates'])==3 and len(retry['existing_events'][0]['clips'])==11
+        assert Path(retry['candidates'][0]['nearby'][0]['preview']).is_file()
+        last = retry['candidates'][-1]
+        assert last['candidate']==3 and last['previous_reason']=='Check pattern 14'
+        assert last['times'] != clips[-1]['times'] and Path(last['artifact']).is_file()
+        journal.save(path,dict(reuse_events=True,recheck_token=retry['recheck_token'],
+                          links=[dict(event=1,candidate=n,title=f'Retry {n}',advice='Same test pattern') for n in (1,2)],
+                          unmatched=[dict(candidate=3,reason='Insufficient scene evidence')]))
         receipt = cli('curation-submit', *args, str(path))
         assert receipt['may_finish'] and receipt['verification']['pending_count']==0
         assert cli('curate','--menu','2')['pending']=={}
         subprocess.run(['node','-e',BROWSER,engine],input=desk.url,text=True,check=True,timeout=70)
         assert all(journal.digest(p)==h for p,h in originals.items())
-        print(sum(len(c['times']) for c in clips), 'frames from 14 candidates, 13 linked, one held, verified reopen, originals intact')
+        print(sum(len(c['times']) for c in clips), 'initial frames, 11 linked, 3 rechecked, 2 recovered, 1 manually grouped, verified reopen, originals intact')
     finally:
         desk.doCleanups()
 
@@ -77,6 +91,29 @@ assert.equal(new URL(url).hostname,'127.0.0.1');
     await page.locator('.ev-linked').first().waitFor();
     assert.equal(await page.locator('.ev-linked').count(),13);
     assert.equal(await page.locator('.ev-linked input').count(),0);
+    await page.goto(url+'?next=1&events=1');
+    await page.getByText('视频归组 13 / 14 · 92.8%').waitFor();
+    await page.setViewportSize({width:390,height:844});
+    await page.getByText('查看未归组的 1 条').click();
+    await page.getByRole('button',{name:/设置归属/}).click();
+    const capture=process.env.CURATOR_FIXTURE_DIR;
+    if(capture)await page.screenshot({path:capture+'/assign-'+process.argv[1]+'.png'});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.getByLabel('短片归属',{exact:true}).selectOption('keep');
+    await page.getByText('保存归属').click();
+    await page.getByText('暂未关联 · 已选择保持独立').waitFor();
+    await page.getByRole('button',{name:/设置归属/}).click();
+    await page.getByLabel('短片归属',{exact:true}).selectOption('new');
+    await page.getByLabel('新事件名称').fill('Water light');
+    await page.getByText('保存归属').click();
+    await page.getByText('视频归组 14 / 14 · 100%').waitFor();
+    await page.setViewportSize({width:1280,height:900});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    if(capture)await page.screenshot({path:capture+'/grouped-'+process.argv[1]+'.png'});
+    await page.reload();
+    await page.getByText('Water light',{exact:true}).click();
+    await page.getByText('由你指定所属事件').waitFor();
+    assert.equal(await page.locator('.ev-linked').count(),1);
     assert.deepEqual(errors,[]);
   } finally { await browser.close() }
 })().catch(e=>{console.error(e);process.exitCode=1});
