@@ -142,6 +142,34 @@ def whole_use(item, entry, guide):
     return 'whole'
 
 
+def validate_overview_entry(item, entry, row):
+    if row['context'] != entry['key']:
+        raise ValueError('画面或原声线索已更新，请重新核对。')
+    duration = item['analysis']['duration']
+    choices = {p['id']: p for p in vr._active_picks(item.get('discovery') or {'picks': []})}
+    labels, sections = {}, []
+    for mark in row.get('moments', []):
+        p = choices[mark['pick']]
+        t = mark['at']
+        if not p['at'] <= t < p['end'] or p['id'] in labels:
+            raise ValueError('代表画面须落在当前精选内。')
+        labels[p['id']] = dict(at=t, label=_brief(mark['label'], 16),
+                               original=_hash([p.get('times'), p.get('reason')]))
+    for seg in row.get('sections', []):
+        a, b, speed = seg['at'], seg['end'], seg['speed']
+        if (not 0 <= a < b <= duration or (sections and a < sections[-1]['end'])
+                or speed not in ('normal', 'review', 'fast') or len(sections) >= 512):
+            raise ValueError('速览区间须按顺序排列且不可重叠。')
+        sections.append(dict(at=a, end=b, speed=speed, label=_brief(seg['label'], 22)))
+    note = dict(id=item['id'], context=entry['key'], summary=_brief(row['summary'], 120),
+                moments=labels, sections=sections)
+    if 'use' in row:
+        if row['use'] != 'route' or whole_use(item, entry, row) != 'route':
+            raise ValueError('仅将已核对、无对白或重要原声的完整行程标为可加速。')
+        note['use'] = 'route'
+    return _index_note(item), dict(note, digest=_hash(note))
+
+
 def overview(batch, *, guard=None):
     with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE):
         if guard:
@@ -151,31 +179,9 @@ def overview(batch, *, guard=None):
         for row in batch['items']:
             item = _item(view, row['id'], batch['revision'])
             entry = _context(item)
-            if row['context'] != entry['key'] or row['id'] in pending:
+            if row['id'] in pending:
                 raise ValueError('画面或原声线索已更新，请重新核对。')
-            duration = item['analysis']['duration']
-            choices = {p['id']: p for p in vr._active_picks(item.get('discovery') or {'picks': []})}
-            labels, sections = {}, []
-            for mark in row.get('moments', []):
-                p = choices[mark['pick']]
-                t = mark['at']
-                if not p['at'] <= t < p['end'] or p['id'] in labels:
-                    raise ValueError('代表画面须落在当前精选内。')
-                labels[p['id']] = dict(at=t, label=_brief(mark['label'], 16),
-                                       original=_hash([p.get('times'), p.get('reason')]))
-            for seg in row.get('sections', []):
-                a, b, speed = seg['at'], seg['end'], seg['speed']
-                if (not 0 <= a < b <= duration or (sections and a < sections[-1]['end'])
-                        or speed not in ('normal', 'review', 'fast') or len(sections) >= 512):
-                    raise ValueError('速览区间须按顺序排列且不可重叠。')
-                sections.append(dict(at=a, end=b, speed=speed, label=_brief(seg['label'], 22)))
-            note = dict(id=item['id'], context=entry['key'], summary=_brief(row['summary'], 120),
-                        moments=labels, sections=sections)
-            if 'use' in row:
-                if row['use'] != 'route' or whole_use(item, entry, row) != 'route':
-                    raise ValueError('仅将已核对、无对白或重要原声的完整行程标为可加速。')
-                note['use'] = 'route'
-            pending[item['id']] = (_index_note(item), dict(note, digest=_hash(note)))
+            pending[item['id']] = validate_overview_entry(item, entry, row)
         for path, note in pending.values():
             _write(path, note)
         return dict(updated=len(pending))
@@ -508,6 +514,26 @@ def detail(item, at, end, crop=None):
     return dict(data, detail=ref, context_key=context['key'])
 
 
+def detail_cached(item, at, end, crop=None):
+    context = _context(item)
+    pointer = _safe(HOME / 'details' / (_hash([item['id'], context['key'], 'range', at, end, crop]) + '.ref'))
+    if pointer.is_file():
+        try:
+            ref = journal.load(pointer).get('detail')
+            path = _detail_index(item, context['key'], ref)
+            if path.is_file():
+                data = journal.load(path)
+                if _hash(data) == ref and re.fullmatch(r'detail-[a-f0-9]{24}\.jpg', data['file']):
+                    image = _safe(path.parent / data['file'])
+                    if image.is_file() and journal.digest(image) == data['digest'] and vr.source_current(item):
+                        return dict(data, detail=ref, context_key=context['key'])
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    result = detail(item, at, end, crop=crop)
+    _write(pointer, dict(detail=result['detail']))
+    return result
+
+
 def _frames(item, context, pick, motion):
     import video_detail
     path = _detail_index(item, context['key'], pick.get('detail'))
@@ -574,6 +600,34 @@ def _pick(item, context, pick, index, last):
                 reason=_brief(pick.get('reason')), use=_brief(pick.get('use'), 80))
 
 
+def validate_selection_entry(view, item, entry):
+    if not isinstance(entry, dict) or set(entry)-{
+            'id','sha256','key','context_key','retention','picks','replace'}:
+        raise ValueError('综合复核字段无效。')
+    context = _context(item)
+    if (entry.get('key') != context['plan'] or entry.get('sha256') != context['sha256']
+            or entry.get('context_key') != context['key'] or journal.digest(item['path']) != item['sha256']):
+        raise ValueError('复核与最新素材或线索不同步，或视频重复。')
+    old = item.get('discovery')
+    if item.get('save_excerpts') or (old and (old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
+                                             or entry.get('replace') != _hash(old))):
+        raise ValueError('已保护原有精选、导出勾选、人工调整或反馈。')
+    advice, picks = entry.get('retention'), entry.get('picks')
+    if (not isinstance(advice, dict) or set(advice) != {'mode','reason'} or
+            advice.get('mode') not in ('whole','excerpts','review') or
+            not isinstance(picks, list) or len(picks) > 24):
+        raise ValueError('请提供取舍建议和有效的精选列表。')
+    result = []
+    for n, pick in enumerate(picks, 1):
+        result.append(_pick(item, context, pick, n, result[-1]['end'] if result else 0))
+    if advice['mode'] == 'excerpts' and (not result or
+            sum(p['end']-p['at'] for p in result) >= context['duration']-.001):
+        raise ValueError('精选需要比原片短。')
+    return dict(key=context['plan'], context_key=context['key'], picks=result,
+                rubric=vr.video_segments.RUBRIC,
+                retention=dict(mode=advice['mode'], reason=_brief(advice.get('reason'))))
+
+
 def apply(batch, *, guard=None):
     """Validate the entire batch first. Never set a keep flag, trim or export mark."""
     entries = batch.get('context_reviews') if isinstance(batch, dict) else None
@@ -585,32 +639,12 @@ def apply(batch, *, guard=None):
         view = vr.read()
         updates = {}
         for entry in entries:
-            if not isinstance(entry, dict) or set(entry)-{
-                    'id','sha256','key','context_key','retention','picks','replace'}:
+            if not isinstance(entry, dict):
                 raise ValueError('综合复核字段无效。')
             item = _item(view, entry.get('id'), view['revision'])
-            context = _context(item)
-            if (item['id'] in updates or entry.get('key') != context['plan'] or entry.get('sha256') != context['sha256']
-                    or entry.get('context_key') != context['key'] or journal.digest(item['path']) != item['sha256']):
+            if item['id'] in updates:
                 raise ValueError('复核与最新素材或线索不同步，或视频重复。')
-            old = item.get('discovery')
-            if item.get('save_excerpts') or (old and (old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
-                                                     or entry.get('replace') != _hash(old))):
-                raise ValueError('已保护原有精选、导出勾选、人工调整或反馈。')
-            advice, picks = entry.get('retention'), entry.get('picks')
-            if (not isinstance(advice, dict) or set(advice) != {'mode','reason'} or
-                    advice.get('mode') not in ('whole','excerpts','review') or
-                    not isinstance(picks, list) or len(picks) > 24):
-                raise ValueError('请提供取舍建议和有效的精选列表。')
-            result = []
-            for n, pick in enumerate(picks, 1):
-                result.append(_pick(item, context, pick, n, result[-1]['end'] if result else 0))
-            if advice['mode'] == 'excerpts' and (not result or
-                    sum(p['end']-p['at'] for p in result) >= context['duration']-.001):
-                raise ValueError('精选需要比原片短。')
-            updates[item['id']] = dict(key=context['plan'], context_key=context['key'], picks=result,
-                                       rubric=vr.video_segments.RUBRIC,
-                                       retention=dict(mode=advice['mode'], reason=_brief(advice.get('reason'))))
+            updates[item['id']] = validate_selection_entry(view, item, entry)
         path = vr.PHOTO_STATE if view.get('mixed') else vr.STATE
         data = journal.load(path)
         state = data.get('video_review', data)
@@ -620,6 +654,48 @@ def apply(batch, *, guard=None):
         state['revision'] += 1
         journal.save(path, data)
     return {'reviewed': len(updates), 'picks': sum(len(r['picks']) for r in updates.values())}
+
+
+def apply_unified(payload, *, guard=None):
+    """Validate visual decision, selection, and overview together before mutating disk."""
+    if not isinstance(payload, dict) or set(payload) != {'decision', 'selection', 'overview'}:
+        raise ValueError('综合复核须包含 decision、selection 与 overview。')
+    decision, selection, summary_row = payload['decision'], payload['selection'], payload['overview']
+    if not all(isinstance(part, dict) for part in (decision, selection, summary_row)):
+        raise ValueError('综合复核各字段须为对象。')
+    with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE):
+        if guard:
+            guard()
+        view = vr.read()
+        if view['status'] != 'review':
+            raise ValueError('视频不在可复核状态')
+        items = {i['id']: i for i in view['items']}
+        item = _item(view, selection.get('id'), view['revision'])
+        if decision.get('id') != item['id'] or summary_row.get('id') != item['id']:
+            raise ValueError('提交内容与本批证据不匹配。')
+        entry = _context(item)
+        try:
+            visual = vr.validate_visual_entry(view, item, decision, vr.shown_evidence())
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'[decision] {exc}') from exc
+        if visual is None:
+            raise ValueError('[decision] 重复副本无需单独复核。')
+        try:
+            new_discovery = validate_selection_entry(view, item, selection)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'[selection] {exc}') from exc
+        preview_item = dict(item, visual_review=visual[1], discovery=new_discovery)
+        if visual[0] is not None:
+            preview_item['segments'] = visual[0]
+        try:
+            note_path, note = validate_overview_entry(preview_item, entry, summary_row)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'[overview] {exc}') from exc
+        vr.commit_visual_entry(items, item, *visual)
+        item['discovery'] = new_discovery
+        vr.save(view)
+        _write(note_path, note)
+    return {'reviewed': 1, 'picks': len(new_discovery['picks'])}
 
 
 def _join_voice(item, context, moments, cues):
@@ -924,6 +1000,7 @@ def main():
     show.add_argument('id')
     show.add_argument('--from', dest='start', type=float, default=0)
     show.add_argument('--to', type=float, default=float('inf'))
+    show.add_argument('--visual-only', action='store_true')
     frames = commands.add_parser('detail')
     frames.add_argument('id')
     frames.add_argument('at', type=float)
@@ -989,8 +1066,13 @@ def main():
     if args.action == 'detail':
         return detail(item, args.at, args.end, args.crop)
     data = _context(item)
-    data['voice_review'] = _voice_review(item, data)
-    data['cues'] = [c for c in data['cues'] if args.start < c['end'] and c['at'] < args.to]
+    if args.visual_only:
+        data['voice_review'] = None
+        data['audio'] = False
+        data['cues'] = [c for c in data['cues'] if c.get('kind') == 'screen' and args.start < c['end'] and c['at'] < args.to]
+    else:
+        data['voice_review'] = _voice_review(item, data)
+        data['cues'] = [c for c in data['cues'] if args.start < c['end'] and c['at'] < args.to]
     old = item.get('discovery')
     if old:
         data['reviewed'] = old.get('context_key') == data['key']

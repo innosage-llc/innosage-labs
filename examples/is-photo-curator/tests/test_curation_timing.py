@@ -126,6 +126,16 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(s['timing']['item'],'video:1:2')
         self.assertNotIn('private',json.dumps(s))
 
+    def test_video_timing_key_uses_claim_requirement_when_task_absent(self):
+        for req in ('video', 'visual', 'selection', 'overview'):
+            s = dict(status='review', rows={}, clip=dict(stage='review'), claim=dict(requirement=req))
+            self.assertEqual(curation.timing_key(s), 'videos/' + req)
+        explicit = dict(status='review', rows={}, clip=dict(stage='review', task='frames'),
+                        claim=dict(requirement='video'))
+        self.assertEqual(curation.timing_key(explicit), 'videos/frames')
+        fallback = dict(status='review', rows={}, clip=dict(stage='review'))
+        self.assertEqual(curation.timing_key(fallback), 'videos/general')
+
     def test_live_photo_speech_does_not_extend_last_video(self):
         # Run the preparation loop with a cached preview and uncached audio.
         s = dict(scope='all', started=100, status='preparing', rows={}, audio=True, counts={'screen':0})

@@ -52,6 +52,60 @@ class ControlTest(unittest.TestCase):
         entry['key'] = 'new'
         self.assertEqual(curation_batch.selection_status(item,entry),(False,True))
 
+    def test_visual_only_screen_recording_exposes_context_without_audio_leak(self):
+        item = dict(id='1'*20, path='private-path', analysis=dict(duration=10))
+        entry = dict(
+            key='ctx', plan='first', audio=True, mode='screen',
+            cues=[
+                dict(id='U1', kind='screen', at=1.0, end=3.0, center=2.0, text='export'),
+                dict(id='S1', kind='speech', at=2.0, end=4.0, text='private-speech'),
+            ],
+        )
+        visual_only = curation_batch.video_task('video', item, entry, False)
+        self.assertEqual(visual_only['video']['context'], ['video-context', 'show', item['id'], '--visual-only'])
+        self.assertEqual(visual_only['video']['cue_count'], 1)
+        self.assertNotIn('private-', str(visual_only))
+        with_audio = curation_batch.video_task('video', item, entry, True)
+        self.assertEqual(with_audio['video']['context'], ['video-context', 'show', item['id']])
+        self.assertEqual(with_audio['video']['cue_count'], 2)
+        speech_only = dict(entry, mode='life', cues=[dict(id='S1', kind='speech', at=2.0, end=4.0, text='private-speech')])
+        self.assertNotIn('context', curation_batch.video_task('video', item, speech_only, False)['video'])
+        # Verify CLI video-context show --visual-only strips speech/ambient cues and voice_review.
+        d = test_feedback.FeedbackTest()
+        self.addCleanup(d.doCleanups)
+        d.setUp()
+        d.video()
+        state = journal.load(d.state)
+        vid = state['video_review']['items'][0]
+        cli = [sys.executable, '-B', workspace.__file__, '--root', str(d.root)]
+        subprocess.check_output([*cli, 'video-context', 'analyze', '--item', vid['id'], '--no-audio'],
+                                text=True, timeout=60)
+        sys.path.insert(0, str(d.runtime))
+        import video_context as vc
+        try:
+            ctx_path = d.runtime / 'video-context' / (vid['id'] + '.json')
+            ctx = journal.load(ctx_path)
+            ctx.pop('key', None)
+            ctx['cues'] = [
+                dict(id='S1', at=0.5, end=2.0, kind='speech', text='private-speech', tags=['speech']),
+                dict(id='A1', at=2.5, end=4.0, kind='ambient', text='private-ambient', tags=['ambient']),
+                dict(id='U1', at=4.5, end=6.5, kind='screen', center=5.5, text='button', tags=['ui']),
+            ]
+            ctx['key'] = vc._hash(ctx)
+            journal.save(ctx_path, ctx)
+            journal.save(d.runtime / 'video-context' / (vid['id'] + '.speech.json'),
+                         dict(context_key=ctx['key'], moments=[dict(cue='S1', reason='private-voice')]))
+            raw = subprocess.check_output([*cli, 'video-context', 'show', vid['id'], '--visual-only'],
+                                          text=True, timeout=30)
+            shown = json.loads(raw.splitlines()[-1])
+        finally:
+            if str(d.runtime) in sys.path:
+                sys.path.remove(str(d.runtime))
+        self.assertFalse(shown['audio'])
+        self.assertIsNone(shown['voice_review'])
+        self.assertEqual([c['id'] for c in shown['cues']], ['U1'])
+        self.assertNotIn('private-', json.dumps(shown))
+
     def test_every_pending_stage_prevents_completion(self):
         s = self.s
         s['status'] = 'review'

@@ -457,7 +457,8 @@ window.eventActivity = function(root, panel, run='') {
     sample.dataset.src=best.src;
     print.append(sample);
   }
-  const videoTasks={frames:'核对视频画面',moments:'复核精彩片段',sound:'核对原声线索',
+  const videoTasks={video:'综合复核视频',visual:'初筛视频画面',selection:'复核精选片段',overview:'整理智能速览',
+    frames:'核对视频画面',moments:'复核精彩片段',sound:'核对原声线索',
     takes:'比较复拍视频',confirm:'确认视频建议'};
   function drawVideo(clip,now){
     const frames=clip.frames||[], timed=clip.length>0&&Number.isFinite(clip.position);
@@ -523,7 +524,8 @@ window.eventActivity = function(root, panel, run='') {
       mode=['speech','ambient'].includes(clip.stage)?'sound':'film';
     }
     if(reviewing){
-      const task=Object.hasOwn(videoTasks,clip.task)?videoTasks[clip.task]:'复核视频';
+      const taskKey=clip.task||options.requirement;
+      const task=Object.hasOwn(videoTasks,taskKey)?videoTasks[taskKey]:'复核视频';
       label=(stale?'上次报告 · ':'正在')+task+' · 本批 '+work.length+' 条';
     }
     photo=null;
@@ -601,8 +603,9 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     play:'生成播放副本',verify:'核验副本',reuse:'复用预览',display:'更新胶片',visual:'检查画面',
     moments:'寻找片段',compare:'比较候选',context:'收集线索',speech:'识别对白',ambient:'分析环境声',
     checked:'记录结果',failed:'检查异常'};
-  const agent={inspect:'查看照片',scene:'核对场景',compare:'比较照片',frames:'核对视频画面',
-    moments:'复核精彩片段',sound:'核对原声',takes:'比较复拍',confirm:'确认建议'};
+  const agent={inspect:'查看照片',scene:'核对场景',compare:'比较照片',
+    video:'综合复核视频',visual:'初筛视频画面',selection:'复核精选片段',overview:'整理智能速览',
+    frames:'核对视频画面',moments:'复核精彩片段',sound:'核对原声',takes:'比较复拍',confirm:'确认建议'};
   const phases=[
     ['读取素材',['scan','poster']],['准备预览与线索',['prepare','preview','sound']],
     ['复核照片与视频',['photos','videos','review']],['整理事件',['events']],

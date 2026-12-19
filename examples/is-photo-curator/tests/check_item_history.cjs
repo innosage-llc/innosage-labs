@@ -80,5 +80,24 @@ module.exports=async function checkItemHistory(page){
   await entry.locator('summary').click();
   await entry.locator('.pc-operation').first().waitFor();
   assert.match(await entry.innerText(),/第 2 条视频.*00:31.*复核 · 核对视频画面.*准备 · 收集线索/s);
+  await page.evaluate(()=>{
+    const root=document.querySelector('#history-fixture'),s=window.historyFixture;
+    root.replaceChildren();
+    s.status='ready';
+    s.timing.active='ready';
+    s.timing.intervals.push(['video:3','videos/video',3],['video:3','videos/visual',1],
+      ['video:3','videos/selection',2],['video:3','videos/overview',1]);
+    Object.assign(s.timing.totals,{'videos/video':3,'videos/visual':1,'videos/selection':2,'videos/overview':1});
+    window.curationTiming(root,s);
+  });
+  if(!(await host.locator('.pc-breakdown').evaluate(d=>d.open)))
+    await host.locator('.pc-breakdown > summary').click();
+  if(!(await host.locator('.pc-report-items').evaluate(d=>d.open)))
+    await host.locator('.pc-report-items > summary').click();
+  const unified=host.locator('.pc-report-items .pc-record').first();
+  if(!(await unified.evaluate(d=>d.open)))
+    await unified.locator('summary').click();
+  await unified.locator('.pc-operation').first().waitFor();
+  assert.match(await unified.innerText(),/第 3 条视频.*复核 · 整理智能速览.*复核 · 复核精选片段.*复核 · 初筛视频画面.*复核 · 综合复核视频/s);
   await host.evaluate(root=>{root.remove();delete window.historyFixture});
 };
