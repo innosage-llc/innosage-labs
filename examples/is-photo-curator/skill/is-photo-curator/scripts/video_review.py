@@ -394,7 +394,7 @@ def effective(item):
     return item.get('selection', item.get('visual_review', {}).get('recommendation', item['recommendation']))
 
 
-def prepare_display(items, progress, *, inspecting=None):
+def prepare_display(items, progress, *, inspecting=None, numbers=None):
     # Same path for curation and an existing event desk after an upgrade.
     # The caller owns curation.lock. Never scan, review or save decisions here.
     queue = [item for item in items if preview_media.pending_display(item)]
@@ -402,7 +402,7 @@ def prepare_display(items, progress, *, inspecting=None):
         return
     progress(0,len(queue))
     for done, item in enumerate(queue,1):
-        vp.begin(item['id'], done, item['analysis'])
+        vp.begin(item['id'], numbers[item['id']] if numbers else done, item['analysis'])
         if inspecting:
             inspecting(item['id'])
         if not source_current(item):

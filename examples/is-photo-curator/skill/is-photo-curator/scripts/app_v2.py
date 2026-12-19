@@ -347,7 +347,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     try:
                         receipt = curation.load()
                         if receipt.get('status') == 'ready' and receipt.get('timing'):
-                            result['report'] = {k: receipt.get(k) for k in ('timing', 'rows', 'status', 'counts')}
+                            result['report'] = {k: receipt.get(k) for k in ('timing', 'rows', 'status', 'counts', 'run')}
                     except (OSError, ValueError, TypeError, AttributeError):
                         pass
                 if result.get('video') is not None:

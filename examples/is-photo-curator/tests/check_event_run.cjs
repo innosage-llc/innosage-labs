@@ -49,6 +49,7 @@ async function check(){
     await other.waitForFunction(()=>scrollY===0);
     await other.close();
     await page.bringToFront();
+    await require('./check_item_history.cjs')(page);
     // Exercise long and revisited histories without delaying the real worker.
     const compact=await page.evaluate(()=>{
       const host=document.createElement('section');
@@ -157,6 +158,11 @@ async function check(){
     await page.locator('.pc-photos > summary').click();
     await page.locator('.pc-steps').filter({hasText:'比较照片'}).waitFor();
     assert.ok(await page.locator('.pc-photos meter').count()>0);
+    await page.locator('.pc-report-items > summary').click();
+    const record=page.locator('.pc-report-items .pc-record').first();
+    await record.locator('summary').click();
+    await record.locator('.pc-operation').first().waitFor();
+    assert.match(await record.innerText(),/第 1 批照片.*复核 · 比较照片/s);
     assert.deepEqual(errors,[]);
     console.log(engine,'calendar → real review → verified handoff passed');
   }finally{await browser.close()}

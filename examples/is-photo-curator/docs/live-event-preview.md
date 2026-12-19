@@ -122,13 +122,27 @@ Once verified, open **查看本轮用时报告** on the event calendar. Expand a
 3. Repeat an operation, pause the task explicitly and resume. Compare aggregate durations with the local intervals. Verify skipped or limited evidence is not described as successful listening.
 4. Finish the real judgments and verification. Open the report, reload the calendar and confirm the frozen total. Reopen a legacy workspace and verify existing choices remain intact.
 
-### Keeping a long run readable
+### Per-video and photo batch history
 
-The expanded phase starts with one current action and its **本次** and **累计** timers. On narrow screens the pair of timers can wrap below the action. A stale signal changes the label to the last report. Future phases stay visible. After preparation, phases without applicable work drop out of the plan. The checklist never predicts individual actions.
+In Event Review (menu 2), a person watching video 3 should be able to open **查看历史记录（2）**, find video 2 above video 1, and inspect either recording independently. Keep the current action first even while earlier work is open. No new agent reports, polling routes or prompts are needed.
 
-Below the action, two muted rows show the most recently exited distinct operations with at least one second of accumulated time. A repeated action returns to the top and keeps its accumulated duration. **查看历史步骤** reveals older entries. The disclosure keeps keyboard focus and expansion across refresh polls. Subsecond operations remain in the final breakdown, and errors retain a visible status. **如何计时？** explains the accounting on demand.
+1. **Current work.** Show the inventory video number or photo grid page, current reported action, elapsed time in this interval and cumulative time for this subject within this phase. Show the last two closed intervals for this subject in muted text, most recent first. **其余步骤** reveals its older work. Retain quiet and stale labels. Never predict the next action or infer completion from a duration.
+2. **Earlier items.** One row per other observed video or photo batch in the phase. Order by most recent activity, including revisits, independent of the numeric ordering. A previously prepared video may appear again when sound processing starts. A history row indicates observed work only. It does not imply successful selection. Opening it shows all measured steps in reverse order with individual durations, including retries, failures and subsecond intervals. No filler rows for skipped steps.
+3. **Interaction.** Use the existing nested disclosure pattern. The history heading, each numbered row and its steps sit at progressively deeper indentation. Enter, Space and click operate the native controls. Keep focus and independent expansion when polling or prepending new rows. Remember user choices for phases, history and item rows in tab-local session storage scoped to the run and surface. Storage failures never block live rendering. Do not store media names or selections there.
+4. **Report.** After verification the calendar retains the phase shares, bars and total. **按视频和照片批次查看** combines all attributed intervals for each subject across phases and labels preparation and review separately. Item totals are a second view of the same time. Never add them back to the run total. Unattributed intervals such as general waits, scans and explicit pauses remain in the phase report. Older receipts only show what was measured.
+5. **Photos.** Use the claimed grid page, even when claim numbers advance after a pause or only a subset remains. Start billing to the page at the first reported photo action. A grid is one batch regardless of how many photos are in focus. A multi-video example without a specific focus, a photo report without a known page and periods before work begins stay unassigned.
 
-The calendar report uses phase order, shares of total time and duration bars. Expand phases to review all recorded operations. Parent times include their children. Older timing receipts without a recency list can only show stored order until new transitions are observed.
+#### Data and recovery
+
+The local coordinator closes an interval whenever its action **or** subject changes. A polling tick alone cannot create another interval. The existing atomic progress receipt keeps phase totals plus an optional active item and chronological closed triples (subject, action, elapsed seconds). Subject keys contain only a kind, ordinal and optional inventory generation. No path, filename, thumbnail or review decision enters this history. Preserve separate attempts at the same action. Use original inventory ordinals for filtered display and audio passes. A changed inventory during re-preparation starts a distinct numbering generation. A new run starts with a clean clock.
+
+Keep the same run's clock across a restart of preparation. Acknowledging a pause closes the active item and resuming closes the pause interval. An unexpected interruption may leave elapsed time in the last reported activity until a new report arrives. No attempt is made to infer compute time or reconstruct old per-item durations from aggregate totals or rotating diagnostics. Freeze the result at verified completion. Missing history must never block curation or change any decision.
+
+#### Reproduction and release checks
+
+- Run the timing unit tests with three recordings, a repeated action across recording boundaries, a pause, re-entry, an inventory change and consecutive photo pages. Compare the item projection to exclusive phase totals.
+- Run the live browser fixtures in Chrome and WebKit. Check order 3 / 2 / 1, keyboard focus, a new item above an expanded record, tab-local restoration, mixed report totals and a verified calendar report from a real photo submission.
+- Use a disposable folder with three independent videos and at least 33 eligible stills for a manual check. Open history as the third item runs. Open both preceding items, wait for a refresh and reload the page. Check that the phase timer still advances. After verification compare phase and item views. A warm cache may skip short-lived actions.
 
 ### Reading the plan
 
