@@ -50,7 +50,9 @@ def timing_key(state):
                 return name + '/' + (action or 'general')
         return 'prepare/general'
     if clip.get('stage') == 'review':
-        return 'videos/' + (clip.get('task') or 'general')
+        req = (state.get('claim') or {}).get('requirement')
+        task = clip.get('task') or (req if req in ('video', 'visual', 'selection', 'overview') else 'general')
+        return 'videos/' + task
     if state.get('photo'):
         return 'photos/' + state['photo']['step']
     for name in ('photos', 'videos', 'events'):
@@ -254,7 +256,9 @@ def inspect(s, final=False):
         step(s,'photos',n,len(photos),status,' · '.join(msg))
     copies = {i for group in view['groups'] if group['kind']=='exact' for i in group['ids'][1:]}
     assessed = []
-    for ident in sorted(targets):
+    stage_done = dict(visual=0, selection=0, overview=0)
+    ordered = [i['id'] for i in view['items'] if i['id'] in targets]
+    for ident in ordered:
         item = usable.get(ident)
         if not item:
             continue
@@ -265,18 +269,32 @@ def inspect(s, final=False):
         sound(entry)
         if ident in copies:
             assessed.append(ident)
+            for name in stage_done:
+                stage_done[name] += 1
             continue
         old = item.get('discovery',{})
         judged, protected = batches.selection_status(item, entry)
         visual = item.get('segments',{}).get('review_key') == entry['plan']
         guide = context._guide(item,entry)
-        if not visual and not protected:
-            missing('visual',ident)
-        if not judged and not protected:
-            missing('selection',ident)
-        if not guide and not old.get('feedback_override'):
-            missing('overview',ident)
-        if ((visual and judged) or protected) and (guide or old.get('feedback_override')):
+        need_visual = not visual and not protected
+        need_selection = not judged and not protected
+        need_overview = not guide and not old.get('feedback_override')
+        if not need_visual:
+            stage_done['visual'] += 1
+        if not need_selection:
+            stage_done['selection'] += 1
+        if not need_overview:
+            stage_done['overview'] += 1
+        if need_visual and need_selection and need_overview:
+            missing('video', ident)
+        else:
+            if need_visual:
+                missing('visual', ident)
+            if need_selection:
+                missing('selection', ident)
+            if need_overview:
+                missing('overview', ident)
+        if not need_visual and not need_selection and not need_overview:
             assessed.append(ident)
     complete = len(assessed)
     if event_mode(s):
@@ -297,8 +315,14 @@ def inspect(s, final=False):
              ' · '.join(hints),failed)
     if targets:
         status = 'waiting' if rows.get('photos',{}).get('status')=='running' else 'running'
-        step(s,'videos',complete,len(targets),'ready' if complete==len(targets) else status,
-             '核对画面、取舍理由和速览' if complete<len(targets) else '')
+        if complete == len(targets):
+            note = ''
+        elif pending.get('video') and not any(k in pending for k in ('visual','selection','overview')):
+            note = '综合复核画面、精选与速览'
+        else:
+            n = len(targets)
+            note = f"画面 {stage_done['visual']}/{n} · 精选 {stage_done['selection']}/{n} · 速览 {stage_done['overview']}/{n}"
+        step(s,'videos',complete,len(targets),'ready' if complete==len(targets) else status,note)
     shorts = events.candidates(data) if event_mode(s) and data else {}
     if event_mode(s) and (media or shorts):
         plan_data = events.local(events.PLAN)
@@ -654,10 +678,30 @@ def resume_review(s, no_open):
     return True
 
 
+def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None):
+    with operations.exclusive(HERE):
+        report = batches.begin(current, batch, inspect, review_report, review_step, focus, criterion)
+    current.pop('unavailable_clips', None)
+    if report.get('candidates'):
+        # Keep the curation lock but release the desk writer during decoding.
+        batches.clip_sheets(report, lambda: checkpoint(current))
+        current['unavailable_clips'] = [c['candidate'] for c in report['candidates']
+                                        if c.get('preview_unavailable')]
+        checkpoint(current)
+    elif report.get('requirement') in ('video', 'visual', 'selection') and report.get('video'):
+        batches.prepare_video_evidence(report, lambda: checkpoint(current))
+        checkpoint(current)
+    publish(current)
+    return report
+
+
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
-        review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None):
+        review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None,
+        begin=False, begin_next=False):
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
+    if (begin and command!='curation-step') or (begin_next and command!='curation-submit'):
+        raise ValueError('参数与当前命令不匹配。')
     acquired = False
     accepted = None
     try:
@@ -690,21 +734,12 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                     if current['status']!='review' or not batch or batch!=current.get('claimed'):
                         raise ValueError('当前任务已改变，请核对本轮与批次。')
                     if command=='curation-begin':
-                        with operations.exclusive(HERE):
-                            report=batches.begin(current,batch,inspect,review_report,review_step,focus,criterion)
-                        current.pop('unavailable_clips', None)
-                        if report.get('candidates'):
-                            # Keep the curation lock but release the desk writer during decoding.
-                            try:
-                                batches.clip_sheets(report, lambda: checkpoint(current))
-                                current['unavailable_clips'] = [c['candidate'] for c in report['candidates']
-                                                                if c.get('preview_unavailable')]
-                                checkpoint(current)
-                            except PauseRequested:
-                                acknowledge(current)
-                                summary(current)
-                                return 0
-                        publish(current)
+                        try:
+                            report = _begin_claimed(current, batch, review_step, focus, criterion)
+                        except PauseRequested:
+                            acknowledge(current)
+                            summary(current)
+                            return 0
                         print(json.dumps(report,ensure_ascii=False))
                         return 0
                     batches.submit(current,batch,decisions,inspect)
@@ -717,6 +752,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                         report['next_action']=dict(type='resume_interrupted_preparation')
                     print(json.dumps(dict(report,status=current['status'])))
                     return 0
+                auto_begin = (command == 'curation-step' and begin) or (command == 'curation-submit' and begin_next)
                 with operations.exclusive(HERE):
                     pending=inspect(current,final=False)
                     # Only acknowledge a write once the outstanding claim retired.
@@ -727,10 +763,21 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
                         if accepted:
                             report['accepted_batch'] = accepted
                         publish(current)
-                        print(json.dumps(dict(report,status=current['status'], remaining=current['remaining'])))
-                        return 0
-                    if command=='curation-submit':
+                        if not auto_begin:
+                            print(json.dumps(dict(report,status=current['status'], remaining=current['remaining']), ensure_ascii=False))
+                            return 0
+                    elif command=='curation-submit':
                         publish(current)
+                if pending and auto_begin:
+                    try:
+                        checkpoint(current)
+                        report['begin'] = _begin_claimed(current, report['task']['number'])
+                    except PauseRequested:
+                        acknowledge(current)
+                        summary(current)
+                        return 0
+                    print(json.dumps(dict(report,status=current['status'], remaining=current['remaining']), ensure_ascii=False))
+                    return 0
                 # Use the normal final validator, including current-source checks
                 # and the existing handoff to the editable view.
                 command='open-curated'
@@ -889,6 +936,8 @@ if __name__=='__main__':
     parser.add_argument('--desk',choices=('events','classic','split'),default='events')
     parser.add_argument('--visual-only',action='store_true')
     parser.add_argument('--no-open',action='store_true')
+    parser.add_argument('--begin',action='store_true')
+    parser.add_argument('--begin-next',action='store_true')
     parser.add_argument('--resume',action='store_true')
     parser.add_argument('--review-step')
     parser.add_argument('--focus',nargs='+')
@@ -899,7 +948,8 @@ if __name__=='__main__':
     args=parser.parse_args()
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
-                     args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions))
+                     args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions,
+                     args.begin,args.begin_next))
     except (ValueError,TypeError,AttributeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

@@ -575,6 +575,82 @@ def apply_discoveries(batch):
         journal.save(path, data)
 
 
+def validate_visual_entry(state, item, entry, shown):
+    decision, reason = entry['recommendation'], entry['reason'].strip()
+    if not item.get('analysis') or item['sha256'] != entry['sha256'] or decision not in ('keep', 'review') or not reason:
+        raise ValueError('视觉复核条目必须与当前视频匹配，并包含可核查理由')
+    if any(group['kind'] == 'exact' and item['id'] in group['ids'][1:] for group in state['groups']):
+        return None
+    duration = item['analysis']['duration']
+    if item.get('feedback_text') or item.get('segments', {}).get('feedback_override'):
+        raise ValueError('请在反馈中复核已采纳的判断。')
+    ranges = None
+    if 'key' in entry:
+        plan = item['segment_plan']
+        fingerprint = video_segments.fingerprint_for(CACHE / item['sha256'], duration, item['sha256'])
+        if video_segments.plan_key(plan, fingerprint) != plan['key']:
+            raise ValueError('视频预览已改变，请重新取样')
+        supplied = shown.get((item['id'], item['sha256'], entry['key']), {})
+        proof = {f['id'] for f in plan['evidence'] if supplied.get(f['id']) == f['at']}
+        if not proof:
+            raise ValueError('当前视频没有对应的复核画面')
+        ranges = video_segments.reviewed_segments(plan, entry, duration, proof)
+    moments = []
+    for moment in entry.get('moments', [])[:3]:
+        at, label = moment['at'], moment['label'].strip()
+        if not isinstance(at, (int, float)) or not math.isfinite(at) or not 0 <= at < duration or not label:
+            raise ValueError('关键时刻必须有在视频范围内的时间和可见内容')
+        verified = {'at': at, 'label': label[:70]}
+        if 'end' in moment:
+            end = moment['end']
+            if not isinstance(end, (int, float)) or not math.isfinite(end) or not at < end <= duration:
+                raise ValueError('高光片段结束时间必须在视频范围内')
+            kind = moment.get('kind', 'highlight')
+            if kind not in ('highlight', 'representative'):
+                raise ValueError('片段类型必须是高光或代表片段')
+            verified.update(end=end, kind=kind)
+        moments.append(verified)
+    keyframe_specs = []
+    for frame in entry.get('keyframes', [])[:6]:
+        at, label = frame['at'], frame['label'].strip()
+        if not isinstance(at, (int, float)) or not math.isfinite(at) or not 0 <= at < duration or not label:
+            raise ValueError('关键帧必须有在视频范围内的时间和可见内容')
+        keyframe_specs.append((at, label[:50]))
+    visual_review = {
+        'recommendation': decision, 'reason': reason[:280],
+        'event': entry.get('event', '').strip()[:85],
+        'moments': sorted(moments, key=lambda moment: moment['at']),
+        'keyframes': [],
+    }
+    return ranges, visual_review, keyframe_specs
+
+
+def commit_visual_entry(items, item, ranges, visual_review, keyframe_specs):
+    if ranges is not None:
+        item['segments'] = ranges
+        poster(item)
+        for copy in items.values():
+            if (copy.get('analysis') and copy['sha256'] == item['sha256']
+                    and not copy.get('segments', {}).get('feedback_override')):
+                copy['segments'] = ranges
+    keyframes = []
+    directory = CACHE / item['sha256']
+    source = directory / 'play.mp4'
+    for at, label in keyframe_specs:
+        filename = f'review-{round(at * 1000):09d}.jpg'
+        output = directory / filename
+        staging = directory / (output.stem + '.partial.jpg')
+        try:
+            video_analysis.extract_frame(source, staging, at)
+            os.replace(staging, output)
+        finally:
+            staging.unlink(missing_ok=True)
+        keyframes.append({'at': at, 'file': filename, 'label': label})
+    visual_review['keyframes'] = keyframes
+    item['visual_review'] = visual_review
+    attach_review_frames(item)
+
+
 def apply_visual_review(batch, *, guard=None):
     if 'comparisons' in batch:
         import video_context
@@ -589,70 +665,14 @@ def apply_visual_review(batch, *, guard=None):
             raise ValueError('视频不在可复核状态')
         items = {item['id']: item for item in state['items']}
         shown = shown_evidence()
+        pending = []
         for entry in batch['decisions']:
             item = items[entry['id']]
-            decision, reason = entry['recommendation'], entry['reason'].strip()
-            if not item.get('analysis') or item['sha256'] != entry['sha256'] or decision not in ('keep', 'review') or not reason:
-                raise ValueError('视觉复核条目必须与当前视频匹配，并包含可核查理由')
-            if any(group['kind'] == 'exact' and item['id'] in group['ids'][1:] for group in state['groups']):
-                continue
-            duration = item['analysis']['duration']
-            if item.get('feedback_text') or item.get('segments', {}).get('feedback_override'):
-                raise ValueError('请在反馈中复核已采纳的判断。')
-            if 'key' in entry:
-                plan = item['segment_plan']
-                fingerprint = video_segments.fingerprint_for(CACHE / item['sha256'], duration, item['sha256'])
-                if video_segments.plan_key(plan, fingerprint) != plan['key']:
-                    raise ValueError('视频预览已改变，请重新取样')
-                supplied = shown.get((item['id'], item['sha256'], entry['key']), {})
-                proof = {f['id'] for f in plan['evidence'] if supplied.get(f['id']) == f['at']}
-                if not proof:
-                    raise ValueError('当前视频没有对应的复核画面')
-                ranges = video_segments.reviewed_segments(plan, entry, duration, proof)
-                item['segments'] = ranges
-                poster(item)
-                for copy in items.values():
-                    if (copy.get('analysis') and copy['sha256'] == item['sha256']
-                            and not copy.get('segments', {}).get('feedback_override')):
-                        copy['segments'] = ranges
-            moments = []
-            for moment in entry.get('moments', [])[:3]:
-                at, label = moment['at'], moment['label'].strip()
-                if not isinstance(at, (int, float)) or not math.isfinite(at) or not 0 <= at < duration or not label:
-                    raise ValueError('关键时刻必须有在视频范围内的时间和可见内容')
-                verified = {'at': at, 'label': label[:70]}
-                if 'end' in moment:
-                    end = moment['end']
-                    if not isinstance(end, (int, float)) or not math.isfinite(end) or not at < end <= duration:
-                        raise ValueError('高光片段结束时间必须在视频范围内')
-                    kind = moment.get('kind', 'highlight')
-                    if kind not in ('highlight', 'representative'):
-                        raise ValueError('片段类型必须是高光或代表片段')
-                    verified.update(end=end, kind=kind)
-                moments.append(verified)
-            keyframes = []
-            directory = CACHE / item['sha256']
-            source = directory / 'play.mp4'
-            for frame in entry.get('keyframes', [])[:6]:
-                at, label = frame['at'], frame['label'].strip()
-                if not isinstance(at, (int, float)) or not math.isfinite(at) or not 0 <= at < duration or not label:
-                    raise ValueError('关键帧必须有在视频范围内的时间和可见内容')
-                filename = f'review-{round(at * 1000):09d}.jpg'
-                output = directory / filename
-                staging = directory / (output.stem + '.partial.jpg')
-                try:
-                    video_analysis.extract_frame(source, staging, at)
-                    os.replace(staging, output)
-                finally:
-                    staging.unlink(missing_ok=True)
-                keyframes.append({'at': at, 'file': filename, 'label': label[:50]})
-            item['visual_review'] = {
-                'recommendation': decision, 'reason': reason[:280],
-                'event': entry.get('event', '').strip()[:85],
-                'moments': sorted(moments, key=lambda moment: moment['at']),
-                'keyframes': keyframes,
-            }
-            attach_review_frames(item)
+            validated = validate_visual_entry(state, item, entry, shown)
+            if validated is not None:
+                pending.append((item, *validated))
+        for item, ranges, visual_review, keyframe_specs in pending:
+            commit_visual_entry(items, item, ranges, visual_review, keyframe_specs)
         attach_visual_groups(state, batch.get('groups', state.get('visual_groups', [])))
         save(state)
 

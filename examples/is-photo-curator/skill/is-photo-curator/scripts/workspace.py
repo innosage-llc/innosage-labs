@@ -301,6 +301,7 @@ def main():
     task = sub.add_parser('curation-step')
     task.add_argument('--run', required=True)
     task.add_argument('--no-open', action='store_true')
+    task.add_argument('--begin', action='store_true')
     task.add_argument('--timeout', type=int, default=60)
     for name in ('curation-begin','curation-submit'):
         task = sub.add_parser(name)
@@ -308,7 +309,8 @@ def main():
         task.add_argument('--batch', type=int, required=True)
         task.add_argument('--no-open', action='store_true')
         if name == 'curation-submit':
-            task.add_argument('decisions', nargs='?', type=lambda value: str(Path(value).resolve()))
+            task.add_argument('--begin-next', action='store_true')
+            task.add_argument('decisions', nargs='?', type=lambda value: '-' if value == '-' else str(Path(value).resolve()))
         else:
             task.add_argument('--review-step')
             task.add_argument('--criterion')
@@ -391,6 +393,8 @@ def main():
                 # handing off, then revalidate run and claim under the worker lock.
                 start(runtime,False,quiet=True)
                 flags = ['--no-open'] if args.no_open else []
+                if args.command == 'curation-submit' and args.begin_next:
+                    flags.append('--begin-next')
                 for field in ('decisions','review_step','criterion','focus'):
                     value = getattr(args,field,None)
                     if value:
@@ -404,6 +408,8 @@ def main():
             elif args.command == 'curation-step' and not report.get('worker_busy') and report.get('status') in ('review','checking','ready'):
                 start(runtime,False,quiet=True)
                 flags = ['--no-open'] if args.no_open else []
+                if args.begin:
+                    flags.append('--begin')
                 result = curation(runtime, 'curation-step', '--run', args.run, *flags)
                 return result
             print(json.dumps(report))

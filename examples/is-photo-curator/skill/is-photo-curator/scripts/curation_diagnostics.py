@@ -15,7 +15,8 @@ STATES = ('preparing','review','checking','ready','blocked','paused')
 DESKS = ('classic','split','events')
 ROWS = ('scan','poster','preview','sound','photos','videos','events')
 STAGES = set(('check probe scene frames skim play verify reuse display visual moments compare '
-              'context speech ambient checked failed review inspect confirm sound takes general').split())
+              'context speech ambient checked failed review inspect confirm sound takes general '
+              'video selection overview').split())
 COMMANDS = set(('working curate curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
                 'finish video-review video-context video-grids event-plan grids group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())

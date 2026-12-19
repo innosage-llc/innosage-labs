@@ -7,9 +7,9 @@ from platform_io import file_lock, is_link
 # In dependency order. Details and evidence are read through the existing review commands.
 ACTIONS = {
     'photos': 'review_photo_batch', 'live_review': 'review_live_audio',
-    'finish': 'check_groups_and_finish', 'visual': 'review_video_frames',
-    'selection': 'review_video_context', 'overview': 'review_full_clip',
-    'events': 'submit_event_plan',
+    'finish': 'check_groups_and_finish', 'video': 'review_video',
+    'visual': 'review_video_frames', 'selection': 'review_video_context',
+    'overview': 'review_full_clip', 'events': 'submit_event_plan',
 }
 REPAIRS = ('preview', 'context', 'live_audio', 'stale_photo')
 
@@ -138,6 +138,7 @@ TASKS = {
     'photos': ('review.md', 'Inspect the numbered cells. Check adjacent scenes. Submit numbered decisions with curation-submit.'),
     'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit numbered items.'),
     'finish': ('review.md', 'Resolve group-check and scene-check findings, then submit without a file.'),
+    'video': ('video-context.md', 'Inspect the pre-generated sheet(s) in video.evidence. Run video-context show only when video.has_cues and video.audio_enabled are both true. Call video-context detail only for extra intervals on clips >30s or crops. Submit decision, selection, and overview together per submission_shape.'),
     'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit decisions for this clip.'),
     'selection': ('video-context.md', 'Compare takes. Add detail and frames for visual picks, cues for nonvisual sources per guide. Use picks=[] if none. Submit context_reviews.'),
     'overview': ('video-context.md', 'Use current picks from curation-begin. Empty picks are valid. Submit only items covering this clip. Never resubmit selection or supply revision.'),

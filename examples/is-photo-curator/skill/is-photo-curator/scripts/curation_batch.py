@@ -1,8 +1,10 @@
 """Bind numbered judgments to one outstanding claim under the existing writer locks."""
+import json
 import subprocess
+import sys
 import time
 
-from platform_io import Path, is_link
+from platform_io import Path, file_lock, is_link
 
 import curation_control as control
 import event_desk as events
@@ -25,9 +27,43 @@ def selection_status(item, entry):
 
 def video_task(key, item, entry, audio):
     """Describe evidence and one submission. No paths to originals, notes or transcripts."""
+    audio_enabled = bool(audio and entry.get('audio'))
+    raw_cues = entry.get('cues') or []
+    visible_cues = list(raw_cues) if audio_enabled else [
+        c for c in raw_cues if isinstance(c, dict) and c.get('kind') == 'screen']
     clip = dict(id=item['id'], duration=item['analysis']['duration'],
-                audio_enabled=bool(audio and entry.get('audio')))
-    if key == 'visual':
+                audio_enabled=audio_enabled,
+                has_cues=bool(visible_cues),
+                cue_count=len(visible_cues))
+    if entry.get('mode'):
+        clip['mode'] = entry['mode']
+    if isinstance(entry.get('speech'), dict) and entry['speech'].get('status'):
+        clip['speech_status'] = entry['speech']['status']
+    if isinstance(entry.get('ambient'), dict) and entry['ambient'].get('status'):
+        clip['ambient_status'] = entry['ambient']['status']
+    if entry.get('ocr_status'):
+        clip['ocr_status'] = entry['ocr_status']
+    if key == 'video':
+        clip.update(grid=['video-grids'],
+                    detail=['video-context', 'detail', item['id'], 'START', 'END'])
+        if audio_enabled and visible_cues:
+            clip['context'] = ['video-context', 'show', item['id']]
+        pick = dict(at='start seconds', end='end seconds', kind='type per guide',
+                    sources=['evidence source'], reason='why', use='purpose')
+        shape = dict(
+            decision=dict(recommendation='keep or review', event='title',
+                          reason='time and visible evidence',
+                          highlight='object with frame evidence or null',
+                          highlight_note='why this highlight or none'),
+            selection=dict(retention=dict(mode='whole, excerpts or review', reason='why'),
+                           picks=[pick]),
+            overview=dict(summary='whole clip summary',
+                          moments=[dict(pick='D1 (1-based pick ID matching selection.picks)',
+                                        at='seconds inside pick', label='up to 16 chars')],
+                          sections=[dict(at='start seconds', end='end seconds',
+                                         speed='normal, review or fast', label='up to 22 chars')]),
+        )
+    elif key == 'visual':
         clip.update(grid=['video-grids'], index='video-grids/index.json')
         shape = dict(decisions=[dict(recommendation='keep or review', event='title',
                      reason='time and visible evidence', highlight='object with frame evidence or null',
@@ -35,7 +71,7 @@ def video_task(key, item, entry, audio):
     elif key == 'selection':
         clip.update(grid=['video-grids','--retention'], index='video-retention/index.json',
                     detail=['video-context','detail',item['id'],'START','END'])
-        if clip['audio_enabled']:
+        if audio_enabled:
             clip['context'] = ['video-context','show',item['id']]
         pick = dict(at='start seconds', end='end seconds', kind='type per guide',
                     sources=['evidence source'], reason='why', use='purpose')
@@ -52,6 +88,80 @@ def video_task(key, item, entry, audio):
                      sections=[dict(at='start seconds', end='end seconds', speed='normal, review or fast',
                                     label='up to 22 chars')])])
     return dict(video=clip, submission_shape=shape)
+
+
+def prepare_video_evidence(report, checkpoint):
+    """Pre-build anonymous contact sheets and short-clip detail evidence outside the desk write lock."""
+    import video_grids
+    key = report.get('requirement')
+    video = report.get('video')
+    if key not in ('video', 'visual', 'selection') or not isinstance(video, dict):
+        return
+    view = vr.read()
+    item = next((i for i in view['items'] if i['id'] == video['id']), None)
+    if not item or not vr.source_current(item):
+        raise ValueError('视频已改变或不可用，请重新核对素材。')
+    entry = context._context(item)
+    evidence = {}
+    with file_lock(vr.HERE / 'video-grids.lock'):
+        if key in ('video', 'visual'):
+            checkpoint()
+            grid_index = video_grids.build(view, vr.CACHE, vr.HERE / 'video-grids', (), False)
+            for sheet in grid_index.get('sheets', []):
+                row = next((r for r in sheet.get('rows', []) if r['id'] == item['id']), None)
+                if row:
+                    evidence.update(
+                        grid_image=str(vr.HERE / 'video-grids' / sheet['file']),
+                        grid_frames=row['evidence'],
+                        events=row['events'],
+                        representatives=row['representatives'],
+                    )
+                    break
+            plan_events = (item.get('segment_plan') or {}).get('events') or []
+            if plan_events:
+                checkpoint()
+                extra_specs = [f"{item['id']}:{e['id']}" for e in plan_events[:2]]
+                extra_index = video_grids.build(view, vr.CACHE, vr.HERE / 'video-extra', extra_specs, False)
+                extra_frames = []
+                extra_image = None
+                for sheet in extra_index.get('sheets', []):
+                    matched = [r for r in sheet.get('rows', []) if r['id'] == item['id']]
+                    if matched:
+                        extra_image = extra_image or str(vr.HERE / 'video-extra' / sheet['file'])
+                        for row in matched:
+                            extra_frames.extend(row['evidence'])
+                if extra_image:
+                    evidence.update(extra_image=extra_image, extra_frames=extra_frames)
+        if key in ('video', 'selection'):
+            checkpoint()
+            duration = entry['duration']
+            detail_data = None
+            if 0 < duration <= 30.0:
+                try:
+                    detail_data = context.detail_cached(item, 0, duration)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    detail_data = None
+            if detail_data:
+                evidence.update(
+                    detail_image=str(vr.HERE / 'video-context' / 'details' / detail_data['file']),
+                    detail_id=detail_data['detail'],
+                    detail_range=[detail_data['at'], detail_data['end']],
+                    detail_frames=detail_data['frames'],
+                    detail_windows=detail_data['windows'],
+                )
+            else:
+                checkpoint()
+                ret_index = video_grids.build_retention(view, vr.CACHE, vr.HERE / 'video-retention', ())
+                for sheet in ret_index.get('sheets', []):
+                    row = next((r for r in sheet.get('rows', []) if r['id'] == item['id']), None)
+                    if row:
+                        evidence.update(
+                            retention_image=str(vr.HERE / 'video-retention' / sheet['file']),
+                            retention_frames=row['evidence'],
+                            retention_windows=row['windows'],
+                        )
+                        break
+    video['evidence'] = evidence
 
 
 def clip_sheets(report, checkpoint):
@@ -224,7 +334,7 @@ def resolve(state, number, inspect, *, describe=False):
         groups = {i:n for n,g in enumerate(data.get('groups',[]),1) for i in g}
         task['items'] = [dict(number=n, group=groups.get(i), **{k:v for k,v in media[i].items() if k!='sha'})
                          for n,i in zip(numbers,ids)]
-    elif key in ('visual','selection','overview'):
+    elif key in ('video','visual','selection','overview'):
         view = vr.read()
         item = next(i for i in view['items'] if i['id']==ids[0])
         if not vr.source_current(item):
@@ -322,7 +432,16 @@ def submit(state, number, path, inspect):
     key = state.get('claim',{}).get('requirement')
     if not state.get('begun') or (key=='finish') != (path is None):
         raise ValueError('请先开始本批复核。仅 finish 无需提交文件。')
-    payload = journal.load(path) if path else {}
+    if path == '-':
+        raw = sys.stdin.read(2 * 1024 * 1024 + 1)
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError('提交内容过大。')
+        try:
+            payload = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError('需要有效的 JSON 对象。') from exc
+    else:
+        payload = journal.load(path) if path else {}
     if not isinstance(payload,dict):
         raise ValueError('需要 JSON 对象。')
 
@@ -366,6 +485,14 @@ def submit(state, number, path, inspect):
                 supply(row,id=mapping[n],key=fields['keys'][n-1])
             if seen != set(mapping):
                 raise ValueError('请核对所有实况素材。')
+        elif key == 'video':
+            if set(payload) != {'decision', 'selection', 'overview'} or not all(
+                    isinstance(payload[k], dict) for k in ('decision', 'selection', 'overview')):
+                raise ValueError('综合复核须包含 decision、selection 与 overview 对象。')
+            supply(payload['decision'], id=mapping[1], sha256=fields['sha256'], key=fields['key'])
+            supply(payload['selection'], id=mapping[1], sha256=fields['sha256'], key=fields['key'],
+                   context_key=fields['context_key'])
+            supply(payload['overview'], id=mapping[1], context=fields['context_key'])
         elif key in ('visual','selection','overview'):
             field = {'visual':'decisions','selection':'context_reviews','overview':'items'}[key]
             row, = payload[field]
@@ -389,6 +516,6 @@ def submit(state, number, path, inspect):
     else:
         if key=='visual' and set(payload)!={'decisions'}:
             raise ValueError('仅提交本条视频的画面判断。')
-        writer = {'photos':merge_review.merge,'visual':vr.apply_visual_review,
+        writer = {'photos':merge_review.merge,'video':context.apply_unified,'visual':vr.apply_visual_review,
                   'live_review':context.review_live,'selection':context.apply,'overview':context.overview}[key]
         writer(payload,guard=guard)
