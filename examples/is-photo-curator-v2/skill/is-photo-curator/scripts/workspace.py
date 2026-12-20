@@ -360,6 +360,8 @@ def dispatch(args, runtime):
         if args.command == 'curate':
             desk, scope = MENU[args.menu] if args.menu else ('unified', args.scope or 'all')
             flags = ['--scope', scope, '--desk', desk]
+            if args.menu == '1':
+                os.environ['PC_SHARE_WORKBENCH_URL'] = '1'
             if args.menu:
                 flags.append('--resume')
         for flag in ('no_open', 'visual_only', 'pause'):

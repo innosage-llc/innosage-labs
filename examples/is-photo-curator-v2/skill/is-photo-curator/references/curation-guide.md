@@ -7,6 +7,10 @@
 
 The command prepares local previews, compiles native helpers on macOS (`preview.swift`, `grids.swift`, `trash.swift`), extracts EXIF/QuickTime timestamps and offline GPS coordinates, and returns a run ID.
 
+**Option 1 — always share the workbench link in chat.** Start the command with streaming output or a short initial yield. On every new run, resume or rejoin, immediately send the exact URL after `WORKBENCH_URL` on stderr as a clickable Markdown link in a user-visible progress update, even if the browser opened automatically. Use “Watch live review” or “查看实时选片进度” for `?curating=` links. Keep the entire session path and query. Continue reviewing without waiting for a reply.
+
+If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>" start --no-open` against the same running workspace to retrieve its current URL without opening another tab. Never guess a URL. Include a clickable link again in the final response. After completion use the current workbench URL from `start --no-open` and label it “Open workbench” or “打开选片台”. If startup failed, explain the error. Share the local session URL only with the requesting user, never in diagnostics or public reports.
+
 ## 2. Step-by-Step Verification Loop & Live Progress Animation
 Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live animated robot workbench stage (`?curating=<RUN>`, powered by `activity.js`) with read-only event preview cards while preparing and reviewing batches:
 
