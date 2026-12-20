@@ -18,20 +18,30 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
    - Single photo close-up: `curation-begin --run "<RUN>" --batch <N> --review-step inspect --focus 3`
    - Video batches: pass `--review-step frames|moments|sound|takes|confirm` (report real transitions only — never split batches or add artificial delays purely for animation).
 3. Inspect the reported contact sheet / video grid / audio cues directly with your vision tools.
-4. Submit decisions and advance atomically to the next batch:
-   `python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> <decisions.json> --begin-next`
+4. Submit decisions and advance atomically to the next batch in **one tool turn** by piping JSON directly to stdin (`-` or `--stdin`, avoiding a separate `write_file` turn before `curation-submit` — cuts ~33% of LLM round-trips across every photo and video batch):
+   ```bash
+   python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> - --begin-next <<'JSON'
+   {"decisions":[...]}
+   JSON
+   ```
+   *(Passing a JSON file path instead of `-` remains fully supported when needed.)*
 5. When comparing consecutive short clips or repeated takes of the same pose/scene (including standalone 1–3s Live Photo MP4 exports), group them as same-scene `visual_groups` / `comparisons` so they surface together under **相似与重复** and recommend keeping the best take(s).
 6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), inspect the returned audio cues alongside the still frame and submit verdicts grounded in actual evidence:
-   - Use the exact batch schema:
+   - For guided `curation-submit` batches, reference each Live Photo by its batch `number` (the backend injects `id` and `key` automatically):
      ```json
-     {"items":[{"id":"PHOTO_ID","key":"LIVE_EVIDENCE_KEY","cue":"L1","verdict":"complete","reason":"结合实况原声与可见动作解释这一张独有的瞬间。"}]}
+     {"items":[{"number":1,"cue":"L1","verdict":"complete","reason":"结合实况原声与可见动作解释这一张独有的瞬间。"}]}
      ```
+     *(When calling manual `video-context review-live <batch.json>` outside `curation-submit`, provide `"id"` and `"key"` instead of `"number"`.)*
    - Use `"verdict": "complete"` only for convincing, scene-supported sound (laughter, greeting, candid reaction) that makes the full Live Photo uniquely worth keeping; use `"verdict": "listen"` for an uncertain but worthwhile moment worth human playback; omit items with no meaningful sound evidence.
    - If a Live Photo has `live_cover_source: "video"`, do not judge photo sharpness from the video fallback frame — inspect the original still or mark visual judgment unavailable. Never export Live Photo pairs as standalone videos.
 7. When event planning is requested (Option 1), inspect `event-plan` JSON (which includes local `gps` cluster summary and timestamps) and submit a complete event plan covering every active photo and independent video.
 8. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate` or `?tab=curate&media=photos`):
    `python3 -B scripts/workspace.py --root "<FOLDER>" open-curated`
 
-## 3. Handling Workbench Feedback & Movie Requests
+## 3. Performance & Large-Folder Discipline
+- **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.
+- **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator-v2/curation-progress.json`. If a long chat grows sluggish, advise the user they can run `/compact` or resume in a fresh chat with zero lost work.
+
+## 4. Handling Workbench Feedback & Movie Requests
 - **Workbench feedback**: `python3 -B scripts/workspace.py --root "<FOLDER>" feedback ...`
 - **Curated Library & Movie Assist**: The `精选素材库` tab is always live. Users can export clean copies (`精选集/<日期 事件名>/`) or render 1080p local movies (`回忆电影`, `精彩集锦`, `原声日记`) at any time without moving originals.
