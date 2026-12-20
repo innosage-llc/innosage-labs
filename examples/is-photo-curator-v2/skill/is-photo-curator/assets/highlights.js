@@ -141,14 +141,18 @@
     wrap.append(el('small'),input,el('span','','全选'));return wrap;
   }
   const dialog=el('dialog','lib-view');
-  const h=el('div','lib-head'), title=el('h2'), stage=el('div','lib-stage'), foot=el('div','lib-foot');
+  const h=el('div','lib-head'), title=el('h2'), headActions=el('div','lib-head-actions'), stage=el('div','lib-stage'), foot=el('div','lib-foot');
   title.id='lib-title';dialog.setAttribute('aria-labelledby',title.id);
+  const liveToggle=button('▶ 播放实况','lib-live-btn',()=>{}); liveToggle.hidden=true;
   const close=button('×','lib-close',()=>dialog.close());close.setAttribute('aria-label','关闭');
-  h.append(title,close);dialog.append(h,stage,foot);document.body.append(dialog);
+  headActions.append(liveToggle,close);
+  h.append(title,headActions);dialog.append(h,stage,foot);document.body.append(dialog);
   let release=()=>{}, step=null;
   function clear(){
     const end=release;release=()=>{};end();
     step=null;
+    liveToggle.hidden=true;
+    liveToggle.onclick=null;
     const old=stage.querySelector('video');
     if(old){old.pause();old.removeAttribute('src');old.load()}
     stage.replaceChildren();foot.replaceChildren();
@@ -159,20 +163,58 @@
   }
   dialog.onclose=()=>{if(!dialog.open)clear()};
   dialog.onkeydown=e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;
+    if((e.key==='l'||e.key==='L')&&!liveToggle.hidden&&e.target.tagName!=='INPUT'){
+      e.preventDefault();liveToggle.click();return;
+    }
     if(!step||e.target.tagName==='VIDEO'||!['ArrowLeft','ArrowRight'].includes(e.key))return;
     e.preventDefault();step(e.key==='ArrowLeft'?-1:1);
   };
-  function preview(event,index){
+  function preview(event,index,playLive=false){
     const tile=event.tiles[index];if(!tile)return;
     show(tile.label);
     const meta=el('span','lib-hint',tile.name+'　·　'+tile.source+(tile.time?' '+tile.time:'')+
-      (tile.video?'　·　'+fmt(tile.at)+' – '+fmt(tile.end):''));
+      (tile.video?'　·　'+fmt(tile.at)+' – '+fmt(tile.end):tile.live?'　·　实况照片':''));
     if(tile.reason)meta.append(el('span','lib-reason',(tile.whole?'整段可用 · ':tile.video?'片段说明 · ':'照片建议 · ')+tile.reason));
-    step=d=>preview(event,index+d);
+    if(tile.live_sound_advice)meta.append(el('span','lib-reason','实况原声 · '+tile.live_sound_advice));
+    step=d=>preview(event,index+d,false);
     const prev=button('‹ 上一项','',()=>step(-1)), next=button('下一项 ›','',()=>step(1));
     prev.disabled=!index;next.disabled=index===event.tiles.length-1;
     foot.append(prev,meta,check(tile,true),next);
     if (!tile.video) {
+      if (tile.live) {
+        liveToggle.hidden=false;
+        liveToggle.textContent=playLive?'查看静图':'▶ 播放实况';
+        liveToggle.onclick=()=>preview(event,index,!playLive);
+      }
+      if (playLive && tile.live) {
+        const v=el('video');v.controls=true;v.playsInline=true;v.preload='auto';v.muted=false;
+        if(tile.live_cover_source!=='unavailable')v.poster=base+tile.thumb;
+        const status=el('span','lib-live-status','正在准备实况预览…');
+        const setAction=(label,handler)=>{status.hidden=false;status.textContent=label;status.classList.add('is-action');status.onclick=handler};
+        v.onplaying=()=>{status.hidden=true};
+        v.onended=()=>{
+          if(!stage.contains(v))return;
+          setAction('▶ 重播实况',()=>{status.hidden=true;v.currentTime=0;v.play().catch(()=>{})});
+        };
+        v.onerror=()=>{
+          if(!stage.contains(v))return;
+          v.remove();
+          if(tile.live_cover_source!=='unavailable'){const img=el('img');img.alt=tile.label;img.src=base+tile.thumb;stage.prepend(img)}
+          setAction('实况加载失败，点此重试',()=>preview(event,index,true));
+        };
+        v.src=base+'live/'+tile.id;
+        stage.append(v,status);
+        v.play().catch(()=>{
+          if(!stage.contains(v))return;
+          setAction('▶ 点击播放',()=>{status.hidden=true;v.play().catch(()=>{})});
+        });
+        return;
+      }
+      if (tile.live_cover_source==='unavailable') {
+        stage.append(el('span','lib-busy','实况封面暂不可用'));
+        return;
+      }
       const img=el('img');img.alt=tile.label; img.src=base+tile.thumb;stage.append(img);
       return;
     }
@@ -429,20 +471,27 @@
   function card(event, tile, i){
     const b=button('','lib-tile',()=>preview(event,i));
     b.title=[tile.name, tile.source+' '+tile.time,tile.reason].filter(Boolean).join('\n');
-    const thumb=el('span','lib-thumb'), img=el('img');
-    img.alt='';img.loading='lazy';img.decoding='async';
-    let attempts=0;
-    img.onerror=()=>{
-      // A cold desk can be decoding several first-time previews at once.
-      if(attempts<2){
-        const n=++attempts;
-        setTimeout(()=>{if(img.isConnected)img.src=base+tile.thumb+'?retry='+n},n*650);
-        return;
-      }
-      img.remove();thumb.prepend(el('span','lib-placeholder','暂无预览'));
-    };
-    img.src=base+tile.thumb;thumb.append(img);
+    const thumb=el('span','lib-thumb');
+    if (tile.live_cover_source==='unavailable') {
+      thumb.append(el('span','lib-placeholder','封面暂不可用'));
+    } else {
+      const img=el('img');
+      img.alt='';img.loading='lazy';img.decoding='async';
+      let attempts=0;
+      img.onerror=()=>{
+        // A cold desk can be decoding several first-time previews at once.
+        if(attempts<2){
+          const n=++attempts;
+          const sep=tile.thumb.includes('?')?'&':'?';
+          setTimeout(()=>{if(img.isConnected)img.src=base+tile.thumb+sep+'retry='+n},n*650);
+          return;
+        }
+        img.remove();thumb.prepend(el('span','lib-placeholder','暂无预览'));
+      };
+      img.src=base+tile.thumb;thumb.append(img);
+    }
     if(tile.video)thumb.append(el('span','lib-duration',(tile.whole?'▶ 整段 ':'▶  ')+fmt(tile.end-tile.at)));
+    else if(tile.live)thumb.append(el('span','lib-duration lib-live-badge'+(tile.live_sound?' is-sound':''),tile.live_sound?'▶ LIVE · 有原声':'▶ LIVE'));
     const caption=el('span','lib-caption');
     const clock=tile.time ? tile.time.slice(11) : '时间未知';
     caption.append(el('b','',tile.label),el('time','',(tile.source==='拍摄时间'?'':tile.time?'约 ':'')+clock));

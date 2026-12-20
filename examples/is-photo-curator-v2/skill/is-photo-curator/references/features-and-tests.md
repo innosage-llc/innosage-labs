@@ -16,7 +16,7 @@
 - Diagnostics bundles (`导出诊断`) exclude photos, filenames, paths, and chat transcripts.
 
 ## Automated Test Suite (`examples/is-photo-curator-v2/tests/`)
-- `test_v2_workbench.py`: Unified `/workbench` API, orthogonal lens/media/status model, EXIF/ISO6709 GPS extraction & >1 km event splitting, always-live `精选素材库`, soft `已查看 ✓` pacing, inline `标为独立视频` + `设置归属`, and legacy `.photo-curator` active round guard.
-- `test_v2_cleanup.py`: Non-locking cleanup in OS Trash mode (test seam) and `待清理/` outbox mode, Live Photo paired + static-only companion handling, optional `截图与录屏/` tidy, `cleanup-undo`, and graceful handling when `待清理/` is manually deleted in Finder/Explorer.
+- `test_v2_workbench.py`: Unified `/workbench` API, orthogonal lens/media/status model, EXIF/ISO6709 GPS extraction & >1 km event splitting, 3-pass Apple Live Photo pairing (stream tags, `IMG_1234`+`IMG_E1234` shared-UUID pairs, double-stripped timestamp-corroborated `JPG+MP4`, orphan promotion, `.AAE` sidecars), always-live `精选素材库` (including Live badges & playback), soft `已查看 ✓` pacing, inline `标为独立视频` + `设置归属`, and legacy `.photo-curator` active round guard.
+- `test_v2_cleanup.py`: Non-locking cleanup in OS Trash mode (test seam) and `待清理/` outbox mode, Live Photo paired + static-only + `.AAE` sidecar atomic companion handling, optional `截图与录屏/` tidy, `cleanup-undo`, and graceful handling when `待清理/` is manually deleted in Finder/Explorer.
 - `test_v2_setup_and_manifest.py`: `runtime.sha256` SHA-256 verification, `setup.sh --plan` / install / reuse / local-edit protection, and `SKILL.md` menu parity.
 - **Platform Note**: Native macOS `FileManager.trashItem` (`trash.swift`) is typechecked/exercised on macOS; Windows Recycle Bin PowerShell execution is verified by code inspection and platform guard logic rather than live Windows execution when tested on macOS.

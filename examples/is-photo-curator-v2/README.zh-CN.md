@@ -9,6 +9,7 @@ Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill �
 通过本目录安装会**直接原地安装或升级 `$is-photo-curator`**，不会在 Codex/ChatGPT 中留下两个互相抢触发的重复 Skill；如果旧目录仍有未完成的 v1 整理轮次，仍可通过该目录自带的 `一键还原.command`（Windows 为 `.cmd`）随时还原。
 
 - **产品与 UX 规范**：[docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
+- **Apple 实况照片（Live Photo）格式与处理规范**：[docs/live-photo.md](docs/live-photo.md)
 - **Penpot 设计稿**：`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`
 
 ## v2 核心升级
@@ -26,9 +27,12 @@ Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill �
      - **移入根目录「待清理」文件夹**：集中存放供最后核对；你随时可在 Finder / 资源管理器直接删掉整个「待清理」文件夹，工作台会自动同步，绝不报错或要求「一键还原」。
    - 可选勾选（默认关闭）：同时将截图与录屏整理到根目录「截图与录屏」。
    - 对于文件夹移动，在 `批量与设置 ▾` 中提供非阻塞的 **`撤销上次清理`**。
-3. **待确认短片原地操作**：
+3. **更可靠的 Apple 实况照片（Live Photo）支持（[docs/live-photo.md](docs/live-photo.md)）**：
+   - 完整覆盖原生 `HEIC/JPG + MOV`、iPhone 编辑副本（`IMG_1234` 与 `IMG_E1234` 共享同一 UUID）、`.AAE` 编辑附属文件、流级 QuickTime 元数据、被去标签的 `JPG + MP4`（按可靠拍摄时间差 ≤ 2.5 秒保守配对），并将无配对静图的可播放实况短片自动升级为独立视频归组。
+   - 在 `选片` 与 `精选素材库` 中均支持实况预览播放、封面异常自动修复与提示、实况原声丢弃提醒、`仅留静图` / `完整实况` 切换、`.AAE` 原子清理/撤销，以及导出同基名实况对以便无缝导回 Apple Photos。
+4. **待确认短片原地操作**：
    - 在 `其他` 标签页内直接并排提供 **`标为独立视频`** 与 **`设置事件归属`**，不再需要跨版本跳转。
-4. **与 v1 安全隔离**：
+5. **与 v1 安全隔离**：
    - v2 运行记录独立存放在 `<文件夹>/.photo-curator-v2/`。若文件夹仍有未完成的旧版 `.photo-curator/` 归档轮次，v2 会提示先在旧版完成或还原，防止跨版本冲突。
 
 ## 使用 AI 助手一键安装或更新

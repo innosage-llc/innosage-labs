@@ -177,6 +177,58 @@ class TestPhotoCuratorV2Cleanup(unittest.TestCase):
         lib = self.mods['highlights'].index(by_event=True)
         self.assertEqual(lib['total_tiles'], 2)
 
+    def test_aae_sidecar_atomic_cleanup_undo_and_static_live_count_sync(self):
+        cleanup = self.mods['cleanup']
+        journal = self.mods['journal']
+        scan = self.mods['scan']
+        ed = self.mods['event_desk']
+        state_file = self.runtime / self.mods['platform_io'].STATE_FILENAME
+        state = self._fixture_state()
+
+        # Attach .AAE sidecars to BOTH discard_live.jpg and keep_static.jpg
+        for stem in ('discard_live', 'keep_static'):
+            aae = self.root / f'{stem}.AAE'
+            aae.write_text('<?xml version="1.0"?><plist><dict/></plist>', encoding='utf-8')
+            st = aae.stat()
+            state['items'].append({
+                'id': ed.digest(str(aae))[:20], 'path': str(aae), 'root': str(self.root),
+                'size': st.st_size, 'mtime_ns': st.st_mtime_ns,
+                'sha256': scan.fingerprint(aae), 'kind': 'sidecar',
+                'reason': 'iOS 照片编辑附属文件（.AAE）',
+            })
+        scan.bind_sidecars(state['items'])
+        journal.save(state_file, state)
+
+        # Plan includes discard_live.AAE (discarded with its photo), excludes keep_static.AAE (photo is kept!)
+        p = cleanup.plan(state, include_tidy=False)
+        self.assertEqual(p['discard_primary_count'], 1)
+        self.assertEqual(p['discard_sidecar_count'], 1)
+        names = {e['name'] for e in p['discard_entries']}
+        self.assertEqual(names, {'discard_live.jpg', 'discard_live.mov', 'discard_live.AAE', 'keep_static.mov'})
+
+        # Execute folder outbox: discard_live.AAE moves atomically, keep_static.AAE stays in place
+        res = cleanup.execute(self.runtime, state, mode='folder', include_tidy=False, token=p['token'])
+        journal.save(state_file, state)
+        self.assertEqual(res['moved_outbox_count'], 4)
+        self.assertTrue((self.root / '待清理' / 'discard_live.AAE').is_file())
+        self.assertFalse((self.root / 'discard_live.AAE').exists())
+        self.assertTrue((self.root / 'keep_static.AAE').is_file())
+        self.assertTrue((self.root / 'keep_static.jpg').is_file())
+        self.assertFalse((self.root / 'keep_static.mov').exists())
+
+        # Post-static-cleanup workbench payload MUST NOT ghost-count keep_static.jpg as an active Live Photo!
+        wb = self.mods['app_v2'].build_workbench_payload()
+        self.assertEqual(wb['counts']['live'], 0)
+
+        # Undo restores discard_live.AAE + discard_live.jpg + discard_live.mov + keep_static.mov cleanly
+        undo_res = cleanup.undo_last(self.runtime, state)
+        journal.save(state_file, state)
+        self.assertEqual(undo_res['restored'], 4)
+        self.assertTrue((self.root / 'discard_live.AAE').is_file())
+        self.assertTrue((self.root / 'keep_static.mov').is_file())
+        wb_after_undo = self.mods['app_v2'].build_workbench_payload()
+        self.assertEqual(wb_after_undo['counts']['live'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -126,6 +126,23 @@ def plan(data, video_view=None, *, include_tidy=False):
     screenshot_count = 0
     screen_video_count = 0
     discard_primary_count = 0
+    discard_sidecar_count = 0
+
+    def append_sidecars(owner):
+        nonlocal discard_sidecar_count
+        for sid in owner.get('sidecar_ids') or ():
+            sc = by_id.get(sid)
+            if not sc or sc.get('cleared') or sc.get('kind') != 'sidecar' or sc.get('sidecar_for') != owner['id']:
+                continue
+            sp = Path(sc['path'])
+            if str(sp) not in seen_paths:
+                seen_paths.add(str(sp))
+                discard_sidecar_count += 1
+                discard_entries.append({
+                    'id': sc['id'], 'path': str(sp), 'name': sp.name,
+                    'size': sc.get('size', 0), 'sha256': sc.get('sha256'),
+                    'role': 'sidecar', 'paired_owner_id': owner['id'],
+                })
 
     for item in data.get('items', []):
         if item.get('cleared'):
@@ -158,6 +175,7 @@ def plan(data, video_view=None, *, include_tidy=False):
                             'size': pair.get('size', 0), 'sha256': pair.get('sha256'),
                             'role': 'live_attachment', 'paired_photo_id': item['id'],
                         })
+                append_sidecars(item)
             else:
                 kept_photos += 1
                 # Kept photo with static-only Live mode discards ONLY the .mov attachment!
@@ -185,6 +203,7 @@ def plan(data, video_view=None, *, include_tidy=False):
                         'size': item.get('size', 0), 'sha256': item.get('sha256'),
                         'role': 'video',
                     })
+                append_sidecars(item)
             elif is_screen:
                 screen_video_count += 1
                 if include_tidy and str(path) not in seen_paths:
@@ -223,6 +242,7 @@ def plan(data, video_view=None, *, include_tidy=False):
         'tidy_entries': tidy_entries,
         'discard_primary_count': discard_primary_count,
         'discard_file_count': len(discard_entries),
+        'discard_sidecar_count': discard_sidecar_count,
         'discard_bytes': discard_bytes,
         'tidy_count': len(tidy_entries),
         'tidy_bytes': tidy_bytes,

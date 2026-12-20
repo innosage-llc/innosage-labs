@@ -167,8 +167,17 @@ def build_workbench_payload():
     discard_videos = sum(1 for v in non_screen_videos if not v.get('unprepared') and video_api().effective(v) == 'discard')
     hold_videos = sum(1 for v in non_screen_videos if v.get('unprepared') or video_api().effective(v) == 'review')
 
-    live_count = sum(1 for p in photos if p.get('paired_id'))
-    live_sound_count = sum(1 for p in photos if p.get('live_sound_advice') or p.get('live_sound_keep'))
+    active_by_id = {i['id']: i for i in active_items}
+
+    def is_active_live(photo):
+        pair = active_by_id.get(photo.get('paired_id'))
+        return bool(pair and pair.get('kind') == 'live_attachment' and pair.get('paired_id') == photo['id'])
+
+    live_count = sum(1 for p in photos if is_active_live(p))
+    live_sound_count = sum(
+        1 for p in photos
+        if is_active_live(p) and (p.get('live_sound_advice') or p.get('live_sound_keep'))
+    )
     video_highlight_count = sum(
         1 for v in non_screen_videos
         if (v.get('discovery') or {}).get('picks')
@@ -256,6 +265,7 @@ def build_workbench_payload():
             'token_with_tidy': cleanup_plan_tidy['token'],
             'discard_primary_count': cleanup_plan['discard_primary_count'],
             'discard_file_count': cleanup_plan['discard_file_count'],
+            'discard_sidecar_count': cleanup_plan.get('discard_sidecar_count', 0),
             'discard_bytes': cleanup_plan['discard_bytes'],
             'kept_photos': cleanup_plan['kept_photos'],
             'kept_videos': cleanup_plan['kept_videos'],
