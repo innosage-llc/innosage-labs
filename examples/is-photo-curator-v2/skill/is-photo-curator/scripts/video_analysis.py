@@ -159,8 +159,8 @@ def analyze(path, directory):
     vp.step('probe')
     metadata = probe(path)
     vp.step('probe', duration=metadata['duration'])
-    if metadata['live_id']:
-        raise ValueError('带有 Live Photo 标识，请在照片页核对配对')
+    # Genuine Live Photo pairs are already bound in scan.identify_videos() (kind='live_attachment');
+    # unpaired clips carrying com.apple.quicktime.content.identifier are standalone short videos in v2.
     cache_file = directory / 'analysis.json'
     if cache_file.is_file():
         cached = journal.load(cache_file)
