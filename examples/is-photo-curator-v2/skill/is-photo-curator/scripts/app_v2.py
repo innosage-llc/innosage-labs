@@ -17,6 +17,7 @@ import webbrowser
 from urllib.parse import parse_qs, urlparse
 
 import burst_gif
+import curation_control
 import cleanup
 import feedback
 import journal
@@ -191,11 +192,11 @@ def build_workbench_payload():
     except Exception:
         library_count = keep_photos + keep_videos
 
-    audio = video_context.capabilities()
+    audio = dict(video_context.capabilities(), enabled=curation_control.audio_enabled(HERE))
     audio['videos'] = video_context.coverage(
-        videos_by_id.get(i['id'], {}) for i in active_items
-        if i['kind'] == 'video' and not i.get('paired_id'))
-    audio['live'] = video_context.coverage(video_context._pairs(state_data), live=True)
+        (videos_by_id.get(i['id'], {}) for i in active_items
+         if i['kind'] == 'video' and not i.get('paired_id')), caps=audio)
+    audio['live'] = video_context.coverage(video_context._pairs(state_data), live=True, caps=audio)
     audio['live']['protected'] = sum(bool(p.get('live_sound_keep')) for p in photos if is_active_live(p))
     audio['live']['listen'] = live_sound_count - audio['live']['protected']
 
@@ -398,6 +399,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_page(page)
             page = (ASSETS / 'workbench.html').read_bytes()
             return self.send_page(page)
+
+        if path == base + 'audio-status':
+            import video_context
+            try:
+                return self.respond(200, dict(video_context.capabilities(), enabled=curation_control.audio_enabled(HERE)))
+            except (OSError, ValueError, RuntimeError):
+                return self.respond(503, {'error': '暂时无法检查声音能力。'})
 
         if path == base + 'workbench':
             try:
@@ -646,7 +654,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         action = self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
         allowed = {
-            'review-help', 'diagnostics', 'event-clip', 'event-progress', 'event-seen',
+            'audio-setting', 'audio-fill', 'review-help', 'diagnostics', 'event-clip', 'event-progress', 'event-seen',
             'event-movie', 'library-export', 'feedback', 'selection', 'selection_batch',
             'hold', 'reset', 'strength', 'open_folder', 'live_mode', 'live_mode_all',
             'live_moments', 'live_still', 'burst_export', 'video_kind', 'cleanup', 'cleanup-undo',
@@ -698,6 +706,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
             if action != 'open_folder' and journal.event_run(HERE):
                 return self.respond(409, {'error': 'AI 筛选尚未完成核验，当前仅可预览。'})
+
+            if action in ('audio-setting', 'audio-fill'):
+                import video_jobs
+                try:
+                    if video_jobs.status()['active']:
+                        raise ValueError('请等待当前任务结束后再试。')
+                    if action == 'audio-setting' and set(payload) == {'enabled'}:
+                        curation_control.set_audio(HERE, payload['enabled'])
+                        return self.respond(200, payload)
+                    if action == 'audio-fill' and not payload:
+                        return self.respond(202, video_jobs.begin_audio())
+                    return self.send_error(400)
+                except BlockingIOError:
+                    return self.respond(409, {'error': '正在分析，请稍后再试。'})
+                except ValueError as exc:
+                    return self.respond(409, {'error': str(exc)})
 
             if action == 'library-export':
                 import library_export

@@ -529,13 +529,12 @@ def prepare(s, reveal=None):
             vp.begin(item['id'],number,item['analysis'])
             inspecting(item['id'])
             prior = context._current(item) or {}
-            protected = item.get('discovery') or item.get('save_excerpts')
-            # Preserve existing audio evidence, edits and the user's previous opt-out.
-            if not prior or (s['audio'] and not protected and not context._can_reuse(prior,prior['audio'])):
+            # Evidence can be supplemented independently of saved picks and manual trims.
+            if not prior or (s['audio'] and (not prior['audio'] or not context._can_reuse(prior, True))):
                 vp.step('context')
                 context.prepare(dict(id=item['id'],revision=view['revision'],
                                      mode=prior.get('requested','auto'),language=prior.get('language','auto'),
-                                     audio=s['audio'] and prior.get('audio',True)),reuse=True)
+                                     audio=s['audio']),reuse=True)
             done+=1
             sound_meter(done)
         s.pop('inspecting', None)

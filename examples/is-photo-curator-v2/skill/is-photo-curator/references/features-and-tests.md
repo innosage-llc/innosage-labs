@@ -12,7 +12,7 @@
 
 ## Windows and sound
 
-Use the [PowerShell launcher](platforms.md) and [audio choices](video-context.md). In the workbench open 声音能力 for model status and separate video and Live Photo coverage. After local preparation, search dialogue or tags and click a matching timestamp. A transcript is a candidate for review. Listening, searching and analysis do not approve deletion. An imported subtitle is not proof of audible speech.
+Use the [PowerShell launcher](platforms.md) and [audio choices](video-context.md). In the workbench open 声音能力 for model status and separate video and Live Photo coverage. Verify copying a setup prompt leaves the folder switch unchanged. Return after installation and check status with the dialog open. Enable this folder, choose 补充声音分析, then search dialogue or tags and click a matching timestamp. A transcript is a candidate for review. Listening, searching and analysis do not approve deletion. An imported subtitle is not proof of audible speech.
 
 ## Privacy & Security Boundaries
 - 100% loopback HTTP server (`127.0.0.1`) gated by a per-process random URL token and strict `Origin` header check on POST mutations.

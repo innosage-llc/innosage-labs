@@ -130,7 +130,7 @@ $env:PATH = "$media;$env:PATH"
 $params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
 if ($Action -in ('curate','curation-step','curation-begin','curation-submit','open-curated','start','open','video-review') -and $NoOpen) { $params += '--no-open' }
 if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
-if ($Action -in ('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','feedback','video-context','live-moments','open','start') -and $Extra) { $params += $Extra }
+if ($Action -in ('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','feedback','video-context','audio-status','live-moments','open','start') -and $Extra) { $params += $Extra }
 if ($Action -eq 'video-grids' -and $Retention) { $params += '--retention' }
 if ($Action -eq 'video-grids' -and $Discover) { $params += '--discover' }
 if ($Action -eq 'video-grids' -and $Extra) { $params += '--extra'; $params += $Extra }

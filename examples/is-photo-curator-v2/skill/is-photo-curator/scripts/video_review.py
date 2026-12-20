@@ -1149,7 +1149,7 @@ def update(action, payload):
                 raise ValueError('请核对视频与选片记录。')
             item = video_context._item(read(), payload['id'], payload['revision'])
             old = video_context._current(item) or {}
-            if not item['analysis'].get('has_audio') or old.get('audio') is False:
+            if not item['analysis'].get('has_audio'):
                 raise ValueError('没有音轨或已选择仅分析画面。')
             video_context.prepare(dict(payload, mode=old.get('requested', 'auto'),
                                        language='auto', audio=True), reuse=True)

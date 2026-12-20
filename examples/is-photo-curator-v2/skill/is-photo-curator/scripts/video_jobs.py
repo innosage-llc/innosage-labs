@@ -4,6 +4,8 @@ import time
 import uuid
 
 import curation
+import curation_control as control
+import journal
 import video_context as context
 import video_review as vr
 import video_progress as vp
@@ -77,16 +79,59 @@ def _report(done, total, failed=0, phase='preview'):
         _job['phase'] = phase
         curation.step(_job, phase, done, total, 'running', failed=failed)
         if phase == 'sound':
-            _job['rows'][phase]['label'] = '正在转写视频对白'
+            _job['rows'][phase]['label'] = '正在补充声音分析'
 
 
-def _worker(audio, display_only=False):
+def _fill_audio():
+    caps = context.capabilities()
+    if not caps['media_ready'] or not (caps['speech_ready'] or caps['ambient_ready']):
+        raise ValueError('请先配置本机声音能力。')
+    view = vr.read()
+    if view['status'] == 'unprepared':
+        view = vr.prepare_mixed(progress=_report)
+    targets = []
+    if view['status'] == 'review' and not view.get('archive_active'):
+        for item in view['items']:
+            old = context._current(item) or {}
+            if item.get('analysis', {}).get('has_audio') and context.needs_audio(old, caps):
+                targets.append(('video', item, old))
+    for pair in context._pairs(journal.load(vr.PHOTO_STATE)):
+        if context.needs_audio(context._cached_live(pair) or {}, caps):
+            targets.append(('live', pair, None))
+    failed = 0
+    _report(0, len(targets), phase='sound')
+    for n, (kind, item, old) in enumerate(targets, 1):
+        try:
+            if kind == 'live':
+                with file_lock(context._safe(vr.HERE / 'video-context.lock')):
+                    result = context._live_data(item)
+            else:
+                vp.begin(item['id'], n, item['analysis'])
+                vp.step('context')
+                result = context.prepare(dict(id=item['id'], revision=view['revision'],
+                    mode=old.get('requested', 'auto'), language=old.get('language', 'auto'), audio=True), reuse=True)
+            failed += int(context.needs_audio(result, caps))
+        except (OSError, ValueError, RuntimeError, KeyError):
+            failed += 1
+        _report(n, len(targets), failed, 'sound')
+    if failed:
+        return f'{failed} 项未完成，请在「声音能力」查看并重试。'
+    return f'已补充 {len(targets)} 项声音分析。' if targets else '没有可补充的声音。'
+
+
+def _worker(audio, display_only=False, fill=False):
     error = notice = ''
     try:
         def detail(sample):
             with _guard:
                 _job.update(inspecting=sample['id'], clip=sample)
         with file_lock(context._safe(vr.HERE/'curation.lock')), vp.observe(detail):
+            if audio and (not control.audio_enabled(vr.HERE) or journal.event_run(vr.HERE)):
+                error = '请在筛选结束后开启本文件夹声音分析。'
+                return
+            if fill:
+                notice = _fill_audio()
+                return
             if display_only:
                 view = vr.read()
                 if view.get('status') != 'review' or view.get('archive_active'):
@@ -105,8 +150,8 @@ def _worker(audio, display_only=False):
                         continue
                     old = context._current(item) or {}
                     speech = old.get('speech', {})
-                    if (old.get('audio') is not False and speech.get('engine') not in ('SRT','VTT')
-                            and (not old or speech.get('status') in ('unavailable','failed','not_run'))):
+                    if (speech.get('engine') not in ('SRT','VTT')
+                            and (not old or speech.get('status') in ('unavailable','failed','not_run','skipped'))):
                         targets.append((item,old))
                 failed = 0
                 if targets:
@@ -130,10 +175,17 @@ def _worker(audio, display_only=False):
         else:
             notice = '正在同步本机任务进度。'
     except Exception:
-        error = '视频准备未完成，请检查原片和可用空间后重试。已生成的预览会保留。'
+        error = '声音分析未完成，请检查本机配置后重试。' if fill else '视频准备未完成，请检查原片和可用空间后重试。已生成的预览会保留。'
     finally:
         with _guard:
             _job.update(active=False,error=error,notice=notice)
+
+
+def begin_audio():
+    with _guard:
+        if status()['active'] or not control.audio_enabled(vr.HERE):
+            raise ValueError('请等待当前任务结束，并开启本文件夹声音分析。')
+        return _start(True, False, True)
 
 
 def begin(payload):
@@ -153,11 +205,18 @@ def begin(payload):
             return dict(active=False, changed=True)
         if display_only and (view['status'] != 'review' or view.get('archive_active')):
             raise ValueError('当前没有可更新的旧视频预览。')
+        if payload.get('audio') and not control.audio_enabled(vr.HERE):
+            raise ValueError('请先在「声音能力」开启本文件夹声音分析。')
+        return _start(payload.get('audio', False), display_only, False)
+
+
+def _start(audio, display_only, fill):
+    with _guard:
         _job.clear()
         _job.update(id=uuid.uuid4().hex, active=True, rows={}, started=time.time())
-        _report(0,0,phase='display' if display_only else 'preview')
+        _report(0, 0, phase='sound' if fill else 'display' if display_only else 'preview')
         try:
-            threading.Thread(target=_worker, args=(payload.get('audio',False),display_only), daemon=True).start()
+            threading.Thread(target=_worker, args=(audio, display_only, fill), daemon=True).start()
         except Exception:
             _job.clear()
             raise

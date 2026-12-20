@@ -315,7 +315,8 @@ def record_audio(runtime, kind, started, entry):
 
 def audio_report(runtime):
     from video_context import capabilities
-    return dict(capabilities=capabilities(), workspace_attempts=audio_counts(runtime),
+    from curation_control import audio_enabled
+    return dict(capabilities=capabilities(), folder_enabled=audio_enabled(runtime), workspace_attempts=audio_counts(runtime),
                 scope='Cumulative since instrumentation. Includes retries and imports, excludes cache hits.')
 
 

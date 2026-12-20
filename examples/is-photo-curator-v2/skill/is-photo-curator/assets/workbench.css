@@ -1561,3 +1561,18 @@ dialog.wb-lightbox {
 .wb-audio-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .wb-audio-actions:empty { display: none; }
 .wb-audio-dialog .wb-dlg-foot { flex-wrap: wrap; }
+.wb-audio-dialog .wb-dlg-body { max-height: calc(100dvh - 174px); }
+.wb-audio-dialog [hidden], .wb-audio-dialog [role="status"]:empty { display: none; }
+.wb-audio-dialog textarea { min-height: 92px; font: inherit; }
+.wb-audio-dialog summary { cursor: pointer; color: var(--bg-brand); }
+.wb-audio-dialog details .wb-btn { margin-top: 6px; }
+.wb-audio-folder { padding: 14px; background: var(--bg-brand-subtle); border-radius: 12px; }
+.wb-audio-folder label { display: flex; align-items: center; justify-content: space-between; font-weight: 650; cursor: pointer; }
+.wb-audio-folder p { margin: 8px 0 0; font-size: 13px; line-height: 1.6; }
+.wb-audio-folder input { appearance: none; flex: none; width: 42px; height: 24px; border-radius: 16px; background: #74867d; cursor: pointer; margin: 0; }
+.wb-audio-folder input::after { content: ""; display: block; margin: 3px; width: 18px; height: 18px; background: white; border-radius: 50%; }
+.wb-audio-folder input:checked { background: var(--bg-brand); }
+.wb-audio-folder input:checked::after { transform: translateX(18px); }
+.wb-audio-folder input:disabled { opacity: .6; cursor: wait; }
+.wb-audio-group + .wb-audio-group { margin-top: 10px; }
+.wb-audio-dialog .wb-audio-group { font-size: 14px; }

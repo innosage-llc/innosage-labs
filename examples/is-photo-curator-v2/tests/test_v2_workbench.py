@@ -55,7 +55,7 @@ def load_runtime_modules(runtime_dir):
     module_names = [
         'platform_io', 'journal', 'operations', 'portable_images', 'burst_gif',
         'scan', 'cleanup', 'highlights', 'event_desk', 'video_review',
-        'video_speech', 'video_ambience', 'video_context', 'video_analysis', 'video_segments', 'video_screen',
+        'qwen_local', 'video_speech', 'video_ambience', 'video_context', 'video_analysis', 'video_segments', 'video_screen',
         'video_jobs', 'video_progress', 'preview_media', 'live_preview',
         'live_covers', 'merge_review', 'workflow', 'feedback', 'review_help',
         'curation', 'curation_control', 'curation_batch', 'curation_diagnostics',
@@ -364,6 +364,71 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
         self.assertFalse(clip['video']['has_cues'])
         self.assertNotIn('context', clip['video'])
 
+    def test_folder_audio_is_optional_and_independent_of_device(self):
+        import curation_control as control
+        import video_context as vc
+        import video_jobs
+        import qwen_local
+        from unittest.mock import patch
+        self.assertFalse(control.audio_enabled(self.runtime))
+        with self.assertRaises(ValueError):
+            control.set_audio(self.runtime, 'on')
+        with self.assertRaises(ValueError):
+            video_jobs.begin_audio()
+        with self.assertRaises(ValueError):
+            vc.live_audio(show=True)
+        with self.assertRaises(ValueError):
+            vc.prepare({'audio': True})
+        with patch.object(qwen_local, 'install', side_effect=AssertionError('implicit download')):
+            control.set_audio(self.runtime, True)
+            self.assertTrue(control.audio_enabled(self.runtime))
+            self.assertFalse(control.audio_enabled(self.root))
+            control.set_audio(self.runtime, False)
+        self.assertFalse(control.audio_enabled(self.runtime))
+        words = [dict(text=t, start=s, end=s+.2) for s,t in
+                 [(0,'Happy'), (.3,'birthday'), (2,'生'), (2.3,'日')]]
+        self.assertEqual([line[2] for line in qwen_local.phrases(words)], ['Happy birthday','生日'])
+
+    def test_live_sound_supplement_preserves_completed_channels_and_choices(self):
+        import curation_control as control
+        import video_context as vc
+        import video_jobs
+        from unittest.mock import patch
+        control.set_audio(self.runtime, True)
+        p = self.root / 'motion.mp4'
+        write_synthetic_mp4(p)
+        photo = self._make_photo('cover.jpg', selection=False, paired_id='b'*20, live_mode='static')
+        motion = dict(id='b'*20, kind='live_attachment', paired_id=photo['id'], path=str(p),
+                      sha256=self.mods['scan'].fingerprint(p), size=p.stat().st_size, mtime_ns=p.stat().st_mtime_ns)
+        path = self.mods['app_v2'].STATE
+        self.mods['journal'].save(path, dict(status='adjusting', items=[photo, motion], groups=[]))
+        before = path.read_bytes()
+
+        def fill():
+            import time
+            video_jobs.begin_audio()
+            deadline = time.monotonic() + 15
+            while video_jobs.local_active() and time.monotonic() < deadline:
+                time.sleep(.05)
+            job = video_jobs.status()
+            self.assertFalse(job['active'])
+            self.assertFalse(job.get('error'))
+            self.assertEqual(job['failed'], 0)
+
+        caps = dict(speech_ready=True, ambient_ready=False, media_ready=True)
+        with patch.object(vc, 'capabilities', return_value=caps), patch('video_speech.analyze') as speech, patch('video_ambience.analyze') as ambient:
+            speech.return_value = dict(status='ready', segments=[dict(at=0, end=1, text='生日快乐')])
+            ambient.return_value = dict(status='unavailable')
+            fill()
+            caps['ambient_ready'] = True
+            ambient.return_value = dict(status='ready', events=[dict(at=0, end=1, label='笑声')])
+            fill()
+            fill()
+            speech.assert_called_once()
+            self.assertEqual(ambient.call_count, 2)
+            self.assertEqual([c['text'] for c in vc._cached_live((photo, motion))['cues']], ['生日快乐','笑声'])
+        self.assertEqual(path.read_bytes(), before)
+
     def test_audio_capability_matrix_and_partial_coverage(self):
         from unittest.mock import patch
         import video_context as vc
@@ -426,6 +491,8 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
         view = video_review.read()
         self.assertEqual(view['status'], 'review')
         self.assertIsNone(vc._current(view['items'][0]))
+        import curation_control
+        curation_control.set_audio(self.runtime, True)
         text = 'private-cue-生日快乐'
         with patch('video_ambience.analyze', return_value=dict(status='unavailable', events=[])):
             data = vc.import_subtitles(dict(id=item['id'], revision=view['revision'], sha256=original,

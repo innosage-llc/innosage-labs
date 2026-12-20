@@ -3,7 +3,7 @@
 ## macOS (Recommended)
 - macOS with Apple Command Line Tools (`swiftc`) and `/usr/bin/python3` (or Homebrew `python3`).
 - `ffmpeg` and `ffprobe` (for folders containing videos or Live Photos).
-- Optional: local `whisper-cli` + model for on-device speech transcripts (or import `.srt`/`.vtt` subtitles directly in any video card).
+- Optional [sound setup](video-context.md) uses local MLX Qwen3-ASR on Apple Silicon and multilingual Whisper on Intel. Imported SRT/VTT works without speech models.
 - Native OS Trash uses `FileManager.default.trashItem(at:resultingItemURL:)` via `scripts/trash.swift` so Finder **Put Back (放回原处)** works natively.
 
 ## Windows
@@ -23,6 +23,8 @@ Choose only the requested operation. Pass CLI arguments after the action as `-Ex
 & $launch -Root $folder -Action open -Extra @('--media','videos')
 & $launch -Root $folder -Action live-moments -Extra @('5')
 & $launch -Root $folder -Action video-context -Extra @('models','speech')
+# Only when the user requests enabling this folder
+& $launch -Root $folder -Action audio-status -Extra @('--set','on')
 & $launch -Root $folder -Action curation-step -Extra @('--run',$run,'--begin')
 & $launch -Root $folder -Action curation-submit -Extra @('--run',$run,'--batch',"$batch",'--begin-next',$file)
 ```

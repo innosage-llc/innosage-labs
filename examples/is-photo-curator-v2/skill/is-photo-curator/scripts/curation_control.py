@@ -90,6 +90,30 @@ def snapshot(runtime):
     return data
 
 
+def audio_enabled(runtime):
+    path = runtime / 'audio-preference.json'
+    if is_link(path):
+        raise ValueError('声音设置不能是链接。')
+    if path.exists():
+        return json.loads(path.read_text(encoding='utf-8')).get('enabled') is True
+    # Older reviews had audio enabled implicitly. Preserve unfinished work only.
+    prior = snapshot(runtime)
+    return prior.get('audio') is True and prior.get('status') in ('preparing','review','paused','checking','blocked')
+
+
+def set_audio(runtime, enabled):
+    import journal
+    if type(enabled) is not bool:
+        raise ValueError('请确认本文件夹的声音设置。')
+    if any(is_link(runtime / name) for name in ('curation.lock', 'video-context.lock', 'audio-preference.json')):
+        raise ValueError('声音设置位置异常。')
+    with file_lock(runtime / 'curation.lock'):
+        if journal.event_run(runtime):
+            raise ValueError('请等待当前筛选结束后再切换声音设置。')
+        with file_lock(runtime / 'video-context.lock'):
+            journal.save(runtime / 'audio-preference.json', {'enabled': enabled})
+
+
 def follow(runtime, timeout=0, expected=None):
     """Read the receipt under the worker lock when idle. Never take over a running job."""
     deadline = time.monotonic() + timeout
