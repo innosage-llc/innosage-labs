@@ -1334,7 +1334,9 @@
         const card = el('article', 'wb-event-card');
 
         // Cover
-        const cover = el('div', 'wb-event-cover');
+        const openEvent = () => enterEvent(ev.key);
+        const cover = btn('', 'wb-event-cover', openEvent);
+        cover.setAttribute('aria-label', '进入事件：' + ev.title);
         const coverPhoto = maps.photos.get(ev.cover);
         const coverVideo = maps.videos.get(ev.cover);
         const videoPoster = coverVideo?.segments?.representative?.poster || coverVideo?.analysis?.frames?.[0]?.file;
@@ -1362,12 +1364,13 @@
         if (ev.videos) mediaParts.push(`${ev.videos} 条视频`);
         if (ev.related_count) mediaParts.push(`${ev.related_count} 条关联短片`);
         cover.append(el('span', 'wb-event-cover-meta', mediaParts.join(' · ') || '事件素材'));
-        cover.addEventListener('click', () => enterEvent(ev.key));
 
         // Body
         const body = el('div', 'wb-event-body');
         const evHead = el('div', 'wb-event-head');
-        evHead.append(el('h3', 'wb-event-title', ev.title));
+        const heading = el('h3', 'wb-event-title');
+        heading.append(btn(ev.title, 'wb-event-title-btn', openEvent));
+        evHead.append(heading);
         evHead.append(el('span', 'wb-badge ' + (ev.seen ? 'is-seen' : 'is-unseen'), ev.seen ? '已查看 ✓' : '待查看'));
         if (ev.hold_count > 0) {
           evHead.append(el('span', 'wb-badge is-warn', `${ev.hold_count} 项待复核`));

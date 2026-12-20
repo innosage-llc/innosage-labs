@@ -688,6 +688,10 @@ html[data-curating] #wb-audio-btn {
   box-shadow: var(--shadow-md);
 }
 .wb-event-cover {
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  font: inherit;
   position: relative;
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -725,6 +729,25 @@ html[data-curating] #wb-audio-btn {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.wb-event-title-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.wb-event-title-btn:hover, .wb-event-title-btn:focus-visible {
+  color: var(--bg-brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wb-event-title-btn:focus-visible, .wb-event-cover:focus-visible {
+  outline: 2px solid var(--bg-brand);
+  outline-offset: 3px;
 }
 .wb-event-title {
   margin: 0;
