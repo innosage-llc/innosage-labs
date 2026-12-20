@@ -1392,7 +1392,7 @@ dialog.wb-lightbox {
 @media (max-width: 860px) {
   .wb-header { padding: 10px 12px; gap: 8px; }
   .wb-brand-name, .wb-brand-sep { display: none; }
-  .wb-utils { margin-left: 0; width: 100%; justify-content: flex-end; }
+  html:not([data-curating]) .wb-utils { margin-left: 0; width: 100%; justify-content: flex-end; }
   .wb-main { padding: 14px 12px 120px; }
   .wb-event-card { grid-template-columns: 1fr; }
   .wb-search { width: 100%; }
