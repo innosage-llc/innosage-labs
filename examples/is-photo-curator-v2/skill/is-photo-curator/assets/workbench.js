@@ -1502,6 +1502,12 @@
     r1.append(left1);
     box.append(r1);
 
+    if (model.report?.status === 'ready' && window.curationTiming) {
+      const report = el('div', 'wb-time-report');
+      window.curationTiming(report, model.report);
+      if (report.firstElementChild) box.append(report);
+    }
+
     // Row 2: Orthogonal Lens (Left) × Media Type (Right)
     const r2 = el('div', 'wb-axis-row');
 

@@ -607,13 +607,21 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
   const agent={inspect:'查看照片',scene:'核对场景',compare:'比较照片',
     video:'综合复核视频',visual:'初筛视频画面',selection:'复核精选片段',overview:'整理智能速览',
     frames:'核对视频画面',moments:'复核精彩片段',sound:'核对原声',takes:'比较复拍',confirm:'确认建议'};
-  const phases=[
+  const phases=finished ? [
+    ['读取素材',['scan','poster']],['准备预览',['prepare','preview']],['画面与声音线索',['sound']],
+    ['等待领取任务',['waiting']],['照片复核',['photos']],['视频复核',['videos']],
+    ['等待复核报告',['review']],['整理事件',['events']],['核验结果',['checking']],
+    ['暂停',['paused']],['等待处理',['blocked']],['未归类',['unknown']]
+  ] : [
     ['读取素材',['scan','poster']],['准备预览与线索',['prepare','preview','sound']],
     ['等待领取任务',['waiting']],['复核照片与视频',['photos','videos','review']],['整理事件',['events']],
     ['核验并开放编辑',['checking']],['暂停',['paused']],['等待处理',['blocked']],['未归类',['unknown']]
   ];
   const format=n=>{
     const secs=Math.floor(n);
+    if(finished && n>0 && secs===0)return '<1 秒';
+    if(finished && secs>=3600)return [Math.floor(secs/3600),Math.floor(secs/60)%60,secs%60]
+      .map(v=>String(v).padStart(2,'0')).join(':');
     return [Math.floor(secs/60),secs%60].map(v=>String(v).padStart(2,'0')).join(':');
   };
   const values=new Map(Object.entries(t.totals).filter(([,v])=>Number.isFinite(v)&&v>=0));
@@ -621,6 +629,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     values.set(t.active,(values.get(t.active)||0)+Math.max(0,state.now-t.since));
   const sum=entries=>entries.reduce((n,[,v])=>n+v,0);
   const total=sum([...values]);
+  if(finished&&!total)return;
   const [active]=t.active.split('/');
   const node=(parent,tag,name)=>{
     const child=document.createElement(tag);
@@ -745,6 +754,21 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
   }
   outer.firstChild.firstChild.textContent=finished?'查看本轮用时报告':'整理进度';
   outer.firstChild.lastChild.textContent='已用 '+format(total);
+  if(finished){
+    const summary=outer.firstChild;
+    summary.firstChild.textContent='本轮分析用时报告';
+    summary.lastChild.textContent='总用时 '+format(total);
+    const ranked=phases.map(([title,keys])=>({
+      title, id:keys[0], seconds:sum([...values].filter(([k])=>keys.includes(k.split('/')[0])))
+    })).filter(row=>row.seconds>0).sort((a,b)=>b.seconds-a.seconds);
+    const top=ranked.find(row=>row.id!=='unknown');
+    const note=summary.querySelector('.pc-longest')||node(summary,'span','pc-longest');
+    summary.insertBefore(note,summary.querySelector('.pc-time'));
+    note.textContent=top?'最长已知阶段 · '+top.title+' '+format(top.seconds)+'（'+(100*top.seconds/total).toFixed(1)+'%）':'';
+    if(values.get('unknown')>=1)note.textContent+='　未归类 '+format(values.get('unknown'));
+    if(!outer.dataset.explained)outer.querySelector('.pc-help small').textContent+=' 未归类表示缺少阶段记录。';
+    outer.dataset.explained='yes';
+  }
   const help=outer.querySelector('.pc-help');
   if(finished && intervals.length && !outer.querySelector('.pc-report-items')){
     const groups=byItem();
@@ -763,7 +787,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     let item=outer.querySelector('.pc-'+id);
     // Once preparation ends the actual rows identify which planned phases apply.
     const planned=id==='checking'||(state.status==='preparing'&&['events','photos','prepare'].includes(id));
-    if(!entries.length&&!related.length&&(finished||!planned)){
+    if(!entries.length&&(finished||(!related.length&&!planned))){
       item?.remove();
       continue;
     }
@@ -804,12 +828,13 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
       related.some(r=>r.status==='limited')?'部分完成':done||keys.length===1&&entries.length?'已结束':'待处理';
     const duration=sum(entries);
     const share=total?100*duration/total:0;
+    if(finished)item.firstElementChild.style.setProperty('--share',share+'%');
     // Waiting may first appear after the planned review rows have rendered.
     const reviewRow=outer.querySelector('.pc-photos');
     if(id==='waiting' && reviewRow && item.nextElementSibling!==reviewRow)
       outer.insertBefore(item,reviewRow);
     item.classList.toggle('pc-wait',current&&(stale||id==='waiting'));
-    item.querySelector('.pc-status').textContent=finished?share.toFixed(1)+'%':status;
+    item.querySelector('.pc-status').textContent=finished?(share>0&&share<0.1?'<0.1%':share.toFixed(1)+'%'):status;
     item.firstElementChild.lastChild.textContent=entries.length?format(duration):'—';
     const body=item.lastChild;
     const line=(parent,text,time,cls='')=>{
