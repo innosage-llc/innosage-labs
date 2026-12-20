@@ -392,7 +392,7 @@ def begin(state, number, inspect, report, step, focus, criterion):
     if focus:
         focus = [mapping[int(n)] for n in focus]
     photo = clip = None
-    if keys and state.get('desk','events') == 'events':
+    if keys and state.get('desk', 'unified') in ('unified', 'events'):
         data = journal.load(vr.PHOTO_STATE)
         media, _ = events.catalog(data)
         if all(i in media for i in keys):

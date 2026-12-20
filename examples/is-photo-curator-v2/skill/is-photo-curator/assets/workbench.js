@@ -12,6 +12,7 @@
   // ── State ──
   let model = null;
   let busy = false;
+  let updatingPreviews = false;
   let toastTimer = null;
   let lightboxState = null;
 
@@ -22,6 +23,7 @@
     status: 'all',        // 'all' | 'keep' | 'discard' | 'hold'
     eventKey: null,       // single event detail key or null
     focusLib: null,       // focus event key when opening library
+    focusItem: null,      // item id handed off from live analysis preview
     search: '',
     similarOnly: false,   // inside single event detail
     smart: new Set(),     // 'live_sound' | 'video_highlight' | 'needs_review' | 'modified' | 'unavailable'
@@ -86,7 +88,8 @@
     ui.media = ['all', 'photos', 'videos', 'other'].includes(q.get('media')) ? q.get('media') : 'all';
     ui.status = ['all', 'keep', 'discard', 'hold'].includes(q.get('status')) ? q.get('status') : 'all';
     ui.eventKey = q.get('event') || null;
-    ui.focusLib = q.get('focus') || null;
+    ui.focusLib = ui.tab === 'library' ? (q.get('focus') || null) : null;
+    ui.focusItem = ui.tab === 'curate' ? (q.get('focus') || null) : null;
   }
 
   function writeUrl(push = false) {
@@ -622,6 +625,7 @@
     const st = photoStatus(item);
     const card = el('article', `wb-photo-card is-${st}`);
     card.dataset.feedbackId = item.id;
+    card.dataset.itemId = item.id;
     card.id = 'feedback-' + item.id;
 
     const thumb = el('div', 'wb-photo-thumb');
@@ -718,6 +722,10 @@
       el('strong', '', videoItem?.name || '独立视频'),
       el('p', 'wb-photo-reason', videoItem?.reason || '视频预览尚未准备。准备好即可启用智能速览与高光剪辑。'),
       btn('准备视频预览', 'wb-btn wb-btn-sm wb-btn-primary', async () => {
+        if (window.eventActivity) {
+          updateVideoPreviews(null, {});
+          return;
+        }
         await postJson('video/begin', {});
         showToast('已开始在后台准备视频预览，完成后自动刷新。');
         setTimeout(() => load(true), 2500);
@@ -1782,7 +1790,107 @@
     window.scrollTo({ top: 0 });
   }
 
+  function followCurating(run) {
+    if (!run || ui.tab === 'library') return;
+    if (!busy && !(window.eventVideo?.busy?.())) {
+      location.replace(base + '?curating=' + encodeURIComponent(run));
+    }
+  }
+
+  async function updateVideoPreviews(initial, request = null) {
+    if (updatingPreviews || !window.eventActivity) return;
+    updatingPreviews = true;
+    footer.hidden = true;
+    window.scrollTo(0, 0);
+    const panel = el('section', 'panel video-preparing');
+    const line = el('div', 'vp-line');
+    const label = el('h2', '', '正在准备视频预览…');
+    const count = el('strong', '', '');
+    const meter = el('progress');
+    meter.setAttribute('aria-label', '视频预览进度');
+    const note = el('p', 'wb-reassure', '');
+    line.append(label, count);
+    panel.append(line, meter, note);
+    const activity = window.eventActivity(main, panel);
+    const live = () => updatingPreviews && panel.isConnected;
+
+    const showProblem = (msg) => {
+      activity.progress(null, '预览更新暂停', { mode: 'hold' });
+      label.textContent = '预览更新暂停';
+      note.textContent = msg;
+      panel.append(btn('重试', 'wb-btn wb-btn-primary', () => {
+        panel.lastChild?.remove();
+        if (request) begin();
+        else { updatingPreviews = false; main.classList.remove('ac-root'); load(false); }
+      }));
+    };
+
+    const poll = async () => {
+      if (!live()) return;
+      try {
+        const res = await fetch(base + 'video-progress', { cache: 'no-store' });
+        const p = await res.json();
+        if (live()) paint(p);
+      } catch {
+        if (!live()) return;
+        activity.progress(null, '等待连接本机选片台', { mode: 'hold' });
+        note.textContent = '正在重新连接本机…';
+        setTimeout(poll, 1800);
+      }
+    };
+
+    const paint = (p) => {
+      const waiting = activity.progress(p.inspecting, p.label || '正在生成播放预览', {
+        clip: p.clip, now: p.now,
+        mode: p.phase === 'sound' ? 'sound' : 'film',
+        done: p.done, total: p.total,
+      });
+      activity.refresh();
+      if (!p.active) {
+        if (p.error) return showProblem(p.error);
+        label.textContent = '预览已就绪';
+        activity.complete((id) => {
+          if (!live()) return;
+          updatingPreviews = false;
+          main.classList.remove('ac-root');
+          if (id) ui.focusItem = id;
+          load(false);
+        });
+        return;
+      }
+      label.textContent = p.label || '正在准备视频';
+      count.textContent = p.total ? `${p.done} / ${p.total}` : '';
+      if (p.total) { meter.max = p.total; meter.value = p.done; }
+      const eta = !waiting && p.remaining > 0 ? `本步还需约 ${Math.ceil(p.remaining / 60)} 分钟。` : '';
+      note.textContent = eta + '可先浏览照片和已就绪的视频。已保存的选择会保留。';
+      setTimeout(poll, p.total ? 1300 : 350);
+    };
+
+    const begin = async () => {
+      label.textContent = '正在检查视频预览…';
+      note.textContent = '';
+      try {
+        const p = await postJson('video/begin', request || {});
+        if (live() && p) paint(p);
+      } catch {
+        const p = await fetch(base + 'video-progress', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+        if (!live()) return;
+        if (p?.active) paint(p);
+        else showProblem('暂时无法更新视频预览，已保存的选择仍然有效。');
+      }
+    };
+
+    if (initial?.active) {
+      paint(initial);
+    } else {
+      activity.progress(null, '正在连接本机任务…', { mode: 'film' });
+      activity.refresh();
+      await begin();
+    }
+  }
+
   async function load(silent = false) {
+    if (updatingPreviews) return;
     if (!silent && !model) {
       main.replaceChildren(el('div', 'wb-loading', '正在读取统一选片台…'));
     }
@@ -1790,12 +1898,70 @@
       const res = await fetch(base + 'workbench', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '暂时无法读取工作台。');
+      if (data.curating && ui.tab !== 'library') {
+        followCurating(data.curating);
+        return;
+      }
+      if (data.initial_scan && ui.tab !== 'library') {
+        location.replace(base);
+        return;
+      }
+      if (data.video?.preparation?.active && ui.tab !== 'library' && window.eventActivity) {
+        model = data;
+        syncHeader();
+        updateVideoPreviews(data.video.preparation);
+        return;
+      }
       model = data;
+      // Handle item focus handoff from live analysis preview (?tab=curate&focus=<item_id>)
+      let scrollTarget = null;
+      if (ui.tab === 'curate' && ui.focusItem) {
+        scrollTarget = ui.focusItem;
+        ui.focusItem = null;
+        const ev = (model.events || []).find(e =>
+          (e.scenes || []).some(sc => (sc.ids || []).includes(scrollTarget) || sc.short_id === scrollTarget)
+        );
+        if (ev) {
+          ui.eventKey = ev.key;
+          ui.media = 'all';
+          writeUrl(false);
+        }
+      }
       render();
+      if (scrollTarget && /^[a-f0-9]{20}$/.test(scrollTarget)) {
+        requestAnimationFrame(() => {
+          const hit = main.querySelector(`[data-item-id="${scrollTarget}"], [data-feedback-id="${scrollTarget}"]`);
+          hit?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        });
+      }
     } catch (err) {
       main.replaceChildren(el('div', 'wb-empty', err.message));
     }
   }
+
+  // Watch for a new curation run or video preview job started while this workbench tab is open
+  async function watchRun() {
+    try {
+      if (!document.hidden && !updatingPreviews && ui.tab !== 'library') {
+        const res = await fetch(base + 'event-run', { cache: 'no-store' });
+        if (res.ok) {
+          const { run, preview } = await res.json();
+          if (run) {
+            followCurating(run);
+            return;
+          }
+          if (preview && model && !busy && !(window.eventVideo?.busy?.()) && !document.querySelector('dialog[open]')) {
+            load(true);
+          }
+        }
+      }
+    } catch {
+      /* Reconnect on next poll */
+    } finally {
+      setTimeout(watchRun, 1800);
+    }
+  }
+  setTimeout(watchRun, 1800);
 
   // Wire primary tabs & header controls
   for (const b of tabButtons) {
@@ -1807,6 +1973,11 @@
   window.eventReload = () => load(true);
   window.addEventListener('popstate', () => { readUrl(); render(); });
   window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !updatingPreviews && !busy && !(window.eventVideo?.busy?.()) && !document.querySelector('dialog[open]')) {
+      load(true);
+    }
+  });
 
   readUrl();
   load(false);

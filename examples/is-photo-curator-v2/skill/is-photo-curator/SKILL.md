@@ -57,10 +57,12 @@ Run all commands through the bundled `scripts/workspace.py` targeting the user's
 - **Export privacy-safe diagnostics**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" diagnostics`
 
-### 2. Batch Curation Loop (When Running AI Review)
+### 2. Batch Curation Loop & Live Progress Animation (When Running AI Review)
 Follow the verified batch loop (`curation-step`, `curation-begin`, `curation-submit`, `open-curated`) documented in [references/curation-guide.md](references/curation-guide.md):
+- Both Option 1 and Option 2 display the live animated robot stage (`?curating=<RUN>`) and read-only event preview cards throughout preparation and AI review.
+- Report real focus transitions via `curation-begin --run <RUN> --batch <N> --review-step inspect|compare|frames|moments|sound [--focus ...]` before inspecting evidence (never split batches purely for animation).
 - Never invent visual verdicts without inspecting the generated contact sheets (`grids`), video frames (`video-grids`), or audio cues (`video-context`).
-- After publishing all photo & video batches and `event-plan`, finish with `open-curated` so the progress view hands off seamlessly to `?tab=curate`.
+- After publishing all photo & video batches and `event-plan` (Option 1), finish with `open-curated` so the live progress view hands off seamlessly to `?tab=curate` (or `?tab=curate&media=photos` for Option 2).
 
 ### 3. Unified Web Workbench Design Guarantees
 - **Two Top Tabs Only**: `选片` (Curate) and `精选素材库` (Curated Library, always live — no mandatory event completion gate).

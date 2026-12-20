@@ -88,7 +88,7 @@ def timing_item(state, key):
 
 
 def record_timing(state, now):
-    if not event_mode(state):
+    if not live_progress(state):
         return
     key = timing_key(state)
     previous = state.get('timing')
@@ -362,6 +362,10 @@ def event_mode(s):
     return s['scope'] == 'all'
 
 
+def live_progress(s):
+    return s.get('desk', 'unified') in ('unified', 'events') and s.get('scope') in ('all', 'photos', 'videos')
+
+
 def direct_route(s):
     if s['scope'] == 'photos':
         return '?tab=curate&media=photos'
@@ -436,7 +440,7 @@ def prepare(s, reveal=None):
             raise ValueError('请先处理上轮视频归档。')
         step(s,'scan',1,1,'ready')
     photos,clips,targets,pairs,media = plan(s,data,view)
-    if event_mode(s):
+    if live_progress(s):
         timing_inventory(s, photos, clips)
     if clips or standalone:
         step(s,'preview',0,len(clips),'waiting')
@@ -452,8 +456,7 @@ def prepare(s, reveal=None):
     publish(s)
     if photos:
         workflow.make_grids()
-    # Classic is usable now. Continue expensive work outside the photo write lock.
-    if not event_mode(s):
+    if not live_progress(s):
         if reveal:
             s['revealed'] = bool(reveal(direct_route(s)))
         if not standalone and s['scope']!='photos' and any(
@@ -466,7 +469,7 @@ def prepare(s, reveal=None):
                 publish(s)
     def inspecting(key):
         checkpoint(s)
-        if event_mode(s):
+        if live_progress(s):
             first = 'inspecting' not in s
             s['inspecting'] = key
             publish(s, first)
@@ -599,8 +602,8 @@ def review_report(keys, media, data, step, focus, criterion):
 
 
 def show_review(s):
-    if event_mode(s):
-        route = ROUTES['all'] if s['status']=='ready' else '?curating='+s['run']
+    if live_progress(s):
+        route = direct_route(s) if s['status']=='ready' else '?curating='+s['run']
     else:
         route = direct_route(s)
     webbrowser.open(service_address(HERE)+route)
@@ -611,8 +614,8 @@ def resume_review(s, no_open):
     prior = load()
     if prior.get('independent_review') is True and prior.get('status')!='ready':
         s['independent_review'] = True
-    same = (prior.get('desk','events') == s['desk'] and prior.get('scope') == s['scope']
-            and prior.get('audio') == s['audio'])
+    same = (prior.get('desk','unified') in ('unified', 'events') and s['desk'] in ('unified', 'events')
+            and prior.get('scope') == s['scope'] and prior.get('audio') == s['audio'])
     if same:
         run = prior['run']
         if not isinstance(run, str) or not run.isascii() or not run.isalnum():
@@ -666,7 +669,7 @@ def resume_review(s, no_open):
         for key in ('working','photo','clip','inspecting'):
             candidate.pop(key,None)
     if not no_open:
-        candidate['revealed'] = not event_mode(candidate)
+        candidate['revealed'] = not live_progress(candidate)
     publish(candidate)
     if not no_open:
         show_review(candidate)
@@ -691,7 +694,7 @@ def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None)
     return report
 
 
-def run(command, scope='all', audio=True, no_open=False, pause=False, desk='events', working=None,
+def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unified', working=None,
         review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None,
         begin=False, begin_next=False):
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
@@ -788,12 +791,12 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='even
     except BlockingIOError:
         if command=='curate' and resume and not acquired:
             current = load()
-            if (current.get('status')!='preparing' or current.get('desk','events')!=desk
+            if (current.get('status')!='preparing' or current.get('desk','unified') not in ('unified', 'events')
                     or current.get('scope')!=scope or current.get('audio')!=audio):
                 raise ValueError('工作台正在处理另一项任务，请等待进度更新。')
-            if event_mode(current) and journal.event_run(HERE) != current['run']:
+            if live_progress(current) and journal.event_run(HERE) != current['run']:
                 raise ValueError('请先核对工作台的整理状态。')
-            if not no_open and (event_mode(current) or current['rows']['scan']['status']=='ready'):
+            if not no_open and (live_progress(current) or current['rows']['scan']['status']=='ready'):
                 show_review(current)
             summary(current, busy=True)
             return 0
@@ -840,8 +843,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
             summary(s, {})
             return 0
         if working:
-            if not event_mode(s) or s['status'] != 'review':
-                raise ValueError('只有进行中的事件复核可以标记当前批次。')
+            if not live_progress(s) or s['status'] != 'review':
+                raise ValueError('只有进行中的筛选复核可以标记当前批次。')
             data = journal.load(vr.PHOTO_STATE)
             media, _ = events.catalog(data)
             keys = list(dict.fromkeys(working))
@@ -874,7 +877,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
     url=service_address(HERE)
     try:
         if command=='curate':
-            if not no_open and event_mode(s):
+            if not no_open and live_progress(s):
                 webbrowser.open(url+'?curating='+s['run'])
             def detail(sample):
                 prior = s.get('clip', {})
@@ -883,14 +886,14 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                 # callbacks for minutes. Coalesce clock ticks and frame updates.
                 publish(s, sample['id']!=prior.get('id') or sample['stage']!=prior.get('stage')
                         or sample.get('part')!=prior.get('part'))
-            with vp.observe(detail if event_mode(s) else None):
+            with vp.observe(detail if live_progress(s) else None):
                 pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
             if resume and not pending:
                 with operations.exclusive(HERE):
                     pending=inspect(s,final=True)
         else:
             with operations.exclusive(HERE):
-                if command=='open-curated' and event_mode(s) and s['status']!='ready':
+                if command=='open-curated' and live_progress(s) and s['status']!='ready':
                     s['status']='checking'
                     publish(s)
                 pending=inspect(s,final=command=='open-curated')
@@ -914,7 +917,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
     if command=='open-curated':
         if pending:
             return 2
-        if not no_open and not event_mode(s):
+        if not no_open and not live_progress(s):
             # Don't switch away from a user's current comparison or open another tab.
             if not s.get('revealed'):
                 s['revealed']=bool(webbrowser.open(url+direct_route(s)))
@@ -924,7 +927,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
             with urlopen(url+'curation-progress?peek='+s['run'],timeout=5) as response:
                 listening=json.load(response)['listening']
             if not listening:
-                webbrowser.open(url+ROUTES[s['scope']])
+                webbrowser.open(url+direct_route(s))
     return 0
 
 

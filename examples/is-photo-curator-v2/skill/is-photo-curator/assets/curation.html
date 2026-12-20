@@ -122,7 +122,7 @@ body{background:#f6f9f7;color:#192e23}
  // receipt or loading the playback editor before the first progress paint.
  if(run===null){
   document.title='正在读取素材 · InnoSage 选片台';
-  const panel=make('div','panel',''), note=make('p','','可以先浏览暂定分组。清单完成后自动打开日历。');
+  const panel=make('div','panel',''), note=make('p','','可以先浏览暂定分组。清单完成后自动打开选片台。');
   panel.append(note);
   activity=window.eventActivity(ref('prep'),panel);
   const show=scan=>{
@@ -136,7 +136,7 @@ body{background:#f6f9f7;color:#192e23}
     const data=await response.json();
     if(response.ok&&data.initial_scan)show(data.initial_scan);
     else if(response.ok||response.status===409){
-     note.textContent=response.ok?'正在打开事件日历…':'正在核对素材清单…';
+     note.textContent=response.ok?'正在打开选片台…':'正在核对素材清单…';
      activity.progress(null,note.textContent,{mode:'group'});
      return activity.complete(id=>location.replace(location.pathname+paths.all+(id?'&focus='+encodeURIComponent(id):'')));
     }else throw Error();
@@ -155,7 +155,7 @@ body{background:#f6f9f7;color:#192e23}
   const stale=!hold&&!complete&&expired;
   const pendingLabel=transitioning?'已提交上一批 · 正在衔接下一批':s.claim?'已领取任务 · 等待复核报告':
     s.submitted||r.photos?.done||r.videos?.done?'等待下一批复核':'素材已准备好，等待 AI 开始复核';
-  if(s.scope==='all'&&(!s.desk||s.desk==='events')&&!activity&&window.eventActivity){
+  if(['all','photos','videos'].includes(s.scope)&&(!s.desk||s.desk==='unified'||s.desk==='events')&&!activity&&window.eventActivity){
     const panel=ref('prep').querySelector('.panel');
     const details=make('details','ac-details','');
     details.append(make('summary','','查看各阶段进度'),ref('steps'),ref('totals'));

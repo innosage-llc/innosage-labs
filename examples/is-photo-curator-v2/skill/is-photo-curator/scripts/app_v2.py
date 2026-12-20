@@ -377,6 +377,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
             if 'curating' in query or inventory:
                 header = (ASSETS / 'workbench.html').read_bytes().split(b'</header>', 1)[0] + b'</header>'
+                header = header.replace(b'data-v2 data-events', b'data-v2 data-events data-curating', 1)
                 page = header + (ASSETS / 'curation.html').read_bytes().replace(
                     b'<script src="activity.js"></script>',
                     b'<script>' + (ASSETS / 'activity.js').read_bytes() + b'</script>',

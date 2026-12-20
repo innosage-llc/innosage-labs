@@ -232,6 +232,12 @@ button.pc-info:hover {
 .wb-utils .fb-toolbar { order: 2; }
 .wb-utils #rh-open { order: 3; }
 
+/* Progress / live analysis page: hide inactive workbench tabs & audio pill */
+html[data-curating] .wb-primary-tabs,
+html[data-curating] #wb-audio-btn {
+  display: none;
+}
+
 .wb-audio-pill {
   min-height: 36px;
   padding: 6px 12px;
