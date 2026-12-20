@@ -71,7 +71,7 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 - After publishing all photo & video batches and `event-plan` (Option 1), finish with `open-curated` so the live progress view hands off seamlessly to `?tab=curate` (or `?tab=curate&media=photos` for Option 2).
 
 ### Live Photo 最佳瞬间
-For promising Live Photos or when asked to suggest a better still, follow [review.md](references/review.md) and compare the original with the actual sampled motion frames using `live-moments`. Recommend only clear improvements. Let the user confirm or restore the still in 选择静图. This is independent of playback and complete/static retention.
+For promising Live Photos or when asked to suggest a better still, follow [review.md](references/review.md) and compare the original with the actual sampled motion frames using `live-moments`. Recommend only clear improvements. Let the user confirm or restore the still in the inline 最佳瞬间 filmstrip. This is independent of playback and complete/static retention.
 
 ### 3. Unified Web Workbench Design Guarantees
 - **Two Top Tabs Only**: `选片` (Curate) and `精选素材库` (Curated Library, always live — no mandatory event completion gate).

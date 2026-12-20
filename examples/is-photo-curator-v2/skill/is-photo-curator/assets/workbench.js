@@ -194,16 +194,17 @@
   }
 
   // Previewing a frame never changes the saved choice or the pair retention mode.
-  async function momentPanel(panel, item, saved) {
+  async function momentPanel(panel, item, stage, focusSuggestion, resetZoom, saved, cache) {
     const id = item.id;
     const original = base + 'preview/' + id;
     const heading = el('div', 'wb-moment-row');
     const status = el('span', '', '正在读取实况帧…');
     status.setAttribute('role', 'status');
-    heading.append(el('strong', '', '选择最佳瞬间'), status);
+    heading.append(el('strong', '', '最佳瞬间'), status);
     panel.append(heading);
     const save = async (frame, motion) => {
       if (busy || !panel.isConnected) return;
+      stage.querySelector('video')?.pause();
       status.textContent = '正在保存…';
       try {
         const response = await postJson('live_still', {id, frame, motion});
@@ -223,12 +224,16 @@
       if (!r.ok) throw Error('无法读取实况帧，请关闭后重试。');
       return r;
     };
-    const data = await (await request({})).json();
+    const key = activeLivePair(item).sha256;
+    const data = cache.get(key) || await (await request({})).json();
+    if (cache.size >= 4) cache.delete(cache.keys().next().value);
+    cache.set(data.motion, data);
     if (!panel.isConnected) return;
     const {indices, times, motion, size} = data;
     const suggestion = liveSuggestion(item)?.motion === motion && indices.includes(item.live_suggestion.frame)
       ? item.live_suggestion : null;
     const chosen = item.live_still?.motion === motion ? item.live_still.frame : null;
+    const video = stage.querySelector('video');
     const previewCache = new Map();
     const slider = el('input');
     slider.type = 'range';
@@ -237,22 +242,40 @@
     slider.setAttribute('aria-label', '逐帧选择静图');
     const preview = el('img', 'wb-moment-preview');
     preview.alt = '待选静图';
+    preview.hidden = true;
     const still = el('img', 'wb-moment-preview');
     still.alt = '原始照片';
     still.src = original;
     still.hidden = true;
+    stage.append(preview, still);
     const strip = el('div', 'wb-moment-strip');
     const controls = el('div', 'wb-moment-row');
-    let frame, timer, comparing = false, loaded = -1, working = false;
+    let frame = chosen ?? 0, timer, comparing = false, loaded = -1, working = false;
+    let picking = false, generation = 0;
+    const transport = btn('▶ 播放', 'wb-btn wb-btn-sm', () => {
+      if (!video?.isConnected) return;
+      if (!video.paused) {
+        video.pause();
+      } else {
+        if (video.ended || frame === times.length - 1) video.currentTime = 0;
+        video.play().catch(() => { status.textContent = '请点击画面播放'; });
+      }
+    });
+    transport.hidden = !video;
+
     const apply = btn('设为静图', 'wb-btn wb-btn-primary', () => {
-      if (frame === loaded && !comparing) return save(frame, motion);
+      if (frame === loaded && picking && !comparing) return save(frame, motion);
     });
     const compare = btn(item.live_cover_source === 'video' ? '按住对比备用封面' : '按住对比原图', 'wb-btn wb-btn-sm', () => {});
     compare.disabled = !item.preview || item.live_cover_source === 'unavailable';
     compare.style.touchAction = 'none';
     function showOriginal(on) {
       comparing = on;
-      preview.hidden = on;
+      if (on) {
+        resetZoom();
+        if (video && !video.paused) video.pause();
+      }
+      preview.hidden = on || !picking || loaded !== frame;
       still.hidden = !on;
       apply.disabled = on || loaded !== frame;
     }
@@ -263,7 +286,7 @@
     const time = i => (times[i]/1000).toFixed(3) + ' 秒';
     async function decode() {
       if (working || !panel.isConnected) return;
-      const i = frame;
+      const i = frame, ticket = generation;
       working = true;
       try {
         let blob = previewCache.get(i);
@@ -272,59 +295,139 @@
           if (previewCache.size >= 10) previewCache.delete(previewCache.keys().next().value);
           previewCache.set(i, blob);
         }
-        if (i !== frame || !panel.isConnected) return;
+        if (ticket !== generation || !panel.isConnected) return;
         const url = URL.createObjectURL(blob);
         try {
           preview.src = url;
           await preview.decode();
         } finally { URL.revokeObjectURL(url); }
-        if (i === frame) {
+        if (ticket === generation && panel.isConnected) {
           loaded = i;
+          preview.hidden = comparing;
           apply.disabled = comparing;
           status.textContent = time(i) + ' · 第 ' + (i+1) + ' / ' + times.length + ' 帧';
         }
-      } catch (err) { status.textContent = '画面读取失败，请重新选帧'; }
-      finally { working = false; if (i !== frame) decode(); }
+      } catch (err) {
+        if (ticket === generation) status.textContent = '画面读取失败，请重新选帧';
+      } finally {
+        working = false;
+        if (ticket !== generation && picking && loaded !== frame) decode();
+      }
+    }
+    function position(i) {
+      frame = Math.max(0, Math.min(times.length - 1, i));
+      slider.value = frame;
+      const label = time(frame) + ' · 第 ' + (frame+1) + ' / ' + times.length + ' 帧';
+      slider.setAttribute('aria-valuetext', label);
+      status.setAttribute('aria-live', picking ? 'polite' : 'off');
+      status.textContent = label;
+      const closest = indices.reduce((a,b) => Math.abs(b-frame) < Math.abs(a-frame) ? b : a);
+      for (const chip of strip.children) chip.setAttribute('aria-pressed', String(+chip.dataset.frame === closest));
+    }
+    function currentFrame() {
+      const ms = video.currentTime * 1000;
+      let i = 0;
+      while (i+1 < times.length && times[i+1] <= ms + .5) i++;
+      return i;
     }
     function select(i) {
-      frame = Math.max(0, Math.min(times.length-1, i));
-      slider.value = frame;
+      if (!panel.isConnected) return;
+      resetZoom();
+      stage.classList.add('has-frame');
+      picking = true;
+      generation++;
+      position(i);
+      panel.dataset.seek = times[frame]/1000;
+      if (video?.isConnected) {
+        video.pause();
+        stage.querySelector('.wb-lb-status')?.setAttribute('hidden', '');
+        if (video.readyState) video.currentTime = times[frame]/1000;
+        transport.textContent = frame === times.length - 1 ? '↻ 重播' : '▶ 播放';
+      }
+      preview.hidden = true;
       loaded = -1;
       apply.disabled = true;
-      status.textContent = time(frame) + ' · 读取中…';
-      for (const chip of strip.children) chip.setAttribute('aria-pressed', String(+chip.dataset.frame === frame));
       clearTimeout(timer);
-      timer = setTimeout(decode, 110);
+      timer = setTimeout(decode, 100);
+    }
+    function follow() {
+      if (!panel.isConnected || picking || video.paused) return;
+      const i = currentFrame();
+      if (i !== frame) position(i);
+      requestAnimationFrame(follow);
+    }
+    function playing() {
+      if (!panel.isConnected) return;
+      picking = false;
+      stage.classList.remove('has-frame');
+      generation++;
+      clearTimeout(timer);
+      loaded = -1;
+      preview.hidden = true;
+      apply.disabled = true;
+      transport.textContent = 'Ⅱ 暂停';
+      position(currentFrame());
+      follow();
+    }
+    if (video) {
+      video.controls = false;
+      video.addEventListener('click', () => transport.click());
+      preview.addEventListener('click', () => transport.click());
+      video.addEventListener('play', playing);
+      video.addEventListener('pause', () => {
+        if (panel.isConnected && video.paused && !picking && !video.error) select(currentFrame());
+      });
+      video.addEventListener('error', () => { transport.hidden = true; });
     }
     slider.oninput = () => select(+slider.value);
+    // Drag anywhere along the strip for fine control. Tapping still selects the pictured sample.
+    let dragStart;
+    strip.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      dragStart = event.clientX;
+    };
+    strip.onpointermove = event => {
+      if (dragStart == null || !event.buttons || !event.isPrimary) return;
+      if (!strip.hasPointerCapture(event.pointerId)) {
+        if (Math.abs(event.clientX - dragStart) < 4) return;
+        strip.setPointerCapture(event.pointerId);
+      }
+      const rect = strip.getBoundingClientRect();
+      const index = Math.round((event.clientX - rect.left) / rect.width * (times.length - 1));
+      if (frame !== index) select(index);
+    };
+    strip.onpointerup = strip.onpointercancel = strip.onlostpointercapture = () => { dragStart = null; };
     indices.forEach((i,k) => {
       const chip = btn(suggestion?.frame === i ? '★' : '', '', () => select(i));
       chip.dataset.frame = i;
       chip.title = time(i);
       chip.setAttribute('aria-label', '查看 ' + time(i));
       chip.style.backgroundImage = 'url(data:image/jpeg;base64,' + data.strip + ')';
-      chip.style.backgroundSize = indices.length*100 + '% 100%';
+      chip.style.backgroundSize = indices.length*100 + '% auto';
       chip.style.backgroundPosition = (100*k/Math.max(1,indices.length-1)) + '% center';
-      chip.onpointerenter = e => {
-        if (e.pointerType === 'mouse' && !working) select(i);
-      };
       strip.append(chip);
     });
-    controls.append(btn('‹ 前一帧','wb-btn wb-btn-sm',()=>select(frame-1)),
+    controls.append(transport, btn('‹ 前一帧','wb-btn wb-btn-sm',()=>select(frame-1)),
       btn('后一帧 ›','wb-btn wb-btn-sm',()=>select(frame+1)),compare,apply);
     const quality = ['实况帧 ' + size.join(' × ')];
     if (data.original.length) {
       quality.unshift('原图 ' + data.original.join(' × '));
       if (size[0]*size[1] < data.original[0]*data.original[1]) quality.push('实况帧分辨率较低');
     } else quality.push('原图分辨率未知');
-    panel.append(preview, still, strip, slider, controls);
-    if (photoStatus(item) !== 'keep') panel.append(el('small','wb-live-warn',
-      '这张照片尚未保留。若要导出所选静图，请返回预览并选择「保留」。'));
+    apply.disabled = true;
+    panel.append(strip, slider, controls);
     if (suggestion) panel.append(btn('★ AI 推荐 ' + time(suggestion.frame) + ' · ' + suggestion.reason,
       'wb-moment-suggestion', () => select(suggestion.frame)));
-    panel.append(el('small','',quality.join(' · ')),
-      el('small','','保存为工作台静图。导出时生成 JPEG，完整实况另含原始照片和动态。保留状态不会改变。'));
-    select(chosen ?? suggestion?.frame ?? indices[Math.floor(indices.length/2)]);
+    const meta = el('small','wb-moment-quality',quality.join(' · '));
+    meta.title = '导出时生成 JPEG，完整实况另含原始照片和动态。';
+    heading.append(meta);
+    if (focusSuggestion && suggestion) select(suggestion.frame);
+    else if (video && !video.paused) playing();
+    else if (video && video.readyState) select(currentFrame());
+    else {
+      position(frame);
+      status.textContent = chosen == null ? '原始照片 · 拖动选帧' : '已选 ' + time(chosen);
+    }
   }
 
   function photoThumbUrl(item) {
@@ -668,6 +771,7 @@
   function openLightbox(photoList, startIndex, autoPlayLive = false, editMoment = false) {
     let idx = startIndex;
     let zoomed = false;
+    const momentCache = new Map();
     let preferLive = autoPlayLive;
     let muted = false;
     let swipe = null;
@@ -686,28 +790,17 @@
       zoomBtn.textContent = zoomed ? '还原比例' : '放大';
     });
     const liveToggleBtn = btn('▶ 播放实况', 'wb-btn wb-btn-sm', () => {
-      preferLive = !preferLive;
+      preferLive = !stage.querySelector('video');
+      const at = Number(body.querySelector('.wb-moments')?.dataset.seek || 0);
       drawSlide();
+      const player = stage.querySelector('video');
+      if (player && at) player.currentTime = at;
       dlg.focus();
     });
     const close = btn('×', 'wb-dlg-close', () => dlg.close());
     close.setAttribute('aria-label', '关闭');
     liveToggleBtn.title = '切换实况和静图 (L)';
-    const choose = btn('选择静图', 'wb-btn wb-btn-sm', () => {
-      if (body.querySelector('.wb-moments')) { drawSlide(); return; }
-      const item = currentItem();
-      stage.querySelector('video')?.pause();
-      const panel = el('section', 'wb-moments');
-      body.prepend(panel);
-      body.scrollTop = 0;
-      viewport.hidden = infoBar.hidden = foot.hidden = liveToggleBtn.hidden = zoomBtn.hidden = true;
-      choose.textContent = '返回预览';
-      momentPanel(panel, item, () => {
-        preferLive = false;
-        drawSlide();
-      }).catch(err => panel.append(el('p','wb-live-warn',err.message)));
-    });
-    headRight.append(liveToggleBtn, choose, zoomBtn, close);
+    headRight.append(liveToggleBtn, zoomBtn, close);
     head.append(titleEl, headRight);
 
     const body = el('div', 'wb-dlg-body');
@@ -773,15 +866,12 @@
       return freshMap.get(ref.id) || ref;
     }
 
-    function drawSlide() {
+    function drawSlide(showSaved = false) {
       body.querySelector('.wb-moments')?.remove();
-      viewport.hidden = infoBar.hidden = foot.hidden = false;
-      choose.textContent = '选择静图';
-      choose.hidden = !activeLivePair(currentItem()) && !currentItem().live_still;
       const item = currentItem();
       const hasLive = Boolean(activeLivePair(item));
       const coverUrl = photoThumbUrl(item);
-      const playingLive = preferLive && hasLive;
+      const playingLive = preferLive && hasLive && !showSaved;
       prev.hidden = idx === 0;
       next.hidden = idx === photoList.length - 1;
       tools.hidden = !hasLive;
@@ -795,7 +885,7 @@
         oldVideo.load();
       }
       zoomed = false;
-      stage.classList.remove('is-zoomed');
+      stage.classList.remove('is-zoomed', 'has-frame');
       zoomBtn.textContent = '放大';
       zoomBtn.hidden = playingLive || !coverUrl;
       liveToggleBtn.hidden = !hasLive;
@@ -830,6 +920,7 @@
         video.onplaying = () => { statusEl.hidden = true; };
         video.onended = () => {
           if (!stage.contains(video)) return;
+          if (!video.controls) return;
           setAction('▶ 重播实况', () => {
             statusEl.hidden = true;
             video.currentTime = 0;
@@ -868,6 +959,22 @@
         stage.append(el('span', 'wb-lb-status', item.live_cover_source === 'unavailable' ? '实况封面暂不可用' : '暂无预览'));
       }
 
+      dlg.classList.toggle('has-moments', hasLive);
+      if (hasLive || item.live_still) {
+        const panel = el('section', 'wb-moments');
+        panel.setAttribute('aria-label', '最佳瞬间');
+        viewport.after(panel);
+        const focusSuggestion = editMoment;
+        editMoment = false;
+        momentPanel(panel, item, stage, focusSuggestion, () => {
+          if (zoomed) zoomBtn.click();
+        }, () => {
+          drawSlide(true);
+        }, momentCache).catch(err => {
+          const status = panel.querySelector('[role=status]');
+          if (status) status.textContent = err.message;
+        });
+      }
       drawDetails();
     }
 
@@ -877,8 +984,9 @@
       const hasLive = Boolean(activeLivePair(item));
       const soundLost = hasLive && item.live_sound_keep && (st === 'discard' || item.live_mode === 'static');
       infoBar.replaceChildren();
+      if (hasLive && st !== 'keep') infoBar.append(el('span','wb-live-warn','当前照片未保留，设为静图不会改变保留状态。'));
       if (item.live_still) infoBar.append(el('strong','wb-lb-reason','已更换静图 · ' + (item.live_still.ms/1000).toFixed(3) + ' 秒'));
-      if (liveSuggestion(item)) infoBar.append(btn('★ AI 推荐 · ' + item.live_suggestion.reason, 'wb-moment-suggestion', () => choose.click()));
+
       if (item.reason) infoBar.append(el('span', 'wb-lb-reason', item.reason));
       if (hasLive && item.live_sound_advice) {
         infoBar.append(el('span', 'wb-lb-reason', '实况原声 · ' + item.live_sound_advice));
@@ -932,7 +1040,7 @@
     }
 
     dlg.addEventListener('keydown', (e) => {
-      if (viewport.hidden || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      if (e.target.matches('input[type=range]') || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
       const key = e.key.toLowerCase();
       if (key === 'arrowleft' || key === 'arrowright') {
         e.preventDefault();
@@ -949,13 +1057,14 @@
     document.body.append(dlg);
     dlg.onclose = () => {
       stage.querySelector('video')?.pause();
+      momentCache.clear();
       lightboxState = null;
       dlg.remove();
     };
     lightboxState = { dlg, drawSlide };
     dlg.showModal();
     drawSlide();
-    if (editMoment && !choose.hidden) choose.click();
+
     dlg.focus();
   }
 
