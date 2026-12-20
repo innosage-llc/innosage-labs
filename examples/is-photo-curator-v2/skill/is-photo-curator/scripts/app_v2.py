@@ -612,6 +612,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (OSError, ValueError, KeyError, RuntimeError) as e:
                 return self.respond(500, {'error': str(e)})
 
+        if path.startswith(base + 'live-still/'):
+            import live_covers
+            try:
+                target = live_covers.frame_path(path[len(base + 'live-still/'):])
+                if target.is_file() and journal.digest(target) == target.stem:
+                    return self.send_bytes(200, target.read_bytes(), 'image/jpeg')
+            except (ValueError, RuntimeError, OSError):
+                pass
+            return self.send_error(404)
         prefix = base + 'preview/'
         if path.startswith(prefix):
             name = path[len(prefix):]
@@ -639,7 +648,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'review-help', 'diagnostics', 'event-clip', 'event-progress', 'event-seen',
             'event-movie', 'library-export', 'feedback', 'selection', 'selection_batch',
             'hold', 'reset', 'strength', 'open_folder', 'live_mode', 'live_mode_all',
-            'burst_export', 'video_kind', 'cleanup', 'cleanup-undo',
+            'live_moments', 'live_still', 'burst_export', 'video_kind', 'cleanup', 'cleanup-undo',
         }
         if video_action is None and action not in allowed:
             return self.send_error(404)
@@ -651,6 +660,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 return self.send_error(400)
+
+            if action == 'live_moments':
+                import base64
+                import live_covers
+                items = {i['id']:i for i in journal.load(STATE)['items']}
+                photo = items[payload['id']]
+                v = live_covers.motion_for(items, photo, payload.get('motion'))
+                if 'frame' in payload:
+                    raw = live_covers.jpeg(v, [payload['frame']])
+                    return self.send_bytes(200, raw, 'image/jpeg')
+                info, strip = live_covers.samples(v)
+                original = ([photo['width'], photo['height']] if photo.get('width') and photo.get('height')
+                            else live_covers.dimensions(photo['path']))
+                return self.respond(200, dict(info, original=original,
+                    strip=base64.b64encode(strip).decode('ascii')))
 
             if action == 'review-help':
                 import review_help
@@ -747,7 +771,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     burst_gif.export(HERE, data, identifier)
                 return self.respond(200, {'path': 'burst-gif/' + identifier})
 
-            saving_photo = action in ('selection', 'selection_batch', 'hold', 'live_mode', 'live_mode_all', 'event-seen', 'event-progress')
+            saving_photo = action in ('live_still', 'selection', 'selection_batch', 'hold', 'live_mode', 'live_mode_all', 'event-seen', 'event-progress')
             with LOCK, operations.exclusive(STATE.parent, wait=saving_photo):
                 data = journal.load(STATE)
                 status = data['status']
@@ -858,6 +882,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     journal.save(STATE, data)
                     return self.respond(200, {'saved': True, 'count': changed})
 
+                if action == 'live_still' and status in ('awaiting_visual_review','adjusting'):
+                    import live_covers
+                    items = {i['id']:i for i in data['items']}
+                    photo = items.get(payload.get('id'))
+                    if not photo or 'frame' not in payload:
+                        raise ValueError('请选择照片和时间点。')
+                    live_covers.choose(items, photo, payload)
+                    journal.save(STATE, data)
+                    return self.respond(200, {'saved': True})
+
                 if action == 'reset' and status in ('awaiting_visual_review', 'adjusting'):
                     attach_live_advice(data)
                     for item in data['items']:
@@ -869,7 +903,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.respond(200, {'saved': True})
 
             return self.respond(409, {'error': '当前状态不可执行此操作。'})
-        except (ValueError, KeyError, RuntimeError, OSError) as exc:
+        except (ValueError, KeyError, RuntimeError, OSError, TypeError, subprocess.SubprocessError) as exc:
             return self.respond(409, {'error': str(exc)})
 
 

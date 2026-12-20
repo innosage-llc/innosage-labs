@@ -71,6 +71,11 @@ def _copy(tile, folder):
         stem += '_精选_%d-%d' % (round(tile['at']*1000), round(tile['end']*1000))
     entries = [(src, '.mp4' if cut else src.suffix, tile['_hash'], cut)]
     if tile.get('live'):
+        if tile.get('custom_still'):
+            original, original_hash = tile['_original']
+            original = _source(original, original_hash)
+            entries = [(original, original.suffix, original_hash, False),
+                       (src, '_最佳瞬间.jpg', tile['_hash'], False)]
         motion, digest = tile['_motion']
         paired = _source(motion, digest)
         entries.append((paired, paired.suffix, digest, False))
@@ -120,6 +125,20 @@ def _copy(tile, folder):
             move_verified(out, path, checksum, journal.digest)
             written += 1
     return written
+
+
+def protect_still(photo, motion_hash):
+    import live_covers
+    choice = photo['live_still']
+    if choice['motion'] != motion_hash:
+        raise ValueError('实况已改变，请重新确认静图。')
+    digest = choice['digest']
+    src = live_covers.frame_path(digest)
+    folder = TARGET / '最佳瞬间'
+    for directory in (TARGET, RECEIPTS, folder):
+        _folder(directory)
+    _copy(dict(_path=str(src), _hash=digest, video=False, name=photo['path'],
+               pick_key=photo['id'] + digest), folder)
 
 
 def _run(token, keys, by_event):

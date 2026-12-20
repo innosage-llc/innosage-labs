@@ -258,6 +258,9 @@ def main():
     context.add_argument('args', nargs=argparse.REMAINDER)
     feedback = sub.add_parser('feedback')
     feedback.add_argument('args', nargs=argparse.REMAINDER)
+    frames = sub.add_parser('live-moments')
+    frames.add_argument('number', type=int)
+    frames.add_argument('--suggest', nargs=3, metavar=('MOTION','FRAME','REASON'))
     batch = sub.add_parser('apply-review')
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
 
@@ -377,6 +380,8 @@ def dispatch(args, runtime):
             if args.criterion:
                 flags.extend(['--criterion', args.criterion])
         return curation(runtime, args.command, *flags)
+    if args.command == 'live-moments':
+        start(runtime, False, ensure_scan=False, quiet=True)
     if args.command == 'feedback':
         from feedback import main as review_feedback
         return review_feedback(runtime, args.args)
@@ -412,6 +417,8 @@ def dispatch(args, runtime):
         if not workflow.is_file():
             raise RuntimeError('请先启动选片台。')
         extra = [args.batch] if args.command == 'apply-review' else []
+        if args.command == 'live-moments':
+            extra = [str(args.number)] + (['--suggest', *args.suggest] if args.suggest else [])
         result = subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
         return reviewed(runtime, result) if args.command in ('apply-review', 'finish') else result
     return 0
