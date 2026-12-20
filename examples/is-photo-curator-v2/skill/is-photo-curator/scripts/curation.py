@@ -692,7 +692,19 @@ def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None)
                                         if c.get('preview_unavailable')]
         checkpoint(current)
     elif report.get('requirement') in ('video', 'visual', 'selection') and report.get('video'):
-        batches.prepare_video_evidence(report, lambda: checkpoint(current))
+        metrics = batches.prepare_video_evidence(report, lambda: checkpoint(current))
+        try:
+            video = report['video']
+            evidence = video.get('evidence', {})
+            clip = current.get('clip') or {}
+            if clip.get('number') and not clip.get('example'):
+                diagnostics.append(HERE, current, phase='videos', action='evidence',
+                    clip=clip['number'], **(metrics or {}),
+                    sheets=sum(bool(v) for k,v in evidence.items() if k.endswith('_image')),
+                    evidence_frames=sum(len(v) for k,v in evidence.items() if k.endswith('_frames')),
+                    evidence_bytes=len(json.dumps(evidence, ensure_ascii=False).encode()))
+        except Exception:
+            pass  # Optional metrics cannot block a claim.
         checkpoint(current)
     publish(current)
     return report

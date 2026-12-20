@@ -190,6 +190,10 @@ def prepare_video_evidence(report, checkpoint):
                     )
                     break
     video['evidence'] = evidence
+    analysis = item.get('analysis') or {}
+    return dict(source_ms=round(analysis['duration']*1000) if analysis.get('duration') else None,
+        size_bytes=item.get('size'), sampled_frames=len(analysis.get('frames') or []),
+        **{k:analysis.get(k) for k in ('codec','width','height')})
 
 
 def clip_sheets(report, checkpoint):

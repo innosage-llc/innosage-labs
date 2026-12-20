@@ -708,7 +708,24 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
       d.lastChild.replaceChildren();
       // Long runs keep the individual action rows out of the collapsed DOM.
       d.ontoggle=()=>{
-        if(d.open&&!d.lastChild.childElementCount)steps(d.lastChild,records,finished);
+        if(!d.open||d.lastChild.childElementCount)return;
+        const v=state.video_history?.[id];
+        const review=records.filter(([key])=>key.startsWith('videos/'));
+        if(!v||!review.length||Math.abs(sum(review)*1000-v.review_ms)>500){
+          steps(d.lastChild,records,finished);
+          return;
+        }
+        steps(d.lastChild,records.filter(([key])=>!key.startsWith('videos/')),finished);
+        const metric=(label,value)=>{
+          const line=node(d.lastChild,'div','pc-operation');
+          node(line,'span','').textContent=label;
+          node(line,'span','').textContent=value;
+        };
+        metric('复核 · 本地命令',itemTime(v.local_ms/1000));
+        if(v.retry_wait_ms)metric('失败后至再次提交',itemTime(v.retry_wait_ms/1000));
+        metric('复核 · 未归因时间',itemTime(v.unexplained_ms/1000));
+        metric('提交次数',String(v.attempts));
+        node(d.lastChild,'small','').textContent='未归因时间可能包含模型处理或等待，无法单独计量。';
       };
       d.ontoggle();
     }

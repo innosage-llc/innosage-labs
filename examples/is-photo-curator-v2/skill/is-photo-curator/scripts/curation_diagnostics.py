@@ -16,13 +16,19 @@ DESKS = ('unified', 'events')
 ROWS = ('scan','poster','preview','sound','photos','videos','events')
 STAGES = set(('check probe scene frames skim play verify reuse display visual moments compare '
               'context speech ambient checked failed review inspect confirm sound takes general '
-              'video selection overview').split())
+              'video selection overview evidence').split())
 COMMANDS = set(('working curate curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
                 'finish cleanup video-review video-context video-grids event-plan grids group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())
 FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review',*STATES,'unknown'),
           'action': STAGES, 'command': COMMANDS, 'requirement': tuple(ACTIONS), 'outcome': ('started','ok','error','pending','version_mismatch')}
 METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','batch','claimed','submitted','started_ms')
+HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms')
+SOURCE = ('source_ms','width','height','size_bytes','sampled_frames','sheets','evidence_bytes','evidence_frames')
+METRICS += HOST + SOURCE + ('round','exit_code')
+FIELDS.update(codec=('h264','hevc','vp9','av1','mpeg4','prores','mjpeg'),
+              effort=('minimal','low','medium','high','xhigh'),
+              model=('gpt-5','gpt-5.1','gpt-5.2','gpt-5.3-codex','gpt-5.4','gemini-3-pro','gemini-3-flash'))
 LIMIT = 512 * 1024
 
 
@@ -47,6 +53,7 @@ def append(runtime, state, **fields):
     run = state.get('run')
     if not isinstance(run,str) or not re.fullmatch('[a-zA-Z0-9]{1,64}',run):
         return
+    fields['round'] = state.get('timing_round', 1)
     row = safe_event(dict(fields,status=state.get('status'),desk=state.get('desk'),
                           elapsed_ms=elapsed(state)))
     line = json.dumps(dict(row, run=run), separators=(',',':')).encode()+b'\n'
@@ -75,7 +82,7 @@ def transition(runtime, state, key, now):
         return
     state['last_operation'] = marker
     state['operation_at'] = now
-    append(runtime,state,phase=phase,action=action or 'general',clip=clip.get('number'),
+    append(runtime,state,phase=phase,action=action or 'general',clip=None if clip.get('example') else clip.get('number'),
            done=row.get('done'),total=row.get('total'),failed=row.get('failed'),
            pending=pending,batch=len(state.get('working',[])),
            claimed=state.get('claimed'),submitted=state.get('submitted'),
@@ -90,12 +97,20 @@ def command(runtime, name, start, result, mismatch=False, expected=None):
         if expected and state.get('run') != expected:
             return
         if result is None:
-            append(runtime,state,command=name,outcome='started')
+            host = {}
+            if name == 'curation-submit':
+                try:
+                    raw = json.loads(os.getenv('PC_HOST_METRICS','')[:2048])
+                    if isinstance(raw, dict):
+                        host = {k:raw.get(k) for k in (*HOST,'model','effort')}
+                except (ValueError, RecursionError):
+                    pass
+            append(runtime,state,command=name,outcome='started',**host)
             return
         duration=int((time.monotonic()-start)*1000)
         outcome = 'version_mismatch' if mismatch else 'ok' if result == 0 else (
             'pending' if name in ('curation-step','open-curated') and result == 2 else 'error')
-        append(runtime,state,command=name,outcome=outcome,
+        append(runtime,state,command=name,outcome=outcome,exit_code=result,
                started_ms=max(0,elapsed(state)-duration),duration_ms=duration,pending=sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values()))
     except Exception:
         pass  # Optional telemetry must never change the launcher result.
@@ -137,6 +152,124 @@ def ffmpeg_version(runtime):
             except (OSError,subprocess.SubprocessError):
                 break
     return 'unknown'
+
+
+def video_performance(events, state):
+    """Attribute commands only inside observed single-video review windows."""
+    rows = {}
+    def item(key):
+        return rows.setdefault(key, dict(subject=key, review_ms=0, local_ms=0,
+            retry_wait_ms=0, attempts=0, errors=[], commands=[], preview_ms=0, audio_ms=0,
+            **dict.fromkeys((*HOST,*SOURCE,'codec','model','effort'), 'unknown')))
+
+    active = retry = attempt = None
+    for e in events:
+        now = e.get('elapsed_ms')
+        if now is None:
+            continue
+        if 'phase' in e:
+            key = 'video:' + str(e['clip']) if e.get('clip') else None
+            if key and e.get('round',1)>1:
+                key += ':' + str(e['round'])
+            if e.get('action') == 'evidence':
+                if key:
+                    item(key).update({k:e[k] for k in (*SOURCE,'codec') if k in e})
+                continue
+            target = key if e['phase']=='videos' else None
+            if active and active != target:
+                r = item(active)
+                r['review_ms'] += max(0,now-start)
+                if attempt is not None:
+                    r['local_ms'] += max(0,now-max(covered,attempt))
+                    r['commands'].append(dict(command='curation-submit',started_ms=attempt,
+                        duration_ms=max(0,now-attempt),outcome='window_end'))
+            if target != active:
+                active, start, retry, attempt = target, now, None, None
+                covered = now
+            continue
+        if not active or 'command' not in e:
+            continue
+        r = item(active)
+        submit = e['command']=='curation-submit'
+        if e.get('outcome')=='started':
+            if submit:
+                r['attempts'] += 1
+                if retry is not None:
+                    r['retry_wait_ms'] += max(0,now-retry)
+                    retry = None
+                attempt = now
+                r.update({k:e[k] for k in (*HOST,'model','effort') if k in e})
+            continue
+        begin = e.get('started_ms',now)
+        if begin < start:
+            continue  # Previous submission also prepared this claim.
+        r['commands'].append({k:e[k] for k in ('command','started_ms','duration_ms','outcome','exit_code') if k in e})
+        if e.get('outcome') in ('error','version_mismatch'):
+            r['errors'].append(e['command']+'_'+e['outcome'])
+            if submit:
+                retry = now
+        if submit:
+            attempt = None
+        if retry is None or retry == now:
+            r['local_ms'] += max(0,now-max(begin,covered))
+        covered = max(covered,now)
+
+    for interval in (state.get('timing') or {}).get('intervals',[]):
+        if not isinstance(interval,list) or len(interval)!=3:
+            continue
+        key,stage,seconds = interval
+        if not re.fullmatch(r'video:[0-9]{1,8}(?::[0-9]{1,8})?',str(key)):
+            continue
+        if type(seconds) not in (int,float) or not 0<=seconds<10**8:
+            continue
+        field = {'preview':'preview_ms','sound':'audio_ms'}.get(str(stage).split('/')[0])
+        if field:
+            item(key)[field] += round(seconds*1000)
+    cumulative = 0
+    for key,r in rows.items():
+        if number(r['evidence_bytes']):
+            cumulative += r['evidence_bytes']
+        r['observed_evidence_bytes_total'] = cumulative
+        r['complete'] = key != active and r['review_ms']>0
+        r['unexplained_ms'] = max(0,r['review_ms']-r['local_ms']-r['retry_wait_ms']) if r['complete'] else None
+    return rows
+
+
+def performance_report(rows):
+    import statistics
+    times = [r['review_ms'] for r in rows.values() if r['complete']]
+    median = statistics.median(times) if times else None
+    findings = []
+    for key,r in rows.items():
+        flags = []
+        if r['retry_wait_ms']:
+            flags.append('RETRY_WAIT')
+        if len(r['errors'])>=2:
+            flags.append('REPEATED_ERRORS')
+        if r['complete'] and len(times)>=3 and r['review_ms']>=1.5*median:
+            flags.append('SLOW_VIDEO')
+        if (r['unexplained_ms'] or 0)>=30000:
+            flags.append('UNEXPLAINED_GAP')
+        if number(r['context_tokens']) and number(r['context_limit']) and r['context_limit'] and r['context_tokens']>=.8*r['context_limit']:
+            flags.append('HIGH_CONTEXT_USAGE')
+        if number(r['compactions']) and r['compactions']:
+            flags.append('COMPACTION_REPORTED')
+        if flags:
+            findings.append(dict(subject=key,flags=flags))
+    return dict(median_review_ms=median, findings=findings,
+        retry_wait_ms=sum(r['retry_wait_ms'] for r in rows.values()),
+        context_samples=sum(number(r['context_tokens']) for r in rows.values()),
+        repeated_errors=sorted({err for r in rows.values() for err in r['errors']
+            if sum(x['errors'].count(err) for x in rows.values())>=2}))
+
+
+def video_history(runtime,state):
+    try:
+        rows = video_performance(history(runtime,state),state)
+        return {k:{f:r[f] for f in ('attempts','local_ms','retry_wait_ms','unexplained_ms','review_ms')}
+                for k,r in rows.items() if r['complete']}
+    except (OSError,ValueError,TypeError,AttributeError):
+        return {}
 
 
 def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
@@ -256,13 +389,20 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
               '\n\nTimes are relative to launch. Browser ages are seconds before export. '
               'The trace is bounded and may be incomplete. Commands show local operations only. '
               'Silence cannot prove that a model stopped. Browser events require a browser export.\n')
+    videos = video_performance(events,state)
+    performance = performance_report(videos)
+    readme += ("\nvideo-performance.jsonl uses milliseconds. Only complete review windows support attribution. "
+               "Retry wait includes intervening work. Unexplained time is not inference time. "
+               "Zero preparation time means no observed interval. Evidence bytes measure JSON, not tokens or image data. "
+               "Compare slow clips (>=1.5x median, minimum 3) with similar sources. Check repeated errors before retrying. "
+               "For gaps >=30s compare host latency and compactions. Context >=80% is a signal, not proof of slowdown.\n")
     stream = io.BytesIO()
     with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('README.md',readme)
-        for name,data in [('diagnosis',dict(schema=2,codes=codes,advice=advice)),('environment',env),
+        for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice)),('environment',env),
                           ('run-summary',summary),('pending-work',pending),('timing-report',totals)]:
             archive.writestr(name+'.json',json.dumps(data,indent=2))
-        for name,rows in [('execution-timeline',events),('agent-operations',agent),
+        for name,rows in [('video-performance',videos.values()),('execution-timeline',events),('agent-operations',agent),
                           ('browser-events',browser),('media-processing',media),('errors',errors)]:
             archive.writestr(name+'.jsonl',''.join(json.dumps(row)+'\n' for row in rows))
     return stream.getvalue()
