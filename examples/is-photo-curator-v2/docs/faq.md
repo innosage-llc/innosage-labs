@@ -88,7 +88,7 @@ This collapses `write_file(b1.json)` + `run_command(curation-submit ...)` into *
 
 ### Q7. How do I enable sound analysis?
 
-Open **声音能力** and copy the setup prompt to Codex. Send it to install missing local components. Return to the panel or choose **重新检查**. **部分就绪** means one model is available. Enable **本文件夹声音分析** to include sound and time-coded text in future AI review. Choose **补充声音分析** to fill missing results now. With sound off you can still play clips, import SRT/VTT and search saved subtitles. See the [product journeys](product-promises.md).
+Open **声音能力**, try the synthetic example and copy the setup prompt to Codex. Send it to install missing local components. Return to the panel or expand the device details and choose **重新检查**. If setup is in progress, let it finish. **尚未验证** means the result is unknown. **部分就绪** means one model is available. Enable **本文件夹声音分析** to include sound and time-coded text in future AI review. Choose **补充声音分析** to fill missing results now. With sound off you can still play clips, import SRT/VTT and search saved subtitles. See the [product journeys](product-promises.md).
 
 ---
 

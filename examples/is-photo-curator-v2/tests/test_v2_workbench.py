@@ -55,7 +55,7 @@ def load_runtime_modules(runtime_dir):
     module_names = [
         'platform_io', 'journal', 'operations', 'portable_images', 'burst_gif',
         'scan', 'cleanup', 'highlights', 'event_desk', 'video_review',
-        'qwen_local', 'video_speech', 'video_ambience', 'video_context', 'video_analysis', 'video_segments', 'video_screen',
+        'audio_setup', 'qwen_local', 'video_speech', 'video_ambience', 'video_context', 'video_analysis', 'video_segments', 'video_screen',
         'video_jobs', 'video_progress', 'preview_media', 'live_preview',
         'live_covers', 'merge_review', 'workflow', 'feedback', 'review_help',
         'curation', 'curation_control', 'curation_batch', 'curation_diagnostics',
@@ -256,6 +256,10 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             with urllib.request.urlopen(base_url + '?tab=curate', timeout=5) as r:
                 html = r.read().decode('utf-8')
             self.assertIn('workbench.js', html)
+            self.assertIn('sound-panel.js', html)
+            with urllib.request.urlopen(base_url + 'sound-example.wav', timeout=5) as r:
+                self.assertEqual(r.headers.get_content_type(), 'audio/wav')
+                self.assertEqual(r.read(4), b'RIFF')
             self.assertIn('精选素材库', html)
             self.assertIn('innosage-mark.png', html)
             self.assertIn('window.closeDeskMenus', html)
@@ -428,6 +432,40 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             self.assertEqual(ambient.call_count, 2)
             self.assertEqual([c['text'] for c in vc._cached_live((photo, motion))['cues']], ['生日快乐','笑声'])
         self.assertEqual(path.read_bytes(), before)
+
+    def test_sound_setup_distinguishes_progress_from_failure(self):
+        import audio_setup
+        import qwen_local
+        import video_context as vc
+        import video_speech
+        import video_ambience
+        from unittest.mock import patch
+        home = self.root / 'device'
+        with patch.object(video_speech, '_home', return_value=home), patch.object(video_speech, '_cli', return_value=None), \
+                patch.object(vc, '_speech_ready', return_value=False), patch.object(video_ambience, '_WEIGHTS', home / 'ambient.onnx'):
+            self.assertEqual(vc.capabilities()['speech_status'], 'unavailable')
+            self.assertFalse(home.exists())
+            qwen_local.location(home).mkdir(parents=True)
+            self.assertEqual(vc.capabilities()['speech_status'], 'unverified')
+            with self.assertRaisesRegex(RuntimeError, 'model check'):
+                with audio_setup.track(home, 'speech') as verify:
+                    self.assertEqual(vc.capabilities()['speech_status'], 'installing')
+                    with self.assertRaises(BlockingIOError):
+                        with audio_setup.track(home, 'speech'):
+                            self.fail('concurrent installation')
+                    verify()
+                    self.assertEqual(vc.capabilities()['speech_status'], 'verifying')
+                    raise RuntimeError('model check')
+            self.assertEqual(vc.capabilities()['speech_status'], 'failed')
+            with audio_setup.track(home, 'speech') as verify:
+                self.assertEqual(vc.capabilities()['speech_status'], 'installing')
+                verify()
+            self.assertIsNone(audio_setup.phase(home, 'speech'))
+            with self.assertRaises(KeyboardInterrupt):
+                with audio_setup.track(home, 'ambient'):
+                    self.assertEqual(vc.capabilities()['ambient_status'], 'installing')
+                    raise KeyboardInterrupt
+            self.assertEqual(vc.capabilities()['ambient_status'], 'unverified')
 
     def test_audio_capability_matrix_and_partial_coverage(self):
         from unittest.mock import patch

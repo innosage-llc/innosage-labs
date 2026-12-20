@@ -94,21 +94,33 @@ def capabilities():
     import video_ambience
     import video_speech
     import qwen_local
-    speech = _speech_ready()
+    import audio_setup
+    home = video_speech._home()
+    speech_phase = audio_setup.phase(home, 'speech')
+    ambient_phase = audio_setup.phase(home, 'ambient')
+    active = ('installing', 'verifying')
+    speech = speech_phase not in active and _speech_ready()
     engine = video_speech._runtime() if speech else None
-    ambient = 'unavailable'
-    try:
-        if video_ambience._WEIGHTS.is_file():
-            video_ambience._session()
-            ambient = 'ready'
-    except Exception:
-        ambient = 'failed'
-    media = all(shutil.which(tool) for tool in ('ffmpeg', 'ffprobe'))
+    if speech:
+        speech_phase = 'ready'
+    elif not speech_phase:
+        # Partial files from a legacy installer have no verified outcome.
+        partial = (qwen_local.location(home).exists() or video_speech._cli() or
+                   (home / video_speech._MODEL).exists())
+        speech_phase = 'unverified' if partial else 'unavailable'
+    if ambient_phase not in active:
+        try:
+            if video_ambience._WEIGHTS.is_file():
+                video_ambience._session()
+                ambient_phase = 'ready'
+        except Exception:
+            ambient_phase = 'failed'
+    missing = [tool for tool in ('ffmpeg', 'ffprobe') if not shutil.which(tool)]
     return dict(engine=engine[0] if engine else '', preferred='Qwen3-ASR' if qwen_local.APPLE else 'Whisper',
-                speech_incomplete=bool(not speech and (qwen_local.location(video_speech._home()).exists()
-                                       or video_speech._cli() or (video_speech._home()/video_speech._MODEL).exists())),
-                speech_ready=speech, ambient_ready=ambient == 'ready', ambient_status=ambient,
-                media_ready=media, ready=media and speech and ambient == 'ready')
+                device='Mac' if sys.platform == 'darwin' else 'Windows' if sys.platform == 'win32' else '本机',
+                speech_status=speech_phase, speech_ready=speech, ambient_ready=ambient_phase == 'ready',
+                ambient_status=ambient_phase or 'unavailable', missing_media=', '.join(missing),
+                media_ready=not missing, ready=not missing and speech and ambient_phase == 'ready')
 
 
 def needs_audio(entry, caps):

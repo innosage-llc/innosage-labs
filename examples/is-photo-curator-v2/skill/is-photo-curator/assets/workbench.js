@@ -503,7 +503,7 @@
       const libCount = model.counts?.library_count ?? model.counts?.keep ?? 0;
       libCountEl.textContent = String(libCount);
       const audio = model.audio || {};
-      const label = audioLabel(audio);
+      const label = model.audio ? window.soundPanel.label(audio) : '';
       audioBtn.disabled = !model.audio;
       audioBtn.classList.toggle('is-ready', !!audio.ready);
       audioBtn.querySelector('.wb-audio-label').textContent = '声音能力' + (label ? ' · ' + label : '');
@@ -559,166 +559,226 @@
   }
 
   // ── Audio Capability Discovery Modal ──
-  function audioLabel(a) {
-    if (!a.media_ready || a.speech_incomplete || a.ambient_status === 'failed') return '需要修复';
-    if (a.ready) return '已就绪';
-    return a.speech_ready || a.ambient_ready ? '部分就绪' : '';
-  }
-
   function openAudioModal() {
     let audio = model?.audio;
     if (!audio || document.querySelector('.wb-audio-dialog')) return;
+    const sound = window.soundPanel;
     const dlg = el('dialog', 'wb-dialog wb-audio-dialog');
     dlg.setAttribute('aria-label', '声音能力');
     const head = el('div', 'wb-dlg-head');
     const title = el('h2');
+    title.setAttribute('aria-live', 'polite');
     const close = btn('×', 'wb-dlg-close', () => dlg.close());
     close.setAttribute('aria-label', '关闭');
     head.append(title, close);
     const body = el('div', 'wb-dlg-body');
     const intro = el('div', 'wb-audio-group');
-    intro.append(el('strong', '', '有些回忆，藏在声音里。'),
-      el('p', '', '搜一句「生日快乐」就能跳回那一刻。笑声、掌声等线索也能提醒你，哪些实况照片值得保留原声。'));
-    const device = el('div', 'wb-audio-group');
-    const details = el('details', 'wb-audio-group');
-    const summary = el('summary', '', '组件与下载详情');
-    const message = el('div', 'wb-reassure');
+    const demo = sound.example(el, btn, base + 'sound-example.wav');
+    intro.id = 'wb-sound-example';
+    const reveal = btn('试听示例', 'wb-btn wb-btn-subtle', () => {
+      intro.hidden = !intro.hidden;
+      if (intro.hidden) demo.stop();
+      reveal.textContent = intro.hidden ? '试听示例' : '收起示例';
+      reveal.setAttribute('aria-expanded', String(!intro.hidden));
+      body.scrollTop = 0;
+    });
+    reveal.setAttribute('aria-controls', intro.id);
+    reveal.setAttribute('aria-expanded', 'false');
+    head.insertBefore(reveal, close);
+    intro.append(el('h3', '', '搜一句话，跳回那一刻'),
+      el('p', '', '在视频里找对白，也能用笑声、掌声判断哪些实况值得留原声。'), demo.figure);
+    const actions = el('div', 'wb-audio-actions');
+    const hint = el('p', 'wb-sound-hint');
+    const message = el('div', 'wb-sound-hint');
     message.setAttribute('role', 'status');
-    const fallback = el('textarea');
-    fallback.readOnly = true;
-    fallback.hidden = true;
-    fallback.setAttribute('aria-label', '手动复制给 Codex 的指令');
-    const copy = async (scope) => {
-      const prompt = '请使用 is-photo-curator v2 检查本机声音能力，只安装或修复缺失的' + scope +
-        '。优先支持英语和中文普通话。Apple 芯片 Mac 优先使用本机 Qwen3-ASR 1.7B 和时间对齐模型，Windows 使用多语种 Whisper。' +
-        '保留可用组件，完成后验证并报告各项状态和返回选片台的方法。不要扫描素材、上传录音、启动分析或更改文件夹设置。';
-      fallback.hidden = true;
-      try {
-        await navigator.clipboard.writeText(prompt);
-        message.textContent = '已复制。粘贴到 Codex 并发送，完成后回到这里自动检查。';
-      } catch {
-        fallback.value = prompt;
-        fallback.hidden = false;
-        fallback.select();
-        message.textContent = '请手动复制下方指令并发送给 Codex，完成后回到这里。';
-      }
-    };
-    const install = btn('', 'wb-btn wb-btn-primary', () => copy('声音组件（对白、环境声及必要的媒体工具）'));
+    const details = el('details', 'wb-audio-group');
+    const summary = el('summary');
+    const config = el('div');
+    const prompt = el('textarea');
+    prompt.readOnly = true;
+    prompt.rows = 5;
+    prompt.setAttribute('aria-label', '发给 Codex 的完整指令');
+    const report = el('details', 'wb-audio-group');
     const folder = el('section', 'wb-audio-folder');
     const label = el('label');
     const toggle = el('input');
     toggle.type = 'checkbox';
     toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-describedby', 'wb-sound-privacy');
     label.append('本文件夹声音分析', toggle);
-    folder.append(label, el('p', '', '开启后，视频、录屏和实况照片的声音在本机分析。AI 复核时可读取对白、字幕和声音标签。关闭后保留已有结果，仍可回放。'));
-    const report = el('div', 'wb-audio-group');
-    const actions = el('div', 'wb-audio-actions');
-    const foot = el('div', 'wb-dlg-foot');
-    const recheck = btn('重新检查', 'wb-btn', () => check(true));
-    foot.append(recheck, btn('完成', 'wb-btn wb-btn-primary', () => dlg.close()));
-    body.append(intro, device, install, message, fallback, details, folder, actions, report);
-    dlg.append(head, body, foot);
+    const privacy = el('p', '', '本机分析。开启后，AI 复核可读取对白、字幕和声音标签。');
+    privacy.id = 'wb-sound-privacy';
+    folder.append(label, privacy);
+    let checking = false, saving = false, changed = false, timer, version = 0;
+    const recheck = btn('重新检查', 'wb-btn wb-btn-sm', () => check(true));
+    details.addEventListener('toggle', () => {
+      if (details.open && document.activeElement !== prompt) {
+        details.scrollIntoView({block:'nearest'});
+      }
+    });
+    const copy = async (part) => {
+      if (part !== 'current') prompt.value = sound.plan(audio).prompt(part);
+      try {
+        await navigator.clipboard.writeText(prompt.value);
+        message.textContent = '已复制。粘贴到 Codex 并发送，返回后会自动检查。';
+      } catch {
+        details.open = true;
+        prompt.focus();
+        prompt.select();
+        message.textContent = '请手动复制已选中的指令，粘贴到 Codex 并发送。';
+      }
+    };
+    details.append(summary, config, el('strong', '', '发给 Codex 的完整指令'), prompt,
+      btn('复制上方指令', 'wb-btn wb-btn-sm', () => copy('current')),
+      el('p', '', '安装不会自动分析素材或更改文件夹设置。关闭分析后仍可回放和搜索已有结果。'),
+      recheck);
+    body.append(intro, actions, hint, message, details, report, folder);
+    dlg.append(head, body);
     document.body.append(dlg);
-    let checking = false, saving = false, changed = false;
-    const draw = () => {
-      const status = audioLabel(audio);
-      title.textContent = '声音能力 · ' + (status || '可选');
-      toggle.checked = audio.enabled;
-      toggle.disabled = !!(saving || model.curating || updatingPreviews);
-      const speech = audio.speech_ready ? audio.engine || '已配置' : audio.speech_incomplete ? '安装不完整' : '未安装';
-      const ambient = audio.ambient_ready ? '已就绪' : audio.ambient_status === 'failed' ? '加载失败' : '未安装';
-      device.replaceChildren(el('strong', '', '本机设备'), el('p', '', '对白识别 · ' + speech + '　环境声 · ' + ambient));
-      if (!audio.media_ready) device.append(el('p', '', '缺少 FFmpeg 或 ffprobe，需先修复媒体工具。'));
-      install.hidden = audio.ready;
-      install.textContent = '复制' + (status === '需要修复' ? '修复' : status ? '补装' : '安装') + '指令给 Codex';
-      const size = audio.preferred === 'Qwen3-ASR' ? 'Qwen3-ASR 1.7B 和时间对齐模型，约 6.5 GB，另需运行环境' : '多语种 Whisper，模型约 148 MB';
-      details.replaceChildren(summary, el('p', '', '每台设备只需配置一次。仅发送指令后才会下载安装。未安装也能选片和导入 SRT / VTT 字幕。'));
-      if (!audio.speech_ready) details.append(el('p', '', '英语和普通话转写 · ' + size),
-        btn('仅复制对白安装指令', 'wb-btn wb-btn-sm', () => copy('对白识别组件')));
-      if (!audio.ambient_ready) details.append(el('p', '', '环境声识别 · YAMNet 和本机运行环境'),
-        btn('仅复制环境声安装指令', 'wb-btn wb-btn-sm', () => copy('环境声识别组件')));
-      if (!audio.speech_ready && audio.preferred === 'Qwen3-ASR') device.append(el('p', '', '英语和普通话 · Qwen 本机模型约 6.5 GB，另需运行环境。'));
-      report.replaceChildren();
+
+    function browse(live) {
+      dlg.close();
+      Object.assign(ui, {tab:'curate', media:live ? 'photos' : 'all', eventKey:null, group:'time',
+        status:'all', search:'', smart:new Set(live ? ['live_sound'] : [])});
+      writeUrl(true);
+      render();
+      if (!live) main.querySelector('.wb-search')?.focus();
+    }
+    async function fill(e) {
+      e.currentTarget.disabled = true;
+      saving = toggle.disabled = true;
+      version++;
+      try {
+        const job = await postJson('audio-fill');
+        if (!job) throw Error('正在保存，请稍后重试。');
+        dlg.close();
+        updateVideoPreviews(job);
+      } catch (err) { saving = false; message.textContent = err.message; draw(); }
+    }
+    function draw() {
+      const a = audio;
+      const plan = sound.plan(a);
+      const waiting = sound.busy(a);
+      const pending = a.videos.pending + a.live.pending;
+      const results = a.videos.cues + a.live.cues;
+      const total = a.videos.total + a.live.total;
+      const hasReport = results || [a.videos,a.live].some(group => ['speech','ambient'].some(channel =>
+        ['ready','silent','no_audio','no_speech','failed','imported'].some(k => group[channel][k])));
+      const focus = document.activeElement;
+      const inReport = report.contains(focus);
+      const restore = actions.contains(focus) || config.contains(focus) || inReport ||
+        (intro.contains(focus) && (a.ready || hasReport));
+      title.textContent = '声音能力' + (plan.status ? ' · ' + plan.status : '');
+      toggle.checked = a.enabled;
+      toggle.disabled = !!(saving || model.curating || updatingPreviews || model.video?.preparation?.active);
+      reveal.hidden = !(a.ready || hasReport);
+      intro.hidden = !reveal.hidden && reveal.getAttribute('aria-expanded') !== 'true';
+      if (intro.hidden) demo.stop();
       actions.replaceChildren();
+      let primary = false;
+      const offer = (text, run, promote = true) => {
+        const prominent = promote && !primary;
+        actions.append(btn(text, prominent ? 'wb-btn wb-btn-primary' : 'wb-btn wb-btn-sm', run));
+        primary ||= prominent;
+      };
+      hint.textContent = '';
+      if (waiting) {
+        const phases = {installing:'正在安装', verifying:'正在验证'};
+        const channel = [a.speech_status, a.ambient_status].map((phase,i) =>
+          phases[phase] ? phases[phase] + (i ? '环境声识别' : '对白识别') : '').filter(Boolean);
+        if (a.ambient_ready) channel.push('环境声已可用');
+        if (a.speech_ready) channel.push('对白已可用');
+        actions.append(el('strong', 'wb-sound-progress', channel.join(' · ')));
+        hint.textContent = plan.hint;
+      } else if (!a.ready) {
+        offer(plan.copyLabel, () => copy());
+        hint.textContent = plan.hint;
+      }
+      if (!waiting && pending && a.enabled && !toggle.disabled) {
+        offer('补充声音分析 · ' + pending + ' 项', fill);
+        if (a.ready) hint.textContent = '只补充缺失的声音线索，保留已有选择和字幕。';
+      }
+      if (a.videos.cues) offer('搜索声音线索', () => browse(false));
+      if (a.live.listen || a.live.protected) offer('查看实况原声建议', () => browse(true));
+      if (a.ready && !actions.children.length) {
+        hint.textContent = !total ? '此文件夹暂无视频或实况照片。' : toggle.disabled ? '当前任务结束后可继续。' :
+          !a.enabled ? '开启本文件夹声音分析后，可以补充声音线索。' :
+          a.live.cues ? '实况声音线索已保存。用菜单 1 复核后可查看建议。' : '暂无可补充的声音线索。';
+      }
+      summary.textContent = (a.device === '本机' ? '本机' : '这台 ' + a.device + ' ') + '的配置与指令';
+      const names = {installing:'安装中', verifying:'验证中', failed:'安装或验证失败', ready:'已就绪',
+        unverified:'尚未验证', unavailable:'未安装'};
+      config.replaceChildren();
+      const row = (name, state, description) => {
+        const line = el('div', 'wb-sound-row');
+        line.append(el('strong','',name), el('span','',state));
+        config.append(line);
+        if (description) config.append(el('p','',description));
+      };
+      row('对白识别', names[a.speech_status], a.speech_ready ? a.engine :
+        '英语和普通话 · ' + plan.stack + '，完整模型' + plan.size + '，另需运行环境。');
+      row('环境声识别', names[a.ambient_status], 'YAMNet · 标记可能的笑声和掌声，方便回听确认。');
+      row('视频与音轨读取', a.media_ready ? 'FFmpeg / ffprobe 已就绪' : '缺少 ' + a.missing_media);
+      if (!waiting && !a.ready && (plan.status === '尚未验证' || (!a.speech_ready && !a.ambient_ready) || !a.media_ready)) {
+        for (const [part, ready] of [['对白识别', a.speech_ready], ['环境声识别', a.ambient_ready]]) {
+          if (!ready) config.append(btn('仅复制' + part + '安装指令', 'wb-btn wb-btn-sm', () => copy(part)));
+        }
+      }
+      prompt.value = plan.prompt();
+      report.hidden = !hasReport;
+      report.replaceChildren(el('summary', '', results ? '已找到 ' + results + ' 条声音线索' : '查看分析结果'));
       const labels = {ready:'已完成', no_audio:'无音轨', no_speech:'未识别到对白', silent:'静音',
         unavailable:'分析时未配置', failed:'失败', skipped:'已跳过', imported:'已导入字幕', not_run:'未分析'};
-      let pending = 0;
-      for (const [name, group] of [['视频和录屏', audio.videos], ['实况照片', audio.live]]) {
-        if (!group?.total) continue;
-        pending += group.pending;
-        const section = el('section', 'wb-audio-group');
-        section.append(el('strong', '', name + ' · ' + group.total + ' 项 · ' + group.cues + ' 条声音线索'));
+      for (const [name, group] of [['视频和录屏',a.videos], ['实况照片',a.live]]) {
+        if (!group.total) continue;
+        report.append(el('strong', '', name + ' · ' + group.total + ' 项'));
         for (const [channel, counts] of [['对白', group.speech], ['环境声', group.ambient]]) {
-          section.append(el('p', '', channel + '　' + Object.entries(counts).map(([k,n]) => (labels[k] || '未知') + ' ' + n).join(' · ')));
+          report.append(el('p', '', channel + '　' + Object.entries(counts).map(([k,n]) => (labels[k] || '未知') + ' ' + n).join(' · ')));
         }
-        if (group === audio.live) section.append(el('p', '', '建议保留完整实况 ' + group.protected + ' · 建议试听 ' + group.listen));
-        report.append(section);
       }
-      if (!report.children.length) report.append(el('p', '', '当前文件夹没有可分析的视频或实况照片。'));
-      if (pending && audio.enabled && !toggle.disabled) {
-        actions.append(btn('补充声音分析 · ' + pending + ' 项', 'wb-btn wb-btn-primary', async e => {
-          e.currentTarget.disabled = true;
-          try {
-            const job = await postJson('audio-fill');
-            if (!job) throw Error('正在保存，请稍后重试。');
-            dlg.close();
-            updateVideoPreviews(job);
-          } catch (err) { message.textContent = err.message; draw(); }
-        }), el('span', 'wb-reassure', '仅补充可用的声音线索，保留字幕和选片结果。未预览的视频会先生成预览。'));
-      }
-      if (audio.videos?.cues) actions.append(btn('搜索声音线索', 'wb-btn', () => {
-        dlg.close();
-        Object.assign(ui, {tab:'curate', media:'all', eventKey:null, group:'time', status:'all', search:'', smart:new Set()});
-        writeUrl(true);
-        render();
-        main.querySelector('.wb-search')?.focus();
-      }));
-      if (model.counts?.live_sound) actions.append(btn('查看实况原声建议', 'wb-btn', () => {
-        dlg.close();
-        Object.assign(ui,{tab:'curate',media:'photos',eventKey:null,group:'time',status:'all',search:'',smart:new Set(['live_sound'])});
-        writeUrl(true);
-        render();
-      }));
-    };
+      if (a.live.protected || a.live.listen) report.append(el('p', '', '建议保留完整实况 ' + a.live.protected + ' · 建议试听 ' + a.live.listen));
+      if (restore) (inReport && !report.hidden ? report.firstChild : summary).focus({preventScroll:true});
+    }
     toggle.onchange = async () => {
       saving = toggle.disabled = true;
+      version++;
       try {
         const data = await postJson('audio-setting', {enabled:toggle.checked});
         if (!data) throw Error('正在保存，请稍后重试。');
         audio.enabled = data.enabled;
         changed = true;
-        message.textContent = data.enabled ? '已开启。可立即补充分析，或下次筛选时使用。' : '已关闭。已有结果保留。';
+        message.textContent = data.enabled ? '' : '已关闭，已有结果保留。';
       } catch (err) { message.textContent = err.message; }
       finally { saving = false; draw(); if (!dlg.open) load(true); }
     };
     async function check(manual = false) {
       if (checking || saving || !dlg.open || document.hidden) return;
+      const current = version;
       checking = recheck.disabled = true;
       try {
         const res = await fetch(base + 'audio-status', {cache:'no-store'});
         if (!res.ok) throw Error();
         const fresh = await res.json();
-        const different = Object.keys(fresh).some(k => fresh[k] !== audio[k]);
-        if (different || manual) {
+        if (manual || Object.keys(fresh).some(k => fresh[k] !== audio[k])) {
           const data = await fetch(base + 'workbench', {cache:'no-store'});
           if (!data.ok) throw Error();
-          const current = (await data.json()).audio;
-          if (!current || saving || !dlg.open) return;
-          model.audio = audio = current;
+          const next = (await data.json()).audio;
+          if (!next || current !== version || !dlg.open) return;
+          model.audio = audio = next;
           changed = true;
           syncHeader();
           draw();
-          fallback.hidden = true;
-          message.textContent = audio.ready ? '本机已就绪。请确认本文件夹的开关。' :
-            '已重新检查。若安装完成后仍缺少组件，请让 Codex 重新打开选片台。';
+          message.textContent = manual ? '已重新检查。' : '';
         }
-      } catch { message.textContent = '检查失败，请让 Codex 重新打开本文件夹的选片台。'; }
+      } catch { message.textContent = '暂时无法检查。请重试，或让 Codex 重新打开选片台。'; }
       finally { checking = recheck.disabled = false; }
     }
     const returned = () => check();
     window.addEventListener('focus', returned);
     document.addEventListener('visibilitychange', returned);
     dlg.onclose = () => {
+      clearInterval(timer);
+      demo.dispose();
       window.removeEventListener('focus', returned);
       document.removeEventListener('visibilitychange', returned);
       dlg.remove();
@@ -727,6 +787,7 @@
     draw();
     dlg.showModal();
     check();
+    timer = setInterval(() => { if (!audio.ready) check(); }, 4000);
   }
 
   // ── Non-Locking Cleanup Modal (Penpot Board 05) ──
@@ -2379,7 +2440,7 @@
     }
 
     const sound = model.audio;
-    if (!ui.eventKey && sound && !sound.speech_ready && !sound.ambient_ready &&
+    if (!ui.eventKey && sound && !window.soundPanel.label(sound) &&
         (sound.videos.total || sound.live.total) && !sound.videos.subtitles && !sound.dismissed) {
       let dismissed = false;
       try { dismissed = sessionStorage.getItem('sound-hint') === 'hide'; } catch {}

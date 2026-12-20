@@ -37,7 +37,7 @@ def runtime(home):
         pass
 
 
-def install(home):
+def install(home, verifying):
     if not APPLE:
         raise RuntimeError('Qwen MLX 需要 Apple 芯片的 Mac。')
     root = location(home)
@@ -57,7 +57,11 @@ def install(home):
     run(exe, '-I', '-m', 'venv', str(root / 'venv'))
     run(python, '-I', '-m', 'pip', '--isolated', 'install', '--only-binary=:all:',
         '--disable-pip-version-check', 'mlx-qwen3-asr==0.4.4')
-    run(python, '-I', str(Path(__file__).resolve()), 'download')
+    script = str(Path(__file__).resolve())
+    run(python, '-I', script, 'download')
+    verifying()
+    subprocess.run([python, '-I', script, 'check'], cwd=root, check=True, timeout=240)
+    (root / 'verified.tmp').replace(root / 'verified.json')
 
 
 def download():
@@ -74,12 +78,7 @@ def download():
         for file in directory.iterdir():
             if file.is_file() and (file.suffix in ('.so', '.dylib', '.metallib') or file.name == '__init__.py'):
                 files[str(file)] = file.stat().st_size
-    # Exercise both model loaders offline before advertising readiness.
-    run_check = [sys.executable, '-I', str(Path(__file__).resolve()), 'check']
-    subprocess.run(run_check, check=True, timeout=240)
-    manifest = Path('verified.tmp')
-    manifest.write_text(json.dumps(files))
-    manifest.replace('verified.json')
+    Path('verified.tmp').write_text(json.dumps(files))
 
 
 def phrases(words):

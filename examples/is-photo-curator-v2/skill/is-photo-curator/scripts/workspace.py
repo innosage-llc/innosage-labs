@@ -31,13 +31,13 @@ MODULES = (
     'journal.py', 'operations.py', 'cleanup.py', 'preview.swift', 'trash.swift',
     'grids.swift', 'movie_cover.swift',
     'video_context.py', 'video_waveform.py', 'video_screen.py', 'screen_ocr.ps1', 'screen_ocr.swift',
-    'video_detail.py', 'video_ambience.py', 'video_speech.py', 'qwen_local.py',
+    'video_detail.py', 'video_ambience.py', 'video_speech.py', 'qwen_local.py', 'audio_setup.py',
     'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift',
     'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py',
     'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
 )
 ASSETS = (
-    'icon.svg', 'innosage-mark.png', 'workbench.html', 'workbench.css', 'workbench.js',
+    'icon.svg', 'innosage-mark.png', 'workbench.html', 'workbench.css', 'workbench.js', 'sound-panel.js', 'sound-example.wav',
     'review-help.js', 'diagnostics.js', 'activity.js', 'activity.css', 'curation.html',
     'next-video.js', 'next-video.css', 'highlights.js', 'highlights.css',
     'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css',

@@ -119,7 +119,6 @@ def install():
             temp_model = stage / 'yamnet.onnx'
             _download(_MODEL, _SHA, temp_model)
             temp_model.replace(_WEIGHTS)
-    _self_test()
 
 
 def _self_test():
@@ -215,13 +214,19 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         if args.install:
-            install()
+            import audio_setup
+            with audio_setup.track(_HOME.parent, 'ambient') as verifying:
+                install()
+                verifying()
+                _self_test()
         elif _WEIGHTS.is_file():
             _self_test()
         else:
             print(json.dumps(dict(status='unavailable', engine='')))
             sys.exit(0)
         print(json.dumps(dict(status='ready', engine='YAMNet')))
+    except BlockingIOError:
+        sys.exit('环境声组件正在安装，请稍后再检查。')
     except Exception as error:
         print(json.dumps(dict(status='failed', engine='YAMNet', error=type(error).__name__)))
         sys.exit(1)
