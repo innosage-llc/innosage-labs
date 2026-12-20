@@ -39,7 +39,7 @@ TOKEN = secrets.token_urlsafe(32)
 PROGRESS_VIEW = (None, 0)
 
 STATIC_ASSETS = frozenset({
-    'workbench.css', 'workbench.js', 'icon.svg', 'innosage-mark.png',
+    'workbench.css', 'workbench.js', 'sound-panel.js', 'sound-example.wav', 'icon.svg', 'innosage-mark.png',
     'next-video.css', 'next-video.js',
     'highlights.css', 'highlights.js',
     'activity.css', 'activity.js',
@@ -514,6 +514,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_error(404)
             mime = ('text/css; charset=utf-8' if asset_name.endswith('.css')
                     else 'image/svg+xml' if asset_name.endswith('.svg')
+                    else 'audio/wav' if asset_name.endswith('.wav')
                     else 'image/png' if asset_name.endswith('.png')
                     else 'text/javascript; charset=utf-8')
             return self.send_bytes(200, asset_file.read_bytes(), mime)

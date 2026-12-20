@@ -98,12 +98,12 @@ def _download(url, dest, expected):
         raise RuntimeError('语音组件校验失败，已停止安装。')
 
 
-def install():
+def install(verifying):
     """Explicit opt-in only. Do not run as a side effect of scanning or opening a desk."""
     home = _home()
     if qwen_local.APPLE:
         journal.check_parents(home / 'check')
-        qwen_local.install(home)
+        qwen_local.install(home, verifying)
         return
     journal.check_parents(home / 'check')
     home.mkdir(parents=True, exist_ok=True)
@@ -130,10 +130,11 @@ def install():
                               stdout=sys.stderr, check=True, timeout=1800)
         if not _cli():
             raise RuntimeError('请安装 whisper-cli 或通过 PHOTO_CURATOR_WHISPER_CLI 指定本地可执行文件。')
-        run_media_process([_cli(), '--help'], check=True, capture_output=True, timeout=30)
         if not (_home() / _MODEL).exists() and not os.environ.get('PHOTO_CURATOR_WHISPER_MODEL'):
             _download(_MODEL_URL, stage / _MODEL, _MODEL_SHA)
             (stage / _MODEL).rename(home / _MODEL)
+        verifying()
+        run_media_process([_cli(), '--help'], check=True, capture_output=True, timeout=30)
 
 
 def _transcribe(runtime, wav, language, span):
@@ -305,10 +306,16 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         if args.install and not _runtime():
-            install()
+            import audio_setup
+            with audio_setup.track(_home(), 'speech') as verifying:
+                install(verifying)
+                if not _runtime():
+                    raise RuntimeError('未能验证对白组件。')
         local = _runtime()
         print(json.dumps({'status': 'ready' if local else 'unavailable', 'engine': local[0] if local else ''}))
         if args.install and not local:
             sys.exit(1)
-    except (OSError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+    except BlockingIOError:
+        sys.exit('对白组件正在安装，请稍后再检查。')
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         sys.exit('语音安装失败：' + str(error))

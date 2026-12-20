@@ -73,7 +73,7 @@ Instead of mixing "Event" and "Photo/Video" into mutually exclusive modes, `选�
 ### Sticky Header (64px, Identical Everywhere)
 - **Left**: InnoSage mark + wordmark + `|` + **`选片台`**
 - **Primary Tabs (2)**: **`选片`** | **`精选素材库 38`**
-- **Utility Cluster**: **`● 声音能力 (optional) · 部分就绪 / 已就绪 / 需要修复`** · **`反馈 ▾`** · **`帮助`**
+- **Utility Cluster**: **`● 声音能力 (optional) · 安装中 / 验证中 / 尚未验证 / 部分就绪 / 已就绪 / 需要修复`** · **`反馈 ▾`** · **`帮助`**
 
 ### Unified Two-Bar Control System Inside `选片`
 

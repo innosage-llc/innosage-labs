@@ -1560,19 +1560,45 @@ dialog.wb-lightbox {
 .wb-audio-group p { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; }
 .wb-audio-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .wb-audio-actions:empty { display: none; }
-.wb-audio-dialog .wb-dlg-foot { flex-wrap: wrap; }
-.wb-audio-dialog .wb-dlg-body { max-height: calc(100dvh - 174px); }
-.wb-audio-dialog [hidden], .wb-audio-dialog [role="status"]:empty { display: none; }
-.wb-audio-dialog textarea { min-height: 92px; font: inherit; }
-.wb-audio-dialog summary { cursor: pointer; color: var(--bg-brand); }
-.wb-audio-dialog details .wb-btn { margin-top: 6px; }
-.wb-audio-folder { padding: 14px; background: var(--bg-brand-subtle); border-radius: 12px; }
-.wb-audio-folder label { display: flex; align-items: center; justify-content: space-between; font-weight: 650; cursor: pointer; }
-.wb-audio-folder p { margin: 8px 0 0; font-size: 13px; line-height: 1.6; }
+dialog.wb-audio-dialog { max-width: min(494px, calc(100vw - 24px)); overflow: hidden; }
+.wb-audio-dialog .wb-dlg-head { padding: 18px 24px 6px; border: none; }
+.wb-audio-dialog .wb-dlg-head h2 { font-size: 15px; color: var(--bg-brand); margin-right: auto; }
+.wb-audio-dialog .wb-dlg-head .wb-btn-subtle { padding: 4px; min-height: 32px; }
+.wb-audio-dialog .wb-dlg-body { padding: 6px 24px 18px; max-height: calc(94dvh - 62px); gap: 12px; }
+.wb-audio-dialog .wb-dlg-body > * { flex: none; }
+.wb-audio-dialog [hidden], .wb-audio-dialog .wb-sound-hint:empty { display: none; }
+.wb-audio-dialog h3 { font-size: clamp(21px, 5vw, 25px); line-height: 1.36; margin: 0; }
+.wb-audio-dialog .wb-audio-group { font-size: 14px; }
+.wb-audio-dialog .wb-audio-actions { justify-content: center; }
+.wb-audio-dialog .wb-btn { white-space: normal; }
+.wb-audio-dialog .wb-btn-primary { width: 100%; padding: 12px; font-size: 15px; }
+.wb-audio-dialog :focus-visible { outline: 3px solid #2a6daa; outline-offset: 2px; }
+.wb-sound-hint { margin: -4px 0 2px; text-align: center; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.wb-sound-progress { width: 100%; padding: 12px 8px; border-radius: 10px; text-align: center; background: var(--bg-muted); color: var(--bg-brand); }
+.wb-sound-demo { background: #eef6ef; padding: 16px 18px; border-radius: 14px; margin: 16px 0 6px; color: var(--text-secondary); text-align: center; }
+.wb-sound-demo figcaption, .wb-sound-row, .wb-audio-dialog summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-sound-demo figcaption { font-size: 13px; flex-wrap: wrap; }
+.wb-sound-demo .wb-btn { border-radius: 24px; color: var(--bg-brand); padding: 6px 12px; }
+.wb-sound-demo canvas { height: 68px; width: 100%; display: block; margin: 4px 0; }
+.wb-sound-demo mark { background: #ffe2ab; color: #64360d; font-weight: 650; padding: 3px; border-radius: 4px; white-space: nowrap; }
+.wb-audio-dialog textarea { width: 100%; padding: 10px; border: 1px solid var(--border-control); border-radius: 9px; resize: vertical; font: inherit; margin-top: 6px; }
+.wb-audio-dialog details { border-top: 1px solid var(--border-subtle); }
+.wb-audio-dialog summary { cursor: pointer; color: var(--bg-brand); list-style: none; min-height: 42px; font-weight: 600; }
+.wb-audio-dialog summary::-webkit-details-marker { display: none; }
+.wb-audio-dialog summary::after { content: '展开'; color: var(--text-secondary); font-size: 13px; font-weight: 400; }
+.wb-audio-dialog details[open] summary::after { content: '收起'; }
+.wb-audio-dialog details .wb-btn { margin: 8px 8px 0 0; }
+.wb-audio-dialog details > strong { display: block; margin-top: 10px; }
+.wb-sound-row { margin-top: 8px; }
+.wb-audio-folder { padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.wb-audio-folder label { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 650; cursor: pointer; }
+.wb-audio-folder p { margin: 4px 0 0; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
 .wb-audio-folder input { appearance: none; flex: none; width: 42px; height: 24px; border-radius: 16px; background: #74867d; cursor: pointer; margin: 0; }
 .wb-audio-folder input::after { content: ""; display: block; margin: 3px; width: 18px; height: 18px; background: white; border-radius: 50%; }
 .wb-audio-folder input:checked { background: var(--bg-brand); }
 .wb-audio-folder input:checked::after { transform: translateX(18px); }
 .wb-audio-folder input:disabled { opacity: .6; cursor: wait; }
-.wb-audio-group + .wb-audio-group { margin-top: 10px; }
-.wb-audio-dialog .wb-audio-group { font-size: 14px; }
+@media (max-width: 460px) {
+  .wb-audio-dialog .wb-dlg-body, .wb-audio-dialog .wb-dlg-head { padding-inline: 16px; }
+  .wb-sound-demo { padding: 12px; }
+}
