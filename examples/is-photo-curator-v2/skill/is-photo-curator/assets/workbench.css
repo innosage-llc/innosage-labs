@@ -1626,3 +1626,15 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
 .wb-photo-body .wb-sound-link { font-size: 12px; }
 .wb-video-sound { margin-top: 6px; }
 .wb-video-sound .wb-sound-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.wb-time-report.pc-times { margin:0; padding:0 14px; box-sizing:border-box; background:#f3f8f5; border-radius:12px; }
+.wb-time-report .pc-longest { font-size:14px; color:#39634c; }
+.wb-time-report .pc-phase>summary { background:linear-gradient(#73ad89,#73ad89) left bottom / var(--share) 3px no-repeat; }
+.wb-time-report .pc-unknown>summary { background-image:linear-gradient(#a3aaa6,#a3aaa6); }
+.wb-time-report .pc-breakdown[open] { padding-bottom:12px; }
+@media(max-width:850px) {
+  .wb-time-report .pc-breakdown>summary { flex-wrap:wrap; padding:10px 0; gap:6px; font-size:14px; }
+  .wb-time-report .pc-longest { order:1; flex-basis:100%; font-size:13px; }
+  .wb-time-report .pc-phase { margin-inline-start:10px; padding-inline-start:16px; }
+  .wb-time-report .pc-phase>summary { gap:5px; font-size:13px; }
+}

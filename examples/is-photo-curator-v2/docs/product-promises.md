@@ -84,3 +84,9 @@ Open **查看详情 → 导入 SRT / VTT** on a prepared video. Select a UTF-8 f
 | Model acceptance | Still required with real models. Test speech alone, ambience alone and both. Interrupt an approved setup, retry, reopen offline and confirm the configured components survive. Compare a known greeting and laughter against the timeline and confirm uncertain labels remain reviewable. |
 
 For the Windows pass, check Menu 1, Menu 2 followed by Menu 3, preview-only and preview-with-transcription, a visual-only resume, and a manually changed Live Photo still. Verify source hashes after review. Check recovery using disposable copies only. Record OS, architecture, browser, revision and the failing step. Exclude private filenames, transcripts and session links.
+
+### Time report after review
+
+Open **本轮分析用时报告** below the folder name after a verified run. The summary highlights the longest measured stage. Expand stages for their share of elapsed time and individual steps. Where recorded, open the video and photo batch list for detail. Those intervals already count toward the stage totals.
+
+The clock includes waiting and pauses. A review interval can include time waiting for an agent update. Unclassified time has no reliable stage attribution. Older runs without a timing record have no report. Reopening results does not start the clock.
