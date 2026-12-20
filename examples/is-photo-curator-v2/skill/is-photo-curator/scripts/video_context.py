@@ -7,6 +7,8 @@ import math
 import re
 import subprocess
 import sys
+import shutil
+import time
 
 import journal
 import operations
@@ -85,6 +87,43 @@ def _speech_ready():
         return bool(video_speech._runtime())
     except (ValueError, ImportError, RuntimeError, OSError):
         return False
+
+
+def capabilities():
+    import video_ambience
+    speech = _speech_ready()
+    ambient = 'unavailable'
+    try:
+        if video_ambience._WEIGHTS.is_file():
+            video_ambience._session()
+            ambient = 'ready'
+    except Exception:
+        ambient = 'failed'
+    media = all(shutil.which(tool) for tool in ('ffmpeg', 'ffprobe'))
+    return dict(speech_ready=speech, ambient_ready=ambient == 'ready', ambient_status=ambient,
+                media_ready=media, ready=media and speech and ambient == 'ready')
+
+
+def coverage(items, live=False):
+    # Aggregate only current evidence. A missing model is different from a quiet recording.
+    result = dict(total=0, subtitles=0, speech={}, ambient={}, cues=0)
+    for item in items:
+        result['total'] += 1
+        entry = _cached_live(item) if live else item.get('context')
+        entry = entry or {}
+        result['cues'] += len(entry.get('cues', [])) if live else sum(
+            c.get('kind') in ('speech', 'ambient') for c in entry.get('cues', []))
+        for channel in ('speech', 'ambient'):
+            evidence = entry.get(channel) or {}
+            status = evidence.get('status', 'not_run')
+            if channel == 'speech' and evidence.get('engine') in SUBTITLES:
+                result['subtitles'] += 1
+                status = 'imported'
+            elif not live and (item.get('analysis') or {}).get('has_audio') is False:
+                status = 'no_audio'
+            counts = result[channel]
+            counts[status] = counts.get(status, 0) + 1
+    return result
 
 
 def _can_reuse(old, audio):
@@ -442,6 +481,17 @@ def _collect(item, old, mode, language, audio, subtitles):
     return data
 
 
+def _measure_audio(kind, collect, *args):
+    import curation_diagnostics
+    started = time.monotonic()
+    entry = None
+    try:
+        entry = collect(*args)
+        return entry
+    finally:
+        curation_diagnostics.record_audio(vr.HERE, kind, started, entry)
+
+
 def prepare(payload, *, subtitles=None, reuse=False, expected=None):
     mode, language, audio = payload.get('mode', 'auto'), payload.get('language', 'auto'), payload.get('audio', True)
     if (set(payload) - {'id', 'revision', 'mode', 'language', 'audio'} or mode not in MODES
@@ -459,7 +509,10 @@ def prepare(payload, *, subtitles=None, reuse=False, expected=None):
             return old
         if journal.digest(item['path']) != item['sha256']:
             raise ValueError('视频已改变，请重新扫描。')
-        data = _collect(item, old, mode, language, audio, subtitles)
+        if audio or subtitles:
+            data = _measure_audio('video', _collect, item, old, mode, language, audio, subtitles)
+        else:
+            data = _collect(item, old, mode, language, audio, subtitles)
         if journal.digest(item['path']) != item['sha256']:
             raise ValueError('分析时原片发生变化，未写入。')
         with operations.exclusive(vr.HERE, wait=True):
@@ -836,6 +889,7 @@ def _pairs(state):
     for photo in state['items']:
         motion = by_id.get(photo.get('paired_id'))
         if (photo['kind'] == 'photo' and motion and motion['kind'] == 'live_attachment'
+                and not photo.get('cleared') and not motion.get('cleared')
                 and motion.get('paired_id') == photo['id'] and photo.get('sha256') and motion.get('sha256')
                 and all(Path(x['path']).is_relative_to(vr.HERE.parent) and '..' not in Path(x['path']).parts
                         for x in (photo, motion))):
@@ -873,11 +927,15 @@ def _cached_live(pair):
 
 
 def _live_data(pair, refresh=False):
-    import video_speech
-    import video_ambience
     data = _cached_live(pair)
     if data and not refresh and _can_reuse(data, True):
         return data
+    return _measure_audio('live', _collect_live, pair)
+
+
+def _collect_live(pair):
+    import video_speech
+    import video_ambience
     _check_pair(pair, True)
     source = Path(pair[1]['path'])
     info = vr.video_analysis.probe(source)

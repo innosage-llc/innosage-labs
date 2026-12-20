@@ -88,7 +88,9 @@ This collapses `write_file(b1.json)` + `run_command(curation-submit ...)` into *
 
 ### Q7. Why does the top bar show `声音能力 · 未配置`?
 
-Local speech and ambient sound recognition is optional and 100% offline. Photo Curator never auto-downloads speech models or uploads audio. Visual curation of photos, Live Photos, and videos works fully even when local audio models are not configured.
+Click **声音能力**. The first rows show the local tools. The video and Live Photo rows show what actually ran. **部分就绪** means one model is available. **已有字幕** means imported subtitles can be searched even without local models.
+
+Ask for **配置本机声音分析** to review optional downloads. To stay offline, import a UTF-8 SRT or VTT under **查看详情**. Use **批量与设置 → 补充转写对白** for missing eligible speech or **批量分析视频与声音** to review analysis settings. For paired motion ask for **补充实况原声分析**. See the [journeys and limits](product-promises.md).
 
 ---
 
@@ -128,4 +130,4 @@ Photo Curator v2 isolates its state in `<FOLDER>/.photo-curator-v2/`. If the fol
 
 ### Q12. Is any of my media, audio, or GPS location sent to the cloud?
 
-**No.** The workbench server binds strictly to loopback (`127.0.0.1`) with a per-session random URL token and `Origin` header protection. All hashing, thumbnail decoding, offline EXIF/QuickTime GPS extraction, local audio analysis, exports, movie rendering, and cleanup run **100% locally** on your machine.
+The assistant sees sampled previews during AI review and may see authorized time-coded text. Model setup downloads software and weights. The workbench server binds strictly to loopback (`127.0.0.1`) with a per-session random URL token and `Origin` header protection. All hashing, thumbnail decoding, offline EXIF/QuickTime GPS extraction, local audio analysis, exports, movie rendering, and cleanup run **100% locally** on your machine.

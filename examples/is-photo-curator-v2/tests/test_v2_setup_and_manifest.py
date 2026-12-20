@@ -57,6 +57,16 @@ class TestV2SetupAndManifest(unittest.TestCase):
                 if k in ('workspace', 'platform_io', 'journal', 'curation_control', 'curation_diagnostics'):
                     sys.modules.pop(k, None)
 
+    def test_windows_launcher_command_parity(self):
+        script = (SKILL_DIR / 'scripts' / 'launch-windows.ps1').read_text()
+        actions = set(re.findall(r"'([a-z-]+)'", re.search(r'ValidateSet[(](.*?)[)]', script)[1]))
+        help_text = subprocess.check_output([sys.executable, '-B', str(SKILL_DIR / 'scripts' / 'workspace.py'),
+                                             '--help'], text=True)
+        self.assertEqual(actions, set(re.search(r'[{]([a-z,-]+)[}]', help_text)[1].split(',')))
+        self.assertIn("'live-moments','open','start') -and $Extra", script)
+        self.assertIn("'start','open','video-review') -and $NoOpen", script)
+        self.assertIn('if (-not $Setup)', script)
+
     def test_skill_md_bilingual_five_option_menu(self):
         text = (SKILL_DIR / 'SKILL.md').read_text(encoding='utf-8')
         self.assertIn('name: is-photo-curator\n', text)

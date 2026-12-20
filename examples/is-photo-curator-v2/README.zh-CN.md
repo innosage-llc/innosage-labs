@@ -8,6 +8,7 @@ Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill �
 
 通过本目录安装会**直接原地安装或升级 `$is-photo-curator`**，不会在 Codex/ChatGPT 中留下两个互相抢触发的重复 Skill；如果旧目录仍有未完成的 v1 整理轮次，仍可通过该目录自带的 `一键还原.command`（Windows 为 `.cmd`）随时还原。
 
+- [产品承诺、用户旅程与 Windows 验收清单](docs/product-promises.md)
 - **产品与 UX 规范**：[docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
 - **Apple 实况照片（Live Photo）格式与处理规范**：[docs/live-photo.md](docs/live-photo.md)
 - **常见问题 FAQ（速度优化、模型与推理等级选择、断点续审、安全与隐私）**：[docs/faq.md](docs/faq.md)
@@ -24,7 +25,7 @@ Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill �
 2. **默认不移动原件 + 不锁工作台的「清理淘汰素材」**：
    - 保留的照片、视频、待复核（`待复核`）与未确认短片 **始终留在原位**，不再打乱你原有的文件夹结构。
    - 点击底部 **`清理淘汰素材…`** 时，仅处理待淘汰项，两种清理方式任选：
-     - **移入系统废纸篓（默认推荐）**：调用 macOS 系统废纸篓（`FileManager.trashItem`）/ Windows 回收站。随时可用系统「放回原处」恢复，清空废纸篓即释放磁盘空间，不残留垃圾文件夹，也不锁定工作台。
+     - **移入系统废纸篓（默认推荐）**：调用 macOS 系统废纸篓（`FileManager.trashItem`）/ Windows 回收站。请在清空前使用系统「还原」或「放回原处」。网络盘或移动盘建议选用「待清理」。
      - **移入根目录「待清理」文件夹**：集中存放供最后核对；你随时可在 Finder / 资源管理器直接删掉整个「待清理」文件夹，工作台会自动同步，绝不报错或要求「一键还原」。
    - 可选勾选（默认关闭）：同时将截图与录屏整理到根目录「截图与录屏」。
    - 对于文件夹移动，在 `批量与设置 ▾` 中提供非阻塞的 **`撤销上次清理`**。
@@ -57,8 +58,8 @@ python3 -B examples/is-photo-curator-v2/skill/is-photo-curator/scripts/workspace
 ## 运行要求与隐私边界
 
 - **macOS**：Apple Command Line Tools（`swiftc`）、Python 3；含视频或实况照片时需要 `ffmpeg` 与 `ffprobe`。
-- **Windows**：Python 3.10+（Pillow、`pillow-heif`）、`ffmpeg`/`ffprobe`，运行 `setup.sh` 需要 Git Bash。
-- **100% 本地运行**：仅监听本机 `127.0.0.1` 随机端口，采用随机路径令牌与严格 `Origin` 校验。GPS 读取、预览图生成、声音分析与文件清理均在本机完成。
+- **Windows**：用 Git Bash 安装，用 [PowerShell 启动器](skill/is-photo-curator/references/platforms.md)运行。经你确认后安装专用的 64 位运行环境。对白和环境声模型可分别选装。
+- **100% 本地运行**：仅监听本机 `127.0.0.1` 随机端口，采用随机路径令牌与严格 `Origin` 校验。GPS 读取、预览图生成、声音分析与文件清理均在本机完成。AI 复核会向当前助手展示抽样画面及获准查看的文字。
 
 ## 自动化验证
 

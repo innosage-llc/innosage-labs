@@ -1,6 +1,7 @@
 # Photo Curator v2 · Curation & Batch Workflow Guide
 
 ## 1. Starting a Review Run
+Follow the skill's first-run sound choices and [Windows launcher](platforms.md). Resume with the previous audio scope. Windows submissions use a UTF-8 file instead of a shell heredoc.
 - **Smart default (Option 1)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1`
 - **Fast photos-only (Option 2)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 2`
 - **Visual-only (skip local audio cues)**: add `--visual-only`
@@ -31,7 +32,7 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
    *(Passing a JSON file path instead of `-` remains fully supported when needed.)*
    For a finish task, follow [review.md](review.md). Run both group-check and scene-check, inspect the evidence and save at most ten findings per apply-review checkpoint. Submit finish without a file only after both lists are empty.
 5. When comparing consecutive short clips or repeated takes of the same pose/scene (including standalone 1–3s Live Photo MP4 exports), group them as same-scene `visual_groups` / `comparisons` so they surface together under **相似与重复** and recommend keeping the best take(s).
-6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), inspect the returned audio cues alongside the still frame and submit verdicts grounded in actual evidence:
+6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), follow each authorized item's context command in [Live Photo sound](review.md#live-photo-sound) and inspect the cues alongside the still frame and submit verdicts grounded in actual evidence:
    - For guided `curation-submit` batches, reference each Live Photo by its batch `number` (the backend injects `id` and `key` automatically):
      ```json
      {"items":[{"number":1,"cue":"L1","verdict":"complete","reason":"结合实况原声与可见动作解释这一张独有的瞬间。"}]}

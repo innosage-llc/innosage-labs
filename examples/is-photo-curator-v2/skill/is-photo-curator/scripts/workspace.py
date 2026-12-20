@@ -237,6 +237,7 @@ def main():
             task.add_argument('--review-step')
             task.add_argument('--criterion')
             task.add_argument('--focus', nargs='+', type=int)
+    sub.add_parser('audio-status')
     sub.add_parser('diagnostics')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('open', 'start'):
@@ -284,6 +285,22 @@ def main():
     try:
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
+        if args.command == 'audio-status':
+            import video_context
+            prior = control.snapshot(runtime_for(args.root, create=False))
+            info = video_context.capabilities()
+            if not prior and not info['ready']:
+                import scan
+                files, errors = scan.inventory_paths([args.root.resolve()])
+                info['motion_candidates'] = sum(p.suffix.lower() in scan.VIDEOS for _, p in files)
+                info['inventory_errors'] = len(errors)
+            print(json.dumps(dict(info, previous_audio=prior.get('audio'),
+                                  previous_status=prior.get('status'))))
+            return 0
+        if args.command == 'video-context' and args.args[:1] == ['models']:
+            # Status and explicitly requested installs need neither a scan nor a server.
+            return subprocess.call([sys.executable, '-B', '-X', 'utf8',
+                                    str(PACKAGE / 'scripts' / 'video_context.py'), *args.args])
         if args.command == 'status':
             from workflow import status as workflow_status
             workflow_status(runtime_for(args.root, create=False))

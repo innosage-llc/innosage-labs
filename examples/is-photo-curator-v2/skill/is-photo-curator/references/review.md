@@ -9,6 +9,10 @@ Submit actual observations for every assigned number with curation-submit. Examp
 
 Use false for a weaker duplicate with a specific reason. Use null only for confirmed unavailable visual evidence, with the reason. Never infer still sharpness from a Live Photo motion fallback. Include the current review_token when supplied. For live_review use the cues described in curation-guide.md and cover every assigned number. Use {"number":1,"cue":null} when no cue warrants retention.
 
+## Live Photo sound
+
+For authorized `live_review`, use each returned item's `context` arguments (`video-context live --item PHOTO_ID --show`). Match its still by ID in grids/index.json. Compare adjacent exposures and listen for unique exchanges, reactions or environmental details. Very short transcripts may be wrong. Never infer who spoke or use loudness alone. Use the batch number and real L cue with `complete` for compelling evidence or `listen` for a worthwhile uncertainty. Use null only after checking. Missing or unauthorized evidence must never be presented as reviewed. For manual `video-context review-live FILE` provide the actual id and evidence key. Keep existing user decisions.
+
 ## Before finishing
 
 1. Run group-check and scene-check. They list pending work, without marking it reviewed. Open the indicated sheets. Photo N is on grid page 1 + floor((N-1)/16).

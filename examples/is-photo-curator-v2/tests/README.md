@@ -27,3 +27,9 @@ python3 -B -m unittest discover -s tests -v
   - `workspace.MODULES` / `workspace.ASSETS` completeness (no legacy v1 modes/modules)
   - `SKILL.md` bilingual 5-option menu parity
   - `setup.sh` `--plan` / install / `reuse` / tamper rejection in an isolated git fixture
+
+## Sound and Windows verification
+
+The Python suite checks partial model readiness, scoped Live Photo evidence, visual-only tasks, launcher action parity, preview revision validation, local SRT import and preservation, and the private diagnostic ZIP. Synthetic video tests require FFmpeg and ffprobe. Model combination tests use stubs and require no downloads.
+
+On a Windows device with the private runtime already installed, run `& .\tests\check_windows_audio.ps1` from PowerShell. It checks UTF-8 and long paths, model status and launcher forwarding without installing anything. Use the [product journeys](../docs/product-promises.md) for native playback, real recognition and recovery checks.

@@ -191,10 +191,13 @@ def build_workbench_payload():
     except Exception:
         library_count = keep_photos + keep_videos
 
-    try:
-        speech_ready = bool(video_context._speech_ready())
-    except Exception:
-        speech_ready = False
+    audio = video_context.capabilities()
+    audio['videos'] = video_context.coverage(
+        videos_by_id.get(i['id'], {}) for i in active_items
+        if i['kind'] == 'video' and not i.get('paired_id'))
+    audio['live'] = video_context.coverage(video_context._pairs(state_data), live=True)
+    audio['live']['protected'] = sum(bool(p.get('live_sound_keep')) for p in photos if is_active_live(p))
+    audio['live']['listen'] = live_sound_count - audio['live']['protected']
 
     curating = journal.event_run(HERE)
     report = None
@@ -237,10 +240,8 @@ def build_workbench_payload():
             'strength': state_data.get('review_strength') or state_data.get('desired_strength', 'smart'),
             'desired_strength': state_data.get('desired_strength', 'smart'),
         },
-        'audio': {
-            'ready': speech_ready,
-            'speech_ready': speech_ready,
-        },
+        'windows': WINDOWS,
+        'audio': audio,
         'counts': {
             'all': len(photos) + len(non_screen_videos) + len(other_ids),
             'curatable': len(photos) + len(non_screen_videos),
