@@ -601,12 +601,22 @@ def review_report(keys, media, data, step, focus, criterion):
                 focus=focus, criterion=criterion), None
 
 
-def show_review(s):
+def review_url(s):
     if live_progress(s):
         route = direct_route(s) if s['status']=='ready' else '?curating='+s['run']
     else:
         route = direct_route(s)
-    webbrowser.open(service_address(HERE)+route)
+    return service_address(HERE)+route
+
+
+def announce_workbench(s):
+    # Keep stdout machine-readable. The agent can relay the link before scanning finishes.
+    if os.environ.get('PC_SHARE_WORKBENCH_URL') == '1':
+        print('WORKBENCH_URL ' + review_url(s), file=sys.stderr, flush=True)
+
+
+def show_review(s):
+    webbrowser.open(review_url(s))
 
 
 def resume_review(s, no_open):
@@ -639,6 +649,7 @@ def resume_review(s, no_open):
     if data.get('current_round'):
         if data['status'] not in ('organized','adjusting'):
             raise ValueError('请先完成上一轮整理或还原。')
+        announce_workbench(dict(s, status='ready'))
         if not no_open:
             show_review(dict(s, status='ready'))
         print(json.dumps(dict(status='adjusting')))
@@ -675,6 +686,7 @@ def resume_review(s, no_open):
     if not no_open:
         candidate['revealed'] = not live_progress(candidate)
     publish(candidate)
+    announce_workbench(candidate)
     if not no_open:
         show_review(candidate)
     summary(candidate,pending)
@@ -812,6 +824,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                 raise ValueError('工作台正在处理另一项任务，请等待进度更新。')
             if live_progress(current) and journal.event_run(HERE) != current['run']:
                 raise ValueError('请先核对工作台的整理状态。')
+            announce_workbench(current)
             if not no_open and (live_progress(current) or current['rows']['scan']['status']=='ready'):
                 show_review(current)
             summary(current, busy=True)
@@ -846,6 +859,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                 if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
                     raise ValueError('请先完成上一轮整理或还原。')
             publish(s)
+            announce_workbench(s)
             diagnostics.command(HERE,'curate',time.monotonic(),None,expected=s['run'])
     else:
         s=load()
