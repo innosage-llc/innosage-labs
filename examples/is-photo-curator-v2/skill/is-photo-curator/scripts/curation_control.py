@@ -1,4 +1,5 @@
 """Resumable local curation protocol. A wait never owns the worker lock."""
+import hashlib
 import json
 import time
 
@@ -71,8 +72,14 @@ def instruction(state, busy=False):
         action = dict(type='check_workspace')
     run = state.get('run')
     if isinstance(run, str) and run.isascii() and run.isalnum() and action['type'] in (*ACTIONS.values(), 'verify', 'wait_for_progress'):
-        action['step'] = 'curation-step --run '+state['run']
+        action['step'] = 'curation-step --run '+run+' --begin --follow'
+        if action['type'] == 'wait_for_progress':
+            action['command'] = action['step']
     result = dict(run=state.get('run'), completed=complete, may_finish=complete, next_action=action)
+    if action['type'] == 'wait_for_progress':
+        result['instruction'] = 'Still preparing or busy. Keep the turn open. Follow the same run until a task or verification arrives.'
+    elif status in ('review','checking','ready') and not complete:
+        result['instruction'] = 'Continue the review now. Only a matching verified_complete receipt finishes this run.'
     if state.get('independent_review') is True and not complete:
         result['independent_review'] = True
     return result
@@ -144,6 +151,7 @@ def follow(runtime, timeout=0, expected=None):
     if not busy and state.get('status') == 'preparing':
         # The preparation owner holds this lock for its entire lifetime.
         result['next_action'] = dict(type='resume_interrupted_preparation')
+        result['instruction'] = 'Preparation lost its worker. Resume the same menu and scope using saved progress.'
     result.update(status=state.get('status', 'missing'), remaining=state.get('remaining', {}),
                   worker_busy=busy, timed_out=busy and timeout > 0)
     for key in ('scope','desk','audio'):
@@ -202,7 +210,10 @@ def next_batch(runtime, pending, key):
         grid = folder / f'grid-{page:02d}.jpg'
         if is_link(grid) or not grid.is_file():
             raise ValueError('本批照片网格缺失，请先检查网格。')
-        batch.update(artifact=str(grid), batch=page, total_batches=(len(entries)+15)//16,
+        # Bind provisional viewing to the exact sheet and cell mapping, including partial pages.
+        stamp = hashlib.sha256(grid.read_bytes())
+        stamp.update(json.dumps(cells, sort_keys=True).encode())
+        batch.update(artifact=str(grid), sheet_key=stamp.hexdigest(), batch=page, total_batches=(len(entries)+15)//16,
                      cells=cells, ids=[c['id'] for c in cells])
     elif isinstance(pending[key], list):
         # A whole video can have multiple sheets. Keep its evidence together.

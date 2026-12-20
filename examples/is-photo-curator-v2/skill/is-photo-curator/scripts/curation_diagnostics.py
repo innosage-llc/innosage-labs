@@ -15,13 +15,14 @@ STATES = ('preparing','review','checking','ready','blocked','paused')
 DESKS = ('unified', 'events')
 ROWS = ('scan','poster','preview','sound','photos','videos','events')
 STAGES = set(('check probe scene frames skim play verify reuse display visual moments compare '
-              'context speech ambient checked failed review inspect confirm sound takes general '
+              'context speech ambient checked failed photo_preview review inspect confirm sound takes general '
               'video selection overview evidence').split())
-COMMANDS = set(('working curate curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
+COMMANDS = set(('working curate auto_step poll curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
                 'finish cleanup video-review video-context video-grids event-plan grids group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())
-FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review',*STATES,'unknown'),
-          'action': STAGES, 'command': COMMANDS, 'requirement': tuple(ACTIONS), 'outcome': ('started','ok','error','pending','version_mismatch')}
+FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review','waiting',*STATES,'unknown'),
+          'action': STAGES, 'command': COMMANDS, 'requirement': tuple(ACTIONS), 'poll': ('following','timed_out'),
+          'outcome': ('started','ok','error','pending','waiting','version_mismatch')}
 METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','batch','claimed','submitted','started_ms')
 HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms')
 SOURCE = ('source_ms','width','height','size_bytes','sampled_frames','sheets','evidence_bytes','evidence_frames')
@@ -89,7 +90,7 @@ def transition(runtime, state, key, now):
            requirement=(state.get('claim') or {}).get('requirement'))
 
 
-def command(runtime, name, start, result, mismatch=False, expected=None):
+def command(runtime, name, start, result, mismatch=False, expected=None, *, poll=None):
     try:
         if name not in COMMANDS:
             return
@@ -108,9 +109,13 @@ def command(runtime, name, start, result, mismatch=False, expected=None):
             append(runtime,state,command=name,outcome='started',**host)
             return
         duration=int((time.monotonic()-start)*1000)
-        outcome = 'version_mismatch' if mismatch else 'ok' if result == 0 else (
-            'pending' if name in ('curation-step','open-curated') and result == 2 else 'error')
-        append(runtime,state,command=name,outcome=outcome,exit_code=result,
+        if poll or (result == 2 and name in ('curation-step','curation-wait') and state.get('status') == 'preparing'):
+            outcome = 'waiting'
+        elif result == 2 and name in ('curation-step','auto_step','open-curated'):
+            outcome = 'pending'
+        else:
+            outcome = 'version_mismatch' if mismatch else 'ok' if result == 0 else 'error'
+        append(runtime,state,command=name,outcome=outcome,exit_code=result,poll=poll,
                started_ms=max(0,elapsed(state)-duration),duration_ms=duration,pending=sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values()))
     except Exception:
         pass  # Optional telemetry must never change the launcher result.
@@ -344,6 +349,17 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
         if (phase in FIELDS['phase'] and (not action or action in STAGES)
                 and type(seconds) in (int,float) and 0 <= seconds < 10**8):
             totals[key] = round(seconds,3)
+    if timing.get('active') == 'waiting' and isinstance(timing.get('since'), (int, float)):
+        totals['waiting'] = round(totals.get('waiting', 0) + max(0, time.time()-timing['since']), 3)
+    # Command starts show a client request. Worker completions and automatic steps do not.
+    requests = [e for e in agent if e.get('outcome') == 'started' and e['command'] not in ('poll','auto_step')]
+    polls = [e for e in agent if 'poll' in e]
+    summary.update(poll_timeouts=len(polls), auto_continuations=sum(e['poll']=='following' for e in polls),
+                   last_poll=polls[-1]['poll'] if polls else None,
+                   last_request=requests[-1]['command'] if requests else None,
+                   last_request_age_s=max(0,(elapsed(state)-requests[-1]['elapsed_ms'])//1000)
+                   if requests and 'elapsed_ms' in requests[-1] else None,
+                   continuation_copies=sum(e['event']=='copied' for e in browser))
     codes = []
     inventory = runtime / STATE_FILENAME
     if inventory.is_file() and not is_link(inventory):
@@ -394,13 +410,18 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
         codes.append('AGENT_REVIEW_PENDING')
         if not active and not summary['active_requirement']:
             codes.append('REVIEW_NOT_CLAIMED')
+            if polls and polls[-1]['poll']=='timed_out' and not any(
+                    r.get('elapsed_ms',0)>polls[-1].get('elapsed_ms',0) for r in requests):
+                codes.append('NO_FOLLOWUP_AFTER_TIMEOUT')
         elif summary['active_requirement']:
             codes.append('REVIEW_SUBMISSION_PENDING')
+            if age >= 120 and not summary['submitted'] and any(e['command']=='auto_step' for e in agent):
+                codes.append('FIRST_SUBMISSION_DELAYED')
     if status=='preparing' and worker in ('free','absent'):
         codes.append('PREPARATION_INTERRUPTED')
     if status in ('review','checking') and age >= 240:
         codes.append('AGENT_ACTIVITY_STALE')
-    if status=='preparing' and time.time()-state.get('updated',time.time()) >= 240:
+    if status=='preparing' and worker=='held' and time.time()-state.get('updated',time.time()) >= 240:
         codes.append('PREPARATION_STALLED')
     if pending.get('preview') or any(r.get('action')=='failed' for r in media):
         codes.append('PREVIEW_FAILED')
@@ -417,8 +438,15 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
             for r in ended[-3:]):
         codes.append('REPEATED_NO_PROGRESS')
     revision = state.get('skill_revision')
+    # The deployment fingerprint also identifies unpacked installations with no Git receipt.
+    stamp = runtime/'package.revision'
+    try:
+        build = stamp.read_text().strip() if not is_link(stamp) and stamp.is_file() and stamp.stat().st_size <= 128 else ''
+    except (OSError, UnicodeError):
+        build = ''
     browser_name = client.get('browser')
     env = dict(os=platform.system(),os_release=platform.release(),python=platform.python_version(),
+               runtime_sha256=build if re.fullmatch('[a-f0-9]{64}',build) else 'unknown',
                skill=revision if isinstance(revision,str) and re.fullmatch('[a-f0-9]{40}',revision) else 'unknown',
                browser=browser_name if isinstance(browser_name,str) and re.fullmatch(
                    r'(Chrome|Safari|Firefox|Edge)/[0-9]{1,4}',browser_name) else 'unknown',
@@ -426,7 +454,10 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     advice = ('Rejoin the same review and check pending evidence. Preserve saved choices.' if status=='review'
               else 'Check the latest workspace status before resuming. Never reset an active review.')
     if 'REVIEW_NOT_CLAIMED' in codes:
-        advice = 'If the original conversation ended, resume the same review and request curation-step. Do not reset.'
+        advice = 'If the original conversation ended, resume the same review and use curation-step --run <RUN> --begin --follow. Do not reset.'
+    if 'FIRST_SUBMISSION_DELAYED' in codes:
+        advice = ('The first batch was issued but no submission is recorded. Check the conversation first. '
+                  'If it ended, rejoin the outstanding batch with curation-step --run <RUN> --begin --follow.')
     if 'PHOTO_PREVIEW_INCOMPLETE' in codes or 'PHOTO_GRID_INCOMPLETE' in codes:
         advice = ('Resume with curate using the same menu and scope to repair previews and grids. '
                   'Check persistent decode errors before claiming another batch. Do not reset.')
@@ -437,6 +468,10 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
               '\n\nTimes are relative to launch. Browser ages are seconds before export. '
               'The trace is bounded and may be incomplete. Commands show local operations only. '
               'Silence cannot prove that a model stopped. Browser events require a browser export.\n')
+    readme += ('Last request measures launcher contact, excluding automatic steps and worker completions. '
+               'Poll timeouts are waiting windows. Following means the same process continued. '
+               'A copied prompt cannot prove it was sent. Waiting measures time before a claim. '
+               'runtime_sha256 fingerprints the deployed scripts and assets when no Git receipt exists.\n')
     videos = video_performance(events,state)
     performance = performance_report(videos)
     readme += ("\nvideo-performance.jsonl uses milliseconds. Only complete review windows support attribution. "

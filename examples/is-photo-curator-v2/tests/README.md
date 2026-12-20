@@ -33,3 +33,7 @@ python3 -B -m unittest discover -s tests -v
 The Python suite checks partial model readiness, scoped Live Photo evidence, visual-only tasks, launcher action parity, preview revision validation, local SRT import and preservation, and the private diagnostic ZIP. Synthetic video tests require FFmpeg and ffprobe. Model combination tests use stubs and require no downloads.
 
 On a Windows device with the private runtime already installed, run `& .\tests\check_windows_audio.ps1` from PowerShell. It checks UTF-8 and long paths, model status and launcher forwarding without installing anything. Use the [product journeys](../docs/product-promises.md) for native playback, real recognition and recovery checks.
+
+## Review continuity on macOS and Windows
+
+Run `python -B -m unittest discover -s tests -p test_review_continuation.py -v` from the example root. The protocol tests simulate 30 and 60 minutes of lock contention. The native tests need FFmpeg, ffprobe and the platform image tools. They use temporary media, a loopback server, mixed-menu rejoin and a full photo-only submission through verification. Check the [manual journey](../docs/product-promises.md#review-continuity) separately in the host agent and Windows PowerShell.

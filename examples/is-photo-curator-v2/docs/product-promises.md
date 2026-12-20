@@ -15,6 +15,24 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 | Stay in control of output | Review, export and cleanup are separate decisions. | Inspect the library before export. Check the discard count, destination and companion files before confirming cleanup. |
 | Get help privately | Diagnostics explain processing gaps without including recordings or dialogue. | Inspect **导出诊断** and compare the report with the coverage panel using the definitions below. |
 
+## Review continuity
+
+Menus 1 and 2 cover preparation, evidence review, required checks and a verified handoff. The agent shares the Menu 1 link while the local worker is running. Keep that conversation active. The workbench may remain open for browsing.
+
+| What appears | What it means | What to do |
+| --- | --- | --- |
+| Preparing previews or sound | Local work is still running. The first photo sheet may already be available for inspection. | Leave the launcher running. Only the matching official batch can accept decisions. |
+| AI 复核尚未开始 | Preparation finished and no first task was claimed for at least one minute. | Check the original chat. If it ended, use **复制继续选片指令** in that folder. |
+| 等待 AI 更新进度 or 等待最终核验 | A task or check has gone two minutes without a new report. | Check for an active reviewer before sending a continuation. A quiet period alone proves no failure. |
+| 本地准备已中断 | A preparation checkpoint is stale and the local writer lock is free. | Resume the original menu and audio scope. Reuse completed work. |
+| Editable workbench after verification | The same run passed final checks and has no pending requirements. | Review the recommendations. Export and cleanup still require separate decisions. |
+
+The browser stops showing active work during recovery. **等待领取任务** separates unclaimed time from review. Once a batch is issued, its elapsed time may include waiting for a response. It does not measure inference. The launcher can follow a busy worker and issue the first batch. Only an active agent can inspect and submit judgments. An ended chat needs a new message.
+
+**Retest on macOS and Windows.** Use a disposable mixed folder that takes longer than one minute to prepare. Verify the early link, automatic first task and first submission without sending another message. Stop a second test after a saved batch, resume it and check the same run and preserved choices. Confirm that an old copied instruction refuses a changed run. Finish with a matching verification receipt. For a targeted interruption test, check the [launcher protocol](../skill/is-photo-curator/references/curation-guide.md#handoff).
+
+**Diagnostic evidence.** Compare the last launcher request with automatic steps, wait timeouts and submission records. A copied prompt records a browser action only. The runtime fingerprint identifies the deployed build when the installation has no Git receipt. Diagnostics cannot establish why an external host ended a turn.
+
 ## Journeys
 
 ### 1. Start reviewing without an audio setup decision
