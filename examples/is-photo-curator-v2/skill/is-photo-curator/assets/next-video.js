@@ -1912,8 +1912,8 @@ License: MIT
     }
   }
   const waitingSpeech = items => items.filter(i=>canAnalyze(i) && i.analysis.has_audio &&
-    i.context?.audio !== false && !hasSubtitles(i) &&
-    (!i.context || ['unavailable','failed','not_run'].includes(i.context.speech?.status)));
+    state.audio_enabled && !hasSubtitles(i) &&
+    (!i.context || ['unavailable','failed','not_run','skipped'].includes(i.context.speech?.status)));
 
   async function transcribe(items) {
     if (saving || dialog.open || !items.length || !state.speech_ready) return;
@@ -1996,7 +1996,7 @@ License: MIT
     if (eligible.length) {
       const status = withLines.length ? '有对白 '+withLines.length+' 条 · AI 已复核 '+assessed+' 条' :
         !eligible.some(i=>i.analysis.has_audio) ? '无音轨' :
-        !state.speech_ready ? '未配置语音转写' : pending.length ? '待转写 '+pending.length+' 条' : '暂无可用对白';
+        !state.audio_enabled ? '本文件夹声音分析已关闭' : !state.speech_ready ? '未配置语音转写' : pending.length ? '待转写 '+pending.length+' 条' : '暂无可用对白';
       panel.append(node('p','video-tools-note',status));
       if (state.speech_ready && pending.length) panel.append(
         command('转写对白 · '+pending.length,()=>transcribe(pending)));
@@ -2005,8 +2005,8 @@ License: MIT
           (withLines.length>assessed || !state.speech_ready)) {
         const help=node('details','video-context-help');
         help.append(node('summary','','如何获取原声建议？'),
-          node('p','',(!state.speech_ready?'可在「查看详情」导入 SRT / VTT，或在对话中选装本机语音识别（约 148 MB 模型及识别程序）。不会自动下载。':'')+
-            '转写保存在本机。经你同意，AI 可在对话中读取带时间的文字，帮你把值得保留的对白和画面一起加入精选。'));
+          node('p','',(!state.speech_ready?'可在「查看详情」导入 SRT / VTT，或在「声音能力」中配置本机语音识别。不会自动下载。':'')+
+            '转写保存在本机。开启本文件夹声音分析后，AI 可在对话中读取带时间的文字，帮你把值得保留的对白和画面一起加入精选。'));
         panel.append(help);
       }
     }
@@ -2091,6 +2091,10 @@ License: MIT
     }
     if (canAnalyze(item)) heading.append(button(context ? '重新分析' : '本机分析',
       () => contextJob([item], false), 'video-context-one'));
+    if (canAnalyze(item) && analysis.has_audio && !hasSubtitles(item) && !state.speech_ready &&
+        !context?.cues?.some(c => c.kind === 'speech') && window.eventSoundSettings) {
+      heading.append(button('声音能力', window.eventSoundSettings, 'video-context-one'));
+    }
     if (canAnalyze(item)) heading.append(subtitleInput(item));
     block.append(heading);
     detail.append(block);
@@ -2175,23 +2179,9 @@ License: MIT
     };
     content.append(node('p', '', batch ? '处理本目录全部 ' + items.length + ' 条可分析的视频，包含筛选后隐藏的条目。' : items[0].name));
     const mode = field('mode', '视频类型', {auto:'自动判断', life:'生活视频', screen:'录屏'}, defaults?.requested);
-    const visualOnly = node('input', 'video-context-visual-only');
-    visualOnly.type = 'checkbox';
-    visualOnly.checked = items.every(item => item.context?.audio === false);
-    const skip = node('label', 'video-context-skip');
-    skip.append(visualOnly, '仅画面和录屏');
-    content.append(skip);
-    const mixed = batch && !visualOnly.checked && items.some(item => item.context?.audio === false);
-    let audioChanged = false;
-    visualOnly.indeterminate = mixed;
-    const mixedNote = node('span', '', '沿用每条设置');
-    if (mixed) skip.append(mixedNote);
-    visualOnly.onchange = () => {
-      audioChanged = true;
-      mixedNote.remove();
-    };
+    content.append(node('p', '', state.audio_enabled ? '本文件夹已开启声音分析。' : '仅分析画面。可在「声音能力」中开启本文件夹声音分析。'));
     if (items.some(hasSubtitles)) content.append(node('p', '', '沿用已导入字幕。'));
-    const hint = node('p', 'muted', '本次分析只在本机运行，不下载模型。未安装也能选段，可在「查看详情」导入 SRT / VTT。AI 复核需另行授权读取文字。原片和已有选择保持不变。');
+    const hint = node('p', 'muted', '本次分析只在本机运行，不下载模型。未安装也能选段，可在「查看详情」导入 SRT / VTT。原片和已有选择保持不变。');
     const report = node('p');
     report.setAttribute('role', 'status');
     const progress = node('progress');
@@ -2214,7 +2204,7 @@ License: MIT
         stopped = stop.disabled = true;
         stop.textContent = '正在完成当前视频…';
       }, 'video-context-stop');
-      saving = close.disabled = mode.disabled = visualOnly.disabled = true;
+      saving = close.disabled = mode.disabled = true;
       progress.hidden = false;
       controls.replaceChildren(stop);
       hint.textContent = '请保持页面打开。每条处理完成后，将自动保存线索。';
@@ -2225,7 +2215,7 @@ License: MIT
           report.textContent = '正在分析 ' + (index + 1) + ' / ' + items.length + ' · ' + item.name;
           const line = node('li');
           try {
-            const audio = visualOnly.checked ? false : batch && !audioChanged ? item.context?.audio !== false : true;
+            const audio = state.audio_enabled;
             const result = await postVideo('context', {id:item.id, ...(audio ? {} : {audio:false}),
               mode:mode.value === 'previous' ? item.context?.requested || 'auto' : mode.value,
               language:'auto'});

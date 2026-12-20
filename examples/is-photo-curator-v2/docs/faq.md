@@ -12,7 +12,7 @@ On a large folder (for example, 200+ photos across 14 contact-sheet grids plus 1
 
 1. **Conversation context bloat (often the #1 slowdown):** Reusing one long chat across multiple folders or retries causes conversation history (including previously viewed contact-sheet images and tool outputs) to grow past **300K–400K tokens**. Even with prompt caching, attention over ~400K tokens can make *every single turn* — including a trivial file read or submit command — **2.5×–4× slower** (jumping from ~8–12s/turn to 25–50s/turn).
 2. **Total sequential batches:** Photos are reviewed in 4×4 contact sheets (16 photos/grid), followed by scene/group boundary checks, individual video reviews, and event planning. A 400-item mixed folder can require ~70–100 tool turns in Option 1.
-3. **Video preparation & audio analysis:** Option 1 prepares browser-safe video previews and local audio cues for every video before review.
+3. **Video preparation & audio analysis:** Option 1 prepares browser-safe video previews and, when enabled, local sound cues for eligible recordings.
 
 **Fastest ways to speed up a large folder right now:**
 - **Start a fresh chat (or run `/compact`)** before curating a 150+ item folder — or mid-run if turns start taking 20s+. All progress is saved on disk (see Q3), so a fresh chat picks up immediately at full speed.
@@ -86,11 +86,9 @@ This collapses `write_file(b1.json)` + `run_command(curation-submit ...)` into *
 
 ---
 
-### Q7. Why does the top bar show `声音能力 · 未配置`?
+### Q7. How do I enable sound analysis?
 
-Click **声音能力**. The first rows show the local tools. The video and Live Photo rows show what actually ran. **部分就绪** means one model is available. **已有字幕** means imported subtitles can be searched even without local models.
-
-Ask for **配置本机声音分析** to review optional downloads. To stay offline, import a UTF-8 SRT or VTT under **查看详情**. Use **批量与设置 → 补充转写对白** for missing eligible speech or **批量分析视频与声音** to review analysis settings. For paired motion ask for **补充实况原声分析**. See the [journeys and limits](product-promises.md).
+Open **声音能力** and copy the setup prompt to Codex. Send it to install missing local components. Return to the panel or choose **重新检查**. **部分就绪** means one model is available. Enable **本文件夹声音分析** to include sound and time-coded text in future AI review. Choose **补充声音分析** to fill missing results now. With sound off you can still play clips, import SRT/VTT and search saved subtitles. See the [product journeys](product-promises.md).
 
 ---
 

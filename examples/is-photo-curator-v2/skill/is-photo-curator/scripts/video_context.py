@@ -11,6 +11,7 @@ import shutil
 import time
 
 import journal
+import curation_control as control
 import operations
 from platform_io import Path, file_lock, is_link
 import video_review as vr
@@ -91,7 +92,10 @@ def _speech_ready():
 
 def capabilities():
     import video_ambience
+    import video_speech
+    import qwen_local
     speech = _speech_ready()
+    engine = video_speech._runtime() if speech else None
     ambient = 'unavailable'
     try:
         if video_ambience._WEIGHTS.is_file():
@@ -100,17 +104,30 @@ def capabilities():
     except Exception:
         ambient = 'failed'
     media = all(shutil.which(tool) for tool in ('ffmpeg', 'ffprobe'))
-    return dict(speech_ready=speech, ambient_ready=ambient == 'ready', ambient_status=ambient,
+    return dict(engine=engine[0] if engine else '', preferred='Qwen3-ASR' if qwen_local.APPLE else 'Whisper',
+                speech_incomplete=bool(not speech and (qwen_local.location(video_speech._home()).exists()
+                                       or video_speech._cli() or (video_speech._home()/video_speech._MODEL).exists())),
+                speech_ready=speech, ambient_ready=ambient == 'ready', ambient_status=ambient,
                 media_ready=media, ready=media and speech and ambient == 'ready')
 
 
-def coverage(items, live=False):
+def needs_audio(entry, caps):
+    return caps['media_ready'] and any(
+        caps[channel + '_ready'] and (entry.get(channel) or {}).get('status', 'not_run')
+        in ('unavailable', 'failed', 'not_run', 'skipped')
+        and (entry.get(channel) or {}).get('engine') not in SUBTITLES
+        for channel in ('speech', 'ambient'))
+
+
+def coverage(items, live=False, caps=None):
     # Aggregate only current evidence. A missing model is different from a quiet recording.
-    result = dict(total=0, subtitles=0, speech={}, ambient={}, cues=0)
+    result = dict(total=0, pending=0, subtitles=0, speech={}, ambient={}, cues=0)
     for item in items:
         result['total'] += 1
         entry = _cached_live(item) if live else item.get('context')
         entry = entry or {}
+        if caps and (live or (item.get('analysis') or {}).get('has_audio') is not False):
+            result['pending'] += int(needs_audio(entry, caps))
         result['cues'] += len(entry.get('cues', [])) if live else sum(
             c.get('kind') in ('speech', 'ambient') for c in entry.get('cues', []))
         for channel in ('speech', 'ambient'):
@@ -129,15 +146,13 @@ def coverage(items, live=False):
 def _can_reuse(old, audio):
     if not audio:
         return True
-    # The two models are independent. Missing ambience must not trigger a
-    # second full speech pass every time a user returns to a long recording.
-    if old['speech']['status'] == 'failed' or (
-            old['speech']['status'] == 'unavailable' and _speech_ready()):
+    if any(old[k]['status'] in ('skipped', 'not_run') for k in ('speech', 'ambient')):
         return False
-    if old['ambient']['status'] == 'unavailable':
-        import video_ambience
-        return not video_ambience._WEIGHTS.is_file()
-    return old['ambient']['status'] != 'failed'
+    if any(old[k]['status'] == 'failed' for k in ('speech', 'ambient')):
+        return False
+    if any(old[k]['status'] == 'unavailable' for k in ('speech', 'ambient')):
+        return not needs_audio(old, capabilities())
+    return True
 
 
 def _index_note(item):
@@ -361,8 +376,9 @@ def attach_comparisons(items):
 
 def desk(view):
     # Attach only to HTTP responses, never to the archive, scan or feedback journal.
+    enabled = control.audio_enabled(vr.HERE)
     if view.get('status') == 'unprepared':
-        return dict(view, speech_ready=_speech_ready())
+        return dict(view, audio_enabled=enabled, speech_ready=enabled and _speech_ready())
     if view.get('status') != 'review' or view.get('archive_active') or view.get('round'):
         return view
     items = []
@@ -376,7 +392,7 @@ def desk(view):
                           check_playback=vr.preview_media.pending_playback(item),
                           library_use=whole_use(item, entry, note)))
     attach_comparisons(items)
-    return dict(view, items=items, speech_ready=_speech_ready())
+    return dict(view, items=items, audio_enabled=enabled, speech_ready=enabled and _speech_ready())
 
 
 def _item(view, identifier, revision):
@@ -427,23 +443,40 @@ def _parse_subtitles(content, engine, duration):
     return dict(status='ready', engine=engine, reason='使用指定字幕，未验证实际发音。', segments=segments)
 
 
-def _sound(item, old, audio, language, subtitles):
+def _reuse_channel(old, channel):
+    evidence = (old or {}).get(channel, {})
+    if evidence.get('status') not in ('ready', 'silent', 'no_speech', 'no_audio'):
+        return None
+    lines = [c for c in old['cues'] if c['kind'] == channel]
+    if channel == 'speech':
+        return dict(evidence, segments=lines)
+    return dict(evidence, events=[dict(c, label=c['tags'][0] if c.get('tags') else c['text']) for c in lines])
+
+
+def _sound(item, old, audio, language, subtitles, reuse):
     path, duration = Path(item['path']), item['analysis']['duration']
     missing = not item['analysis'].get('has_audio')
     disabled = dict(status='no_audio' if missing else 'skipped', engine='',
                     reason='没有音轨。' if missing else '已跳过声音分析。')
+    cached = old if reuse or not audio else None
+    saved_speech = _reuse_channel(cached, 'speech')
+    saved_ambient = _reuse_channel(cached, 'ambient')
     if isinstance(subtitles, tuple):
         speech = _parse_subtitles(*subtitles, duration)
     elif subtitles:
         speech = _read_subtitles(subtitles, duration)
     elif old and old['speech']['engine'] in SUBTITLES:
         speech = dict(old['speech'], segments=[c for c in old['cues'] if c['kind'] == 'speech'])
+    elif saved_speech:
+        speech = saved_speech
     elif audio and not missing:
         import video_speech
         speech = video_speech.analyze(path, duration, language=language)
     else:
         speech = dict(disabled)
-    if audio and not missing:
+    if saved_ambient:
+        ambient = saved_ambient
+    elif audio and not missing:
         import video_ambience
         ambient = video_ambience.analyze(path, duration)
     else:
@@ -451,12 +484,12 @@ def _sound(item, old, audio, language, subtitles):
     return speech, ambient
 
 
-def _collect(item, old, mode, language, audio, subtitles):
+def _collect(item, old, mode, language, audio, subtitles, reuse=False):
     analysis = item['analysis']
     duration = analysis['duration']
     screen = video_screen.analyze(Path(item['path']), duration, name=item['name'], mode=mode,
                                   metadata=analysis, proxy=vr.CACHE / item['sha256'] / 'play.mp4')
-    speech, ambient = _sound(item, old, audio, language, subtitles)
+    speech, ambient = _sound(item, old, audio, language, subtitles, reuse)
     cues = []
     for kind, prefix, entries in [('speech', 'S', speech.pop('segments', [])),
                                   ('ambient', 'A', ambient.pop('events', [])),
@@ -499,6 +532,11 @@ def prepare(payload, *, subtitles=None, reuse=False, expected=None):
         raise ValueError('请核对视频类型、语言和声音选项。')
     identifier, revision = payload.get('id'), payload.get('revision')
     with file_lock(_safe(vr.HERE / 'video-context.lock')):
+        if audio and not control.audio_enabled(vr.HERE):
+            if subtitles:
+                audio = False
+            else:
+                raise ValueError('请先在「声音能力」开启本文件夹声音分析。')
         item = _item(vr.read(), identifier, revision)
         old = _current(item)
         if expected and (item['sha256'], (old or {}).get('key')) != expected:
@@ -510,7 +548,7 @@ def prepare(payload, *, subtitles=None, reuse=False, expected=None):
         if journal.digest(item['path']) != item['sha256']:
             raise ValueError('视频已改变，请重新扫描。')
         if audio or subtitles:
-            data = _measure_audio('video', _collect, item, old, mode, language, audio, subtitles)
+            data = _measure_audio('video', _collect, item, old, mode, language, audio, subtitles, reuse and (old or {}).get('language') == language)
         else:
             data = _collect(item, old, mode, language, audio, subtitles)
         if journal.digest(item['path']) != item['sha256']:
@@ -930,10 +968,10 @@ def _live_data(pair, refresh=False):
     data = _cached_live(pair)
     if data and not refresh and _can_reuse(data, True):
         return data
-    return _measure_audio('live', _collect_live, pair)
+    return _measure_audio('live', _collect_live, pair, None if refresh else data)
 
 
-def _collect_live(pair):
+def _collect_live(pair, old=None):
     import video_speech
     import video_ambience
     _check_pair(pair, True)
@@ -944,8 +982,8 @@ def _collect_live(pair):
         raise ValueError('配对片段时长异常，请手动确认。')
     speech = ambient = dict(status='no_audio')
     if info['has_audio']:
-        speech = video_speech.analyze(source, duration)
-        ambient = video_ambience.analyze(source, duration)
+        speech = _reuse_channel(old, 'speech') or video_speech.analyze(source, duration)
+        ambient = _reuse_channel(old, 'ambient') or video_ambience.analyze(source, duration)
     cues = []
     for kind, lines, field in [('speech', speech.get('segments', []), 'text'),
                                ('ambient', ambient.get('events', []), 'label')]:
@@ -965,6 +1003,8 @@ def live_audio(identifier=None, show=False, refresh=False, progress=None):
     # Do not put transcripts in scan, selection, archive logs or the browser response.
     results = []
     with file_lock(_safe(vr.HERE / 'video-context.lock')):
+        if not control.audio_enabled(vr.HERE):
+            raise ValueError('请先在「声音能力」开启本文件夹声音分析。')
         for pair in _pairs(journal.load(vr.PHOTO_STATE)):
             photo = pair[0]['id']
             if identifier and photo != identifier:
@@ -1107,7 +1147,7 @@ def main():
                 old = _current(item) or {}
                 options = dict(id=identifier, revision=view['revision'], mode=args.mode or old.get('requested', 'auto'),
                                language=args.language or old.get('language', 'auto'),
-                               audio=old.get('audio', True) if args.audio is None else args.audio)
+                               audio=control.audio_enabled(vr.HERE) if args.audio is None else args.audio)
                 data = prepare(options, subtitles=args.subtitles, reuse=not args.refresh)
                 summaries.append(dict(id=identifier, duration=data['duration'], mode=data['mode'],
                                       speech=data['speech']['status'], ambient=data['ambient']['status'],
@@ -1124,7 +1164,7 @@ def main():
     if args.action == 'detail':
         return detail(item, args.at, args.end, args.crop)
     data = _context(item)
-    if args.visual_only:
+    if args.visual_only or not control.audio_enabled(vr.HERE):
         data['voice_review'] = None
         data['audio'] = False
         data['cues'] = [c for c in data['cues'] if c.get('kind') == 'screen' and args.start < c['end'] and c['at'] < args.to]

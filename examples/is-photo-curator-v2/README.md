@@ -58,6 +58,7 @@ python3 -B examples/is-photo-curator-v2/skill/is-photo-curator/scripts/workspace
 ## Prerequisites & Privacy
 
 - **macOS**: Apple Command Line Tools (`swiftc`), Python 3, plus `ffmpeg`/`ffprobe` when folders include videos or Live Photos.
+- Optional sound analysis starts off. Open **声音能力** to copy a setup prompt for Codex, verify local components and enable one folder. See [sound setup and recovery](docs/product-promises.md).
 - **Windows**: Use Git Bash for installation and the [PowerShell launcher](skill/is-photo-curator/references/platforms.md) for review. With approval, the launcher downloads a private 64-bit runtime. Speech and ambient models are optional.
 - **100% Local**: Loopback-only HTTP server (`127.0.0.1`) protected by a per-session random URL token and `Origin` checks. The workbench processes media locally. AI review shares selected previews and authorized text with the assistant.
 

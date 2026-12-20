@@ -31,7 +31,7 @@ MODULES = (
     'journal.py', 'operations.py', 'cleanup.py', 'preview.swift', 'trash.swift',
     'grids.swift', 'movie_cover.swift',
     'video_context.py', 'video_waveform.py', 'video_screen.py', 'screen_ocr.ps1', 'screen_ocr.swift',
-    'video_detail.py', 'video_ambience.py', 'video_speech.py',
+    'video_detail.py', 'video_ambience.py', 'video_speech.py', 'qwen_local.py',
     'video_previews.py', 'video_analysis.py', 'video_segments.py', 'video_people.swift',
     'video_grids.py', 'video_review.py', 'video_export.py', 'workflow.py',
     'live_covers.py', 'platform_io.py', 'portable_images.py', 'burst_gif.py', 'asset_manifest.py',
@@ -237,7 +237,8 @@ def main():
             task.add_argument('--review-step')
             task.add_argument('--criterion')
             task.add_argument('--focus', nargs='+', type=int)
-    sub.add_parser('audio-status')
+    audio = sub.add_parser('audio-status')
+    audio.add_argument('--set', choices=('on','off'))
     sub.add_parser('diagnostics')
     sub.add_parser('event-plan').add_argument('batch', nargs='?', type=Path)
     for command in ('open', 'start'):
@@ -287,15 +288,10 @@ def main():
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
         if args.command == 'audio-status':
             import video_context
-            prior = control.snapshot(runtime_for(args.root, create=False))
-            info = video_context.capabilities()
-            if not prior and not info['ready']:
-                import scan
-                files, errors = scan.inventory_paths([args.root.resolve()])
-                info['motion_candidates'] = sum(p.suffix.lower() in scan.VIDEOS for _, p in files)
-                info['inventory_errors'] = len(errors)
-            print(json.dumps(dict(info, previous_audio=prior.get('audio'),
-                                  previous_status=prior.get('status'))))
+            folder = runtime_for(args.root, create=bool(args.set))
+            if args.set:
+                control.set_audio(folder, args.set == 'on')
+            print(json.dumps(dict(video_context.capabilities(), enabled=control.audio_enabled(folder))))
             return 0
         if args.command == 'video-context' and args.args[:1] == ['models']:
             # Status and explicitly requested installs need neither a scan nor a server.
@@ -378,6 +374,8 @@ def dispatch(args, runtime):
         start(runtime, False, ensure_scan=False, quiet=True)
         flags = []
         if args.command == 'curate':
+            if not control.audio_enabled(runtime):
+                args.visual_only = True
             desk, scope = MENU[args.menu] if args.menu else ('unified', args.scope or 'all')
             flags = ['--scope', scope, '--desk', desk]
             if args.menu == '1':

@@ -14,13 +14,17 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Long path fixture failed.' }
     $status = & $launcher -Root $scene -Action audio-status | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or -not $status.media_ready) { throw 'Missing media tools.' }
-    if (-not $status.ready -and $status.motion_candidates -ne 1) { throw 'Motion file discovery failed.' }
+    if ($status.enabled -ne $false -or $status.preferred -ne 'Whisper') { throw 'Unexpected audio defaults.' }
     foreach ($channel in @('speech', 'ambient')) {
         $result = & $launcher -Root $scene -Action video-context -Extra @('models',$channel) | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $result.status -notin @('ready','unavailable')) { throw "Check $channel configuration." }
         Write-Host "$channel $($result.status)"
     }
     if (Test-Path -LiteralPath (Join-Path $scene '.photo-curator-v2')) { throw 'Preflight created a workspace.' }
+    foreach ($choice in @('on','off')) {
+        $state = & $launcher -Root $scene -Action audio-status -Extra @('--set',$choice) | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $state.enabled -ne ($choice -eq 'on')) { throw 'Audio preference failed.' }
+    }
     Write-Host 'Windows audio preflight passed.'
 } finally {
     & $python -X utf8 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' $folder

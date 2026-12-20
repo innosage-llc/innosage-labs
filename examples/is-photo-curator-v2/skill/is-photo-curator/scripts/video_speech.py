@@ -15,6 +15,7 @@ import wave
 import zipfile
 
 import journal
+import qwen_local
 import video_progress as vp
 from platform_io import WINDOWS, Path, is_link, run_media_process
 
@@ -61,6 +62,9 @@ def _cli():
 
 
 def _runtime():
+    local = qwen_local.runtime(_home())
+    if local:
+        return local
     override = os.environ.get('PHOTO_CURATOR_WHISPER_MODEL')
     cli = _cli()
     if override:
@@ -97,6 +101,10 @@ def _download(url, dest, expected):
 def install():
     """Explicit opt-in only. Do not run as a side effect of scanning or opening a desk."""
     home = _home()
+    if qwen_local.APPLE:
+        journal.check_parents(home / 'check')
+        qwen_local.install(home)
+        return
     journal.check_parents(home / 'check')
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as tmp:
@@ -130,6 +138,8 @@ def install():
 
 def _transcribe(runtime, wav, language, span):
     engine, cli, model = runtime
+    if engine == qwen_local.ENGINE:
+        return qwen_local.transcribe(runtime, wav, language, span)
     if engine == 'whisper.cpp':
         # Relative input/output names also work on Windows builds with narrow argv.
         run_media_process([cli, '-m', str(model), '-f', wav.name, '-l', language,
@@ -256,7 +266,7 @@ def analyze(source, duration, *, language='auto'):
             note += '已使用普通音轨，未转写附加的空间音轨。'
             if 0 not in indices:
                 note += '预览和导出只含第一条音轨，请核对原片。'
-        if language == 'yue' and 'large-v3' not in runtime[2].name.lower():
+        if language == 'yue' and runtime[0] != qwen_local.ENGINE and 'large-v3' not in runtime[2].name.lower():
             language = 'zh'
             note += '当前模型按中文转写粤语，请对照原声核实。'
         segments, signal = [], False
@@ -291,7 +301,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--status', action='store_true', help='Check local configuration only')
-    action.add_argument('--install', action='store_true', help='Download whisper.cpp and multilingual base (~148 MB)')
+    action.add_argument('--install', action='store_true', help='Install Qwen MLX on Apple Silicon or multilingual Whisper elsewhere')
     args = parser.parse_args()
     try:
         if args.install and not _runtime():

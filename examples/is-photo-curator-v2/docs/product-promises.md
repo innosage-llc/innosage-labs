@@ -17,24 +17,19 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 
 ## Journeys
 
-### 1. First review on a Windows PC
+### 1. Start reviewing without an audio setup decision
 
-Start **1 · 智能筛选文件夹**. The agent checks for a private runtime and offers setup if needed. The initial audio check counts possible motion files by extension when optional tools are missing. A MOV can belong to a Live Photo. This count is provisional.
+Menu 1 starts immediately after required platform setup. A new folder starts with sound analysis off. Playback and subtitle import work independently. Opening **声音能力** explains what timed dialogue and environmental sounds can reveal. Its header reports device readiness. Coverage below shows what actually ran in this folder.
 
-| Choice | Result |
-| --- | --- |
-| Configure missing models | Approve the selected downloads. Speech recognition and environmental sound detection operate independently. |
-| Use current tools | Avoid downloads. Use available evidence and previously imported subtitles within the approved scope. |
-| Visual only | Skip sound analysis and keep existing audio evidence on disk. |
+1. **Configure the device once.** Choose **复制安装指令给 Codex**, paste into Codex and send. Copying alone changes nothing. Expand **组件与下载详情** to request only one component. English and Mandarin Chinese are the priority. Apple Silicon uses Qwen3-ASR 1.7B and a timestamp aligner (about 6.5 GB plus runtime). Windows and Intel Macs retain multilingual Whisper. Existing working engines are reused.
+2. **Return to verify.** Refocus the workbench, refresh, or select **重新检查**. **部分就绪** means one model can run. **需要修复** points to incomplete components or missing media tools. Retry only missing components. Reopen the workbench if the current server still has an old environment.
+3. **Choose once per folder.** **本文件夹声音分析** enables local analysis for videos, screen recordings and paired Live Photos. During AI review the assistant may read assigned time-coded speech, subtitles and sound tags. No second approval is needed. Turning it off stops future sound analysis and preserves saved results. Never share the session URL in public reports.
 
-Installing tools, analyzing locally and allowing the assistant to read transcript text are separate decisions. Approving a download does not authorize transcript access. For local-only transcription use the workbench. AI review uses selected previews and any text the user authorized. Never share the session URL in a public report.
+### 2. Catch up after a photos-only or visual review
 
-### 2. Catch up after a photos-only review
-
-1. Reopen the same folder with **3** and choose **视频**. Use **生成本地预览** or, with speech configured, **生成预览并转写对白**. Both actions prepare the folder's eligible videos.
-2. Open **声音能力** to compare video and Live Photo coverage. For existing previews, **批量与设置 → 补充转写对白** processes missing or failed eligible speech. Existing subtitles and per-item audio opt-outs are preserved.
-3. For a deliberate reanalysis use **批量分析视频与声音**. Check the scope before starting. Batch actions cover eligible videos throughout the folder, including ones hidden by filters. Keep the tab open. Stopping finishes the current item.
-4. For Live Photos ask the agent for **补充实况原声分析**. Review **实况原声** suggestions against the still and surrounding shots. A sound suggestion does not change a manual retention choice.
+1. Reopen the same folder with Menu 3. In **声音能力** enable this folder and choose **补充声音分析**. This prepares required previews and fills eligible missing or failed channels, including items outside the current filter. Completed channels and imported subtitles are reused. Review choices, trims and Live Photo covers stay intact.
+2. Search the resulting video clues. For new AI suggestions use Menu 1. Live Photo advice is available after review. Check **实况原声** before choosing still only.
+3. For deliberate video reanalysis use **批量与设置 → 批量分析视频与声音**. Check the scope first. Keep the tab open for this batch action.
 
 ### 3. Find a sentence without installing a model
 
@@ -42,7 +37,7 @@ Open **查看详情 → 导入 SRT / VTT** on a prepared video. Select a UTF-8 f
 
 ### 4. Understand gaps and recover safely
 
-- **未配置** means analysis tools are missing. Ask for **配置本机声音分析** or import subtitles. **未分析** means there is no current result. **未识别到对白** can still accompany meaningful sound. Listen before deciding.
+- A plain **声音能力** badge indicates optional models are absent. Ask for **配置本机声音分析** or import subtitles. **未分析** means there is no current result. **未识别到对白** can still accompany meaningful sound. Listen before deciding.
 - The workbench shows current evidence per item. In the diagnostics ZIP, `audio-report.json` shows capabilities at export time and cumulative processing attempts since instrumentation began. Retries and imports count again. Cache hits do not count. Video elapsed time includes context collection such as screen analysis. These totals cannot establish model accuracy or the number of unique media reviewed.
 - On Windows use **回收站 → 还原** while files are still present. Workbench undo is for eligible files retained in **待清理**. Use that folder on removable or network storage when recycling is uncertain. Emptying either destination can remove the recovery path.
 
