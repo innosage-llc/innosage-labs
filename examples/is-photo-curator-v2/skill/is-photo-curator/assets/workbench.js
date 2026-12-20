@@ -196,7 +196,7 @@
   // Previewing a frame never changes the saved choice or the pair retention mode.
   async function momentPanel(panel, item, stage, focusSuggestion, resetZoom, saved, cache) {
     const id = item.id;
-    const original = base + 'preview/' + id;
+    const original = photoThumbUrl(item);
     const heading = el('div', 'wb-moment-row');
     const status = el('span', '', '正在读取实况帧…');
     status.setAttribute('role', 'status');
@@ -244,8 +244,8 @@
     preview.alt = '待选静图';
     preview.hidden = true;
     const still = el('img', 'wb-moment-preview');
-    still.alt = '原始照片';
-    still.src = original;
+    still.alt = '当前封面';
+    if (original) still.src = original;
     still.hidden = true;
     stage.append(preview, still);
     const strip = el('div', 'wb-moment-strip');
@@ -266,23 +266,20 @@
     const apply = btn('设为静图', 'wb-btn wb-btn-primary', () => {
       if (frame === loaded && picking && !comparing) return save(frame, motion);
     });
-    const compare = btn(item.live_cover_source === 'video' ? '按住对比备用封面' : '按住对比原图', 'wb-btn wb-btn-sm', () => {});
-    compare.disabled = !item.preview || item.live_cover_source === 'unavailable';
-    compare.style.touchAction = 'none';
-    function showOriginal(on) {
+    const compare = btn('对比封面', 'wb-btn wb-btn-sm', () => {
+      resetZoom();
+      showCover(!comparing);
+    });
+    function showCover(on) {
       comparing = on;
-      if (on) {
-        resetZoom();
-        if (video && !video.paused) video.pause();
-      }
+      compare.textContent = on ? '查看候选帧' : '对比封面';
+      compare.setAttribute('aria-pressed', String(on));
+      compare.disabled = !original || !picking || loaded !== frame;
       preview.hidden = on || !picking || loaded !== frame;
       still.hidden = !on;
-      apply.disabled = on || loaded !== frame;
+      apply.disabled = on || !picking || loaded !== frame;
     }
-    compare.onpointerdown = e => { compare.setPointerCapture(e.pointerId); showOriginal(true); };
-    compare.onlostpointercapture = compare.onblur = () => showOriginal(false);
-    compare.onkeydown = e => { if ([' ', 'Enter'].includes(e.key)) showOriginal(true); };
-    compare.onkeyup = () => showOriginal(false);
+    showCover(false);
     const time = i => (times[i]/1000).toFixed(3) + ' 秒';
     async function decode() {
       if (working || !panel.isConnected) return;
@@ -303,8 +300,7 @@
         } finally { URL.revokeObjectURL(url); }
         if (ticket === generation && panel.isConnected) {
           loaded = i;
-          preview.hidden = comparing;
-          apply.disabled = comparing;
+          showCover(false);
           status.textContent = time(i) + ' · 第 ' + (i+1) + ' / ' + times.length + ' 帧';
         }
       } catch (err) {
@@ -346,7 +342,7 @@
       }
       preview.hidden = true;
       loaded = -1;
-      apply.disabled = true;
+      showCover(false);
       clearTimeout(timer);
       timer = setTimeout(decode, 100);
     }
@@ -363,8 +359,7 @@
       generation++;
       clearTimeout(timer);
       loaded = -1;
-      preview.hidden = true;
-      apply.disabled = true;
+      showCover(false);
       transport.textContent = 'Ⅱ 暂停';
       position(currentFrame());
       follow();
@@ -375,7 +370,7 @@
       preview.addEventListener('click', () => transport.click());
       video.addEventListener('play', playing);
       video.addEventListener('pause', () => {
-        if (panel.isConnected && video.paused && !picking && !video.error) select(currentFrame());
+        if (panel.isConnected && video.paused && !video.ended && !picking && !video.error) select(currentFrame());
       });
       video.addEventListener('error', () => { transport.hidden = true; });
     }
@@ -423,9 +418,13 @@
     heading.append(meta);
     if (focusSuggestion && suggestion) select(suggestion.frame);
     else if (video && !video.paused) playing();
-    else if (video && video.readyState) select(currentFrame());
+    else if (video && !video.ended && video.readyState) select(currentFrame());
     else {
       position(frame);
+      if (chosen == null) {
+        for (const chip of strip.children) chip.setAttribute('aria-pressed', 'false');
+        slider.setAttribute('aria-valuetext', '原始照片');
+      }
       status.textContent = chosen == null ? '原始照片 · 拖动选帧' : '已选 ' + time(chosen);
     }
   }
@@ -920,6 +919,9 @@
         video.onplaying = () => { statusEl.hidden = true; };
         video.onended = () => {
           if (!stage.contains(video)) return;
+          // Natural completion restores the saved still, even before the strip loads.
+          if (!video.ended) return;
+          if (coverUrl) return drawSlide(true);
           if (!video.controls) return;
           setAction('▶ 重播实况', () => {
             statusEl.hidden = true;
