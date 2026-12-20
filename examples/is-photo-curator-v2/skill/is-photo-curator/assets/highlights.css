@@ -20,6 +20,14 @@ button.lib-tile {display:block;min-width:0;padding:0;border:0;border-radius:9px;
 .lib-tile:hover img {filter:brightness(1.05)}
 .lib-placeholder {color:#657769;font-size:13px}
 .lib-duration {position:absolute;bottom:9px;right:9px;display:inline-block;color:white;background:#102018c9;font:500 13px/1.25 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;border-radius:6px;padding:4px 8px}
+.lib-live-badge {font-size:11px;font-weight:700;letter-spacing:.02em;padding:3px 7px;border-radius:999px;background:rgba(16,32,24,.78)}
+.lib-live-badge.is-sound {background:#185E39}
+.lib-head-actions {display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
+button.lib-live-btn {height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--border-subtle,#DCE8DF);background:var(--bg-surface,#fff);color:var(--text-primary,#17251D);font-size:13px;font-weight:600;cursor:pointer}
+button.lib-live-btn:hover {background:var(--bg-brand-subtle,#EAF4EC);color:var(--bg-brand,#185E39);border-color:var(--bg-brand,#185E39)}
+.lib-live-status {position:absolute;bottom:62px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(16,25,20,.84);color:#fff;font-size:13px;font-weight:500;pointer-events:none;border:1px solid rgba(255,255,255,.14)}
+.lib-live-status.is-action {pointer-events:auto;cursor:pointer}
+.lib-live-status.is-action:hover {background:#185E39}
 .lib-caption {margin-top:9px;gap:7px}
 .lib-caption b {font-weight:600;font-size:15px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .lib-caption time {font-size:13px;white-space:nowrap}
@@ -27,7 +35,7 @@ button.lib-more {display:block;margin:14px auto 0;border:none;background:transpa
 button.lib-more:hover {background:#eff5f0}
 dialog.lib-view {width:min(94vw,1000px);max-width:94vw;max-height:94vh;border:1px solid var(--border-subtle,#DCE8DF);padding:18px 22px;background:var(--bg-surface,#fff);color:var(--text-primary,#17251D);border-radius:18px;box-shadow:var(--shadow-lg)}
 .lib-view::backdrop {background:rgba(16,35,24,.48);backdrop-filter:blur(2px)}
-.lib-stage {border-radius:12px;display:grid;place-items:center;overflow:hidden;background:#101b15;margin:14px 0}
+.lib-stage {position:relative;border-radius:12px;display:grid;place-items:center;overflow:hidden;background:#101b15;margin:14px 0}
 .lib-stage :is(video,img) {display:block;position:static;width:100%;max-height:70vh;object-fit:contain}
 .lib-busy {color:white;line-height:1.8;padding:80px 18px;text-align:center}
 .lib-close {width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;background:var(--bg-muted,#F0F4F1);color:var(--text-secondary,#4B5E53);border:none;border-radius:9px;font-size:20px;line-height:1;padding:0;cursor:pointer}

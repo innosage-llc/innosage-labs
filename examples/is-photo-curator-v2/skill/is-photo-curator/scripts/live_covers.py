@@ -86,10 +86,10 @@ def repair(state, state_path):
                 moved[operation['source']] = operation['destination']
     changed = False
     for photo in state['items']:
-        if photo['kind'] != 'photo' or not photo.get('paired_id'):
+        if photo['kind'] != 'photo' or photo.get('cleared') or not photo.get('paired_id'):
             continue
         video = by_id.get(photo['paired_id'])
-        if not video or video.get('kind') != 'live_attachment' or video.get('paired_id') != photo['id']:
+        if not video or video.get('cleared') or video.get('kind') != 'live_attachment' or video.get('paired_id') != photo['id']:
             continue
         output = preview_dir / (photo['id'] + '.jpg')
         if (photo.get('live_cover_version') == COVER_VERSION

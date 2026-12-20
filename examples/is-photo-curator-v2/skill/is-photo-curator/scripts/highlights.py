@@ -144,6 +144,11 @@ def index(private=False, *, by_event=True):
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
     if data and data.get('status') not in (*vr.EDITABLE, 'organized'):
         raise RuntimeError('请等扫描完成后再打开精选素材库。')
+    if data and any(i.get('kind') == 'live_attachment' and not i.get('cleared') for i in data.get('items', [])):
+        try:
+            video_context.attach_live(data)
+        except Exception:
+            pass
     moved = vr.archive_locations(data)
     view = vr.mixed_view(data, verify=False) if data else vr.read(verify=False)
     if not data and view.get('status') in ('moving', 'operation_failed', 'restoring'):
@@ -258,10 +263,13 @@ def index(private=False, *, by_event=True):
                 group, length = None, 0
                 label = (('凌晨', '早晨', '上午', '午后', '傍晚', '夜晚')[sum(when.hour >= h for h in (5, 9, 12, 17, 19))] + '的照片'
                          if when else '拍摄时间未知')
+                cover_ver = item.get('live_cover_version')
+                thumb_url = 'preview/' + ident + (f'?cover={cover_ver}' if cover_ver else '')
                 tiles = [dict(
                     common, label=caption, reason=reason, at=0, end=PHOTO_SECONDS,
                     time=when.strftime(STAMP) if when else '', _sort=when or dt.datetime.max,
-                    thumb='preview/' + ident,
+                    thumb=thumb_url,
+                    live_cover_source=item.get('live_cover_source') or '',
                 )]
             records.append(dict(id=ident, video=video, start=when, source=source,
                                 tiles=tiles, group=group, label=label, length=length))
@@ -281,6 +289,10 @@ def index(private=False, *, by_event=True):
                         pair.get('kind') == 'live_attachment' and pair.get('paired_id') == still['id']):
                     identity.extend(['live', pair['sha256']])
                     tile['live'] = True
+                    if still.get('live_sound_advice') or still.get('live_sound_keep'):
+                        tile['live_sound'] = True
+                        if still.get('live_sound_advice'):
+                            tile['live_sound_advice'] = still['live_sound_advice']
                     if private:
                         attached = _available(pair, moved)
                         tile['_motion'] = (str(attached) if attached else '', pair['sha256'])

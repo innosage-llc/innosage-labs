@@ -181,6 +181,19 @@
     return { photos, allItems, videos, groupedPhotoIds, itemToEvent };
   }
 
+  function activeLivePair(item, allItemsMap) {
+    if (!item || item.kind !== 'photo' || !item.paired_id) return null;
+    const map = allItemsMap || new Map((model?.items || []).map(x => [x.id, x]));
+    const v = map.get(item.paired_id);
+    return (v && v.kind === 'live_attachment' && v.paired_id === item.id) ? v : null;
+  }
+
+  function photoThumbUrl(item) {
+    if (!item || !item.preview || item.live_cover_source === 'unavailable') return '';
+    const ver = item.live_cover_version;
+    return base + 'preview/' + item.id + (ver ? ('?cover=' + encodeURIComponent(ver)) : '');
+  }
+
   function matchesSmartAndSearch(item, isVideo, maps) {
     const q = norm(ui.search);
     if (q) {
@@ -199,7 +212,7 @@
     if (ui.smart.size === 0) return true;
     for (const flag of ui.smart) {
       if (flag === 'live_sound') {
-        if (isVideo || !(item.live_sound_advice || item.live_sound_keep)) return false;
+        if (isVideo || !activeLivePair(item, maps.allItems) || !(item.live_sound_advice || item.live_sound_keep)) return false;
       } else if (flag === 'video_highlight') {
         if (!isVideo) return false;
         const hasPick = (item.discovery?.picks?.length > 0) || item.segments?.highlight?.source === 'visual';
@@ -539,12 +552,13 @@
     function drawSlide() {
       const item = currentItem();
       const st = photoStatus(item);
-      const hasLive = Boolean(item.paired_id);
+      const hasLive = Boolean(activeLivePair(item));
+      const coverUrl = photoThumbUrl(item);
       if (!hasLive) playingLive = false;
       zoomed = false;
       stage.classList.remove('is-zoomed');
       zoomBtn.textContent = '放大';
-      zoomBtn.hidden = playingLive;
+      zoomBtn.hidden = playingLive || !coverUrl;
       liveToggleBtn.hidden = !hasLive;
       liveToggleBtn.textContent = playingLive ? '查看静图' : '▶ 播放实况';
 
@@ -553,23 +567,64 @@
       if (playingLive && hasLive) {
         const video = el('video');
         video.controls = true;
-        video.autoplay = true;
         video.playsInline = true;
+        video.preload = 'auto';
+        video.muted = false;
+        if (coverUrl) video.poster = coverUrl;
+        const statusEl = el('span', 'wb-lb-status', '正在准备实况预览…');
+        const setAction = (label, handler) => {
+          statusEl.hidden = false;
+          statusEl.textContent = label;
+          statusEl.classList.add('is-action');
+          statusEl.onclick = handler;
+        };
+        video.onplaying = () => { statusEl.hidden = true; };
+        video.onended = () => {
+          if (!stage.contains(video)) return;
+          setAction('▶ 重播实况', () => {
+            statusEl.hidden = true;
+            video.currentTime = 0;
+            video.play().catch(() => {});
+          });
+        };
+        video.onerror = () => {
+          if (!stage.contains(video)) return;
+          video.remove();
+          if (coverUrl) {
+            const fallbackImg = el('img');
+            fallbackImg.alt = basename(item.path);
+            fallbackImg.src = coverUrl;
+            stage.prepend(fallbackImg);
+          }
+          setAction('实况加载失败，点此重试', () => drawSlide());
+        };
         video.src = base + 'live/' + item.id;
-        stage.append(video);
-      } else {
+        stage.append(video, statusEl);
+        video.play().catch(() => {
+          if (!stage.contains(video)) return;
+          setAction('▶ 点击播放', () => {
+            statusEl.hidden = true;
+            video.play().catch(() => {});
+          });
+        });
+      } else if (coverUrl) {
         const img = el('img');
         img.alt = basename(item.path);
-        img.src = base + 'preview/' + item.id;
+        img.src = coverUrl;
         img.addEventListener('click', () => zoomBtn.click());
         stage.append(img);
+      } else {
+        stage.append(el('span', 'wb-lb-status', item.live_cover_source === 'unavailable' ? '实况封面暂不可用' : '暂无预览'));
       }
 
+      const soundLost = hasLive && item.live_sound_keep && (st === 'discard' || item.live_mode === 'static');
       const bits = [
         item.display_time || '',
         fmtBytes(item.size),
         item.reason || '',
+        item.live_cover_source === 'video' ? '封面取自实况视频' : '',
         item.live_sound_advice ? `实况原声：${item.live_sound_advice}` : '',
+        soundLost ? '当前选择不会保留这段原声' : '',
       ].filter(Boolean);
       infoBar.textContent = bits.join(' · ');
 
@@ -628,17 +683,21 @@
     card.dataset.itemId = item.id;
     card.id = 'feedback-' + item.id;
 
+    const livePair = activeLivePair(item);
+    const thumbUrl = photoThumbUrl(item);
+
     const thumb = el('div', 'wb-photo-thumb');
-    if (item.preview) {
+    if (thumbUrl) {
       const img = el('img');
       img.loading = 'lazy';
       img.decoding = 'async';
       img.alt = basename(item.path);
-      img.src = base + 'preview/' + item.id;
+      img.src = thumbUrl;
       img.addEventListener('click', () => openLightbox(peerList, peerIndex, false));
       thumb.append(img);
     } else {
-      thumb.append(el('div', 'wb-photo-placeholder', item.error ? '预览失败' : '暂无预览'));
+      thumb.append(el('div', 'wb-photo-placeholder',
+        item.live_cover_source === 'unavailable' ? '封面暂不可用' : (item.error ? '预览失败' : '暂无预览')));
     }
 
     // Instant keep/discard toggle
@@ -659,7 +718,7 @@
     thumb.append(chk);
 
     // Live Photo badge
-    if (item.paired_id) {
+    if (livePair) {
       const hasSound = Boolean(item.live_sound_advice || item.live_sound_keep);
       const liveBtn = btn(hasSound ? '▶ LIVE · 有原声' : '▶ LIVE',
         'wb-live-pill' + (hasSound ? ' has-sound' : ''), (e) => {
@@ -685,14 +744,18 @@
       item.live_sound_advice ? `原声：${item.live_sound_advice}` : '',
     ].filter(Boolean).join(' · ') || '默认保留在原位';
     const reason = el('p', 'wb-photo-reason', reasonText);
+    const soundLostWarn = (livePair && item.live_sound_keep && (st === 'discard' || item.live_mode === 'static'))
+      ? el('p', 'wb-live-warn', '当前选择不会保留这段原声')
+      : null;
 
     const foot = el('div', 'wb-photo-foot');
     const metaBits = [fmtBytes(item.size)];
-    if (item.paired_id) metaBits.push(item.live_mode === 'static' ? '仅留静态图' : '完整实况');
+    if (livePair) metaBits.push(item.live_mode === 'static' ? '仅留静态图' : '完整实况');
+    if (item.live_cover_source === 'video') metaBits.push('封面取自实况视频');
     foot.append(el('span', 'wb-photo-meta', metaBits.join(' · ')));
 
     const btns = el('div', 'wb-photo-btns');
-    if (item.paired_id && st === 'keep') {
+    if (livePair && st === 'keep') {
       const nextMode = item.live_mode === 'static' ? 'complete' : 'static';
       btns.append(btn(item.live_mode === 'static' ? '改回实况' : '仅留静图', 'wb-mini-btn', async () => {
         await postJson('live_mode', { id: item.id, value: nextMode });
@@ -705,7 +768,9 @@
     }));
     foot.append(btns);
 
-    body.append(top, reason, foot);
+    body.append(top, reason);
+    if (soundLostWarn) body.append(soundLostWarn);
+    body.append(foot);
     card.append(thumb, body);
     return card;
   }
@@ -1162,10 +1227,11 @@
         const coverPhoto = maps.photos.get(ev.cover);
         const coverVideo = maps.videos.get(ev.cover);
         const videoPoster = coverVideo?.segments?.representative?.poster || coverVideo?.analysis?.frames?.[0]?.file;
-        if (coverPhoto?.preview) {
+        const coverPhotoUrl = photoThumbUrl(coverPhoto);
+        if (coverPhotoUrl) {
           const img = el('img');
           img.alt = ev.title;
-          img.src = base + 'preview/' + ev.cover;
+          img.src = coverPhotoUrl;
           cover.append(img);
         } else if (coverVideo && videoPoster && !coverVideo.preview_unavailable) {
           const img = el('img');
@@ -1173,10 +1239,10 @@
           img.src = base + 'video-asset/' + ev.cover + '/' + videoPoster;
           img.onerror = () => img.remove();
           cover.append(img);
-        } else if (ev.cover && coverPhoto) {
+        } else if (ev.cover && coverPhoto && coverPhoto.live_cover_source !== 'unavailable') {
           const img = el('img');
           img.alt = ev.title;
-          img.src = base + 'preview/' + ev.cover;
+          img.src = base + 'preview/' + ev.cover + (coverPhoto.live_cover_version ? ('?cover=' + encodeURIComponent(coverPhoto.live_cover_version)) : '');
           img.onerror = () => img.remove();
           cover.append(img);
         }

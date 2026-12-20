@@ -596,6 +596,136 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             self.assertIsNone(view['items'][0].get('error'))
             self.assertGreaterEqual(len(view['items'][0]['analysis']['frames']), 1)
 
+    def test_apple_live_photo_contract_hardening_edited_pairs_stream_tags_pass3_and_library(self):
+        from unittest import mock
+
+        scan = self.mods['scan']
+        ed = self.mods['event_desk']
+        hl = self.mods['highlights']
+        journal = self.mods['journal']
+
+        # 1. Stream-level QuickTime metadata fallback in video_metadata()
+        fake_ffprobe_out = json.dumps({
+            'format': {'duration': '2.4', 'tags': {}},
+            'streams': [
+                {'codec_type': 'video', 'codec_tag_string': 'avc1', 'disposition': {'attached_pic': 0},
+                 'tags': {'com.apple.quicktime.content.identifier': 'UUID-STREAM-TAG'}},
+                {'codec_type': 'audio', 'codec_tag_string': 'mp4a', 'disposition': {'attached_pic': 0}, 'tags': {}},
+            ],
+        })
+        with mock.patch.object(scan, 'run_media_process') as m_run:
+            m_run.return_value = mock.Mock(stdout=fake_ffprobe_out)
+            meta = scan.video_metadata(self.root / 'remuxed.mp4')
+        self.assertEqual(meta['tags']['com.apple.quicktime.content.identifier'], 'UUID-STREAM-TAG')
+        self.assertTrue(meta['has_video_stream'])
+        self.assertTrue(meta['has_audio_stream'])
+
+        # 2. Edited iPhone Live Photo pair sharing ONE ContentIdentifier UUID + .AAE sidecar
+        orig_jpg = self._make_photo('IMG_1234.JPG', captured='2026:10:05 12:00:00', selection=True)
+        orig_jpg['asset_id'] = 'UUID-EDITED-SHARED'
+        orig_jpg['live_cover_version'] = 1
+        orig_jpg['live_cover_source'] = 'photo'
+        edit_jpg = self._make_photo('IMG_E1234.JPG', captured='2026:10:05 12:00:00', selection=True)
+        edit_jpg['asset_id'] = 'UUID-EDITED-SHARED'
+
+        def mk_vid(name, duration, tags, has_audio=True):
+            vp = self.root / name
+            vp.write_bytes(b'vid-' + name.encode())
+            return {
+                'id': ed.digest(str(vp))[:20], 'path': str(vp), 'root': str(self.root),
+                'size': vp.stat().st_size, 'mtime_ns': vp.stat().st_mtime_ns,
+                'sha256': scan.fingerprint(vp), 'kind': 'video_unverified',
+                'video_metadata': {
+                    'duration': str(duration), 'has_video_stream': True,
+                    'has_audio_stream': has_audio, 'has_timed_metadata': True, 'tags': tags,
+                },
+            }
+
+        orig_mov = mk_vid('IMG_1234.MOV', 2.4, {'com.apple.quicktime.content.identifier': 'UUID-EDITED-SHARED'})
+        edit_mov = mk_vid('IMG_E1234.MOV', 2.4, {'com.apple.quicktime.content.identifier': 'UUID-EDITED-SHARED'})
+        aae_p = self.root / 'IMG_1234.AAE'
+        aae_p.write_text('<?xml version="1.0"?><plist/>', encoding='utf-8')
+        orig_aae = {
+            'id': ed.digest(str(aae_p))[:20], 'path': str(aae_p), 'root': str(self.root),
+            'size': aae_p.stat().st_size, 'mtime_ns': aae_p.stat().st_mtime_ns,
+            'sha256': scan.fingerprint(aae_p), 'kind': 'sidecar',
+            'reason': 'iOS 照片编辑附属文件（.AAE）',
+        }
+
+        # 3. Conflicting non-empty UUIDs MUST NEVER pair even with same stem & short duration
+        conflict_jpg = self._make_photo('IMG_7777.JPG', captured='2026:10:05 13:00:00', selection=True)
+        conflict_jpg['asset_id'] = 'UUID-ALPHA'
+        conflict_mov = mk_vid('IMG_7777.MOV', 2.0, {'com.apple.quicktime.content.identifier': 'UUID-BETA'})
+
+        # 4. Pass 3: Double-stripped JPG + MP4 (Google Photos / WeChat) positive & negative cases
+        p3_ok_jpg = self._make_photo('IMG_8000.JPG', captured='2026:10:05 14:20:00', selection=True)
+        p3_ok_mp4 = mk_vid('IMG_8000.MP4', 2.1, {'com.apple.quicktime.creationdate': '2026-10-05T14:20:01+08:00'})
+
+        p3_far_jpg = self._make_photo('IMG_8001.JPG', captured='2026:10:05 14:20:00', selection=True)
+        p3_far_mp4 = mk_vid('IMG_8001.MP4', 2.1, {'com.apple.quicktime.creationdate': '2026-10-05T14:25:00+08:00'})
+
+        p3_mtime_jpg = self._make_photo('IMG_8002.JPG', captured='', selection=True)
+        p3_mtime_jpg['time_source'] = '文件修改时间（备用，可能不是拍摄时间）'
+        p3_mtime_mp4 = mk_vid('IMG_8002.MP4', 2.1, {})
+
+        p3_long_jpg = self._make_photo('IMG_8003.JPG', captured='2026:10:05 14:20:00', selection=True)
+        p3_long_mp4 = mk_vid('IMG_8003.MP4', 6.0, {'com.apple.quicktime.creationdate': '2026-10-05T14:20:00+08:00'})
+
+        items = [
+            orig_jpg, orig_mov, orig_aae, edit_jpg, edit_mov,
+            conflict_jpg, conflict_mov,
+            p3_ok_jpg, p3_ok_mp4,
+            p3_far_jpg, p3_far_mp4,
+            p3_mtime_jpg, p3_mtime_mp4,
+            p3_long_jpg, p3_long_mp4,
+        ]
+        scan.identify_videos(items)
+
+        # Edited shared-UUID pairs both match their exact (parent, stem) partner!
+        self.assertEqual(orig_mov['kind'], 'live_attachment')
+        self.assertEqual(orig_mov['paired_id'], orig_jpg['id'])
+        self.assertEqual(orig_jpg['paired_id'], orig_mov['id'])
+        self.assertEqual(edit_mov['kind'], 'live_attachment')
+        self.assertEqual(edit_mov['paired_id'], edit_jpg['id'])
+        self.assertEqual(edit_jpg['paired_id'], edit_mov['id'])
+
+        # .AAE sidecar bound invisibly to IMG_1234.JPG
+        self.assertEqual(orig_aae['sidecar_for'], orig_jpg['id'])
+        self.assertEqual(orig_jpg['sidecar_ids'], [orig_aae['id']])
+
+        # Conflicting UUIDs stayed unpaired (conflict_mov promoted to standalone video)
+        self.assertEqual(conflict_mov['kind'], 'video')
+        self.assertNotIn('paired_id', conflict_jpg)
+
+        # Pass 3 positive paired; all 3 negative cases stayed unpaired standalone videos
+        self.assertEqual(p3_ok_mp4['kind'], 'live_attachment')
+        self.assertEqual(p3_ok_mp4['paired_id'], p3_ok_jpg['id'])
+        self.assertEqual(p3_ok_jpg['paired_id'], p3_ok_mp4['id'])
+        self.assertEqual(p3_far_mp4['kind'], 'video')
+        self.assertNotIn('paired_id', p3_far_jpg)
+        self.assertEqual(p3_mtime_mp4['kind'], 'video')
+        self.assertNotIn('paired_id', p3_mtime_jpg)
+        self.assertEqual(p3_long_mp4['kind'], 'video')
+        self.assertNotIn('paired_id', p3_long_jpg)
+
+        # Verify .AAE never leaks into catalog/extras AND Curated Library reflects Live metadata + cover version
+        state = {
+            'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+            'items': items, 'groups': [], 'errors': [], 'analysis_complete': True,
+        }
+        media, extras = ed.catalog(state)
+        self.assertNotIn(orig_aae['id'], media)
+        for bucket in extras.values():
+            self.assertNotIn(orig_aae['id'], bucket)
+
+        journal.save(self.runtime / self.mods['platform_io'].STATE_FILENAME, state)
+        lib = hl.index(by_event=True)
+        tiles_by_id = {t['id']: t for e in lib['events'] for t in e['tiles']}
+        self.assertTrue(tiles_by_id[orig_jpg['id']].get('live'))
+        self.assertIn('?cover=1', tiles_by_id[orig_jpg['id']]['thumb'])
+        self.assertTrue(tiles_by_id[p3_ok_jpg['id']].get('live'))
+        self.assertFalse(tiles_by_id[conflict_jpg['id']].get('live', False))
+
 
 if __name__ == '__main__':
     unittest.main()

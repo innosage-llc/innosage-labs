@@ -9,6 +9,7 @@ Photo Curator v2 (example `examples/is-photo-curator-v2/`, canonical skill name 
 Installing from this example **installs or upgrades `$is-photo-curator` in place** so you keep one canonical skill without duplicate triggers. Any folder with an unfinished legacy v1 round stays recoverable via its local `一键还原.command` (or `.cmd`) launcher.
 
 - **Design Spec**: [docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
+- **Apple Live Photo Guide & Format Contract**: [docs/live-photo.md](docs/live-photo.md)
 - **Design System & Wireframes**: Penpot (`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`)
 
 ## What Changed in v2
@@ -26,9 +27,12 @@ Installing from this example **installs or upgrades `$is-photo-curator` in place
      - **Root `待清理/` Outbox Folder** — A user-deletable staging folder. Deleting `待清理/` in Finder/Explorer syncs cleanly without ever crashing or demanding `一键还原`.
    - Optional checkbox (off by default) to organize screenshots & screen recordings into `截图与录屏/`.
    - Non-locking **`撤销上次清理`** restores files still present in `待清理/` or `截图与录屏/`.
-3. **Inline Unverified Clip Promotion**:
+3. **Reliable Apple Live Photo Handling ([docs/live-photo.md](docs/live-photo.md))**:
+   - Handles native `HEIC/JPG + MOV`, edited iPhone `IMG_1234` + `IMG_E1234` shared-UUID pairs, `.AAE` adjustment sidecars, stream-level QuickTime tags, tag-stripped `JPG + MP4` exports (timestamp-corroborated), and auto-promotes unpaired playable Live `.MP4`/`.MOV` clips to first-class videos.
+   - Preserves Live playback, cover repair, local Live sound warnings (`▶ LIVE · 有原声`), `仅留静图` / `完整实况` toggling, atomic `.AAE` cleanup, and shared-basename Live Photo exports across `选片` and `精选素材库`.
+4. **Inline Unverified Clip Promotion**:
    - Unverified short clips appear under `其他` with **`标为独立视频`** and **`设置事件归属`** side-by-side—no bouncing between legacy and beta desks.
-4. **Coexistence Guard**:
+5. **Coexistence Guard**:
    - Stores runtime state in `<FOLDER>/.photo-curator-v2/`. If an un-restored v1 round exists in `<FOLDER>/.photo-curator/`, v2 detects it and refuses disk cleanup until you finish or restore that v1 round in v1.
 
 ## Install or Update with Your Agent
