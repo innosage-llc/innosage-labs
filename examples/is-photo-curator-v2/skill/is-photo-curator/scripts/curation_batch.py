@@ -378,7 +378,14 @@ def resolve(state, number, inspect, *, describe=False):
                       revision=view['revision'])
     elif key == 'live_review':
         pairs = {p[0]['id']:p for p in context._pairs(journal.load(vr.PHOTO_STATE))}
-        fields['keys'] = [context._cached_live(pairs[i])['key'] for i in ids]
+        entries = [context._cached_live(pairs[i]) for i in ids]
+        fields['keys'] = [entry['key'] for entry in entries]
+        if describe:
+            task['items'] = [dict(number=n, id=i, cue_count=len(entry['cues']),
+                                  context=['video-context', 'live', '--item', i, '--show'])
+                             for n, i, entry in zip(numbers, ids, entries)]
+            task['instruction'] += (' With folder permission only, run each items[].context and match '
+                                    'the still by id in grids/index.json. Never guess a cue or quote.')
     elif key == 'photos':
         photos = {i['id']:i for i in journal.load(vr.PHOTO_STATE)['items']}
         if any(not vr.source_current(photos[i]) for i in ids):

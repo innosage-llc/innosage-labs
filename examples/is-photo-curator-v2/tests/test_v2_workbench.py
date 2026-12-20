@@ -55,7 +55,7 @@ def load_runtime_modules(runtime_dir):
     module_names = [
         'platform_io', 'journal', 'operations', 'portable_images', 'burst_gif',
         'scan', 'cleanup', 'highlights', 'event_desk', 'video_review',
-        'video_context', 'video_analysis', 'video_segments', 'video_screen',
+        'video_speech', 'video_ambience', 'video_context', 'video_analysis', 'video_segments', 'video_screen',
         'video_jobs', 'video_progress', 'preview_media', 'live_preview',
         'live_covers', 'merge_review', 'workflow', 'feedback', 'review_help',
         'curation', 'curation_control', 'curation_batch', 'curation_diagnostics',
@@ -341,6 +341,111 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_live_audio_batch_is_scoped_without_disclosing_text(self):
+        from unittest.mock import patch
+        import curation_batch as batch
+        import curation_control as control
+        import video_context as vc
+        ids = ['a'*20, 'b'*20]
+        pending = {'live_review': ids}
+        state = dict(run='test', status='review', claimed=1, remaining=dict(live_review=2),
+                     claim=control.batch_identity('live_review', ids, pending))
+        pairs = [(dict(id=key), {}) for key in ids]
+        entries = [dict(key=i, cues=[dict(text='private-cue')]) for i in ids]
+        with patch.object(batch.journal, 'load', return_value={}), patch.object(vc, '_pairs', return_value=pairs), \
+                patch.object(vc, '_cached_live', side_effect=entries):
+            task, mapping, _, _ = batch.resolve(state, 1, lambda _: pending, describe=True)
+        self.assertNotIn('private-cue', json.dumps(task))
+        for entry in task['items']:
+            self.assertEqual(entry['context'], ['video-context', 'live', '--item', mapping[entry['number']], '--show'])
+        clip = batch.video_task('selection', dict(id='x', analysis=dict(duration=4)),
+                                dict(audio=True, cues=[dict(kind='speech', text='private-cue')]), False)
+        self.assertFalse(clip['video']['has_cues'])
+        self.assertNotIn('context', clip['video'])
+
+    def test_audio_capability_matrix_and_partial_coverage(self):
+        from unittest.mock import patch
+        import video_context as vc
+        import video_ambience as ambient
+        model = self.root / 'fake.onnx'
+        with patch.object(ambient, '_WEIGHTS', model), patch.object(ambient, '_session') as load, \
+                patch.object(vc, '_speech_ready') as speech, patch.object(vc.shutil, 'which', return_value='ok'):
+            for speech_ready in (False, True):
+                speech.return_value = speech_ready
+                for ambient_ready in (True, False):
+                    if ambient_ready:
+                        model.touch()
+                    else:
+                        model.unlink()
+                    info = vc.capabilities()
+                    self.assertEqual(info['ready'], speech_ready and ambient_ready)
+                    self.assertEqual(info['ambient_ready'], ambient_ready)
+                    self.assertEqual(info['speech_ready'], speech_ready)
+            model.touch()
+            load.side_effect = RuntimeError()
+            self.assertEqual(vc.capabilities()['ambient_status'], 'failed')
+        stats = vc.coverage([{}, {'analysis': {'has_audio': False}},
+                             {'context': {'speech': {'status': 'ready', 'engine': 'VTT'}}},
+                             {'context': {'speech': {'status': 'no_speech'}, 'ambient': {'status': 'failed'}}}])
+        self.assertEqual(stats['speech'], dict(not_run=1, no_audio=1, imported=1, no_speech=1))
+        self.assertEqual(stats['ambient']['failed'], 1)
+        with patch.object(vc, '_cached_live', side_effect=[None, dict(
+                speech=dict(status='silent'), ambient=dict(status='ready'), cues=[{'kind':'ambient'}])]):
+            live = vc.coverage([1,2], live=True)
+        self.assertEqual(live['speech'], dict(silent=1, not_run=1))
+        self.assertEqual(live['cues'], 1)
+
+    def test_audio_backfill_subtitles_and_safe_diagnostics(self):
+        import io
+        import time
+        import zipfile
+        import video_context as vc
+        import video_jobs
+        import video_review
+        import curation_diagnostics as diagnostics
+        from unittest.mock import patch
+        p = self.root / '合影 summer 01.mp4'
+        write_synthetic_mp4(p, duration=3.5)
+        original = self.mods['scan'].fingerprint(p)
+        item = dict(id='a'*20, path=str(p), root=str(self.root), size=p.stat().st_size,
+                    mtime_ns=p.stat().st_mtime_ns, sha256=original, kind='video',
+                    display_time='2026:10:05 11:00:00', selection=True)
+        self.mods['journal'].save(self.mods['app_v2'].STATE, dict(
+            version=2, roots=[str(self.root)], status='awaiting_visual_review', items=[item],
+            groups=[], candidate_groups=[], errors=[]))
+        view = video_review.read()
+        with self.assertRaises(ValueError):
+            video_jobs.begin({})
+        self.assertTrue(video_jobs.begin(dict(revision=view['revision']+1, audio=True))['changed'])
+        video_jobs.begin(dict(revision=view['revision'], audio=False))
+        deadline = time.monotonic() + 90
+        while video_jobs.local_active() and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertFalse(video_jobs.local_active())
+        view = video_review.read()
+        self.assertEqual(view['status'], 'review')
+        self.assertIsNone(vc._current(view['items'][0]))
+        text = 'private-cue-生日快乐'
+        with patch('video_ambience.analyze', return_value=dict(status='unavailable', events=[])):
+            data = vc.import_subtitles(dict(id=item['id'], revision=view['revision'], sha256=original,
+                previous=None, engine='SRT', content='1\n00:00:01,000 --> 00:00:02,500\n'+text+'\n'))
+            self.assertEqual(data['cues'][0]['text'], text)
+            self.assertEqual(data['cues'][0]['at'], 1)
+            with patch('video_speech.analyze', side_effect=AssertionError('overwrote subtitles')):
+                again = vc.prepare(dict(id=item['id'], revision=view['revision']))
+            self.assertEqual(again['speech']['engine'], 'SRT')
+        self.assertEqual(original, self.mods['scan'].fingerprint(p))
+        counts = self.runtime / 'audio-counts.json'
+        raw = json.loads(counts.read_text())
+        raw['video']['unexpected'] = text
+        counts.write_text(json.dumps(raw))
+        with zipfile.ZipFile(io.BytesIO(diagnostics.bundle(self.runtime))) as archive:
+            report = json.loads(archive.read('audio-report.json'))
+            self.assertEqual(report['workspace_attempts']['video']['speech_imported'], 2)
+            for name in archive.namelist():
+                self.assertNotIn(b'private-cue', archive.read(name))
+                self.assertNotIn(b'summer 01', archive.read(name))
 
     def test_live_analysis_animation_run_detection_and_batch_telemetry(self):
         journal = self.mods['journal']

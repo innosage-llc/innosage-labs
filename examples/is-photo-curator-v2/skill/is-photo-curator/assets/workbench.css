@@ -1556,3 +1556,8 @@ dialog.wb-lightbox {
   .wb-moment-quality { width: 100%; }
   .wb-lightbox.has-moments .wb-lb-stage { height: clamp(180px, 35dvh, 380px); }
 }
+
+.wb-audio-group p { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; }
+.wb-audio-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-audio-actions:empty { display: none; }
+.wb-audio-dialog .wb-dlg-foot { flex-wrap: wrap; }

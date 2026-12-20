@@ -2906,7 +2906,21 @@ License: MIT
     main.replaceChildren(node('p', 'notice error', error.message));
   });
   if(eventDesk){
-    window.eventVideo = {card, stopPreview, update, setState(view){state=view}, busy:()=>saving};
+    window.eventVideo = {
+      card, stopPreview, update, setState(view){state=view}, busy:()=>saving,
+      setSearch(text){query = text.trim(); skimMeters.clear();},
+      matchesSearch,
+      audioTools() {
+        const eligible = (state?.items || []).filter(canAnalyze);
+        const pending = waitingSpeech(eligible);
+        return {
+          eligible: eligible.length,
+          pending: state?.speech_ready ? pending.length : 0,
+          transcribe: () => transcribe(pending),
+          analyze: () => { if (!saving && eligible.length && !dialog.open) contextJob(eligible, true); },
+        };
+      },
+    };
     return;
   }
   window.addEventListener('pageshow', event => {

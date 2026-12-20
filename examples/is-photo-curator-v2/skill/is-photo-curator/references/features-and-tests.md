@@ -10,10 +10,14 @@
   - Explicit cleanup (`清理淘汰素材…`) sends discards either to **OS Trash** (default/recommended) or to a user-deletable **`待清理/`** folder at the workspace root.
   - Deleting `待清理/` manually in Finder/Explorer is handled gracefully without crashing or locking the workbench.
 
+## Windows and sound
+
+Use the [PowerShell launcher](platforms.md) and [audio choices](video-context.md). In the workbench open 声音能力 for model status and separate video and Live Photo coverage. After local preparation, search dialogue or tags and click a matching timestamp. A transcript is a candidate for review. Listening, searching and analysis do not approve deletion. An imported subtitle is not proof of audible speech.
+
 ## Privacy & Security Boundaries
 - 100% loopback HTTP server (`127.0.0.1`) gated by a per-process random URL token and strict `Origin` header check on POST mutations.
 - No files outside the selected workspace root can be read, previewed, trashed, or moved; symlinks and junctions are refused.
-- Diagnostics bundles (`导出诊断`) exclude photos, filenames, paths, and chat transcripts.
+- Diagnostics bundles (`导出诊断`) exclude photos, filenames, paths, and chat transcripts. `audio-report.json` records current device capabilities and cumulative workspace attempts by channel, duration and cue counts. It excludes the cue text. AI review may expose selected previews and authorized text to the current assistant.
 
 ## Automated Test Suite (`examples/is-photo-curator-v2/tests/`)
 - `test_v2_workbench.py`: Unified `/workbench` API, orthogonal lens/media/status model, EXIF/ISO6709 GPS extraction & >1 km event splitting, 3-pass Apple Live Photo pairing (stream tags, `IMG_1234`+`IMG_E1234` shared-UUID pairs, double-stripped timestamp-corroborated `JPG+MP4`, orphan promotion, `.AAE` sidecars), always-live `精选素材库` (including Live badges & playback), soft `已查看 ✓` pacing, inline `标为独立视频` + `设置归属`, and legacy `.photo-curator` active round guard.

@@ -272,6 +272,53 @@ def video_history(runtime,state):
         return {}
 
 
+AUDIO_STATES = ('ready', 'no_audio', 'silent', 'no_speech', 'unavailable', 'failed', 'skipped', 'imported')
+AUDIO_FIELDS = ('attempts', 'elapsed_ms', 'speech_cues', 'ambient_cues', 'errors') + tuple(
+    f'{channel}_{status}' for channel in ('speech', 'ambient') for status in AUDIO_STATES)
+
+
+def audio_counts(runtime):
+    path = runtime / 'audio-counts.json'
+    try:
+        if not is_link(path) and path.is_file() and path.stat().st_size < 16384:
+            raw = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(raw, dict):
+                return {kind: clean_counts(raw.get(kind), AUDIO_FIELDS) for kind in ('video', 'live')}
+    except (ValueError, OSError):
+        pass
+    return {'video': {}, 'live': {}}
+
+
+def record_audio(runtime, kind, started, entry):
+    # Called under video-context.lock. Never serialize a cue, path, ID or exception.
+    try:
+        totals = audio_counts(runtime)
+        counts = totals[kind]
+        def add(field, value=1):
+            counts[field] = counts.get(field, 0) + value
+        add('attempts')
+        add('elapsed_ms', round((time.monotonic() - started) * 1000))
+        if entry is None:
+            add('errors')
+        else:
+            for channel in ('speech', 'ambient'):
+                evidence = entry[channel]
+                status = 'imported' if evidence.get('engine') in ('SRT', 'VTT') else evidence['status']
+                if status in AUDIO_STATES:
+                    add(channel + '_' + status)
+                add(channel + '_cues', sum(c['kind'] == channel for c in entry['cues']))
+        with staged_file(runtime / 'audio-counts.json') as temp:
+            temp.write_text(json.dumps(totals), encoding='utf-8')
+    except Exception:
+        pass  # Optional statistics cannot block analysis.
+
+
+def audio_report(runtime):
+    from video_context import capabilities
+    return dict(capabilities=capabilities(), workspace_attempts=audio_counts(runtime),
+                scope='Cumulative since instrumentation. Includes retries and imports, excludes cache hits.')
+
+
 def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     client = client or {}
     state = snapshot(runtime)
@@ -400,7 +447,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('README.md',readme)
         for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice)),('environment',env),
-                          ('run-summary',summary),('pending-work',pending),('timing-report',totals)]:
+                          ('audio-report',audio_report(runtime)),('run-summary',summary),('pending-work',pending),('timing-report',totals)]:
             archive.writestr(name+'.json',json.dumps(data,indent=2))
         for name,rows in [('video-performance',videos.values()),('execution-timeline',events),('agent-operations',agent),
                           ('browser-events',browser),('media-processing',media),('errors',errors)]:

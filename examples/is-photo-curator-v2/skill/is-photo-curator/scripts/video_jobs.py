@@ -122,7 +122,7 @@ def _worker(audio, display_only=False):
                         failed += 1
                     _report(n,len(targets),failed,'sound')
                 if failed:
-                    notice = f'{failed} 条对白未能转写。可在「更多」中重试，视频预览已保留。'
+                    notice = f'{failed} 条对白未能转写。可在「批量与设置」中重试，视频预览已保留。'
     except BlockingIOError:
         # A separate launcher won the lock. Follow its snapshot instead of restarting.
         if display_only:

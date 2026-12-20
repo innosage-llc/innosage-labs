@@ -457,7 +457,7 @@
         ev?.title,
         ev?.summary,
       ].join(' '));
-      if (!hay.includes(q)) return false;
+      if (!hay.includes(q) && !(isVideo && !item.unprepared && window.eventVideo?.matchesSearch(item))) return false;
     }
     if (ui.smart.size === 0) return true;
     for (const flag of ui.smart) {
@@ -502,9 +502,13 @@
     if (model) {
       const libCount = model.counts?.library_count ?? model.counts?.keep ?? 0;
       libCountEl.textContent = String(libCount);
-      const ready = Boolean(model.audio?.ready);
-      audioBtn.classList.toggle('is-ready', ready);
-      audioBtn.querySelector('.wb-audio-label').textContent = ready ? '声音能力 · 已就绪' : '声音能力 · 未配置';
+      const audio = model.audio || {};
+      const label = !model.audio ? '检查中' : !audio.media_ready ? '缺少媒体工具' :
+        audio.ready ? '已就绪' : audio.speech_ready || audio.ambient_ready ? '部分就绪' :
+        audio.videos?.subtitles ? '已有字幕' : '未配置';
+      audioBtn.disabled = !model.audio;
+      audioBtn.classList.toggle('is-ready', !!audio.ready);
+      audioBtn.querySelector('.wb-audio-label').textContent = '声音能力 · ' + label;
       document.title = (ui.tab === 'library' ? '精选素材库' : (model.folder || '选片台')) + ' · InnoSage';
     }
   }
@@ -558,35 +562,58 @@
 
   // ── Audio Capability Discovery Modal ──
   function openAudioModal() {
-    const dlg = el('dialog', 'wb-dialog');
-    const ready = Boolean(model?.audio?.ready);
+    const audio = model?.audio;
+    if (!audio) return;
+    const dlg = el('dialog', 'wb-dialog wb-audio-dialog');
+    dlg.setAttribute('aria-label', '声音分析与覆盖情况');
     const head = el('div', 'wb-dlg-head');
-    head.append(el('h2', '', '本地声音分析能力'), btn('×', 'wb-dlg-close', () => dlg.close()));
+    head.append(el('h2', '', '声音分析与覆盖情况'), btn('×', 'wb-dlg-close', () => dlg.close()));
     const body = el('div', 'wb-dlg-body');
-    const statusBox = el('div', 'wb-cleanup-summary');
-    statusBox.append(
-      el('strong', '', ready ? '● 当前状态：已就绪（本地语音与环境声分析可用）' : '○ 当前状态：未配置本地语音识别（仅使用画面分析）'),
-      el('span', '', '全部音频分析均在本机完成，音频与照片绝不上传云端。')
-    );
-    body.append(statusBox);
-    body.append(el('p', '', '开启声音能力后，选片台会自动解锁三项能力：'));
-    const ul = el('ul');
-    ul.style.margin = '0';
-    ul.style.paddingLeft = '20px';
-    ul.style.color = 'var(--text-secondary)';
-    for (const line of [
-      '实况照片原声保护：听出笑声、祝福或清晰人声，避免误删带珍贵声音的 Live Photo。',
-      '视频对白检索与高光定位：自动提取时间轴对白，一键跳播关键片段。',
-      '原声日记成片：在精选素材库中保留现场对话，让声音自然衔接同事件照片。',
-    ]) {
-      ul.append(el('li', '', line));
+    const box = el('div', 'wb-cleanup-summary');
+    const row = (name, value) => {
+      const line = el('div', 'wb-cs-row');
+      line.append(el('strong', '', name), el('span', '', value));
+      box.append(line);
+    };
+    row('对白识别', audio.speech_ready ? '已配置' : '未配置');
+    row('环境声识别', audio.ambient_ready ? '已就绪' : audio.ambient_status === 'failed' ? '加载失败' : '未配置');
+    row('FFmpeg / ffprobe', audio.media_ready ? '已就绪' : '缺少工具');
+    body.append(box);
+    const labels = {ready:'已完成', no_audio:'无音轨', no_speech:'未识别到对白', silent:'静音',
+      unavailable:'未配置', failed:'失败', skipped:'已跳过', imported:'已导入字幕', not_run:'未分析'};
+    for (const [name, group] of [['视频（含录屏）',audio.videos],['实况照片',audio.live]]) {
+      if (!group?.total) continue;
+      const section = el('section', 'wb-audio-group');
+      section.append(el('strong', '', name + ' · ' + group.total + ' 项'));
+      for (const [title, counts] of [['对白', group.speech], ['环境声', group.ambient]]) {
+        const summary = Object.entries(counts).map(([key,n]) => (labels[key] || '未知') + ' ' + n).join(' · ');
+        section.append(el('p', '', title + '　' + summary));
+      }
+      if (group === audio.live) section.append(el('p', '', '建议保留完整实况 ' + group.protected + ' · 建议试听 ' + group.listen));
+      body.append(section);
     }
-    body.append(ul);
-    if (!ready) {
-      body.append(el('p', 'wb-reassure', '提示：在终端安装本地 whisper-cli 或在视频卡片中导入 .srt/.vtt 字幕，即可启用对白线索。未配置时所有画面选片、去重、事件整理与成片仍可正常使用。'));
-    }
+    const actions = el('div', 'wb-audio-actions');
+    const tools = window.eventVideo?.audioTools();
+    const action = (label, run) => actions.append(btn(label, 'wb-btn wb-btn-sm', () => {
+      dlg.close();
+      return run();
+    }));
+    if (audio.media_ready && tools?.pending) action('补充转写对白 · ' + tools.pending, tools.transcribe);
+    if (audio.media_ready && tools?.eligible) action('批量分析视频', tools.analyze);
+    if (model.counts?.live_sound) action('查看实况原声建议', () => {
+      Object.assign(ui,{tab:'curate',media:'photos',eventKey:null,group:'time',status:'all',search:'',smart:new Set(['live_sound'])});
+      writeUrl(true);
+      render();
+    });
+    body.append(actions);
+    const hint = !audio.media_ready ? '请在对话中请求修复 FFmpeg 和 ffprobe。' :
+      !audio.ready ? '在对话中发送「配置本机声音分析」，经确认后安装缺失的模型。也可在视频「查看详情」导入 SRT / VTT。' :
+      '可在搜索框查找对白、字幕或声音标签，点击匹配时间回听。';
+    body.append(el('p', 'wb-reassure', hint));
+    if (audio.live?.total) body.append(el('p', 'wb-reassure', '要补充实况声音，请在对话中发送「补充实况原声分析」。'));
     const foot = el('div', 'wb-dlg-foot');
-    foot.append(el('span', 'wb-reassure', '隐私承诺：100% 本地处理'), btn('知道了', 'wb-btn wb-btn-primary', () => dlg.close()));
+    foot.append(el('span', 'wb-reassure', '本机分析不会自动安装模型。AI 查看文字需另行授权。'),
+      btn('完成', 'wb-btn wb-btn-primary', () => dlg.close()));
     dlg.append(head, body, foot);
     document.body.append(dlg);
     dlg.onclose = () => dlg.remove();
@@ -661,14 +688,15 @@
       body.append(hint);
     }
 
+    const trashName = model.windows ? '回收站' : '废纸篓';
     // Radio 1: OS Trash (Recommended)
     const rTrash = el('label', 'wb-radio-card');
     const inTrash = el('input');
     inTrash.type = 'radio'; inTrash.name = 'cleanup-mode'; inTrash.value = 'trash'; inTrash.checked = true;
     const dTrash = el('div');
     dTrash.append(
-      el('strong', '', '移入系统废纸篓（推荐）'),
-      el('p', '', '直接移入 macOS 废纸篓 / Windows 回收站。随时可用系统「放回原处」恢复，清空废纸篓即释放空间，不在目录残留垃圾文件夹。')
+      el('strong', '', '移入系统' + trashName + '（推荐）'),
+      el('p', '', '在 Windows 回收站选中原件并点「还原」，或在 Mac 废纸篓点「放回原处」。清空后无法从这里恢复。网络盘或移动盘建议改选「待清理」文件夹。')
     );
     rTrash.append(inTrash, dTrash);
 
@@ -729,7 +757,7 @@
           actions.push(['撤销上次清理', () => runUndoCleanup()]);
         }
         const msg = mode === 'trash'
-          ? `已将 ${res.trashed_count} 个文件移入系统废纸篓（释放约 ${fmtBytes(res.freed_bytes)}）${res.moved_tidy_count ? `，另整理 ${res.moved_tidy_count} 项截图/录屏` : ''} · 选片台可继续使用`
+          ? `已将 ${res.trashed_count} 个文件移入系统${trashName}（约 ${fmtBytes(res.freed_bytes)}）${res.moved_tidy_count ? `，另整理 ${res.moved_tidy_count} 项截图/录屏` : ''} · 选片台可继续使用`
           : `已将 ${res.moved_outbox_count} 个文件移入「待清理」文件夹（约 ${fmtBytes(res.freed_bytes)}）${res.moved_tidy_count ? `，另整理 ${res.moved_tidy_count} 项截图/录屏` : ''}`;
         showToast(msg, actions);
       } catch (err) {
@@ -747,7 +775,7 @@
       if (!hasDiscard && hasTidy) {
         confirmBtn.textContent = `确认整理 ${tidyTotal} 项截图与录屏`;
       } else if (mode === 'trash') {
-        confirmBtn.textContent = `确认移入废纸篓 (${cl.discard_primary_count || 0} 项 · ${fmtBytes(cl.discard_bytes)})`;
+        confirmBtn.textContent = `确认移入${trashName} (${cl.discard_primary_count || 0} 项 · ${fmtBytes(cl.discard_bytes)})`;
       } else {
         confirmBtn.textContent = `确认移入「待清理」(${cl.discard_primary_count || 0} 项 · ${fmtBytes(cl.discard_bytes)})`;
       }
@@ -1193,15 +1221,7 @@
     fallback.append(
       el('strong', '', videoItem?.name || '独立视频'),
       el('p', 'wb-photo-reason', videoItem?.reason || '视频预览尚未准备。准备好即可启用智能速览与高光剪辑。'),
-      btn('准备视频预览', 'wb-btn wb-btn-sm wb-btn-primary', async () => {
-        if (window.eventActivity) {
-          updateVideoPreviews(null, {});
-          return;
-        }
-        await postJson('video/begin', {});
-        showToast('已开始在后台准备视频预览，完成后自动刷新。');
-        setTimeout(() => load(true), 2500);
-      })
+      ...previewButtons()
     );
     slot.append(fallback);
     return slot;
@@ -1313,7 +1333,7 @@
     const tools = el('div', 'wb-tools');
     const searchInput = el('input', 'wb-search');
     searchInput.type = 'search';
-    searchInput.placeholder = '搜索事件、画面或文件名';
+    searchInput.placeholder = '搜索事件、文件名、对白或标签';
     searchInput.value = ui.search;
     searchInput.addEventListener('input', () => {
       ui.search = searchInput.value;
@@ -1421,14 +1441,15 @@
     }
 
     batchMenu.panel.append(el('div', 'wb-menu-sep'), el('div', 'wb-menu-label', '工具与目录'));
-    if (model.video?.status === 'unprepared') {
-      batchMenu.panel.append(btn('准备全部视频预览', '', async () => {
-        batchMenu.close();
-        await postJson('video/begin', {});
-        showToast('已开始在后台准备视频预览，稍后将自动更新。');
-        setTimeout(() => load(true), 2500);
-      }));
-    }
+    if (model.video?.status === 'unprepared') batchMenu.panel.append(...previewButtons(() => batchMenu.close()));
+    const audioTools = window.eventVideo?.audioTools();
+    const command = (label, run) => batchMenu.panel.append(btn(label, '', () => {
+      batchMenu.close();
+      return run();
+    }));
+    if (model.audio?.media_ready && audioTools?.pending) command('补充转写对白 · ' + audioTools.pending, audioTools.transcribe);
+    if (model.audio?.media_ready && audioTools?.eligible) command('批量分析视频与声音', audioTools.analyze);
+    command('声音配置与分析覆盖', openAudioModal);
     batchMenu.panel.append(btn('在系统文件夹中打开原目录', '', async () => {
       batchMenu.close();
       await postJson('open_folder', {});
@@ -2157,6 +2178,7 @@
 
   // ── Content Dispatcher (Curate Tab) ──
   function renderContent(maps) {
+    window.eventVideo?.setSearch(ui.search);
     let contentSlot = document.querySelector('#wb-content');
     if (!contentSlot) {
       contentSlot = el('div');
@@ -2277,6 +2299,21 @@
     }
   }
 
+  function previewButtons(close = () => {}) {
+    const make = (label, audio) => btn(label, 'wb-btn wb-btn-sm', async () => {
+      close();
+      const request = {revision:model.video.revision, audio};
+      if (window.eventActivity) return updateVideoPreviews(null, request);
+      const job = await postJson('video/begin', request);
+      if (job?.changed) return load(false);
+      if (job) showToast('已开始在后台准备视频预览。');
+      setTimeout(() => load(true), 2500);
+    });
+    const buttons = [make('生成本地预览', false)];
+    if (model.audio?.speech_ready && model.audio.media_ready) buttons.unshift(make('生成预览并转写对白', true));
+    return buttons;
+  }
+
   async function updateVideoPreviews(initial, request = null) {
     if (updatingPreviews || !window.eventActivity) return;
     updatingPreviews = true;
@@ -2329,6 +2366,7 @@
       if (!p.active) {
         if (p.error) return showProblem(p.error);
         label.textContent = '预览已就绪';
+        if (p.notice) showToast(p.notice);
         activity.complete((id) => {
           if (!live()) return;
           updatingPreviews = false;
@@ -2351,7 +2389,14 @@
       note.textContent = '';
       try {
         const p = await postJson('video/begin', request || {});
+        if (live() && p?.changed) {
+          updatingPreviews = false;
+          main.classList.remove('ac-root');
+          showToast('素材已更新，请重新选择预览方式。');
+          return load(false);
+        }
         if (live() && p) paint(p);
+        else if (live()) showProblem('请等待上一项操作完成后重试。');
       } catch {
         const p = await fetch(base + 'video-progress', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
         if (!live()) return;

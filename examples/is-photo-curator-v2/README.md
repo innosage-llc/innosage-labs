@@ -8,6 +8,7 @@ Photo Curator v2 (example `examples/is-photo-curator-v2/`, canonical skill name 
 
 Installing from this example **installs or upgrades `$is-photo-curator` in place** so you keep one canonical skill without duplicate triggers. Any folder with an unfinished legacy v1 round stays recoverable via its local `一键还原.command` (or `.cmd`) launcher.
 
+- [Product promises, user journeys and Windows acceptance checks](docs/product-promises.md)
 - **Design Spec**: [docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
 - **Apple Live Photo Guide & Format Contract**: [docs/live-photo.md](docs/live-photo.md)
 - **FAQ (Speed, Model Choice, Resume & Safety)**: [docs/faq.md](docs/faq.md)
@@ -24,7 +25,7 @@ Installing from this example **installs or upgrades `$is-photo-curator` in place
 2. **Non-Destructive First + Non-Locking Disk Cleanup**:
    - Kept photos, kept videos, held (`待复核`) items, and unverified clips **always stay in place** (no `保留/` folder shuffle).
    - Clicking **`清理淘汰素材…`** moves **only** discarded items either to:
-     - **OS Trash (Default, Recommended)** — macOS Finder Trash (`FileManager.trashItem`) / Windows Recycle Bin. Use native OS Put Back anytime; emptying Trash immediately frees disk space.
+     - **OS Trash (Default, Recommended)** — macOS Finder Trash (`FileManager.trashItem`) / Windows Recycle Bin. Restore via the operating system before emptying it. Choose the outbox on drives without reliable recycling.
      - **Root `待清理/` Outbox Folder** — A user-deletable staging folder. Deleting `待清理/` in Finder/Explorer syncs cleanly without ever crashing or demanding `一键还原`.
    - Optional checkbox (off by default) to organize screenshots & screen recordings into `截图与录屏/`.
    - Non-locking **`撤销上次清理`** restores files still present in `待清理/` or `截图与录屏/`.
@@ -57,8 +58,8 @@ python3 -B examples/is-photo-curator-v2/skill/is-photo-curator/scripts/workspace
 ## Prerequisites & Privacy
 
 - **macOS**: Apple Command Line Tools (`swiftc`), Python 3, plus `ffmpeg`/`ffprobe` when folders include videos or Live Photos.
-- **Windows**: Python 3.10+ with Pillow & `pillow-heif`, `ffmpeg`/`ffprobe`, and Git Bash (for `setup.sh`).
-- **100% Local**: Loopback-only HTTP server (`127.0.0.1`) protected by a per-session random URL token and `Origin` checks. GPS extraction, thumbnails, audio analysis, and cleanup never leave your computer.
+- **Windows**: Use Git Bash for installation and the [PowerShell launcher](skill/is-photo-curator/references/platforms.md) for review. With approval, the launcher downloads a private 64-bit runtime. Speech and ambient models are optional.
+- **100% Local**: Loopback-only HTTP server (`127.0.0.1`) protected by a per-session random URL token and `Origin` checks. The workbench processes media locally. AI review shares selected previews and authorized text with the assistant.
 
 ## Verification
 

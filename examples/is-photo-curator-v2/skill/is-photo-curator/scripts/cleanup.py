@@ -95,7 +95,7 @@ def _send_to_os_trash(runtime, path):
         return info.get('resulting') or ''
     if WINDOWS:
         script = (
-            "Add-Type -AssemblyName Microsoft.VisualBasic; "
+            "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; "
             "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("
             "$env:PC_TRASH_TARGET, 'OnlyErrorDialogs', 'SendToRecycleBin')"
         )
@@ -105,7 +105,7 @@ def _send_to_os_trash(runtime, path):
             env=env, capture_output=True, text=True, timeout=60,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        if res.returncode != 0:
+        if res.returncode != 0 or path.exists():
             raise RuntimeError(f'移入回收站失败（{path.name}）：{(res.stderr or "").strip()}')
         return ''
     raise RuntimeError('当前系统不支持自动移入系统废纸篓，请选择「移入根目录待清理文件夹」。')
