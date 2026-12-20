@@ -131,17 +131,79 @@ def needs_audio(entry, caps):
         for channel in ('speech', 'ambient'))
 
 
-def coverage(items, live=False, caps=None):
+def sound_summary(item, entry, note=None):
+    """A compact owner-facing index. Never copy Live Photo transcripts into the full desk."""
+    speech = entry.get('speech') or {}
+    ambient = entry.get('ambient') or {}
+    lines = [c for c in entry.get('cues', []) if c['kind'] in ('ambient', 'speech')]
+    words = sum(c['kind'] == 'speech' for c in lines)
+    key = entry.get('key')
+    current = bool(key and (item.get('discovery') or {}).get('context_key') == key)
+    voice = entry.get('voice_review')
+    live = note if isinstance(note, dict) and key and note.get('key') == key else {}
+    cited = {m['cue'] for m in voice or []}
+    if current:
+        for pick in item['discovery'].get('picks', []):
+            if not pick.get('manual'):
+                cited.update(pick.get('cues', []))
+    cited.add(live.get('cue'))
+    used = any(c.get('id') and c['id'] in cited for c in lines)
+    # A matching selection alone may come from a visual-only review.
+    reviewed = used or voice is not None or live.get('verdict') == 'none'
+    status = 'cited' if used else 'reviewed' if reviewed else 'pending' if lines else 'none'
+    absent = (item.get('analysis') or {}).get('has_audio') is False
+    return dict(speech=words, ambient=len(lines)-words, any=bool(lines),
+                failed=any(e.get('status') == 'failed' for e in (speech, ambient)),
+                speech_status='no_audio' if absent else speech.get('status','not_run'),
+                ambient_status='no_audio' if absent else ambient.get('status','not_run'),
+                imported=speech.get('engine') in SUBTITLES, review=status,
+                cited=used, pending=status == 'pending', cue=live.get('cue'))
+
+
+def live_notes():
+    try:
+        path = _live_notes()
+        if path.is_file() and path.stat().st_size <= 8000000:
+            notes = journal.load(path)
+            return notes if isinstance(notes, dict) else {}
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return {}
+
+
+def live_lines(identifier):
+    pair = next(p for p in _pairs(journal.load(vr.PHOTO_STATE)) if p[0]['id'] == identifier)
+    entry = _cached_live(pair)
+    if not entry:
+        raise ValueError('实况原声已变化。')
+    return dict(cues=entry['cues'], key=entry['key'])
+
+
+def coverage(items, live=False, caps=None, annotate=False):
     # Aggregate only current evidence. A missing model is different from a quiet recording.
-    result = dict(total=0, pending=0, subtitles=0, speech={}, ambient={}, cues=0)
+    result = dict(total=0, pending=0, subtitles=0, speech={}, ambient={}, cues=0,
+                  assets=0, words=0, sounds=0, failed=0, awaiting=0, reviewed=0, cited=0)
+    notes = live_notes() if live and annotate else {}
     for item in items:
         result['total'] += 1
         entry = _cached_live(item) if live else item.get('context')
         entry = entry or {}
         if caps and (live or (item.get('analysis') or {}).get('has_audio') is not False):
             result['pending'] += int(needs_audio(entry, caps))
-        result['cues'] += len(entry.get('cues', [])) if live else sum(
-            c.get('kind') in ('speech', 'ambient') for c in entry.get('cues', []))
+        target = (item[0] if live else item) if annotate else {}
+        summary = sound_summary(target, entry, notes.get(target.get('id')))
+        if annotate:
+            target['sound'] = summary
+            if live and summary['any']:
+                summary['key'] = entry['key']
+        result['cues'] += summary['speech'] + summary['ambient']
+        result['words'] += summary['speech']
+        result['sounds'] += summary['ambient']
+        result['assets'] += summary['any']
+        result['failed'] += summary['failed']
+        result['awaiting'] += summary['pending']
+        result['reviewed'] += summary['any'] and not summary['pending']
+        result['cited'] += summary['cited']
         for channel in ('speech', 'ambient'):
             evidence = entry.get(channel) or {}
             status = evidence.get('status', 'not_run')
@@ -870,7 +932,7 @@ def _join_voice(item, context, moments, cues):
     return review if count else None, count, covered, held
 
 
-def review_speech(batch, *, include=True):
+def review_speech(batch, *, include=True, sound_only=False):
     """Link ranked suggestions to current evidence and include eligible ranges once.
 
     Pass include=False when asked for advice alone. Raw transcript text is
@@ -881,6 +943,8 @@ def review_speech(batch, *, include=True):
         raise ValueError('请单独提交对白建议。')
     with operations.exclusive(vr.HERE):
         view = vr.read()
+        if sound_only:
+            _require_sound_review()
         updates, revisions = {}, {}
         added = covered = held = 0
         for row in entries:
@@ -891,8 +955,13 @@ def review_speech(batch, *, include=True):
             if (item['id'] in updates or context['key'] != row['context_key']
                     or journal.digest(item['path']) != context['sha256']):
                 raise ValueError('转写或原片已经更新，请重新核对。')
-            cues = {c['id']: c for c in context['cues'] if c['kind'] == 'speech'}
-            if (not cues or context['speech']['status'] != 'ready' or
+            if sound_only:
+                context['voice_review'] = _voice_review(item, context)
+                if include or not sound_summary(item, context)['pending']:
+                    raise ValueError('声音已复核，请重新读取待复核项。')
+            cues = {c['id']: c for c in context['cues'] if c['kind'] == 'speech' or
+                    (sound_only and c['kind'] == 'ambient' and (c.get('score') or 0) >= .60)}
+            if ((not sound_only and (not cues or context['speech']['status'] != 'ready')) or
                     not isinstance(row['moments'], list) or len(row['moments']) > 24):
                 raise ValueError('请先核对已识别的对白，每条视频最多推荐 24 处。')
             moments = []
@@ -900,7 +969,7 @@ def review_speech(batch, *, include=True):
                 if (not isinstance(moment, dict) or set(moment) != {'cue','reason'} or
                         not isinstance(moment['cue'], str) or moment['cue'] not in cues or
                         any(m['cue'] == moment['cue'] for m in moments)):
-                    raise ValueError('只可推荐本条视频中已识别的对白，不能重复。')
+                    raise ValueError('请引用本条素材的有效声音线索，不能重复。')
                 moments.append(dict(cue=moment['cue'], reason=_brief(moment['reason'], 100)))
             record = dict(id=item['id'], context_key=context['key'], moments=moments)
             updates[item['id']] = (_voice_path(item), dict(record, digest=_hash(record)))
@@ -1012,7 +1081,7 @@ def _collect_live(pair, old=None):
 
 
 def live_audio(identifier=None, show=False, refresh=False, progress=None):
-    # Do not put transcripts in scan, selection, archive logs or the browser response.
+    # Keep transcripts out of scans, selections, archive logs and bulk Live Photo responses.
     results = []
     with file_lock(_safe(vr.HERE / 'video-context.lock')):
         if not control.audio_enabled(vr.HERE):
@@ -1040,7 +1109,7 @@ def _live_notes():
     return _safe(HOME / 'live-notes.json')
 
 
-def review_live(batch, *, guard=None):
+def review_live(batch, *, guard=None, sound_only=False):
     with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE):
         if guard:
             guard()
@@ -1054,6 +1123,8 @@ def review_live(batch, *, guard=None):
             if not data or data['key'] != entry['key'] or identifier in changed:
                 raise ValueError('实况配对或原声证据有变。')
             _check_pair(pair, True)
+            if sound_only and not sound_summary(pair[0], data, notes.get(identifier))['pending']:
+                raise ValueError('请重新读取待复核的实况声音。')
             changed.add(identifier)
             cue = entry.get('cue')
             if cue is None and not entry.get('reason'):
@@ -1094,6 +1165,58 @@ def attach_live(data):
         pass
 
 
+def _require_sound_review():
+    if not control.audio_enabled(vr.HERE) or journal.event_run(vr.HERE):
+        raise ValueError('请开启本文件夹声音分析，并等待当前选片结束。')
+
+
+def sound_next():
+    """Advice only. Read one media type at a time and skip already reviewed evidence."""
+    _require_sound_review()
+    view = vr.read(verify=False)
+    rows = []
+    if view.get('status') == 'review' and not view.get('round') and not view.get('archive_active'):
+        for item in view['items']:
+            entry = _current(item)
+            if not entry:
+                continue
+            entry['voice_review'] = _voice_review(item, entry)
+            if sound_summary(item, entry)['pending']:
+                lines = [c for c in entry['cues'] if c['kind'] in ('speech','ambient')]
+                if rows and len(lines) + sum(len(r['cues']) for r in rows) > 60:
+                    break
+                rows.append(dict(id=item['id'], context_key=entry['key'], cues=lines[:60],
+                                 cue_count=len(lines),
+                                 ranges=vr.selected_intervals(item) if item.get('discovery') else [],
+                                 duration=entry['duration']))
+                if len(rows) == 4 or len(lines) >= 60:
+                    break
+    if rows:
+        return dict(kind='video', items=rows)
+    if not vr.PHOTO_STATE.is_file():
+        return dict(kind='done', items=[])
+    notes = live_notes()
+    for pair in _pairs(journal.load(vr.PHOTO_STATE)):
+        entry = _cached_live(pair)
+        photo = pair[0]
+        if entry and sound_summary(photo, entry, notes.get(photo['id']))['pending']:
+            rows.append(dict(id=photo['id'], key=entry['key'], cues=entry['cues'],
+                             mode=photo.get('live_mode','complete'), duration=entry['duration']))
+            if len(rows) == 12:
+                break
+    return dict(kind='live' if rows else 'done', items=rows)
+
+
+def sound_submit(batch):
+    if not isinstance(batch, dict):
+        raise ValueError('请提交声音复核结果。')
+    if set(batch) == {'speech_reviews'}:
+        return review_speech(batch, include=False, sound_only=True)
+    if set(batch) == {'items'} and batch['items']:
+        return review_live(batch, guard=_require_sound_review, sound_only=True)
+    raise ValueError('请单独提交视频或实况建议。')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
@@ -1127,10 +1250,16 @@ def main():
     mode.add_argument('--refresh', action='store_true')
     commands.add_parser('overview').add_argument('batch')
     commands.add_parser('review-live').add_argument('batch')
+    commands.add_parser('sound-next')
+    commands.add_parser('sound-submit').add_argument('batch')
     models = commands.add_parser('models')
     models.add_argument('component', choices=['speech','ambient'])
     models.add_argument('--install', action='store_true')
     args = parser.parse_args()
+    if args.action == 'sound-next':
+        return sound_next()
+    if args.action == 'sound-submit':
+        return sound_submit(json.load(sys.stdin) if args.batch == '-' else journal.load(_safe(Path(args.batch))))
     if args.action == 'overview':
         return overview(journal.load(_safe(Path(args.batch))))
     if args.action == 'live':

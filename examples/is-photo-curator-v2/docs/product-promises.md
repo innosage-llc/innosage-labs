@@ -19,7 +19,7 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 
 ### 1. Start reviewing without an audio setup decision
 
-Menu 1 starts immediately after required platform setup. A new folder starts with sound analysis off. Playback and subtitle import work independently. Open **声音能力** and try **试听「生日快乐」**. The highlighted phrase plays from a bundled synthetic clip, even offline. The example uses no media from this folder. Once the device is ready or results exist, the panel focuses on filling gaps and finding moments. Choose **试听示例** to bring back the demonstration. Expand the results summary for counts by media type and channel.
+Menu 1 starts immediately after required platform setup. A new folder starts with sound analysis off. Playback and subtitle import work independently. Open **声音能力** and try **试听「生日快乐」**. The highlighted phrase plays from a bundled synthetic clip, even offline. The example uses no media from this folder. The waveform, highlighted phrase and listening button stay visible in every state, including a ready device with existing results. Real results appear separately below the action. Expand the results summary for counts by media type and channel.
 
 1. **Configure the device once.** Choose **复制安装指令给 Codex**, paste into Codex and send. Copying alone changes nothing. Expand **这台 Mac 的配置与指令** or **这台 Windows 的配置与指令** to inspect the exact prompt or request one component. English and Mandarin Chinese are the priority. Apple Silicon uses Qwen3-ASR 1.7B and a timestamp aligner (about 6.5 GB plus runtime). Windows and Intel Macs retain multilingual Whisper. Existing working engines are reused.
 2. **Return to verify.** Return to the workbench or expand the device details and select **重新检查**. While the panel is visible it checks pending setup every four seconds. **安装中** and **验证中** mean an installer is active. **尚未验证** can indicate files from an older installer or an interrupted task. Check progress before retrying. **部分就绪** means one model can run. **需要修复** requires a reported failure or missing media tools. Retry only affected components. Reopen the workbench if the current server still has an old environment.
@@ -28,8 +28,22 @@ Menu 1 starts immediately after required platform setup. A new folder starts wit
 ### 2. Catch up after a photos-only or visual review
 
 1. Reopen the same folder with Menu 3. In **声音能力** enable this folder and choose **补充声音分析**. This prepares required previews and fills eligible missing or failed channels, including items outside the current filter. Completed channels and imported subtitles are reused. Review choices, trims and Live Photo covers stay intact.
-2. Search the resulting video clues. For new AI suggestions use Menu 1. Live Photo advice is available after review. Check **实况原声** before choosing still only.
-3. For deliberate video reanalysis use **批量与设置 → 批量分析视频与声音**. Check the scope first. Keep the tab open for this batch action.
+2. Choose **有声音线索** to see matching items across videos, screen recordings and Live Photos. **对白 / 字幕** counts utterances and imported lines. **环境声** counts candidate events. One asset can contribute many of each. A completed detector can return zero labels. Select **查看失败原因** to isolate failed items. A device can be **已就绪** even when individual recordings failed.
+3. Play a timestamp on a video card. The player offers synchronized captions, **查找对白** or **查找字幕**, and **环境声** when present. Tap a Live Photo to see its own lines and replay a timestamp. **自动字幕** can be hidden. Playback returns to the saved cover. Verify the words or suspected sound by ear. Captions are preview overlays. The originals and exported footage are unchanged by this feature.
+4. Choose **复制增量复核指令给 Codex**, paste in the folder’s Codex session and send. The browser runs local detection. The assistant separately reviews pending cues and saves advice. Refresh the desk when it finishes. Full Menu 1 is optional. The folder switch must remain on during the review.
+5. Check the decision before accepting it. For a greeting cut short by an existing range, play the entire line and choose **合并加入** if appropriate. For an audible response that adds meaning to a still, compare **完整实况** and **仅留静图**. Only the owner applies these edits in the incremental flow.
+6. For deliberate video reanalysis use **批量与设置 → 批量分析视频与声音**. Check the scope first. Keep the tab open for this batch action.
+
+#### How to read the evidence
+
+| What you see | What it establishes | How to verify |
+| --- | --- | --- |
+| 声音待 AI 复核 | The item has current cues without a matching sound review or citation. Visual picks can already exist. | Play the timestamp. Run incremental review when ready. |
+| AI 已复核，未引用 | The reviewer inspected the current evidence and returned no sound recommendation. | Check for a mistaken transcript or an incidental background sound. |
+| AI 已引用声音 | A recommendation links to a real cue on this version of this item. These items are included in the reviewed count. | Read the reason and replay the cited moment. Check full, partial or absent coverage by the current video selection. |
+| 已选 or 完整实况 | The current selection covers the line or retains motion for a kept Live Photo. | Verify the selected range or retention mode before export. |
+
+A citation alone does not establish that a selection changed or that the new result is better. Match the timing, proposed reason and current selection before acting. Replacing a source or transcript invalidates older advice. Video search can match dialogue and tags. Live Photo text is fetched on demand for a single pair, so use the sound filters to find it.
 
 ### 3. Find a sentence without installing a model
 
@@ -38,6 +52,7 @@ Open **查看详情 → 导入 SRT / VTT** on a prepared video. Select a UTF-8 f
 ### 4. Understand gaps and recover safely
 
 - A plain **声音能力** badge indicates optional models are absent. Ask for **配置本机声音分析** or import subtitles. **未分析** means there is no current result. **未识别到对白** can still accompany meaningful sound. Listen before deciding.
+- For iPhone MOVs with AAC and spatial APAC, transcription uses regular audio even if ffprobe identifies APAC only by tag. Screen captures with separate regular microphone and desktop tracks still mix both. For older failures reopen on the new version and choose **补充声音分析**. A file with only an unsupported track may still need imported subtitles.
 - The workbench shows current evidence per item. In the diagnostics ZIP, `audio-report.json` shows capabilities at export time and cumulative processing attempts since instrumentation began. Retries and imports count again. Cache hits do not count. Video elapsed time includes context collection such as screen analysis. These totals cannot establish model accuracy or the number of unique media reviewed.
 - On Windows use **回收站 → 还原** while files are still present. Workbench undo is for eligible files retained in **待清理**. Use that folder on removable or network storage when recycling is uncertain. Emptying either destination can remove the recovery path.
 

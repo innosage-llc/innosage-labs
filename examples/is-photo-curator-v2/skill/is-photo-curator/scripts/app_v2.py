@@ -195,8 +195,8 @@ def build_workbench_payload():
     audio = dict(video_context.capabilities(), enabled=curation_control.audio_enabled(HERE))
     audio['videos'] = video_context.coverage(
         (videos_by_id.get(i['id'], {}) for i in active_items
-         if i['kind'] == 'video' and not i.get('paired_id')), caps=audio)
-    audio['live'] = video_context.coverage(video_context._pairs(state_data), live=True, caps=audio)
+         if i['kind'] == 'video' and not i.get('paired_id')), caps=audio, annotate=True)
+    audio['live'] = video_context.coverage(video_context._pairs(state_data), live=True, caps=audio, annotate=True)
     audio['live']['protected'] = sum(bool(p.get('live_sound_keep')) for p in photos if is_active_live(p))
     audio['live']['listen'] = live_sound_count - audio['live']['protected']
 
@@ -602,6 +602,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_error(404)
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, StopIteration, subprocess.SubprocessError):
                 return self.respond(422, {'error': '暂时无法播放此文件。'})
+
+        if path.startswith(base + 'live-sound/'):
+            import video_context
+            try:
+                lines = video_context.live_lines(path[len(base + 'live-sound/'):])
+                return self.respond(200, lines)
+            except (ValueError, KeyError, StopIteration, OSError, RuntimeError, TypeError):
+                return self.respond(404, {'error': '请刷新后重新查看实况原声。'})
 
         if path.startswith(base + 'live/'):
             try:

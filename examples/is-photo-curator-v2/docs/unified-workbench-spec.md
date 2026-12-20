@@ -116,7 +116,7 @@ Single Event Level:
 | Curated Library, `导出精选集`, `一键成片` (3 styles + `一句话补充` + ChatGPT 编排) | `精选素材库` tab | Always live (no `完成本组` gate); AI event titles with time fallback |
 | Annotations & feedback (`反馈` / `C`) | Header `反馈` | Deep links stay in unified `?tab=curate&...` routes |
 | Help drawer (pause, resume, model switch, reassess, diagnostics) | Header `帮助` | Drops "Switch Classic vs. Event" section |
-| Audio capability discovery banner & modal | Header `声音能力` pill | Device setup, one folder switch, supplemental analysis and [coverage](product-promises.md) |
+| Audio capability discovery banner & modal | Header `声音能力` pill | Always-visible synthetic waveform and highlighted phrase, setup or backfill action, clickable real results, collapsed configuration and channel counts, one folder checkbox. See [review states and playback](product-promises.md) |
 
 ---
 
