@@ -497,3 +497,5 @@ main:has(> .video-controls) {padding-top:20px}
 .video-identity{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 12px;color:#5c6f64;font-size:13px;line-height:1.5;margin:3px 0 9px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .video-identity .filename{font-size:13px;color:#365341}
 .video-links{max-width:100%;flex-wrap:wrap}
+.video-context-job textarea { width:100%; box-sizing:border-box; padding:10px; font:inherit; border:1px solid #cedcd2; border-radius:8px; resize:vertical; }
+.video-context-job summary { cursor:pointer; color:#20593b; }

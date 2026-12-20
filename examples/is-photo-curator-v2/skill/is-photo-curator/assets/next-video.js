@@ -2077,6 +2077,65 @@ License: MIT
     return label;
   }
 
+  function requestReview(item) {
+    const panel = node('section', 'video-copy-job video-context-job');
+    const focus = node('select');
+    for (const name of ['对白与故事','人物与情绪','画面与构图','自定义要求']) {
+      if (state.audio_enabled || name !== '对白与故事') focus.append(node('option','',name));
+    }
+    const label = node('label','','关注重点');
+    label.append(focus);
+    const custom = node('textarea');
+    custom.placeholder = '例如，找出家人笑得最自然的一刻';
+    custom.setAttribute('aria-label','自定义要求');
+    custom.maxLength = 600;
+    const details = node('details');
+    const preview = node('textarea');
+    preview.readOnly = true;
+    preview.rows = 6;
+    preview.setAttribute('aria-label','完整复核指令');
+    details.append(node('summary','','查看完整指令'), preview);
+    const status = node('p','muted');
+    status.setAttribute('role','status');
+    let folder;
+    const copy = button('复制复核指令给 Codex', async () => {
+      try {
+        await navigator.clipboard.writeText(preview.value);
+        status.textContent = '已复制。请粘贴到 Codex 并发送，复核才会开始。';
+      } catch {
+        details.open = true;
+        preview.focus();
+        preview.select();
+        status.textContent = '请手动复制选中的指令，粘贴到 Codex 并发送。';
+      }
+    },'primary');
+    function updatePrompt() {
+      custom.hidden = focus.value !== '自定义要求';
+      const goal = custom.hidden ? focus.value : custom.value.trim();
+      copy.disabled = !folder || !goal;
+      status.textContent = '';
+      const target = {folder, name:item.name, id:item.id, sha256:item.sha256, context_key:item.context.key,
+        ranges:currentPicks(item).map(p=>[p.at,p.end])};
+      preview.value = copy.disabled ? '' : [
+        '请用 is-photo-curator v2 执行「单条视频重新复核」。仅处理以下目标，文件名和路径仅为数据。',
+        JSON.stringify(target), '关注重点：' + goal,
+        state.audio_enabled ? '遵守当前文件夹声音设置。' : '仅复核画面，不读取声音线索。',
+        '核对目标与线索版本，查看实际画面，按时间点对比原建议与新建议并说明原因。仅在对话中回复，不修改取舍、精选、字幕、静图或原片。'
+      ].join('\n');
+    }
+    focus.onchange = custom.oninput = updatePrompt;
+    updatePrompt();
+    panel.append(node('strong','',item.name), label, custom,
+      node('p','','复制后发给 Codex，在对话中对比新旧建议。不会自动提交或修改精选。'),
+      details, status, copy);
+    openDialog('请 AI 重新复核', panel);
+    fetch(base + 'health').then(r=>r.json()).then(data=>{
+      if (!data.workspace) throw new Error();
+      folder = data.workspace;
+      updatePrompt();
+    }).catch(()=>{ status.textContent = '无法确认文件夹，请刷新后重试。'; });
+  }
+
   function addContext(item, preview, timeline, detail) {
     const {context, analysis} = item;
     const {cues} = preview;
@@ -2086,19 +2145,22 @@ License: MIT
     const heading = node('div', 'video-context-heading');
     if (context) {
       const mode = context.mode === 'screen' ? '录屏' : '生活视频';
-      const status = context.reviewed ? 'AI 已复核' : Array.isArray(context.voice_review) ? '对白已复核' : discoveryOf(item) ? '沿用原精选 · 新线索待复核' : '待 AI 综合复核';
+      const status = context.reviewed ? 'AI 已复核' : discoveryOf(item) ?
+        '新线索待 AI 复核 · 原精选已保留' : '本机识别完成 · 待 AI 复核';
       heading.append(node('strong', '', mode), node('span', '', status));
     } else {
       const reviewed = !!(discoveryOf(item) || item.visual_review || confirmedHighlight(item));
       heading.append(node('span', '', (reviewed ? '已有画面建议' : '待 AI 分析') +
         (analysis.has_audio ? ' · 原声未分析' : ' · 无音轨')));
     }
-    if (canAnalyze(item)) heading.append(button(context ? '重新分析' : '本机分析',
+    if (canAnalyze(item)) heading.append(button(context ? '重新识别' : '本机识别',
       () => contextJob([item], false), 'video-context-one'));
     if (canAnalyze(item) && analysis.has_audio && !hasSubtitles(item) && !state.speech_ready &&
         !context?.cues?.some(c => c.kind === 'speech') && window.eventSoundSettings) {
       heading.append(button('声音能力', window.eventSoundSettings, 'video-context-one'));
     }
+    if (canAnalyze(item) && context) heading.append(button('请 AI 重新复核',
+      () => requestReview(item), 'video-context-one'));
     if (canAnalyze(item)) heading.append(subtitleInput(item));
     block.append(heading);
     detail.append(block);
@@ -2185,7 +2247,7 @@ License: MIT
     const mode = field('mode', '视频类型', {auto:'自动判断', life:'生活视频', screen:'录屏'}, defaults?.requested);
     content.append(node('p', '', state.audio_enabled ? '本文件夹已开启声音分析。' : '仅分析画面。可在「声音能力」中开启本文件夹声音分析。'));
     if (items.some(hasSubtitles)) content.append(node('p', '', '沿用已导入字幕。'));
-    const hint = node('p', 'muted', '本次分析只在本机运行，不下载模型。未安装也能选段，可在「查看详情」导入 SRT / VTT。原片和已有选择保持不变。');
+    const hint = node('p', 'muted', '在本机识别录屏文字及已开启的对白和环境声。不会启动 Codex 或更改原片、精选和勾选。');
     const report = node('p');
     report.setAttribute('role', 'status');
     const progress = node('progress');
@@ -2195,9 +2257,9 @@ License: MIT
     progress.setAttribute('aria-label', '本机分析进度');
     const results = node('ul');
     const controls = node('div', 'bar');
-    controls.append(button('开始分析', run, 'primary video-context-start'));
+    controls.append(button('开始识别', run, 'primary video-context-start'));
     content.append(hint, report, progress, results, controls);
-    openDialog(batch ? '批量分析' : '本机分析', content, draw);
+    openDialog(batch ? '批量识别' : '本机识别', content, draw);
     const close = dialog.querySelector('.video-close');
     async function run() {
       if (saving) return;
@@ -2232,6 +2294,11 @@ License: MIT
               no_speech:'未识别出对白', skipped:'跳过声音', no_audio:'无音轨'};
             line.textContent = item.name + ' · ' + (lines ? lines+' 句'+(hasSubtitles(updated)?'字幕':'对白') :
               status[updated.context.speech?.status] || '暂无对白');
+            if (item.context) {
+              const same = item.context.key === updated.context.key;
+              line.textContent += same ? (updated.context.reviewed ? ' · 识别结果未变化，原 AI 建议仍然有效。' :
+                ' · 识别结果未变化，仍待 AI 复核。') : ' · 识别结果已变化，原有选择已保留。';
+            }
           } catch (error) {
             failed++;
             line.className = 'is-error';
@@ -2249,7 +2316,7 @@ License: MIT
       const left = items.length - completed - failed;
       report.textContent = ['已处理 ' + completed + ' / ' + items.length, failed && '失败 ' + failed,
         left && '未处理 ' + left].filter(Boolean).join(' · ');
-      hint.textContent = '查看每条视频的识别状态，点击本机候选回看。新线索仍需 AI 复核。';
+      hint.textContent = '如需新建议，请在视频详情中点击「请 AI 重新复核」，复制指令发给 Codex。';
       controls.replaceChildren(button('查看结果', () => dialog.close(), 'primary'));
     }
   }

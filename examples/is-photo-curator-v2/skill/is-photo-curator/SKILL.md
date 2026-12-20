@@ -104,3 +104,5 @@ For promising Live Photos or when asked to suggest a better still, follow [revie
 ### 4. Safety & Legacy v1 Coexistence
 - If a folder still has an active un-restored legacy `.photo-curator` (v1) round, v2 refuses disk cleanup and clearly guides the user to finish or restore that v1 round in v1 first.
 - All file hashes, previews, GPS extraction, audio analysis, and cleanup happen **100% locally**. See [references/platforms.md](references/platforms.md) and [references/features-and-tests.md](references/features-and-tests.md).
+
+For **单条视频重新复核**, follow [single video second opinion](references/video-context.md#single-video-second-opinion). Give advice in chat only.
