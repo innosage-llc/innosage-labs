@@ -726,6 +726,76 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
         self.assertTrue(tiles_by_id[p3_ok_jpg['id']].get('live'))
         self.assertFalse(tiles_by_id[conflict_jpg['id']].get('live', False))
 
+    def test_curation_submit_stdin_and_claim_2turn_contract(self):
+        import io
+        from unittest import mock
+
+        journal = self.mods['journal']
+        import curation_batch
+        import curation_control
+
+        p1 = self._make_photo('stdin_01.jpg', captured='2026:10:05 09:20:00', selection=True)
+        p1['recommendation'] = None
+        state = {
+            'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+            'items': [p1], 'groups': [], 'candidate_groups': [],
+            'errors': [], 'analysis_complete': False,
+        }
+        journal.save(self.runtime / self.mods['platform_io'].STATE_FILENAME, state)
+        grid_dir = self.runtime / 'grids'
+        grid_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.root / 'stdin_01.jpg', grid_dir / 'grid-01.jpg')
+        (grid_dir / 'index.json').write_text(
+            json.dumps([{'number': 1, 'id': p1['id'], 'path': p1['path']}]),
+            encoding='utf-8',
+        )
+
+        # 1. curation_control.claim() advertises 2-turn stdin submit_command (- --begin-next)
+        run_state = {
+            'run': 'runstdin01', 'desk': 'unified', 'scope': 'photos', 'status': 'review',
+            'remaining': {'photos': 1},
+            'rows': {'photos': {'status': 'running', 'done': 0, 'total': 1}},
+        }
+        claimed = curation_control.claim(self.runtime, run_state, {'photos': [p1['id']]})
+        self.assertIn(' - --begin-next', claimed['task']['submit_command'])
+        self.assertTrue(claimed['task']['accepts_stdin'])
+
+        finish_state = {
+            'run': 'runstdin01', 'desk': 'unified', 'scope': 'photos', 'status': 'review',
+            'remaining': {'finish': 1},
+        }
+        claimed_finish = curation_control.claim(self.runtime, finish_state, {'finish': True})
+        self.assertFalse(claimed_finish['task']['accepts_stdin'])
+        self.assertNotIn(' - ', claimed_finish['task']['submit_command'])
+
+        # 2. curation_batch.submit() accepts '-' reading JSON directly from stdin
+        run_state['begun'] = 'stamp_stdin_test_0001'
+        fake_task = {
+            'requirement': 'photos', 'batch': 1, 'total_batches': 1,
+            'ids': [p1['id']], 'numbers': [1], 'artifact': str(grid_dir / 'grid-01.jpg'),
+        }
+        submitted = {}
+        payload_text = json.dumps({
+            'decisions': [{'numbers': [1], 'keep': True, 'reason': '主体清晰自然'}],
+        }, ensure_ascii=False)
+        with mock.patch.object(curation_batch, 'resolve',
+                               return_value=(dict(fake_task), {1: p1['id']}, {}, 'stamp_stdin_test_0001')), \
+             mock.patch.object(curation_batch.merge_review, 'merge',
+                               side_effect=lambda payload, guard=None: (guard(), submitted.update(payload))), \
+             mock.patch.object(sys, 'stdin', io.StringIO(payload_text)):
+            curation_batch.submit(run_state, 1, '-', lambda *a, **k: {})
+        self.assertEqual(submitted['decisions'][0]['numbers'], [1])
+        self.assertTrue(submitted['decisions'][0]['keep'])
+
+        # 3. workspace.py CLI rejects mutually conflicting file path + --stdin
+        res = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS_DIR / 'workspace.py'), '--root', str(self.root),
+             'curation-submit', '--run', 'runstdin01', '--batch', '1', '--stdin', 'extra.json'],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('--stdin', res.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

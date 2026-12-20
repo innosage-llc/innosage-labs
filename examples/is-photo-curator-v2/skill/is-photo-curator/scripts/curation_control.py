@@ -209,6 +209,7 @@ def claim(runtime, state, pending):
     flags = f" --run {state['run']} --batch {number}"
     result['task'] = dict(batch, number=number, repeated=same,
                           begin_command='curation-begin'+flags,
-                          submit_command='curation-submit'+flags+('' if key=='finish' else ' decisions.json'))
+                          submit_command='curation-submit'+flags+('' if key=='finish' else ' - --begin-next'),
+                          accepts_stdin=(key != 'finish'))
     result['continue_with'] = result['next_action']['step']
     return result

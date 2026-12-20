@@ -10,6 +10,7 @@ Installing from this example **installs or upgrades `$is-photo-curator` in place
 
 - **Design Spec**: [docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
 - **Apple Live Photo Guide & Format Contract**: [docs/live-photo.md](docs/live-photo.md)
+- **FAQ (Speed, Model Choice, Resume & Safety)**: [docs/faq.md](docs/faq.md)
 - **Design System & Wireframes**: Penpot (`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`)
 
 ## What Changed in v2

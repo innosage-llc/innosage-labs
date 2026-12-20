@@ -10,6 +10,7 @@ Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill �
 
 - **产品与 UX 规范**：[docs/unified-workbench-spec.md](docs/unified-workbench-spec.md)
 - **Apple 实况照片（Live Photo）格式与处理规范**：[docs/live-photo.md](docs/live-photo.md)
+- **常见问题 FAQ（速度优化、模型与推理等级选择、断点续审、安全与隐私）**：[docs/faq.md](docs/faq.md)
 - **Penpot 设计稿**：`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`
 
 ## v2 核心升级

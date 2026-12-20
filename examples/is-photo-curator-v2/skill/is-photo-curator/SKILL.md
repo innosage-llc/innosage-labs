@@ -58,8 +58,9 @@ Run all commands through the bundled `scripts/workspace.py` targeting the user's
   `python3 -B scripts/workspace.py --root "<FOLDER>" diagnostics`
 
 ### 2. Batch Curation Loop & Live Progress Animation (When Running AI Review)
-Follow the verified batch loop (`curation-step`, `curation-begin`, `curation-submit`, `open-curated`) documented in [references/curation-guide.md](references/curation-guide.md):
+- Follow the verified batch loop (`curation-step`, `curation-begin`, `curation-submit`, `open-curated`) documented in [references/curation-guide.md](references/curation-guide.md):
 - Both Option 1 and Option 2 display the live animated robot stage (`?curating=<RUN>`) and read-only event preview cards throughout preparation and AI review.
+- Prefer piping decisions JSON directly into `curation-submit --run <RUN> --batch <N> - --begin-next` (or `--stdin`) via heredoc so each batch takes 2 turns instead of 3; all progress checkpoints locally in `.photo-curator-v2/` so users can `/compact` or resume in a fresh chat anytime on large folders.
 - Report real focus transitions via `curation-begin --run <RUN> --batch <N> --review-step inspect|compare|frames|moments|sound [--focus ...]` before inspecting evidence (never split batches purely for animation).
 - Never invent visual verdicts without inspecting the generated contact sheets (`grids`), video frames (`video-grids`), or audio cues (`video-context`). For paired Apple Live Photos (`live_review` batches), follow the Live Photo sound verdict schema (`complete` vs `listen`) and `live_cover_source: video` check in [references/curation-guide.md](references/curation-guide.md).
 - After publishing all photo & video batches and `event-plan` (Option 1), finish with `open-curated` so the live progress view hands off seamlessly to `?tab=curate` (or `?tab=curate&media=photos` for Option 2).

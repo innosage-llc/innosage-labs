@@ -230,6 +230,8 @@ def main():
         task.add_argument('--no-open', action='store_true')
         if name == 'curation-submit':
             task.add_argument('--begin-next', action='store_true')
+            task.add_argument('--stdin', action='store_true', dest='use_stdin',
+                              help='Read decisions JSON directly from stdin (alias for "-")')
             task.add_argument('decisions', nargs='?', type=lambda value: '-' if value == '-' else str(Path(value).resolve()))
         else:
             task.add_argument('--review-step')
@@ -260,6 +262,10 @@ def main():
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
 
     args = parser.parse_args()
+    if args.command == 'curation-submit' and args.use_stdin:
+        if args.decisions and args.decisions != '-':
+            parser.error('Pass either a decisions file path or --stdin (not both)')
+        args.decisions = '-'
     if args.command == 'curate' and args.menu and args.scope:
         parser.error('--menu already selects the review scope')
     if args.command in ('curation-step', 'curation-wait') and not 1 <= args.timeout <= 300:
