@@ -240,7 +240,7 @@
     slider.min = 0;
     slider.max = times.length - 1;
     slider.setAttribute('aria-label', '逐帧选择静图');
-    const preview = el('img', 'wb-moment-preview');
+    let preview = el('img', 'wb-moment-preview');
     preview.alt = '待选静图';
     preview.hidden = true;
     const still = el('img', 'wb-moment-preview');
@@ -258,6 +258,7 @@
         video.pause();
       } else {
         if (video.ended || frame === times.length - 1) video.currentTime = 0;
+        else if (picking && video.readyState) video.currentTime = times[frame]/1000;
         video.play().catch(() => { status.textContent = '请点击画面播放'; });
       }
     });
@@ -282,7 +283,7 @@
     showCover(false);
     const time = i => (times[i]/1000).toFixed(3) + ' 秒';
     async function decode() {
-      if (working || !panel.isConnected) return;
+      if (working || !panel.isConnected || !picking || loaded === frame) return;
       const i = frame, ticket = generation;
       working = true;
       try {
@@ -294,11 +295,17 @@
         }
         if (ticket !== generation || !panel.isConnected) return;
         const url = URL.createObjectURL(blob);
+        // Decode offstage so a slow or superseded request never flashes the cover.
+        const next = el('img', 'wb-moment-preview');
+        next.alt = preview.alt;
+        next.onclick = preview.onclick;
         try {
-          preview.src = url;
-          await preview.decode();
+          next.src = url;
+          await next.decode();
         } finally { URL.revokeObjectURL(url); }
         if (ticket === generation && panel.isConnected) {
+          preview.replaceWith(next);
+          preview = next;
           loaded = i;
           showCover(false);
           status.textContent = time(i) + ' · 第 ' + (i+1) + ' / ' + times.length + ' 帧';
@@ -326,7 +333,7 @@
       while (i+1 < times.length && times[i+1] <= ms + .5) i++;
       return i;
     }
-    function select(i) {
+    function select(i, scrubbing = false) {
       if (!panel.isConnected) return;
       resetZoom();
       stage.classList.add('has-frame');
@@ -337,14 +344,15 @@
       if (video?.isConnected) {
         video.pause();
         stage.querySelector('.wb-lb-status')?.setAttribute('hidden', '');
-        if (video.readyState) video.currentTime = times[frame]/1000;
         transport.textContent = frame === times.length - 1 ? '↻ 重播' : '▶ 播放';
       }
-      preview.hidden = true;
-      loaded = -1;
-      showCover(false);
       clearTimeout(timer);
-      timer = setTimeout(decode, 100);
+      if (loaded === frame) return showCover(false);
+      // Keep the last visible image in place until the requested frame is ready.
+      apply.disabled = compare.disabled = true;
+      status.textContent = '正在读取第 ' + (frame + 1) + ' 帧…';
+      if (scrubbing) timer = setTimeout(decode, 100);
+      else decode();
     }
     function follow() {
       if (!panel.isConnected || picking || video.paused) return;
@@ -367,14 +375,14 @@
     if (video) {
       video.controls = false;
       video.addEventListener('click', () => transport.click());
-      preview.addEventListener('click', () => transport.click());
+      preview.onclick = () => transport.click();
       video.addEventListener('play', playing);
       video.addEventListener('pause', () => {
         if (panel.isConnected && video.paused && !video.ended && !picking && !video.error) select(currentFrame());
       });
       video.addEventListener('error', () => { transport.hidden = true; });
     }
-    slider.oninput = () => select(+slider.value);
+    slider.oninput = () => select(+slider.value, true);
     // Drag anywhere along the strip for fine control. Tapping still selects the pictured sample.
     let dragStart;
     strip.onpointerdown = event => {
@@ -389,7 +397,7 @@
       }
       const rect = strip.getBoundingClientRect();
       const index = Math.round((event.clientX - rect.left) / rect.width * (times.length - 1));
-      if (frame !== index) select(index);
+      if (frame !== index) select(index, true);
     };
     strip.onpointerup = strip.onpointercancel = strip.onlostpointercapture = () => { dragStart = null; };
     indices.forEach((i,k) => {
