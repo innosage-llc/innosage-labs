@@ -411,7 +411,7 @@ def dispatch(args, runtime):
     elif args.command == 'video-context':
         start(runtime, False, ensure_scan=False, quiet=True)
         extra = args.args
-        if len(extra) >= 2 and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') and not extra[1].startswith('-'):
+        if len(extra) >= 2 and extra[0] in ('apply', 'review-speech', 'review-live', 'overview', 'sound-submit') and not extra[1].startswith('-'):
             extra[1] = os.fspath(Path(extra[1]).resolve())
         result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'video_context.py'), *extra], cwd=runtime)
         return reviewed(runtime, result) if extra and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') else result

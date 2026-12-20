@@ -393,6 +393,21 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
                  [(0,'Happy'), (.3,'birthday'), (2,'生'), (2.3,'日')]]
         self.assertEqual([line[2] for line in qwen_local.phrases(words)], ['Happy birthday','生日'])
 
+    def test_mov_apac_tag_without_decoder_preserves_regular_tracks(self):
+        from unittest.mock import patch
+        import video_speech as vs
+        for spatial in ({'codec_tag_string':'apac'}, {'codec_name':'none','codec_tag_string':'APAC'},
+                        {'codec_name':'apple_apac'}):
+            with patch.object(vs, 'run_media_process') as probe:
+                probe.return_value.stdout = json.dumps({'streams':[{'codec_name':'aac'}, spatial]})
+                indices, args, total = vs._audio_args('input.mov')
+                self.assertIn('stream=index,codec_name,codec_tag_string', probe.call_args.args[0])
+                self.assertEqual((indices, total), ([0], 2))
+                self.assertIn('0:a:0', args)
+        indices, args, total = vs._track_args(['apac','aac','pcm_s16le'])
+        self.assertEqual(indices, [1,2])
+        self.assertIn('amix=inputs=2', args[1])
+
     def test_live_sound_supplement_preserves_completed_channels_and_choices(self):
         import curation_control as control
         import video_context as vc
@@ -431,7 +446,28 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             speech.assert_called_once()
             self.assertEqual(ambient.call_count, 2)
             self.assertEqual([c['text'] for c in vc._cached_live((photo, motion))['cues']], ['生日快乐','笑声'])
+        wb = self.mods['app_v2'].build_workbench_payload()
+        self.assertNotIn('生日快乐', json.dumps(wb, ensure_ascii=False))
+        self.assertEqual(wb['audio']['live']['assets'], 1)
+        self.assertEqual(wb['audio']['live']['cues'], 2)
+        self.assertEqual(wb['audio']['live']['awaiting'], 1)
+        self.assertEqual(vc.live_lines(photo['id'])['cues'][0]['text'], '生日快乐')
+        task = vc.sound_next()
+        self.assertEqual(task['kind'], 'live')
+        row = dict(id=photo['id'], key=task['items'][0]['key'], cue='L1',
+                   reason='保留完整的祝福声', verdict='complete')
+        control.set_audio(self.runtime, False)
+        with self.assertRaises(ValueError):
+            vc.sound_next()
+        with self.assertRaises(ValueError):
+            vc.sound_submit({'items':[row]})
+        control.set_audio(self.runtime, True)
+        vc.sound_submit({'items':[row]})
+        self.assertEqual(vc.sound_next()['kind'], 'done')
+        self.assertEqual(self.mods['app_v2'].build_workbench_payload()['audio']['live']['cited'], 1)
         self.assertEqual(path.read_bytes(), before)
+        with self.assertRaises(ValueError):
+            vc.sound_submit({'items':[row]})
 
     def test_sound_setup_distinguishes_progress_from_failure(self):
         import audio_setup
@@ -541,6 +577,18 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
                 again = vc.prepare(dict(id=item['id'], revision=view['revision']))
             self.assertEqual(again['speech']['engine'], 'SRT')
         self.assertEqual(original, self.mods['scan'].fingerprint(p))
+        saved = self.mods['app_v2'].STATE.read_bytes()
+        task = vc.sound_next()
+        self.assertEqual(task['kind'], 'video')
+        row = dict(id=item['id'], context_key=task['items'][0]['context_key'],
+                   moments=[dict(cue='S1',reason='保留祝福的完整句子')])
+        with self.assertRaises(ValueError):
+            vc.sound_submit(dict(speech_reviews=[dict(row, context_key='stale')]))
+        vc.sound_submit(dict(speech_reviews=[row]))
+        self.assertEqual(vc.sound_next()['kind'], 'done')
+        self.assertEqual(self.mods['app_v2'].STATE.read_bytes(), saved)
+        report = self.mods['app_v2'].build_workbench_payload()['audio']['videos']
+        self.assertEqual((report['assets'],report['reviewed'],report['cited']), (1,1,1))
         counts = self.runtime / 'audio-counts.json'
         raw = json.loads(counts.read_text())
         raw['video']['unexpected'] = text

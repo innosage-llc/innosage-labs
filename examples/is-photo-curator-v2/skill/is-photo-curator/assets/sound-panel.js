@@ -96,5 +96,15 @@ window.soundPanel = (() => {
     observer.observe(canvas);
     return {figure, stop:() => sample.pause(), dispose:() => { observer.disconnect(); sample.pause(); cancelAnimationFrame(frame); }};
   }
-  return {label, plan, busy, example};
+  function evidence(s) {
+    const status = {no_audio:'无音轨', no_speech:'未识别到对白', silent:'近乎静音',
+      failed:'转录失败', unavailable:'对白未配置', skipped:'已跳过对白', ready:'未识别到对白'};
+    const speech = s.speech ? (s.imported ? '字幕 ' : '对白 ') + s.speech + ' 句' :
+      status[s.speech_status] || '对白未分析';
+    const ambient = s.ambient ? '环境声 ' + s.ambient + ' 条' :
+      s.ambient_status === 'failed' ? '环境声分析失败' : s.ambient_status === 'ready' ? '未检出环境声标签' : '';
+    const review = {pending:'声音待 AI 复核', reviewed:'AI 已复核，未引用', cited:'AI 已引用声音'};
+    return [speech, ambient, review[s.review]].filter(Boolean).join(' · ');
+  }
+  return {label, plan, busy, example, evidence};
 })();

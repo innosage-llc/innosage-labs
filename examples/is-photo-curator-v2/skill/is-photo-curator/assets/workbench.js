@@ -461,7 +461,11 @@
     }
     if (ui.smart.size === 0) return true;
     for (const flag of ui.smart) {
-      if (flag === 'live_all') {
+      if (flag.startsWith('sound_')) {
+        const key = flag.slice(6);
+        const s = item.sound;
+        if (!s || !(key === 'reviewed' ? s.any && !s.pending : s[key])) return false;
+      } else if (flag === 'live_all') {
         if (isVideo || !activeLivePair(item, maps.allItems)) return false;
       } else if (flag === 'live_suggested') {
         if (isVideo || !liveSuggestion(item,maps.allItems)) return false;
@@ -575,19 +579,10 @@
     const intro = el('div', 'wb-audio-group');
     const demo = sound.example(el, btn, base + 'sound-example.wav');
     intro.id = 'wb-sound-example';
-    const reveal = btn('试听示例', 'wb-btn wb-btn-subtle', () => {
-      intro.hidden = !intro.hidden;
-      if (intro.hidden) demo.stop();
-      reveal.textContent = intro.hidden ? '试听示例' : '收起示例';
-      reveal.setAttribute('aria-expanded', String(!intro.hidden));
-      body.scrollTop = 0;
-    });
-    reveal.setAttribute('aria-controls', intro.id);
-    reveal.setAttribute('aria-expanded', 'false');
-    head.insertBefore(reveal, close);
     intro.append(el('h3', '', '搜一句话，跳回那一刻'),
       el('p', '', '在视频里找对白，也能用笑声、掌声判断哪些实况值得留原声。'), demo.figure);
     const actions = el('div', 'wb-audio-actions');
+    const findings = el('div', 'wb-audio-findings');
     const hint = el('p', 'wb-sound-hint');
     const message = el('div', 'wb-sound-hint');
     message.setAttribute('role', 'status');
@@ -610,14 +605,20 @@
     privacy.id = 'wb-sound-privacy';
     folder.append(label, privacy);
     let checking = false, saving = false, changed = false, timer, version = 0;
-    const recheck = btn('重新检查', 'wb-btn wb-btn-sm', () => check(true));
+    const recheck = btn('重新检查', 'wb-btn wb-btn-sm', () => check('manual'));
     details.addEventListener('toggle', () => {
       if (details.open && document.activeElement !== prompt) {
         details.scrollIntoView({block:'nearest'});
       }
     });
+    let reviewPrompt = false;
     const copy = async (part) => {
-      if (part !== 'current') prompt.value = sound.plan(audio).prompt(part);
+      if (part !== 'current') reviewPrompt = part === 'review';
+      if (part === 'review') {
+        prompt.value = '请用 is-photo-curator v2 为当前选片台文件夹执行「增量声音复核」。' +
+          '按照 references/video-context.md 的 sound-next 和 sound-submit 流程，只复核待处理的声音证据，' +
+          '给出带时间点的理由，保留已有取舍、精选、字幕和静图。完成后报告结果和选片台链接。';
+      } else if (part !== 'current') prompt.value = sound.plan(audio).prompt(part);
       try {
         await navigator.clipboard.writeText(prompt.value);
         message.textContent = '已复制。粘贴到 Codex 并发送，返回后会自动检查。';
@@ -632,17 +633,17 @@
       btn('复制上方指令', 'wb-btn wb-btn-sm', () => copy('current')),
       el('p', '', '安装不会自动分析素材或更改文件夹设置。关闭分析后仍可回放和搜索已有结果。'),
       recheck);
-    body.append(intro, actions, hint, message, details, report, folder);
+    body.append(intro, actions, hint, message, findings, details, report, folder);
     dlg.append(head, body);
     document.body.append(dlg);
 
-    function browse(live) {
+    function browse(filter) {
       dlg.close();
-      Object.assign(ui, {tab:'curate', media:live ? 'photos' : 'all', eventKey:null, group:'time',
-        status:'all', search:'', smart:new Set(live ? ['live_sound'] : [])});
+      Object.assign(ui, {tab:'curate', media:'all', eventKey:null, group:'time',
+        status:'all', search:'', smart:new Set([filter])});
       writeUrl(true);
       render();
-      if (!live) main.querySelector('.wb-search')?.focus();
+      window.scrollTo(0, 0);
     }
     async function fill(e) {
       e.currentTarget.disabled = true;
@@ -661,19 +662,17 @@
       const waiting = sound.busy(a);
       const pending = a.videos.pending + a.live.pending;
       const results = a.videos.cues + a.live.cues;
+      const sum = key => a.videos[key] + a.live[key];
+      const awaiting = sum('awaiting');
       const total = a.videos.total + a.live.total;
       const hasReport = results || [a.videos,a.live].some(group => ['speech','ambient'].some(channel =>
         ['ready','silent','no_audio','no_speech','failed','imported'].some(k => group[channel][k])));
       const focus = document.activeElement;
       const inReport = report.contains(focus);
-      const restore = actions.contains(focus) || config.contains(focus) || inReport ||
-        (intro.contains(focus) && (a.ready || hasReport));
+      const restore = actions.contains(focus) || config.contains(focus) || inReport || findings.contains(focus);
       title.textContent = '声音能力' + (plan.status ? ' · ' + plan.status : '');
       toggle.checked = a.enabled;
       toggle.disabled = !!(saving || model.curating || updatingPreviews || model.video?.preparation?.active);
-      reveal.hidden = !(a.ready || hasReport);
-      intro.hidden = !reveal.hidden && reveal.getAttribute('aria-expanded') !== 'true';
-      if (intro.hidden) demo.stop();
       actions.replaceChildren();
       let primary = false;
       const offer = (text, run, promote = true) => {
@@ -698,12 +697,26 @@
         offer('补充声音分析 · ' + pending + ' 项', fill);
         if (a.ready) hint.textContent = '只补充缺失的声音线索，保留已有选择和字幕。';
       }
-      if (a.videos.cues) offer('搜索声音线索', () => browse(false));
-      if (a.live.listen || a.live.protected) offer('查看实况原声建议', () => browse(true));
+      findings.replaceChildren();
+      const link = (text, key) => findings.append(btn(text, 'wb-sound-link', () => browse('sound_' + key)));
+      if (awaiting && a.enabled && !toggle.disabled && !waiting && (!pending || sum('failed'))) {
+        offer('复制增量复核指令给 Codex', () => copy('review'));
+        if (a.ready) hint.textContent = pending ? '先补充缺失的线索，再交给 Codex 复核。已有选择和字幕会保留。' :
+          '粘贴到 Codex 复核新线索，仅生成建议。完成后刷新选片台。';
+      }
+      if (results) {
+        link('有声音线索 · ' + sum('assets') + ' 项', 'any');
+        if (sum('words')) link('对白 / 字幕 ' + sum('words') + ' 句', 'speech');
+        if (sum('sounds')) link('环境声 ' + sum('sounds') + ' 条', 'ambient');
+        if (awaiting) link('待 AI 复核 ' + awaiting + ' 项', 'pending');
+        if (sum('reviewed')) link('AI 已复核 ' + sum('reviewed') + ' 项', 'reviewed');
+        if (sum('cited')) link('AI 已引用 ' + sum('cited') + ' 项', 'cited');
+      }
+      if (sum('failed')) link('查看失败原因 · ' + sum('failed') + ' 项', 'failed');
       if (a.ready && !actions.children.length) {
         hint.textContent = !total ? '此文件夹暂无视频或实况照片。' : toggle.disabled ? '当前任务结束后可继续。' :
           !a.enabled ? '开启本文件夹声音分析后，可以补充声音线索。' :
-          a.live.cues ? '实况声音线索已保存。用菜单 1 复核后可查看建议。' : '暂无可补充的声音线索。';
+          results ? '点击下方结果，回听对应的原声。' : '暂无可补充的声音线索。';
       }
       summary.textContent = (a.device === '本机' ? '本机' : '这台 ' + a.device + ' ') + '的配置与指令';
       const names = {installing:'安装中', verifying:'验证中', failed:'安装或验证失败', ready:'已就绪',
@@ -724,7 +737,8 @@
           if (!ready) config.append(btn('仅复制' + part + '安装指令', 'wb-btn wb-btn-sm', () => copy(part)));
         }
       }
-      prompt.value = plan.prompt();
+      if (!a.enabled || !awaiting) reviewPrompt = false;
+      if (!reviewPrompt) prompt.value = plan.prompt();
       report.hidden = !hasReport;
       report.replaceChildren(el('summary', '', results ? '已找到 ' + results + ' 条声音线索' : '查看分析结果'));
       const labels = {ready:'已完成', no_audio:'无音轨', no_speech:'未识别到对白', silent:'静音',
@@ -762,18 +776,20 @@
         if (manual || Object.keys(fresh).some(k => fresh[k] !== audio[k])) {
           const data = await fetch(base + 'workbench', {cache:'no-store'});
           if (!data.ok) throw Error();
-          const next = (await data.json()).audio;
+          const freshModel = await data.json();
+          const next = freshModel.audio;
           if (!next || current !== version || !dlg.open) return;
-          model.audio = audio = next;
+          model = freshModel;
+          audio = next;
           changed = true;
           syncHeader();
           draw();
-          message.textContent = manual ? '已重新检查。' : '';
+          message.textContent = manual === 'manual' ? '已重新检查。' : '';
         }
       } catch { message.textContent = '暂时无法检查。请重试，或让 Codex 重新打开选片台。'; }
       finally { checking = recheck.disabled = false; }
     }
-    const returned = () => check();
+    const returned = () => check('return');
     window.addEventListener('focus', returned);
     document.addEventListener('visibilitychange', returned);
     dlg.onclose = () => {
@@ -1038,7 +1054,66 @@
     sound.title = '切换静音 (M)';
     tools.append(el('span', '', '● LIVE'), replay, sound);
     viewport.append(stage, tools, prev, next);
-    body.append(viewport, infoBar);
+    const audioBar = el('section', 'wb-live-audio');
+    audioBar.setAttribute('aria-label', '实况原声');
+    body.append(viewport, audioBar, infoBar);
+    let captions = true;
+    const linesByKey = new Map();
+    async function showSound(item, player) {
+      const s = item.sound;
+      const summary = el('span', '', window.soundPanel.evidence(s));
+      audioBar.replaceChildren(summary);
+      if (s.failed) audioBar.append(el('span', '', '请在「声音能力」补充分析。'));
+      if (!s.any) return;
+      try {
+        let lines = linesByKey.get(s.key);
+        if (!lines) {
+          const response = await fetch(base + 'live-sound/' + item.id, {cache:'no-store'});
+          if (!response.ok) throw Error();
+          const data = await response.json();
+          if (data.key !== s.key) throw Error();
+          lines = data.cues.sort((a,b) => a.at-b.at);
+          linesByKey.set(s.key, lines);
+        }
+        if (!summary.isConnected) return;
+        if (player && s.speech) {
+          const caption = el('span', 'wb-live-caption');
+          stage.append(caption);
+          const sync = () => {
+            const t = player.currentTime;
+            const phrase = captions && !player.seeking && player.readyState >= 2 && lines.find(c => c.kind === 'speech' && t >= c.at && t < c.end);
+            caption.textContent = phrase ? phrase.text : '';
+            caption.hidden = !phrase;
+          };
+          const cc = btn('自动字幕', 'wb-sound-link', () => {
+            captions = !captions;
+            cc.setAttribute('aria-pressed', String(captions));
+            sync();
+          });
+          cc.setAttribute('aria-pressed', String(captions));
+          audioBar.append(cc);
+          player.addEventListener('timeupdate', sync);
+          player.addEventListener('playing', sync);
+          player.addEventListener('seeked', sync);
+          player.addEventListener('error', () => caption.remove());
+          sync();
+        }
+        const cues = el('div', 'wb-live-cues');
+        for (const c of lines) {
+          const text = (c.id === s.cue ? 'AI 引用 · ' : '') + '▶ ' + c.at.toFixed(2) + ' 秒　' +
+            (c.kind === 'ambient' ? '疑似' : '') + c.text;
+          const jump = btn(text, 'wb-sound-link', () => {
+            preferLive = true;
+            muted = false;
+            drawSlide(false, c.at);
+          });
+          cues.append(jump);
+        }
+        audioBar.append(cues);
+      } catch {
+        if (summary.isConnected) audioBar.append(el('span', '', '原声线索有变，请刷新后重试。'));
+      }
+    }
     stage.addEventListener('touchstart', e => {
       const t = e.touches[0];
       swipe = !zoomed && e.touches.length === 1 && photoList.length > 1 &&
@@ -1071,7 +1146,7 @@
       return freshMap.get(ref.id) || ref;
     }
 
-    function drawSlide(showSaved = false) {
+    function drawSlide(showSaved = false, cueAt = 0) {
       body.querySelector('.wb-moments')?.remove();
       const item = currentItem();
       const hasLive = Boolean(activeLivePair(item));
@@ -1148,6 +1223,7 @@
           setAction('实况加载失败，点此重试', () => drawSlide());
         };
         video.src = base + 'live/' + item.id;
+        if (cueAt) video.currentTime = cueAt;
         stage.append(video, statusEl);
         syncSound();
         video.play().catch(() => {
@@ -1167,6 +1243,9 @@
         stage.append(el('span', 'wb-lb-status', item.live_cover_source === 'unavailable' ? '实况封面暂不可用' : '暂无预览'));
       }
 
+      audioBar.replaceChildren();
+      audioBar.hidden = !hasLive || !item.sound;
+      if (!audioBar.hidden) showSound(item, stage.querySelector('video'));
       dlg.classList.toggle('has-moments', hasLive);
       if (hasLive || item.live_still) {
         const panel = el('section', 'wb-moments');
@@ -1197,7 +1276,8 @@
 
       if (item.reason) infoBar.append(el('span', 'wb-lb-reason', item.reason));
       if (hasLive && item.live_sound_advice) {
-        infoBar.append(el('span', 'wb-lb-reason', '实况原声 · ' + item.live_sound_advice));
+        const verdict = item.live_sound_keep ? '建议保留完整实况' : '建议回听';
+        infoBar.append(el('span', 'wb-lb-reason', verdict + ' · ' + item.live_sound_advice));
       }
       if (soundLost) infoBar.append(el('span', 'wb-live-warn', '当前选择不会保留这段原声'));
       infoBar.append(el('span', 'wb-lb-meta', [
@@ -1320,7 +1400,7 @@
 
     // Live Photo badge
     if (livePair) {
-      const hasSound = Boolean(item.live_sound_advice || item.live_sound_keep);
+      const hasSound = Boolean(item.sound?.any || item.live_sound_advice || item.live_sound_keep);
       const liveBtn = btn(hasSound ? '▶ LIVE · 有原声' : '▶ LIVE',
         'wb-live-pill' + (hasSound ? ' has-sound' : ''), (e) => {
           e.stopPropagation();
@@ -1374,6 +1454,10 @@
     foot.append(btns);
 
     body.append(top, reason);
+    if (livePair && (item.sound?.any || item.sound?.failed)) {
+      body.append(btn(window.soundPanel.evidence(item.sound), 'wb-sound-link', () =>
+        openLightbox(peerList, peerIndex, false)));
+    }
     if (soundLostWarn) body.append(soundLostWarn);
     body.append(foot);
     card.append(thumb, body);
@@ -1519,6 +1603,9 @@
       ['live_suggested', 'AI 推荐更佳瞬间 (' + allPhotos.filter(i=>liveSuggestion(i,maps.allItems)).length + ')'],
       ['live_changed', '已更换静图 (' + allPhotos.filter(i=>i.live_still).length + ')'],
       ['live_sound', `实况原声 (${c.live_sound || 0})`],
+      ['sound_any', '有声音线索'], ['sound_speech', '有对白或字幕'], ['sound_ambient', '有环境声'],
+      ['sound_pending', '声音待 AI 复核'], ['sound_reviewed', '声音已复核'],
+      ['sound_cited', 'AI 已引用声音'], ['sound_failed', '声音分析失败'],
       ['video_highlight', `视频高光 (${c.video_highlights || 0})`],
       ['needs_review', '需复核或有相似对比'],
       ['modified', '已手动修改'],
@@ -2173,7 +2260,7 @@
     if (ui.media !== 'photos') {
       const screenSet = new Set(model.extras?.screen || []);
       for (const v of maps.videos.values()) {
-        if (screenSet.has(v.id)) continue;
+        if (screenSet.has(v.id) && ![...ui.smart].some(k => k.startsWith('sound_'))) continue;
         if (!matchesStatus(videoStatus(v)) || !matchesSmartAndSearch(v, true, maps)) continue;
         const stamp = v.recorded_at || '';
         const day = stamp.slice(0, 10) || '时间待确认';
@@ -2560,7 +2647,9 @@
           updatingPreviews = false;
           main.classList.remove('ac-root');
           if (id) ui.focusItem = id;
-          load(false);
+          load(false).then(() => {
+            if (p.phase === 'sound' && !id && !updatingPreviews) openAudioModal();
+          });
         });
         return;
       }

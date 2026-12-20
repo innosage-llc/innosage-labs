@@ -180,8 +180,8 @@ License: MIT
   function voiceAdvice(item, cues, picks) {
     const context = item.context;
     const ranked = new Map();
-    if (context?.speech?.status !== 'ready') return ranked;
-    const lines = new Map(cues.filter(c => c.kind === 'speech').map(c => [c.id,c]));
+    if (!context) return ranked;
+    const lines = new Map(cues.filter(c => ['speech','ambient'].includes(c.kind)).map(c => [c.id,c]));
     const accept = (id, why, pick) => {
       const cue = lines.get(id);
       if (!cue || ranked.has(cue) || !why?.trim()) return;
@@ -190,7 +190,7 @@ License: MIT
     };
     if (context.reviewed) {
       for (const p of picks) {
-        if (!p.manual && p.sources?.includes('speech'))
+        if (!p.manual && p.sources?.some(k => k === 'speech' || k === 'ambient'))
           for (const id of p.cues || []) accept(id, p.reason, p);
       }
     }
@@ -1421,7 +1421,9 @@ License: MIT
       const reason = advice.get(cue);
       if (reason) {
         row.classList.add('is-recommended');
-        chip.append(node('small','','AI 建议 · '+reason));
+        const coverage = picks.some(p => containsCue(p,cue)) ? '精选已覆盖' :
+          picks.some(p => p.at < cue.end && p.end > cue.at) ? '精选仅覆盖一部分' : '尚未加入精选';
+        chip.append(node('small','',coverage + ' · AI 建议 · ' + reason));
       }
       cueNodes.set(cue, chip);
       if (chosenCue === cue) {
@@ -1477,13 +1479,14 @@ License: MIT
       controls.append(search,button('下载 SRT',()=>saveSubtitles(item,speech),'video-srt'));
       const name = hasSubtitles(item) ? '查找字幕' : '查找对白';
       transcript.append(node('summary','',name+' · '+speech.length+' 句'),controls,list,nav);
-      transcript.open = !!search.value;
+      transcript.open = !!search.value || speech.length <= 3;
       block.append(transcript);
     }
     const sounds = node('div','video-ambient-lines');
     if (ambient.length) {
       const extras = node('details','video-transcript');
       extras.append(node('summary','','环境声 · '+ambient.length),sounds);
+      extras.open = ambient.length <= 4;
       block.append(extras);
     }
     function updateLines() {
@@ -1518,6 +1521,7 @@ License: MIT
           }
           activeCue?.removeAttribute('aria-current');
           activeCue = cueNodes.get(segment);
+          if (activeCue && segment.kind === 'ambient') activeCue.closest('details').open = true;
           activeCue?.setAttribute('aria-current','true');
           if (activeCue && segment.kind === 'speech') requestAnimationFrame(() => {
             if (activeCue?.isConnected) list.scrollTop = Math.max(0, activeCue.parentElement.offsetTop-list.clientHeight/3);
@@ -2117,7 +2121,7 @@ License: MIT
         if (result?.reason || result?.engine) info.append(node('p', '',
           [cueKinds[kind], result.engine, result.reason].filter(Boolean).join(' · ')));
       }
-      if (Array.isArray(context.voice_review)) labels.push('AI 已复核对白');
+      if (Array.isArray(context.voice_review)) labels.push('AI 已复核声音');
       if (context.mode === 'screen') labels.push('屏幕文字' + (statuses[context.ocr_status] || '未识别'));
       if (context.basis) info.append(node('p', '', context.basis));
       info.prepend(node('summary', '', labels.join(' · ')));
@@ -2356,7 +2360,7 @@ License: MIT
       action.dataset.origin = range.dataset.origin = origin;
       identity.textContent = range.dataset.label = number ? number+' '+kindLabel : '高光';
       action.classList.toggle('has-voice',!!line);
-      words.textContent = line ? '「'+line.text+'」' : '';
+      words.textContent = line ? (line.kind === 'ambient' ? line.text : '「'+line.text+'」') : '';
       reason.textContent = line && why && why!==line.text ? why : '';
       m.summary = line ? words.textContent : label;
       const star = highlight && pick.at <= highlight.at && pick.end >= highlight.end;
@@ -2554,6 +2558,27 @@ License: MIT
     };
     timeline.updatePosition(0);
     showMoments(item,media,preview,timeline,stripFrames);
+    if (item.sound && window.soundPanel) {
+      const sound = item.sound;
+      const summary = node('div','wb-video-sound');
+      summary.append(node('span','',window.soundPanel.evidence(sound)));
+      const lines = preview.cues.filter(c => c.kind === 'speech' || c.kind === 'ambient');
+      const ranked = voiceAdvice(item,lines,preview.picks);
+      const first = [...ranked.keys()][0] || lines[0];
+      if (first) {
+        const jump = button('▶ ' + time(first.at) + '　' + first.text,
+          () => playSegment(item,preview,timeline,first), 'wb-sound-link');
+        jump.title = '回听这一刻，展开播放器可浏览更多线索';
+        summary.append(jump);
+        if (ranked.has(first)) summary.append(node('span','','AI 建议 · ' + ranked.get(first)));
+      }
+      if (sound.failed) {
+        const failed = [item.context.speech,item.context.ambient].filter(r => r?.status === 'failed');
+        summary.append(node('span','',failed.map(r => r.reason).filter(Boolean).join(' · ') +
+          ' 可在「声音能力」重试。'));
+      }
+      media.append(summary);
+    }
   }
 
   function canSaveCopy(item) {

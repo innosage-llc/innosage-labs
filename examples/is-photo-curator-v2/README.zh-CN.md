@@ -58,7 +58,7 @@ python3 -B examples/is-photo-curator-v2/skill/is-photo-curator/scripts/workspace
 ## 运行要求与隐私边界
 
 - **macOS**：Apple Command Line Tools（`swiftc`）、Python 3；含视频或实况照片时需要 `ffmpeg` 与 `ffprobe`。
-- 声音分析默认关闭。在 **声音能力** 复制安装指令发给 Codex，返回后检查本机状态。开启 **本文件夹声音分析** 后，可补充视频、录屏和实况照片的声音线索。详见[使用流程](docs/product-promises.md)。
+- 声音分析默认关闭。在 **声音能力** 复制安装指令发给 Codex，返回后检查本机状态。开启 **本文件夹声音分析** 后，可补充视频、录屏和实况照片的声音线索。点击实际结果筛选素材，在播放器看同步字幕、回听环境声。用 **复制增量复核指令给 Codex** 获取带时间点的建议，再决定是否加入精选或保留完整实况。详见[使用流程](docs/product-promises.md)。
 - **Windows**：用 Git Bash 安装，用 [PowerShell 启动器](skill/is-photo-curator/references/platforms.md)运行。经你确认后安装专用的 64 位运行环境。对白和环境声模型可分别选装。
 - **100% 本地运行**：仅监听本机 `127.0.0.1` 随机端口，采用随机路径令牌与严格 `Origin` 校验。GPS 读取、预览图生成、声音分析与文件清理均在本机完成。AI 复核会向当前助手展示抽样画面及获准查看的文字。
 

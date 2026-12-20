@@ -182,10 +182,12 @@ def _has_signal(audio, start, end):
 def _audio_args(source):
     """Screen capture may store desktop sound and microphone on separate streams."""
     probe = run_media_process(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file',
-                               '-select_streams', 'a', '-show_entries', 'stream=index,codec_name',
+                               '-select_streams', 'a', '-show_entries', 'stream=index,codec_name,codec_tag_string',
                                '-of', 'json', os.fspath(source)], capture_output=True, check=True, timeout=30)
     streams = json.loads(probe.stdout)['streams']
-    return _track_args([stream.get('codec_name') for stream in streams])
+    # Some FFmpeg builds only report the APAC sample entry tag.
+    return _track_args(['apac' if (s.get('codec_tag_string') or '').lower() == 'apac'
+                        else s.get('codec_name') for s in streams])
 
 
 def _track_args(codecs):
@@ -292,6 +294,8 @@ def analyze(source, duration, *, language='auto'):
     except subprocess.CalledProcessError as error:
         if b'matches no streams' in (error.stderr or b''):
             return dict(result, status='no_audio', reason='没有音轨。')
+        if b'no decoder found' in (error.stderr or b'').lower():
+            return dict(result, status='failed', reason='本机无法解码此音轨，请检查 FFmpeg 或导入字幕。')
         return dict(result, status='failed', reason='音频解码或本地转写失败，请检查引擎和模型。')
     except Exception as error:
         # Optional model libraries raise backend-specific exceptions. Do not echo paths or private text.
