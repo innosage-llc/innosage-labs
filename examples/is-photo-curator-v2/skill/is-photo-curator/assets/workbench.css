@@ -1397,3 +1397,62 @@ dialog.wb-lightbox {
   .wb-event-card { grid-template-columns: 1fr; }
   .wb-search { width: 100%; }
 }
+
+/* Live Photo controls stay anchored while a zoomed still pans underneath. */
+.wb-lightbox [hidden] { display: none; }
+.wb-lightbox[open] { display: flex; flex-direction: column; max-height: 96dvh; }
+.wb-lightbox .wb-dlg-head, .wb-lightbox .wb-event-actions { flex-wrap: wrap; }
+.wb-lightbox .wb-dlg-head h2 { overflow-wrap: anywhere; font-size: 16px; }
+.wb-lightbox .wb-event-actions { min-width: 0; max-width: 100%; }
+.wb-lightbox .wb-dlg-body { min-height: 0; }
+.wb-lb-viewport { flex: none; position: relative; }
+.wb-lightbox .wb-lb-stage { min-height: min(420px, 48dvh); }
+.wb-lb-stage:not(.is-zoomed) { touch-action: pan-y pinch-zoom; }
+.wb-lb-arrow, .wb-lb-tools, .wb-lb-tools button {
+  background: rgba(10,22,17,.82);
+  color: white;
+  border: 1px solid rgba(255,255,255,.32);
+  border-radius: 999px;
+}
+.wb-lb-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  font: 30px/1 system-ui;
+  cursor: pointer;
+}
+.wb-lb-arrow.prev { left: 10px; }
+.wb-lb-arrow.next { right: 10px; }
+.wb-lb-tools {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.wb-lb-tools span { padding: 4px 6px; }
+.wb-lb-tools button { min-height: 34px; padding: 4px 10px; cursor: pointer; }
+.wb-lb-arrow:hover, .wb-lb-tools button:hover { background: var(--bg-brand); }
+.wb-lb-reason, .wb-lb-meta { display: block; }
+.wb-lb-meta { color: var(--text-secondary); font-size: 12px; margin-top: 3px; }
+.wb-lightbox .wb-btn[aria-pressed=true] {
+  background: var(--bg-brand-subtle);
+  border-color: var(--bg-brand);
+  color: var(--bg-brand);
+}
+@media (max-width: 640px), (max-height: 540px) {
+  .wb-lightbox .wb-dlg-body, .wb-lightbox .wb-dlg-head, .wb-lightbox .wb-dlg-foot {
+    padding: 10px;
+    gap: 8px;
+  }
+  .wb-lightbox .wb-event-actions { gap: 5px; }
+  .wb-lightbox .wb-btn-sm { padding: 6px 8px; }
+  .wb-lb-arrow.prev { left: 4px; }
+  .wb-lb-arrow.next { right: 4px; }
+}
