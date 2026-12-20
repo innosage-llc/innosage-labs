@@ -338,6 +338,110 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_live_analysis_animation_run_detection_and_batch_telemetry(self):
+        journal = self.mods['journal']
+        app = self.mods['app_v2']
+        import curation
+        import curation_batch
+
+        p1 = self._make_photo('live_01.jpg', captured='2026:10:05 09:20:00', selection=True)
+        p2 = self._make_photo('live_02.jpg', captured='2026:10:05 09:20:02', selection=True)
+        state = {
+            'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+            'items': [p1, p2], 'groups': [[p1['id'], p2['id']]], 'candidate_groups': [[p1['id'], p2['id']]],
+            'errors': [], 'analysis_complete': False,
+        }
+        journal.save(self.runtime / self.mods['platform_io'].STATE_FILENAME, state)
+
+        # Both Option 1 (scope='all') and Option 2 (scope='photos') with desk='unified' expose active live runs
+        for scope in ('all', 'photos'):
+            run_id = 'run' + scope + '1234'
+            progress = {
+                'run': run_id, 'desk': 'unified', 'scope': scope, 'audio': True,
+                'status': 'review', 'started': 1000.0, 'updated': 1005.0,
+                'folder': 'trip-folder', 'counts': {'photos': 2, 'videos': 0},
+                'rows': {'scan': {'status': 'ready', 'done': 2, 'total': 2, 'label': '检查素材'},
+                         'photos': {'status': 'running', 'done': 0, 'total': 2, 'label': 'AI 选照片'}},
+            }
+            journal.save(self.runtime / 'curation-progress.json', progress)
+            self.assertEqual(journal.event_run(self.runtime), run_id)
+            self.assertTrue(curation.live_progress(progress))
+
+        # Verify curation_batch.begin populates live photo compare telemetry for desk='unified'
+        grid_file = self.runtime / 'grids' / 'page-1.jpg'
+        grid_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.root / 'live_01.jpg', grid_file)
+        run_state = journal.load(self.runtime / 'curation-progress.json')
+        run_state['desk'] = 'unified'
+        run_state['scope'] = 'all'
+        run_state['run'] = 'runlive9999'
+        run_state['claim'] = {'number': 1, 'requirement': 'photos', 'batch': 1, 'ids': [p1['id'], p2['id']]}
+        journal.save(self.runtime / 'curation-progress.json', run_state)
+
+        fake_task = {
+            'requirement': 'photos', 'batch': 1, 'total_batches': 1, 'ids': [p1['id'], p2['id']],
+            'numbers': [1, 2], 'artifact': str(grid_file), 'instruction': 'inspect',
+        }
+        orig_resolve = curation_batch.resolve
+        try:
+            curation_batch.resolve = lambda st, num, insp, describe=False: (
+                dict(fake_task), {1: p1['id'], 2: p2['id']}, {}, 'stamp1234567890abcdef'
+            )
+            curation_batch.begin(
+                run_state, 1, lambda *a, **k: {}, curation.review_report,
+                step='compare', focus=[1, 2], criterion='sharpness',
+            )
+        finally:
+            curation_batch.resolve = orig_resolve
+        self.assertEqual(run_state.get('working'), [p1['id'], p2['id']])
+        self.assertEqual(run_state.get('photo', {}).get('step'), 'compare')
+        self.assertEqual(run_state.get('photo', {}).get('focus'), [p1['id'], p2['id']])
+        journal.save(self.runtime / 'curation-progress.json', run_state)
+
+        # Verify HTTP routing: GET / redirects to ?curating=<run>, GET /?tab=library stays live,
+        # GET /?curating=<run> renders data-curating + eventActivity, and /event-run + /event-activity work.
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        port = server.server_address[1]
+        base_url = f'http://127.0.0.1:{port}/{app.TOKEN}/'
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    return None
+
+            opener = urllib.request.build_opener(NoRedirect)
+            try:
+                opener.open(base_url, timeout=5)
+                self.fail('Expected 302 redirect to ?curating=runlive9999')
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 302)
+                self.assertTrue(e.headers.get('Location', '').endswith('?curating=runlive9999'))
+                e.close()
+
+            with urllib.request.urlopen(base_url + '?curating=runlive9999', timeout=5) as r:
+                cur_html = r.read().decode('utf-8')
+            self.assertIn('data-curating', cur_html)
+            self.assertIn('window.eventActivity', cur_html)
+            self.assertIn("s.desk==='unified'", cur_html)
+
+            with urllib.request.urlopen(base_url + '?tab=library', timeout=5) as r:
+                lib_html = r.read().decode('utf-8')
+            self.assertIn('workbench.js', lib_html)
+            self.assertNotIn('data-curating', lib_html)
+
+            with urllib.request.urlopen(base_url + 'event-run', timeout=5) as r:
+                er = json.loads(r.read().decode('utf-8'))
+            self.assertEqual(er['run'], 'runlive9999')
+
+            with urllib.request.urlopen(base_url + 'event-activity?run=runlive9999', timeout=5) as r:
+                ea = json.loads(r.read().decode('utf-8'))
+            self.assertIn('groups', ea)
+            self.assertGreaterEqual(len(ea['groups']), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()

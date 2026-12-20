@@ -37,7 +37,7 @@
 .ac-state{padding:3px 9px;border-radius:8px;background:#edf4ed;color:#2c6143}
 .ac-card.working{border-color:#db883e}
 .working .ac-state{color:#914705;background:#fff1da}
-.ac-pin:not([hidden]){display:flex;gap:16px;position:fixed;align-items:center;justify-content:center;z-index:12;left:50%;transform:translateX(-50%);top:10px;width:min(780px,94%);font-size:14px;color:#21462d;border-radius:17px;background:#f8fcf6;box-shadow:0 6px 24px #17342424;padding:8px 16px}
+.ac-pin:not([hidden]){display:flex;gap:16px;position:fixed;align-items:center;justify-content:center;z-index:45;left:50%;transform:translateX(-50%);top:10px;width:min(780px,94%);font-size:14px;color:#21462d;border:1px solid var(--border-subtle,#DCE8DF);border-radius:17px;background:#f8fcf6;box-shadow:0 6px 24px #17342424;padding:8px 16px}
 .ac-pin svg{width:44px;flex-shrink:0}
 .ac-pin .ac-meter{flex:1;min-width:20px;max-width:180px;margin:0!important}
 .ac-pin b{font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -74,8 +74,8 @@
 .ac-cover span,.ac-strip span{position:absolute;left:10px;top:10px;color:white;background:#102d23cc;border-radius:16px;padding:4px 10px;font-size:13px}
 .ac-caption{display:grid;gap:5px;padding:15px 18px;overflow-wrap:anywhere}
 .ac-caption b{font-size:19px}
-dialog.ac-modal{background:white;color:#233f2d;position:fixed;inset:0;margin:auto;padding:18px;width:min(900px,94vw);max-height:94dvh;border-radius:18px;border:none}
-.ac-modal::backdrop{background:#071c16c9}
+dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#17251D);position:fixed;inset:0;margin:auto;padding:18px 22px;width:min(900px,94vw);max-height:94dvh;border-radius:18px;border:1px solid var(--border-subtle,#DCE8DF);box-shadow:var(--shadow-lg,0 20px 56px rgba(16,35,24,.22))}
+.ac-modal::backdrop{background:rgba(16,35,24,.48);backdrop-filter:blur(2px)}
 .ac-bar{margin-bottom:10px;overflow-wrap:anywhere}
 .ac-bar button{flex-shrink:0}
 .ac-viewer{display:grid;place-items:center;height:52vh;color:white;border-radius:12px;overflow:hidden;background:#121a16}

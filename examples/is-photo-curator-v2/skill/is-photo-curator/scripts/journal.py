@@ -134,7 +134,8 @@ def event_run(runtime):
     if not progress.is_file():
         return None
     s = load(progress)
-    if (s.get('scope') != 'all' or s.get('desk', 'events') != 'events'
+    if (s.get('scope') not in ('all', 'photos', 'videos')
+            or s.get('desk', 'unified') not in ('unified', 'events')
             or s.get('status') not in ('preparing','review','checking','blocked','paused')):
         return None
     run = s.get('run')
