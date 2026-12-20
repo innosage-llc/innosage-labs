@@ -246,11 +246,23 @@ def main():
                'finish': finish, 'status': status}
     for action in actions:
         sub.add_parser(action)
+    frames = sub.add_parser('live-moments')
+    frames.add_argument('number', type=int)
+    frames.add_argument('--suggest', nargs=3)
     batch = sub.add_parser('apply-review')
     batch.add_argument('file', type=Path)
     args = parser.parse_args()
     try:
-        if args.command == 'apply-review':
+        if args.command == 'live-moments':
+            with operations.exclusive(HERE):
+                data = journal.load(STATE)
+                if data.get('status') not in ('awaiting_visual_review','adjusting'):
+                    raise ValueError('请在选片阶段核对实况。')
+                result = live_covers.agent_samples(data, args.number, args.suggest)
+                if args.suggest:
+                    journal.save(STATE, data)
+                print(json.dumps(result))
+        elif args.command == 'apply-review':
             merge_review.merge(journal.load(args.file))
         else:
             actions[args.command]()

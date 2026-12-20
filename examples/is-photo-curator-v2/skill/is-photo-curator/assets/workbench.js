@@ -188,7 +188,147 @@
     return (v && v.kind === 'live_attachment' && v.paired_id === item.id) ? v : null;
   }
 
+  function liveSuggestion(item, pool) {
+    const pick = item.live_suggestion;
+    return pick && activeLivePair(item, pool)?.sha256 === pick.motion ? pick : null;
+  }
+
+  // Previewing a frame never changes the saved choice or the pair retention mode.
+  async function momentPanel(panel, item, saved) {
+    const id = item.id;
+    const original = base + 'preview/' + id;
+    const heading = el('div', 'wb-moment-row');
+    const status = el('span', '', '正在读取实况帧…');
+    status.setAttribute('role', 'status');
+    heading.append(el('strong', '', '选择最佳瞬间'), status);
+    panel.append(heading);
+    const save = async (frame, motion) => {
+      if (busy || !panel.isConnected) return;
+      status.textContent = '正在保存…';
+      try {
+        const response = await postJson('live_still', {id, frame, motion});
+        if (!response?.saved) throw Error('保存失败，请重试。');
+        await load(true);
+        if (panel.isConnected) saved();
+      } catch (err) { status.textContent = err.message; }
+    };
+    if (item.live_still) heading.append(btn('恢复原图', 'wb-btn wb-btn-sm', () => save(null)));
+    if (!activeLivePair(item)) {
+      status.textContent = '动态附件已移除，仅可恢复原图。';
+      return;
+    }
+    const request = async payload => {
+      const r = await fetch(base + 'live_moments', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({id,...payload})});
+      if (!r.ok) throw Error('无法读取实况帧，请关闭后重试。');
+      return r;
+    };
+    const data = await (await request({})).json();
+    if (!panel.isConnected) return;
+    const {indices, times, motion, size} = data;
+    const suggestion = liveSuggestion(item)?.motion === motion && indices.includes(item.live_suggestion.frame)
+      ? item.live_suggestion : null;
+    const chosen = item.live_still?.motion === motion ? item.live_still.frame : null;
+    const previewCache = new Map();
+    const slider = el('input');
+    slider.type = 'range';
+    slider.min = 0;
+    slider.max = times.length - 1;
+    slider.setAttribute('aria-label', '逐帧选择静图');
+    const preview = el('img', 'wb-moment-preview');
+    preview.alt = '待选静图';
+    const still = el('img', 'wb-moment-preview');
+    still.alt = '原始照片';
+    still.src = original;
+    still.hidden = true;
+    const strip = el('div', 'wb-moment-strip');
+    const controls = el('div', 'wb-moment-row');
+    let frame, timer, comparing = false, loaded = -1, working = false;
+    const apply = btn('设为静图', 'wb-btn wb-btn-primary', () => {
+      if (frame === loaded && !comparing) return save(frame, motion);
+    });
+    const compare = btn(item.live_cover_source === 'video' ? '按住对比备用封面' : '按住对比原图', 'wb-btn wb-btn-sm', () => {});
+    compare.disabled = !item.preview || item.live_cover_source === 'unavailable';
+    compare.style.touchAction = 'none';
+    function showOriginal(on) {
+      comparing = on;
+      preview.hidden = on;
+      still.hidden = !on;
+      apply.disabled = on || loaded !== frame;
+    }
+    compare.onpointerdown = e => { compare.setPointerCapture(e.pointerId); showOriginal(true); };
+    compare.onlostpointercapture = compare.onblur = () => showOriginal(false);
+    compare.onkeydown = e => { if ([' ', 'Enter'].includes(e.key)) showOriginal(true); };
+    compare.onkeyup = () => showOriginal(false);
+    const time = i => (times[i]/1000).toFixed(3) + ' 秒';
+    async function decode() {
+      if (working || !panel.isConnected) return;
+      const i = frame;
+      working = true;
+      try {
+        let blob = previewCache.get(i);
+        if (!blob) {
+          blob = await (await request({frame:i, motion})).blob();
+          if (previewCache.size >= 10) previewCache.delete(previewCache.keys().next().value);
+          previewCache.set(i, blob);
+        }
+        if (i !== frame || !panel.isConnected) return;
+        const url = URL.createObjectURL(blob);
+        try {
+          preview.src = url;
+          await preview.decode();
+        } finally { URL.revokeObjectURL(url); }
+        if (i === frame) {
+          loaded = i;
+          apply.disabled = comparing;
+          status.textContent = time(i) + ' · 第 ' + (i+1) + ' / ' + times.length + ' 帧';
+        }
+      } catch (err) { status.textContent = '画面读取失败，请重新选帧'; }
+      finally { working = false; if (i !== frame) decode(); }
+    }
+    function select(i) {
+      frame = Math.max(0, Math.min(times.length-1, i));
+      slider.value = frame;
+      loaded = -1;
+      apply.disabled = true;
+      status.textContent = time(frame) + ' · 读取中…';
+      for (const chip of strip.children) chip.setAttribute('aria-pressed', String(+chip.dataset.frame === frame));
+      clearTimeout(timer);
+      timer = setTimeout(decode, 110);
+    }
+    slider.oninput = () => select(+slider.value);
+    indices.forEach((i,k) => {
+      const chip = btn(suggestion?.frame === i ? '★' : '', '', () => select(i));
+      chip.dataset.frame = i;
+      chip.title = time(i);
+      chip.setAttribute('aria-label', '查看 ' + time(i));
+      chip.style.backgroundImage = 'url(data:image/jpeg;base64,' + data.strip + ')';
+      chip.style.backgroundSize = indices.length*100 + '% 100%';
+      chip.style.backgroundPosition = (100*k/Math.max(1,indices.length-1)) + '% center';
+      chip.onpointerenter = e => {
+        if (e.pointerType === 'mouse' && !working) select(i);
+      };
+      strip.append(chip);
+    });
+    controls.append(btn('‹ 前一帧','wb-btn wb-btn-sm',()=>select(frame-1)),
+      btn('后一帧 ›','wb-btn wb-btn-sm',()=>select(frame+1)),compare,apply);
+    const quality = ['实况帧 ' + size.join(' × ')];
+    if (data.original.length) {
+      quality.unshift('原图 ' + data.original.join(' × '));
+      if (size[0]*size[1] < data.original[0]*data.original[1]) quality.push('实况帧分辨率较低');
+    } else quality.push('原图分辨率未知');
+    panel.append(preview, still, strip, slider, controls);
+    if (photoStatus(item) !== 'keep') panel.append(el('small','wb-live-warn',
+      '这张照片尚未保留。若要导出所选静图，请返回预览并选择「保留」。'));
+    if (suggestion) panel.append(btn('★ AI 推荐 ' + time(suggestion.frame) + ' · ' + suggestion.reason,
+      'wb-moment-suggestion', () => select(suggestion.frame)));
+    panel.append(el('small','',quality.join(' · ')),
+      el('small','','保存为工作台静图。导出时生成 JPEG，完整实况另含原始照片和动态。保留状态不会改变。'));
+    select(chosen ?? suggestion?.frame ?? indices[Math.floor(indices.length/2)]);
+  }
+
   function photoThumbUrl(item) {
+    if (item?.live_still) return base + 'live-still/' + item.live_still.digest;
     if (!item || !item.preview || item.live_cover_source === 'unavailable') return '';
     const ver = item.live_cover_version;
     return base + 'preview/' + item.id + (ver ? ('?cover=' + encodeURIComponent(ver)) : '');
@@ -211,7 +351,13 @@
     }
     if (ui.smart.size === 0) return true;
     for (const flag of ui.smart) {
-      if (flag === 'live_sound') {
+      if (flag === 'live_all') {
+        if (isVideo || !activeLivePair(item, maps.allItems)) return false;
+      } else if (flag === 'live_suggested') {
+        if (isVideo || !liveSuggestion(item,maps.allItems)) return false;
+      } else if (flag === 'live_changed') {
+        if (isVideo || !item.live_still) return false;
+      } else if (flag === 'live_sound') {
         if (isVideo || !activeLivePair(item, maps.allItems) || !(item.live_sound_advice || item.live_sound_keep)) return false;
       } else if (flag === 'video_highlight') {
         if (!isVideo) return false;
@@ -379,6 +525,11 @@
     }
     body.append(summary);
 
+    const protectCount = model.items.filter(p => p.live_still && p.live_mode === 'static' &&
+      photoStatus(p) === 'keep' && !p.analysis_unavailable && activeLivePair(p)).length;
+    if (protectCount) body.append(el('p','wb-scene-advice',
+      '清理动态附件前，将核验并保存 ' + protectCount + ' 张自选静图到「精选集/最佳瞬间」。原始照片保留在原位。'));
+
     // Soft unviewed events hint + 1-click audit jump
     if ((c.unviewed_events || 0) > 0 || (cl.discard_primary_count || 0) > 0) {
       const hint = el('div', 'wb-banner is-warn');
@@ -514,7 +665,7 @@
   }
 
   // ── Photo Lightbox + Live Photo Player ──
-  function openLightbox(photoList, startIndex, autoPlayLive = false) {
+  function openLightbox(photoList, startIndex, autoPlayLive = false, editMoment = false) {
     let idx = startIndex;
     let zoomed = false;
     let preferLive = autoPlayLive;
@@ -542,7 +693,21 @@
     const close = btn('×', 'wb-dlg-close', () => dlg.close());
     close.setAttribute('aria-label', '关闭');
     liveToggleBtn.title = '切换实况和静图 (L)';
-    headRight.append(liveToggleBtn, zoomBtn, close);
+    const choose = btn('选择静图', 'wb-btn wb-btn-sm', () => {
+      if (body.querySelector('.wb-moments')) { drawSlide(); return; }
+      const item = currentItem();
+      stage.querySelector('video')?.pause();
+      const panel = el('section', 'wb-moments');
+      body.prepend(panel);
+      body.scrollTop = 0;
+      viewport.hidden = infoBar.hidden = foot.hidden = liveToggleBtn.hidden = zoomBtn.hidden = true;
+      choose.textContent = '返回预览';
+      momentPanel(panel, item, () => {
+        preferLive = false;
+        drawSlide();
+      }).catch(err => panel.append(el('p','wb-live-warn',err.message)));
+    });
+    headRight.append(liveToggleBtn, choose, zoomBtn, close);
     head.append(titleEl, headRight);
 
     const body = el('div', 'wb-dlg-body');
@@ -609,6 +774,10 @@
     }
 
     function drawSlide() {
+      body.querySelector('.wb-moments')?.remove();
+      viewport.hidden = infoBar.hidden = foot.hidden = false;
+      choose.textContent = '选择静图';
+      choose.hidden = !activeLivePair(currentItem()) && !currentItem().live_still;
       const item = currentItem();
       const hasLive = Boolean(activeLivePair(item));
       const coverUrl = photoThumbUrl(item);
@@ -708,6 +877,8 @@
       const hasLive = Boolean(activeLivePair(item));
       const soundLost = hasLive && item.live_sound_keep && (st === 'discard' || item.live_mode === 'static');
       infoBar.replaceChildren();
+      if (item.live_still) infoBar.append(el('strong','wb-lb-reason','已更换静图 · ' + (item.live_still.ms/1000).toFixed(3) + ' 秒'));
+      if (liveSuggestion(item)) infoBar.append(btn('★ AI 推荐 · ' + item.live_suggestion.reason, 'wb-moment-suggestion', () => choose.click()));
       if (item.reason) infoBar.append(el('span', 'wb-lb-reason', item.reason));
       if (hasLive && item.live_sound_advice) {
         infoBar.append(el('span', 'wb-lb-reason', '实况原声 · ' + item.live_sound_advice));
@@ -736,7 +907,8 @@
           navLeft.append(choice);
         }
         if (st !== 'keep') navLeft.append(el('small', '', '保留后可调整'));
-        else if (item.live_mode === 'static') navLeft.append(el('small', 'wb-live-warn', '清理时移除动态和原声'));
+        else if (item.live_mode === 'static') navLeft.append(el('small', 'wb-live-warn', item.live_still ?
+          '清理前将自选静图保存到精选集/最佳瞬间，再移除动态和原声' : '清理时移除动态和原声'));
       }
       const decRight = el('div', 'wb-event-actions');
       decRight.append(
@@ -760,7 +932,7 @@
     }
 
     dlg.addEventListener('keydown', (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      if (viewport.hidden || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
       const key = e.key.toLowerCase();
       if (key === 'arrowleft' || key === 'arrowright') {
         e.preventDefault();
@@ -783,6 +955,7 @@
     lightboxState = { dlg, drawSlide };
     dlg.showModal();
     drawSlide();
+    if (editMoment && !choose.hidden) choose.click();
     dlg.focus();
   }
 
@@ -849,6 +1022,10 @@
         ? el('span', 'wb-badge is-warn', item.user_modified ? '已标淘汰' : '待淘汰')
         : el('span', 'wb-badge is-keep', item.user_modified ? '已保留' : (item.recommendation === true ? 'AI 推荐保留' : '保留'));
     top.append(nameEl, verdict);
+    if (item.live_still || liveSuggestion(item)) {
+      const label = item.live_still ? '已更换静图' : '★ AI 推荐更佳瞬间';
+      thumb.append(btn(label, 'wb-moment-badge', () => openLightbox(peerList, peerIndex, false, true)));
+    }
 
     const reasonText = [
       item.reason && !item.reason.includes('尚未由') ? item.reason : '',
@@ -1027,7 +1204,11 @@
 
     // Smart Filter popover
     const filterMenu = window.deskMenu(ui.smart.size ? `筛选 (${ui.smart.size})` : '筛选');
+    const allPhotos = model.items.filter(i => i.kind === 'photo');
     const smartDefs = [
+      ['live_all', '实况照片 (' + allPhotos.filter(i=>activeLivePair(i,maps.allItems)).length + ')'],
+      ['live_suggested', 'AI 推荐更佳瞬间 (' + allPhotos.filter(i=>liveSuggestion(i,maps.allItems)).length + ')'],
+      ['live_changed', '已更换静图 (' + allPhotos.filter(i=>i.live_still).length + ')'],
       ['live_sound', `实况原声 (${c.live_sound || 0})`],
       ['video_highlight', `视频高光 (${c.video_highlights || 0})`],
       ['needs_review', '需复核或有相似对比'],

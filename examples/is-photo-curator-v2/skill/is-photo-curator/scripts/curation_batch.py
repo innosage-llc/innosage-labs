@@ -423,6 +423,14 @@ def begin(state, number, inspect, report, step, focus, criterion):
     if task['requirement'] in examples and 'existing_events' not in task:
         task['submission_shape'] = examples[task['requirement']]
         task['instruction'] += ' Shape only. Account for every current number exactly once. Use actual evidence.'
+    if task['requirement'] == 'photos':
+        pool = {i['id']:i for i in journal.load(vr.PHOTO_STATE)['items']}
+        live = [n for n,i in mapping.items() if pool[i].get('paired_id') in pool
+                and pool[pool[i]['paired_id']]['kind']=='live_attachment']
+        if live:
+            task['instruction'] += (' Live Photo numbers '+str(live)+
+                ': for missed expressions, blur or action, inspect live-moments NUMBER before deciding. '
+                'Only suggest visibly better frames per references/review.md.')
     if task['requirement'] == 'finish':
         task['checks'] = state.get('photo_checks', {})
     if state.get('independent_review') is True and task['requirement'] != 'finish':

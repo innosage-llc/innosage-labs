@@ -233,6 +233,8 @@ def plan(data, video_view=None, *, include_tidy=False):
     tidy_bytes = sum(e['size'] for e in tidy_entries)
     token = _digest({
         'discard': [(e['id'], e['path'], e['sha256'], e['role']) for e in discard_entries],
+        'stills': [by_id[e['paired_photo_id']].get('live_still') for e in discard_entries
+                   if e['role'] == 'live_static_attachment'],
         'tidy': [(e['id'], e['path'], e['sha256'], e['role']) for e in tidy_entries],
         'include_tidy': bool(include_tidy),
     })
@@ -340,6 +342,14 @@ def execute(runtime, data, video_view=None, *, mode='trash', include_tidy=False,
     # Pre-verify every target before mutating any file on disk.
     verified_discard = [(*_verify_entry(root, e), e) for e in current['discard_entries']]
     verified_tidy = [(*_verify_entry(root, e), e) for e in current['tidy_entries']]
+
+    photos = {i['id']:i for i in data['items']}
+    for _, digest, entry in verified_discard:
+        if entry.get('role') == 'live_static_attachment':
+            photo = photos[entry['paired_photo_id']]
+            if photo.get('live_still'):
+                import library_export
+                library_export.protect_still(photo, digest)
 
     outbox_dir = root / CLEANUP_OUTBOX
     tidy_dir = root / TIDY_FOLDER

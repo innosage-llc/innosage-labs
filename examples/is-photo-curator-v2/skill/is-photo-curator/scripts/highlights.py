@@ -265,11 +265,21 @@ def index(private=False, *, by_event=True):
                          if when else '拍摄时间未知')
                 cover_ver = item.get('live_cover_version')
                 thumb_url = 'preview/' + ident + (f'?cover={cover_ver}' if cover_ver else '')
+                if item.get('live_still'):
+                    import live_covers
+                    chosen = item['live_still']['digest']
+                    frame = live_covers.frame_path(chosen)
+                    if not frame.is_file():
+                        raise ValueError('自选静图缺失，请重新选择或恢复原图。')
+                    if private:
+                        common['_original'] = (str(path), digest)
+                    common.update(_path=str(frame), _hash=chosen, custom_still=True)
+                    thumb_url = 'live-still/' + chosen
                 tiles = [dict(
                     common, label=caption, reason=reason, at=0, end=PHOTO_SECONDS,
                     time=when.strftime(STAMP) if when else '', _sort=when or dt.datetime.max,
                     thumb=thumb_url,
-                    live_cover_source=item.get('live_cover_source') or '',
+                    live_cover_source='chosen' if item.get('live_still') else item.get('live_cover_source') or '',
                 )]
             records.append(dict(id=ident, video=video, start=when, source=source,
                                 tiles=tiles, group=group, label=label, length=length))

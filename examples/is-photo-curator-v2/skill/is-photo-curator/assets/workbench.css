@@ -1479,3 +1479,61 @@ dialog.wb-lightbox {
   .wb-lb-arrow.prev { left: 4px; }
   .wb-lb-arrow.next { right: 4px; }
 }
+
+/* Live Photo still picker */
+.wb-moment-badge {
+  position: absolute;
+  inset: auto auto 8px 8px;
+  background: #fff8dc;
+  color: #574300;
+  font: 600 12px/1.5 system-ui;
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.wb-moments { display: grid; gap: 10px; min-width: 0; }
+.wb-moment-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wb-moment-row span, .wb-moments small { color: var(--text-secondary); font-size: 13px; }
+.wb-moment-row button:last-child { margin-left: auto; }
+.wb-moment-preview {
+  width: 100%;
+  height: clamp(180px, 40dvh, 520px);
+  object-fit: contain;
+  border-radius: 12px;
+  background: #101914;
+}
+.wb-moment-strip { display: flex; gap: 3px; }
+.wb-moment-strip button {
+  flex: 1;
+  min-width: 0;
+  max-width: 104px;
+  padding: 0;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 6px;
+  color: #ffdc65;
+  font-size: 18px;
+  text-shadow: 0 1px 4px #000;
+  cursor: pointer;
+}
+.wb-moment-strip button[aria-pressed=true] { outline: 3px solid var(--bg-brand); outline-offset: 1px; }
+.wb-moments input { width: 100%; margin: 0; accent-color: var(--bg-brand); }
+.wb-moment-suggestion {
+  display: block;
+  text-align: left;
+  border: 0;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--bg-brand);
+  background: var(--bg-brand-subtle);
+  border-radius: 8px;
+}
+.wb-moment-suggestion:hover, .wb-moment-badge:hover { text-decoration: underline; }
+@media(max-width:640px) {
+  .wb-moment-strip { overflow-x: auto; padding: 4px; }
+  .wb-moment-strip button { min-width: 48px; }
+  .wb-moments { gap: 8px; }
+}

@@ -18,3 +18,11 @@ Use false for a weaker duplicate with a specific reason. Use null only for confi
     {"scene_coherence":[{"numbers":[1,2],"subject":"Cyclist","continuity":"Same rider approaching the bridge"}],"scene_separations":[{"numbers":[2,3],"reason":"View changes from the bridge to an indoor portrait"}]}
 
 4. Repeat both checks after each save. If an edit changes the list use the new numbers. When both lists are empty run curation-step --run <RUN> --begin and use the returned finish submission command without a file. If rejected, resolve outstanding checks and retry the current task. Do not reset.
+
+## Live Photo 最佳瞬间
+
+During photo review, inspect candidates for Live Photos where motion, blur, closed eyes or timing could hide a better moment. For an already reviewed folder use the same commands on request, without restarting analysis. Use the photo's grid number, never its position in an event. Read the current grids/index.json inside the v2 runtime to map a filename to its number if needed.
+
+1. Run workspace.py --root "<FOLDER>" live-moments NUMBER. Inspect both the returned original and the sheet. The frames array gives zero-based source frame numbers in left-to-right order. detail_order ranks sampled frames by local edge detail, which can also reflect noise or textured backgrounds. Use it only to guide visual inspection. Compare expression, peak action, sharpness, composition and interaction. A video-sourced fallback cover cannot establish original still sharpness.
+2. Only if clearly better, run workspace.py --root "<FOLDER>" live-moments NUMBER --suggest MOTION FRAME "specific visual reason". Use the exact motion digest and one observed frame number from this response. Never copy a recommendation across photos. If evidence is missing, keep the original and continue the review.
+3. The user can compare under 选择静图 and confirm with 设为静图. Suggestions never change retention, selection or the saved still. A new frame is a JPEG derived from the motion file and may have fewer pixels. The original pair is never rewritten.
