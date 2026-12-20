@@ -45,3 +45,23 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
 ## 4. Handling Workbench Feedback & Movie Requests
 - **Workbench feedback**: `python3 -B scripts/workspace.py --root "<FOLDER>" feedback ...`
 - **Curated Library & Movie Assist**: The `精选素材库` tab is always live. Users can export clean copies (`精选集/<日期 事件名>/`) or render 1080p local movies (`回忆电影`, `精彩集锦`, `原声日记`) at any time without moving originals.
+
+### Optional video performance diagnostics
+
+The diagnostics ZIP includes video-performance.jsonl and a video_performance section
+in diagnosis.json. Each subject uses the progress page video ordinal and optional
+inventory round. Commands use run-relative milliseconds. A window_end entry stops
+at the review boundary, excluding setup of the next clip. Trace rotation can lose
+earlier observations. Only compare completed windows. Evidence counts describe
+generated sheets and JSON bytes, not what the model read. The cumulative byte
+counter covers observed video evidence, excluding photos and conversation history.
+
+If the host exposes usage, pass PC_HOST_METRICS as a per-command JSON environment
+variable on curation-submit only. Use actual measurements from the preceding review
+turn. Omit unavailable fields. Never include prompts, transcripts or credentials.
+Supported integer fields are input_tokens, cached_tokens, context_tokens (current
+occupancy), context_limit, compactions (during this turn), inference_ms.
+Optional model and effort use the export allowlist. The last sampled submission
+represents the clip. Missing telemetry is unknown. Compare similar clips with
+and without compaction at similar retry counts. A larger context alone cannot
+establish the cause of latency.

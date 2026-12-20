@@ -203,7 +203,9 @@ def build_workbench_payload():
             import curation
             receipt = curation.load()
             if receipt.get('status') == 'ready' and receipt.get('timing'):
+                from curation_diagnostics import video_history
                 report = {k: receipt.get(k) for k in ('timing', 'rows', 'status', 'counts', 'run')}
+                report['video_history'] = video_history(HERE,receipt)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -443,7 +445,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     latest, stamp = PROGRESS_VIEW
                     return self.respond(200, dict(listening=latest == key and time.monotonic() - stamp < 12))
                 PROGRESS_VIEW = (key, time.monotonic())
-                return self.respond(200, dict(progress, now=time.time()))
+                from curation_diagnostics import video_history
+                return self.respond(200, dict(progress, now=time.time(), video_history=video_history(HERE,progress)))
             except (OSError, ValueError, RuntimeError):
                 return self.respond(503, {'error': '正在重新读取进度。'})
 
