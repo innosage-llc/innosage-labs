@@ -20,8 +20,9 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
 3. Inspect the reported contact sheet / video grid / audio cues directly with your vision tools.
 4. Submit decisions and advance atomically to the next batch:
    `python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> <decisions.json> --begin-next`
-5. When event planning is requested (Option 1), inspect `event-plan` JSON (which includes local `gps` cluster summary and timestamps) and submit a complete event plan covering every active photo and independent video.
-6. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate` or `?tab=curate&media=photos`):
+5. When comparing consecutive short clips or repeated takes of the same pose/scene (including standalone 1–3s Live Photo MP4 exports), group them as same-scene `visual_groups` / `comparisons` so they surface together under **相似与重复** and recommend keeping the best take(s).
+6. When event planning is requested (Option 1), inspect `event-plan` JSON (which includes local `gps` cluster summary and timestamps) and submit a complete event plan covering every active photo and independent video.
+7. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate` or `?tab=curate&media=photos`):
    `python3 -B scripts/workspace.py --root "<FOLDER>" open-curated`
 
 ## 3. Handling Workbench Feedback & Movie Requests
