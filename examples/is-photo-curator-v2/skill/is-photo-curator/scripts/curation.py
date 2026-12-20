@@ -49,6 +49,8 @@ def timing_key(state):
                 action = clip.get('stage') if name in ('preview', 'sound') else None
                 return name + '/' + (action or 'general')
         return 'prepare/general'
+    if status == 'review' and not (state.get('working') or state.get('begun') or state.get('claim')):
+        return 'waiting'
     if clip.get('stage') == 'review':
         req = (state.get('claim') or {}).get('requirement')
         task = clip.get('task') or (req if req in ('video', 'visual', 'selection', 'overview') else 'general')
@@ -128,7 +130,13 @@ def record_timing(state, now):
         state['timing']['item'] = item
 
 
+# Only the foreground launcher writes human-readable wait markers. Keep progress
+# updates independent of tool polling and preserve stdout for the final receipt.
+_last_notice = time.monotonic()
+
+
 def publish(state, force=True):
+    global _last_notice
     now = time.time()
     if force or now - state.get('updated', 0) >= .45:
         try:
@@ -141,6 +149,11 @@ def publish(state, force=True):
             pass  # The progress receipt and review are independent of telemetry.
         state['updated'] = now
         context._write(STATE, state)
+        if (state['status']=='preparing' and os.environ.get('PC_BEGIN_FIRST')=='1'
+                and time.monotonic()-_last_notice >= 60):
+            _last_notice = time.monotonic()
+            print('REVIEW_PENDING ' + state['run'] + ' Preparing local media. Keep waiting on this command.',
+                  file=sys.stderr, flush=True)
 
 
 def step(s, name, done, total, status, note='', failed=0):
@@ -464,6 +477,20 @@ def prepare(s, reveal=None):
     publish(s)
     if photos:
         workflow.make_grids()
+        if (targets or pairs) and os.environ.get('PC_BEGIN_FIRST') == '1':
+            # Only pre-read. The preparation worker keeps the write lock and owns progress.
+            wanted = [p['id'] for p in photos if not p.get('analysis_unavailable')
+                      and (type(p.get('recommendation')) is not bool or not p.get('reason'))]
+            if wanted:
+                try:
+                    page = control.next_batch(HERE, {'photos': wanted}, 'photos')
+                    preview = {k: page[k] for k in ('artifact', 'cells', 'sheet_key')}
+                    print('PHOTO_PREVIEW ' + json.dumps(dict(preview, run=s['run'],
+                          instruction='Inspect now. Keep waiting. Only use after matching run and task.sheet_key at begin.')),
+                          file=sys.stderr, flush=True)
+                    diagnostics.append(HERE, s, phase='prepare', action='photo_preview')
+                except (OSError, ValueError, TypeError, KeyError):
+                    pass  # Optional pre-read. Claim validates the grid again after preparation.
     if not live_progress(s):
         if reveal:
             s['revealed'] = bool(reveal(direct_route(s)))
@@ -620,6 +647,9 @@ def announce_workbench(s):
     # Keep stdout machine-readable. The agent can relay the link before scanning finishes.
     if os.environ.get('PC_SHARE_WORKBENCH_URL') == '1':
         print('WORKBENCH_URL ' + review_url(s), file=sys.stderr, flush=True)
+    if s.get('status') == 'preparing':
+        print('REVIEW_PENDING ' + s['run'] + ' Keep this command attached. Share progress only. '
+              'Wait for preparation and continue through verified completion.', file=sys.stderr, flush=True)
 
 
 def show_review(s):
@@ -680,6 +710,8 @@ def resume_review(s, no_open):
            and i.get('video_metadata', {}).get('has_video_stream') for i in data.get('items', [])):
         return False
     candidate = prior if same else dict(s, rows={})
+    if s.get('skill_revision'):
+        candidate['skill_revision'] = s['skill_revision']
     pending = inspect(candidate, final=True)
     if candidate['status']=='blocked' or (pending and not same):
         return False

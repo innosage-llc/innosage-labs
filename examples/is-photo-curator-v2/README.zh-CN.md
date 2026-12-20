@@ -14,6 +14,10 @@ Photo Curator v2（仓库目录 `examples/is-photo-curator-v2/`，统一 Skill �
 - **常见问题 FAQ（速度优化、模型与推理等级选择、断点续审、安全与隐私）**：[docs/faq.md](docs/faq.md)
 - **Penpot 设计稿**：`Photo Curator · Web Workbench` → `03 · Photo Curator v2 · Unified Workbench`
 
+## 选片进度停住了怎么办？
+
+选项 1 和 2 会持续执行到本轮核验通过。准备视频和声音可能耗时较长，请保持原对话运行。若选片台提示等待，先检查 Codex 对话。若对话已经结束，点击 **复制继续选片指令**，发回原文件夹的对话。已提交的批次和用户选择会保留。网页无法自行唤醒已结束的对话。[查看恢复和验证步骤](docs/product-promises.md#review-continuity)
+
 ## v2 核心升级
 
 1. **统一选片台（顶部仅保留 2 个主标签）**：

@@ -8,50 +8,29 @@ Practical answers on **curation speed & model selection**, **workbench workflow*
 
 ### Q1. Why does AI curation feel slow on large folders (200–500+ items), and how do I speed it up right now?
 
-On a large folder (for example, 200+ photos across 14 contact-sheet grids plus 15–20 videos), local disk scanning and `ffmpeg` thumbnailing usually take only 1–3 minutes. Almost all remaining wall-clock time comes from **LLM round-trips**, driven by three factors:
+Use **整理进度** to identify the long stage before changing model settings.
 
-1. **Conversation context bloat (often the #1 slowdown):** Reusing one long chat across multiple folders or retries causes conversation history (including previously viewed contact-sheet images and tool outputs) to grow past **300K–400K tokens**. Even with prompt caching, attention over ~400K tokens can make *every single turn* — including a trivial file read or submit command — **2.5×–4× slower** (jumping from ~8–12s/turn to 25–50s/turn).
-2. **Total sequential batches:** Photos are reviewed in 4×4 contact sheets (16 photos/grid), followed by scene/group boundary checks, individual video reviews, and event planning. A 400-item mixed folder can require ~70–100 tool turns in Option 1.
-3. **Video preparation & audio analysis:** Option 1 prepares browser-safe video previews and, when enabled, local sound cues for eligible recordings.
+| Stage | What to check |
+| --- | --- |
+| 读取素材 or 准备预览与线索 | Video previews and local transcription can take many minutes. Keep Codex attached. A command yielding control is normal. |
+| 等待领取任务 | Check whether the original conversation is still running. See Q3 if it ended. |
+| 复核照片与视频 | Review advances with accepted batches. A long conversation is one possible factor. Check submission times, retries and available host metrics before attributing a delay. |
 
-**Fastest ways to speed up a large folder right now:**
-- **Start a fresh chat (or run `/compact`)** before curating a 150+ item folder — or mid-run if turns start taking 20s+. All progress is saved on disk (see Q3), so a fresh chat picks up immediately at full speed.
-- **Pick Option 2 (`curate --menu 2`, Fast photos-only)** when you want quick photo/Live Photo dedupe first. Videos remain untouched on disk and can be prepared on demand inside the workbench later.
-- **Add `--visual-only`** if you want to skip local speech/ambience audio transcription.
-
----
-
-### Q2. Would increasing the reasoning level (`Low` → `Medium` / `High`) or switching to a bigger model make curation faster?
-
-Usually **no** — and knowing *why* prevents wasting time and quota:
-
-- **Increasing reasoning level (`Low` → `High`) is usually SLOWER.** Higher reasoning adds hidden thinking tokens to *every* turn — including dozens of routine `read_file` and `curation-submit` calls — without shrinking long-context prefill latency.
-  - **Only exception (`Medium` vs `Low`):** On complex **video highlight/overview JSON** or **event-plan** batches, `Medium` reasoning can occasionally finish faster overall than `Low` if `Low` produces malformed JSON or misses required frame IDs (paying +2–4s of thinking avoids a 15–30s validation retry turn). On standard photo contact sheets, `Low` is fastest.
-- **Switching to a bigger/frontier model is usually NOT faster per turn.** Larger models generally have higher time-to-first-token (TTFT) and slower token decode speed than fast/flash-tier models. A bigger model only beats a smaller model in total wall-clock time if:
-  1. the smaller model's serving tier is temporarily congested or hitting long-context cliffs, **or**
-  2. the smaller model is repeatedly failing strict JSON validation and burning extra retry turns.
-
-#### Recommended Model & Workflow Matrix
-
-| Scenario | Best Choice | Why |
-| --- | --- | --- |
-| **Large folder (150–500+ items)** | **Fresh chat** + **Fast/Flash-tier model @ `Low`–`Medium`** | Keeps context `<100K` (~8–12s/turn instead of 30–50s/turn). |
-| **Photos-only dedupe** | **Option 2** + **Fast model @ `Low`** | 4×4 contact-sheet review is visual and concise; `Low` avoids thinking overhead. |
-| **Mixed folder with many videos** | **Fresh chat** + **Fast/Medium model @ `Medium`** | Prevents schema retries on video `decision`/`selection`/`overview` JSON without `High` latency. |
-| **Avoid** | **Reusing a 300K+ token chat** or **`High` reasoning** | Bloated chats multiply *every* turn by 2.5–4×; `High` reasoning adds wasted thinking to routine tool calls. |
+Use Option 2 for photos and Live Photos when you want to defer video review. Choose visual-only review when you want to skip sound analysis.
 
 ---
 
-### Q3. Can I stop, run `/compact`, open a new chat, or switch models mid-run without losing progress?
+### Q2. Should I switch models when progress stalls?
 
-**Yes — 100% resumable.** Photo Curator v2 persists every scan, thumbnail, preview, and accepted batch inside `<FOLDER>/.photo-curator-v2/` (`scan-v4.json` and `curation-progress.json`).
+A model change cannot resume a finished turn. Check the saved task and the conversation first. Missing previews, repeated validation failures and local processing times each call for different remedies. A gap between updates alone does not establish a cause.
 
-If a long chat slows down at batch 5/14:
-1. Stop the slow chat (or run `/compact`).
-2. Open a **new chat** (optionally switching model or reasoning level).
-3. Ask the agent to resume curation on the same folder (e.g. `is-photo-curator resume 1`).
+---
 
-The agent skips already-completed scans and batches and resumes cleanly from batch 5/14 with a fresh, fast context window.
+### Q3. How do I resume a review?
+
+If Codex is still working, leave the original conversation running. When the conversation has ended, choose **复制继续选片指令** in the progress page and paste it into Codex in the original folder. Confirm that the same review resumes. Accepted batches remain saved. An unsubmitted batch may need another look. A changed inventory can require a preview refresh.
+
+The browser can report elapsed time and the latest recorded work. It cannot read the chat or restart an ended turn. [Recovery details and verification steps](product-promises.md#review-continuity).
 
 ---
 

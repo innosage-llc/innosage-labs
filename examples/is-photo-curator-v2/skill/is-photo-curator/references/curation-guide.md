@@ -2,8 +2,8 @@
 
 ## 1. Starting a Review Run
 Follow the folder's saved sound preference and [Windows launcher](platforms.md). Resume with the previous audio scope. Windows submissions use a UTF-8 file instead of a shell heredoc.
-- **Smart default (Option 1)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1`
-- **Fast photos-only (Option 2)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 2`
+- **Smart default (Option 1)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1 --begin-first`
+- **Fast photos-only (Option 2)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 2 --begin-first`
 - **Visual-only (skip local audio cues)**: add `--visual-only`
 
 The command prepares local previews, compiles native helpers on macOS (`preview.swift`, `grids.swift`, `trash.swift`), extracts EXIF/QuickTime timestamps and offline GPS coordinates, and returns a run ID.
@@ -12,11 +12,27 @@ The command prepares local previews, compiles native helpers on macOS (`preview.
 
 If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>" start --no-open` against the same running workspace to retrieve its current URL without opening another tab. Never guess a URL. Include a clickable link again in the final response. After completion use the current workbench URL from `start --no-open` and label it “Open workbench” or “打开选片台”. If startup failed, explain the error. Share the local session URL only with the requesting user, never in diagnostics or public reports.
 
+### Handoff
+
+Relay the link in a progress update. Keep the foreground launcher attached until it exits. Read stderr separately from JSON. `REVIEW_PENDING` and host yields mean keep waiting. Never spawn another worker or wait for a user reply.
+
+Mixed folders can stream a provisional `PHOTO_PREVIEW` while the worker prepares video and audio. Inspect the numbered sheet read-only. Wait for the official batch before any write. Use observations only after a successful begin with matching run, photos task and `task.sheet_key`. Otherwise inspect the actual evidence anew. Skip this optimization on hosts with buffered output.
+
+If the handle is lost, check `curation-next --run <RUN>` in the original folder. Use `curation-next` to discover an unknown run ID. Avoid competing with another active reviewer.
+
+| Result | Next action |
+| --- | --- |
+| Busy or timed out | Stay attached. If the original command is gone use `curation-step --run <RUN> --begin --follow` to renew waits automatically. A bounded wait or step can exit 2 with `timed_out:true`. |
+| Review or checking | Process returned evidence. If absent, follow the same run. Verify acceptance before retrying a write. Exit 2 with pending verification requires further review. |
+| Interrupted preparation and free lock | Resume the original menu with `--begin-first` and the same audio scope. Preserve saved work. Never reset. |
+| Changed, paused or blocked | Respect pause and cancellation. Never switch runs silently. Diagnose and retry safely where possible. |
+| Verified | Require both completion flags and matching passed verification with zero pending. Share the editable workbench link. |
+
 ## 2. Step-by-Step Verification Loop & Live Progress Animation
 Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live animated robot workbench stage (`?curating=<RUN>`, powered by `activity.js`) with read-only event preview cards while preparing and reviewing batches:
 
-1. Poll & begin the first task immediately after preparation:
-   `python3 -B scripts/workspace.py --root "<FOLDER>" curation-step --run "<RUN>" --begin`
+1. Use the first returned task. When rejoining without a task, claim and begin immediately:
+   `python3 -B scripts/workspace.py --root "<FOLDER>" curation-step --run "<RUN>" --begin --follow`
 2. If a task was not pre-begun, call `curation-begin` **before** inspecting the returned contact sheet / video grid / audio cues so the live animation mirrors the real active batch:
    - Whole photo sheet: `curation-begin --run "<RUN>" --batch <N> --review-step inspect`
    - Comparing two specific grid numbers (e.g. `#3` vs `#1`): `curation-begin --run "<RUN>" --batch <N> --review-step compare --focus 3 1 [--criterion sharpness|expression|framing|light|duplicate|action]`
@@ -46,7 +62,7 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
 
 ## 3. Performance & Large-Folder Discipline
 - **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.
-- **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator-v2/curation-progress.json`. If a long chat grows sluggish, advise the user they can run `/compact` or resume in a fresh chat with zero lost work.
+- **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator-v2/curation-progress.json`. Keep tool output compact. Recover from interruptions using the saved receipt. Unsubmitted judgments still need verification.
 
 ## 4. Handling Workbench Feedback & Movie Requests
 - **Workbench feedback**: `python3 -B scripts/workspace.py --root "<FOLDER>" feedback ...`

@@ -53,7 +53,7 @@ body{background:#f6f9f7;color:#192e23}
   <div id="pc-batch" class="numbers" hidden></div>
   <div class="pc-support">
    <span id="pc-attention" role="status"></span>
-   <button type="button" id="pc-copy" hidden>复制继续指令</button>
+   <button type="button" id="pc-copy" hidden>复制继续选片指令</button>
    <button type="button" id="pc-export" title="仅下载步骤、用时和错误代码，不含素材、文件名或对话">导出诊断</button>
   </div>
  </div>
@@ -74,7 +74,9 @@ body{background:#f6f9f7;color:#192e23}
  let disconnected=false;
  ref('pc-export').onclick=()=>window.pcDiagnostics.download();
  ref('pc-copy').onclick=async()=>{
-   const prompt='$is-photo-curator 继续当前文件夹未完成的事件筛选。请读取当前轮次与未完成任务，沿用原有范围和授权，复用已有分析、预览缓存和用户选择，从上次进度继续。持续执行直到最终核验通过。遇到错误先诊断并尝试安全恢复。不要重新扫描、重置选择或重复已完成的分析。'+
+   if(!lastSnapshot || lastSnapshot.run!==run || !/^[a-zA-Z0-9]{1,64}$/.test(run))return;
+   const prompt='$is-photo-curator 继续原文件夹的选片任务（轮次 '+run+'）。先用 curation-next --run '+run+' 核对，若轮次改变请停止，已核验则直接打开。'+
+     '沿用本轮范围和声音偏好，保留预览、转录和用户选择。仅在准备任务确实中断时用原菜单恢复。准备完成后执行 curation-step --run '+run+' --begin --follow 并逐批复核。等待超时请继续跟进，同一轮核验通过后再结束。不要重置。'+
      (lastSnapshot?.independent_review?'仅复用本轮已完成的判断。待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。':'');
    try{
      await navigator.clipboard.writeText(prompt);
@@ -94,7 +96,9 @@ body{background:#f6f9f7;color:#192e23}
    const transitioning=quiet&&Boolean(s.submitted&&s.claim&&age<25);
    const waitingQuiet=quiet&&!transitioning;
    const stale=age>=240;
-   const waiting=review&&age>=(unclaimed?60:120);
+   const interrupted=s.status==='preparing'&&s.interrupted===true;
+   const waiting=interrupted||((review||checking)&&age>=(unclaimed?60:120));
+   const first=unclaimed&&!s.submitted&&!s.claimed&&!s.rows.photos?.done&&!s.rows.videos?.done;
    const parts=[];
    const videoLabels={video:'综合复核视频',visual:'初筛视频画面',selection:'复核精选片段',overview:'整理智能速览'};
    if(checks){
@@ -102,10 +106,10 @@ body{background:#f6f9f7;color:#192e23}
        '场景分界已核对 '+checks.edges_done+' / '+checks.edges);
    }else if(review&&s.claim?.requirement==='photos'&&s.sheet){
      const {page,total,count}=s.sheet;
-     parts.push((stale?'上次报告：':quiet?'已领取':'正在复核')+'第 '+page+' / '+total+' 批','本批 '+count+' 张');
+     parts.push((waiting?'上次报告：':quiet?'已领取':'正在复核')+'第 '+page+' / '+total+' 批','本批 '+count+' 张');
    }else if(review&&Object.hasOwn(videoLabels,s.claim?.requirement)){
      const clipNo=s.clip?.number?' · 第 '+s.clip.number+' 条':'';
-     parts.push((stale?'上次报告：':transitioning?'衔接下一批：':quiet?'已领取':'正在')+videoLabels[s.claim.requirement]+clipNo);
+     parts.push((waiting?'上次报告：':transitioning?'衔接下一批：':quiet?'已领取':'正在')+videoLabels[s.claim.requirement]+clipNo);
    }
    if((review||checking)&&s.submitted_at&&s.submitted){
      parts.push('已提交 '+s.submitted+' 批','距上次提交 '+Math.max(0,Math.floor(s.now-s.submitted_at))+' 秒');
@@ -113,15 +117,16 @@ body{background:#f6f9f7;color:#192e23}
    ref('pc-batch').hidden=!parts.length;
    ref('pc-batch').textContent=parts.join(' · ');
    const elapsed=age<60?age+' 秒':Math.floor(age/60)+' 分 '+age%60+' 秒';
-   const hint=checks&&waiting?'已保存上次进度。请查看对话，若任务已停止，复制继续指令并在原对话中发送。':waiting?'进度已保留。先查看 Codex 对话，仍在运行请勿重复提交。如已结束，请复制继续指令。'+
-     (age>=120?'反复中断时可将推理强度调至 Extra High，或改用更强模型。可先导出诊断。':''):'';
-   ref('pc-attention').textContent=(review||checking)&&age>=30?
-     (checks?'距上次进度更新 ':'距上次操作 ')+elapsed+'。'+hint:s.status==='blocked'?'本轮受阻，进度已保存。请查看对话中的错误或导出诊断。':'';
+   const hint='请查看 Codex 对话。若已结束，请复制指令发回原对话。仍在运行时请勿重复提交。';
+   ref('pc-attention').textContent=waiting?hint:
+     (review||checking)&&age>=30?'距上次进度更新 '+elapsed+'。':s.status==='blocked'?'本轮受阻，进度已保存。请查看对话中的错误或导出诊断。':'';
+   const recovery=interrupted?'本地准备已中断':waiting?(first?'AI 复核尚未开始':checking?'等待最终核验':'等待 AI 更新进度'):'';
+   const message=interrupted?'已保存进度，可从中断处继续':first?'本地素材已准备好，已等待 '+elapsed:'上次进度更新于 '+elapsed+'前';
    ref('pc-copy').hidden=!waiting;
-   if(!waiting)ref('pc-copy').textContent='复制继续指令';
+   if(!waiting)ref('pc-copy').textContent='复制继续选片指令';
    const checkLabel=!checks?'':stale?'核对进度暂未更新':waiting?'等待下一次核对报告':
      checks.groups_done<checks.groups?'核对相似照片':checks.edges_done<checks.edges?'核对场景分界':'核对完成，等待提交';
-   return {quiet,transitioning,waitingQuiet,stale,checkLabel,checks};
+   return {quiet,transitioning,waitingQuiet,stale,checkLabel,checks,recovery,message};
 
  }
  // The launcher owns this inventory. Follow it without creating a review
@@ -155,7 +160,7 @@ body{background:#f6f9f7;color:#192e23}
  }
 
  function draw(s){
-  const {transitioning,waitingQuiet,stale:expired,checkLabel,checks}=attention(s);
+  const {transitioning,waitingQuiet,stale:expired,checkLabel,checks,recovery,message}=attention(s);
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
   const stale=!hold&&!complete&&expired;
@@ -195,22 +200,22 @@ body{background:#f6f9f7;color:#192e23}
        selection(r.videos,clips),reading&&finished(r.preview)?'预览已就绪':'',r.preview?.status==='error');
   if(r.events)line('事件分组',1,'',r.events,busy(r.events)?waitingQuiet?'等待复核':'分组中':'');
   ref('folder').textContent=s.folder;
-  const title=checkLabel|| (transitioning?'正在整理你的回忆':waitingQuiet?pendingLabel:stale?'等待进度更新':complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
+  const title=recovery||checkLabel|| (transitioning?'正在整理你的回忆':waitingQuiet?pendingLabel:stale?'等待进度更新':complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
      !known?'正在读取文件夹':busy(r.events)?'正在整理事件分组':checkingLive?'正在分析实况照片':
      checkingVideo?'正在分析视频':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选');
   const sound=s.audio&&(checkingVideo||checkingLive);
-  const mode=waitingQuiet?'idle':hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
+  const mode=recovery?'hold':waitingQuiet?'idle':hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
     busy(r.events)||s.status==='checking'||complete?'group':busy(r.videos)?'film':'inspect';
   const row=reading?[r.scan,r.poster,r.preview,audio].find(busy):null;
-  const label=checkLabel?checkLabel:transitioning||waitingQuiet?pendingLabel:hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
+  const label=recovery?message:checkLabel?checkLabel:transitioning||waitingQuiet?pendingLabel:hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
     busy(r.preview)?'正在生成视频预览':sound?'正在分析画面和原声':busy(r.poster)?'正在生成视频封面':
     busy(r.photos)&&r.photos.done===c.photos?'正在核对相似照片和场景':title;
-  const clip=reading||s.status==='review'?s.clip:null;
+  const clip=!recovery&&(reading||s.status==='review')?s.clip:null;
   const reviewing=s.status==='review'&&clip?.stage==='review'&&s.working?.includes(clip.id);
-  const waitingForClip=activity?.progress(reading?s.inspecting:null,label,{
-    mode,clip,now:s.now,title:checkLabel?checkLabel:s.status==='paused'?'分析已暂停':waitingQuiet?'等待 AI 复核':undefined,photo:s.status==='review'?s.photo:null,
+  const waitingForClip=activity?.progress(reading&&!recovery?s.inspecting:null,label,{
+    mode,clip,now:s.now,title:recovery||checkLabel||(s.status==='paused'?'分析已暂停':waitingQuiet?'等待 AI 复核':undefined),photo:s.status==='review'?s.photo:null,
     requirement:s.claim?.requirement,
-    working:s.status==='review'&&(!stale||clip)?s.working:[],
+    working:!recovery&&s.status==='review'&&(!stale||clip)?s.working:[],
     done:checks?checks.groups_done+checks.edges_done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:checks?checks.groups+checks.edges:row?row.total:(c.photos||0)+clips,
     prefix:checks?'分组与分界':row?row.label:'已核对',stale});
   ref('phase').textContent=title;
@@ -231,7 +236,8 @@ body{background:#f6f9f7;color:#192e23}
   const eta=remaining-s.now;
   const phase=active&&active===audio?(checkingVideo?'视频分析':'实况分析'):active===r.preview?'视频预览':
       active===r.photos?'照片筛选':active===r.videos?'视频筛选':'本步';
-  ref('timing').textContent=checks?'照片初筛已保存。每次提交核对结果后更新计数。':transitioning?'正在准备下一批复核，可先浏览已读取的事件。':waitingQuiet?'准备结果已保留，可以先浏览事件。':reviewing?(stale?'暂未收到下一批结果，请在对话中查看任务状态。':'建议按批次提交，收到结果后更新计数。可先浏览其他事件。'):
+  ref('timing').textContent=recovery?(reading?'已完成的准备工作会保留。':
+    [c.photos&&c.photos+' 张照片',clips&&clips+' 条视频','已有预览和选择均已保留'].filter(Boolean).join(' · ')):checks?'照片初筛已保存。每次提交核对结果后更新计数。':transitioning?'正在准备下一批复核，可先浏览已读取的事件。':waitingQuiet?'准备结果已保留，可以先浏览事件。':reviewing?(stale?'暂未收到下一批结果，请在对话中查看任务状态。':'建议按批次提交，收到结果后更新计数。可先浏览其他事件。'):
     waitingForClip?'原件未移动，可以先浏览其他事件。':complete?'正在打开选片台…':hold?'已保留进度':stale?'等待进度更新':
     eta>0?phase+'还需约 '+estimate(eta):s.status==='checking'?'即将完成':activity?'分析期间可先浏览，核验后自动进入筛选。':active?'正在估算用时…':'';
   const portions=rows.map(row=>finished(row)?1:row.total?Math.min(.98,row.done/row.total):0);
@@ -240,7 +246,7 @@ body{background:#f6f9f7;color:#192e23}
   else ref('overall').removeAttribute('value');
   ref('percent').textContent=known||complete?pc+'%':'';
   ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
-    s.status==='paused'?'已暂停分析。打开「帮助」继续、换模型或重新开始。':hold?'请回到对话查看原因。':reading&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
+    s.status==='paused'?'已暂停分析。打开「帮助」继续、换模型或重新开始。':hold?'请回到对话查看原因。':reading&&!recovery&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;

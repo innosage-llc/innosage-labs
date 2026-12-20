@@ -454,6 +454,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     latest, stamp = PROGRESS_VIEW
                     return self.respond(200, dict(listening=latest == key and time.monotonic() - stamp < 12))
                 PROGRESS_VIEW = (key, time.monotonic())
+                if progress.get('status') == 'preparing' and time.time()-progress.get('updated',time.time()) >= 30:
+                    owner = curation_control.follow(HERE, expected=key)
+                    progress['interrupted'] = owner['next_action']['type'] == 'resume_interrupted_preparation'
                 from curation_diagnostics import video_history
                 return self.respond(200, dict(progress, now=time.time(), video_history=video_history(HERE,progress)))
             except (OSError, ValueError, RuntimeError):

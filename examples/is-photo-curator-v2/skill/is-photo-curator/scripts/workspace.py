@@ -182,12 +182,64 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
     return full_url
 
 
-def curation(runtime, *args):
+def curation(runtime, *args, begin_first=False):
     for name in MODULES:
         path = runtime / name
         if is_link(path) or not path.is_file() or path.read_bytes() != (PACKAGE / 'scripts' / name).read_bytes():
             raise RuntimeError(UPGRADE_WAIT)
-    return subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'curation.py'), *args], cwd=runtime)
+    cmd = [sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'curation.py'), *args]
+    if not begin_first:
+        return subprocess.call(cmd, cwd=runtime)
+    # Stream stderr (link and provisional sheet). Return exactly one JSON result on stdout.
+    prepared = subprocess.run(cmd, cwd=runtime, stdout=subprocess.PIPE, encoding='utf-8',
+                              env=dict(os.environ, PC_BEGIN_FIRST='1'))
+    if prepared.returncode:
+        print(prepared.stdout, end='')
+        return prepared.returncode
+    if not prepared.stdout.strip():
+        raise RuntimeError('未收到准备结果，请用 curation-next 核对当前进度。')
+    # Scan and grid helpers can also write progress lines before the JSON summary.
+    report = json.loads(prepared.stdout.rstrip().rsplit('\n', 1)[-1])
+    if report.get('status') not in ('preparing', 'review', 'checking'):
+        print(json.dumps(report))
+        return 0
+    run = report.get('run')
+    if not isinstance(run, str) or not run.isascii() or not run.isalnum() or len(run)>64:
+        raise ValueError('进度编号异常。')
+    if report.get('next_action',{}).get('type') == 'wait_for_progress':
+        print('REVIEW_PENDING ' + run + ' Following the existing worker.', file=sys.stderr, flush=True)
+    started = time.monotonic()
+    diagnostics.command(runtime, 'auto_step', started, None, expected=run)
+    result = 1
+    try:
+        result = advance(runtime, run, begin=True, follow=True, no_open='--no-open' in args)
+        return result
+    finally:
+        diagnostics.command(runtime, 'auto_step', started, result, expected=run)
+
+
+def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=60, command='curation-step'):
+    # Release each polling window without dropping the run binding or taking the writer lock.
+    while True:
+        started = time.monotonic()
+        report = control.follow(runtime, timeout, run)
+        if not report.get('timed_out'):
+            break
+        diagnostics.command(runtime, 'poll', started, 2, expected=run,
+                            poll='following' if follow else 'timed_out')
+        if not follow:
+            print(json.dumps(report), flush=True)
+            return 2  # Nonterminal. No batch claimed.
+        print('REVIEW_PENDING ' + run + ' Still waiting. Keep following this process.',
+              file=sys.stderr, flush=True)
+    if command == 'curation-step' and not report.get('worker_busy') and report['status'] in ('review','checking','ready'):
+        start(runtime, False, ensure_scan=False, quiet=True)
+        flags = ['--no-open'] if no_open else []
+        if begin:
+            flags.append('--begin')
+        return curation(runtime, 'curation-step', '--run', run, *flags)
+    print(json.dumps(report), flush=True)
+    return 0
 
 
 def reviewed(runtime, result):
@@ -201,6 +253,7 @@ def main():
     parser.add_argument('--root', type=Path, default=Path.cwd())
     sub = parser.add_subparsers(dest='command', required=True)
     prepare = sub.add_parser('curate')
+    prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
     prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review, 2 = fast photos-only review')
     prepare.add_argument('--scope', choices=('all', 'photos', 'videos'))
     prepare.add_argument('--visual-only', action='store_true')
@@ -222,6 +275,7 @@ def main():
     task.add_argument('--run', required=True)
     task.add_argument('--no-open', action='store_true')
     task.add_argument('--begin', action='store_true')
+    task.add_argument('--follow', action='store_true', help='Keep waiting across timeout windows for the same run')
     task.add_argument('--timeout', type=int, default=60)
     for name in ('curation-begin', 'curation-submit'):
         task = sub.add_parser(name)
@@ -271,6 +325,8 @@ def main():
         if args.decisions and args.decisions != '-':
             parser.error('Pass either a decisions file path or --stdin (not both)')
         args.decisions = '-'
+    if args.command == 'curate' and args.begin_first and not args.menu:
+        parser.error('--begin-first requires --menu')
     if args.command == 'curate' and args.menu and args.scope:
         parser.error('--menu already selects the review scope')
     if args.command in ('curation-step', 'curation-wait') and not 1 <= args.timeout <= 300:
@@ -341,22 +397,13 @@ def main():
                         flags.extend(map(str, value) if isinstance(value, list) else [value])
                 result = curation(runtime, args.command, '--run', args.run, '--batch', str(args.batch), *flags)
                 return result
-            report = control.follow(runtime, getattr(args, 'timeout', 0), args.run)
-            if report['status'] == 'changed':
-                runtime = None
-            elif args.command == 'curation-step' and not report.get('worker_busy') and report.get('status') in ('review', 'checking', 'ready'):
-                start(runtime, False, ensure_scan=False, quiet=True)
-                flags = ['--no-open'] if args.no_open else []
-                if args.begin:
-                    flags.append('--begin')
-                result = curation(runtime, 'curation-step', '--run', args.run, *flags)
-                return result
-            print(json.dumps(report))
-            result = 0
+            result = advance(runtime, args.run, command=args.command, timeout=getattr(args, 'timeout', 0),
+                             begin=getattr(args, 'begin', False), follow=getattr(args, 'follow', False),
+                             no_open=getattr(args, 'no_open', False))
             return result
         receipt = PACKAGE / '.innosage-labs-revision'
         if args.command == 'curate' and receipt.is_file() and not is_link(receipt):
-            with receipt.open(encoding='utf-8', errors='replace') as f:
+            with receipt.open(encoding='utf-8-sig', errors='replace') as f:
                 os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
         result = dispatch(args, runtime)
         return result
@@ -394,7 +441,7 @@ def dispatch(args, runtime):
                 flags.extend(['--focus', *args.focus])
             if args.criterion:
                 flags.extend(['--criterion', args.criterion])
-        return curation(runtime, args.command, *flags)
+        return curation(runtime, args.command, *flags, begin_first=getattr(args, 'begin_first', False))
     if args.command == 'live-moments':
         start(runtime, False, ensure_scan=False, quiet=True)
     if args.command == 'feedback':
