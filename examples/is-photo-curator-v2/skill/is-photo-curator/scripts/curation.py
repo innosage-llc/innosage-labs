@@ -657,6 +657,10 @@ def resume_review(s, no_open):
     if ({str(p) for _,p in paths} != {item['path'] for item in data['items']}
             or not all(vr.source_current(item) for item in data['items'])):
         return False
+    # Re-run fast inventory refresh if older scan records still have upgradeable playable clips
+    if any(i.get('kind') == 'video_unverified' and not i.get('cleared')
+           and i.get('video_metadata', {}).get('has_video_stream') for i in data.get('items', [])):
+        return False
     candidate = prior if same else dict(s, rows={})
     pending = inspect(candidate, final=True)
     if candidate['status']=='blocked' or (pending and not same):

@@ -247,8 +247,7 @@ def candidates(data):
             continue
         metadata = i.get('video_metadata') or {}
         tags = metadata.get('tags') or {}
-        if (not metadata.get('has_video_stream') or tags.get('com.apple.quicktime.content.identifier')
-                or capture_marker(Path(i['path']).name, tags)):
+        if not metadata.get('has_video_stream') or capture_marker(Path(i['path']).name, tags):
             continue
         when, source = highlights.recorded(i)
         reliable = when and source != '文件修改时间'

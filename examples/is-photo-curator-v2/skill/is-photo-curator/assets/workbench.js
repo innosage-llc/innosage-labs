@@ -1612,7 +1612,7 @@
           });
           acts.append(sel);
         } else if (hasStream) {
-          acts.append(el('span', 'wb-reassure', '需要拍摄日期与 AI 事件分组后才可指定归属'));
+          acts.append(el('span', 'wb-reassure', '重新运行智能筛选 (1) 即可自动按事件与相似分组'));
         }
         card.append(acts);
         grid.append(card);

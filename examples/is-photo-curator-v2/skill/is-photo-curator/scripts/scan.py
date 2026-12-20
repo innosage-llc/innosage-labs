@@ -166,30 +166,85 @@ def candidates(items):
     return sorted(groups, key=lambda ids: sortkey(ids[0]))
 
 
+def _has_live_video_marker(tags):
+    if tags.get('com.apple.quicktime.content.identifier'):
+        return True
+    return any('still-image-time' in k.lower() or 'live-photo' in k.lower() for k in tags)
+
+
+def _pair_live(video, still, reason):
+    video['kind'] = 'live_attachment'
+    video['paired_id'] = still['id']
+    still['paired_id'] = video['id']
+    video['reason'] = reason
+
+
 def identify_videos(items, recovered=None):
-    """Only identical, unique embedded asset identifiers establish Live pairing."""
+    """Pair Live Photo motion clips with matching stills, then classify remaining playable videos."""
     stills = {}
+    stem_stills = {}
     for item in items:
-        if item['kind'] == 'photo' and item.get('asset_id'):
+        if item['kind'] != 'photo' or item.get('cleared') or item.get('paired_id'):
+            continue
+        if item.get('asset_id'):
             stills.setdefault(item['asset_id'].lower(), []).append(item)
+        else:
+            p = Path(item['path'])
+            stem_stills.setdefault((p.parent, p.stem.casefold()), []).append(item)
+
     videos = {}
     for item in items:
-        if item['kind'] != 'video_unverified':
+        if item['kind'] != 'video_unverified' or item.get('cleared') or item.get('paired_id') or item.get('manual_independent_video'):
             continue
         tags = item.get('video_metadata', {}).get('tags', {})
         asset = tags.get('com.apple.quicktime.content.identifier', '').lower()
         if asset:
             videos.setdefault(asset, []).append(item)
+
+    # Pass 1: Exact asset_id pairing (tie-breaking duplicate still copies by same directory & stem)
     for asset, matches in videos.items():
-        if len(matches) == 1 and len(stills.get(asset, [])) == 1:
-            video, still = matches[0], stills[asset][0]
-            if recovered is not None and (still['id'] not in recovered or still.get('paired_id')
-                                          or video.get('paired_id') or video.get('manual_independent_video')):
-                continue
-            video['kind'] = 'live_attachment'
-            video['paired_id'] = still['id']
-            still['paired_id'] = video['id']
-            video['reason'] = '静态照片与视频的实况标识一致'
+        if len(matches) != 1:
+            continue
+        video = matches[0]
+        photo_matches = [p for p in stills.get(asset, []) if not p.get('paired_id')]
+        still = None
+        reason = '静态照片与视频的实况标识一致'
+        if len(photo_matches) == 1:
+            still = photo_matches[0]
+        elif len(photo_matches) > 1:
+            vpath = Path(video['path'])
+            local = [p for p in photo_matches
+                     if Path(p['path']).parent == vpath.parent and Path(p['path']).stem.casefold() == vpath.stem.casefold()]
+            if len(local) == 1:
+                still = local[0]
+                reason = '同目录同名照片与视频的实况标识一致'
+        if not still:
+            continue
+        if recovered is not None and still['id'] not in recovered:
+            continue
+        _pair_live(video, still, reason)
+
+    # Pass 2: Same-directory, same-stem fallback when JPEG export stripped MakerNote asset_id
+    for item in items:
+        if item['kind'] != 'video_unverified' or item.get('cleared') or item.get('paired_id') or item.get('manual_independent_video'):
+            continue
+        metadata = item.get('video_metadata', {})
+        tags = metadata.get('tags', {})
+        try:
+            duration = float(metadata.get('duration', 0))
+        except (TypeError, ValueError):
+            duration = 0
+        if not (0 < duration <= 4.5 and _has_live_video_marker(tags)):
+            continue
+        vpath = Path(item['path'])
+        candidates = [p for p in stem_stills.get((vpath.parent, vpath.stem.casefold()), []) if not p.get('paired_id')]
+        if len(candidates) != 1:
+            continue
+        still = candidates[0]
+        if recovered is not None and still['id'] not in recovered:
+            continue
+        _pair_live(item, still, '同目录同名照片与实况短片配对')
+
     classify_unverified_videos(items)
 
 
@@ -221,11 +276,11 @@ def camera_recording(metadata, tags):
 
 def classify_unverified_videos(items):
     from video_screen import capture_marker
-    still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo']
+    still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo' and not x.get('cleared')]
     stems = {path.stem.casefold() for path in still_paths}
     local_stems = {(path.parent, path.stem.casefold()) for path in still_paths}
     for item in items:
-        if item['kind'] != 'video_unverified':
+        if item['kind'] != 'video_unverified' or item.get('cleared'):
             continue
         metadata = item.get('video_metadata', {})
         tags = metadata.get('tags', {})
@@ -233,6 +288,11 @@ def classify_unverified_videos(items):
             duration = float(metadata.get('duration', 0))
         except (TypeError, ValueError):
             duration = 0
+        playable = bool(metadata.get('has_video_stream') and math.isfinite(duration) and duration > 0)
+        if not playable:
+            item['reason'] = '未能确认可读的视频轨，保留原位'
+            continue
+
         asset = tags.get('com.apple.quicktime.content.identifier')
         path = Path(item['path'])
         same_local_stem = (path.parent, path.stem.casefold()) in local_stems
@@ -241,33 +301,23 @@ def classify_unverified_videos(items):
             and tags.get('copyright', '').casefold() == 'meta ai'
             and 'app=Meta AI' in tags.get('comment', '').split('&')
         )
-        if item.get('manual_independent_video') and metadata.get('has_video_stream'):
-            item['kind'] = 'video'
+        # In non-destructive v2, every remaining playable unpaired video is a first-class video
+        # grouped by Event, Time, and Similarity rather than quarantined into 其他.
+        item['kind'] = 'video'
+        if item.get('manual_independent_video'):
             item['reason'] = '由你标为独立视频'
-        elif (recorded_by_meta and metadata.get('has_video_stream') and math.isfinite(duration)
-              and duration > 0 and not asset and not same_local_stem):
-            item['kind'] = 'video'
+        elif recorded_by_meta and not asset and not same_local_stem:
             item['reason'] = 'Meta AI 录像标记和视频轨完整，且无实况标识或同目录同名照片'
-        elif (metadata.get('has_video_stream') and 0 < duration < math.inf and not asset
-              and path.stem.casefold() not in stems and capture_marker(path.name, tags)):
-            item['kind'] = 'video'
+        elif not asset and path.stem.casefold() not in stems and capture_marker(path.name, tags):
             item['reason'] = '识别到录屏标记与视频轨，没有实况标识或同名照片'
-        elif (metadata.get('has_video_stream') and 0 < duration <= 15 and not asset
-              and path.stem.casefold() not in stems and not item.get('paired_id')
-              and camera_recording(metadata, tags)):
-            item['kind'] = 'video'
-            item['reason'] = '相机录像标记、拍摄时间及音视频轨完整，未发现实况标识或同名照片'
-        elif 15 < duration < math.inf and not asset and path.stem.casefold() not in stems:
-            item['kind'] = 'video'
-            item['reason'] = '时长超过 15 秒，且没有同名静态照片'
         elif asset:
-            item['reason'] = '视频带有实况标识，但没有找到唯一匹配的照片，保留原位'
-        elif same_local_stem:
-            item['reason'] = '有同目录同名照片，但缺少唯一且一致的实况标识，保留原位'
-        elif not metadata.get('has_video_stream'):
-            item['reason'] = '未能确认可读的视频轨，保留原位'
+            item['reason'] = '独立短片（无匹配实况照片，按普通视频归组与筛选）'
+        elif 0 < duration <= 15 and path.stem.casefold() not in stems and not item.get('paired_id') and camera_recording(metadata, tags):
+            item['reason'] = '相机录像标记、拍摄时间及音视频轨完整'
+        elif duration > 15:
+            item['reason'] = '时长超过 15 秒的独立视频'
         else:
-            item['reason'] = '未识别出录像来源或实况配对，请复核后标记'
+            item['reason'] = '可播放的独立短视频（按普通视频归组与筛选）'
 
 
 def refresh_unverified_videos(items):
@@ -291,7 +341,7 @@ def refresh_unverified_videos(items):
                     item['gps'] = coords
         except (OSError, subprocess.SubprocessError, ValueError):
             continue
-    classify_unverified_videos(items)
+    identify_videos(items)
     return before != targets
 
 

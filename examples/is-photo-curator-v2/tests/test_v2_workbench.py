@@ -442,6 +442,149 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_smart_live_pairing_and_standalone_live_tagged_mp4_promotion(self):
+        scan = self.mods['scan']
+        ed = self.mods['event_desk']
+        journal = self.mods['journal']
+
+        # Case 1: 9 standalone 2-second MP4 clips with Apple Live content.identifier & NO matching photos
+        # (Exact user scenario from is-photo-curator-test!)
+        standalone_items = []
+        for idx in range(9):
+            p = self.root / f'IMG_{9375 + idx}.MP4'
+            p.write_bytes(b'fake-mp4')
+            iid = ed.digest(str(p))[:20]
+            standalone_items.append({
+                'id': iid, 'path': str(p), 'root': str(self.root),
+                'size': 8, 'mtime_ns': p.stat().st_mtime_ns, 'sha256': f'{idx:064x}',
+                'kind': 'video_unverified',
+                'display_time': f'2026:10:05 15:10:{10 + idx * 3:02d}',
+                'recorded_at': f'2026-10-05 15:10:{10 + idx * 3:02d}',
+                'video_metadata': {
+                    'duration': '2.05', 'has_video_stream': True, 'has_audio_stream': True,
+                    'tags': {'com.apple.quicktime.content.identifier': f'UUID-ORPHAN-{idx}'},
+                },
+            })
+
+        # Case 2: Duplicate stills with same asset_id -> tie-break by same dir & stem
+        dup_a = self._make_photo('IMG_5000.JPG', captured='2026:10:05 16:00:00')
+        dup_a['asset_id'] = 'UUID-DUP-5000'
+        dup_b = self._make_photo('IMG_5000 (1).JPG', captured='2026:10:05 16:00:00')
+        dup_b['asset_id'] = 'UUID-DUP-5000'
+        dup_mov_p = self.root / 'IMG_5000.MOV'
+        dup_mov_p.write_bytes(b'mov')
+        dup_mov = {
+            'id': ed.digest(str(dup_mov_p))[:20], 'path': str(dup_mov_p), 'root': str(self.root),
+            'size': 3, 'mtime_ns': dup_mov_p.stat().st_mtime_ns, 'sha256': 'a' * 64,
+            'kind': 'video_unverified',
+            'video_metadata': {
+                'duration': '2.4', 'has_video_stream': True,
+                'tags': {'com.apple.quicktime.content.identifier': 'UUID-DUP-5000'},
+            },
+        }
+
+        # Case 3: Stripped-MakerNote JPEG (no asset_id) + same-dir/same-stem 2.2s Live-tagged MP4
+        stripped_jpg = self._make_photo('IMG_6000.JPG', captured='2026:10:05 16:05:00')
+        stripped_jpg.pop('asset_id', None)
+        stripped_mp4_p = self.root / 'IMG_6000.MP4'
+        stripped_mp4_p.write_bytes(b'mp4')
+        stripped_mp4 = {
+            'id': ed.digest(str(stripped_mp4_p))[:20], 'path': str(stripped_mp4_p), 'root': str(self.root),
+            'size': 3, 'mtime_ns': stripped_mp4_p.stat().st_mtime_ns, 'sha256': 'b' * 64,
+            'kind': 'video_unverified',
+            'video_metadata': {
+                'duration': '2.2', 'has_video_stream': True,
+                'tags': {'com.apple.quicktime.content.identifier': 'UUID-STRIPPED-6000'},
+            },
+        }
+
+        # Case 4: Short 3s non-Apple clip (WeChat/DJI/GoPro) -> auto first-class video
+        short_p = self.root / 'wechat_short.mp4'
+        short_p.write_bytes(b'mp4')
+        short_clip = {
+            'id': ed.digest(str(short_p))[:20], 'path': str(short_p), 'root': str(self.root),
+            'size': 3, 'mtime_ns': short_p.stat().st_mtime_ns, 'sha256': 'c' * 64,
+            'kind': 'video_unverified', 'display_time': '2026:10:05 16:10:00',
+            'video_metadata': {'duration': '3.1', 'has_video_stream': True, 'tags': {}},
+        }
+
+        # Case 5: Broken/unreadable file (no video stream) -> stays quarantined in video_unverified
+        broken_p = self.root / 'broken.mp4'
+        broken_p.write_bytes(b'bad')
+        broken_clip = {
+            'id': ed.digest(str(broken_p))[:20], 'path': str(broken_p), 'root': str(self.root),
+            'size': 3, 'mtime_ns': broken_p.stat().st_mtime_ns, 'sha256': 'd' * 64,
+            'kind': 'video_unverified',
+            'video_metadata': {'duration': '0', 'has_video_stream': False, 'tags': {}},
+        }
+
+        all_items = [*standalone_items, dup_a, dup_b, dup_mov, stripped_jpg, stripped_mp4, short_clip, broken_clip]
+        changed = scan.refresh_unverified_videos(all_items)
+        self.assertTrue(changed)
+
+        # All 9 orphan Live-tagged MP4s promoted to first-class video (zero left in video_unverified)
+        for s_item in standalone_items:
+            self.assertEqual(s_item['kind'], 'video', f"{s_item['path']} should be promoted to video")
+            self.assertNotIn('paired_id', s_item)
+
+        # Duplicate-still Live Photo paired with same-stem IMG_5000.JPG
+        self.assertEqual(dup_mov['kind'], 'live_attachment')
+        self.assertEqual(dup_mov['paired_id'], dup_a['id'])
+        self.assertEqual(dup_a['paired_id'], dup_mov['id'])
+        self.assertNotIn('paired_id', dup_b)
+
+        # Stripped-MakerNote JPEG paired with same-stem IMG_6000.MP4
+        self.assertEqual(stripped_mp4['kind'], 'live_attachment')
+        self.assertEqual(stripped_mp4['paired_id'], stripped_jpg['id'])
+        self.assertEqual(stripped_jpg['paired_id'], stripped_mp4['id'])
+
+        # Short non-Apple clip promoted to first-class video
+        self.assertEqual(short_clip['kind'], 'video')
+
+        # Broken unreadable file remains safely in video_unverified
+        self.assertEqual(broken_clip['kind'], 'video_unverified')
+
+        # Verify all 9 standalone clips automatically enter event grouping (按事件) & leave only broken in 其他
+        state = {
+            'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+            'items': all_items, 'groups': [], 'errors': [], 'analysis_complete': True,
+        }
+        media, extras = ed.catalog(state)
+        self.assertEqual(extras['video_unverified'], [broken_clip['id']])
+        for s_item in standalone_items:
+            self.assertIn(s_item['id'], media)
+        events = ed.default_events(state, media)
+        ev_ids = {i for ev in events for sc in ev['scenes'] for i in sc['ids']}
+        for s_item in standalone_items:
+            self.assertIn(s_item['id'], ev_ids)
+
+        # Real 1.8s synthetic MP4 passes full video_review.prepare() cleanly if ffmpeg is present
+        if shutil.which('ffmpeg') and shutil.which('ffprobe'):
+            real_mp4 = self.root / 'IMG_9399.MP4'
+            write_synthetic_mp4(real_mp4, duration=1.8)
+            real_id = ed.digest(str(real_mp4))[:20]
+            real_meta = scan.video_metadata(real_mp4)
+            real_meta.setdefault('tags', {})['com.apple.quicktime.content.identifier'] = 'UUID-REAL-SHORT'
+            real_item = {
+                'id': real_id, 'path': str(real_mp4), 'root': str(self.root),
+                'size': real_mp4.stat().st_size, 'mtime_ns': real_mp4.stat().st_mtime_ns,
+                'sha256': scan.fingerprint(real_mp4), 'kind': 'video_unverified',
+                'display_time': '2026:10:05 15:11:00', 'recorded_at': '2026-10-05 15:11:00',
+                'video_metadata': real_meta,
+            }
+            scan.identify_videos([real_item])
+            self.assertEqual(real_item['kind'], 'video')
+            journal.save(self.runtime / self.mods['platform_io'].STATE_FILENAME, {
+                'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
+                'items': [real_item], 'groups': [], 'errors': [], 'analysis_complete': True,
+            })
+            import video_review
+            view = video_review.prepare()
+            self.assertEqual(view['status'], 'review')
+            self.assertEqual(len(view['items']), 1)
+            self.assertFalse(view['items'][0].get('preview_unavailable'))
+            self.assertGreaterEqual(len(view['items'][0]['analysis']['frames']), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
