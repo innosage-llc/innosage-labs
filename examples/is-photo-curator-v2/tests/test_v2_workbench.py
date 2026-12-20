@@ -31,15 +31,19 @@ def write_synthetic_jpeg(path, *, width=32, height=24, seed=1):
     raise RuntimeError('ffmpeg required for synthetic JPEG fixture')
 
 
-def write_synthetic_mp4(path, *, duration=1.5, location=None):
+def write_synthetic_mp4(path, *, duration=1.5, location=None, live_id=None):
     cmd = [
         'ffmpeg', '-v', 'error', '-y',
         '-f', 'lavfi', '-i', f'testsrc=duration={duration}:size=160x120:rate=15',
         '-f', 'lavfi', '-i', f'sine=frequency=440:duration={duration}',
         '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
     ]
+    if location or live_id:
+        cmd.extend(['-movflags', 'use_metadata_tags'])
     if location:
         cmd.extend(['-metadata', f'location={location}'])
+    if live_id:
+        cmd.extend(['-metadata', f'com.apple.quicktime.content.identifier={live_id}'])
     cmd.append(str(path))
     subprocess.run(cmd, check=True)
 
@@ -558,13 +562,17 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
         for s_item in standalone_items:
             self.assertIn(s_item['id'], ev_ids)
 
-        # Real 1.8s synthetic MP4 passes full video_review.prepare() cleanly if ffmpeg is present
+        # Real 1.8s synthetic MP4 with ACTUAL container-level com.apple.quicktime.content.identifier tag
+        # passes ffprobe (live_id=True) + video_analysis.analyze() + video_review.prepare() cleanly!
         if shutil.which('ffmpeg') and shutil.which('ffprobe'):
             real_mp4 = self.root / 'IMG_9399.MP4'
-            write_synthetic_mp4(real_mp4, duration=1.8)
+            write_synthetic_mp4(real_mp4, duration=1.8, live_id='UUID-REAL-CONTAINER-LIVE')
             real_id = ed.digest(str(real_mp4))[:20]
             real_meta = scan.video_metadata(real_mp4)
-            real_meta.setdefault('tags', {})['com.apple.quicktime.content.identifier'] = 'UUID-REAL-SHORT'
+            self.assertEqual(
+                real_meta.get('tags', {}).get('com.apple.quicktime.content.identifier'),
+                'UUID-REAL-CONTAINER-LIVE',
+            )
             real_item = {
                 'id': real_id, 'path': str(real_mp4), 'root': str(self.root),
                 'size': real_mp4.stat().st_size, 'mtime_ns': real_mp4.stat().st_mtime_ns,
@@ -578,11 +586,14 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
                 'version': 2, 'roots': [str(self.root)], 'status': 'awaiting_visual_review',
                 'items': [real_item], 'groups': [], 'errors': [], 'analysis_complete': True,
             })
+            import video_analysis
             import video_review
+            self.assertTrue(video_analysis.probe(real_mp4)['live_id'])
             view = video_review.prepare()
             self.assertEqual(view['status'], 'review')
             self.assertEqual(len(view['items']), 1)
             self.assertFalse(view['items'][0].get('preview_unavailable'))
+            self.assertIsNone(view['items'][0].get('error'))
             self.assertGreaterEqual(len(view['items'][0]['analysis']['frames']), 1)
 
 
