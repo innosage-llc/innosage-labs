@@ -77,7 +77,7 @@ def transition(runtime, state, key, now):
     phase, _, action = key.partition('/')
     row = state['rows'].get(phase,{})
     pending = sum(clean_counts(state.get('remaining'), (*ACTIONS,*REPAIRS)).values())
-    marker = [key,clip.get('number'),pending, row.get('failed'),state.get('working',[]),state.get('claimed'),state.get('submitted'), state.get('begun'), (state.get('photo') or {}).get('focus')]
+    marker = [key,state.get('photo_checks'),clip.get('number'),pending, row.get('failed'),state.get('working',[]),state.get('claimed'),state.get('submitted'), state.get('begun'), (state.get('photo') or {}).get('focus')]
     if marker == state.get('last_operation'):
         return
     state['last_operation'] = marker

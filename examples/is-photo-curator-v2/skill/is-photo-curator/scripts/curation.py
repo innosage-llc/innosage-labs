@@ -188,6 +188,7 @@ def inspect(s, final=False):
         raise ValueError('无法读取本轮选片记录。')
     photos, clips, targets, pairs, media = plan(s, data, view)
     rows = s['rows']
+    s.pop('photo_checks', None)
     pending = {}
     def missing(key, identifier):
         pending.setdefault(key, []).append(identifier)
@@ -248,6 +249,13 @@ def inspect(s, final=False):
             msg.append(f'{unavailable} 张无法分析，留待确认')
         if n==len(photos) and 'finish' in pending:
             msg.append('核对相似组')
+            if not left and 'stale_photo' not in pending and workflow.grid_current(data):
+                index = workflow.review_index(data)
+                groups = workflow.merge_review.scene_memberships(data, index)
+                edges = workflow.merge_review.scene_boundaries(data, index)
+                s['photo_checks'] = dict(
+                    groups=len(groups), groups_done=sum(k in data.get('scene_coherence', {}) for k in groups.values()),
+                    edges=len(edges), edges_done=sum(e['key'] in data.get('scene_separations', {}) for e in edges))
         ready = n==len(photos) and not left and 'finish' not in pending and 'stale_photo' not in pending
         status = ('limited' if unavailable else 'ready') if ready else 'running'
         if 'stale_photo' in pending:

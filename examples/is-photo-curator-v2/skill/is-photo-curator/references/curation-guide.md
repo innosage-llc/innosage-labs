@@ -29,6 +29,7 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
    JSON
    ```
    *(Passing a JSON file path instead of `-` remains fully supported when needed.)*
+   For a finish task, follow [review.md](review.md). Run both group-check and scene-check, inspect the evidence and save at most ten findings per apply-review checkpoint. Submit finish without a file only after both lists are empty.
 5. When comparing consecutive short clips or repeated takes of the same pose/scene (including standalone 1–3s Live Photo MP4 exports), group them as same-scene `visual_groups` / `comparisons` so they surface together under **相似与重复** and recommend keeping the best take(s).
 6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), inspect the returned audio cues alongside the still frame and submit verdicts grounded in actual evidence:
    - For guided `curation-submit` batches, reference each Live Photo by its batch `number` (the backend injects `id` and `key` automatically):
@@ -36,7 +37,7 @@ Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live
      {"items":[{"number":1,"cue":"L1","verdict":"complete","reason":"结合实况原声与可见动作解释这一张独有的瞬间。"}]}
      ```
      *(When calling manual `video-context review-live <batch.json>` outside `curation-submit`, provide `"id"` and `"key"` instead of `"number"`.)*
-   - Use `"verdict": "complete"` only for convincing, scene-supported sound (laughter, greeting, candid reaction) that makes the full Live Photo uniquely worth keeping; use `"verdict": "listen"` for an uncertain but worthwhile moment worth human playback; omit items with no meaningful sound evidence.
+   - Use `"verdict": "complete"` only for convincing, scene-supported sound (laughter, greeting, candid reaction) that makes the full Live Photo uniquely worth keeping; use `"verdict": "listen"` for an uncertain but worthwhile moment worth human playback; include every assigned number, using a null cue and no reason for items without meaningful sound evidence.
    - If a Live Photo has `live_cover_source: "video"`, do not judge photo sharpness from the video fallback frame — inspect the original still or mark visual judgment unavailable. Never export Live Photo pairs as standalone videos.
 7. When event planning is requested (Option 1), inspect `event-plan` JSON (which includes local `gps` cluster summary and timestamps) and submit a complete event plan covering every active photo and independent video.
 8. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate` or `?tab=curate&media=photos`):
