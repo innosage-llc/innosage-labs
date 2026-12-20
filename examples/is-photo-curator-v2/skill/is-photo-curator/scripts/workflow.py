@@ -194,10 +194,10 @@ def finish(*, guard=None):
         index = review_index(state)
         groups = merge_review.pending_scene_groups(state, index)
         if groups:
-            raise RuntimeError(f'仍有 {len(groups)} 组需核对主体和互动。请运行 group-check。')
+            raise RuntimeError(f'仍有 {len(groups)} 组需核对主体和互动。运行 group-check，按 review.md 用 apply-review 保存 scene_coherence，再检查两份清单。')
         boundaries = merge_review.pending_scene_boundaries(state, index)
         if boundaries:
-            raise RuntimeError(f'仍有 {len(boundaries)} 处场景分界未复核。请运行 scene-check。')
+            raise RuntimeError(f'仍有 {len(boundaries)} 处场景分界未复核。运行 scene-check，按 review.md 用 apply-review 保存 scene_separations，再检查两份清单。')
         combine_first_live_review(state)
         state['analysis_complete'] = True
         state['review_strength'] = state.get('desired_strength', 'smart')

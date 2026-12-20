@@ -44,6 +44,10 @@ checkout="$(git -C "$example_dir" rev-parse HEAD)"
     [ -f "$source_dir/assets/workbench.html" ] && [ ! -e "$source_dir/$receipt" ] ||
     fail 'The source skill is incomplete.'
 
+for guide in curation-guide review video-review video-context events platforms features-and-tests; do
+    [ -s "$source_dir/references/$guide.md" ] || fail "Missing or empty guide: references/$guide.md"
+done
+
 fingerprint() (
     cd -- "$1"
     [ -z "$(find . ! -type d ! -type f -print -quit)" ] ||

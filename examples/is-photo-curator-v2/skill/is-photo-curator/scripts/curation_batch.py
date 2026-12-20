@@ -414,6 +414,17 @@ def begin(state, number, inspect, report, step, focus, criterion):
         state['photo'] = photo
     if clip:
         state['clip'] = clip
+    examples = {
+        'photos': dict(decisions=[dict(numbers=list(mapping)[:1], keep=True, reason='visible evidence')]),
+        'live_review': dict(items=[dict(number=1, cue=None)]),
+        'events': dict(events=[dict(title='event title', scenes=[
+            dict(title='scene title', numbers=list(mapping)[:1], advice='visible reason to group these items')])]),
+    }
+    if task['requirement'] in examples and 'existing_events' not in task:
+        task['submission_shape'] = examples[task['requirement']]
+        task['instruction'] += ' Shape only. Account for every current number exactly once. Use actual evidence.'
+    if task['requirement'] == 'finish':
+        task['checks'] = state.get('photo_checks', {})
     if state.get('independent_review') is True and task['requirement'] != 'finish':
         task['review_token'] = stamp[:16]
         if 'submission_shape' in task:
@@ -422,7 +433,7 @@ def begin(state, number, inspect, report, step, focus, criterion):
                                 'Include review_token as a top-level JSON string in the new file.')
     return dict(run=state['run'], number=number, requirement=task['requirement'],
                 numbers=list(mapping), may_finish=False,
-                **{k:task[k] for k in ('artifact','items','candidates','existing_events','recheck_token','guide','instruction','review_token','video','submission_shape') if k in task})
+                **{k:task[k] for k in ('checks','artifact','items','candidates','existing_events','recheck_token','guide','instruction','review_token','video','submission_shape') if k in task})
 
 
 def check_photos(payload, mapping):

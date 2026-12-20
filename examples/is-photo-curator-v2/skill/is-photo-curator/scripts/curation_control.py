@@ -149,7 +149,14 @@ TASKS = {
 def next_batch(runtime, pending, key):
     guide, task = TASKS[key]
     batch = dict(requirement=key, guide='references/'+guide, instruction=task)
-    if key == 'photos':
+    if key == 'finish':
+        batch['instruction'] = (
+            'Run group-check and scene-check. Inspect the numbered sheets including adjacent pages. '
+            'Save at most 10 findings per checkpoint with apply-review <file.json>. '
+            'Use scene_coherence:[{numbers,subject,continuity}] for entire groups and '
+            'scene_separations:[{numbers,reason}] for exact boundary pairs. Recheck both lists after edits. '
+            'Only submit without a file when both are empty.')
+    elif key == 'photos':
         folder = runtime / 'grids'
         index = folder / 'index.json'
         if is_link(folder) or is_link(index) or not index.is_file():
@@ -211,5 +218,12 @@ def claim(runtime, state, pending):
                           begin_command='curation-begin'+flags,
                           submit_command='curation-submit'+flags+('' if key=='finish' else ' - --begin-next'),
                           accepts_stdin=(key != 'finish'))
+    if key == 'finish':
+        checks = state.get('photo_checks')
+        if checks:
+            result['task']['checks'] = checks
+            if checks['groups_done'] < checks['groups'] or checks['edges_done'] < checks['edges']:
+                result['task'].pop('submit_command')
+                result['task']['next_check'] = 'curation-step --run ' + state['run']
     result['continue_with'] = result['next_action']['step']
     return result
