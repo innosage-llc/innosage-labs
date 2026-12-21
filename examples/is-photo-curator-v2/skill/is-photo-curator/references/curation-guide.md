@@ -64,8 +64,8 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
      *(When calling manual `video-context review-live <batch.json>` outside `curation-submit`, provide `"id"` and `"key"` instead of `"number"`.)*
    - Use `"verdict": "complete"` only for convincing, scene-supported sound (laughter, greeting, candid reaction) that makes the full Live Photo uniquely worth keeping; use `"verdict": "listen"` for an uncertain but worthwhile moment worth human playback; include every assigned number, using a null cue and no reason for items without meaningful sound evidence.
    - If a Live Photo has `live_cover_source: "video"`, do not judge photo sharpness from the video fallback frame — inspect the original still or mark visual judgment unavailable. Never export Live Photo pairs as standalone videos.
-7. When event planning is requested (Option 1), inspect `event-plan` JSON (which includes local `gps` cluster summary and timestamps) and submit a complete event plan covering every active photo and independent video.
-8. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate` or `?tab=curate&media=photos`):
+7. For the numbered events batch follow [Day → Event → Scene → Moment](events.md). Use the current items, inspect evidence across batch boundaries, account for every primary and candidate, and resolve any boundary warning before continuing.
+8. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate`):
    `python3 -B scripts/workspace.py --root "<FOLDER>" open-curated`
 
 ## 3. Performance & Large-Folder Discipline

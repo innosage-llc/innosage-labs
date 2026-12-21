@@ -172,13 +172,16 @@
     for (const g of model?.duplicates?.photo_groups || []) {
       for (const id of g.ids) groupedPhotoIds.add(id);
     }
-    const itemToEvent = new Map();
+    const itemToEvent = new Map(), itemToScene = new Map();
     for (const ev of model?.events || []) {
       for (const sc of ev.scenes || []) {
-        for (const id of sc.ids || []) itemToEvent.set(id, ev);
+        for (const id of sc.ids || []) {
+          itemToEvent.set(id, ev);
+          itemToScene.set(id, sc);
+        }
       }
     }
-    return { photos, allItems, videos, groupedPhotoIds, itemToEvent };
+    return { photos, allItems, videos, groupedPhotoIds, itemToEvent, itemToScene };
   }
 
   function activeLivePair(item, allItemsMap) {
@@ -455,7 +458,8 @@
         item.visual_review?.event,
         item.live_sound_advice,
         ev?.title,
-        ev?.summary,
+        maps.sceneMatches?.has(ev) ? '' : ev?.summary,
+        maps.itemToScene.get(item.id)?.title,
       ].join(' '));
       if (!hay.includes(q) && !(isVideo && !item.unprepared && window.eventVideo?.matchesSearch(item))) return false;
     }
@@ -1467,6 +1471,7 @@
   // ── Video Card Wrapper (Embeds next-video.js) ──
   function renderVideoBlock(videoItem) {
     const slot = el('div', 'wb-video-slot');
+    slot.dataset.itemId = videoItem.id;
     if (window.eventVideo && videoItem && !videoItem.unprepared) {
       slot.append(window.eventVideo.card(videoItem));
       return slot;
@@ -1593,7 +1598,7 @@
     const tools = el('div', 'wb-tools');
     const searchInput = el('input', 'wb-search');
     searchInput.type = 'search';
-    searchInput.placeholder = '搜索事件、文件名、对白或标签';
+    searchInput.placeholder = '搜索事件、场景、文件名或声音';
     searchInput.value = ui.search;
     searchInput.addEventListener('input', () => {
       ui.search = searchInput.value;
@@ -1778,6 +1783,12 @@
         await load(true);
       });
     left.append(seenBtn);
+    if (model.grouping?.editable && !ev.clips_only) {
+      left.append(btn('调整事件', 'wb-btn wb-btn-sm', () => editGrouping(ev, maps)));
+    }
+    if (model.grouping?.undo) {
+      left.append(btn('撤销上次分组', 'wb-btn wb-btn-sm', () => saveGrouping({action:'undo', token:model.token})));
+    }
     r1.append(left);
 
     // Same orthogonal media filter scoped to this event!
@@ -1878,6 +1889,189 @@
   }
 
   // ── Render: Event Overview Cards (Board 01) ──
+  function locateMoment(ev, id) {
+    if (ui.eventKey !== ev.key) {
+      ui.group = 'events';
+      ui.eventKey = ev.key;
+      ui.similarOnly = false;
+      writeUrl(true);
+      render();
+    }
+    const hit = [...main.querySelectorAll('[data-item-id]')].find(node => node.dataset.itemId === id);
+    if (!hit) return showToast('当前筛选隐藏了此素材，请清除筛选。');
+    hit.tabIndex = -1;
+    hit.focus({ preventScroll: true });
+    hit.scrollIntoView({ block: 'center' });
+  }
+
+  function sceneIndex(ev, maps, visible = null) {
+    const index = el('details', 'wb-scene-index');
+    const summary = el('summary');
+    index.append(summary);
+    const scenes = ev.scenes.map(sc => ({
+      sc, ids: (sc.short_id ? [sc.short_id] : sc.ids).filter(id => !visible || visible.has(id))
+    })).filter(row => row.ids.length);
+    summary.textContent = '浏览 ' + scenes.length + ' 个场景';
+    index.hidden = !scenes.length;
+    // Avoid building hundreds of thumbnail buttons until the index is opened.
+    index.addEventListener('toggle', () => {
+      for (const {sc, ids} of scenes) {
+        const row = el('div', 'wb-scene-row');
+        const name = sc.title || (sc.time || '').slice(0, 5) || '时间待确认';
+        const jump = id => locateMoment(ev, id);
+        row.append(btn(name + ' · ' + ids.length + ' 项', 'wb-scene-jump', () => jump(ids[0])));
+        const moments = el('div', 'wb-moment-list');
+        ids.forEach((id, i) => {
+          const item = maps.allItems.get(id);
+          const link = btn(String(i + 1), 'wb-moment-link', () => jump(id));
+          link.title = basename(item?.path) || name;
+          link.setAttribute('aria-label', name + ' · 第 ' + (i+1) + ' 项 · ' + link.title);
+          const src = photoThumbUrl(maps.photos.get(id));
+          if (src) {
+            const img = el('img');
+            img.loading = 'lazy';
+            img.alt = '';
+            img.onerror = () => link.replaceChildren(String(i + 1));
+            img.src = src;
+            link.replaceChildren(img);
+          } else if (sc.short_id || maps.videos.has(id)) {
+            link.textContent = '▶ ' + (i+1);
+          }
+          moments.append(link);
+        });
+        row.append(moments);
+        index.append(row);
+      }
+    }, {once:true});
+    return index;
+  }
+
+  function dailyRoutes(parent, events, maps) {
+    const routed = events.filter(e => e.from_daily?.length);
+    if (!routed.length) return;
+    const info = el('details', 'wb-scene-index wb-daily-routes');
+    const total = routed.reduce((sum,e) => sum + e.from_daily.length, 0);
+    info.append(el('summary', '', '随拍去向 · ' + total + ' 项已归入事件'));
+    for (const ev of routed) {
+      const row = el('div', 'wb-scene-row');
+      row.append(btn(ev.title + ' · ' + ev.from_daily.length + ' 项', 'wb-scene-jump',
+        () => locateMoment(ev, ev.from_daily[0])));
+      const links = el('div', 'wb-moment-list');
+      for (const id of ev.from_daily) {
+        links.append(btn(basename(maps.allItems.get(id)?.path) || '查看', 'wb-btn wb-btn-sm', () => locateMoment(ev, id)));
+      }
+      row.append(links);
+      info.append(row);
+    }
+    parent.append(info);
+  }
+
+  async function saveGrouping(change, dialog) {
+    const result = await postJson('event-edit', change);
+    if (!result) return;
+    dialog?.close();
+    ui.group = 'events';
+    ui.smart.clear();
+    ui.search = '';
+    ui.status = ui.media = 'all';
+    ui.similarOnly = false;
+    ui.focusItem = result.focus;
+    await load(true);
+    showToast(change.action === 'undo' ? '已撤销上次分组调整。' : '已调整事件，保留和淘汰选择不变。');
+  }
+
+  function editGrouping(ev, maps) {
+    const token = model.token;
+    const dialog = el('dialog', 'wb-dialog wb-regroup');
+    dialog.setAttribute('aria-label', '调整事件');
+    const head = el('div', 'wb-dlg-head');
+    head.append(el('h2', '', '调整事件 · ' + ev.title), btn('取消', 'wb-btn wb-btn-sm', () => dialog.close()));
+    const body = el('div', 'wb-dlg-body');
+    const dest = el('select');
+    dest.setAttribute('aria-label', '目标事件');
+    dest.add(new Option('选择去向…', ''));
+    const ids = ev.scenes.flatMap(sc => sc.ids);
+    if (ids.length > 1 || ev.daily) dest.add(new Option('单独成事件', 'split'));
+    if (!ev.daily) dest.add(new Option('移到当天随拍', 'daily'));
+    for (const other of model.events) {
+      if (other.day === ev.day && other.key !== ev.key && !other.daily && !other.clips_only) {
+        dest.add(new Option('移到 · ' + other.title + '  ' + other.start.slice(0,5), other.key));
+      }
+    }
+    const title = el('input');
+    title.type = 'text';
+    title.maxLength = 100;
+    title.placeholder = '新事件名';
+    title.setAttribute('aria-label', '新事件名');
+    const selected = new Set();
+    const all = btn('全选', 'wb-btn wb-btn-sm', () => {
+      const check = selected.size !== ids.length;
+      for (const input of body.querySelectorAll('input[type=checkbox]')) {
+        input.checked = check;
+        if (check) selected.add(input.value);
+        else selected.delete(input.value);
+      }
+      update();
+    });
+    const foot = el('div', 'wb-dlg-foot');
+    const message = el('span', 'wb-reassure');
+    message.setAttribute('role', 'status');
+    const apply = btn('移动', 'wb-btn wb-btn-primary', async () => {
+      const action = ['split','daily'].includes(dest.value) ? dest.value : selected.size === ids.length ? 'merge' : 'move';
+      try {
+        await saveGrouping({action, token, source:ev.key, target:dest.value, title:title.value, ids:[...selected]}, dialog);
+      } catch (err) {
+        message.textContent = err.message;
+      }
+    });
+    function update() {
+      const split = dest.value === 'split';
+      const full = selected.size === ids.length;
+      const invalidSplit = split && full && !ev.daily;
+      all.textContent = full ? '取消全选' : '全选';
+      title.hidden = !split;
+      apply.textContent = split ? '单独成事件' : full ? '合并事件' : '移动所选';
+      apply.disabled = !selected.size || !dest.value || invalidSplit || (split && !title.value.trim());
+      message.textContent = invalidSplit ? '请至少留一项在原事件。' : '已选 ' + selected.size + ' / ' + ids.length + ' 项';
+    }
+    dest.onchange = title.oninput = update;
+    const picks = el('div', 'wb-picks');
+    for (const sc of ev.scenes) {
+      if (!sc.ids.length) continue;
+      picks.append(el('strong', '', sc.title || sc.time || '时间待确认'));
+      for (const id of sc.ids) {
+        const item = maps.allItems.get(id);
+        const label = el('label');
+        const check = el('input');
+        check.type = 'checkbox';
+        check.value = id;
+        check.onchange = () => {
+          if (check.checked) selected.add(id);
+          else selected.delete(id);
+          update();
+        };
+        label.append(check);
+        const src = photoThumbUrl(maps.photos.get(id));
+        if (src) {
+          const img = el('img');
+          img.alt = '';
+          img.loading = 'lazy';
+          img.src = src;
+          label.append(img);
+        }
+        label.append(el('span', '', basename(item?.path) || item?.name || id));
+        picks.append(label);
+      }
+    }
+    body.append(el('span', 'wb-reassure', fmtDay(ev.day) + ' · 全选可合并。关联短片仅随整组移动，原件和选片决定保持不变。'), dest, title, picks);
+    foot.append(all, message, apply);
+    dialog.append(head, body, foot);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    update();
+    dialog.showModal();
+  }
+
   function renderEventOverview(container, maps) {
     const events = model.events || [];
     if (!events.length) {
@@ -1913,6 +2107,7 @@
       }
       container.append(head);
 
+      dailyRoutes(container, dayEvents, maps);
       const list = el('div', 'wb-event-list');
       for (const ev of dayEvents) {
         const card = el('article', 'wb-event-card');
@@ -1974,8 +2169,9 @@
           body.append(el('p', 'wb-event-summary', ev.summary));
         }
 
+        if (ev.scenes.length > 1 || ev.photos + ev.videos > 1) body.append(sceneIndex(ev, maps));
         const foot = el('div', 'wb-event-foot');
-        if (ev.idea) {
+        if (ev.idea && !ev.adjusted) {
           foot.append(el('div', 'wb-ai-idea', `✦ AI 建议：${ev.idea}`));
         } else {
           foot.append(el('span', 'wb-reassure', '点击进入查看本事件照片、视频与相似对比'));
@@ -2025,6 +2221,7 @@
         if (sc.advice) card.append(el('p', 'wb-scene-advice', sc.advice));
         const vid = el('video');
         vid.controls = true; vid.preload = 'metadata'; vid.style.width = '100%'; vid.style.maxHeight = '320px'; vid.style.borderRadius = '10px';
+        card.dataset.itemId = sc.short_id;
         vid.src = base + 'event-preview/' + shortItem.id;
         card.append(vid);
         target.append(card);
@@ -2098,6 +2295,12 @@
 
       if (!similarOnly && sceneVideos.length > 0) {
         shown += sceneVideos.length;
+        if (!scenePhotos.length && (sc.title || sc.advice)) {
+          const label = el('div', 'wb-group-title');
+          label.append(el('h3', '', sc.title || '视频'), el('span', 'wb-group-meta', sc.time));
+          target.append(label);
+          if (sc.advice) target.append(el('p', 'wb-scene-advice', sc.advice));
+        }
         for (const v of sceneVideos) {
           target.append(renderVideoBlock(v));
         }
@@ -2109,11 +2312,15 @@
   function renderEventDetail(container, ev, maps) {
     if (ev.summary || ev.idea) {
       const intro = el('div', 'wb-banner is-info');
-      const text = [ev.summary, ev.idea ? `✦ AI 建议：${ev.idea}` : ''].filter(Boolean).join('　·　');
+      const text = [ev.summary, ev.idea && !ev.adjusted ? `✦ AI 建议：${ev.idea}` : ''].filter(Boolean).join('　·　');
       intro.append(el('span', '', text));
       container.append(intro);
     }
     const shown = renderScenesForEvent(container, ev, maps, { similarOnly: ui.similarOnly });
+    if (shown > 1) {
+      const visible = new Set([...container.querySelectorAll('[data-item-id]')].map(node => node.dataset.itemId));
+      container.prepend(sceneIndex(ev, maps, visible));
+    }
     if (shown === 0) {
       container.append(el('div', 'wb-empty', '本事件下没有符合当前筛选条件的素材。'));
     }
@@ -2125,6 +2332,10 @@
       const body = el('div', 'wb-event-section-body');
       const count = renderScenesForEvent(body, ev, maps);
       if (count === 0) continue;
+      if (count > 1) {
+        const visible = new Set([...body.querySelectorAll('[data-item-id]')].map(node => node.dataset.itemId));
+        body.prepend(sceneIndex(ev, maps, visible));
+      }
       totalShown += count;
       const section = el('section', 'wb-event-section');
       const head = el('div', 'wb-event-section-head');
@@ -2441,6 +2652,10 @@
 
   // ── Content Dispatcher (Curate Tab) ──
   function renderContent(maps) {
+    // A matching scene takes precedence over the same phrase in its parent summary.
+    const query = norm(ui.search);
+    maps.sceneMatches = new Set(query ? (model.events || []).filter(ev =>
+      ev.scenes.some(sc => sc.ids.length && norm(sc.title).includes(query))) : []);
     window.eventVideo?.setSearch(ui.search);
     let contentSlot = document.querySelector('#wb-content');
     if (!contentSlot) {
@@ -2477,6 +2692,10 @@
     // group === 'events': Overview vs Smart Auto-Expand!
     const events = model.events || [];
     const filtered = ui.media !== 'all' || ui.status !== 'all' || Boolean(ui.search.trim()) || ui.smart.size > 0;
+    if (model.grouping && !model.grouping.curated && events.length) {
+      contentSlot.append(el('p', 'wb-reassure', '当前按时间和地点预分组，智能筛选后按活动整理。'));
+    }
+    if (!filtered && events.length === 1) dailyRoutes(contentSlot, events, maps);
     if (!filtered && events.length >= 2) {
       renderEventOverview(contentSlot, maps);
     } else {
@@ -2739,6 +2958,7 @@
       if (scrollTarget && /^[a-f0-9]{20}$/.test(scrollTarget)) {
         requestAnimationFrame(() => {
           const hit = main.querySelector(`[data-item-id="${scrollTarget}"], [data-feedback-id="${scrollTarget}"]`);
+          if (hit) { hit.tabIndex = -1; hit.focus({preventScroll:true}); }
           hit?.scrollIntoView({ block: 'center', behavior: 'smooth' });
         });
       }

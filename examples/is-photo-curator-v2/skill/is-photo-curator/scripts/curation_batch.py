@@ -314,6 +314,39 @@ def bind_clips(payload, fields, unavailable):
             bind_link(row)
 
 
+def event_hints(data, ids, audio):
+    """Bound optional context to one short example of each kind per item."""
+    if not audio or not control.audio_enabled(vr.HERE):
+        return {}
+    pairs = {pair[0]['id']: pair for pair in context._pairs(data)}
+    videos = {v['id']: v for v in vr.mixed_view(data).get('items', [])}
+    hints, budget = {}, 8192
+    for key in ids:
+        if key in pairs:
+            entry = context._cached_live(pairs[key])
+        elif key in videos:
+            entry = context._current(videos[key])
+        else:
+            continue
+        sample = {}
+        for cue in (entry or {}).get('cues', []):
+            kind = cue['kind']
+            if kind not in ('speech', 'ambient') or kind in sample:
+                continue
+            if kind == 'ambient' and (cue.get('score') or 0) < .60:
+                continue
+            if len(cue['text']) > 80:
+                continue
+            point = dict(at=cue['at'], text=cue['text'])
+            budget -= len(json.dumps(point, ensure_ascii=False).encode()) + 24
+            if budget < 0:
+                return hints
+            sample[kind] = point
+        if sample:
+            hints[key] = sample
+    return hints
+
+
 def resolve(state, number, inspect, *, describe=False):
     pending = inspect(state)
     key = control.instruction(state)['next_action'].get('requirement')
@@ -332,6 +365,12 @@ def resolve(state, number, inspect, *, describe=False):
         ids = sorted(media, key=lambda i: events.order(media,i))
         numbers = list(range(1,len(ids)+1))
         fields['inventory'] = events.digest(media)
+        hints = event_hints(data, ids, state.get('audio')) if not claim.get('recheck') else {}
+        if hints:
+            fields['sound_sample'] = events.digest(hints)
+        prior_counts = events.correction_counts(events.local(events.PLAN))
+        if describe and prior_counts:
+            task['instruction'] += ' Prior local edits (weak hints only, never quotas): ' + json.dumps(prior_counts)
         clips = events.candidates(data)
         fields['candidates'] = sorted(clips.values(), key=lambda c: (c['day'],c['time'],c['id']))
         if clips:
@@ -376,6 +415,20 @@ def resolve(state, number, inspect, *, describe=False):
         groups = {i:n for n,g in enumerate(data.get('groups',[]),1) for i in g}
         task['items'] = [dict(number=n, group=groups.get(i), **{k:v for k,v in media[i].items() if k!='sha'})
                          for n,i in zip(numbers,ids)]
+        if describe:
+            videos = {v['id']: v for v in vr.mixed_view(data).get('items', [])}
+            for row, key_id in zip(task['items'], ids):
+                if row['video']:
+                    label = (videos.get(key_id, {}).get('visual_review') or {}).get('event')
+                    if isinstance(label, str) and label.strip():
+                        row['visual_activity'] = label[:80]
+                else:
+                    preview = vr.HERE / 'previews' / (key_id + '.jpg')
+                    if (preview.parent == vr.HERE / 'previews' and not is_link(preview.parent)
+                            and not is_link(preview) and preview.is_file()):
+                        row['preview'] = 'previews/' + preview.name
+                if key_id in hints:
+                    row['sound_sample'] = hints[key_id]
     elif key in ('video','visual','selection','overview'):
         view = vr.read()
         item = next(i for i in view['items'] if i['id']==ids[0])
@@ -536,6 +589,8 @@ def submit(state, number, path, inspect):
         if payload.pop('review_token', None) != state['begun'][:16]:
             raise ValueError('请重新查看本批证据，独立判断，并在新 JSON 顶层填写本批 curation-begin 返回的 review_token。')
 
+    reuse_plan = payload.get('reuse_events') is True
+
     # Each writer calls this after acquiring its normal operation lock, before any mutation.
     def guard():
         task, mapping, fields, stamp = resolve(state,number,inspect)
@@ -597,7 +652,10 @@ def submit(state, number, path, inspect):
         with operations.exclusive(vr.HERE):
             guard()
             data = journal.load(vr.PHOTO_STATE)
-            events.save_plan(data,events.catalog(data)[0],payload,
+            media, _ = events.catalog(data)
+            if not reuse_plan:
+                events.check_boundaries(payload, media, data.get('groups', []))
+            events.save_plan(data,media,payload,
                              rechecked=bool(state['claim'].get('recheck')))
     else:
         if key=='visual' and set(payload)!={'decisions'}:

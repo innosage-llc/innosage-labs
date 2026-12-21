@@ -220,6 +220,7 @@ def build_workbench_payload():
         'v1_guard': v1_guard,
         'errors': state_data.get('errors', []),
         'events': desk.get('events', []),
+        'grouping': desk.get('grouping', {}),
         'duplicates': desk.get('duplicates', {}),
         'gps': desk.get('gps', {'tagged_count': 0, 'cluster_count': 0, 'clusters': []}),
         'extras': extras,
@@ -674,7 +675,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         action = self.path[len(base):] if self.path.startswith(base) else ''
         video_action = action.removeprefix('video/') if action.startswith('video/') else None
         allowed = {
-            'audio-setting', 'audio-fill', 'review-help', 'diagnostics', 'event-clip', 'event-progress', 'event-seen',
+            'audio-setting', 'audio-fill', 'review-help', 'diagnostics', 'event-clip', 'event-progress', 'event-seen', 'event-edit',
             'event-movie', 'library-export', 'feedback', 'selection', 'selection_batch',
             'hold', 'reset', 'strength', 'open_folder', 'live_mode', 'live_mode_all',
             'live_moments', 'live_still', 'burst_export', 'video_kind', 'cleanup', 'cleanup-undo',
@@ -683,7 +684,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_error(404)
         try:
             size = int(self.headers.get('Content-Length', '0'))
-            limit = 8 * 1024**2 if video_action == 'subtitles' or action in ('event-movie', 'library-export') else 100000
+            limit = 8 * 1024**2 if video_action == 'subtitles' or action in ('event-movie', 'library-export', 'event-edit') else 100000
             if not 0 < size < limit:
                 return self.send_error(400)
             payload = json.loads(self.rfile.read(size))
@@ -816,7 +817,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     burst_gif.export(HERE, data, identifier)
                 return self.respond(200, {'path': 'burst-gif/' + identifier})
 
-            saving_photo = action in ('live_still', 'selection', 'selection_batch', 'hold', 'live_mode', 'live_mode_all', 'event-seen', 'event-progress')
+            saving_photo = action in ('live_still', 'selection', 'selection_batch', 'hold', 'live_mode', 'live_mode_all', 'event-seen', 'event-progress', 'event-edit')
             with LOCK, operations.exclusive(STATE.parent, wait=saving_photo):
                 data = journal.load(STATE)
                 status = data['status']
@@ -853,6 +854,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     result = cleanup.undo_last(HERE, data)
                     journal.save(STATE, data)
                     return self.respond(200, result)
+
+                if action == 'event-edit':
+                    import event_desk
+                    return self.respond(200, event_desk.edit_events(data, payload))
 
                 if action == 'event-clip':
                     import event_desk

@@ -44,6 +44,7 @@ Instead of mixing "Event" and "Photo/Video" into mutually exclusive modes, `选�
    - Specialized attribute filters tucked neatly into **`筛选 ▾`** (`实况原声`, `视频高光`, `需复核的组`, `用户已修改`, `无法分析`), showing dismissible chips only when active.
 
 #### Auto-Expand & Single-Event Consistency
+- [Day → Event → Scene → Moment](events.md) defines activity boundaries, daily snapshot destinations, scene navigation and reversible same-day edits.
 - **Multi-event folder, `按事件` + `全部` (unfiltered)**: Displays calm **Event Summary Cards** by date. Clicking any card enters **Single Event Detail**.
 - **Single Event Detail (`遇龙河竹筏漂流`)**: Left lens smoothly becomes `‹ 返回事件列表  遇龙河竹筏漂流  已查看 ✓`, while the **exact same Media Type filter (`[ 全部 21 | 照片 18 | 视频 3 ]`)** and **Status pills (`保留 / 待淘汰 / 待复核`)** stay locked in place—directly delivering **"same event (all)"**, **"same event, photo only"**, and **"same event, video only"**.
 - **Filtered across events (`按事件` + `照片` / `视频` / `待淘汰` / `待复核`) OR single-event / photo-only folder**: Auto-expands matching items inline under collapsible Event Section Headers so users act immediately without clicking through every card.

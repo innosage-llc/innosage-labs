@@ -1638,3 +1638,29 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
   .wb-time-report .pc-phase { margin-inline-start:10px; padding-inline-start:16px; }
   .wb-time-report .pc-phase>summary { gap:5px; font-size:13px; }
 }
+
+/* Day → Event → Scene → Moment */
+.wb-scene-index { min-width: 0; margin-block: 6px 12px; color: var(--text-secondary); }
+.wb-scene-index summary { font-weight: 600; font-size: 14px; color: var(--bg-brand); cursor: pointer; padding: 6px 0; }
+.wb-scene-index[open], .wb-daily-routes { background: var(--bg-pro); border-radius: var(--radius-md); padding: 5px 12px; }
+.wb-scene-row { display: grid; gap: 6px 12px; grid-template-columns: minmax(120px, 30%) minmax(0, 1fr); align-items: center; padding: 7px 0; border-top: 1px solid var(--border-subtle); }
+.wb-scene-jump { background: none; color: var(--bg-brand); border: none; font: inherit; font-size: 14px; cursor: pointer; text-align: left; padding: 5px 0; overflow-wrap: anywhere; }
+.wb-scene-jump:hover { text-decoration: underline; }
+.wb-moment-list { display: flex; gap: 6px; overflow-x: auto; padding: 4px; }
+.wb-moment-list > button { flex: none; }
+.wb-moment-link { width: 54px; height: 42px; padding: 0; cursor: pointer; background: var(--bg-surface); color: var(--bg-brand); border: 1px solid var(--border-subtle); border-radius: 7px; }
+.wb-moment-link:hover, .wb-moment-link:focus-visible, #wb-content [data-item-id]:focus { outline: 3px solid var(--bg-brand); outline-offset: 2px; }
+.wb-moment-link img, .wb-picks img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+.wb-regroup .wb-dlg-body { max-height: 60dvh; }
+.wb-regroup select, .wb-regroup input[type=text] { width: 100%; padding: 10px; border: 1px solid var(--border-control); background: var(--bg-surface); border-radius: 8px; font: inherit; color: inherit; }
+.wb-regroup h2 { overflow-wrap: anywhere; }
+.wb-picks { min-height: 100px; overflow-y: auto; }
+.wb-picks strong { display: block; padding: 8px 0; }
+.wb-picks label { display: flex; align-items: center; min-height: 44px; gap: 10px; padding: 6px; cursor: pointer; border-radius: 8px; overflow-wrap: anywhere; }
+.wb-picks img { width: 54px; height: 42px; }
+.wb-picks input { flex: none; width: 18px; height: 18px; accent-color: var(--bg-brand); }
+.wb-picks label:has(:checked), .wb-picks label:hover { background: var(--bg-brand-subtle); }
+@media (max-width: 600px) {
+  .wb-scene-row { grid-template-columns: minmax(0, 1fr); }
+  .wb-regroup .wb-dlg-body, .wb-regroup .wb-dlg-foot { padding: 12px; }
+}

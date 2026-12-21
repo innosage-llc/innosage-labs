@@ -197,6 +197,14 @@ class ReviewContinuation(unittest.TestCase):
                 dict(title='Samples',numbers=planning['begin']['numbers'],advice='Synthetic test footage')])
             if planning['begin'].get('candidates'):
                 event['related']=[dict(candidate=1,title='Pattern',advice='Companion test footage')]
+            # A flagged proposal must leave this claim available for a corrected retry.
+            if len(planning['begin']['numbers']) > 1:
+                split = [dict(title=str(n), summary='One', idea='One',
+                              scenes=[dict(title='Frame',numbers=[n],advice='One sample')])
+                         for n in planning['begin']['numbers']]
+                with self.assertRaisesRegex(AssertionError, 'boundary_review'):
+                    submit(planning,dict(events=split))
+                self.assertFalse((self.runtime/'event-map.json').exists())
             done=submit(planning,dict(events=[event]))
             self.assertTrue(done['may_finish'] and done['completed'])
             self.assertEqual(done['verification']['run'],smart['run'])
