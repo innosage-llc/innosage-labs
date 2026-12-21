@@ -25,8 +25,18 @@ def selection_status(item, entry):
     return saved, protected
 
 
+def inline_cues(row, cues, budget):
+    # One bounded item per context. Never truncate text or silently omit a cue.
+    size = len(json.dumps(cues,ensure_ascii=False).encode())
+    if len(cues)<=64 and size<=budget:
+        row['cues'] = cues
+        row.pop('context',None)
+        return budget-size
+    return budget
+
+
 def video_task(key, item, entry, audio):
-    """Describe evidence and one submission. No paths to originals, notes or transcripts."""
+    """Describe evidence and one submission. Only authorized, bounded cues."""
     audio_enabled = bool(audio and entry.get('audio'))
     raw_cues = entry.get('cues') or []
     visible_cues = list(raw_cues) if audio_enabled else [
@@ -373,7 +383,12 @@ def resolve(state, number, inspect, *, describe=False):
             raise ValueError('视频已改变或不可用，请重新核对素材。')
         entry = context._context(item)
         if describe:
-            task.update(video_task(key, item, entry, state['audio']))
+            allowed = state['audio'] and control.audio_enabled(vr.HERE)
+            task.update(video_task(key, item, entry, allowed))
+            clip = task['video']
+            if clip.get('context'):
+                cues = [c for c in entry.get('cues',[]) if clip['audio_enabled'] or c.get('kind')=='screen']
+                inline_cues(clip,cues,12288)
         fields = dict(sha256=item['sha256'], key=entry['plan'], context_key=entry['key'],
                       revision=view['revision'])
     elif key == 'live_review':
@@ -384,8 +399,13 @@ def resolve(state, number, inspect, *, describe=False):
             task['items'] = [dict(number=n, id=i, cue_count=len(entry['cues']),
                                   context=['video-context', 'live', '--item', i, '--show'])
                              for n, i, entry in zip(numbers, ids, entries)]
-            task['instruction'] += (' With folder permission only, run each items[].context and match '
-                                    'the still by id in grids/index.json. Never guess a cue or quote.')
+            if state.get('audio') and control.audio_enabled(vr.HERE):
+                budget = 16384
+                for row,entry in zip(task['items'],entries):
+                    row['still'] = str(vr.HERE/'previews'/(row['id']+'.jpg'))
+                    budget = inline_cues(row,entry['cues'],budget)
+            task['instruction'] += (' Inspect each still and its cues. Only run items[].context when present '
+                                    'and folder audio is enabled. Never guess a cue or quote.')
     elif key == 'photos':
         photos = {i['id']:i for i in journal.load(vr.PHOTO_STATE)['items']}
         if any(not vr.source_current(photos[i]) for i in ids):
@@ -440,6 +460,7 @@ def begin(state, number, inspect, report, step, focus, criterion):
                 'Only suggest visibly better frames per references/review.md.')
     if task['requirement'] == 'finish':
         task['checks'] = state.get('photo_checks', {})
+        task['pending_checks'] = workflow.review_checks(journal.load(vr.PHOTO_STATE))
     if state.get('independent_review') is True and task['requirement'] != 'finish':
         task['review_token'] = stamp[:16]
         if 'submission_shape' in task:
@@ -448,7 +469,7 @@ def begin(state, number, inspect, report, step, focus, criterion):
                                 'Include review_token as a top-level JSON string in the new file.')
     return dict(run=state['run'], number=number, requirement=task['requirement'],
                 numbers=list(mapping), may_finish=False,
-                **{k:task[k] for k in ('checks','artifact','items','candidates','existing_events','recheck_token','guide','instruction','review_token','video','submission_shape') if k in task})
+                **{k:task[k] for k in ('pending_checks','checks','artifact','items','candidates','existing_events','recheck_token','guide','instruction','review_token','video','submission_shape') if k in task})
 
 
 def check_photos(payload, mapping):
@@ -486,10 +507,7 @@ def supply(row, **fields):
         row[key] = value
 
 
-def submit(state, number, path, inspect):
-    key = state.get('claim',{}).get('requirement')
-    if not state.get('begun') or (key=='finish') != (path is None):
-        raise ValueError('请先开始本批复核。仅 finish 无需提交文件。')
+def read_submission(path):
     if path == '-':
         raw = sys.stdin.read(2 * 1024 * 1024 + 1)
         if len(raw) > 2 * 1024 * 1024:
@@ -502,6 +520,16 @@ def submit(state, number, path, inspect):
         payload = journal.load(path) if path else {}
     if not isinstance(payload,dict):
         raise ValueError('需要 JSON 对象。')
+
+    return payload
+
+
+def submit(state, number, path, inspect):
+    key = state.get('claim',{}).get('requirement')
+    if not state.get('begun') or (key=='finish') != (path is None):
+        raise ValueError('请先开始本批复核。仅 finish 无需提交文件。')
+    payload = read_submission(path)
+    digest = events.digest(payload)
 
     # The command's run and batch flags alone cannot distinguish a prior decision file.
     if path and state.get('independent_review') is True:
@@ -577,3 +605,4 @@ def submit(state, number, path, inspect):
         writer = {'photos':merge_review.merge,'video':context.apply_unified,'visual':vr.apply_visual_review,
                   'live_review':context.review_live,'selection':context.apply,'overview':context.overview}[key]
         writer(payload,guard=guard)
+    return digest

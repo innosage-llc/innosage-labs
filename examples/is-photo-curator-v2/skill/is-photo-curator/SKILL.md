@@ -50,8 +50,9 @@ Run all commands through the bundled `scripts/workspace.py` targeting the user's
 **Menu 1 requires end-to-end review.** Keep this turn open from launch through verification. Share progress immediately. A tool yield, link, timeout, successful scan or exit 0 never suffices for completion. Continue autonomously unless the user pauses or cancels, the run changes, or a concrete blocker remains after safe recovery.
 
 1. Stream the foreground process and keep waiting on the SAME tool session across yields, even for an hour. Never detach and end the turn during preparation. If the handle is lost, follow [handoff and recovery](references/curation-guide.md#handoff).
-2. `--begin-first` returns the first task after preparation. Inspect streamed `PHOTO_PREVIEW` read-only. Verify the run and sheet key at begin. Submit each reviewed batch and process its successor immediately. For a wait or missing task, use `curation-step --run <RUN> --begin --follow`. Keep following through timeouts. Preserve run, scope, audio and choices.
-3. Require `completed:true`, `may_finish:true` and matching `verification.run`, `result:passed`, `pending_count:0` before reporting success. Local preparation alone cannot perform AI review.
+2. `--begin-first` returns the first task as soon as its evidence is ready. Local video and sound preparation can overlap photo review. Inspect streamed `PHOTO_PREVIEW` read-only. Verify the run and sheet key at begin. Submit each reviewed batch and process its successor immediately. For a wait or missing task, use `curation-step --run <RUN> --begin --follow`. Keep following through timeouts. Preserve run, scope, audio and choices.
+3. On reconnect check `curation-next` in the same folder. Match run, build, last accepted batch, owner and pending evidence before continuing. If the reviewer is different, follow the [handoff rules](references/curation-guide.md#handoff). Never synthesize heartbeat activity.
+4. Require `completed:true`, `may_finish:true` and matching `verification.run`, `result:passed`, `pending_count:0` before reporting success. Local preparation alone cannot perform AI review.
 
 On Windows use [PowerShell launch instructions](references/platforms.md) for every command below. Use a temporary UTF-8 JSON file for decisions. The shell examples below are for macOS.
 
