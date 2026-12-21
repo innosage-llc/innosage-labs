@@ -6,6 +6,12 @@ Run from `examples/is-photo-curator-v2/`:
 python3 -B -m unittest discover -s tests -v
 ```
 
+## Recovery acceptance
+
+Run the full suite on macOS and Windows. The continuation tests use generated media and temporary workspaces. The mixed test joins local preparation with photo review, reopens a claim, migrates a legacy scope and submits photo, finish, video and event judgments through a verified handoff. Separate fixtures exercise Live Photo cue limits, identical retries, competing reviewers, historical timing correction and grid drift.
+
+For a manual stress run, preserve a disposable folder's source hashes and a saved selection. End the host after a claim, after inspecting video evidence and immediately after a successful write. Inspect the last accepted batch before recovery. Check the two, five and fifteen minute states, transfer only an expired review whose previous owner stopped, then verify the same run reaches zero pending. Compare hashes and selections. Keep private material out of test reports.
+
 ## Suites
 
 - **`test_v2_workbench.py`**: End-to-end synthetic workspace and live loopback HTTP server checks:

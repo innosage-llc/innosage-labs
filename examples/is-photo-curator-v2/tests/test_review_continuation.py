@@ -142,6 +142,15 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(result['task']['sheet_key'],early['sheet_key'])
             self.assertTrue(result['begin'])
             self.assertFalse(result['may_finish'])
+            self.assertTrue(result['remaining']['media'])
+            self.assertEqual(result['checkpoint']['batch'],1)
+            self.assertEqual(result['runtime_sha256'],w.revision())
+            import urllib.request
+            with urllib.request.urlopen(w.service_url(self.runtime)+'curation-progress?run='+result['run']) as response:
+                progress=json.load(response)
+                self.assertEqual(progress['workspace'],str(root))
+                self.assertNotIn('review_owner',progress)
+                self.assertNotIn('last_receipt',progress)
             second, _ = self.launch('curation-step','--run',result['run'],'--begin','--follow')
             self.assertTrue(second['task']['repeated'])
             self.assertEqual(second['task']['number'],1)
@@ -157,6 +166,44 @@ class ReviewContinuation(unittest.TestCase):
             state = json.loads(self.path.read_text())
             self.assertEqual(state['scope'], 'all')
             self.assertEqual(state['counts']['videos'], 1)
+            with tempfile.TemporaryDirectory() as folder:
+                decision = Path(folder)/'decision.json'
+                decision.write_text(json.dumps({'decisions':[dict(numbers=[1],keep=True,
+                                              reason='Test swatch')]}),encoding='utf-8')
+                finish,_ = self.launch('curation-submit','--run',smart['run'],'--batch',
+                                       str(smart['task']['number']),str(decision),'--begin-next')
+            self.assertEqual(finish['task']['requirement'],'finish')
+            self.assertEqual(finish['begin']['pending_checks']['remaining_groups'],0)
+            self.assertEqual(json.loads(self.path.read_text())['media_overlap']['status'],'done')
+            video,_ = self.launch('curation-submit','--run',smart['run'],'--batch',str(finish['task']['number']),'--begin-next')
+            self.assertEqual(video['task']['requirement'],'video')
+            self.assertTrue(video['begin']['video']['evidence']['grid_image'])
+            self.assertFalse(video['may_finish'])
+            def submit(task,payload):
+                with tempfile.TemporaryDirectory() as folder:
+                    file=Path(folder)/'review.json'
+                    file.write_text(json.dumps(payload),encoding='utf-8')
+                    return self.launch('curation-submit','--run',smart['run'],'--batch',
+                                       str(task['task']['number']),str(file),'--begin-next')[0]
+            duration=video['begin']['video']['duration']
+            planning=submit(video,dict(
+                decision=dict(recommendation='review',event='Synthetic clip',reason='Test pattern at 0s',
+                              highlight=None,highlight_note='No distinct highlight in generated pattern'),
+                selection=dict(retention=dict(mode='review',reason='Test pattern'),picks=[]),
+                overview=dict(summary='Generated pattern',moments=[],
+                              sections=[dict(at=0,end=duration,speed='normal',label='Pattern')])))
+            self.assertEqual(planning['task']['requirement'],'events')
+            event=dict(title='Test',summary='Generated fixtures',idea='Test patterns',scenes=[
+                dict(title='Samples',numbers=planning['begin']['numbers'],advice='Synthetic test footage')])
+            if planning['begin'].get('candidates'):
+                event['related']=[dict(candidate=1,title='Pattern',advice='Companion test footage')]
+            done=submit(planning,dict(events=[event]))
+            self.assertTrue(done['may_finish'] and done['completed'])
+            self.assertEqual(done['verification']['run'],smart['run'])
+            self.assertEqual(done['verification']['pending_count'],0)
+            import urllib.request
+            with urllib.request.urlopen(w.service_url(self.runtime)+'workbench') as response:
+                self.assertFalse(json.load(response)['curating'])
 
     @contextlib.contextmanager
     def local_server(self):
@@ -201,6 +248,11 @@ class ReviewContinuation(unittest.TestCase):
                                               reason='Single blue test swatch')]}), encoding='utf-8')
                 finish, _ = self.launch('curation-submit','--run',run,'--batch',batch,
                                         str(decision),'--begin-next')
+                replay, _ = self.launch('curation-submit','--run',run,'--batch',batch,
+                                        str(decision),'--begin-next')
+                self.assertTrue(replay['repeated'])
+                self.assertEqual(replay['accepted_batch'],finish['accepted_batch'])
+                self.assertEqual(replay['checkpoint']['submitted'],1)
             self.assertEqual(finish['task']['requirement'],'finish')
             self.assertFalse(finish['may_finish'])
             done, _ = self.launch('curation-submit','--run',run,'--batch',str(finish['task']['number']))
@@ -219,3 +271,90 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(done['verification']['run'], run)
             self.assertEqual(done['verification']['result'], 'passed')
             self.assertEqual(done['verification']['pending_count'],0)
+
+    def test_stale_reviewer_cannot_submit_after_explicit_handoff(self):
+        control = self.w.control
+        s = self.state
+        s.update(status='review', submitted=40, claimed=41, begun='old',
+                 claim=dict(requirement='video',ids=['a']), remaining=dict(video=7,events=1))
+        with mock.patch.dict('os.environ',PC_REVIEWER_ID='first-session'):
+            control.contact(s,time.time())
+        with mock.patch.dict('os.environ',PC_REVIEWER_ID='replacement'):
+            with self.assertRaises(ValueError):
+                control.authorize(s,True)
+            s['review_contact'] -= 11*3600
+            with self.assertRaises(ValueError):
+                control.authorize(s)
+            self.save()
+            s.update(timing=dict(active='videos/video',since=s['review_contact'],totals={}))
+            self.save()
+            with zipfile.ZipFile(io.BytesIO(self.w.diagnostics.bundle(self.runtime))) as z:
+                self.assertIn('MID_REVIEW_STALE',json.loads(z.read('diagnosis.json'))['codes'])
+                totals = json.loads(z.read('timing-report.json'))
+                self.assertAlmostEqual(totals['videos/video'],120,delta=1)
+                self.assertAlmostEqual(totals['unconfirmed'],11*3600-120,delta=1)
+                self.assertNotIn(s['review_owner'].encode(), b''.join(z.read(n) for n in z.namelist()))
+                self.assertIsNone(json.loads(z.read('run-summary.json'))['host_ms']['inference_ms'])
+            control.authorize(s,True)
+            self.assertNotIn('begun',s)
+            task = control.claim(self.runtime,s,dict(video=['a'],events=True))['task']
+            self.assertTrue(task['repeated'])
+            self.assertEqual(task['number'],41)
+            control.contact(s,time.time())
+        with mock.patch.dict('os.environ',PC_REVIEWER_ID='first-session'):
+            with self.assertRaises(ValueError):
+                control.authorize(s)
+
+    def test_grid_preserves_reviewed_screenshot_cells_only(self):
+        import workflow
+        folder = self.runtime/'grids'
+        folder.mkdir()
+        entries = [dict(number=i+1,id=str(i),path=str(i)) for i in range(280)]
+        (folder/'index.json').write_text(json.dumps(entries))
+        for n in range(1,19):
+            (folder/f'grid-{n:02d}.jpg').write_bytes(b'x')
+        state = dict(items=[dict(v,kind='photo' if v['number']<=274 else 'screenshot',preview=True)
+                            for v in entries],visually_reviewed=[str(i) for i in range(280)])
+        self.assertTrue(workflow.grid_current(state,self.runtime))
+        state['visually_reviewed'].pop()
+        self.assertEqual(workflow.grid_issue(state,self.runtime),'cell_changed')
+        state['visually_reviewed'].append('279')
+        (folder/'grid-18.jpg').unlink()
+        self.assertEqual(workflow.grid_issue(state,self.runtime),'page_missing')
+
+    def test_preclaim_wait_recovery_and_actual_build(self):
+        s = dict(timing=dict(totals={'photos/general':18005}))
+        events = [dict(phase='photos',action='general',done=0,batch=0,elapsed_ms=2000,pending=5),
+                  dict(phase='waiting',elapsed_ms=18002000,pending=5)]
+        for _ in range(2):
+            self.w.diagnostics.recover_wait(s,events)
+        self.assertEqual(s['timing']['totals'],{'waiting':18000,'photos/general':5})
+        self.w.deploy(self.w.runtime_for(self.runtime.parent))
+        self.assertFalse(self.w.build_status(self.runtime)['reasons'])
+        (self.runtime/self.w.SHARED_ASSETS/'activity.js').write_text('stale')
+        self.assertEqual(self.w.build_status(self.runtime)['reasons'],['files'])
+        with self.local_server():
+            with self.w.file_lock(self.runtime/'curation.lock'):
+                with self.assertRaises(RuntimeError):
+                    self.w.start(self.runtime,False,ensure_scan=False)
+            self.w.idle_upgrade(self.runtime)
+            self.assertIsNone(self.w.service_url(self.runtime))
+
+    def test_cue_budget_and_permission(self):
+        import curation_batch as batch
+        import video_context as context
+        ids=['a'*20,'b'*20]
+        pending = dict(live_review=ids)
+        self.path.unlink()
+        self.w.control.set_audio(self.runtime,True)
+        state = dict(run='test',status='review',claimed=1,remaining=dict(live_review=2),
+                     audio=True,claim=self.w.control.batch_identity('live_review',ids,pending))
+        entries = [dict(key='one',cues=[dict(text='example')]),dict(key='two',cues=[dict(text='x'*17000)])]
+        with mock.patch.object(batch.vr,'HERE',self.runtime), mock.patch.object(batch.journal,'load',return_value={}), \
+                mock.patch.object(context,'_pairs',return_value=[(dict(id=i),{}) for i in ids]), \
+                mock.patch.object(context,'_cached_live',side_effect=entries):
+            task,_,_,_=batch.resolve(state,1,lambda _:pending,describe=True)
+        self.assertEqual(task['items'][0]['cues'],entries[0]['cues'])
+        self.assertNotIn('context',task['items'][0])
+        self.assertIn('context',task['items'][1])
+        self.assertNotIn('cues',task['items'][1])

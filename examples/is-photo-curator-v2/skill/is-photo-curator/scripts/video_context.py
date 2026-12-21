@@ -299,7 +299,7 @@ def validate_overview_entry(item, entry, row):
 
 
 def overview(batch, *, guard=None):
-    with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE):
+    with file_lock(_safe(vr.HERE / 'video-context.lock')), operations.exclusive(vr.HERE, wait=True):
         if guard:
             guard()
         view = vr.read()

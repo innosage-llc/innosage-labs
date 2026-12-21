@@ -21,17 +21,25 @@ Menu 1 covers preparation, evidence review, required checks and a verified hando
 
 | What appears | What it means | What to do |
 | --- | --- | --- |
-| Preparing previews or sound | Local work is still running. The first photo sheet may already be available for inspection. | Leave the launcher running. Only the matching official batch can accept decisions. |
-| AI 复核尚未开始 | Preparation finished and no first task was claimed for at least one minute. | Check the original chat. If it ended, use **复制继续选片指令** in that folder. |
-| 等待 AI 更新进度 or 等待最终核验 | A task or check has gone two minutes without a new report. | Check for an active reviewer before sending a continuation. A quiet period alone proves no failure. |
-| 本地准备已中断 | A preparation checkpoint is stale and the local writer lock is free. | Resume the original menu and audio scope. Reuse completed work. |
-| Editable workbench after verification | The same run passed final checks and has no pending requirements. | Review the recommendations. Export and cleanup still require separate decisions. |
+| Preparing previews or sound | The local worker is preparing evidence. A numbered photo batch can already be ready. | Review the official batch while local preparation continues. |
+| AI 复核尚未开始 or 等待 AI 更新进度 | Two minutes without a report. The workbench pauses the activity animation. | Check the saved and remaining counts. |
+| 暂无新的 AI 复核报告 | Five minutes without contact. The host could still be working. | Check the original conversation. |
+| 请检查原对话并接续复核 | Fifteen minutes without contact. The outstanding batch is recoverable. | If the conversation has ended, copy the continuation into the same folder’s chat. |
+| 本地准备已中断 | A local preparation checkpoint is stale and its worker lock is free. | Use Menu 1 to resume with existing choices and the same sound preference. |
+| Editable workbench after verification | The same run passed final checks with zero pending requirements. | Inspect recommendations before any export or cleanup. |
 
-The browser stops showing active work during recovery. **等待领取任务** separates unclaimed time from review. Once a batch is issued, its elapsed time may include waiting for a response. It does not measure inference. The launcher can follow a busy worker and issue the first batch. Only an active agent can inspect and submit judgments. An ended chat needs a new message.
+**Example** — If 40 batches were saved and batch 41 stopped after evidence was opened, the workbench should still show 40 saved. The next reviewer checks the current receipt, inspects batch 41 again and submits it once. If the submission had already landed, the next task takes its place. Downloading a diagnostic archive, reopening the browser and leaving the animation running cannot start an AI conversation.
 
-**Retest on macOS and Windows.** Use a disposable mixed folder that takes longer than one minute to prepare. Verify the early link, automatic first task and first submission without sending another message. Stop a second test after a saved batch, resume it and check the same run and preserved choices. Confirm that an old copied instruction refuses a changed run. Finish with a matching verification receipt. For a targeted interruption test, check the [launcher protocol](../skill/is-photo-curator/references/curation-guide.md#handoff).
+### What happens during a mixed review
 
-**Diagnostic evidence.** Compare the last launcher request with automatic steps, wait timeouts and submission records. A copied prompt records a browser action only. The runtime fingerprint identifies the deployed build when the installation has no Git receipt. Diagnostics cannot establish why an external host ended a turn.
+A single local worker can prepare video previews and enabled sound while the reviewer inspects photos. Both paths join before any dependent work. Live Photo batches deliver assigned stills and bounded cues together. Long evidence keeps a per-item retrieval command. A combined list returns up to ten group and boundary checks per checkpoint. Each video carries its sheets, available cues and any needed follow-up commands. Existing user decisions and original media remain separate from cached evidence.
+
+**Timing** — The elapsed clock counts overlapping work once. Expand **如何计时？** for concurrent preparation durations. **等待领取任务** measures unclaimed time. **无新报告** records the portion after two minutes without reported review activity. The interval before that threshold may also include waiting. Neither measure establishes inference latency. Older timing is corrected only when consecutive records establish the unclaimed interval.
+
+**Support** — Start with `diagnosis.json` in the exported ZIP. Separate current blockers, recovered errors and observations. Check contact age, last commit age, the active requirement, attempts and remaining counts. A free local lock cannot establish that the host ended. Missing host timings remain unknown. A screenshot reclassified during review can keep its numbered cell. Missing pages, changed generation or mapping errors require repair only while a photo or group task depends on that grid.
+
+See the [recovery protocol](../skill/is-photo-curator/references/curation-guide.md#handoff) for build checks, ownership transfer and duplicate receipts.
+
 
 ## Journeys
 

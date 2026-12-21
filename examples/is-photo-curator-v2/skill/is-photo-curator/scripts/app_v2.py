@@ -37,6 +37,7 @@ LOADED_REVISION = REVISION_FILE.read_text() if REVISION_FILE.is_file() else None
 LOCK = threading.RLock()
 TOKEN = secrets.token_urlsafe(32)
 PROGRESS_VIEW = (None, 0)
+UPGRADE_KEY = secrets.token_hex(16)
 
 STATIC_ASSETS = frozenset({
     'workbench.css', 'workbench.js', 'sound-panel.js', 'sound-example.wav', 'icon.svg', 'innosage-mark.png',
@@ -208,7 +209,7 @@ def build_workbench_payload():
             receipt = curation.load()
             if receipt.get('status') == 'ready' and receipt.get('timing'):
                 from curation_diagnostics import video_history
-                report = {k: receipt.get(k) for k in ('timing', 'rows', 'status', 'counts', 'run')}
+                report = {k: receipt.get(k) for k in ('timing', 'rows', 'status', 'counts', 'run', 'media_overlap')}
                 report['video_history'] = video_history(HERE,receipt)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -457,6 +458,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if progress.get('status') == 'preparing' and time.time()-progress.get('updated',time.time()) >= 30:
                     owner = curation_control.follow(HERE, expected=key)
                     progress['interrupted'] = owner['next_action']['type'] == 'resume_interrupted_preparation'
+                if progress.get('pipeline'):
+                    media = curation.media_status(progress)
+                    progress['rows'].update(media.get('rows',{}))
+                    progress['media_status'] = media.get('status')
+                progress.pop('review_owner', None)
+                progress.pop('last_receipt', None)
+                progress['workspace'] = str(HERE.parent)
                 from curation_diagnostics import video_history
                 return self.respond(200, dict(progress, now=time.time(), video_history=video_history(HERE,progress)))
             except (OSError, ValueError, RuntimeError):
@@ -584,7 +592,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == base + 'health':
             return self.respond(200, {
-                'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION,
+                'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
             })
 
         if path.startswith(base + 'burst-gif/'):
@@ -954,7 +962,16 @@ def start_server(open_browser=True):
         if open_browser:
             webbrowser.open(url + '?tab=curate')
         try:
-            server.serve_forever()
+            server.timeout = .2
+            request = HERE/'upgrade.request'
+            while True:
+                server.handle_request()
+                if threading.active_count()==1 and not is_link(request) and request.is_file():
+                    try:
+                        if request.read_text()==UPGRADE_KEY:
+                            break
+                    except OSError:
+                        pass
         finally:
             server.server_close()
 

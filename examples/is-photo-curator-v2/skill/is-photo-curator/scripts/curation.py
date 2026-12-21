@@ -18,7 +18,7 @@ import video_context as context
 import video_review as vr
 import workflow
 import video_progress as vp
-from platform_io import Path, file_lock, is_link, service_address
+from platform_io import detached_options, Path, file_lock, is_link, service_address
 
 HERE = vr.HERE
 STATE = HERE / 'curation-progress.json'
@@ -103,7 +103,8 @@ def record_timing(state, now):
     old = previous['active']
     item = timing_item(state, key)
     prior_item = previous.get('item')
-    if old == key and prior_item == item:
+    gap = control.gap_seconds(state, now)
+    if old == key and prior_item == item and not gap:
         return
     if old == 'ready':
         # Reopening verified results cannot bill idle time to a later review.
@@ -111,7 +112,9 @@ def record_timing(state, now):
         old = 'unknown'
     since = previous['since']
     totals = dict(previous['totals'])
-    delta = max(0, now - since)
+    delta = max(0, now - since - gap)
+    if gap:
+        totals['unconfirmed'] = totals.get('unconfirmed', 0) + gap
     # Item intervals are a projection of the phase clock, never extra elapsed time.
     intervals = previous.get('intervals')
     if not isinstance(intervals, list):
@@ -135,7 +138,7 @@ def record_timing(state, now):
 _last_notice = time.monotonic()
 
 
-def publish(state, force=True):
+def publish(state, force=True, *, contact=False):
     global _last_notice
     now = time.time()
     if force or now - state.get('updated', 0) >= .45:
@@ -147,7 +150,12 @@ def publish(state, force=True):
             diagnostics.transition(HERE, state, timing_key(state), now)
         except Exception:
             pass  # The progress receipt and review are independent of telemetry.
+        if contact:
+            control.contact(state, now)
         state['updated'] = now
+        state['review_schema'] = 2
+        if os.environ.get('PC_RUNTIME_SHA256'):
+            state['runtime_sha256'] = os.environ['PC_RUNTIME_SHA256']
         context._write(STATE, state)
         if (state['status']=='preparing' and os.environ.get('PC_BEGIN_FIRST')=='1'
                 and time.monotonic()-_last_notice >= 60):
@@ -201,6 +209,18 @@ def inspect(s, final=False):
         raise ValueError('无法读取本轮选片记录。')
     photos, clips, targets, pairs, media = plan(s, data, view)
     rows = s['rows']
+    if (pending_photos(photos) or (photos and not data.get('analysis_complete'))) and not workflow.grid_current(data):
+        if not final:
+            raise ValueError('照片网格与清单不符，请用选项 1 修复后继续。')
+    if s.get('pipeline'):
+        left = pending_photos(photos)
+        if not left:
+            raise ValueError('请用 curation-step 跟进本轮媒体准备。')
+        step(s,'photos',len(photos)-len(left),len(photos),'running','同步准备视频与声音')
+        pending = dict(photos=left, media=True)
+        s['status']='review'
+        control.record_requirements(s,pending,False)
+        return pending
     s.pop('photo_checks', None)
     pending = {}
     def missing(key, identifier):
@@ -421,6 +441,83 @@ def acknowledge(state):
     publish(state)
 
 
+def pending_photos(photos):
+    return [p['id'] for p in photos if not p.get('analysis_unavailable')
+            and (type(p.get('recommendation')) is not bool or not p.get('reason'))]
+
+
+def media_status(s):
+    path = context._safe(HERE/'media-warm.json')
+    result = journal.load(path) if path.is_file() else {}
+    return result if result.get('generation') == s.get('pipeline') else {}
+
+
+def warm(generation):
+    """One derivative writer. Never publish review state or author judgments."""
+    with file_lock(context._safe(HERE/'media-warm.lock')):
+        s = load()
+        if s.get('pipeline') != generation or s.get('status') != 'review':
+            return
+        start = time.time()
+        sound_start = None
+        def notify(state, force=True, status='running'):
+            nonlocal sound_start
+            if state['rows'].get('sound',{}).get('status')=='running' and sound_start is None:
+                sound_start = time.time()
+            if not force and time.time()-state.get('updated',0)<.5:
+                return
+            state['updated'] = time.time()
+            rows = {k:v for k,v in state['rows'].items() if k in ('preview','sound')}
+            context._write(context._safe(HERE/'media-warm.json'),
+                           dict(generation=generation, started=start, updated=state['updated'], status=status, rows=rows,
+                                preview_s=max(0,(sound_start or state['updated'])-start),
+                                sound_s=max(0,state['updated']-(sound_start or state['updated']))))
+        notify(s)
+        try:
+            data = journal.load(vr.PHOTO_STATE)
+            view = vr.mixed_view(data)
+            photos, clips, targets, pairs, _ = plan(s,data,view)
+            checkpoint(s)
+            prepare_media(s, data, view, False, clips, targets, pairs, notify)
+            notify(s, status='done')
+        except Exception:
+            notify(s, status='interrupted')
+
+
+def launch_warm(s):
+    generation = secrets.token_hex(12)
+    s.update(pipeline=generation, status='review')
+    publish(s)
+    try:
+        proc = subprocess.Popen([sys.executable,'-B','-X','utf8','-c',
+                                 'import curation, sys; curation.warm(sys.argv[1])', generation],
+                                cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, **detached_options())
+        deadline = time.monotonic()+10
+        while proc.poll() is None and not media_status(s) and time.monotonic()<deadline:
+            time.sleep(.05)
+        if media_status(s):
+            return True
+    except OSError:
+        pass
+    s.pop('pipeline', None)
+    s['status']='preparing'
+    publish(s)
+    with file_lock(context._safe(HERE/'media-warm.lock'), wait=True):
+        return False
+
+
+def join_media(s):
+    # Always outside operation.lock. The decoder re-reads current choices under that lock.
+    with file_lock(context._safe(HERE/'media-warm.lock'), wait=True):
+        result = media_status(s)
+        s.pop('pipeline', None)
+        s['media_overlap'] = dict(status=result.get('status','interrupted'),
+                                  preview_s=result.get('preview_s'), sound_s=result.get('sound_s'),
+                                  seconds=max(0,result.get('updated',0)-result.get('started',0)))
+        s['rows'].update(result.get('rows',{}))
+
+
 def prepare(s, reveal=None):
     """Prepare local inputs once. The current assistant still authors the actual decisions."""
     standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
@@ -500,6 +597,18 @@ def prepare(s, reveal=None):
                 row=s['rows']['poster']
                 row['status']='limited' if row['failed'] else 'ready'
                 publish(s)
+    if (not standalone and (targets or pairs) and pending_photos(photos)
+            and os.environ.get('PC_BEGIN_FIRST')=='1' and launch_warm(s)):
+        return inspect(s)
+    prepare_media(s, data, view, standalone, clips, targets, pairs, publish)
+    return inspect(s)
+
+
+def prepare_media(s, data, view, standalone, clips, targets, pairs, publish):
+    def meter(name,n,total,failed=0,note=''):
+        step(s,name,n,total,'running',note,failed)
+        publish(s, n in (0,total))
+
     def inspecting(key):
         checkpoint(s)
         if live_progress(s):
@@ -572,7 +681,6 @@ def prepare(s, reveal=None):
                 publish(s)
             with vp.observe(None):
                 context.live_audio(progress=lambda n:sound_meter(done+n))
-    return inspect(s)
 
 
 def summary(s,pending=None, *, busy=False, accepted=None):
@@ -657,6 +765,8 @@ def show_review(s):
 def resume_review(s, no_open):
     """Called under both locks. Only reuse a review whose inputs still match."""
     prior = load()
+    if prior.get('status')=='preparing' and prior.get('remaining')=={'media':1}:
+        prior['status']='review'
     if prior.get('independent_review') is True and prior.get('status')!='ready':
         s['independent_review'] = True
     same = (prior.get('desk','unified') in ('unified', 'events') and s['desk'] in ('unified', 'events')
@@ -671,7 +781,7 @@ def resume_review(s, no_open):
             # within this run or accept a submission from the old sheet.
             # Re-preparation during the same run keeps measured history and closes
             # any explicit pause when the first new scan report is published.
-            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round'):
+            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round', 'review_owner', 'review_contact', 'last_receipt', 'takeovers'):
                 if key in prior:
                     s[key] = prior[key]
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
@@ -711,6 +821,12 @@ def resume_review(s, no_open):
            and i.get('video_metadata', {}).get('has_video_stream') for i in data.get('items', [])):
         return False
     candidate = prior if same else dict(s, rows={})
+    if not candidate.get('wait_corrected'):
+        diagnostics.recover_wait(candidate,diagnostics.history(HERE,candidate))
+    if candidate.get('status')=='ready':
+        candidate.pop('review_owner',None)
+    if candidate.get('runtime_sha256')!=os.environ.get('PC_RUNTIME_SHA256'):
+        candidate.pop('begun',None)
     if s.get('skill_revision'):
         candidate['skill_revision'] = s['skill_revision']
     pending = inspect(candidate, final=True)
@@ -723,6 +839,8 @@ def resume_review(s, no_open):
     if not pending:
         for key in ('working','photo','clip','inspecting'):
             candidate.pop(key,None)
+    if candidate.get('status')=='review' and control.reviewer(candidate):
+        candidate['review_owner'] = control.reviewer(candidate)
     if not no_open:
         candidate['revealed'] = not live_progress(candidate)
     publish(candidate)
@@ -734,7 +852,7 @@ def resume_review(s, no_open):
 
 
 def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None):
-    with operations.exclusive(HERE):
+    with operations.exclusive(HERE, wait=True):
         report = batches.begin(current, batch, inspect, review_report, review_step, focus, criterion)
     current.pop('unavailable_clips', None)
     if report.get('candidates'):
@@ -758,7 +876,8 @@ def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None)
         except Exception:
             pass  # Optional metrics cannot block a claim.
         checkpoint(current)
-    publish(current)
+    publish(current, contact=True)
+    report.update(runtime_sha256=current.get('runtime_sha256'),checkpoint=control.checkpoint_info(current))
     return report
 
 
@@ -785,6 +904,26 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                 if command == 'refresh':
                     return 0
                 raise ValueError('请用选项 1 继续智能筛选，保留已有选择并检查全部素材。')
+            if command!='curate' and prior.get('runtime_sha256') not in (None, os.environ.get('PC_RUNTIME_SHA256')) and os.environ.get('PC_RUNTIME_SHA256'):
+                raise ValueError('工作台版本已变更，请用选项 1 验证本轮进度。')
+            if command in ('curate','curation-step','curation-begin','curation-submit','open-curated') or working:
+                control.authorize(prior, ((command=='curation-step' and begin) or (command=='curate' and expected))
+                                  and os.environ.get('PC_TAKE_OVER')=='1')
+                if command=='curate' and prior.get('takeovers') and os.environ.get('PC_TAKE_OVER')=='1':
+                    context._write(STATE,prior)
+            if prior.get('pipeline') and command=='curate' and not requested(prior):
+                if (prior.get('status')=='review' and prior.get('scope')=='all' and prior.get('audio')==audio
+                        and prior.get('runtime_sha256')==os.environ.get('PC_RUNTIME_SHA256')
+                        and pending_photos([i for i in journal.load(vr.PHOTO_STATE)['items'] if i['kind']=='photo'])
+                        and workflow.grid_current(journal.load(vr.PHOTO_STATE))):
+                    announce_workbench(prior)
+                    summary(prior)
+                    return 0
+                join_media(prior)
+                publish(prior)
+            if prior.get('pipeline') and (requested(prior) or pause):
+                join_media(prior)
+                publish(prior)
             if prior and requested(prior):
                 acknowledge(prior)
                 (HERE/'pause-request.json').unlink(missing_ok=True)
@@ -801,6 +940,17 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                     print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                           next_action=dict(type='check_workspace'))))
                     return 0
+                if command=='curation-submit' and (current.get('last_receipt') or {}).get('number')==batch:
+                    receipt = current['last_receipt']
+                    if receipt['digest'] != events.digest(batches.read_submission(decisions)):
+                        raise ValueError('此批已保存，提交内容不同。请先核对进度。')
+                    report = control.instruction(current)
+                    report.update(status=current['status'], repeated=True,
+                                  accepted_batch={k:v for k,v in receipt.items() if k!='digest'})
+                    if control.verified(current):
+                        report['verification'] = current['verification']
+                    print(json.dumps(report))
+                    return 0
                 if command!='curation-step':
                     if current['status']!='review' or not batch or batch!=current.get('claimed'):
                         raise ValueError('当前任务已改变，请核对本轮与批次。')
@@ -813,7 +963,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                             return 0
                         print(json.dumps(report,ensure_ascii=False))
                         return 0
-                    batches.submit(current,batch,decisions,inspect)
+                    digest = batches.submit(current,batch,decisions,inspect)
                     accepted = dict(run=current['run'], number=batch, requirement=current['claim']['requirement'])
                     for field in ('working','photo','clip','begun'):
                         current.pop(field,None)
@@ -823,22 +973,42 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                         report['next_action']=dict(type='resume_interrupted_preparation')
                     print(json.dumps(dict(report,status=current['status'])))
                     return 0
+                if current.get('pipeline') and not pending_photos(
+                        [p for p in journal.load(vr.PHOTO_STATE)['items'] if p['kind']=='photo']):
+                    # Persist acceptance before waiting. A lost handle can still rejoin the same run.
+                    if accepted:
+                        control.record_requirements(current, {'media':True}, False)
+                        current['last_receipt'] = dict(accepted, digest=digest)
+                        current['status']='preparing'
+                        step(current,'preview',0,current['counts']['videos'],'running','等待本机处理完成')
+                        publish(current, contact=True)
+                    join_media(current)
+                    if requested(current):
+                        acknowledge(current)
+                        summary(current, accepted=accepted)
+                        return 0
                 auto_begin = (command == 'curation-step' and begin) or (command == 'curation-submit' and begin_next)
-                with operations.exclusive(HERE):
+                with operations.exclusive(HERE, wait=True):
                     pending=inspect(current,final=False)
+                    if accepted and not current.get('claim'):
+                        current['last_receipt'] = dict(accepted, digest=digest)
                     # Only acknowledge a write once the outstanding claim retired.
                     if current.get('claim'):
                         accepted = None
-                    if pending:
+                    if pending and current['status']!='blocked':
                         report=control.claim(HERE,current,pending)
                         if accepted:
                             report['accepted_batch'] = accepted
-                        publish(current)
+                        publish(current, contact=True)
                         if not auto_begin:
                             print(json.dumps(dict(report,status=current['status'], remaining=current['remaining']), ensure_ascii=False))
                             return 0
                     elif command=='curation-submit':
+                        publish(current, contact=True)
+                    if current['status']=='blocked':
                         publish(current)
+                        summary(current, pending, accepted=accepted)
+                        return 0
                 if pending and auto_begin:
                     try:
                         checkpoint(current)
@@ -854,6 +1024,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                                                   begin_error=str(exc)), ensure_ascii=False))
                             return 0
                         raise
+                    report['checkpoint'] = control.checkpoint_info(current)
                     print(json.dumps(dict(report,status=current['status'], remaining=current['remaining']), ensure_ascii=False))
                     return 0
                 # Use the normal final validator, including current-source checks
@@ -894,7 +1065,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                started=now, rows={}, counts={}, folder=HERE.parent.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
         step(s,'scan',0,0,'running')
-        with operations.exclusive(HERE):
+        with operations.exclusive(HERE, wait=True):
             if resume:
                 if resume_review(s,no_open):
                     return 0
@@ -902,6 +1073,8 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                 old = journal.load(vr.PHOTO_STATE)
                 if old.get('current_round') or old.get('status') not in (*vr.EDITABLE, 'scanning'):
                     raise ValueError('请先完成上一轮整理或还原。')
+            if control.reviewer(s):
+                s['review_owner'] = control.reviewer(s)
             publish(s)
             announce_workbench(s)
             diagnostics.command(HERE,'curate',time.monotonic(),None,expected=s['run'])
@@ -935,7 +1108,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                 if clip:
                     s['clip'] = dict(clip, changed=time.time())
                 s['working'] = keys
-                publish(s)
+                publish(s, contact=True)
             print(json.dumps({'working':len(keys)}))
             return 0
         if pause:
@@ -963,11 +1136,11 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
             with vp.observe(detail if live_progress(s) else None):
                 pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
             if resume and not pending:
-                with operations.exclusive(HERE):
+                with operations.exclusive(HERE, wait=True):
                     pending=inspect(s,final=True)
         else:
-            with operations.exclusive(HERE):
-                if command=='open-curated' and live_progress(s) and s['status']!='ready':
+            with operations.exclusive(HERE, wait=True):
+                if command=='open-curated' and live_progress(s) and s['status']!='ready' and not s.get('pipeline'):
                     s['status']='checking'
                     publish(s)
                 pending=inspect(s,final=command=='open-curated')

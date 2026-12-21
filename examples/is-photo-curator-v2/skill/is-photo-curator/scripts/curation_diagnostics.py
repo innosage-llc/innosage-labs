@@ -8,7 +8,7 @@ import subprocess
 import time
 import zipfile
 
-from curation_control import ACTIONS, REPAIRS, snapshot, verified
+from curation_control import checkpoint_info, gap_seconds, ACTIONS, REPAIRS, snapshot, verified
 from platform_io import STATE_FILENAME, file_lock, is_link, staged_file
 
 STATES = ('preparing','review','checking','ready','blocked','paused')
@@ -18,13 +18,13 @@ STAGES = set(('check probe scene frames skim play verify reuse display visual mo
               'context speech ambient checked failed photo_preview review inspect confirm sound takes general '
               'video selection overview evidence').split())
 COMMANDS = set(('working curate auto_step poll curation-status curation-next curation-wait curation-step curation-begin curation-submit open-curated apply-review '
-                'finish cleanup video-review video-context video-grids event-plan grids group-check scene-check').split())
+                'finish cleanup video-review video-context video-grids event-plan grids review-checks group-check scene-check').split())
 BROWSER = set('opened disconnected restored script_error promise_error copied download'.split())
-FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review','waiting',*STATES,'unknown'),
+FIELDS = {'status': STATES, 'desk': DESKS, 'phase': (*ROWS,'prepare','review','waiting','unconfirmed',*STATES,'unknown'),
           'action': STAGES, 'command': COMMANDS, 'requirement': tuple(ACTIONS), 'poll': ('following','timed_out'),
           'outcome': ('started','ok','error','pending','waiting','version_mismatch')}
 METRICS = ('elapsed_ms','duration_ms','clip','done','total','pending','failed','batch','claimed','submitted','started_ms')
-HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms')
+HOST = ('input_tokens','context_tokens','context_limit','cached_tokens','compactions','inference_ms','transport_ms','render_ms','decision_ms')
 SOURCE = ('source_ms','width','height','size_bytes','sampled_frames','sheets','evidence_bytes','evidence_frames')
 METRICS += HOST + SOURCE + ('round','exit_code')
 FIELDS.update(codec=('h264','hevc','vp9','av1','mpeg4','prores','mjpeg'),
@@ -178,6 +178,7 @@ def video_performance(events, state):
                 key += ':' + str(e['round'])
             if e.get('action') == 'evidence':
                 if key:
+                    item(key)['evidence_ready_ms'] = now
                     item(key).update({k:e[k] for k in (*SOURCE,'codec') if k in e})
                 continue
             target = key if e['phase']=='videos' else None
@@ -199,6 +200,8 @@ def video_performance(events, state):
         if e.get('outcome')=='started':
             if submit:
                 r['attempts'] += 1
+                if 'evidence_ready_ms' in r:
+                    r.setdefault('evidence_to_submit_ms',max(0,now-r['evidence_ready_ms']))
                 if retry is not None:
                     r['retry_wait_ms'] += max(0,now-retry)
                     retry = None
@@ -235,6 +238,7 @@ def video_performance(events, state):
         if number(r['evidence_bytes']):
             cumulative += r['evidence_bytes']
         r['observed_evidence_bytes_total'] = cumulative
+        r.setdefault('evidence_to_submit_ms',None)
         r['complete'] = key != active and r['review_ms']>0
         r['unexplained_ms'] = max(0,r['review_ms']-r['local_ms']-r['retry_wait_ms']) if r['complete'] else None
     return rows
@@ -325,10 +329,34 @@ def audio_report(runtime):
                 scope='Cumulative since instrumentation. Includes retries and imports, excludes cache hits.')
 
 
-def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
+def recover_wait(state, events):
+    """Move only a trace-proven, closed legacy pre-claim interval, once."""
+    timing = state.get('timing') or {}
+    totals = timing.get('totals',{})
+    if state.get('wait_corrected') or not totals.get('photos/general'):
+        return
+    phases = [r for r in events if 'phase' in r]
+    for row,following in zip(phases,phases[1:]):
+        if row.get('claimed') or row.get('submitted'):
+            return
+        if (row.get('phase')=='photos' and row.get('action')=='general' and row.get('done')==0
+                and row.get('batch')==0 and following.get('phase')=='waiting'
+                and row.get('round')==following.get('round') and row.get('pending')==following.get('pending')
+                and number(row.get('elapsed_ms')) and number(following.get('elapsed_ms'))):
+            delta = (following['elapsed_ms']-row['elapsed_ms'])/1000
+            if 0<delta<=totals['photos/general']+.01:
+                delta = min(delta,totals['photos/general'])
+                totals['photos/general'] -= delta
+                totals['waiting'] = totals.get('waiting',0)+delta
+                state['wait_corrected'] = True
+            return
+
+
+def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=None):
     client = client or {}
     state = snapshot(runtime)
     events = history(runtime,state)
+    recover_wait(state,events)
     agent = [r for r in events if 'command' in r]
     ended = [r for r in agent if r.get('outcome')!='started']
     media = [r for r in events if 'clip' in r]
@@ -349,8 +377,15 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
         if (phase in FIELDS['phase'] and (not action or action in STAGES)
                 and type(seconds) in (int,float) and 0 <= seconds < 10**8):
             totals[key] = round(seconds,3)
-    if timing.get('active') == 'waiting' and isinstance(timing.get('since'), (int, float)):
-        totals['waiting'] = round(totals.get('waiting', 0) + max(0, time.time()-timing['since']), 3)
+    now = time.time()
+    key = timing.get('active')
+    if isinstance(key,str) and key!='ready' and isinstance(timing.get('since'), (int,float)):
+        phase, _, action = key.partition('/')
+        if phase in FIELDS['phase'] and (not action or action in STAGES):
+            gap = gap_seconds(state,now)
+            totals[key] = round(totals.get(key,0)+max(0,now-timing['since']-gap),3)
+            if gap:
+                totals['unconfirmed'] = round(totals.get('unconfirmed',0)+gap,3)
     # Command starts show a client request. Worker completions and automatic steps do not.
     requests = [e for e in agent if e.get('outcome') == 'started' and e['command'] not in ('poll','auto_step')]
     polls = [e for e in agent if 'poll' in e]
@@ -360,7 +395,21 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
                    last_request_age_s=max(0,(elapsed(state)-requests[-1]['elapsed_ms'])//1000)
                    if requests and 'elapsed_ms' in requests[-1] else None,
                    continuation_copies=sum(e['event']=='copied' for e in browser))
+    info = checkpoint_info(state,now)
+    summary.update(auto_steps=sum(r.get('command')=='auto_step' and r.get('outcome')=='started' for r in events),
+                   contact_age_s=info['contact_age_s'], owner_known=bool(state.get('review_owner')),
+                   lease_expired=info['expired'], takeovers=state.get('takeovers') if number(state.get('takeovers')) else 0,
+                   last_commit_age_s=max(0,int(now-state['submitted_at'])) if state.get('submitted_at') else None,
+                   overlap_s=round((state.get('media_overlap') or {}).get('seconds',0),3),
+                   host_ms={k:sum(r[k] for r in agent if k in r) if any(k in r for r in agent) else None
+                            for k in HOST if k.endswith('_ms')})
+    for field in ('preview_s','sound_s'):
+        value = (state.get('media_overlap') or {}).get(field)
+        summary['parallel_'+field] = round(value,3) if type(value) in (int,float) and 0<=value<10**8 else None
+    if state.get('pipeline'):
+        summary['media_pending'] = True
     codes = []
+    recovered = []
     inventory = runtime / STATE_FILENAME
     if inventory.is_file() and not is_link(inventory):
         try:
@@ -373,11 +422,13 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
                 if photos:
                     missing = sum(workflow.scan.needs_preview(i, runtime/'previews') for i in photos)
                     summary['missing_photo_previews'] = missing
-                    if missing:
-                        codes.append('PHOTO_PREVIEW_INCOMPLETE')
-                    if (any(not i.get('preview') and not i.get('analysis_unavailable') for i in photos)
-                            or not workflow.grid_current(data, runtime)):
-                        codes.append('PHOTO_GRID_INCOMPLETE')
+                    issue = workflow.grid_issue(data, runtime)
+                    summary['grid_issue'] = issue
+                    if pending.get('photos') or pending.get('finish') or not summary['requirements_recorded']:
+                        if missing:
+                            codes.append('PHOTO_PREVIEW_INCOMPLETE')
+                        if issue or any(not i.get('preview') and not i.get('analysis_unavailable') for i in photos):
+                            codes.append('PHOTO_GRID_INCOMPLETE')
         except (ValueError, AttributeError, TypeError, OSError):
             codes.append('INVENTORY_UNREADABLE')
     status = state.get('status')
@@ -419,7 +470,15 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
                 codes.append('FIRST_SUBMISSION_DELAYED')
     if status=='preparing' and worker in ('free','absent'):
         codes.append('PREPARATION_INTERRUPTED')
-    if status in ('review','checking') and age >= 240:
+    if summary['active_requirement'] and key=='video':
+        starts = [r for r in events if r.get('claimed')==summary['claimed'] and 'phase' in r]
+        if starts:
+            since = starts[0].get('elapsed_ms',0)
+            summary['attempts_since_claim'] = sum(r.get('elapsed_ms',0)>=since and
+                r['command']=='curation-submit' for r in requests)
+    if status=='review' and summary['submitted'] and key and (info['contact_age_s'] or 0)>=300:
+        codes.append('MID_REVIEW_STALE')
+    if status in ('review','checking') and (info['contact_age_s'] or 0)>=300:
         codes.append('AGENT_ACTIVITY_STALE')
     if status=='preparing' and worker=='held' and time.time()-state.get('updated',time.time()) >= 240:
         codes.append('PREPARATION_STALLED')
@@ -427,12 +486,19 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
         codes.append('PREVIEW_FAILED')
     if any(r['event']=='disconnected' for r in browser):
         codes.append('SERVICE_DISCONNECTED')
-    if status=='checking' or (not summary['verified'] and any(r.get('outcome')=='pending' for r in agent)):
+    if status=='checking' or (not summary['verified'] and ended and ended[-1].get('outcome')=='pending'):
         codes.append('VERIFICATION_INCOMPLETE')
     if status=='blocked':
         codes.append('WORKFLOW_BLOCKED')
-    if mismatch or any(r.get('outcome')=='version_mismatch' for r in errors):
+    last_mismatch = max((n for n,r in enumerate(agent) if r.get('outcome')=='version_mismatch'), default=-1)
+    if mismatch:
         codes.append('VERSION_MISMATCH')
+    elif last_mismatch>=0:
+        if any(r.get('outcome')=='ok' and r['command'] in ('curate','curation-step','curation-submit','auto_step')
+               for r in agent[last_mismatch+1:]):
+            recovered.append('VERSION_MISMATCH')
+        else:
+            codes.append('VERSION_RECHECK_NEEDED')
     if status=='review' and len(ended)>=3 and all(
             r.get('command')=='curation-status' and r.get('pending')==sum(pending.values())
             for r in ended[-3:]):
@@ -441,12 +507,12 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     # The deployment fingerprint also identifies unpacked installations with no Git receipt.
     stamp = runtime/'package.revision'
     try:
-        build = stamp.read_text().strip() if not is_link(stamp) and stamp.is_file() and stamp.stat().st_size <= 128 else ''
+        stamp_value = stamp.read_text().strip() if not is_link(stamp) and stamp.is_file() and stamp.stat().st_size <= 128 else ''
     except (OSError, UnicodeError):
-        build = ''
+        stamp_value = ''
     browser_name = client.get('browser')
     env = dict(os=platform.system(),os_release=platform.release(),python=platform.python_version(),
-               runtime_sha256=build if re.fullmatch('[a-f0-9]{64}',build) else 'unknown',
+               runtime_sha256=stamp_value if re.fullmatch('[a-f0-9]{64}',stamp_value) else 'unknown',
                skill=revision if isinstance(revision,str) and re.fullmatch('[a-f0-9]{40}',revision) else 'unknown',
                browser=browser_name if isinstance(browser_name,str) and re.fullmatch(
                    r'(Chrome|Safari|Firefox|Edge)/[0-9]{1,4}',browser_name) else 'unknown',
@@ -461,8 +527,19 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     if 'PHOTO_PREVIEW_INCOMPLETE' in codes or 'PHOTO_GRID_INCOMPLETE' in codes:
         advice = ('Resume with curate using the same menu and scope to repair previews and grids. '
                   'Check persistent decode errors before claiming another batch. Do not reset.')
+    if 'MID_REVIEW_STALE' in codes:
+        advice = ('Check the original conversation. If ended, confirm the last saved batch and rejoin '
+                  'with curation-step --run <RUN> --begin --follow. Never reset or resubmit blindly.')
+    if mismatch:
+        advice = 'Check installed and deployed builds. Reopen with option 1 when idle. Preserve the current run.'
     if worker=='held':
         advice = 'A local worker lock was held at export. Follow the existing job before taking another action.'
+    if build:
+        env['expected_sha256'] = build['expected']
+        env['actual_sha256'] = build['actual']
+        env['mismatch_reasons'] = build['reasons']
+    blockers = [code for code in codes if code in ('WORKFLOW_BLOCKED','VERSION_MISMATCH','RECOVERY_REQUIRED',
+                'PHOTO_GRID_INCOMPLETE','PHOTO_PREVIEW_INCOMPLETE','PREPARATION_INTERRUPTED','INVENTORY_UNREADABLE')]
     readme = ('# Photo Curator diagnostics\n\nLast recorded state: '+summary.get('status','unknown')+
               '\n\nFindings: '+(', '.join(codes) or 'No rule matched')+'\n\n'+advice+
               '\n\nTimes are relative to launch. Browser ages are seconds before export. '
@@ -482,7 +559,8 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('README.md',readme)
-        for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice)),('environment',env),
+        for name,data in [('diagnosis',dict(schema=2,video_performance=performance,codes=codes,advice=advice,
+                              blockers=blockers, recovered=recovered, observations=[c for c in codes if c not in blockers])),('environment',env),
                           ('audio-report',audio_report(runtime)),('run-summary',summary),('pending-work',pending),('timing-report',totals)]:
             archive.writestr(name+'.json',json.dumps(data,indent=2))
         for name,rows in [('video-performance',videos.values()),('execution-timeline',events),('agent-operations',agent),

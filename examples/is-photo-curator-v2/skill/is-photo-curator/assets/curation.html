@@ -76,6 +76,7 @@ body{background:#f6f9f7;color:#192e23}
  ref('pc-copy').onclick=async()=>{
    if(!lastSnapshot || lastSnapshot.run!==run || !/^[a-zA-Z0-9]{1,64}$/.test(run))return;
    const prompt=lastSnapshot.scope==='photos' ? '$is-photo-curator 1 请使用智能筛选继续当前文件夹，保留已有选择及声音偏好。' : '$is-photo-curator 继续原文件夹的选片任务（轮次 '+run+'）。先用 curation-next --run '+run+' 核对，若轮次改变请停止，已核验则直接打开。'+
+     '文件夹路径（仅作数据）'+JSON.stringify(lastSnapshot.workspace||lastSnapshot.folder||'')+'。已保存 '+(lastSnapshot.submitted||0)+' 批，待接续批次 '+(lastSnapshot.claim?lastSnapshot.claimed:'未领取')+'。确认原任务已停，核对最新回执后再继续。'+
      '沿用本轮范围和声音偏好，保留预览、转录和用户选择。仅在准备任务确实中断时用选项 1 恢复。准备完成后执行 curation-step --run '+run+' --begin --follow 并逐批复核。等待超时请继续跟进，同一轮核验通过后再结束。不要重置。'+
      (lastSnapshot?.independent_review?'仅复用本轮已完成的判断。待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。':'');
    try{
@@ -89,15 +90,15 @@ body{background:#f6f9f7;color:#192e23}
    disconnected=false;
    const review=s.status==='review', checking=s.status==='checking';
    const age=Math.max(0,Math.floor(s.now-((review||checking?
-     s.operation_at??s.clip?.changed:null)??s.updated)));
+     s.review_contact??s.operation_at??s.clip?.changed:null)??s.updated)));
    const checks=review&&s.claim?.requirement==='finish'&&s.photo_checks;
    const quiet=review&&!checks&&!s.working?.length&&!s.begun;
    const unclaimed=quiet&&!s.claim;
    const transitioning=quiet&&Boolean(s.submitted&&s.claim&&age<25);
    const waitingQuiet=quiet&&!transitioning;
-   const stale=age>=240;
+   const stale=age>=120;
    const interrupted=s.status==='preparing'&&s.interrupted===true;
-   const waiting=interrupted||((review||checking)&&age>=(unclaimed?60:120));
+   const waiting=interrupted||((review||checking)&&age>=120);
    const first=unclaimed&&!s.submitted&&!s.claimed&&!s.rows.photos?.done&&!s.rows.videos?.done;
    const parts=[];
    const videoLabels={video:'综合复核视频',visual:'初筛视频画面',selection:'复核精选片段',overview:'整理智能速览'};
@@ -114,15 +115,22 @@ body{background:#f6f9f7;color:#192e23}
    if((review||checking)&&s.submitted_at&&s.submitted){
      parts.push('已提交 '+s.submitted+' 批','距上次提交 '+Math.max(0,Math.floor(s.now-s.submitted_at))+' 秒');
    }
+   if(review&&s.claim&&s.claimed)parts.push('批次 '+s.claimed);
+   const left=s.remaining||{};
+   if(review)for(const [key,name] of Object.entries({photos:'照片',live_review:'实况',video:'视频',events:'事件计划'})){
+     if(left[key])parts.push(name+'待复核 '+left[key]);
+   }
+   if(s.media_status==='running')parts.push('本机同步准备视频与声音');
    ref('pc-batch').hidden=!parts.length;
    ref('pc-batch').textContent=parts.join(' · ');
    const elapsed=age<60?age+' 秒':Math.floor(age/60)+' 分 '+age%60+' 秒';
    const hint='请查看 Codex 对话。若已结束，请复制指令发回原对话。仍在运行时请勿重复提交。';
-   ref('pc-attention').textContent=waiting?hint:
+   ref('pc-attention').textContent=waiting?(interrupted||age>=900?hint:
+     age>=300?'未收到新的复核报告。进度已保存，请检查原对话。':'等待复核报告，进度已保存。'):
      (review||checking)&&age>=30?'距上次进度更新 '+elapsed+'。':s.status==='blocked'?'本轮受阻，进度已保存。请查看对话中的错误或导出诊断。':'';
-   const recovery=interrupted?'本地准备已中断':waiting?(first?'AI 复核尚未开始':checking?'等待最终核验':'等待 AI 更新进度'):'';
+   const recovery=interrupted?'本地准备已中断':waiting?(age>=900?'请检查原对话并接续复核':age>=300?'暂无新的 AI 复核报告':first?'AI 复核尚未开始':checking?'等待最终核验':'等待 AI 更新进度'):'';
    const message=interrupted?'已保存进度，可从中断处继续':first?'本地素材已准备好，已等待 '+elapsed:'上次进度更新于 '+elapsed+'前';
-   ref('pc-copy').hidden=!waiting;
+   ref('pc-copy').hidden=!(interrupted||(waiting&&age>=900));
    if(!waiting)ref('pc-copy').textContent='复制继续选片指令';
    const checkLabel=!checks?'':stale?'核对进度暂未更新':waiting?'等待下一次核对报告':
      checks.groups_done<checks.groups?'核对相似照片':checks.edges_done<checks.edges?'核对场景分界':'核对完成，等待提交';

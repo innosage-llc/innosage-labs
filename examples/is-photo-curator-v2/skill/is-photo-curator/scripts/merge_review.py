@@ -119,7 +119,7 @@ def replace_scene_groups(manual, scenes, lookup, items, reviewed):
 
 
 def merge(batch, *, guard=None):
-    with operations.exclusive(HERE):
+    with operations.exclusive(HERE, wait=guard is not None):
         if guard:
             guard()
         state = journal.load(HERE / STATE_FILENAME)

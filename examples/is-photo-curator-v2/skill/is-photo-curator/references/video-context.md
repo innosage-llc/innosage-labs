@@ -35,7 +35,7 @@ Give picture and sound equal weight. Compare visual-only moments, sound-only mom
 For long video evidence use `video-context show ID --from SECONDS --to SECONDS` in successive windows. For requested speech-only advice preserve edits using `video-context review-speech FILE --advice-only` with speech_reviews entries containing id, context_key and moments of cue and reason. Never replace manual picks or feedback. For combined review follow the current numbered task.
 
 
-Inspect the returned video.evidence sheets, matching visible frames with their timestamps. Use video.context when provided. Consult video-context detail for missing intervals or crops as instructed by the batch. Missing audio cues are unknown. Never invent speech, frame IDs, or events.
+Inspect the returned video.evidence sheets, matching visible frames with their timestamps. Use video.cues alongside those frames. If video.context is present, fetch the remaining evidence with that command. Consult video-context detail for missing intervals or crops as instructed by the batch. Missing audio cues are unknown. Never invent speech, frame IDs, or events.
 
 Use the current submission_shape and review_token. For video submit decision, selection and overview together. Reference the supplied highlight event and frame IDs, or use null and explain why. Use detail_id and ordered frames for visual picks, and actual cue IDs for sound. Use picks:[] when none qualifies. Overview moments must reference current picks. For selection submit context_reviews only. For overview use items and existing picks without resubmitting selection or revision.
 

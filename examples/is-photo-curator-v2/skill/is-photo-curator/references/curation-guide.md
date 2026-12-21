@@ -13,6 +13,15 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 
 ### Handoff
 
+The launcher begins Smart Review automatically. The browser displays progress and copies instructions. It cannot schedule an AI turn. Keep the original conversation active. If the host must suspend, report the last saved batch, outstanding task and exact rejoin command. Never promise unattended review.
+
+1. Use the same folder and `curation-next --run <RUN>`. Check `checkpoint.batch`, `checkpoint.submitted`, `last_accepted`, `remaining` and `runtime_sha256`. A local lock only describes local work. An expired lease leaves the task intact.
+2. Codex uses `CODEX_THREAD_ID`. Other hosts should set a stable, unique `PC_REVIEWER_ID` for each conversation across all launcher calls. An anonymous host has unknown ownership and only local writer serialization. Never put the identifier in a prompt or log.
+3. The same reviewer can rejoin at any time. A different reviewer must confirm the original conversation ended, wait for `checkpoint.expired` and use `curation-step --run <RUN> --begin --follow --take-over`. For interrupted preparation or a build change use `curate --menu 1 --run <RUN> --begin-first --take-over` under the same conditions. Reinspect the evidence. A stale reviewer cannot submit after transfer.
+4. If a write acknowledgement was lost, check saved work first. Rejoin with step to reconstruct pending work. The most recent accepted batch can return a duplicate receipt for identical JSON. Changed content for that number is rejected. Never replay old decisions into a different batch.
+5. For `version_mismatch`, compare stamp, files, service and run. Let active work finish. Use Menu 1 to validate and deploy while idle. A legacy server without managed shutdown must be closed for this folder first. Preserve the workspace and avoid deleting progress, caches or logs.
+
+
 Relay the link in a progress update. Keep the foreground launcher attached until it exits. Read stderr separately from JSON. `REVIEW_PENDING` and host yields mean keep waiting. Never spawn another worker or wait for a user reply.
 
 Mixed folders can stream a provisional `PHOTO_PREVIEW` while the worker prepares video and audio. Inspect the numbered sheet read-only. Wait for the official batch before any write. Use observations only after a successful begin with matching run, photos task and `task.sheet_key`. Otherwise inspect the actual evidence anew. Skip this optimization on hosts with buffered output.
@@ -45,9 +54,9 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
    JSON
    ```
    *(Passing a JSON file path instead of `-` remains fully supported when needed.)*
-   For a finish task, follow [review.md](review.md). Run both group-check and scene-check, inspect the evidence and save at most ten findings per apply-review checkpoint. Submit finish without a file only after both lists are empty.
+   For a finish task, follow [review.md](review.md). Read `begin.pending_checks` or run `review-checks` for both lists. Inspect evidence and save up to ten findings with `apply-review`. Use its returned lists and remaining counts. Submit finish without a file only after both lists are empty.
 5. When comparing consecutive short clips or repeated takes of the same pose/scene (including standalone 1–3s Live Photo MP4 exports), group them as same-scene `visual_groups` / `comparisons` so they surface together under **相似与重复** and recommend keeping the best take(s).
-6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), follow each assigned item's context command in [Live Photo sound](review.md#live-photo-sound) and inspect the cues alongside the still frame and submit verdicts grounded in actual evidence:
+6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), inspect the supplied still and cues and use any fallback context commands in [Live Photo sound](review.md#live-photo-sound) and inspect the cues alongside the still frame and submit verdicts grounded in actual evidence:
    - For guided `curation-submit` batches, reference each Live Photo by its batch `number` (the backend injects `id` and `key` automatically):
      ```json
      {"items":[{"number":1,"cue":"L1","verdict":"complete","reason":"结合实况原声与可见动作解释这一张独有的瞬间。"}]}
