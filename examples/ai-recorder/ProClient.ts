@@ -1,6 +1,7 @@
 import { localMatchPlan, type LocalMatchPlan } from './deviceMatchPlan.ts';
 import { completedSpeakerOutcome } from './transcriptCompletion.ts';
 import { formatServiceSpeakers } from './speakerTranscript.ts';
+import { diagnosticFromObservation, type HandoffDiagnostic } from './handoffDiagnostic.ts';
 export type ProProfile = { key: string; accountScope: string };
 export type ProOperation = {
   id: string;
@@ -19,6 +20,7 @@ export type SpeakerResult = {
 export type TranscriptionResult = {
   state: string;
   handoffUnconfirmed?: true;
+  localHandoffDiagnostic?: HandoffDiagnostic;
   transcript?: string;
   speakerLabeling?: SpeakerResult;
 };
@@ -393,9 +395,10 @@ export class ProClient {
       await this.rememberStopped(operation, recording);
     }
     if (status.state !== "COMPLETED") {
-      return status.state === "QUEUED" && status.failureCode === "edge_submit_uncertain"
-        ? { state: status.state, handoffUnconfirmed: true }
-        : { state: status.state };
+      if (status.state !== "QUEUED" || status.failureCode !== "edge_submit_uncertain") return { state: status.state };
+      const localHandoffDiagnostic = diagnosticFromObservation(operation, session, status, Date.now());
+      return { state: status.state, handoffUnconfirmed: true,
+        ...(localHandoffDiagnostic ? { localHandoffDiagnostic } : {}) };
     }
     const headers = { Authorization: `Bearer ${session.controlCapability}` };
     const transcript = await (
