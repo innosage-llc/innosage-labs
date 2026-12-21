@@ -237,7 +237,7 @@ def change(payload):
             s = after['state']
             after['state'] = dict(
                 run=secrets.token_hex(12), status='paused', desk='unified',
-                scope=s.get('scope', 'all'), audio=s.get('audio', True),
+                scope='all', audio=s.get('audio', True),
                 folder=HERE.parent.name, rows={}, counts={}, started=time.time(), updated=time.time(),
                 resume_preparation=True, skill_revision=s.get('skill_revision'),
             )

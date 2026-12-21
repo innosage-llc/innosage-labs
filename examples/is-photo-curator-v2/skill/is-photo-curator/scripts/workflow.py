@@ -111,7 +111,7 @@ def make_grids():
             raise RuntimeError('照片网格目录不能是链接。')
         photos = [i for i in state['items'] if i['kind'] == 'photo']
         if any(i.get('preview') and not scan.has_preview(i, HERE / 'previews') for i in photos):
-            raise RuntimeError('照片预览文件缺失，请用原菜单重新运行 curate 修复预览。')
+            raise RuntimeError('照片预览文件缺失，请用选项 1重新运行 curate 修复预览。')
         if not grid_current(state):
             (folder / 'index.json').unlink(missing_ok=True)
             if WINDOWS:
@@ -123,7 +123,7 @@ def make_grids():
                 raise RuntimeError('照片网格生成不完整，请检查空间和写入权限。')
         missing = sum(not i.get('preview') and not i.get('analysis_unavailable') for i in photos)
         if missing:
-            raise RuntimeError(f'{missing} 张照片缺少预览。请用原菜单运行 curate 重试。若仍失败，'
+            raise RuntimeError(f'{missing} 张照片缺少预览。请用选项 1运行 curate 重试。若仍失败，'
                                '请检查原图和预览工具，仅对确认无法解码的照片按 review.md 记录 unavailable。')
         print(folder)
 

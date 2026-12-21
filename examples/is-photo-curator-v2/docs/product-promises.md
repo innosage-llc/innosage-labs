@@ -43,7 +43,7 @@ Menu 1 starts immediately after required platform setup. A new folder starts wit
 2. **Return to verify.** Return to the workbench or expand the device details and select **重新检查**. While the panel is visible it checks pending setup every four seconds. **安装中** and **验证中** mean an installer is active. **尚未验证** can indicate files from an older installer or an interrupted task. Check progress before retrying. **部分就绪** means one model can run. **需要修复** requires a reported failure or missing media tools. Retry only affected components. Reopen the workbench if the current server still has an old environment.
 3. **Choose once per folder.** **本文件夹声音分析** enables local analysis for videos, screen recordings and paired Live Photos. During AI review the assistant may read assigned time-coded speech, subtitles and sound tags. No second approval is needed. Turning it off stops future sound analysis and preserves saved results. Never share the session URL in public reports.
 
-### 2. Catch up after a photos-only or visual review
+### 2. Catch up after a visual review
 
 1. Reopen the same folder with Menu 3. In **声音能力** enable this folder and choose **补充声音分析**. This prepares required previews and fills eligible missing or failed channels, including items outside the current filter. Completed channels and imported subtitles are reused. Review choices, trims and Live Photo covers stay intact.
 2. Choose **有声音线索** to see matching items across videos, screen recordings and Live Photos. **对白 / 字幕** counts utterances and imported lines. **环境声** counts candidate events. One asset can contribute many of each. A completed detector can return zero labels. Select **查看失败原因** to isolate failed items. A device can be **已就绪** even when individual recordings failed.
@@ -90,3 +90,7 @@ For the Windows pass, check Menu 1 followed by Menu 3, preview-only and preview-
 Open **本轮分析用时报告** below the folder name after a verified run. The summary highlights the longest measured stage. Expand stages for their share of elapsed time and individual steps. Where recorded, open the video and photo batch list for detail. Those intervals already count toward the stage totals.
 
 The clock includes waiting and pauses. A review interval can include time waiting for an agent update. Unclassified time has no reliable stage attribution. Older runs without a timing record have no report. Reopening results does not start the clock.
+
+### One analysis mode
+
+Option 1 starts or resumes smart review across the folder. A photo filter only changes what is visible. A folder containing only photos still gets event planning. When upgrading an old photo-only run, option 1 refreshes the inventory under a new run ID, retains saved choices for unchanged files and includes standalone videos. Old batch submissions cannot modify the new run.

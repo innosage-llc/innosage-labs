@@ -232,7 +232,7 @@ def advance(runtime, run, *, begin=False, follow=False, no_open=False, timeout=6
             return 2  # Nonterminal. No batch claimed.
         print('REVIEW_PENDING ' + run + ' Still waiting. Keep following this process.',
               file=sys.stderr, flush=True)
-    if command == 'curation-step' and not report.get('worker_busy') and report['status'] in ('review','checking','ready'):
+    if command == 'curation-step' and report.get('scope') != 'photos' and not report.get('worker_busy') and report['status'] in ('review','checking','ready'):
         start(runtime, False, ensure_scan=False, quiet=True)
         flags = ['--no-open'] if no_open else []
         if begin:
@@ -255,7 +255,7 @@ def main():
     prepare = sub.add_parser('curate')
     prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
     prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review')
-    prepare.add_argument('--scope', choices=('all', 'photos', 'videos'))
+    prepare.add_argument('--scope', choices=('all',))
     prepare.add_argument('--visual-only', action='store_true')
     prepare.add_argument('--no-open', action='store_true')
     report = sub.add_parser('curation-status')
