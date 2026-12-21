@@ -137,6 +137,113 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
             item['live_mode'] = live_mode
         return item
 
+    def test_activity_boundaries_and_repair(self):
+        import re
+        ed = self.mods['event_desk']
+        ids = [str(i) for i in range(1000)]
+        media = {k: dict(day='2026-06-12', time='08:00:00', video=False, name=k) for k in ids}
+        def event(keys, title='Walk'):
+            return dict(title=title, summary='One activity', idea='Trail',
+                        scenes=[dict(ids=keys, title='Path', advice='Look at the path')])
+        self.assertEqual([g['daily'] for g in ed.default_events({}, media)],
+                         [g['daily'] for g in ed.default_events(dict(groups=[ids]), media)])
+        plan = dict(events=[event(ids)], inventory=ed.digest(media))
+        with self.assertRaisesRegex(ValueError, '单个场景') as error:
+            ed.check_boundaries(plan, media, [])
+        token = re.search(r'"token":"(\w+)"', str(error.exception))[1]
+        plan['boundary_review'] = dict(token=token, reason='Same continuous burst at the summit')
+        ed.check_boundaries(plan, media, [])
+        plan['events'] = [event([key], key) for key in ids]
+        with self.assertRaisesRegex(ValueError, '每项独立成事件'):
+            ed.check_boundaries(plan, media, [])
+        plan['events'] = [dict(event(ids), scenes=[dict(ids=ids[i:i+20], title=f'Section {i}',
+                                               advice='Inspect trail') for i in range(0,1000,20)])]
+        ed.check_boundaries(plan, media, [])
+        single = {ids[0]:media[ids[0]]}
+        ed.check_boundaries(dict(events=[event(ids[:1])]), single, [])
+        media['1']['day'] = ed.UNKNOWN
+        with self.assertRaisesRegex(ValueError, '同一天'):
+            ed.check_boundaries(plan, media, [])
+        media['1']['day'] = '2026-06-12'
+        plan['events'] = [dict(event(ids[:2]), daily=True), dict(event(ids[2:]), daily=True)]
+        with self.assertRaisesRegex(ValueError, '每天'):
+            ed.check_boundaries(plan, media, [])
+        plan['events'] = [event(ids[:-1]), event(ids[-1:], 'Lake')]
+        self.assertIn('同日相似组被拆分', ed.boundary_flags(plan['events'], media, [ids[-2:]]))
+
+    def test_event_edits_routes_and_undo(self):
+        ed = self.mods['event_desk']
+        photos = [self._make_photo(f'row{i}.jpg', captured=f'2026:06:{12 + int(i==4)} 11:12:0{i}',
+                                   selection=i!=1, user_hold=i==2) for i in range(5)]
+        data = dict(status='awaiting_visual_review', items=photos, groups=[], roots=[str(self.root)])
+        before = json.dumps(data)
+        media, _ = ed.catalog(data)
+        keys = list(media)
+        def group(ids, name):
+            return dict(title=name, summary=name, idea=name, cover=ids[0],
+                        scenes=[dict(ids=ids, title='Scene', advice='Compare')])
+        groups = [group(keys[:3], 'Pool'), group(keys[3:4], 'Spa'), group(keys[4:], 'Pool')]
+        plan = dict(inventory=ed.digest(media), events=groups)
+        ed.save_plan(data, media, plan)
+        def view():
+            return ed.build(data, ed.vr.mixed_view(data))
+        def change(action, **params):
+            return ed.edit_events(data, dict(action=action, token=view()['token'], **params))
+        old = view()
+        pool, spa, tomorrow = old['events']
+        self.assertEqual(pool['from_daily'], keys[:3])
+        self.assertFalse(any(e['daily'] for e in old['events']))
+        for bad in (dict(target=tomorrow['key'], ids=keys[:1]), dict(target=spa['key'], ids=keys[3:])):
+            with self.assertRaises(ValueError):
+                change('move', source=pool['key'], **bad)
+        change('move', source=pool['key'], target=spa['key'], ids=keys[:1])
+        self.assertEqual(ed.local(ed.PLAN)['corrections'], {'move':1})
+        self.assertNotIn('cover', ed.local(ed.PLAN)['events'][0])
+        with self.assertRaises(ValueError):
+            ed.edit_events(data, dict(token=old['token'], action='undo'))
+        change('undo')
+        self.assertEqual(ed.local(ed.PLAN)['events'], groups)
+        self.assertNotEqual(old['token'], view()['token'])
+        change('split', source=pool['key'], title='Dive', ids=keys[1:2])
+        self.assertEqual(len(view()['events']), 4)
+        dive = next(e for e in view()['events'] if e['title']=='Dive')
+        change('merge', source=dive['key'], target=spa['key'])
+        self.assertEqual(len(view()['events']), 3)
+        target = next(e for e in view()['events'] if e['title']=='Spa')
+        change('daily', source=target['key'], ids=keys[1:2])
+        daily = next(e for e in view()['events'] if e['daily'])
+        self.assertEqual(daily['title'], '6 月 12 日随拍')
+        self.assertEqual(ed.members(daily), keys[1:2])
+        change('split', source=daily['key'], ids=keys[1:2], title='Jump')
+        self.assertFalse(any(e['daily'] for e in view()['events']))
+        for _ in range(4):
+            change('undo')
+        self.assertEqual(ed.local(ed.PLAN)['events'], groups)
+        self.assertEqual(view()['grouping']['corrections'], {})
+        self.assertEqual(json.dumps(data), before)
+        data['items'][0]['sha256'] = 'f'*64
+        self.assertFalse(view()['grouping']['editable'])
+
+    def test_event_evidence_respects_run_and_folder_audio(self):
+        from unittest.mock import patch
+        import curation_batch as batch
+        cues = [dict(kind='speech', text='Start', at=0), dict(kind='ambient', text='Clap', score=.9, at=1)]
+        data = dict(items=[], status='adjusting')
+        with patch.object(batch.context, '_pairs', return_value=[({'id':'still'}, {})]), \
+             patch.object(batch.context, '_cached_live', return_value=dict(cues=cues)) as read, \
+             patch.object(batch.vr, 'mixed_view', return_value=dict(items=[dict(id='movie')])), \
+             patch.object(batch.context, '_current', return_value=dict(cues=cues)) as current, \
+             patch.object(batch.control, 'audio_enabled', return_value=False) as enabled:
+            for allowed in (False, True):
+                self.assertEqual(batch.event_hints(data, ['still','movie'], allowed), {})
+            enabled.return_value = True
+            self.assertEqual(batch.event_hints(data, ['still','movie'], False), {})
+            read.assert_not_called()
+            current.assert_not_called()
+            hints = batch.event_hints(data, ['still','movie'], True)
+            self.assertEqual(hints['still']['speech']['text'], 'Start')
+            self.assertEqual(hints['movie']['ambient']['text'], 'Clap')
+
     def test_gps_iso6709_parsing_and_event_splitting(self):
         scan = self.mods['scan']
         ed = self.mods['event_desk']

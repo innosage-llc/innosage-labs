@@ -80,7 +80,7 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 - Report real focus transitions via `curation-begin --run <RUN> --batch <N> --review-step inspect|compare|frames|moments|sound [--focus ...]` before inspecting evidence (never split batches purely for animation).
 - Never invent visual verdicts without inspecting the generated contact sheets (`grids`), video frames (`video-grids`), or audio cues (`video-context`). For paired Apple Live Photos (`live_review` batches), follow the Live Photo sound verdict schema (`complete` vs `listen`) and `live_cover_source: video` check in [references/curation-guide.md](references/curation-guide.md).
 - Follow the current batch guide under the installed skill directory. For finish, follow [review.md](references/review.md). Save up to ten verified group or boundary judgments per checkpoint and finish only after both checks return empty lists.
-- After publishing all photo & video batches and `event-plan` (Option 1), finish with `open-curated` so the live progress view hands off seamlessly to `?tab=curate` (or `?tab=curate&media=photos` for Option 2).
+- Follow [Day → Event → Scene → Moment](references/events.md) for the numbered event batch. Group by same-day activity, keep incidental captures in daily snapshots and resolve boundary warnings before verification. Finish with `open-curated` to unlock `?tab=curate`.
 
 ### Incremental sound review · 增量声音复核
 

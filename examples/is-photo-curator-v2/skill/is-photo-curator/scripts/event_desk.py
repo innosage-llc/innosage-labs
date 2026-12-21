@@ -3,12 +3,14 @@
 No media writes here. Events use soft pacing (`seen` / `later` / `new`) and never gate
 the live Curated Library or disk cleanup.
 """
+import copy
 import datetime as dt
 import hashlib
 import json
 import math
 import re
 import sys
+import uuid
 from collections import defaultdict
 
 import highlights
@@ -80,16 +82,6 @@ def gps_clusters(media):
     }
 
 
-def _scene_gps(scene, media):
-    coords = [media[i]['gps'] for i in scene['ids'] if media.get(i, {}).get('gps')]
-    if not coords:
-        return None
-    return {
-        'lat': sum(c['lat'] for c in coords) / len(coords),
-        'lon': sum(c['lon'] for c in coords) / len(coords),
-    }
-
-
 def catalog(data):
     media, extras = {}, defaultdict(list)
     for item in data.get('items', []):
@@ -136,64 +128,131 @@ def photo_sets(data, media):
 
 
 def default_events(data, media):
-    """Conservative candidates using time + local GPS distance (>1km splits)."""
+    """Provisional time blocks only. Similarity may organize a block, never define its boundaries."""
     nearby = photo_sets(data, media)
     days = defaultdict(list)
     for key in sorted(media, key=lambda k: order(media, k)):
         days[media[key]['day']].append(key)
     result = []
     for day, keys in days.items():
-        scenes, taken = [], set()
+        blocks, block, last_gps, previous = [], [], None, None
+        spatial = False
         for key in keys:
-            if key in taken:
-                continue
-            ids = [i for i in nearby.get(key, [key]) if i in media and
-                   media[i]['day'] == day and i not in taken]
-            taken.update(ids)
-            scenes.append(dict(ids=ids, title='', advice=''))
-        scenes.sort(key=lambda s: min(order(media, i) for i in s['ids']))
-        daily, block, end, last_gps = [], [], None, None
-
-        # Check if this day actually has >1km GPS separation before promoting small GPS blocks
-        day_coords = [_scene_gps(s, media) for s in scenes]
-        day_coords = [c for c in day_coords if c is not None]
-        has_gps_split = any(
-            (haversine_km(day_coords[i], day_coords[j]) or 0) > GPS_EVENT_SPLIT_KM
-            for i in range(len(day_coords)) for j in range(i + 1, len(day_coords))
-        )
-
-        def flush_block():
-            if not block:
-                return
-            count = sum(len(s['ids']) for s in block)
-            if day != UNKNOWN and ((count >= 5 and len(block) > 1) or (has_gps_split and count >= 2)):
-                clock = media[block[0]['ids'][0]]['time'][:5]
-                result.append(dict(title=(clock + ' 拍摄记录').strip(), scenes=block, daily=False))
+            here = media[key].get('gps')
+            when = seconds(media[key])
+            far = (haversine_km(last_gps, here) or 0) > GPS_EVENT_SPLIT_KM
+            if block and (far or when - previous > 900):
+                blocks.append(block)
+                block, last_gps = [], None
+                spatial |= far
+            block.append(key)
+            previous, last_gps = when, here or last_gps
+        blocks.append(block)
+        daily = []
+        for block in blocks:
+            remaining = set(block)
+            scenes = []
+            for key in block:
+                if key in remaining:
+                    ids = sorted(remaining.intersection(nearby.get(key, [key])), key=lambda k: order(media, k))
+                    remaining.difference_update(ids)
+                    scenes.append(dict(ids=ids, title='', advice=''))
+            # Brief isolated bursts belong together until their activity is reviewed.
+            if day == UNKNOWN or (not spatial and seconds(media[block[-1]]) - seconds(media[block[0]]) < 60):
+                daily.extend(scenes)
             else:
-                daily.extend(block)
-
-        for scene in scenes:
-            times = [dt.time.fromisoformat(media[i]['time']) for i in scene['ids'] if media[i]['time']]
-            seconds = [t.hour * 3600 + t.minute * 60 + t.second for t in times] or [0]
-            cur_gps = _scene_gps(scene, media)
-            gps_far = (
-                last_gps is not None and cur_gps is not None
-                and (haversine_km(last_gps, cur_gps) or 0) > GPS_EVENT_SPLIT_KM
-            )
-            time_far = end is not None and min(seconds) - end > 900
-            if block and (time_far or gps_far):
-                flush_block()
-                block = []
-                end = None
-                last_gps = None
-            block.append(scene)
-            end = max(end or 0, max(seconds))
-            if cur_gps is not None:
-                last_gps = cur_gps
-        flush_block()
+                result.append(dict(title=media[block[0]]['time'][:5] + ' 拍摄记录', scenes=scenes, daily=False))
         if daily:
-            result.append(dict(title='日常随拍', scenes=daily, daily=True))
+            result.append(dict(title=daily_title(day), scenes=daily, daily=True))
     return result
+
+
+def daily_title(day):
+    if day == UNKNOWN:
+        return UNKNOWN + ' · 随拍'
+    date = dt.date.fromisoformat(day)
+    return f'{date.month} 月 {date.day} 日随拍'
+
+
+def seconds(item):
+    t = dt.time.fromisoformat(item['time'] or '00:00')
+    return 3600*t.hour + 60*t.minute + t.second
+
+
+def members(event):
+    return [key for scene in event['scenes'] for key in scene['ids']]
+
+
+def daily_ids(events):
+    return {key for e in events if e.get('daily') for key in members(e)}
+
+
+def correction_counts(plan):
+    raw = plan.get('corrections')
+    if not isinstance(raw, dict):
+        return {}
+    return {key: raw[key] for key in ('move', 'split', 'merge', 'daily')
+            if type(raw.get(key)) is int and raw[key] > 0}
+
+
+def boundary_flags(events, media, groups):
+    """Surface counterexamples for review. None of these signals decides membership."""
+    flags, days, owners, titles = defaultdict(set), defaultdict(list), {}, {}
+    for n, event in enumerate(events, 1):
+        ids = members(event)
+        day = media[ids[0]]['day']
+        days[day].append((n, len(ids), event.get('daily')))
+        owners.update((key, n) for key in ids)
+        if event.get('daily'):
+            if len(ids) > 24 and day != UNKNOWN:
+                flags['大量素材归入随拍'].add(n)
+            continue
+        times = sorted(seconds(media[k]) for k in ids)
+        if any(b-a > 900 for a,b in zip(times, times[1:])):
+            flags['同一活动跨多个时段'].add(n)
+        title = day, ''.join(event['title'].casefold().split())
+        if title in titles:
+            flags['同日同名活动'].update((titles[title], n))
+        titles[title] = n
+        for scene in event['scenes']:
+            if len(event['scenes']) > 1 and not scene.get('title', '').strip():
+                flags['多个场景缺少导航标题'].add(n)
+            times = sorted(seconds(media[k]) for k in scene['ids'])
+            if len(times) > 24 or any(b-a > 900 for a,b in zip(times, times[1:])):
+                flags['单个场景过长或跨时段'].add(n)
+        if len(event['scenes']) == len(ids) and len(ids) > 24:
+            flags['每项独立成场景'].add(n)
+    for rows in days.values():
+        if len(rows) > 1 and all(size == 1 and not daily for _, size, daily in rows):
+            flags['同日每项独立成事件'].update(n for n, _, _ in rows)
+    for group in groups:
+        split = defaultdict(set)
+        for key in group:
+            if key in owners:
+                split[media[key]['day']].add(owners[key])
+        for indices in split.values():
+            if len(indices) > 1:
+                flags['同日相似组被拆分'].update(indices)
+    return {kind: sorted(numbers) for kind, numbers in flags.items()}
+
+
+def check_boundaries(plan, media, groups):
+    events = plan['events']
+    validate(events, media)
+    flags = boundary_flags(events, media, groups)
+    if not flags:
+        return
+    token = digest([plan['inventory'], events, flags])[:16]
+    review = plan.get('boundary_review')
+    if (isinstance(review, dict) and review.get('token') == token and
+            isinstance(review.get('reason'), str) and 0 < len(review['reason'].strip()) <= 360
+            and review['reason'].strip() != '说明实际依据'):
+        return
+    issues = '、'.join(f'{kind}（事件 {",".join(map(str, indices[:6]))}，共 {len(indices)} 组）'
+                      for kind, indices in flags.items())
+    raise ValueError(f'请复核活动边界：{issues}。按活动合并或按阶段细分场景后重交本批。'
+                     '若有依据保留原分组，在同一提交顶层添加 '
+                     f'boundary_review={{"token":"{token}","reason":"说明实际依据"}}。')
 
 
 def validate(events, media):
@@ -488,8 +547,9 @@ def build(data, view):
             day=media[keys[0]]['day'],
             start=scenes[0]['time'], end=max([media[i]['time'] for i in keys] + [x['time'] for x in linked]),
             related_count=len(linked),
-            title=e['title'], summary=e.get('summary', ''), idea=e.get('idea', ''),
-            daily=bool(e.get('daily')), cover=cover, scenes=scenes,
+            title=daily_title(media[keys[0]]['day']) if e.get('daily') else e['title'],
+            summary=e.get('summary', ''), idea=e.get('idea', ''),
+            daily=bool(e.get('daily')), adjusted=bool(e.get('adjusted')), cover=cover, scenes=scenes,
             photos=len(stills), videos=len(clips),
             kept_count=kept_n, discard_count=discard_n, hold_count=hold_n,
         ))
@@ -508,13 +568,21 @@ def build(data, view):
     coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved))
     dupes = duplicate_groups(data, view, results)
     gps_info = gps_clusters(media)
+    editable = curated and holds is not None and data.get('status') in vr.EDITABLE
+    if curated:
+        origins = set(plan.get('daily_origins', []))
+        for event in results:
+            if not event['daily'] and not event.get('clips_only'):
+                event['from_daily'] = [k for k in members(event) if k in origins]
     return dict(
+        grouping=dict(editable=editable, curated=curated, undo=bool(editable and plan.get('undo')),
+                      corrections=correction_counts(plan) if curated else {}),
         can_assign=holds is not None and plan.get('rechecked') is True,
         events=results, media=media, extras=extras, inventory=inventory, curated=curated,
         clip_holds=holds or {}, clip_reasons=reasons, coverage=coverage,
         duplicates=dupes, gps=gps_info,
         assignable={key: c['day'] for key, c in eligible.items() if c['day'] != UNKNOWN},
-        token=digest([inventory, results, extras, eligible, reasons, plan.get('rechecked'),
+        token=digest([inventory, results, extras, eligible, reasons, plan.get('revision'), plan.get('rechecked'),
                       data.get('status'), view.get('revision'), view.get('status')]),
     )
 
@@ -776,14 +844,112 @@ def library(data, records):
     return events
 
 
+def regroup(groups, source, target, chosen, media):
+    """Move primary IDs, preserving intact scenes and linked clips."""
+    all_moved = set(members(source)) == chosen
+    for scene in list(source['scenes']):
+        take = [k for k in scene['ids'] if k in chosen]
+        if not take:
+            continue
+        if len(take) == len(scene['ids']):
+            source['scenes'].remove(scene)
+            target['scenes'].append(scene)
+        else:
+            scene['ids'] = [k for k in scene['ids'] if k not in chosen]
+            scene['advice'] = '已手动调整场景，请按当前画面选择。'
+            target['scenes'].append(dict(ids=take, title=scene.get('title', ''), advice=scene['advice']))
+    if all_moved:
+        if source.get('related'):
+            target.setdefault('related', []).extend(source['related'])
+        groups.remove(source)
+    elif source.get('cover') in chosen:
+        source.pop('cover')
+    for entry in (source, target):
+        entry['scenes'].sort(key=lambda s: min(order(media, k) for k in s['ids']))
+        entry.update(summary='已手动调整分组', idea='按当前场景查看素材', adjusted=True)
+
+
+def edit_events(data, payload):
+    """Called under the workbench writer lock. Keep the map and undo history atomic."""
+    view = build(data, vr.mixed_view(data))
+    if not view['grouping']['editable'] or payload.get('token') != view['token']:
+        raise ValueError('分组已变化或尚未核验，请刷新后重试。')
+    plan = local(PLAN)
+    groups = plan['events']
+    history = plan.get('undo', [])
+    counts = correction_counts(plan)
+    media = view['media']
+    action = payload.get('action')
+    if action == 'undo':
+        if not history:
+            raise ValueError('暂无可撤销的调整。')
+        snapshot = history.pop()
+        groups = plan['events'] = snapshot['events']
+        counts = snapshot['corrections']
+        origins = snapshot['daily_origins']
+        focus = snapshot['focus']
+    else:
+        if action not in ('merge', 'move', 'split', 'daily'):
+            raise ValueError('请选择调整方式。')
+        index = {e['key']: groups[e['plan_index']] for e in view['events'] if not e.get('clips_only')}
+        source = index.get(payload.get('source')) if isinstance(payload.get('source'), str) else None
+        if not source:
+            raise ValueError('请选择来源事件。')
+        ids = members(source)
+        day = media[ids[0]]['day']
+        selected = ids if action == 'merge' else payload.get('ids')
+        if (not isinstance(selected, list) or not selected or not all(isinstance(k, str) for k in selected)
+                or len(set(selected)) != len(selected) or not set(selected).issubset(ids)):
+            raise ValueError('请选择本事件内的素材。')
+        focus = selected[0]
+        origins = sorted(set(plan.get('daily_origins', [])) | daily_ids(groups))
+        history = history[-4:] + [dict(events=copy.deepcopy(groups), corrections=dict(counts),
+                                       daily_origins=origins, focus=focus)]
+        if action == 'split':
+            title = payload.get('title')
+            if (not isinstance(title, str) or not 0 < len(title.strip()) <= 100
+                    or (len(selected) == len(ids) and not source.get('daily'))):
+                raise ValueError('请选择部分素材，填写 100 字以内的新事件名。')
+            target = dict(title=title.strip(), scenes=[])
+            groups.append(target)
+        elif action == 'daily':
+            target = next((g for g in groups if g.get('daily') and media[members(g)[0]]['day'] == day), None)
+            if target is None:
+                target = dict(title=daily_title(day), scenes=[], daily=True)
+                groups.append(target)
+        else:
+            target = index.get(payload.get('target')) if isinstance(payload.get('target'), str) else None
+        if target is None or source is target or (target['scenes'] and media[members(target)[0]]['day'] != day):
+            raise ValueError('请选择同一天的另一事件。')
+        if action == 'move' and len(selected) == len(ids):
+            action = 'merge'
+        regroup(groups, source, target, set(selected), media)
+        counts[action] = counts.get(action, 0) + 1
+    validate(groups, media)
+    review_clips(plan, candidates(data), media)
+    plan.update(undo=history, corrections=counts, daily_origins=origins, revision=uuid.uuid4().hex)
+    journal.save(PLAN, plan)
+    return dict(saved=True, focus=focus)
+
+
 def save_plan(data, media, plan, *, rechecked=True):
     if data['status'] not in vr.EDITABLE or plan.get('inventory') != digest(media):
         raise ValueError('素材已改变或正在整理，请重新核对。')
     validate(plan.get('events'), media)
     review_clips(plan, candidates(data), media)
-    local(PLAN)
+    old = local(PLAN)
+    same = old.get('inventory') == plan['inventory']
+    origins = set(old.get('daily_origins', [])) if same else set()
+    if not same:
+        origins = daily_ids(default_events(data, media))
+    else:
+        origins.update(daily_ids(old['events']))
     journal.save(PLAN, dict(inventory=plan['inventory'], events=plan['events'],
                             clip_events=clip_groups(plan), rechecked=rechecked,
+                            daily_origins=sorted(origins | daily_ids(plan['events'])),
+                            corrections=correction_counts(old),
+                            revision=uuid.uuid4().hex,
+                            undo=[],
                             unmatched=plan.get('unmatched', [])))
 
 
@@ -804,6 +970,7 @@ def main():
             ), ensure_ascii=False))
             return
         plan = journal.load(Path(sys.argv[1]))
+        check_boundaries(plan, media, data.get('groups', []))
         save_plan(data, media, plan)
         print('已保存事件分组', len(plan['events']), '组，', len(media), '项。')
 
