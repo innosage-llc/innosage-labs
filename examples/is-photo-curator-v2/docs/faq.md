@@ -1,5 +1,7 @@
 # Photo Curator v2 — Frequently Asked Questions (FAQ)
 
+[Back to Photo Curator v2](../README.md) · [简体中文](faq.zh-CN.md)
+
 Practical answers on **curation speed & model selection**, **workbench workflow**, **Apple Live Photos & videos**, and **file safety & privacy**.
 
 ---
@@ -28,9 +30,13 @@ A model change cannot resume a finished turn. Check the saved task and the conve
 
 ### Q3. How do I resume a review?
 
-If Codex is still working, leave the original conversation running. When the conversation has ended, choose **复制继续选片指令** in the progress page and paste it into Codex in the original folder. Confirm that the same review resumes. Accepted batches remain saved. An unsubmitted batch may need another look. A changed inventory can require a preview refresh.
+Check the last saved batch and remaining count on the progress page. Video and sound preparation can take a few minutes without a new update.
 
-The browser can report elapsed time and the latest recorded work. It cannot read the chat or restart an ended turn. [Recovery details and verification steps](product-promises.md#review-continuity).
+- **The original conversation is still working:** Leave it running. Do not start a second review of the same folder in another conversation.
+- **The original conversation ended:** Choose **复制继续选片指令** on the progress page and send it to the assistant for the same folder. Check that it resumes the same review. Saved batches and your choices remain; an unsubmitted batch may need another look. A changed inventory can require a preview refresh.
+- **The workbench says local preparation was interrupted (本地准备已中断):** Choose Option 1 for the same folder and keep the existing sound preference.
+
+Refreshing the workbench or changing models cannot restart an ended conversation. [Recovery details and verification steps](product-promises.md#review-continuity).
 
 ---
 
