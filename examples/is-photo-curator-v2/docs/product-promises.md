@@ -7,7 +7,7 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 | User need | Product promise | What to verify |
 | --- | --- | --- |
 | Get started on Windows | A private runtime avoids machine-wide changes. Optional sound models require approval. | Run the [PowerShell launcher](../skill/is-photo-curator/references/platforms.md) on a clean account and again offline. Reuse the installed tools. |
-| Control privacy and time | Choose full review, photos only, or open only. Choose sound separately. | Menu 2 skips standalone video preparation. Live Photos can still have sound. Menu 3 starts no AI review or transcription. A new folder may need an inventory. |
+| Control privacy and time | Choose smart review or open only. Choose sound separately. | Menu 1 adapts to the folder. Live Photos can still have sound. Menu 3 starts no AI review or transcription. A new folder may need an inventory. |
 | See progress and resume | Menu 1 shares a clickable local workbench link. Saved batches survive a pause. | Open the link on the media computer and resume the same run with its previous audio scope. |
 | Find a moment by sound | Eligible recordings can be reviewed using timed dialogue, ambient events and visual evidence. | A greeting can justify a pick even during a static shot. A missing model or a quiet recording alone cannot justify discarding it. |
 | Know what was checked | **声音能力** distinguishes tool configuration from actual video and Live Photo coverage. | With only one engine, expect **部分就绪**. Imported subtitles, silence, missing tools, failed decoding and skipped analysis have different meanings. |
@@ -17,7 +17,7 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 
 ## Review continuity
 
-Menus 1 and 2 cover preparation, evidence review, required checks and a verified handoff. The agent shares the Menu 1 link while the local worker is running. Keep that conversation active. The workbench may remain open for browsing.
+Menu 1 covers preparation, evidence review, required checks and a verified handoff. The agent shares the Menu 1 link while the local worker is running. Keep that conversation active. The workbench may remain open for browsing.
 
 | What appears | What it means | What to do |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ Open **查看详情 → 导入 SRT / VTT** on a prepared video. Select a UTF-8 f
 | Native Windows acceptance | Still required on Windows. Use a disposable folder, a standard account, Chinese and spaced names, a long nested path, HEIC with paired HEVC MOV, a standalone video with dialogue, a silent clip and a clip without an audio track. |
 | Model acceptance | Still required with real models. Test speech alone, ambience alone and both. Interrupt an approved setup, retry, reopen offline and confirm the configured components survive. Compare a known greeting and laughter against the timeline and confirm uncertain labels remain reviewable. |
 
-For the Windows pass, check Menu 1, Menu 2 followed by Menu 3, preview-only and preview-with-transcription, a visual-only resume, and a manually changed Live Photo still. Verify source hashes after review. Check recovery using disposable copies only. Record OS, architecture, browser, revision and the failing step. Exclude private filenames, transcripts and session links.
+For the Windows pass, check Menu 1 followed by Menu 3, preview-only and preview-with-transcription, a visual-only resume, and a manually changed Live Photo still. Verify source hashes after review. Check recovery using disposable copies only. Record OS, architecture, browser, revision and the failing step. Exclude private filenames, transcripts and session links.
 
 ### Time report after review
 

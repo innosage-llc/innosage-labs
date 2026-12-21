@@ -35,7 +35,7 @@ For a question about installation, show the copy-paste prompt in README.md.
    directory (`~/.agents/skills/is-photo-curator`) and installer staging files
    under the user skill directory.
    On a selected media folder, 1 starts or resumes smart unified review,
-   2 runs fast photos-only review, and 3 ("只打开" / "open only") opens the
+   and 3 ("只打开" / "open only") opens the
    unified workbench immediately without running new AI analysis.
 
 5. Report the action and verification result. Show the installed short commit

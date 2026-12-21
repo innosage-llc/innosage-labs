@@ -16,7 +16,7 @@ Use **整理进度** to identify the long stage before changing model settings.
 | 等待领取任务 | Check whether the original conversation is still running. See Q3 if it ended. |
 | 复核照片与视频 | Review advances with accepted batches. A long conversation is one possible factor. Check submission times, retries and available host metrics before attributing a delay. |
 
-Use Option 2 for photos and Live Photos when you want to defer video review. Choose visual-only review when you want to skip sound analysis.
+Use Option 1 to start or resume review of any folder. Choose visual-only review when you want to skip sound analysis.
 
 ---
 
@@ -51,10 +51,9 @@ This collapses `write_file(b1.json)` + `run_command(curation-submit ...)` into *
 
 ## 2. Workbench & Workflow Basics
 
-### Q5. Option 1 vs. Option 2 vs. Option 3 (`只打开`) — which should I choose?
+### Q5. Option 1 vs. Option 3 (`只打开`) — which should I choose?
 
 - **Option 1 — Smart folder review (Default):** Auto-adapts to your folder. Curates photos, Live Photos, and videos together into events on mixed folders; runs fast photo dedupe on photo-only folders; runs video review on video-only folders.
-- **Option 2 — Fast photos-only review:** Curates only photos and Live Photos and opens the workbench filtered to **照片**. Ideal for mixed folders when you don't want to wait for video transcoding — videos stay untouched and can be prepared on demand anytime.
 - **Option 3 — Open workbench only (`只打开` / `open only`):** Opens the local web workbench immediately without starting a new AI review pass.
 
 ---
