@@ -43,7 +43,7 @@ ASSETS = (
     'feedback-picker.js', 'feedback-picker.css', 'feedback.js', 'feedback.css',
 )
 LAUNCHERS = {'选片台': 'app_v2.py'}
-MENU = {'1': ('unified', 'all'), '2': ('unified', 'photos')}
+MENU = {'1': ('unified', 'all')}
 
 
 def runtime_for(root, *, create=True):
@@ -254,7 +254,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     prepare = sub.add_parser('curate')
     prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
-    prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review, 2 = fast photos-only review')
+    prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review')
     prepare.add_argument('--scope', choices=('all', 'photos', 'videos'))
     prepare.add_argument('--visual-only', action='store_true')
     prepare.add_argument('--no-open', action='store_true')

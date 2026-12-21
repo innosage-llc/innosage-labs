@@ -124,8 +124,7 @@ Single Event Level:
 
 | Option | When to choose | What AI does |
 |---|---|---|
-| **1. 智能筛选文件夹（默认）** | Any photo, video, or mixed folder | Auto-adapts to folder contents: photo + video + event curation on mixed folders (opens `按事件`), fast photo curation on photo-only folders (opens `相似与重复` or `按时间`), video curation on video-only folders. |
-| **2. 仅快速筛选照片** | Mixed folder where you want to skip video transcoding/analysis for speed | Curates photos & Live Photos only; opens workbench pre-filtered to `照片` (videos remain untouched and preparable on demand under `视频`). |
+| **1. 智能筛选文件夹（默认）** | Start or resume analysis of any photo, video, or mixed folder | Auto-adapts to folder contents: photo + video + event curation on mixed folders (opens `按事件`), fast photo curation on photo-only folders (opens `相似与重复` or `按时间`), video curation on video-only folders. |
 | **3. 仅打开工作台** | Browse or adjust an existing folder without new AI analysis | Opens unified workbench immediately. |
 | **4. 功能与验证情况** | Learn capabilities & limits | Displays capability guide without scanning media. |
 | **5. 更新 Skill / 查看版本** | Update or verify commit receipt | Checks revision or runs safe bundled update. |

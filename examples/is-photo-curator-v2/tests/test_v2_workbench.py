@@ -615,7 +615,7 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
         }
         journal.save(self.runtime / self.mods['platform_io'].STATE_FILENAME, state)
 
-        # Both Option 1 (scope='all') and Option 2 (scope='photos') with desk='unified' expose active live runs
+        # Both smart and legacy photo scopes with desk='unified' expose active live runs
         for scope in ('all', 'photos'):
             run_id = 'run' + scope + '1234'
             progress = {

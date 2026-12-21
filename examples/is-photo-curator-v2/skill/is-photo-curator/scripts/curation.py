@@ -659,6 +659,10 @@ def show_review(s):
 def resume_review(s, no_open):
     """Called under both locks. Only reuse a review whose inputs still match."""
     prior = load()
+    # Resume an unfinished legacy photo run without adding standalone videos.
+    if (prior.get('scope') == 'photos' and prior.get('desk') == 'unified'
+            and prior.get('status') in ('preparing','review','checking','paused','blocked')):
+        s['scope'] = 'photos'
     if prior.get('independent_review') is True and prior.get('status')!='ready':
         s['independent_review'] = True
     same = (prior.get('desk','unified') in ('unified', 'events') and s['desk'] in ('unified', 'events')

@@ -166,8 +166,17 @@ class ReviewContinuation(unittest.TestCase):
         root = self.runtime.parent
         job = subprocess.run([sys.executable,'-B','-X','utf8',str(SCRIPTS/'workspace.py'),
                               '--root',str(root),*args,'--no-open'],capture_output=True,
-                             encoding='utf-8',check=True,timeout=120)
+                             encoding='utf-8',check=False,timeout=120)
+        self.assertEqual(job.returncode, 0, job.stderr+job.stdout)
         return json.loads(job.stdout),job.stderr
+
+    def test_legacy_unfinished_resume_keeps_scope(self):
+        for status, expected in [('review','photos'),('ready','all')]:
+            state = dict(self.state, audio=True)
+            prior = dict(state, status=status, scope='photos')
+            with mock.patch.object(self.c, 'load', return_value=prior), mock.patch.object(self.c.vr, 'PHOTO_STATE', self.runtime/'missing'), mock.patch.object(self.c.vr, 'STATE', self.runtime/'missing-video'):
+                self.c.resume_review(state, True)
+            self.assertEqual(state['scope'], expected)
 
     def test_photo_menu_reaches_matching_verification(self):
         if sys.platform not in ('darwin','win32'):
@@ -178,7 +187,7 @@ class ReviewContinuation(unittest.TestCase):
         self.path.unlink()
         write_synthetic_jpeg(root/'blue.jpg',width=480,height=320,seed=1)
         with self.local_server():
-            first, _ = self.launch('curate','--menu','2','--begin-first')
+            first, _ = self.launch('curate','--menu','1','--begin-first')
             run = first['run']
             self.assertFalse(first['may_finish'])
             batch = str(first['task']['number'])
@@ -191,6 +200,17 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(finish['task']['requirement'],'finish')
             self.assertFalse(finish['may_finish'])
             done, _ = self.launch('curation-submit','--run',run,'--batch',str(finish['task']['number']))
+            done, _ = self.launch('curation-step','--run',run,'--begin','--follow')
+            self.assertEqual(done['task']['requirement'], 'events')
+            with tempfile.TemporaryDirectory() as folder:
+                plan = Path(folder)/'plan.json'
+                plan.write_text(json.dumps(dict(events=[dict(title='Test', summary='One blue tile', idea='Blue study', scenes=[
+                    dict(title='Swatch',numbers=[1],advice='Single blue test swatch')])])), encoding='utf-8')
+                done, _ = self.launch('curation-submit','--run',run,'--batch',str(done['task']['number']),
+                                      str(plan),'--begin-next')
+            if not done['completed']:
+                self.assertEqual(done['task']['requirement'], 'finish')
+                done, _ = self.launch('curation-submit','--run',run,'--batch',str(done['task']['number']))
             self.assertTrue(done['may_finish'] and done['completed'])
             self.assertEqual(done['verification']['run'], run)
             self.assertEqual(done['verification']['result'], 'passed')

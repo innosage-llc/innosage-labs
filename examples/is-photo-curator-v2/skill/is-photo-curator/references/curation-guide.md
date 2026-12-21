@@ -3,7 +3,6 @@
 ## 1. Starting a Review Run
 Follow the folder's saved sound preference and [Windows launcher](platforms.md). Resume with the previous audio scope. Windows submissions use a UTF-8 file instead of a shell heredoc.
 - **Smart default (Option 1)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1 --begin-first`
-- **Fast photos-only (Option 2)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 2 --begin-first`
 - **Visual-only (skip local audio cues)**: add `--visual-only`
 
 The command prepares local previews, compiles native helpers on macOS (`preview.swift`, `grids.swift`, `trash.swift`), extracts EXIF/QuickTime timestamps and offline GPS coordinates, and returns a run ID.
@@ -29,7 +28,7 @@ If the handle is lost, check `curation-next --run <RUN>` in the original folder.
 | Verified | Require both completion flags and matching passed verification with zero pending. Share the editable workbench link. |
 
 ## 2. Step-by-Step Verification Loop & Live Progress Animation
-Both Option 1 (`--menu 1`) and Option 2 (`--menu 2`) automatically show the live animated robot workbench stage (`?curating=<RUN>`, powered by `activity.js`) with read-only event preview cards while preparing and reviewing batches:
+Option 1 (`--menu 1`) automatically shows the live animated robot workbench stage (`?curating=<RUN>`, powered by `activity.js`) with read-only event preview cards while preparing and reviewing batches:
 
 1. Use the first returned task. When rejoining without a task, claim and begin immediately:
    `python3 -B scripts/workspace.py --root "<FOLDER>" curation-step --run "<RUN>" --begin --follow`

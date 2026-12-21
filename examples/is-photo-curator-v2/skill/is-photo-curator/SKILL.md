@@ -2,8 +2,8 @@
 name: is-photo-curator
 description: >
   Photo Curator v2 unified local workbench for photos, Live Photos, and videos.
-  Start or resume smart folder review with 1 (auto-adapts to photos, videos, or mixed events)
-  or 2 (fast photos-only review). Say "只打开" or "open only" to browse without new AI review.
+  Start or resume smart folder review with 1 (auto-adapts to photos, videos, or mixed events).
+  Say "只打开" or "open only" to browse without new AI review.
   Browse by Event, Similar & Duplicates, or Timeline combined with All / Photos / Videos / Other
   filters, use the always-live Curated Library (export & one-click movie), and run non-locking
   disk cleanup (OS Trash or deletable outbox folder) while keeping retained originals in place.
@@ -15,29 +15,29 @@ One Folder. One Workbench. Orthogonal Lenses & Filters. Non-Destructive by Defau
 
 ## Quick Menu
 
+Use 1 for every analysis start or resume. Keep the displayed numbers unchanged. For a retired shortcut of 2, point to 1 and wait for the user to choose it.
+
 ### 中文菜单
 
 | 选项 | 适用场景 | 执行方式 |
 | --- | --- | --- |
-| **1. 智能筛选文件夹（默认）** | 任意照片、视频或混合文件夹 | 自动适配目录内容：混合素材按事件整理照片与视频，纯照片目录进入相似去重与选片，纯视频目录直接分析视频；原件保留在原位。 |
-| **2. 仅快速筛选照片** | 混合文件夹里只想快速筛照片与实况，跳过视频转码 | 仅分析照片与 Live Photo，打开工作台并预筛至「照片」（视频保持原位，随时可在工作台按需准备预览）。 |
+| **1. 智能筛选文件夹（默认）** | 开始或继续分析照片、视频或混合文件夹 | 自动适配目录内容：混合素材按事件整理照片与视频，纯照片目录进入相似去重与选片，纯视频目录直接分析视频；原件保留在原位。 |
 | **3. 仅打开工作台** | 不重新跑 AI 分析，直接浏览或调整当前文件夹 | 立即打开统一选片台（也可直接说「只打开」）。 |
 | **4. 功能与验证情况** | 先了解支持范围、隐私边界与测试记录 | 不扫描任何素材，直接展示说明与验证记录。 |
 | **5. 更新 Skill / 查看版本** | 核对当前安装提交或升级到最新版 | 核对安装回执，或按安全安装指南更新。 |
 
-直接回复数字（例如 `1`、`2` 或 `3`），或直接说「帮我筛选」「只打开」「导出精选集」「一键成片」「处理工作台反馈」「导出选片诊断」。
+直接回复数字（例如 `1`、`3`、`4` 或 `5`），或直接说「帮我筛选」「只打开」「导出精选集」「一键成片」「处理工作台反馈」「导出选片诊断」。
 
 ### English Menu
 
 | Option | When to choose | What AI does |
 | --- | --- | --- |
-| **1. Smart folder review (Default)** | Any photo, video, or mixed folder | Auto-adapts to folder contents: curates photos, Live Photos, and videos into events on mixed folders, fast photo dedupe on photo-only folders, video review on video-only folders. Originals stay in place. |
-| **2. Fast photos-only review** | Mixed folder where you want to skip video transcoding for speed | Curates photos and Live Photos only; opens the workbench filtered to **Photos** (videos remain untouched and can be prepared on demand). |
+| **1. Smart folder review (Default)** | Start or resume analysis of any photo, video, or mixed folder | Auto-adapts to folder contents: curates photos, Live Photos, and videos into events on mixed folders, fast photo dedupe on photo-only folders, video review on video-only folders. Originals stay in place. |
 | **3. Open workbench only** | Browse or adjust an existing folder without running AI analysis | Opens the unified workbench immediately (or say "open only"). |
 | **4. Features and test status** | Learn capabilities, privacy boundaries, and test coverage | Shows capability guide without scanning media. |
 | **5. Update skill / check version** | Check installed revision or upgrade | Verifies the installed commit receipt or runs the safe installer. |
 
-Reply with a number (`1`, `2`, `3`, `4`, or `5`), or ask to curate, open only, export highlights, make a movie, handle workbench feedback, or export diagnostics.
+Reply with a number (`1`, `3`, `4`, or `5`), or ask to curate, open only, export highlights, make a movie, handle workbench feedback, or export diagnostics.
 
 ---
 
@@ -47,7 +47,7 @@ Run all commands through the bundled `scripts/workspace.py` targeting the user's
 
 ### 1. Opening or Starting Review
 
-**Menus 1 and 2 require end-to-end review.** Keep this turn open from launch through verification. Share progress immediately. A tool yield, link, timeout, successful scan or exit 0 never suffices for completion. Continue autonomously unless the user pauses or cancels, the run changes, or a concrete blocker remains after safe recovery.
+**Menu 1 requires end-to-end review.** Keep this turn open from launch through verification. Share progress immediately. A tool yield, link, timeout, successful scan or exit 0 never suffices for completion. Continue autonomously unless the user pauses or cancels, the run changes, or a concrete blocker remains after safe recovery.
 
 1. Stream the foreground process and keep waiting on the SAME tool session across yields, even for an hour. Never detach and end the turn during preparation. If the handle is lost, follow [handoff and recovery](references/curation-guide.md#handoff).
 2. `--begin-first` returns the first task after preparation. Inspect streamed `PHOTO_PREVIEW` read-only. Verify the run and sheet key at begin. Submit each reviewed batch and process its successor immediately. For a wait or missing task, use `curation-step --run <RUN> --begin --follow`. Keep following through timeouts. Preserve run, scope, audio and choices.
@@ -61,8 +61,6 @@ Use `audio-status` to inspect device readiness and the folder preference. Only c
 
 - **Option 1 (Smart default)**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1 --begin-first`
-- **Option 2 (Fast photos-only)**:
-  `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 2 --begin-first`
 - **Option 3 (Open only / 只打开)**:
   `python3 -B scripts/workspace.py --root "<FOLDER>" open`
 - **Check workspace status**:
@@ -76,7 +74,7 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 
 ### 2. Batch Curation Loop & Live Progress Animation (When Running AI Review)
 - Follow the verified batch loop (`curation-step`, `curation-begin`, `curation-submit`, `open-curated`) documented in [references/curation-guide.md](references/curation-guide.md):
-- Both Option 1 and Option 2 display the live animated robot stage (`?curating=<RUN>`) and read-only event preview cards throughout preparation and AI review.
+- Option 1 displays the live animated robot stage (`?curating=<RUN>`) and read-only event preview cards throughout preparation and AI review.
 - Prefer piping decisions JSON directly into `curation-submit --run <RUN> --batch <N> - --begin-next` (or `--stdin`) via heredoc so each batch takes 2 turns instead of 3; all progress checkpoints locally in `.photo-curator-v2/` so users can `/compact` or resume in a fresh chat anytime on large folders.
 - Report real focus transitions via `curation-begin --run <RUN> --batch <N> --review-step inspect|compare|frames|moments|sound [--focus ...]` before inspecting evidence (never split batches purely for animation).
 - Never invent visual verdicts without inspecting the generated contact sheets (`grids`), video frames (`video-grids`), or audio cues (`video-context`). For paired Apple Live Photos (`live_review` batches), follow the Live Photo sound verdict schema (`complete` vs `listen`) and `live_cover_source: video` check in [references/curation-guide.md](references/curation-guide.md).

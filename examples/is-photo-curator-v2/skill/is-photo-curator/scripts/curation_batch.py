@@ -424,7 +424,7 @@ def begin(state, number, inspect, report, step, focus, criterion):
     examples = {
         'photos': dict(decisions=[dict(numbers=list(mapping)[:1], keep=True, reason='visible evidence')]),
         'live_review': dict(items=[dict(number=1, cue=None)]),
-        'events': dict(events=[dict(title='event title', scenes=[
+        'events': dict(events=[dict(title='event title', summary='event summary', idea='theme', scenes=[
             dict(title='scene title', numbers=list(mapping)[:1], advice='visible reason to group these items')])]),
     }
     if task['requirement'] in examples and 'existing_events' not in task:

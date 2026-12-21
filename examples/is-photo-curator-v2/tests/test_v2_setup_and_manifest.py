@@ -48,7 +48,7 @@ class TestV2SetupAndManifest(unittest.TestCase):
             self.assertNotIn('review_v2.html', workspace.ASSETS)
             self.assertNotIn('reconcile.py', workspace.MODULES)
             self.assertNotIn('recover.py', workspace.MODULES)
-            self.assertEqual(set(workspace.MENU), {'1', '2'})
+            self.assertEqual(set(workspace.MENU), {'1'})
             self.assertEqual(set(workspace.LAUNCHERS), {'选片台'})
         finally:
             if str(SKILL_DIR / 'scripts') in sys.path:
@@ -67,12 +67,14 @@ class TestV2SetupAndManifest(unittest.TestCase):
         self.assertIn("'start','open','video-review') -and $NoOpen", script)
         self.assertIn('if (-not $Setup)', script)
 
-    def test_skill_md_bilingual_five_option_menu(self):
+    def test_skill_md_bilingual_single_analysis_menu(self):
         text = (SKILL_DIR / 'SKILL.md').read_text(encoding='utf-8')
         self.assertIn('name: is-photo-curator\n', text)
-        for zh in ('1. 智能筛选文件夹（默认）', '2. 仅快速筛选照片', '3. 仅打开工作台', '4. 功能与验证情况', '5. 更新 Skill / 查看版本'):
+        self.assertNotIn('| **2.', text)
+        self.assertNotIn('--menu 2', text)
+        for zh in ('1. 智能筛选文件夹（默认）', '3. 仅打开工作台', '4. 功能与验证情况', '5. 更新 Skill / 查看版本'):
             self.assertIn(zh, text)
-        for en in ('1. Smart folder review (Default)', '2. Fast photos-only review', '3. Open workbench only', '4. Features and test status', '5. Update skill / check version'):
+        for en in ('1. Smart folder review (Default)', '3. Open workbench only', '4. Features and test status', '5. Update skill / check version'):
             self.assertIn(en, text)
         self.assertNotIn('事件整理 Beta', text)
 
