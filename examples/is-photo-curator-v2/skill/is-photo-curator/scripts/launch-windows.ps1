@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
-    [Parameter(Mandatory = $true)][ValidateSet('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','open-curated','start','open','event-plan','scan','grids','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback','live-moments','audio-status')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','open-curated','start','open','event-plan','scan','grids','review-checks','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback','live-moments','audio-status')][string]$Action,
     [string]$Batch,
     [string[]]$Extra,
     [switch]$NoOpen,

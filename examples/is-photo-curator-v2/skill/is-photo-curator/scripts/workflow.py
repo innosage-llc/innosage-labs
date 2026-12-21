@@ -77,28 +77,60 @@ def scan_workspace(progress=None, poster_progress=None, posters=True):
             video_previews.main(progress=poster_progress)
 
 
-def grid_current(state, runtime=HERE):
+def grid_generation(runtime, entries):
+    # Detect replacement of any page or source preview without hashing full originals.
+    stamps = []
+    for n, entry in enumerate(entries):
+        paths = [runtime/'previews'/(entry['id']+'.jpg')]
+        if n%16==0:
+            paths.append(runtime/'grids'/f'grid-{n//16+1:02d}.jpg')
+        for path in paths:
+            if is_link(path) or not path.is_file():
+                raise ValueError('网格或预览缺失。')
+            stat = path.stat()
+            stamps.append([stat.st_size,stat.st_mtime_ns])
+    return dict(index=journal.digest(runtime/'grids'/'index.json'),stamps=stamps)
+
+
+def grid_issue(state, runtime=HERE):
+    """Keep reviewed screenshot cells as stable anchors for later pages."""
     folder = runtime / 'grids'
     index = folder / 'index.json'
     if is_link(folder) or is_link(index) or not index.is_file():
-        return False
+        return 'index_missing'
     try:
         entries = journal.load(index)
-        expected = {i['id']: i['path'] for i in state['items'] if i['kind'] == 'photo' and i.get('preview')}
-        if not isinstance(entries, list) or len(entries) != len(expected):
-            return False
+        if not isinstance(entries, list):
+            return 'index_invalid'
+        required = {i['id'] for i in state['items'] if i['kind'] == 'photo' and i.get('preview')}
+        reviewed = set(state.get('visually_reviewed', []))
+        allowed = {i['id']:i['path'] for i in state['items'] if i['id'] in required or
+                   (i['kind']=='screenshot' and i['id'] in reviewed and i.get('preview'))}
         for n, entry in enumerate(entries, 1):
-            if (not isinstance(entry, dict) or type(entry.get('number')) is not int
-                    or entry['number'] != n or entry.get('id') not in expected
-                    or entry.get('path') != expected.pop(entry['id'])):
-                return False
+            if not isinstance(entry, dict) or type(entry.get('number')) is not int or entry['number'] != n:
+                return 'number_invalid'
+            key = entry.get('id')
+            if key not in allowed or entry.get('path') != allowed.pop(key):
+                return 'cell_changed'
+            required.discard(key)
             if (n-1) % 16 == 0:
                 page = folder / f'grid-{(n-1)//16+1:02d}.jpg'
                 if is_link(page) or not page.is_file() or not page.stat().st_size:
-                    return False
-        return True
+                    return 'page_missing'
+        if required:
+            return 'photo_missing'
+        marker = folder/'generation.json'
+        if is_link(marker):
+            return 'generation_invalid'
+        if marker.exists() and journal.load(marker)!=grid_generation(runtime,entries):
+            return 'generation_changed'
+        return None
     except (OSError, ValueError, TypeError, KeyError):
-        return False
+        return 'index_invalid'
+
+
+def grid_current(state, runtime=HERE):
+    return grid_issue(state, runtime) is None
 
 
 def make_grids():
@@ -113,6 +145,7 @@ def make_grids():
         if any(i.get('preview') and not scan.has_preview(i, HERE / 'previews') for i in photos):
             raise RuntimeError('照片预览文件缺失，请用选项 1重新运行 curate 修复预览。')
         if not grid_current(state):
+            (folder / 'generation.json').unlink(missing_ok=True)
             (folder / 'index.json').unlink(missing_ok=True)
             if WINDOWS:
                 portable_images.grids(state, HERE / 'grids')
@@ -125,7 +158,21 @@ def make_grids():
         if missing:
             raise RuntimeError(f'{missing} 张照片缺少预览。请用选项 1运行 curate 重试。若仍失败，'
                                '请检查原图和预览工具，仅对确认无法解码的照片按 review.md 记录 unavailable。')
+        if not (folder/'generation.json').exists():
+            journal.save(folder/'generation.json',grid_generation(HERE,journal.load(folder/'index.json')))
         print(folder)
+
+
+def review_checks(state):
+    index = review_index(state)
+    groups = merge_review.pending_scene_groups(state, index)
+    edges = merge_review.pending_scene_boundaries(state, index)
+    return dict(groups=groups[:10], edges=edges[:max(0,10-len(groups))],
+                remaining_groups=len(groups), remaining_edges=len(edges))
+
+
+def show_checks():
+    print(json.dumps(review_checks(journal.load(STATE)), ensure_ascii=False))
 
 
 def scene_check():
@@ -242,7 +289,7 @@ def status(runtime=HERE):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    actions = {'scan': scan_workspace, 'grids': make_grids, 'scene-check': scene_check, 'group-check': group_check,
+    actions = {'scan': scan_workspace, 'grids': make_grids, 'review-checks': show_checks, 'scene-check': scene_check, 'group-check': group_check,
                'finish': finish, 'status': status}
     for action in actions:
         sub.add_parser(action)
@@ -264,6 +311,7 @@ def main():
                 print(json.dumps(result))
         elif args.command == 'apply-review':
             merge_review.merge(journal.load(args.file))
+            show_checks()
         else:
             actions[args.command]()
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:

@@ -11,17 +11,17 @@ Use false for a weaker duplicate with a specific reason. Use null only for confi
 
 ## Live Photo sound
 
-For `live_review` with folder sound enabled, use each returned item's `context` arguments (`video-context live --item PHOTO_ID --show`). Match its still by ID in grids/index.json. Compare adjacent exposures and listen for unique exchanges, reactions or environmental details. Very short transcripts may be wrong. Never infer who spoke or use loudness alone. Use the batch number and real L cue with `complete` for compelling evidence or `listen` for a worthwhile uncertainty. Use null only after checking. Missing or unauthorized evidence must never be presented as reviewed. For manual `video-context review-live FILE` provide the actual id and evidence key. Keep existing user decisions.
+For `live_review` with folder sound enabled, inspect each item's supplied `still` and `cues`. Only when present, run its fallback `context` arguments (`video-context live --item PHOTO_ID --show`). Match its still by ID in grids/index.json. Compare adjacent exposures and listen for unique exchanges, reactions or environmental details. Very short transcripts may be wrong. Never infer who spoke or use loudness alone. Use the batch number and real L cue with `complete` for compelling evidence or `listen` for a worthwhile uncertainty. Use null only after checking. Missing or unauthorized evidence must never be presented as reviewed. For manual `video-context review-live FILE` provide the actual id and evidence key. Keep existing user decisions.
 
 ## Before finishing
 
-1. Run group-check and scene-check. They list pending work, without marking it reviewed. Open the indicated sheets. Photo N is on grid page 1 + floor((N-1)/16).
+1. Use `begin.pending_checks` or `review-checks`. The response lists up to ten pending groups and edges combined. Check both remaining counts. Open the indicated sheets. Photo N is on grid page 1 + floor((N-1)/16).
 2. Check the full membership of each group. For each boundary inspect both sides. Correct wrong groupings before recording judgments. Never generate blanket confirmations.
 3. Save up to ten observations at a time with apply-review <file.json> using a temporary JSON file outside the media folder. Example shape only:
 
     {"scene_coherence":[{"numbers":[1,2],"subject":"Cyclist","continuity":"Same rider approaching the bridge"}],"scene_separations":[{"numbers":[2,3],"reason":"View changes from the bridge to an indoor portrait"}]}
 
-4. Repeat both checks after each save. If an edit changes the list use the new numbers. When both lists are empty run curation-step --run <RUN> --begin and use the returned finish submission command without a file. If rejected, resolve outstanding checks and retry the current task. Do not reset.
+4. Use the updated lists returned by each save. If an edit changes the list use the new numbers. When both lists are empty run curation-step --run <RUN> --begin and use the returned finish submission command without a file. If rejected, resolve outstanding checks and retry the current task. Do not reset.
 
 ## Live Photo 最佳瞬间
 

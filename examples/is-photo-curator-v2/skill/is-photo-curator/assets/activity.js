@@ -609,12 +609,12 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     frames:'核对视频画面',moments:'复核精彩片段',sound:'核对原声',takes:'比较复拍',confirm:'确认建议'};
   const phases=finished ? [
     ['读取素材',['scan','poster']],['准备预览',['prepare','preview']],['画面与声音线索',['sound']],
-    ['等待领取任务',['waiting']],['照片复核',['photos']],['视频复核',['videos']],
+    ['等待领取任务',['waiting']],['无新报告',['unconfirmed']],['照片复核',['photos']],['视频复核',['videos']],
     ['等待复核报告',['review']],['整理事件',['events']],['核验结果',['checking']],
     ['暂停',['paused']],['等待处理',['blocked']],['未归类',['unknown']]
   ] : [
     ['读取素材',['scan','poster']],['准备预览与线索',['prepare','preview','sound']],
-    ['等待领取任务',['waiting']],['复核照片与视频',['photos','videos','review']],['整理事件',['events']],
+    ['等待领取任务',['waiting']],['无新报告',['unconfirmed']],['复核照片与视频',['photos','videos','review']],['整理事件',['events']],
     ['核验并开放编辑',['checking']],['暂停',['paused']],['等待处理',['blocked']],['未归类',['unknown']]
   ];
   const format=n=>{
@@ -625,8 +625,12 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     return [Math.floor(secs/60),secs%60].map(v=>String(v).padStart(2,'0')).join(':');
   };
   const values=new Map(Object.entries(t.totals).filter(([,v])=>Number.isFinite(v)&&v>=0));
+  const lastContact=state.review_contact||state.claimed_at;
+  const gap=!finished&&lastContact&&/^(photos|videos|events|review)\//.test(t.active)?
+    Math.max(0,state.now-Math.max(t.since,lastContact+120)):0;
+  if(gap)values.set('unconfirmed',(values.get('unconfirmed')||0)+gap);
   if(!finished && Number.isFinite(t.since))
-    values.set(t.active,(values.get(t.active)||0)+Math.max(0,state.now-t.since));
+    values.set(t.active,(values.get(t.active)||0)+Math.max(0,state.now-t.since-gap));
   const sum=entries=>entries.reduce((n,[,v])=>n+v,0);
   const total=sum([...values]);
   if(finished&&!total)return;
@@ -638,7 +642,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     return child;
   };
   const labels={scan:'检查素材',poster:'生成封面',prepare:'准备分析',preview:'视频预览',sound:'画面与声音线索',
-      waiting:'等待领取任务',photos:'照片复核',videos:'视频复核',review:'等待复核报告',events:'整理事件',checking:'核验结果'};
+      unconfirmed:'无新报告',waiting:'等待领取任务',photos:'照片复核',videos:'视频复核',review:'等待复核报告',events:'整理事件',checking:'核验结果'};
 
   // The phase clock is authoritative. Each closed interval belongs to at most
   // one subject. Traverse backwards so revisits move to the front of the list.
@@ -750,7 +754,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     remember(outer,'all');
     const help=node(outer,'details','pc-help');
     node(help,'summary','').textContent='如何计时？';
-    node(help,'small','').textContent='总用时包含等待。未领取任务的等待时间单列。领取后按进度报告计时，可能包含等待。素材用时只统计明确对应到该视频或照片批次的报告间隔，已计入阶段。';
+    node(help,'small','').textContent='总用时包含等待。领取任务后超过两分钟没有新报告，超出的时间单列为「无新报告」。复核用时可能包含等待，无法推断模型耗时。素材用时已计入阶段。';
   }
   outer.firstChild.firstChild.textContent=finished?'查看本轮用时报告':'整理进度';
   outer.firstChild.lastChild.textContent='已用 '+format(total);
@@ -767,6 +771,11 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
     note.textContent=top?'最长已知阶段 · '+top.title+' '+format(top.seconds)+'（'+(100*top.seconds/total).toFixed(1)+'%）':'';
     if(values.get('unknown')>=1)note.textContent+='　未归类 '+format(values.get('unknown'));
     if(!outer.dataset.explained)outer.querySelector('.pc-help small').textContent+=' 未归类表示缺少阶段记录。';
+    const overlap=state.media_overlap;
+    if(!outer.dataset.explained&&overlap?.seconds>0&&Number.isFinite(overlap.preview_s)&&Number.isFinite(overlap.sound_s)){
+      outer.querySelector('.pc-help small').textContent+=' 同步准备视频预览 '+format(overlap.preview_s)+
+        '，画面与声音线索 '+format(overlap.sound_s)+'。与复核重叠的时间只计一次。';
+    }
     outer.dataset.explained='yes';
   }
   const help=outer.querySelector('.pc-help');
@@ -891,7 +900,7 @@ window.curationTiming = (host, state, stale=false, quiet=false) => {
         node(now,'span','');
       }
       now.classList.add('pc-active');
-      const elapsed=Math.max(0,state.now-t.since);
+      const elapsed=Math.max(0,state.now-t.since-gap);
       const prefix=active==='waiting'?'':quiet?'等待复核 · ':stale?'上次报告 · ':'';
       now.firstChild.textContent=prefix+(focus?context+' · '+actionName(t.active):actionName(t.active)+(context?' · '+context:''));
       now.lastChild.textContent=focus?'这一步 '+format(elapsed)+'　'+(focus.startsWith('video:')?'本条 ':'本批 ')+format(sum(past)+elapsed):

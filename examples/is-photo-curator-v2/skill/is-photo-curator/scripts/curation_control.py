@@ -1,5 +1,6 @@
 """Resumable local curation protocol. A wait never owns the worker lock."""
 import hashlib
+import os
 import json
 import time
 
@@ -13,6 +14,55 @@ ACTIONS = {
     'overview': 'review_full_clip', 'events': 'submit_event_plan',
 }
 REPAIRS = ('preview', 'context', 'live_audio', 'stale_photo')
+
+
+LEASE_SECONDS = 900
+CONTACT_WINDOW = 120
+
+
+def reviewer(state):
+    identity = os.environ.get('PC_REVIEWER_ID') or os.environ.get('CODEX_THREAD_ID')
+    if identity and state.get('run'):
+        return hashlib.sha256((state['run']+'|'+identity).encode()).hexdigest()
+
+
+def checkpoint_info(state, now=None):
+    last = state.get('review_contact') or state.get('operation_at') or state.get('claimed_at') or state.get('updated')
+    age = max(0, int((time.time() if now is None else now)-last)) if last else None
+    owner = state.get('review_owner')
+    return dict(batch=state.get('claimed') if state.get('claim') else None,
+                submitted=state.get('submitted',0), requirement=(state.get('claim') or {}).get('requirement'),
+                contact_age_s=age, owner=('same' if owner==reviewer(state) else 'other') if owner else 'unknown',
+                expired=age is not None and age>=LEASE_SECONDS)
+
+
+def authorize(state, takeover=False):
+    if state.get('status')=='ready' or not state.get('review_owner'):
+        return
+    info = checkpoint_info(state)
+    if info['owner']=='other':
+        if not (takeover and info['expired'] and reviewer(state)):
+            raise ValueError('另一对话持有本轮复核。先检查原对话，确认已停止且 15 分钟无联系后，用 curation-step --run RUN --begin --follow --take-over 接续。')
+        # A replacement must inspect the outstanding evidence again.
+        state.pop('begun', None)
+        state['review_owner'] = reviewer(state)
+        state['takeovers'] = state.get('takeovers', 0)+1
+
+
+def contact(state, now):
+    owner = reviewer(state)
+    if owner:
+        state['review_owner'] = owner
+    state['review_contact'] = now
+
+
+def gap_seconds(state, now):
+    timing = state.get('timing') or {}
+    phase = timing.get('active','').split('/')[0]
+    last = state.get('review_contact') or state.get('claimed_at')
+    if last and phase in ('photos','videos','events','review'):
+        return max(0, now-max(timing['since'],last+CONTACT_WINDOW))
+    return 0
 
 
 def batch_identity(key, ids, pending):
@@ -75,7 +125,7 @@ def instruction(state, busy=False):
         action['step'] = 'curation-step --run '+run+' --begin --follow'
         if action['type'] == 'wait_for_progress':
             action['command'] = action['step']
-    result = dict(run=state.get('run'), completed=complete, may_finish=complete, next_action=action)
+    result = dict(runtime_sha256=state.get('runtime_sha256'), skill_revision=state.get('skill_revision'), run=state.get('run'), checkpoint=checkpoint_info(state), completed=complete, may_finish=complete, next_action=action)
     if action['type'] == 'wait_for_progress':
         result['instruction'] = 'Still preparing or busy. Keep the turn open. Follow the same run until a task or verification arrives.'
     elif status in ('review','checking','ready') and not complete:
@@ -155,6 +205,8 @@ def follow(runtime, timeout=0, expected=None):
     if not busy and state.get('scope') == 'photos':
         result.update(completed=False, may_finish=False, next_action=dict(type='resume_smart_review'),
                       instruction='Use option 1 to resume smart review with saved choices.')
+    if state.get('last_receipt'):
+        result['last_accepted'] = {k:state['last_receipt'].get(k) for k in ('run','number','requirement')}
     result.update(status=state.get('status', 'missing'), remaining=state.get('remaining', {}),
                   worker_busy=busy, timed_out=busy and timeout > 0)
     for key in ('scope','desk','audio'):
@@ -173,7 +225,7 @@ TASKS = {
     'photos': ('review.md', 'Inspect the numbered cells. Check adjacent scenes. Submit numbered decisions with curation-submit.'),
     'live_review': ('review.md', 'Check authorized Live Photo sound evidence and submit numbered items.'),
     'finish': ('review.md', 'Resolve group-check and scene-check findings, then submit without a file.'),
-    'video': ('video-context.md', 'Inspect the pre-generated sheet(s) in video.evidence. Run video.context (video-context show) only when video.context is present. Call video-context detail only for extra intervals on clips >12s or crops. Submit decision, selection, and overview together per submission_shape.'),
+    'video': ('video-context.md', 'Inspect the pre-generated sheet(s) in video.evidence. Use video.cues when supplied. Run video.context (video-context show) only when video.context is present. Call video-context detail only for extra intervals on clips >12s or crops. Submit decision, selection, and overview together per submission_shape.'),
     'visual': ('video-review.md', 'Use video-grids and inspect sampled frames. Submit decisions for this clip.'),
     'selection': ('video-context.md', 'Compare takes. Add detail and frames for visual picks, cues for nonvisual sources per guide. Use picks=[] if none. Submit context_reviews.'),
     'overview': ('video-context.md', 'Use current picks from curation-begin. Empty picks are valid. Submit only items covering this clip. Never resubmit selection or supply revision.'),
@@ -186,7 +238,7 @@ def next_batch(runtime, pending, key):
     batch = dict(requirement=key, guide='references/'+guide, instruction=task)
     if key == 'finish':
         batch['instruction'] = (
-            'Run group-check and scene-check. Inspect the numbered sheets including adjacent pages. '
+            'Read begin.pending_checks or run review-checks. Inspect the numbered sheets including adjacent pages. '
             'Save at most 10 findings per checkpoint with apply-review <file.json>. '
             'Use scene_coherence:[{numbers,subject,continuity}] for entire groups and '
             'scene_separations:[{numbers,reason}] for exact boundary pairs. Recheck both lists after edits. '
@@ -263,5 +315,6 @@ def claim(runtime, state, pending):
             if checks['groups_done'] < checks['groups'] or checks['edges_done'] < checks['edges']:
                 result['task'].pop('submit_command')
                 result['task']['next_check'] = 'curation-step --run ' + state['run']
+    result['checkpoint'] = checkpoint_info(state)
     result['continue_with'] = result['next_action']['step']
     return result

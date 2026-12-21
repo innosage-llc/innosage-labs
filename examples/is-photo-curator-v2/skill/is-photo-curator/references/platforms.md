@@ -40,3 +40,7 @@ For recovery use Windows Recycle Bin → Restore before emptying it. Use the wor
 ## ChatGPT Web + Desktop Commander
 - Package the complete `skill/is-photo-curator/` directory as `is-photo-curator.zip` with `is-photo-curator/` as the top-level directory.
 - Authorize the local media folder through Desktop Commander when running `workspace.py`.
+
+### Windows recovery
+
+Keep the original PowerShell call attached while it waits. Reuse the same folder and run across tool yields. Read the [handoff rules](curation-guide.md#handoff) before transferring an expired review. Pass `--take-over` in the same `-Extra` array only for a confirmed transfer. Use `-Action review-checks` to refresh both pending lists. If a legacy service lacks managed shutdown, stop only the verified idle service for this folder and reopen with Menu 1.

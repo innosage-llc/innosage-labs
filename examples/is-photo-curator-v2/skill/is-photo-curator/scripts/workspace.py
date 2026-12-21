@@ -86,6 +86,66 @@ def service_url(runtime, expected_revision=None):
     return None
 
 
+def actual_revision(runtime):
+    digest = hashlib.sha256()
+    for folder, names in ((runtime,MODULES),(runtime/SHARED_ASSETS,ASSETS)):
+        if is_link(folder):
+            return None
+        for name in names:
+            path = folder/name
+            if is_link(path) or not path.is_file():
+                return None
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def build_status(runtime):
+    expected = revision()
+    stamp = runtime/'package.revision'
+    deployed = stamp.read_text().strip() if not is_link(stamp) and stamp.is_file() and stamp.stat().st_size<=128 else None
+    if deployed and (len(deployed)!=64 or any(c not in '0123456789abcdef' for c in deployed)):
+        deployed = None
+    actual = actual_revision(runtime)
+    reasons = []
+    if deployed!=expected:
+        reasons.append('stamp')
+    if actual!=expected:
+        reasons.append('files')
+    return dict(expected=expected, deployed=deployed, actual=actual, reasons=reasons)
+
+
+def idle_upgrade(runtime):
+    # The service checks an instance-specific request between requests, with
+    # no running handlers. Never kill a process or trust a PID from disk.
+    state = control.snapshot(runtime)
+    if (state.get('review_owner') and state.get('status') in ('review','checking')
+                                 and not control.checkpoint_info(state)['expired']):
+        raise RuntimeError(UPGRADE_WAIT)
+    requested = False
+    try:
+        with urllib.request.urlopen(service_address(runtime)+'health',timeout=1) as response:
+            health = json.load(response)
+        key = health.get('upgrade_key')
+        if (not isinstance(key,str) or not key.isalnum() or health.get('workspace')!=str(runtime.parent)
+                or health.get('protocol')!=APP_PROTOCOL):
+            raise RuntimeError(UPGRADE_WAIT)
+        with staged_file(runtime/'upgrade.request') as tmp:
+            tmp.write_text(key)
+        requested = True
+        for _ in range(40):
+            try:
+                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'):
+                    return
+            except BlockingIOError:
+                time.sleep(.05)
+    except (OSError,ValueError):
+        pass
+    finally:
+        if requested:
+            (runtime/'upgrade.request').unlink(missing_ok=True)
+    raise RuntimeError(UPGRADE_WAIT)
+
+
 def deploy(runtime):
     v1_guard = active_v1_round(runtime.parent)
     if v1_guard and not (runtime / STATE_FILENAME).exists():
@@ -117,6 +177,8 @@ def deploy(runtime):
                 )
         if not WINDOWS:
             launcher.chmod(0o755)
+    if actual_revision(runtime)!=revision():
+        raise RuntimeError(UPGRADE_WAIT)
     with staged_file(runtime / 'package.revision') as temp:
         temp.write_text(revision())
 
@@ -145,10 +207,28 @@ def ensure_inventory(runtime):
 def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False):
     with file_lock(runtime / 'startup.lock', wait=True):
         version = revision()
-        url = service_url(runtime, version)
+        try:
+            url = service_url(runtime, version)
+            if url and actual_revision(runtime)!=version:
+                raise RuntimeError(UPGRADE_WAIT)
+        except RuntimeError:
+            try:
+                with file_lock(runtime/'curation.lock'), file_lock(runtime/'media-warm.lock'):
+                    idle_upgrade(runtime)
+                url = None
+            except BlockingIOError as error:
+                raise RuntimeError(UPGRADE_WAIT) from error
         if not url:
             try:
-                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'):
+                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'), file_lock(runtime/'curation.lock'), \
+                        file_lock(runtime/'media-warm.lock'), file_lock(runtime/'operation.lock'):
+                    state = control.snapshot(runtime)
+                    if state.get('review_schema',1)>2:
+                        raise RuntimeError(UPGRADE_WAIT)
+                    if actual_revision(runtime)!=version:
+                        if (state.get('review_owner') and state.get('status') in ('review','checking')
+                                and not control.checkpoint_info(state)['expired']):
+                            raise RuntimeError(UPGRADE_WAIT)
                     deploy(runtime)
             except BlockingIOError as error:
                 raise RuntimeError(UPGRADE_WAIT) from error
@@ -187,6 +267,7 @@ def curation(runtime, *args, begin_first=False):
         path = runtime / name
         if is_link(path) or not path.is_file() or path.read_bytes() != (PACKAGE / 'scripts' / name).read_bytes():
             raise RuntimeError(UPGRADE_WAIT)
+    os.environ['PC_RUNTIME_SHA256'] = revision()
     cmd = [sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'curation.py'), *args]
     if not begin_first:
         return subprocess.call(cmd, cwd=runtime)
@@ -254,6 +335,8 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     prepare = sub.add_parser('curate')
     prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
+    prepare.add_argument('--run',help='Expected run for recovery')
+    prepare.add_argument('--take-over',action='store_true')
     prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review')
     prepare.add_argument('--scope', choices=('all',))
     prepare.add_argument('--visual-only', action='store_true')
@@ -275,6 +358,7 @@ def main():
     task.add_argument('--run', required=True)
     task.add_argument('--no-open', action='store_true')
     task.add_argument('--begin', action='store_true')
+    task.add_argument('--take-over', action='store_true')
     task.add_argument('--follow', action='store_true', help='Keep waiting across timeout windows for the same run')
     task.add_argument('--timeout', type=int, default=60)
     for name in ('curation-begin', 'curation-submit'):
@@ -300,7 +384,7 @@ def main():
         entry.add_argument('--no-open', action='store_true')
         entry.add_argument('--tab', choices=('curate', 'library'), default='curate')
         entry.add_argument('--media', choices=('all', 'photos', 'videos', 'other'), default='all')
-    for action in ('scan', 'grids', 'scene-check', 'group-check', 'status', 'finish'):
+    for action in ('scan', 'grids', 'review-checks','scene-check', 'group-check', 'status', 'finish'):
         sub.add_parser(action)
     grids = sub.add_parser('video-grids')
     grids.add_argument('--extra', nargs='+')
@@ -321,6 +405,13 @@ def main():
     batch.add_argument('batch', type=lambda value: str(Path(value).resolve()))
 
     args = parser.parse_args()
+    os.environ.pop('PC_TAKE_OVER', None)
+    if getattr(args,'take_over',False):
+        if args.command=='curate' and not args.run:
+            parser.error('--take-over requires --run')
+        if args.command=='curation-step' and not args.begin:
+            parser.error('--take-over requires --begin')
+        os.environ['PC_TAKE_OVER']='1'
     if args.command == 'curation-submit' and args.use_stdin:
         if args.decisions and args.decisions != '-':
             parser.error('Pass either a decisions file path or --stdin (not both)')
@@ -365,15 +456,29 @@ def main():
         if observe:
             if not runtime.is_dir():
                 raise ValueError('没有可接续的工作台。')
-            stamp = runtime / 'package.revision'
-            mismatch = is_link(stamp) or not stamp.is_file() or stamp.read_text() != revision()
+            build = build_status(runtime)
+            try:
+                service_url(runtime,build['expected'])
+            except RuntimeError:
+                build['reasons'].append('service')
+            state = control.snapshot(runtime)
+            if state.get('review_schema',1)>2:
+                build['reasons'].append('schema')
+            if state.get('runtime_sha256') not in (None,build['expected']) and state.get('status')!='ready':
+                build['reasons'].append('run')
+            mismatch = bool(build['reasons'])
             if args.command == 'diagnostics':
-                data = diagnostics.bundle(runtime, mismatch=mismatch, probe_tools=True)
+                data = diagnostics.bundle(runtime, mismatch=mismatch, probe_tools=True, build=build)
                 with tempfile.NamedTemporaryFile(prefix='Photo-Curator-v2-Diagnostics-', suffix='.zip', delete=False) as out:
                     out.write(data)
                 print(out.name)
                 return 0
             if mismatch:
+                print(json.dumps(dict(status='version_mismatch', completed=False, may_finish=False,
+                                      run=state.get('run'), build=build, checkpoint=control.checkpoint_info(state),
+                                      next_action=dict(type='resume_smart_review',command='curate --menu 1 --begin-first'))))
+                if args.command=='curation-next':
+                    return 0
                 raise RuntimeError(UPGRADE_WAIT)
             if args.command in ('curation-begin', 'curation-submit'):
                 current = control.snapshot(runtime)
@@ -384,7 +489,8 @@ def main():
                 if current.get('status') == 'paused':
                     print(json.dumps(dict(control.instruction(current), status='paused')))
                     return 0
-                if current.get('status') != 'review' or current.get('claimed') != args.batch or not current.get('claim'):
+                replay = args.command=='curation-submit' and (current.get('last_receipt') or {}).get('number')==args.batch
+                if not replay and (current.get('status') != 'review' or current.get('claimed') != args.batch or not current.get('claim')):
                     raise ValueError('当前任务已改变，请核对本轮与批次。')
                 start(runtime, False, ensure_scan=False, quiet=True)
                 flags = ['--no-open'] if args.no_open else []
@@ -405,7 +511,31 @@ def main():
         if args.command == 'curate' and receipt.is_file() and not is_link(receipt):
             with receipt.open(encoding='utf-8-sig', errors='replace') as f:
                 os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
-        result = dispatch(args, runtime)
+        # Legacy evidence and checkpoint helpers share the same ownership boundary.
+        guarded = args.command in ('apply-review','finish','event-plan','video-context','video-review',
+                                    'video-grids','live-moments','review-checks','group-check','scene-check','grids','scan')
+        if guarded and control.snapshot(runtime).get('status') in ('preparing','checking','review','paused','blocked'):
+            if control.snapshot(runtime).get('status') in ('preparing','paused'):
+                raise ValueError('请先用选项 1 接续本轮筛选。')
+            start(runtime,False,ensure_scan=False,quiet=True)
+            with file_lock(runtime/'curation.lock'):
+                prior = control.snapshot(runtime)
+                control.authorize(prior)
+                if prior.get('runtime_sha256') not in (None,revision()):
+                    raise RuntimeError(UPGRADE_WAIT)
+                result = dispatch(args,runtime,guarded=True)
+                if result==0 and prior.get('status')=='review' and prior.get('claim'):
+                    # A real helper completed. Split quiet time before renewing.
+                    import curation as activity
+                    now = time.time()
+                    activity.record_timing(prior,now)
+                    control.contact(prior,now)
+                    journal.save(runtime/'curation-progress.json',prior)
+            if args.command in ('apply-review','finish','event-plan','video-review') or (
+                    args.command=='video-context' and args.args and args.args[0] in ('apply','review-speech','review-live','overview')):
+                return reviewed(runtime,result)
+        else:
+            result = dispatch(args, runtime)
         return result
     except (OSError, ValueError, RuntimeError) as error:
         mismatch = str(error) == UPGRADE_WAIT
@@ -416,19 +546,21 @@ def main():
             diagnostics.command(runtime, operation, started, result, mismatch, getattr(args, 'run', None))
 
 
-def dispatch(args, runtime):
+def dispatch(args, runtime, guarded=False):
     if args.command in ('curate', 'curation-status', 'open-curated'):
-        start(runtime, False, ensure_scan=False, quiet=True)
+        if not guarded:
+            start(runtime, False, ensure_scan=False, quiet=True)
         flags = []
         if args.command == 'curate':
             if not control.audio_enabled(runtime):
                 args.visual_only = True
             desk, scope = MENU[args.menu] if args.menu else ('unified', args.scope or 'all')
             flags = ['--scope', scope, '--desk', desk]
-            if args.menu == '1':
-                os.environ['PC_SHARE_WORKBENCH_URL'] = '1'
-            if args.menu:
-                flags.append('--resume')
+            os.environ['PC_SHARE_WORKBENCH_URL'] = '1'
+            args.begin_first = True
+            flags.append('--resume')
+            if args.run:
+                flags.extend(['--run',args.run])
         for flag in ('no_open', 'visual_only', 'pause'):
             if getattr(args, flag, False):
                 flags.append('--' + flag.replace('_', '-'))
@@ -443,7 +575,8 @@ def dispatch(args, runtime):
                 flags.extend(['--criterion', args.criterion])
         return curation(runtime, args.command, *flags, begin_first=getattr(args, 'begin_first', False))
     if args.command == 'live-moments':
-        start(runtime, False, ensure_scan=False, quiet=True)
+        if not guarded:
+            start(runtime, False, ensure_scan=False, quiet=True)
     if args.command == 'feedback':
         from feedback import main as review_feedback
         return review_feedback(runtime, args.args)
@@ -451,29 +584,33 @@ def dispatch(args, runtime):
         query = f'?tab={args.tab}' + (f'&media={args.media}' if args.media != 'all' and args.tab == 'curate' else '')
         start(runtime, not args.no_open, ensure_scan=True, query=query)
     elif args.command == 'event-plan':
-        start(runtime, False, ensure_scan=False, quiet=True)
+        if not guarded:
+            start(runtime, False, ensure_scan=False, quiet=True)
         extra = [os.fspath(args.batch.resolve())] if args.batch else []
         result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'event_desk.py'), *extra], cwd=runtime)
-        return reviewed(runtime, result) if args.batch else result
+        return reviewed(runtime, result) if not guarded and args.batch else result
     elif args.command == 'video-context':
-        start(runtime, False, ensure_scan=False, quiet=True)
+        if not guarded:
+            start(runtime, False, ensure_scan=False, quiet=True)
         extra = args.args
         if len(extra) >= 2 and extra[0] in ('apply', 'review-speech', 'review-live', 'overview', 'sound-submit') and not extra[1].startswith('-'):
             extra[1] = os.fspath(Path(extra[1]).resolve())
         result = subprocess.call([sys.executable, '-B', '-X', 'utf8', os.fspath(runtime / 'video_context.py'), *extra], cwd=runtime)
-        return reviewed(runtime, result) if extra and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') else result
+        return reviewed(runtime, result) if not guarded and extra and extra[0] in ('apply', 'review-speech', 'review-live', 'overview') else result
     elif args.command == 'video-grids':
-        start(runtime, False, ensure_scan=False, quiet=True)
+        if not guarded:
+            start(runtime, False, ensure_scan=False, quiet=True)
         mode = '--retention' if args.retention else '--discover' if args.discover else '--grids'
         return subprocess.call([sys.executable, '-B', os.fspath(runtime / 'video_review.py'), mode, *(args.extra or [])], cwd=runtime)
     elif args.command == 'video-review':
-        start(runtime, False, ensure_scan=False, quiet=True)
+        if not guarded:
+            start(runtime, False, ensure_scan=False, quiet=True)
         extra = [str(args.analysis_batch.resolve())] if args.analysis_batch else []
         result = subprocess.call([sys.executable, os.fspath(runtime / 'video_review.py'), *extra], cwd=runtime)
         url = service_url(runtime)
         if result == 0 and not args.no_open and url:
             webbrowser.open(url + '?tab=curate&media=videos')
-        return reviewed(runtime, result)
+        return result if guarded else reviewed(runtime, result)
     else:
         workflow = runtime / 'workflow.py'
         if not workflow.is_file():
@@ -482,7 +619,7 @@ def dispatch(args, runtime):
         if args.command == 'live-moments':
             extra = [str(args.number)] + (['--suggest', *args.suggest] if args.suggest else [])
         result = subprocess.call([sys.executable, os.fspath(workflow), args.command, *extra], cwd=runtime)
-        return reviewed(runtime, result) if args.command in ('apply-review', 'finish') else result
+        return reviewed(runtime, result) if not guarded and args.command in ('apply-review', 'finish') else result
     return 0
 
 
