@@ -151,7 +151,10 @@ def follow(runtime, timeout=0, expected=None):
     if not busy and state.get('status') == 'preparing':
         # The preparation owner holds this lock for its entire lifetime.
         result['next_action'] = dict(type='resume_interrupted_preparation')
-        result['instruction'] = 'Preparation lost its worker. Resume the same menu and scope using saved progress.'
+        result['instruction'] = 'Preparation lost its worker. Resume smart review with option 1 using saved progress.'
+    if not busy and state.get('scope') == 'photos':
+        result.update(completed=False, may_finish=False, next_action=dict(type='resume_smart_review'),
+                      instruction='Use option 1 to resume smart review with saved choices.')
     result.update(status=state.get('status', 'missing'), remaining=state.get('remaining', {}),
                   worker_busy=busy, timed_out=busy and timeout > 0)
     for key in ('scope','desk','audio'):
@@ -204,7 +207,7 @@ def next_batch(runtime, pending, key):
             if entry.get('id') in wanted:
                 cells.append(dict(number=n, id=entry['id']))
         if len(cells) != len(wanted) or {c['id'] for c in cells} != wanted:
-            raise ValueError('请核对未复核照片与网格索引。使用原菜单重新运行 curate 修复预览和网格，保留本轮进度。')
+            raise ValueError('请核对未复核照片与网格索引。使用选项 1重新运行 curate 修复预览和网格，保留本轮进度。')
         page = (cells[0]['number']-1)//16 + 1
         cells = [c for c in cells if c['number'] <= page*16]
         grid = folder / f'grid-{page:02d}.jpg'

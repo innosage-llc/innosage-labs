@@ -22,7 +22,7 @@ from platform_io import Path, file_lock, is_link, service_address
 
 HERE = vr.HERE
 STATE = HERE / 'curation-progress.json'
-ROUTES = {'all': '?tab=curate', 'photos': '?tab=curate&media=photos', 'videos': '?tab=curate&media=videos'}
+ROUTES = {'all': '?tab=curate'}
 LABELS = {
     'scan': '检查素材', 'poster': '生成封面', 'preview': '视频预览',
     'sound': '原声与画面线索', 'photos': 'AI 选照片', 'videos': 'AI 选视频',
@@ -181,7 +181,7 @@ def plan(s, data, view):
     scope = s['scope']
     media, extras = events.catalog(data) if data else ({}, {})
     photos = [p for p in data.get('items', []) if p['kind']=='photo'] if scope!='videos' else []
-    clips = (vr.mixed_sources(data) if data else view['items']) if scope!='photos' else []
+    clips = vr.mixed_sources(data) if data else view['items']
     screens = set(extras.get('screen', []))
     targets = {i['id'] for i in clips if i['id'] not in screens}
     pairs = list(context._pairs(data)) if photos else []
@@ -196,7 +196,7 @@ def inspect(s, final=False):
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
-    view = vr.read() if s['scope']!='photos' else {'items': [], 'groups': []}
+    view = vr.read()
     if not data and (view.get('status')!='review' or view.get('round')):
         raise ValueError('无法读取本轮选片记录。')
     photos, clips, targets, pairs, media = plan(s, data, view)
@@ -388,8 +388,6 @@ def live_progress(s):
 
 
 def direct_route(s):
-    if s['scope'] == 'photos':
-        return '?tab=curate&media=photos'
     if s['scope'] == 'videos' or (not s['counts'].get('photos') and
             (s['counts'].get('videos') or s['counts'].get('screen'))):
         return '?tab=curate&media=videos'
@@ -426,7 +424,7 @@ def acknowledge(state):
 def prepare(s, reveal=None):
     """Prepare local inputs once. The current assistant still authors the actual decisions."""
     standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
-    if standalone and (vr.PHOTO_STATE.exists() or s['scope']=='photos'):
+    if standalone and vr.PHOTO_STATE.exists():
         raise ValueError('请核对独立视频目录与照片工作区。')
     def meter(name,n,total,failed=0,note=''):
         step(s,name,n,total,'running',note,failed)
@@ -494,7 +492,7 @@ def prepare(s, reveal=None):
     if not live_progress(s):
         if reveal:
             s['revealed'] = bool(reveal(direct_route(s)))
-        if not standalone and s['scope']!='photos' and any(
+        if not standalone and any(
                 i['kind'] in ('video','live_attachment','video_unverified') for i in data['items']):
             import video_previews
             video_previews.main(progress=posters)
@@ -659,10 +657,6 @@ def show_review(s):
 def resume_review(s, no_open):
     """Called under both locks. Only reuse a review whose inputs still match."""
     prior = load()
-    # Resume an unfinished legacy photo run without adding standalone videos.
-    if (prior.get('scope') == 'photos' and prior.get('desk') == 'unified'
-            and prior.get('status') in ('preparing','review','checking','paused','blocked')):
-        s['scope'] = 'photos'
     if prior.get('independent_review') is True and prior.get('status')!='ready':
         s['independent_review'] = True
     same = (prior.get('desk','unified') in ('unified', 'events') and s['desk'] in ('unified', 'events')
@@ -699,6 +693,9 @@ def resume_review(s, no_open):
         return False
     if data['status'] not in vr.EDITABLE or data.get('errors'):
         raise ValueError('请先处理未完成的整理或扫描错误。')
+    # Retire the old claim and rebuild the full inventory under a fresh run ID.
+    if prior.get('scope') == 'photos' and prior.get('desk','unified') in ('unified','events'):
+        return False
     if not same and prior.get('status') in ('review','checking'):
         raise ValueError('另一个工作台仍在复核，请先完成或暂停该任务。')
     if prior.get('resume_preparation') or prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
@@ -784,6 +781,10 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                 print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                       next_action=dict(type='check_workspace'))))
                 return 0
+            if prior.get('scope') == 'photos' and command != 'curate':
+                if command == 'refresh':
+                    return 0
+                raise ValueError('请用选项 1 继续智能筛选，保留已有选择并检查全部素材。')
             if prior and requested(prior):
                 acknowledge(prior)
                 (HERE/'pause-request.json').unlink(missing_ok=True)
@@ -889,7 +890,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         if resume and standalone:
             raise ValueError('当前为独立视频工作台，请先核对原工作区。')
         desk = 'unified'
-        s=dict(run=secrets.token_hex(12), scope=scope, desk=desk, audio=audio, status='preparing',
+        s=dict(run=secrets.token_hex(12), scope='all', desk=desk, audio=audio, status='preparing',
                started=now, rows={}, counts={}, folder=HERE.parent.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
         step(s,'scan',0,0,'running')

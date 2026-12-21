@@ -116,7 +116,7 @@ addEventListener('DOMContentLoaded', () => {
   }, 'rh-action');
 
   function promptFor() {
-    const cmd = current?.scope === 'photos' ? '2' : '1';
+    const cmd = '1';
     const audio = current?.audio === false ? t('仅看画面，保持关闭原声分析。', ' Preserve visual-only mode.') : '';
     const review = current?.independent_review ? t(
       '本轮已确认重评。可复用预览与抽帧，待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。',

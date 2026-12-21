@@ -41,7 +41,7 @@ def status():
         # The CLI writes counts to an atomic snapshot. No new analysis on a GET.
         state = curation.load()
         rows = state.get('rows', {})
-        if state.get('scope') != 'photos' and state.get('status') in ('preparing','review','checking'):
+        if state.get('status') in ('preparing','review','checking'):
             for phase in ('preview', 'sound', 'videos'):
                 row = rows.get(phase, {})
                 if row.get('status') == 'running' or (phase == 'videos' and row.get('status') == 'waiting'):
@@ -64,7 +64,7 @@ def status():
         current = vr.preparation_progress()
         if current['active']:
             return dict(current, label='视频预览', phase='preview')
-        if state.get('status') in ('blocked','paused') and state.get('scope')!='photos' and any(
+        if state.get('status') in ('blocked','paused') and any(
                 rows.get(k,{}).get('status')=='error' for k in ('preview','sound','videos')):
             return dict(active=False, error='本轮有素材未能处理，已完成的结果已保留。')
         if _job:

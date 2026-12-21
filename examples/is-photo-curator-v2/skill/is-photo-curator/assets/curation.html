@@ -64,7 +64,7 @@ body{background:#f6f9f7;color:#192e23}
 (()=>{
  const ref=id=>document.getElementById(id);
  const run=new URLSearchParams(location.search).get('curating');
- const paths={all:'?tab=curate',photos:'?tab=curate&media=photos',videos:'?tab=curate&media=videos'};
+ const paths={all:'?tab=curate',photos:'?tab=curate',videos:'?tab=curate&media=videos'};
  const make=(kind,cls,text)=>{const e=document.createElement(kind);e.className=cls;e.textContent=text;return e};
  const estimate=secs=>secs<60?Math.max(5,Math.ceil(secs/5)*5)+' 秒':Math.ceil(secs/60)+' 分钟';
  const finished=r=>['ready','limited'].includes(r?.status);
@@ -75,8 +75,8 @@ body{background:#f6f9f7;color:#192e23}
  ref('pc-export').onclick=()=>window.pcDiagnostics.download();
  ref('pc-copy').onclick=async()=>{
    if(!lastSnapshot || lastSnapshot.run!==run || !/^[a-zA-Z0-9]{1,64}$/.test(run))return;
-   const prompt='$is-photo-curator 继续原文件夹的选片任务（轮次 '+run+'）。先用 curation-next --run '+run+' 核对，若轮次改变请停止，已核验则直接打开。'+
-     '沿用本轮范围和声音偏好，保留预览、转录和用户选择。仅在准备任务确实中断时用原菜单恢复。准备完成后执行 curation-step --run '+run+' --begin --follow 并逐批复核。等待超时请继续跟进，同一轮核验通过后再结束。不要重置。'+
+   const prompt=lastSnapshot.scope==='photos' ? '$is-photo-curator 1 请使用智能筛选继续当前文件夹，保留已有选择及声音偏好。' : '$is-photo-curator 继续原文件夹的选片任务（轮次 '+run+'）。先用 curation-next --run '+run+' 核对，若轮次改变请停止，已核验则直接打开。'+
+     '沿用本轮范围和声音偏好，保留预览、转录和用户选择。仅在准备任务确实中断时用选项 1 恢复。准备完成后执行 curation-step --run '+run+' --begin --follow 并逐批复核。等待超时请继续跟进，同一轮核验通过后再结束。不要重置。'+
      (lastSnapshot?.independent_review?'仅复用本轮已完成的判断。待办批次须重新查看证据、独立判断，不可沿用上轮判断文件。':'');
    try{
      await navigator.clipboard.writeText(prompt);

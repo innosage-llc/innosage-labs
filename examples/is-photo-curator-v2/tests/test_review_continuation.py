@@ -146,6 +146,18 @@ class ReviewContinuation(unittest.TestCase):
             self.assertTrue(second['task']['repeated'])
             self.assertEqual(second['task']['number'],1)
 
+            # Simulate an old photo-only run with a stale claim and no video count.
+            prior = json.loads(self.path.read_text())
+            prior.update(scope='photos')
+            prior['counts']['videos'] = 0
+            self.path.write_text(json.dumps(prior))
+            self.assertEqual(w.control.follow(self.runtime)['next_action']['type'], 'resume_smart_review')
+            smart, _ = self.launch('curate','--menu','1','--begin-first')
+            self.assertNotEqual(smart['run'], prior['run'])
+            state = json.loads(self.path.read_text())
+            self.assertEqual(state['scope'], 'all')
+            self.assertEqual(state['counts']['videos'], 1)
+
     @contextlib.contextmanager
     def local_server(self):
         w = self.w
@@ -169,14 +181,6 @@ class ReviewContinuation(unittest.TestCase):
                              encoding='utf-8',check=False,timeout=120)
         self.assertEqual(job.returncode, 0, job.stderr+job.stdout)
         return json.loads(job.stdout),job.stderr
-
-    def test_legacy_unfinished_resume_keeps_scope(self):
-        for status, expected in [('review','photos'),('ready','all')]:
-            state = dict(self.state, audio=True)
-            prior = dict(state, status=status, scope='photos')
-            with mock.patch.object(self.c, 'load', return_value=prior), mock.patch.object(self.c.vr, 'PHOTO_STATE', self.runtime/'missing'), mock.patch.object(self.c.vr, 'STATE', self.runtime/'missing-video'):
-                self.c.resume_review(state, True)
-            self.assertEqual(state['scope'], expected)
 
     def test_photo_menu_reaches_matching_verification(self):
         if sys.platform not in ('darwin','win32'):
