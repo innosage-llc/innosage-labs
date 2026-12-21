@@ -36,6 +36,8 @@ import { readableSpeakerTranscript } from './speakerTranscript';
 import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
 import { freeRecordingLimit, readFreeOperation, type FreeOperation, type LegacyFreeOperation } from './GatewayGuest';
+import { diagnosticApplies, snapshotHandoff, type HandoffDiagnostic, type HandoffSnapshot } from './handoffDiagnostic';
+import { HandoffDiagnosticButton } from './ui/HandoffDiagnosticButton';
 import { confirmRetranscription, InnoSageTranscriptAction, RetranscribeAction, SpeakerIdentificationNotice } from './ui/InnoSageTranscriptAction';
 import { KnownServiceFailure, readOperationWithDeadline, retrySavedHandoff, statusRecoveryMessage } from './operationRecovery';
 import { readSavedTranscriptEdit, type RecordingDocumentDestination } from './savedRecordingDocuments';
@@ -60,7 +62,7 @@ function allowSavedProRecovery(service: ServiceId) {
 function requireOriginalProSession(operation: ProOperation) {
   return allowSavedProRecovery(serviceForWorker(operation.workerURL));
 }
-type Job = { state: string; handoffUnconfirmed?: true; transcript?: string; speakerLabeling?: SpeakerResult };
+type Job = { state: string; handoffUnconfirmed?: true; localHandoffDiagnostic?: HandoffDiagnostic; transcript?: string; speakerLabeling?: SpeakerResult };
 type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
 type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true };
 const stateLabels: Record<string, string> = {
@@ -139,6 +141,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const submission = useRef<AbortController | null>(null);
   const [identifySpeakers, setIdentifySpeakers] = useState(false);
   const [job, setJob] = useState<Job>();
+  const [handoffSnapshot, setHandoffSnapshot] = useState<HandoffSnapshot>();
   const [{ text, tone, observedStatus }, setFeedback] = useState<{
     text: string; tone: 'info' | 'error' | 'success'; observedStatus?: ObservedStatus;
   }>({
@@ -253,6 +256,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   useEffect(() => {
     const lifetime = new AbortController();
     restoreLifetime.current = lifetime;
+    setHandoffSnapshot(undefined);
     let active = true;
     async function restore() {
       if (!canAccessRecording()) return;
@@ -435,6 +439,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     assertRecordingAvailable();
     const lifetime = restoreLifetime.current?.signal;
     if (paid && requireOriginalProSession(paid)) await assertSavedProBinding(paid, signal);
+    const { localHandoffDiagnostic, ...ordinaryResult } = result;
+    setHandoffSnapshot(snapshotHandoff({ recording: recording.name, service, operation: paid }, localHandoffDiagnostic));
+    result = ordinaryResult; // The reference belongs only to the selected failure UI.
     if (result.state === 'COMPLETED') {
       result = { ...result, speakerLabeling: completedSpeakerOutcome((paid ?? free)?.identifySpeakers === true, result.speakerLabeling) };
     }
@@ -1322,6 +1329,11 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             confirmRestart={operationEnded && (stagingInterviewBridge || (sameOperationRecovery && !!paidOperation))}
             handoffUnconfirmed={job?.handoffUnconfirmed === true}
             checkedMessage={checkedMessage}
+            handoffDiagnostic={job?.handoffUnconfirmed && !publicStore && !stagingInterviewBridge && paidOperation &&
+              diagnosticApplies(handoffSnapshot, { recording: recording.name, service, operation: paidOperation })
+              ? <HandoffDiagnosticButton key={JSON.stringify([operationKey, service, paidOperation.id,
+                paidOperation.workerURL, paidOperation.accountScope, paidOperation.identifySpeakers, paidOperation.sourceBytes])}
+                diagnostic={handoffSnapshot.diagnostic} /> : undefined}
             onUsePro={value => { setUsePro(value); setProDenied(false); setMessage(''); }}
             onIdentifySpeakers={setIdentifySpeakers}
             onRetryService={retryService}

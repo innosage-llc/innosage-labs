@@ -119,6 +119,7 @@ type Props = {
   confirmRestart?: boolean;
   handoffUnconfirmed: boolean;
   checkedMessage?: string;
+  handoffDiagnostic?: ReactNode;
   onUsePro(value: boolean): void;
   onIdentifySpeakers(value: boolean): void;
   onRetryService(): void;
@@ -133,7 +134,7 @@ export function InnoSageTranscriptAction({
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
   retryingRecovery, onRetryRecovery, confirmRestart,
-  handoffUnconfirmed, checkedMessage, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
+  handoffUnconfirmed, checkedMessage, handoffDiagnostic, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
   const body = { ...typography.body, color: palette.text };
@@ -270,6 +271,7 @@ export function InnoSageTranscriptAction({
             disabled={checkingStatus || retryingRecovery} onPress={onRetryRecovery} /> : null}
           <ActionButton title="Check status" variant={offerRecovery ? 'text' : 'tonal'}
             disabled={checkingStatus || retryingRecovery} onPress={onCheckStatus} />
+          {handoffUnconfirmed ? handoffDiagnostic : null}
         </View>
       ) : canUpload ? (
         <PrimaryAction title={uploadTitle} variant="primary" onPress={confirmRestart ? () => confirmRecorderAction(

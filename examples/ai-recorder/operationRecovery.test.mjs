@@ -157,6 +157,7 @@ test('remote cleanup neither delays completion nor replaces a saved-revision war
     persistResult: async result => { order.push('persist'); message = revisionWarning; return result; },
     clientForOperation: () => ({ cleanup: () => { order.push('cleanup'); return serviceCleanup.promise; } }),
     completedSpeakerOutcome: () => undefined,
+    service: 'staging', snapshotHandoff: () => undefined, setHandoffSnapshot: () => {},
     setMessage: value => { message = value; },
     setCleanupRetryNeeded: value => { cleanupRetryNeeded = value; },
     readOperationWithDeadline: (request, signal) => readOperationWithDeadline(request, signal, 5),
