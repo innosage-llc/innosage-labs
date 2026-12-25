@@ -110,6 +110,9 @@ def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
             exit_code = 1
         else:
             norm, detail = outcomes.get(check, ('missing', 'check did not execute'))
+            if norm == 'skipped':
+                norm = 'blocked'
+                detail = f'implemented check skipped at runtime: {detail}'
             if norm in ('failed', 'missing', 'blocked'):
                 exit_code = 1
         counts[norm] += 1

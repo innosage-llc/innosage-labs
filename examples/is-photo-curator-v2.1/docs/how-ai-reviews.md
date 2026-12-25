@@ -69,7 +69,7 @@ During the exact same fixture run, our automated test suite intentionally submit
 | Using an unknown quality tag | Blocked — only the 6 controlled `QUALITY` tags are accepted. |
 | Finishing before checking groups & boundaries | Blocked — group coherence and scene separations must be verified first. |
 | Cutting a spoken sentence in half (`4.2s–5.0s` vs. `4.2s–6.2s`) | Blocked — speech picks must preserve the complete spoken sentence. |
-| Citing a video highlight without real frame/detail evidence | Blocked — visual claims must reference verified local frames. |
+| Citing fewer than 3 sequential frames for a video motion excerpt | Blocked — motion/action excerpts must cite at least three ordered stages from verified local frames. |
 | Splitting every single photo/video into its own event | Blocked — boundary checks flag over-splitting before saving the event map. |
 | Replaying a stale verification receipt | Blocked — each batch requires fresh verification tied to current evidence. |
 

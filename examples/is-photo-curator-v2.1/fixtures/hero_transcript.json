@@ -200,9 +200,9 @@
       "id": "under_evidenced_motion_highlight",
       "promise": "PC-06",
       "stage": "video",
-      "title": "Video highlight or motion pick lacks 3-frame / detail evidence",
-      "title_zh": "视频高光或动作精选缺少三帧/高清依据",
-      "expected_error_substring": "高清画面编号无效"
+      "title": "Video motion excerpt cites fewer than 3 sequential frames",
+      "title_zh": "视频动作精选缺少至少三个连续阶段画面",
+      "expected_error_substring": "至少三个连续阶段"
     },
     {
       "id": "oversplit_single_item_events",

@@ -54,7 +54,7 @@
       "fixture": "hero-fixture",
       "tier": "tier1-deterministic",
       "platforms": ["macos", "windows"],
-      "positive_check": "tests.test_v2_1_rubric_and_guides.RubricAndGuidesTest.test_photo_observations_persist_validate_and_stay_backward_compatible",
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_pc_g03_quality_parity_and_runtime_sha256",
       "negative_gates": [
         "invalid_quality_observation",
         "observations_on_null_keep",
@@ -189,7 +189,7 @@
       "fixture": "hero-fixture",
       "tier": "tier1-deterministic",
       "platforms": ["macos", "windows"],
-      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_hero_fixture_golden_replay_and_storage_contract",
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_pc_07_events_gps_boundaries_and_recheck",
       "negative_gates": [
         "oversplit_single_item_events"
       ],

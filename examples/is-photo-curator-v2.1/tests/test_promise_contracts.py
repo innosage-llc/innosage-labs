@@ -9,6 +9,7 @@ Validates:
 """
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -152,7 +153,51 @@ class PromiseContractsTest(unittest.TestCase):
         self.assertEqual(set(rejected), expected_ids)
         for gate_id, row in rejected.items():
             self.assertTrue(row['rejected'], f'Adversarial gate not rejected: {gate_id}')
+            self.assertTrue(row['state_unchanged'], f'Adversarial gate did not verify state invariance: {gate_id}')
             self.assertTrue(row['error'].strip(), f'Empty rejection error for {gate_id}')
+
+    def test_pc_g03_quality_parity_and_runtime_sha256(self):
+        """Proves PC-G03 completely: QUALITY docs/shape/validation parity AND exact runtime.sha256 match."""
+        from test_v2_1_rubric_and_guides import RubricAndGuidesTest
+        from test_v2_setup_and_manifest import TestV2SetupAndManifest
+
+        RubricAndGuidesTest('test_photo_criteria_and_quality_tags_documented_and_exposed').test_photo_criteria_and_quality_tags_documented_and_exposed()
+        RubricAndGuidesTest('test_photo_observations_persist_validate_and_stay_backward_compatible').test_photo_observations_persist_validate_and_stay_backward_compatible()
+        TestV2SetupAndManifest('test_runtime_sha256_matches_all_assets_and_scripts').test_runtime_sha256_matches_all_assets_and_scripts()
+
+    def test_pc_07_events_gps_boundaries_and_recheck(self):
+        """Proves PC-07 completely: Day->Event->Scene->Moment, >1 km GPS split, daily:true, screenshot exclusion, boundary checks, and 2nd-pass short-clip recheck."""
+        result = self._get_hero_result()
+        ev = result['verify_summary']['events']
+        self.assertGreater(ev['gps_cluster_separation_km'], 2.0)
+        self.assertEqual(ev['event_count'], 3)
+        self.assertEqual(ev['daily_snapshot_count'], 1)
+        self.assertTrue(ev['screenshot_excluded'])
+        rejected = {row['id']: row for row in result['gate_receipts']['rejected_adversarial_gates']}
+        self.assertIn('oversplit_single_item_events', rejected)
+        self.assertTrue(rejected['oversplit_single_item_events']['rejected'])
+
+        # Deterministic 2nd-pass short-clip recheck contract: requires reuse_events=True and matching recheck_token.
+        scripts_dir = str(SKILL_DIR / 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import curation_batch as batch
+        fields = {
+            'candidates': [{'id': 'clip01', 'sha': 'c' * 64, 'day': '2026-10-05', 'time': '09:26:00'}],
+            'recheck': 'tok1234567890abc',
+            'existing': [{'title': '上午公园', 'summary': '散步', 'idea': '公园', 'scenes': [{'title': '草坪', 'ids': ['p1'], 'advice': '看表情'}]}],
+            'prior_groups': [],
+        }
+        with self.assertRaisesRegex(ValueError, 'recheck_token'):
+            batch.bind_clips({'reuse_events': True, 'recheck_token': 'wrong-token', 'links': []}, fields, set())
+        valid_recheck = {
+            'reuse_events': True,
+            'recheck_token': 'tok1234567890abc',
+            'links': [{'event': 1, 'candidate': 1, 'title': '公园短片', 'advice': '同场景草坪挥手'}],
+        }
+        batch.bind_clips(valid_recheck, fields, set())
+        self.assertEqual(len(valid_recheck['events'][0]['related']), 1)
+        self.assertEqual(valid_recheck['events'][0]['related'][0]['id'], 'clip01')
 
     def test_doc_evidence_freshness_and_privacy_redaction(self):
         import generate_evidence
@@ -262,6 +307,53 @@ class PromiseContractsTest(unittest.TestCase):
             self.assertFalse(health_bad['all_implemented_passed'])
             self.assertEqual(health_bad['summary']['missing'], 1)
             self.assertEqual(health_bad['promises'][0]['status'], 'missing')
+
+            # Case C: Failing unittest -> 'failed' + exit 1; runtime-skipped implemented check -> 'blocked' + exit 1!
+            helper_mod_path = tdir / 'synthetic_health_cases.py'
+            helper_mod_path.write_text(
+                'import unittest\n'
+                'class SyntheticHealthCases(unittest.TestCase):\n'
+                '    def test_deliberate_failure(self):\n'
+                '        self.fail("intentional contract failure")\n'
+                '    def test_deliberate_skip(self):\n'
+                '        self.skipTest("missing optional host dependency")\n',
+                encoding='utf-8',
+            )
+            fail_skip_reg = tdir / 'fail-skip-registry.json'
+            fail_skip_out = tdir / 'fail-skip-health.json'
+            fail_skip_reg.write_text(json.dumps({
+                'schema_version': 1,
+                'product': 'is-photo-curator-v2.1',
+                'rubric_version': 'curation-v3',
+                'promises': [
+                    {
+                        'id': 'PC-FAIL',
+                        'tier': 'tier1-deterministic',
+                        'status': 'implemented',
+                        'positive_check': 'synthetic_health_cases.SyntheticHealthCases.test_deliberate_failure',
+                    },
+                    {
+                        'id': 'PC-SKIP',
+                        'tier': 'tier1-deterministic',
+                        'status': 'implemented',
+                        'positive_check': 'synthetic_health_cases.SyntheticHealthCases.test_deliberate_skip',
+                    },
+                ],
+            }), encoding='utf-8')
+            env = dict(os.environ, PYTHONPATH=str(tdir) + (os.pathsep + os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else ''))
+            res_c = subprocess.run(
+                [sys.executable, '-B', str(HELPER_SCRIPTS_DIR / 'run_promise_health.py'),
+                 '--registry', str(fail_skip_reg), '--out', str(fail_skip_out), '--quiet'],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertEqual(res_c.returncode, 1)
+            health_c = json.loads(fail_skip_out.read_text(encoding='utf-8'))
+            self.assertFalse(health_c['all_implemented_passed'])
+            self.assertEqual(health_c['summary']['failed'], 1)
+            self.assertEqual(health_c['summary']['blocked'], 1)
+            by_id = {row['id']: row for row in health_c['promises']}
+            self.assertEqual(by_id['PC-FAIL']['status'], 'failed')
+            self.assertEqual(by_id['PC-SKIP']['status'], 'blocked')
 
 
 if __name__ == '__main__':

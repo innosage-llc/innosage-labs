@@ -1,6 +1,6 @@
-# Photo Curator v2 — Frequently Asked Questions (FAQ)
+# Photo Curator v2.1 — Frequently Asked Questions (FAQ)
 
-[Back to Photo Curator v2](../README.md) · [简体中文](faq.zh-CN.md)
+[Back to Photo Curator v2.1](../README.md) · [简体中文](faq.zh-CN.md)
 
 Practical answers on **curation speed & model selection**, **workbench workflow**, **Apple Live Photos & videos**, and **file safety & privacy**.
 
@@ -40,18 +40,9 @@ Refreshing the workbench or changing models cannot restart an ended conversation
 
 ---
 
-### Q4. How does Photo Curator v2 minimize agent round-trips?
+### Q4. How does Photo Curator v2.1 guide AI to make high-quality suggestions?
 
-`curation-submit` accepts decisions JSON directly on standard input via `-` (or `--stdin`), paired with `--begin-next`:
-
-```bash
-python3 -B scripts/workspace.py --root "<FOLDER>" \
-  curation-submit --run "<RUN>" --batch 1 - --begin-next <<'JSON'
-{"decisions":[...]}
-JSON
-```
-
-This collapses `write_file(b1.json)` + `run_command(curation-submit ...)` into **one tool turn**, reducing every photo and video batch from **3 LLM turns → 2 LLM turns (~33% faster across every model)** with zero loss in accuracy.
+Photo Curator v2.1 runs a 4-stage pipeline: **Local Prep (0 tokens) → Guided Batches → Shared Editorial Rubric (`curation-v3`) → Python Verification Gates**. Local Python renders numbered contact sheets, video frames, and optional on-device sound cues, then validates photo coverage, controlled `QUALITY` tags, 3-frame video highlights, complete spoken sentences, and event boundaries before unlocking the workbench — while keeping originals untouched. Read [How AI Reviews Your Folder (with real runtime evidence)](how-ai-reviews.md).
 
 ---
 

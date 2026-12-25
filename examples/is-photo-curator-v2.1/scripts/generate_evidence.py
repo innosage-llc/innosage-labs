@@ -280,11 +280,23 @@ def run_hero_replay(out_evidence_dir: Path | None = None):
 
             gate_receipts = {'passed_stages': [], 'rejected_adversarial_gates': []}
 
+            def _state_snapshot():
+                snap = {}
+                for fname in ('scan-v5.json', 'video-review.json', 'events.json', 'event-map.json', 'review.json'):
+                    p = runtime / fname
+                    snap[fname] = _sha256_file(p) if p.is_file() else None
+                return snap
+
             def record_adversarial(gate_id: str, fn):
                 spec = adversarial_defs[gate_id]
+                before_snap = _state_snapshot()
                 try:
                     fn()
                 except (ValueError, RuntimeError) as exc:
+                    after_snap = _state_snapshot()
+                    assert before_snap == after_snap, (
+                        f'Adversarial gate {gate_id!r} mutated disk state on rejection: {before_snap} != {after_snap}'
+                    )
                     msg = _redact_text(str(exc), root, runtime)
                     expected = spec['expected_error_substring']
                     if expected not in msg:
@@ -298,6 +310,7 @@ def run_hero_replay(out_evidence_dir: Path | None = None):
                         'title': spec['title'],
                         'title_zh': spec['title_zh'],
                         'rejected': True,
+                        'state_unchanged': True,
                         'error': msg,
                     })
                     return msg
@@ -502,20 +515,23 @@ def run_hero_replay(out_evidence_dir: Path | None = None):
                         lambda st: _inspect_pending(mods, st),
                     ))
 
-                    # Adversarial 5: under_evidenced_motion_highlight (bogus detail_id + <3 frames)
+                    # Adversarial 5: under_evidenced_motion_highlight (real detail_id + real frame, but <3 frames for motion:True)
+                    assert ev.get('detail_id'), 'Expected prepared detail_id for VID_0010.mp4'
+                    adv_dframes = [f for f in ev.get('detail_frames', []) if 4.0 <= f['at'] < 7.0]
+                    assert len(adv_dframes) >= 1, 'Expected at least 1 detail frame inside [4.0, 7.0) for VID_0010.mp4'
                     under_payload = {
                         'decision': {
                             'recommendation': 'keep', 'event': vspec['event'],
                             'reason': vspec['reason'], 'highlight': None,
-                            'highlight_note': 'Testing detail gate',
+                            'highlight_note': 'Testing 3-frame motion gate',
                         },
                         'selection': {
-                            'retention': {'mode': 'excerpts', 'reason': 'Missing detail evidence'},
+                            'retention': {'mode': 'excerpts', 'reason': 'Under-evidenced motion pick'},
                             'picks': [{
                                 'at': 4.0, 'end': 7.0, 'kind': 'narrative',
-                                'sources': ['visual'], 'detail': 'fake-detail-id',
-                                'frames': ['F1'], 'motion': True,
-                                'reason': '缺少三帧与真实高清证据', 'use': '测试',
+                                'sources': ['visual'], 'detail': ev['detail_id'],
+                                'frames': [adv_dframes[0]['id']], 'motion': True,
+                                'reason': '仅引用 1 帧的高光动作精选', 'use': '测试',
                             }],
                         },
                         'overview': {
