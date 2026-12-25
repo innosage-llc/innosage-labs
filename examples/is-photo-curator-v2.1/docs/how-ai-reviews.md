@@ -73,6 +73,26 @@ During the exact same fixture run, our automated test suite intentionally submit
 | Splitting every single photo/video into its own event | Blocked — boundary checks flag over-splitting before saving the event map. |
 | Replaying a stale verification receipt | Blocked — each batch requires fresh verification tied to current evidence. |
 
+### Real workbench runtime proof (`本轮核验摘要` & `帮助` drawer)
+After verification completes, the workbench stays calm and uncluttered. A compact collapsible **`本轮核验摘要`** bar sits beside the timing report, and **`帮助` → `AI 是如何给出这些建议的？`** summarizes the 4 stages alongside the live folder's verified counts:
+
+![Unified workbench Events view with collapsed 本轮核验摘要](evidence/hero/workbench-events.png)
+
+![Expanded 本轮核验摘要 and Help drawer showing the 4 stages and live folder counts](evidence/hero/workbench-verify-summary.png)
+
+### Try It Yourself in Two Safe Modes
+Generate the same synthetic **"Sunny Park & Birthday"** fixture in a disposable folder (never touching your photos or repository files):
+
+- **0-token instant preview** (opens the pre-verified workbench directly):
+  ```bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode preview
+  ```
+- **Live trial folder** (generates clean raw media with no `.photo-curator/` state and prints a ready-to-paste `$is-photo-curator 1` prompt):
+  ```bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode live
+  ```
+*(From a repository checkout, run the same command against `examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspace.py`.)*
+
 ---
 
 ## 4. Honest Boundaries
@@ -86,5 +106,5 @@ During the exact same fixture run, our automated test suite intentionally submit
 The evidence above is generated automatically from code and verified on every CI run (0 LLM tokens):
 - Promise catalog & 4-stage flow: [promises/registry.json](../promises/registry.json) · [promises/journeys.json](../promises/journeys.json)
 - Deterministic fixture & transcript: [fixtures/hero_generator.py](../fixtures/hero_generator.py) · [fixtures/hero_transcript.json](../fixtures/hero_transcript.json)
-- Executable Tier 1 contracts & health runner: [tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [scripts/run_promise_health.py](../scripts/run_promise_health.py)
+- Executable Tier 1 & Tier 2 contracts and health runner: [tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [tests/test_v2_ui_promises.cjs](../tests/test_v2_ui_promises.cjs) · [scripts/run_promise_health.py](../scripts/run_promise_health.py) (`--include-ui` for headless browser verification)
 - Provenance ledger & user journeys: [evidence/hero/ledger.json](evidence/hero/ledger.json) · [product-promises.md](product-promises.md)

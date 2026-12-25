@@ -73,6 +73,26 @@ Photo Curator 不会把整个文件夹丢给 AI 凭感觉「挑几张好看的�
 | 把每张照片/视频各拆成一个独立事件 | 拒绝——活动边界校验拦截过度拆分并要求合并或说明依据。 |
 | 重放过期或伪造的复核凭证 | 拒绝——每批提交必须绑定当前批次的实时核验状态。 |
 
+### 选片台里的实时核验摘要（`本轮核验摘要` 与 `帮助` 抽屉）
+复核通过后，主画布依然保持干净清爽：紧凑可折叠的 **`本轮核验摘要`** 位于用时报告下方（默认折叠），点击 **`帮助` → `AI 是如何给出这些建议的？`** 即可随时查看四阶段机制与当前文件夹的实时核验计数：
+
+![按事件视图与默认折叠的本轮核验摘要](evidence/hero/workbench-events.png)
+
+![展开本轮核验摘要并打开帮助抽屉中的四阶段说明与实时核验记录](evidence/hero/workbench-verify-summary.png)
+
+### 两种安全试用模式（不碰你的真实相册）
+你可以随时在临时目录一键生成这份「阳光公园与生日」合成示例素材（绝不写入仓库或改动你的个人照片）：
+
+- **零 Token 立即预览**（直接生成已核验的示例工作台并在浏览器打开）：
+  ```bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode preview
+  ```
+- **真实对话试跑**（仅生成干净的原始示例素材、不含 `.photo-curator/` 状态，并打印可直接粘贴给 AI 助手的 `$is-photo-curator 1` 试跑指令）：
+  ```bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode live
+  ```
+*（如果在仓库克隆目录运行，将脚本路径换成 `examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspace.py` 即可。）*
+
 ---
 
 ## 4. 诚实的边界说明
@@ -86,5 +106,5 @@ Photo Curator 不会把整个文件夹丢给 AI 凭感觉「挑几张好看的�
 以上运行时证据全部由代码自动生成并在 CI 中零 Token 回归校验：
 - 产品承诺注册表与四阶段流图：[promises/registry.json](../promises/registry.json) · [promises/journeys.json](../promises/journeys.json)
 - 确定性示例生成器与回放脚本：[fixtures/hero_generator.py](../fixtures/hero_generator.py) · [fixtures/hero_transcript.json](../fixtures/hero_transcript.json)
-- Tier 1 可执行合同测试与健康检查：[tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [scripts/run_promise_health.py](../scripts/run_promise_health.py)
+- Tier 1 与 Tier 2 可执行合同测试与健康检查：[tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [tests/test_v2_ui_promises.cjs](../tests/test_v2_ui_promises.cjs) · [scripts/run_promise_health.py](../scripts/run_promise_health.py)（加 `--include-ui` 可运行无头浏览器核验）
 - 证据溯源账本与产品承诺：[evidence/hero/ledger.json](evidence/hero/ledger.json) · [product-promises.md](product-promises.md)

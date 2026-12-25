@@ -29,7 +29,9 @@ body{background:#f6f9f7;color:#192e23}
 #prep :is(.error,.limited) :is(.state,.symbol),#prep #notice{color:#945114}
 #prep :is(.error,.limited) .symbol{border-color:#ddaf72}
 #prep #notice:not(:empty){margin:10px 0 0}
-#prep #caption{margin:14px 4px}
+#prep #caption{margin:14px 4px 4px}
+#prep #why-note{margin:0 4px 12px;color:#3d6550;font-size:13px;line-height:1.5}
+#prep #why-note:empty{display:none}
 @keyframes rotate{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#prep .running .symbol{animation:none}}
 @media(max-width:465px){#prep li{font-size:14px;column-gap:6px}#prep .state{font-size:12px}#prep #percent{font-size:19px}#prep p{font-size:13px}}
@@ -58,6 +60,7 @@ body{background:#f6f9f7;color:#192e23}
   </div>
  </div>
  <p id="caption">完成后自动打开选片台，原件留在原位。</p>
+ <p id="why-note" role="status"></p>
 </main>
 <script src="activity.js"></script>
 <script>
@@ -256,6 +259,14 @@ body{background:#f6f9f7;color:#192e23}
   ref('notice').textContent=hold&&r.preview?.failed?'有 '+r.preview.failed+' 条视频预览失败，原件已保留，请回到对话核对。':
     s.status==='paused'?'已暂停分析。打开「帮助」继续、换模型或重新开始。':hold?'请回到对话查看原因。':reading&&!recovery&&stale&&!reviewing?'长视频可能需要更多时间，无需刷新。':
      Object.keys(s.audio_gaps||{}).some(k=>k.startsWith('speech_'))?'部分对白未能识别，可在选片台回听。':r.poster?.failed?'部分封面未生成，请在选片台核对。':'';
+  const why=checks?'为什么要做这一步：二次核对相似照片分组与相邻场景分界，防止连拍被拆散或不同场景误合。':
+    busy(r.events)?'为什么要做这一步：核对日期、地点与场景分界，避免把同一活动拆碎，同时把截图留在「其他」。':
+    s.status==='checking'?'为什么要做这一步：本机程序正在核验全部项目无遗漏，通过后再开放编辑。':
+    reading?'为什么要做这一步：先在本地扫描指纹、配对实况并生成缩略图（零 Token），绝不改动原件。':
+    checkingLive?'为什么要做这一步：比对实况照片动态瞬间与本机原声线索，原件始终保持原样。':
+    busy(r.videos)||checkingVideo?'为什么要做这一步：高光需核验前后变化三帧，对白保留完整句子，无声静景不会被误删。':
+    busy(r.photos)?'为什么要做这一步：按编号拼图逐张比对清晰度、表情与同场景连拍，避免漏看或误删。':'';
+  if(ref('why-note'))ref('why-note').textContent=why;
   if(complete&&Object.prototype.hasOwnProperty.call(paths,s.scope)){
     stopped=true;
     const open=id=>location.replace(location.pathname+paths[s.scope]+(id?'&focus='+encodeURIComponent(id):''));

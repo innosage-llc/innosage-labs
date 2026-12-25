@@ -6,6 +6,11 @@
 3. **Shared Editorial Rubric (`curation-v3`):** Applies the closest-alternative test and 6 controlled `QUALITY` tags for photos, 9-frame Best Moment for Live Photos, 3-frame `before → change → outcome` + full-sentence speech for videos (silence never discards), and `Day → Event → Scene → Moment` grouping.
 4. **Python Guardrails:** Blocks skipped photos, unknown quality tags, unverified group/boundary checks, cut-off spoken sentences, under-evidenced highlights, and over-split events before unlocking the workbench — originals stay untouched.
 
+### Safe Two-Mode Sample Try-It-Out (Disposable Temp Folder)
+- **0-token pre-verified workbench preview:** `python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode preview`
+- **Clean raw media for a live `$is-photo-curator 1` trial:** `python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode live`
+- Inside any reviewed workbench, expand **`本轮核验摘要`** or open **`帮助` → `AI 是如何给出这些建议的？`** to inspect the 4-stage flow and live per-folder verification counts.
+
 ## What v2.1 Simplifies vs. v1
 - **Single Unified Workbench**: Eliminates v1's separate Classic, Split, and Event Beta desks, redundant video review page (`video-review.js`), and cross-desk mode switching.
 - **Orthogonal Lenses × Filters**: Combine `[ 按事件 | 相似与重复 | 按时间 ]` with `[ 全部 | 照片 | 视频 | 其他 ]` and `[ 保留 | 待淘汰 | 待复核 ]` — including inside any Single Event Detail.
@@ -27,6 +32,8 @@ Use the [PowerShell launcher](platforms.md) and [audio choices](video-context.md
 
 ## Automated Test Suite (`examples/is-photo-curator-v2.1/tests/`)
 - `test_promise_contracts.py`: Deterministic Tier 1 executable product-promise suite (`promises/registry.json`, `promises/journeys.json`, end-to-end Hero Fixture golden replay under `.photo-curator/v2.1/`, 7 adversarial negative gates, evidence ledger freshness + privacy redaction, and `run_promise_health.py`).
+- `test_v2_1_sample_and_summary.py`: Disposable `workspace.py sample --mode preview|live` isolation, `/workbench` & `/review-help` read-only `review_summary` schema + privacy redaction, and installed-skill `sample` smoke test.
+- `test_v2_ui_promises.cjs`: Tier 2 Playwright browser promise spec (`PC-10`, run directly or via `run_promise_health.py --include-ui`) verifying zero console/network errors, `本轮核验摘要`, `帮助` drawer 4-stage explanation + live counts, Hero video visibility, and zero privacy/protocol leaks.
 - `test_v2_1_storage_contract.py`: Single-root `.photo-curator/` + `.photo-curator/v2.1/` storage contract, 4-state v1/v2 transitions, launcher upgrade, sibling slot isolation, and loud future-schema rejection.
 - `test_v2_1_rubric_and_guides.py`: Shared `curation-v3` rubric + `quiet-sequences.png`, `QUALITY` observation parity, and reference guide completeness.
 - `test_v2_workbench.py`: Unified `/workbench` API, orthogonal lens/media/status model, EXIF/ISO6709 GPS extraction & >1 km event splitting, 3-pass Apple Live Photo pairing (stream tags, `IMG_1234`+`IMG_E1234` shared-UUID pairs, double-stripped timestamp-corroborated `JPG+MP4`, orphan promotion, `.AAE` sidecars), always-live `精选素材库` (including Live badges & playback), soft `已查看 ✓` pacing, inline `标为独立视频` + `设置归属`, and legacy `.photo-curator` active round guard.

@@ -215,6 +215,11 @@ def build_workbench_payload():
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
+    import review_help
+    review_summary = review_help.build_review_summary(
+        state_data=state_data, video_view=video_desk, desk=desk,
+    )
+
     return {
         'folder': folder,
         'status': state_data.get('status', 'awaiting_visual_review'),
@@ -239,6 +244,7 @@ def build_workbench_payload():
         'token': desk.get('token', ''),
         'curating': curating,
         'report': report,
+        'review_summary': review_summary,
         'analysis': {
             'complete': bool(state_data.get('analysis_complete')),
             'strength': state_data.get('review_strength') or state_data.get('desired_strength', 'smart'),

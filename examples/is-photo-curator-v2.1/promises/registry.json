@@ -240,19 +240,26 @@
     {
       "id": "PC-10",
       "category": "interactive-workbench-ui",
-      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer directly in the browser with verified accessibility.",
-      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉，通过无障碍核验。",
+      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer and verification summary directly in the browser without privacy leaks or protocol jargon.",
+      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉与本轮核验摘要，无隐私路径泄露或内部协议术语。",
       "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/workbench.js",
       "fixture": "hero-fixture",
       "tier": "tier2-ui",
       "platforms": ["macos", "windows"],
-      "positive_check": null,
+      "positive_check": "tests/test_v2_ui_promises.cjs",
       "negative_gates": [
-        "try_it_out_mutates_repo_files"
+        "try_it_out_mutates_repo_files",
+        "private_path_or_token_leak_in_ui",
+        "protocol_jargon_in_ui"
       ],
-      "doc_evidence": ["docs/how-ai-reviews.md"],
-      "status": "planned-m4",
-      "last_known_risk": "Scheduled for M4 (#364) with interactive try-it-out preview and browser verification."
+      "doc_evidence": [
+        "docs/how-ai-reviews.md",
+        "docs/how-ai-reviews.zh-CN.md",
+        "docs/evidence/hero/workbench-events.png",
+        "docs/evidence/hero/workbench-verify-summary.png"
+      ],
+      "status": "implemented",
+      "last_known_risk": "Verified locally via macOS headless Chrome/Playwright (--include-ui); native Windows browser pass deferred to cross-platform release acceptance."
     },
     {
       "id": "PC-11",

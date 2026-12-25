@@ -68,10 +68,14 @@ class PromiseContractsTest(unittest.TestCase):
             self.assertTrue(entry['promise'].strip())
             self.assertTrue(entry['promise_zh'].strip())
             if entry['status'] == 'implemented':
-                self.assertEqual(entry['tier'], 'tier1-deterministic')
+                self.assertIn(entry['tier'], {'tier1-deterministic', 'tier2-ui'})
                 self.assertIsInstance(entry['positive_check'], str)
-                loaded = run_promise_health._resolve_test_case(entry['positive_check'])
-                self.assertIsNotNone(loaded, f'Unresolvable positive_check for {entry["id"]}: {entry["positive_check"]}')
+                if entry['tier'] == 'tier1-deterministic':
+                    loaded = run_promise_health._resolve_test_case(entry['positive_check'])
+                    self.assertIsNotNone(loaded, f'Unresolvable positive_check for {entry["id"]}: {entry["positive_check"]}')
+                else:
+                    ui_script = EXAMPLE_DIR / entry['positive_check']
+                    self.assertTrue(ui_script.is_file(), f'Missing Tier 2 UI check script: {entry["positive_check"]}')
 
         for expected_id in ('PC-G01', 'PC-G02', 'PC-G03', 'PC-01', 'PC-04', 'PC-05', 'PC-06', 'PC-07', 'PC-08', 'PC-09', 'PC-10', 'PC-11'):
             self.assertIn(expected_id, seen_ids)
@@ -206,19 +210,32 @@ class PromiseContractsTest(unittest.TestCase):
         self.assertTrue(ledger_path.is_file(), 'Missing docs/evidence/hero/ledger.json')
         ledger = json.loads(ledger_path.read_text(encoding='utf-8'))
 
-        # 1. Structural provenance freshness (SHA-256 of generator, transcript, runtime manifest, registry)
+        # 1. Structural provenance freshness (SHA-256 of hero_sample, generator, transcript, runtime manifest, registry)
         prov = ledger['provenance']
+        self.assertEqual(prov['hero_sample_sha256'], _sha256(SKILL_DIR / 'scripts' / 'hero_sample.py'))
         self.assertEqual(prov['hero_generator_sha256'], _sha256(FIXTURES_DIR / 'hero_generator.py'))
         self.assertEqual(prov['hero_transcript_sha256'], _sha256(FIXTURES_DIR / 'hero_transcript.json'))
+        self.assertEqual(
+            _sha256(FIXTURES_DIR / 'hero_transcript.json'),
+            _sha256(SKILL_DIR / 'references' / 'hero-transcript.json'),
+            'Bundled skill hero-transcript.json drifted from fixtures/hero_transcript.json',
+        )
         self.assertEqual(prov['runtime_sha256'], _sha256(SKILL_DIR / 'references' / 'runtime.sha256'))
         self.assertEqual(prov['promise_registry_sha256'], _sha256(PROMISES_DIR / 'registry.json'))
 
         # 2. All committed artifacts exist and meet format/size budgets
         artifact_names = {a['file'] for a in ledger['artifacts']}
-        self.assertEqual(artifact_names, {'grid-01.jpg', 'gate-receipts.json', 'verify-summary.json'})
+        self.assertEqual(
+            artifact_names,
+            {'grid-01.jpg', 'gate-receipts.json', 'verify-summary.json', 'workbench-events.png', 'workbench-verify-summary.png'},
+        )
         grid_bytes = (EVIDENCE_DIR / 'grid-01.jpg').read_bytes()
         self.assertTrue(grid_bytes.startswith(b'\xff\xd8'), 'grid-01.jpg must be a valid JPEG')
         self.assertLess(len(grid_bytes), 200 * 1024, 'grid-01.jpg exceeded 200 KB budget')
+        for shot in ('workbench-events.png', 'workbench-verify-summary.png'):
+            png_bytes = (EVIDENCE_DIR / shot).read_bytes()
+            self.assertTrue(png_bytes.startswith(b'\x89PNG\r\n\x1a\n'), f'{shot} must be a valid PNG')
+            self.assertLess(len(png_bytes), 500 * 1024, f'{shot} exceeded 500 KB budget')
 
         # 3. Strict privacy & token redaction check across all generated JSON and user guides
         files_to_scan = [
@@ -354,6 +371,46 @@ class PromiseContractsTest(unittest.TestCase):
             by_id = {row['id']: row for row in health_c['promises']}
             self.assertEqual(by_id['PC-FAIL']['status'], 'failed')
             self.assertEqual(by_id['PC-SKIP']['status'], 'blocked')
+
+            # Case D: Failing Tier 2 UI check skips cleanly in default mode (exit 0), fails with exit 1 under --include-ui!
+            failing_ui = tdir / 'failing_ui_check.cjs'
+            failing_ui.write_text('console.error("deliberate ui failure"); process.exit(1);\n', encoding='utf-8')
+            ui_reg = tdir / 'ui-fail-registry.json'
+            ui_out_default = tdir / 'ui-default-health.json'
+            ui_out_inc = tdir / 'ui-include-health.json'
+            ui_reg.write_text(json.dumps({
+                'schema_version': 1,
+                'product': 'is-photo-curator-v2.1',
+                'rubric_version': 'curation-v3',
+                'promises': [
+                    {
+                        'id': 'PC-UI-FAIL',
+                        'tier': 'tier2-ui',
+                        'status': 'implemented',
+                        'positive_check': str(failing_ui),
+                    },
+                ],
+            }), encoding='utf-8')
+            res_d_default = subprocess.run(
+                [sys.executable, '-B', str(HELPER_SCRIPTS_DIR / 'run_promise_health.py'),
+                 '--registry', str(ui_reg), '--out', str(ui_out_default), '--quiet'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_d_default.returncode, 0, res_d_default.stderr)
+            health_d_default = json.loads(ui_out_default.read_text(encoding='utf-8'))
+            self.assertTrue(health_d_default['all_implemented_passed'])
+            self.assertEqual(health_d_default['promises'][0]['status'], 'skipped')
+
+            res_d_inc = subprocess.run(
+                [sys.executable, '-B', str(HELPER_SCRIPTS_DIR / 'run_promise_health.py'),
+                 '--registry', str(ui_reg), '--include-ui', '--out', str(ui_out_inc), '--quiet'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_d_inc.returncode, 1)
+            health_d_inc = json.loads(ui_out_inc.read_text(encoding='utf-8'))
+            self.assertFalse(health_d_inc['all_implemented_passed'])
+            self.assertEqual(health_d_inc['summary']['failed'], 1)
+            self.assertEqual(health_d_inc['promises'][0]['status'], 'failed')
 
 
 if __name__ == '__main__':

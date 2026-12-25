@@ -39,6 +39,17 @@ Uploading adds the skill to your account. It does not grant access to local phot
 
 Every suggestion is grounded in real local contact sheets, video frames, and optional on-device sound cues — while originals stay untouched and local Python blocks skipped photos, cut-off speech, or unverified splits. Read [How AI Reviews Your Folder (with real runtime evidence)](docs/how-ai-reviews.md) · [How Events Are Grouped](docs/events.md).
 
+### Try it with a disposable sample (0 tokens or live)
+
+- **Instant 0-token preview** (opens the pre-verified "Sunny Park & Birthday" workbench in a temp folder):
+  ~~~bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode preview
+  ~~~
+- **Live assistant trial** (creates clean raw sample media only and prints a ready-to-paste `$is-photo-curator 1` prompt):
+  ~~~bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode live
+  ~~~
+
 ## Frequently asked questions
 
 [Review progress stalled?](docs/faq.md#q3-how-do-i-resume-a-review) · [More FAQs](docs/faq.md)
@@ -70,6 +81,7 @@ From `examples/is-photo-curator-v2.1/` run:
 
 ~~~bash
 python3 -B -m unittest discover -s tests -v
+python3 -B scripts/run_promise_health.py --include-ui
 ~~~
 
 [Test scope](tests/README.md) · [Platform verification](skill/is-photo-curator/references/features-and-tests.md)

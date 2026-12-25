@@ -48,6 +48,8 @@ for guide in curation-guide editorial-rubric review video-review video-context e
     [ -s "$source_dir/references/$guide.md" ] || fail "Missing or empty guide: references/$guide.md"
 done
 [ -s "$source_dir/references/quiet-sequences.png" ] || fail "Missing or empty asset: references/quiet-sequences.png"
+[ -s "$source_dir/references/hero-transcript.json" ] || fail "Missing or empty reference: references/hero-transcript.json"
+[ -s "$source_dir/scripts/hero_sample.py" ] || fail "Missing or empty script: scripts/hero_sample.py"
 
 fingerprint() (
     cd -- "$1"

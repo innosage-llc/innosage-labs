@@ -1628,6 +1628,24 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
 .wb-video-sound .wb-sound-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .wb-time-report.pc-times { margin:0; padding:0 14px; box-sizing:border-box; background:#f3f8f5; border-radius:12px; }
+.wb-verify-summary { margin:0; padding:0 14px; box-sizing:border-box; background:#f3f8f5; border:1px solid #d9e9df; border-radius:12px; color:#244135; font-size:13px; }
+.wb-verify-summary > summary { list-style:none; cursor:pointer; min-height:38px; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:4px 0; }
+.wb-verify-summary > summary::-webkit-details-marker { display:none; }
+.wb-verify-summary > summary:focus-visible { outline:2px solid #387c59; outline-offset:2px; border-radius:8px; }
+.wb-verify-title { font-weight:600; color:#1c3a2d; }
+.wb-verify-badge { display:inline-flex; align-items:center; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; background:#e6efe9; color:#28513c; }
+.wb-verify-badge.is-passed { background:#d8efe0; color:#195d38; }
+.wb-verify-meta { color:#486958; margin-left:auto; font-variant-numeric:tabular-nums; }
+.wb-verify-toggle { color:#2d6146; font-size:13px; font-weight:500; }
+.wb-verify-toggle::after { content:'展开'; }
+.wb-verify-summary[open] .wb-verify-toggle::after { content:'收起'; }
+.wb-verify-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px 14px; padding:8px 0 10px; border-top:1px solid #dcebe2; }
+.wb-verify-item { display:flex; flex-direction:column; gap:2px; }
+.wb-verify-label { font-size:12px; font-weight:600; color:#3d6550; }
+.wb-verify-val { font-size:13px; color:#1e352a; line-height:1.45; }
+.wb-verify-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:6px 0 12px; border-top:1px dashed #d3e5da; font-size:12px; color:#486958; }
+.wb-verify-link { border:0; background:none; padding:2px 0; color:#1e6b43; font:inherit; font-weight:600; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+.wb-verify-link:hover { color:#144d2f; }
 .wb-time-report .pc-longest { font-size:14px; color:#39634c; }
 .wb-time-report .pc-phase>summary { background:linear-gradient(#73ad89,#73ad89) left bottom / var(--share) 3px no-repeat; }
 .wb-time-report .pc-unknown>summary { background-image:linear-gradient(#a3aaa6,#a3aaa6); }
