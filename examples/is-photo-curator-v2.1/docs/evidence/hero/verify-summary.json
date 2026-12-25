@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "fixture": "sunny-park-and-birthday",
+  "rubric": "curation-v3",
+  "storage_slot": ".photo-curator/v2.1/",
+  "root_schema_version": 1,
+  "slot_schema_version": 1,
+  "completed": true,
+  "may_finish": true,
+  "verification": {
+    "result": "passed",
+    "pending_count": 0
+  },
+  "originals_total": 14,
+  "originals_untouched": true,
+  "media_counts": {
+    "photos": 8,
+    "live_photos_paired": 1,
+    "sidecars": 1,
+    "videos": 3,
+    "screenshots_in_other": 1
+  },
+  "photo_review": {
+    "reviewed_count": 8,
+    "kept": 6,
+    "discarded": 2,
+    "quality_observations": {
+      "IMG_0002.jpg": [
+        "blur"
+      ],
+      "IMG_0003.jpg": [
+        "expression"
+      ],
+      "IMG_0005.jpg": [
+        "expression"
+      ]
+    },
+    "scene_coherence_checked": 1,
+    "scene_separations_checked": 5
+  },
+  "live_photo": {
+    "file": "IMG_0005.jpg",
+    "best_moment_suggested_frame": 15,
+    "sound_verdict": "complete",
+    "original_untouched": true
+  },
+  "video_review": [
+    {
+      "file": "CLIP_0006.mp4",
+      "recommendation": "keep",
+      "retention_mode": "whole",
+      "has_highlight": false,
+      "has_speech_pick": false
+    },
+    {
+      "file": "VID_0010.mp4",
+      "recommendation": "keep",
+      "retention_mode": "excerpts",
+      "has_highlight": true,
+      "has_speech_pick": true
+    },
+    {
+      "file": "VID_0011.mp4",
+      "recommendation": "keep",
+      "retention_mode": "whole",
+      "has_highlight": false,
+      "has_speech_pick": false
+    }
+  ],
+  "events": {
+    "gps_cluster_separation_km": 3.4,
+    "event_count": 3,
+    "titles": [
+      "上午公园散步与人像",
+      "10 月 5 日随拍",
+      "下午生日餐桌"
+    ],
+    "daily_snapshot_count": 1,
+    "screenshot_excluded": true
+  },
+  "adversarial_gates_rejected": 7
+}

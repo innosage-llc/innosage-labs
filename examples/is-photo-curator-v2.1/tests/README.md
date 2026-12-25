@@ -35,6 +35,12 @@ For a manual stress run, preserve a disposable folder's source hashes and a save
   - Atomic non-destructive `.photo-curator-v2/` adoption preserving selections, holds, video trims, `excluded_ranges`, feedback, events, and sound artifacts, plus idempotent re-open when both exist
   - Incompatible future `root_schema_version` / slot `schema_version` loud rejection and unknown additive field preservation
   - Sibling nested version slot isolation (`.photo-curator/v2/`, `.photo-curator/v3/`) and zero writes to user originals
+- **`test_promise_contracts.py`**: Deterministic Tier 1 executable product-promise suite (0 LLM tokens):
+  - Validates `promises/registry.json` & `promises/journeys.json` schema and confirms every implemented `positive_check` resolves to a real unittest method
+  - Runs the code-generated Hero Fixture (`fixtures/hero_generator.py`) golden replay end-to-end under `.photo-curator/v2.1/` and verifies zero writes to originals
+  - Exercises all 7 adversarial shortcut gates from `fixtures/hero_transcript.json` against real v2.1 validators
+  - Verifies `docs/evidence/hero/ledger.json` structural provenance freshness and strict privacy/token redaction
+  - Verifies `scripts/run_promise_health.py` normalized statuses (`passed | failed | skipped | missing | blocked`) and failing exit-code preservation
 - **`test_v2_1_rubric_and_guides.py`**: Shared editorial rubric, `QUALITY` observations, and guide integrity verification:
   - Every `guide` path in `curation_control.TASKS` exists and provides real agent instructions (including `references/video-review.md`)
   - `video_segments.RUBRIC` (`curation-v3`) matches `references/editorial-rubric.md` and `quiet-sequences.png` exists as a valid PNG

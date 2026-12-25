@@ -1,6 +1,12 @@
-# Photo Curator v2 · Features, Limits & Test Coverage
+# Photo Curator v2.1 · Features, Limits & Test Coverage
 
-## What v2 Simplifies vs. v1
+## How AI Reviews Your Folder (15-Second Overview)
+1. **Local Prep (0 AI tokens):** Scans your folder on your computer, fingerprints originals, extracts offline EXIF/QuickTime GPS, pairs Apple Live Photos + `.AAE` sidecars, and renders numbered 4×4 contact sheets and video keyframes inside `.photo-curator/v2.1/`.
+2. **Guided Batches:** Steps through bounded photo, Live Photo sound, video, and event batches with local checkpoints so large folders pause and resume safely.
+3. **Shared Editorial Rubric (`curation-v3`):** Applies the closest-alternative test and 6 controlled `QUALITY` tags for photos, 9-frame Best Moment for Live Photos, 3-frame `before → change → outcome` + full-sentence speech for videos (silence never discards), and `Day → Event → Scene → Moment` grouping.
+4. **Python Guardrails:** Blocks skipped photos, unknown quality tags, unverified group/boundary checks, cut-off spoken sentences, under-evidenced highlights, and over-split events before unlocking the workbench — originals stay untouched.
+
+## What v2.1 Simplifies vs. v1
 - **Single Unified Workbench**: Eliminates v1's separate Classic, Split, and Event Beta desks, redundant video review page (`video-review.js`), and cross-desk mode switching.
 - **Orthogonal Lenses × Filters**: Combine `[ 按事件 | 相似与重复 | 按时间 ]` with `[ 全部 | 照片 | 视频 | 其他 ]` and `[ 保留 | 待淘汰 | 待复核 ]` — including inside any Single Event Detail.
 - **Offline GPS Signal**: Extracts EXIF & QuickTime ISO 6709 GPS locally (zero network calls) to split distinct same-day locations (>1 km apart) inside `按事件`, preparing for v2.1's conditional `按地点` lens.
@@ -20,6 +26,9 @@ Use the [PowerShell launcher](platforms.md) and [audio choices](video-context.md
 - Diagnostics bundles (`导出诊断`) exclude photos, filenames, paths, and chat transcripts. `audio-report.json` records current device capabilities and cumulative workspace attempts by channel, duration and cue counts. It excludes the cue text. AI review may expose selected previews and authorized text to the current assistant.
 
 ## Automated Test Suite (`examples/is-photo-curator-v2.1/tests/`)
+- `test_promise_contracts.py`: Deterministic Tier 1 executable product-promise suite (`promises/registry.json`, `promises/journeys.json`, end-to-end Hero Fixture golden replay under `.photo-curator/v2.1/`, 7 adversarial negative gates, evidence ledger freshness + privacy redaction, and `run_promise_health.py`).
+- `test_v2_1_storage_contract.py`: Single-root `.photo-curator/` + `.photo-curator/v2.1/` storage contract, 4-state v1/v2 transitions, launcher upgrade, sibling slot isolation, and loud future-schema rejection.
+- `test_v2_1_rubric_and_guides.py`: Shared `curation-v3` rubric + `quiet-sequences.png`, `QUALITY` observation parity, and reference guide completeness.
 - `test_v2_workbench.py`: Unified `/workbench` API, orthogonal lens/media/status model, EXIF/ISO6709 GPS extraction & >1 km event splitting, 3-pass Apple Live Photo pairing (stream tags, `IMG_1234`+`IMG_E1234` shared-UUID pairs, double-stripped timestamp-corroborated `JPG+MP4`, orphan promotion, `.AAE` sidecars), always-live `精选素材库` (including Live badges & playback), soft `已查看 ✓` pacing, inline `标为独立视频` + `设置归属`, and legacy `.photo-curator` active round guard.
 - `test_v2_cleanup.py`: Non-locking cleanup in OS Trash mode (test seam) and `待清理/` outbox mode, Live Photo paired + static-only + `.AAE` sidecar atomic companion handling, optional `截图与录屏/` tidy, `cleanup-undo`, and graceful handling when `待清理/` is manually deleted in Finder/Explorer.
 - `test_v2_setup_and_manifest.py`: `runtime.sha256` SHA-256 verification, `setup.sh --plan` / install / reuse / local-edit protection, and `SKILL.md` menu parity.

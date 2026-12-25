@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "product": "is-photo-curator-v2.1",
+  "fixture": "sunny-park-and-birthday",
+  "provenance": {
+    "hero_generator_sha256": "ed8855e985cc7ca42254b7442646ae2b8ae514106bd7911800f0f9e2619aeb07",
+    "hero_transcript_sha256": "fa63e26bed16791831d5b45461fb10b61d79a3d6df7561baa8ebac805a55270f",
+    "runtime_sha256": "fa2715cff1cfb4d81e167b2f46fa2beade876379b41940668972d57012121307",
+    "promise_registry_sha256": "131d73f0f7308b130fd9ae247b85644e0f24bc8c61944ee9d766886db493002a"
+  },
+  "artifacts": [
+    {
+      "file": "grid-01.jpg",
+      "bytes": 133246
+    },
+    {
+      "file": "gate-receipts.json",
+      "bytes": 4105
+    },
+    {
+      "file": "verify-summary.json",
+      "bytes": 1824
+    }
+  ]
+}

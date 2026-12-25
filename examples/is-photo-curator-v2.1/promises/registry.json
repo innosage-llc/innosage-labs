@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "product": "is-photo-curator-v2.1",
+  "rubric_version": "curation-v3",
+  "storage_slot": ".photo-curator/v2.1/",
+  "promises": [
+    {
+      "id": "PC-G01",
+      "category": "guidance-integrity",
+      "promise": "Every guided review task points to an existing reference guide containing real agent instructions (never a UI-only stub).",
+      "promise_zh": "每一类引导复核任务都指向真实存在且包含可执行 Agent 指南的参考文档（绝不指向纯 UI 简介）。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/curation_control.py",
+      "fixture": "static-skill-tree",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_1_rubric_and_guides.RubricAndGuidesTest.test_all_curation_control_task_guides_exist_and_have_agent_instructions",
+      "negative_gates": [
+        "missing_task_guide_file",
+        "stub_visual_guide_without_decisions_protocol"
+      ],
+      "doc_evidence": ["docs/how-ai-reviews.md", "docs/how-ai-reviews.zh-CN.md"],
+      "status": "implemented",
+      "last_known_risk": "Task-to-guide drift when adding new batch requirements in curation_control.TASKS."
+    },
+    {
+      "id": "PC-G02",
+      "category": "guidance-integrity",
+      "promise": "The shared Human+Agent editorial rubric stays synced with video_segments.RUBRIC (curation-v3) and ships its illustrated quiet-sequences.png comparison.",
+      "promise_zh": "人和助手共用的选片指南与代码中的 RUBRIC（curation-v3）保持同步，并随包提供 quiet-sequences.png 对比图示。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/references/editorial-rubric.md",
+      "fixture": "static-skill-tree",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_1_rubric_and_guides.RubricAndGuidesTest.test_editorial_rubric_matches_video_segments_rubric_and_image_exists",
+      "negative_gates": [
+        "rubric_version_mismatch",
+        "missing_quiet_sequences_png",
+        "v1_workflow_anachronism_in_rubric"
+      ],
+      "doc_evidence": [
+        "skill/is-photo-curator/references/quiet-sequences.png",
+        "docs/how-ai-reviews.md",
+        "docs/how-ai-reviews.zh-CN.md"
+      ],
+      "status": "implemented",
+      "last_known_risk": "Editorial wording diverging from RUBRIC constant or referencing retired v1 desks."
+    },
+    {
+      "id": "PC-G03",
+      "category": "guidance-integrity",
+      "promise": "All 6 photo QUALITY observation tags are documented, exposed in batch shapes, validated strictly on submit, and runtime.sha256 matches every shipped asset and script.",
+      "promise_zh": "全部 6 个照片 QUALITY 观察标签在文档、提交格式和后端校验中保持一致，且 runtime.sha256 精确匹配所有运行时文件。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/curation_batch.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_1_rubric_and_guides.RubricAndGuidesTest.test_photo_observations_persist_validate_and_stay_backward_compatible",
+      "negative_gates": [
+        "invalid_quality_observation",
+        "observations_on_null_keep",
+        "stale_observations_after_rereview",
+        "runtime_sha256_mismatch"
+      ],
+      "doc_evidence": ["docs/evidence/hero/gate-receipts.json", "docs/evidence/hero/ledger.json"],
+      "status": "implemented",
+      "last_known_risk": "Editing runtime scripts without regenerating references/runtime.sha256."
+    },
+    {
+      "id": "PC-01",
+      "category": "setup-and-platforms",
+      "promise": "Managed installation and v2 <-> v2.1 switching succeed cleanly with tamper detection, Windows launcher parity, and zero machine-wide pollution.",
+      "promise_zh": "受管安装与 v2 <-> v2.1 切换可安全校验防篡改，Windows 启动器命令对齐，不污染系统全局环境。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/setup.sh",
+      "fixture": "isolated-git-setup-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_setup_and_manifest.TestV2SetupAndManifest.test_setup_sh_managed_upgrade_between_v2_and_v2_1",
+      "negative_gates": [
+        "tampered_managed_install_blocked",
+        "missing_windows_launcher_action"
+      ],
+      "doc_evidence": ["docs/product-promises.md"],
+      "status": "implemented",
+      "last_known_risk": "Native Windows PowerShell runtime install requires manual acceptance on a Windows host."
+    },
+    {
+      "id": "PC-02",
+      "category": "privacy-and-control",
+      "promise": "Menu 1 adapts to folder contents while Menu 3 opens without AI analysis; local sound analysis stays off by default per folder until explicitly enabled.",
+      "promise_zh": "选项 1 按文件夹内容自适应分析，选项 3 仅打开工作台不触发 AI 复核；本机声音分析默认按文件夹关闭。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/curation_control.py",
+      "fixture": "synthetic-audio-toggle-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_workbench.TestPhotoCuratorV2Workbench.test_folder_audio_is_optional_and_independent_of_device",
+      "negative_gates": [
+        "unauthorized_audio_cue_disclosure"
+      ],
+      "doc_evidence": ["docs/how-ai-reviews.md", "docs/faq.md", "docs/faq.zh-CN.md"],
+      "status": "implemented",
+      "last_known_risk": "Future audio features accidentally reading cached transcripts when folder switch is off."
+    },
+    {
+      "id": "PC-03",
+      "category": "continuity-and-verification",
+      "promise": "Smart review checkpoints every batch, enforces single-owner anti-replay tokens, and completes only after verification passes with pending_count == 0.",
+      "promise_zh": "智能筛选逐批本地落盘，校验防重放令牌与批次归属，仅在核验通过且 pending_count 为 0 后才允许完成。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/curation_control.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_hero_fixture_golden_replay_and_storage_contract",
+      "negative_gates": [
+        "stale_review_token",
+        "forged_completion_without_verification"
+      ],
+      "doc_evidence": ["docs/evidence/hero/verify-summary.json", "docs/evidence/hero/gate-receipts.json"],
+      "status": "implemented",
+      "last_known_risk": "Host conversation interruption mid-batch requires owner to relay the resume prompt."
+    },
+    {
+      "id": "PC-04",
+      "category": "photo-curation",
+      "promise": "Photo batches require covering every assigned cell on the numbered contact sheet, validate QUALITY observations, and verify group coherence and scene separations before finish.",
+      "promise_zh": "照片批次必须逐格覆盖编号拼图，校验 QUALITY 观察标签，并在收尾前核验同组一致性和相邻场景分界。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/merge_review.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_hero_fixture_golden_replay_and_storage_contract",
+      "negative_gates": [
+        "missing_photo_cell",
+        "invalid_quality_observation",
+        "unverified_finish"
+      ],
+      "doc_evidence": [
+        "docs/evidence/hero/grid-01.jpg",
+        "docs/evidence/hero/verify-summary.json",
+        "docs/evidence/hero/gate-receipts.json"
+      ],
+      "status": "implemented",
+      "last_known_risk": "Small 4x4 contact sheet thumbnails can hide subtle focus miss without a closer check."
+    },
+    {
+      "id": "PC-05",
+      "category": "live-photo",
+      "promise": "Apple Live Photos pair reliably across 3 passes with .AAE sidecars, support 9-frame Best Moment suggestions without altering originals, and keep sound verdicts grounded in real cues.",
+      "promise_zh": "实况照片通过三轮策略与 .AAE 伴随文件稳定配对，支持 9 帧最佳瞬间建议且不改动原件，原声建议严格绑定真实线索。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/scan.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_hero_fixture_golden_replay_and_storage_contract",
+      "negative_gates": [
+        "live_still_sharpness_inferred_from_video_fallback"
+      ],
+      "doc_evidence": ["docs/evidence/hero/verify-summary.json", "docs/live-photo.md"],
+      "status": "implemented",
+      "last_known_risk": "Single-file .LIVP ZIP containers remain a separate planned v2.1 follow-up."
+    },
+    {
+      "id": "PC-06",
+      "category": "video-and-sound",
+      "promise": "Video review requires 3-frame before -> change -> outcome highlight grounding, preserves complete spoken sentences, gives picture and sound equal weight, and never discards a clip for silence.",
+      "promise_zh": "视频复核要求高光具备三帧前态-变化-结果依据，保留完整对白句子，图文声同等看待，且绝不因无声或无高光建议淘汰原片。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/video_context.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_hero_fixture_adversarial_gates_rejected",
+      "negative_gates": [
+        "truncated_speech_clip",
+        "under_evidenced_motion_highlight"
+      ],
+      "doc_evidence": [
+        "docs/evidence/hero/verify-summary.json",
+        "docs/evidence/hero/gate-receipts.json",
+        "docs/how-ai-reviews.md"
+      ],
+      "status": "implemented",
+      "last_known_risk": "Real ASR model accuracy (Qwen3-ASR / Whisper) is outside Tier 1 deterministic stubs."
+    },
+    {
+      "id": "PC-07",
+      "category": "events-and-gps",
+      "promise": "Events follow Day -> Event -> Scene -> Moment using offline >1 km GPS separation, isolate incidental shots in daily:true snapshots, keep screenshots in 其他, enforce boundary checks, and run 2nd-pass short-clip recheck.",
+      "promise_zh": "事件遵循 日 -> 事件 -> 场景 -> 瞬间，结合离线 >1 km GPS 拆分，将零星照片归入日常随拍，截图留在「其他」，并执行边界校验与短片二轮复查。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/event_desk.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_hero_fixture_golden_replay_and_storage_contract",
+      "negative_gates": [
+        "oversplit_single_item_events"
+      ],
+      "doc_evidence": [
+        "docs/evidence/hero/verify-summary.json",
+        "docs/evidence/hero/gate-receipts.json",
+        "docs/events.md"
+      ],
+      "status": "implemented",
+      "last_known_risk": "Same-day indoor/outdoor transitions without GPS rely on visual evidence across adjacent items."
+    },
+    {
+      "id": "PC-08",
+      "category": "file-safety-and-cleanup",
+      "promise": "Originals are never mutated during review or export; Curated Library stays always live; explicit cleanup moves only discards to OS Trash or 待清理/ and recovers gracefully if 待清理/ is deleted.",
+      "promise_zh": "复核与导出绝不改动原片；精选素材库始终在线；显式清理只将淘汰项移入废纸篓或「待清理/」，且手动删除「待清理/」不报错。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/cleanup.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_cleanup.TestPhotoCuratorV2Cleanup.test_folder_outbox_tidy_undo_and_graceful_finder_deletion",
+      "negative_gates": [
+        "cleanup_hidden_runtime_path_rejected",
+        "cleanup_without_valid_token_rejected"
+      ],
+      "doc_evidence": ["docs/evidence/hero/verify-summary.json", "docs/faq.md"],
+      "status": "implemented",
+      "last_known_risk": "Windows Recycle Bin path is verified via code inspection on macOS CI hosts."
+    },
+    {
+      "id": "PC-09",
+      "category": "diagnostics-and-evidence-privacy",
+      "promise": "Diagnostics ZIPs and committed runtime evidence bundles never leak user home paths, loopback session tokens, raw media, or private transcripts.",
+      "promise_zh": "诊断包与提交到仓库的运行时证据包绝不泄露本机用户路径、会话令牌、原始素材或私人对白。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/scripts/generate_evidence.py",
+      "fixture": "hero-fixture",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_promise_contracts.PromiseContractsTest.test_doc_evidence_freshness_and_privacy_redaction",
+      "negative_gates": [
+        "private_path_or_token_leak_in_evidence",
+        "stale_evidence_provenance_ledger"
+      ],
+      "doc_evidence": ["docs/evidence/hero/ledger.json"],
+      "status": "implemented",
+      "last_known_risk": "Manual edits to docs/evidence/hero/* without rerunning scripts/generate_evidence.py."
+    },
+    {
+      "id": "PC-10",
+      "category": "interactive-workbench-ui",
+      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer directly in the browser with verified accessibility.",
+      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉，通过无障碍核验。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/workbench.js",
+      "fixture": "hero-fixture",
+      "tier": "tier2-ui",
+      "platforms": ["macos", "windows"],
+      "positive_check": null,
+      "negative_gates": [
+        "try_it_out_mutates_repo_files"
+      ],
+      "doc_evidence": ["docs/how-ai-reviews.md"],
+      "status": "planned-m4",
+      "last_known_risk": "Scheduled for M4 (#364) with interactive try-it-out preview and browser verification."
+    },
+    {
+      "id": "PC-11",
+      "category": "storage-contract",
+      "promise": "All v2.1 runtime state lives under single hidden root .photo-curator/v2.1/ with manifest.json + storage.json, atomic non-destructive .photo-curator-v2/ adoption, active v1 round guard, sibling slot isolation, and loud future-schema rejection.",
+      "promise_zh": "v2.1 运行状态收敛在单一隐藏目录 .photo-curator/v2.1/ 下，支持无损原子迁移 .photo-curator-v2/、拦截未完成 v1 轮次、隔离同级版本槽并拒绝不兼容高版本 schema。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/platform_io.py",
+      "fixture": "storage-contract-matrix",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_v2_1_storage_contract.StorageContractTest.test_state4_atomic_nondestructive_legacy_v2_adoption_and_idempotency",
+      "negative_gates": [
+        "active_v1_round_blocks_init_and_migration",
+        "future_schema_version_rejected_loudly",
+        "legacy_lock_blocks_migration"
+      ],
+      "doc_evidence": ["docs/unified-workbench-spec.md", "docs/faq.md", "docs/faq.zh-CN.md"],
+      "status": "implemented",
+      "last_known_risk": "Future v3 slot writers must preserve unknown additive keys and bump schema_version cleanly."
+    },
+    {
+      "id": "PC-12",
+      "category": "live-agent-eval",
+      "promise": "Periodic opt-in live-LLM evaluations against the Hero Fixture confirm real assistant runs adhere to curation-v3 rubric quality and pass every Python gate without human intervention.",
+      "promise_zh": "定期可选的真实大模型评测验证助手在示例素材上遵循 curation-v3 审美标准，并自主通过全部 Python 门禁。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/fixtures/hero_generator.py",
+      "fixture": "hero-fixture",
+      "tier": "tier3-live-eval",
+      "platforms": ["macos", "windows"],
+      "positive_check": null,
+      "negative_gates": [
+        "live_eval_skipped_by_default_in_pr_ci"
+      ],
+      "doc_evidence": ["docs/how-ai-reviews.md"],
+      "status": "planned-m5",
+      "last_known_risk": "Scheduled for M5 (#365); non-deterministic model runs remain opt-in outside PR CI."
+    }
+  ]
+}
