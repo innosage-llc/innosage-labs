@@ -1,0 +1,97 @@
+# Photo Curator v2 · Curation & Batch Workflow Guide
+
+## 1. Starting a Review Run
+Follow the folder's saved sound preference and [Windows launcher](platforms.md). Resume with the previous audio scope. Windows submissions use a UTF-8 file instead of a shell heredoc.
+- **Smart default (Option 1)**: `python3 -B scripts/workspace.py --root "<FOLDER>" curate --menu 1 --begin-first`
+- **Visual-only (skip local audio cues)**: add `--visual-only`
+
+The command prepares local previews, compiles native helpers on macOS (`preview.swift`, `grids.swift`, `trash.swift`), extracts EXIF/QuickTime timestamps and offline GPS coordinates, and returns a run ID.
+
+**Option 1 — always share the workbench link in chat.** Start the command with streaming output or a short initial yield. On every new run, resume or rejoin, immediately send the exact URL after `WORKBENCH_URL` on stderr as a clickable Markdown link in a user-visible progress update, even if the browser opened automatically. Use “Watch live review” or “查看实时选片进度” for `?curating=` links. Keep the entire session path and query. Continue reviewing without waiting for a reply.
+
+If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>" start --no-open` against the same running workspace to retrieve its current URL without opening another tab. Never guess a URL. Include a clickable link again in the final response. After completion use the current workbench URL from `start --no-open` and label it “Open workbench” or “打开选片台”. If startup failed, explain the error. Share the local session URL only with the requesting user, never in diagnostics or public reports.
+
+### Handoff
+
+The launcher begins Smart Review automatically. The browser displays progress and copies instructions. It cannot schedule an AI turn. Keep the original conversation active. If the host must suspend, report the last saved batch, outstanding task and exact rejoin command. Never promise unattended review.
+
+1. Use the same folder and `curation-next --run <RUN>`. Check `checkpoint.batch`, `checkpoint.submitted`, `last_accepted`, `remaining` and `runtime_sha256`. A local lock only describes local work. An expired lease leaves the task intact.
+2. Codex uses `CODEX_THREAD_ID`. Other hosts should set a stable, unique `PC_REVIEWER_ID` for each conversation across all launcher calls. An anonymous host has unknown ownership and only local writer serialization. Never put the identifier in a prompt or log.
+3. The same reviewer can rejoin at any time. A different reviewer must confirm the original conversation ended, wait for `checkpoint.expired` and use `curation-step --run <RUN> --begin --follow --take-over`. For interrupted preparation or a build change use `curate --menu 1 --run <RUN> --begin-first --take-over` under the same conditions. Reinspect the evidence. A stale reviewer cannot submit after transfer.
+4. If a write acknowledgement was lost, check saved work first. Rejoin with step to reconstruct pending work. The most recent accepted batch can return a duplicate receipt for identical JSON. Changed content for that number is rejected. Never replay old decisions into a different batch.
+5. For `version_mismatch`, compare stamp, files, service and run. Let active work finish. Use Menu 1 to validate and deploy while idle. A legacy server without managed shutdown must be closed for this folder first. Preserve the workspace and avoid deleting progress, caches or logs.
+
+
+Relay the link in a progress update. Keep the foreground launcher attached until it exits. Read stderr separately from JSON. `REVIEW_PENDING` and host yields mean keep waiting. Never spawn another worker or wait for a user reply.
+
+Mixed folders can stream a provisional `PHOTO_PREVIEW` while the worker prepares video and audio. Inspect the numbered sheet read-only. Wait for the official batch before any write. Use observations only after a successful begin with matching run, photos task and `task.sheet_key`. Otherwise inspect the actual evidence anew. Skip this optimization on hosts with buffered output.
+
+If the handle is lost, check `curation-next --run <RUN>` in the original folder. Use `curation-next` to discover an unknown run ID. Avoid competing with another active reviewer.
+
+| Result | Next action |
+| --- | --- |
+| Busy or timed out | Stay attached. If the original command is gone use `curation-step --run <RUN> --begin --follow` to renew waits automatically. A bounded wait or step can exit 2 with `timed_out:true`. |
+| Review or checking | Process returned evidence. If absent, follow the same run. Verify acceptance before retrying a write. Exit 2 with pending verification requires further review. |
+| Interrupted preparation and free lock | Resume the original menu with `--begin-first` and the same audio scope. Preserve saved work. Never reset. |
+| Changed, paused or blocked | Respect pause and cancellation. Never switch runs silently. Diagnose and retry safely where possible. |
+| Verified | Require both completion flags and matching passed verification with zero pending. Share the editable workbench link. |
+
+## 2. Step-by-Step Verification Loop & Live Progress Animation
+Option 1 (`--menu 1`) automatically shows the live animated robot workbench stage (`?curating=<RUN>`, powered by `activity.js`) with read-only event preview cards while preparing and reviewing batches:
+
+1. Use the first returned task. When rejoining without a task, claim and begin immediately:
+   `python3 -B scripts/workspace.py --root "<FOLDER>" curation-step --run "<RUN>" --begin --follow`
+2. If a task was not pre-begun, call `curation-begin` **before** inspecting the returned contact sheet / video grid / audio cues so the live animation mirrors the real active batch:
+   - Whole photo sheet: `curation-begin --run "<RUN>" --batch <N> --review-step inspect`
+   - Comparing two specific grid numbers (e.g. `#3` vs `#1`): `curation-begin --run "<RUN>" --batch <N> --review-step compare --focus 3 1 [--criterion sharpness|expression|framing|light|duplicate|action]`
+   - Single photo close-up: `curation-begin --run "<RUN>" --batch <N> --review-step inspect --focus 3`
+   - Video batches: pass `--review-step frames|moments|sound|takes|confirm` (report real transitions only — never split batches or add artificial delays purely for animation).
+3. Inspect the reported contact sheet / video grid / audio cues directly with your vision tools.
+4. Submit decisions and advance atomically to the next batch in **one tool turn** by piping JSON directly to stdin (`-` or `--stdin`, avoiding a separate `write_file` turn before `curation-submit` — cuts ~33% of LLM round-trips across every photo and video batch):
+   ```bash
+   python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> - --begin-next <<'JSON'
+   {"decisions":[...]}
+   JSON
+   ```
+   *(Passing a JSON file path instead of `-` remains fully supported when needed.)*
+   For a finish task, follow [review.md](review.md). Read `begin.pending_checks` or run `review-checks` for both lists. Inspect evidence and save up to ten findings with `apply-review`. Use its returned lists and remaining counts. Submit finish without a file only after both lists are empty.
+5. When comparing consecutive short clips or repeated takes of the same pose/scene (including standalone 1–3s Live Photo MP4 exports), group them as same-scene `visual_groups` / `comparisons` so they surface together under **相似与重复** and recommend keeping the best take(s).
+6. When a `live_review` batch is returned for paired Apple Live Photos (Option 1 with audio enabled), inspect the supplied still and cues and use any fallback context commands in [Live Photo sound](review.md#live-photo-sound) and inspect the cues alongside the still frame and submit verdicts grounded in actual evidence:
+   - For guided `curation-submit` batches, reference each Live Photo by its batch `number` (the backend injects `id` and `key` automatically):
+     ```json
+     {"items":[{"number":1,"cue":"L1","verdict":"complete","reason":"结合实况原声与可见动作解释这一张独有的瞬间。"}]}
+     ```
+     *(When calling manual `video-context review-live <batch.json>` outside `curation-submit`, provide `"id"` and `"key"` instead of `"number"`.)*
+   - Use `"verdict": "complete"` only for convincing, scene-supported sound (laughter, greeting, candid reaction) that makes the full Live Photo uniquely worth keeping; use `"verdict": "listen"` for an uncertain but worthwhile moment worth human playback; include every assigned number, using a null cue and no reason for items without meaningful sound evidence.
+   - If a Live Photo has `live_cover_source: "video"`, do not judge photo sharpness from the video fallback frame — inspect the original still or mark visual judgment unavailable. Never export Live Photo pairs as standalone videos.
+7. For the numbered events batch follow [Day → Event → Scene → Moment](events.md). Use the current items, inspect evidence across batch boundaries, account for every primary and candidate, and resolve any boundary warning before continuing.
+8. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate`):
+   `python3 -B scripts/workspace.py --root "<FOLDER>" open-curated`
+
+## 3. Performance & Large-Folder Discipline
+- **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.
+- **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator-v2/curation-progress.json`. Keep tool output compact. Recover from interruptions using the saved receipt. Unsubmitted judgments still need verification.
+
+## 4. Handling Workbench Feedback & Movie Requests
+- **Workbench feedback**: `python3 -B scripts/workspace.py --root "<FOLDER>" feedback ...`
+- **Curated Library & Movie Assist**: The `精选素材库` tab is always live. Users can export clean copies (`精选集/<日期 事件名>/`) or render 1080p local movies (`回忆电影`, `精彩集锦`, `原声日记`) at any time without moving originals.
+
+### Optional video performance diagnostics
+
+The diagnostics ZIP includes video-performance.jsonl and a video_performance section
+in diagnosis.json. Each subject uses the progress page video ordinal and optional
+inventory round. Commands use run-relative milliseconds. A window_end entry stops
+at the review boundary, excluding setup of the next clip. Trace rotation can lose
+earlier observations. Only compare completed windows. Evidence counts describe
+generated sheets and JSON bytes, not what the model read. The cumulative byte
+counter covers observed video evidence, excluding photos and conversation history.
+
+If the host exposes usage, pass PC_HOST_METRICS as a per-command JSON environment
+variable on curation-submit only. Use actual measurements from the preceding review
+turn. Omit unavailable fields. Never include prompts, transcripts or credentials.
+Supported integer fields are input_tokens, cached_tokens, context_tokens (current
+occupancy), context_limit, compactions (during this turn), inference_ms.
+Optional model and effort use the export allowlist. The last sampled submission
+represents the clip. Missing telemetry is unknown. Compare similar clips with
+and without compaction at similar retry counts. A larger context alone cannot
+establish the cause of latency.

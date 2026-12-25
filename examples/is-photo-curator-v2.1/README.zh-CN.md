@@ -1,0 +1,71 @@
+# Photo Curator v2.1：AI 选片台
+
+[English](README.md) · **简体中文**
+
+> **预览与验证版本（`v2.1`）：** 本目录为正在迭代与验证的 v2.1 预览版（沿用同一 `$is-photo-curator` Skill 名）。如需使用未改动的稳定版本，请前往 [Photo Curator v2](../is-photo-curator-v2/README.zh-CN.md)。
+
+## 帮你从一堆照片和视频里挑出想留的
+
+同一张合照拍了八遍，哪张值得留？把这次出游的照片、实况照片和视频放在同一个文件夹里。AI 帮你对比相似照片、找出视频里值得留的几秒。你在选片台决定留什么，默认不移动原片。
+
+## 使用 AI 助手一键安装或更新
+
+### Codex 或兼容的本地 Agent
+
+在存放照片的 Mac 或 Windows 电脑上，把下面两行复制给能在这台电脑上运行命令的 AI 助手。**这是发给 AI 的指令，不是终端命令。**
+
+~~~text
+请按照以下指南在当前电脑上安装或升级 Photo Curator v2.1（Skill 名：is-photo-curator），验证安装成功后用中文展示使用菜单。
+https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator-v2.1/llms.txt
+~~~
+
+安装完成后，确认助手给出了 v2.1 的安装版本和使用菜单。首次所需软件见[运行要求与隐私边界](#运行要求与隐私边界)。
+
+### ChatGPT 网页版
+
+用能操作本地文件的助手按 [v2.1 打包说明](llms.txt#L46-L56)准备 Skill ZIP，再到 ChatGPT 的 **Skills → Add → Upload from your computer** 上传或替换。菜单不显示时，先查 [OpenAI 的 Skills 说明](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)。
+
+上传只把 Skill 加到账号，不会连接本机或授权读取照片。要打开选片台，还需要在存放素材的电脑上连接 [Desktop Commander](skill/is-photo-curator/references/platforms.md#chatgpt-web--desktop-commander)，并授权这一个文件夹。
+
+## 第一次怎么用
+
+1. 调用 **`$is-photo-curator`**，回复 **1**，选择一小份想整理的素材。如果只想打开工作台、不开始 AI 分析，回复 **3** 或说「只打开」。
+2. 用助手发来的链接打开选片台。在「相似与重复」里比较连拍、回放实况照片，或预览视频高光，自己决定哪些保留。
+3. 到「精选素材库」看看选中的内容。需要带走时点「导出精选集」，或试试「一键成片」。清理淘汰素材是另一项操作，不会随选片或导出自动执行。
+
+<a name="选片进度停住了怎么办"></a>
+
+## 常见问题
+
+[选片进度停住了怎么办？](docs/faq.zh-CN.md#选片进度停住了怎么办) · [其他常见问题](docs/faq.zh-CN.md)
+
+## 运行要求与隐私边界
+
+- **macOS**：Python 3 和 Apple Command Line Tools。处理视频或实况照片还需要 `ffmpeg` 和 `ffprobe`。
+- **Windows**：用 Git Bash 安装，用 [PowerShell 启动器](skill/is-photo-curator/references/platforms.md#windows)运行。首次按需安装 64 位运行环境前会征求确认。
+- 选片台和文件处理在本机运行。AI 复核会查看抽样预览，以及你允许使用的文字。声音分析默认关闭，可按文件夹开启。[隐私与文件安全](docs/faq.zh-CN.md#素材会上传吗)
+
+## v2 核心升级
+
+在同一个选片台按事件、相似与重复或时间浏览；不用先完成每个事件就能从精选素材库导出。若素材文件夹尚有未结束的 v1 整理，请在[旧版（仅维护）](../is-photo-curator/README.zh-CN.md)完成或还原，再用 v2 清理。
+
+[使用流程与 Windows 验收](docs/product-promises.md) · [实况照片格式](docs/live-photo.md) · [产品与工作台规范](docs/unified-workbench-spec.md)
+
+### 本地直接打开（从仓库克隆目录）
+
+已克隆仓库并准备好本机依赖时，可从仓库根目录直接打开工作台，不启动 AI 复核：
+
+~~~bash
+python3 -B examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspace.py \
+  --root /path/to/your-photo-folder open
+~~~
+
+## 自动化验证
+
+从 `examples/is-photo-curator-v2.1/` 运行：
+
+~~~bash
+python3 -B -m unittest discover -s tests -v
+~~~
+
+[测试范围](tests/README.md) · [平台验证记录](skill/is-photo-curator/references/features-and-tests.md)
