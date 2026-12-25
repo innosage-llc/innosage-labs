@@ -26,10 +26,11 @@ import operations
 import scan
 from platform_io import (
     APP_PROTOCOL, SHARED_ASSETS, STATE_FILENAME, WINDOWS,
-    Path, active_v1_round, file_lock, is_link, open_folder, staged_file,
+    Path, active_v1_round, file_lock, is_link, open_folder, staged_file, workspace_root,
 )
 
 HERE = Path(__file__).resolve().parent
+ROOT = workspace_root(HERE)
 STATE = HERE / STATE_FILENAME
 ASSETS = HERE / SHARED_ASSETS
 REVISION_FILE = HERE / 'package.revision'
@@ -89,8 +90,8 @@ def build_workbench_payload():
     import video_context
     import video_jobs
 
-    folder = HERE.parent.name
-    v1_guard = active_v1_round(HERE.parent)
+    folder = ROOT.name
+    v1_guard = active_v1_round(ROOT)
     scan_progress = event_desk.initial_scan()
     if scan_progress is not None:
         return {
@@ -465,7 +466,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     progress['media_status'] = media.get('status')
                 progress.pop('review_owner', None)
                 progress.pop('last_receipt', None)
-                progress['workspace'] = str(HERE.parent)
+                progress['workspace'] = str(ROOT)
                 from curation_diagnostics import video_history
                 return self.respond(200, dict(progress, now=time.time(), video_history=video_history(HERE,progress)))
             except (OSError, ValueError, RuntimeError):
@@ -593,7 +594,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == base + 'health':
             return self.respond(200, {
-                'workspace': str(HERE.parent), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
+                'workspace': str(ROOT), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
             })
 
         if path.startswith(base + 'burst-gif/'):

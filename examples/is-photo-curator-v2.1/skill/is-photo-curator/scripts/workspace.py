@@ -1,4 +1,4 @@
-"""Set up a self-contained local runtime for Photo Curator v2."""
+"""Set up a self-contained local runtime for Photo Curator v2.1."""
 import argparse
 import hashlib
 import json
@@ -16,9 +16,11 @@ import curation_control as control
 import curation_diagnostics as diagnostics
 import journal
 from platform_io import (
-    APP_PROTOCOL, RUNTIME, SHARED_ASSETS, STATE_FILENAME, WINDOWS,
-    Path, active_v1_round, detached_options, file_lock, hide_directory,
-    is_link, service_address, staged_file,
+    APP_PROTOCOL, LEGACY_V2_RUNTIME, RUNTIME, SHARED_ASSETS, SLOT_METADATA,
+    STATE_FILENAME, STORAGE_ROOT, STORAGE_SLOT, WINDOWS,
+    Path, active_v1_round, detached_options, ensure_storage_metadata, file_lock,
+    hide_directory, is_link, legacy_v2_dir, service_address, slot_dir,
+    staged_file, storage_root, validate_storage_metadata, workspace_root,
 )
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -46,24 +48,149 @@ LAUNCHERS = {'选片台': 'app_v2.py'}
 MENU = {'1': ('unified', 'all')}
 
 
+_MIGRATION_STATE_MARKERS = (
+    STATE_FILENAME, 'video-review.json', 'event-map.json', 'event-progress.json',
+    'audio-preference.json', 'curation-progress.json', 'review-before.json',
+)
+_MIGRATION_SKIP_FILES = frozenset({
+    'service.url', 'service.log', 'upgrade.request', 'package.revision', 'pause-request.json',
+    'preview', 'grids-tool', 'trash-tool', 'movie-cover', 'video-people', 'screen-ocr',
+})
+_MIGRATION_LOCK_FILES = (
+    f'server-v{APP_PROTOCOL}.lock', 'curation.lock', 'operation.lock',
+    'media-warm.lock', 'video-prepare.lock', 'video-context.lock', 'startup.lock',
+)
+
+
+def _rewrite_runtime_paths(value, old_prefix, new_prefix):
+    """Rewrite embedded absolute paths inside adopted runtime JSON from .photo-curator-v2 to .photo-curator/v2.1."""
+    if isinstance(value, str):
+        old_posix = old_prefix.replace('\\', '/')
+        new_posix = new_prefix.replace('\\', '/')
+        if value == old_prefix:
+            return new_prefix
+        if value.startswith(old_prefix + os.sep):
+            return new_prefix + value[len(old_prefix):]
+        if WINDOWS and value == old_posix:
+            return new_posix
+        if WINDOWS and value.startswith(old_posix + '/'):
+            return new_posix + value[len(old_posix):]
+        return value
+    if isinstance(value, list):
+        return [_rewrite_runtime_paths(v, old_prefix, new_prefix) for v in value]
+    if isinstance(value, dict):
+        return {k: _rewrite_runtime_paths(v, old_prefix, new_prefix) for k, v in value.items()}
+    return value
+
+
+def _check_legacy_locks_idle(legacy):
+    for name in _MIGRATION_LOCK_FILES:
+        lock_path = legacy / name
+        if is_link(lock_path):
+            raise RuntimeError(f'旧版工作目录包含符号链接：{LEGACY_V2_RUNTIME}/{name}')
+        if not lock_path.is_file():
+            continue
+        try:
+            with file_lock(lock_path, wait=False):
+                pass
+        except BlockingIOError as error:
+            raise RuntimeError(
+                f'检测到旧版 {LEGACY_V2_RUNTIME} 选片台仍在运行，请先退出旧版服务后再切换到 v2.1。'
+            ) from error
+
+
+def _copy_legacy_file(entry, dest, old_prefix, new_prefix):
+    shutil.copy2(entry, dest)
+    if entry.name.endswith('.json'):
+        try:
+            parsed = json.loads(dest.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        rewritten = _rewrite_runtime_paths(parsed, old_prefix, new_prefix)
+        if rewritten != parsed:
+            st = entry.stat()
+            dest.write_text(json.dumps(rewritten, ensure_ascii=False), encoding='utf-8')
+            os.utime(dest, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def _copy_legacy_tree(src, dst, old_prefix, new_prefix):
+    for entry in sorted(src.iterdir(), key=lambda p: p.name):
+        if is_link(entry):
+            raise RuntimeError(f'旧版工作目录包含不支持的符号链接：{entry.name}')
+        target = dst / entry.name
+        if entry.is_dir():
+            target.mkdir(mode=0o700, exist_ok=True)
+            _copy_legacy_tree(entry, target, old_prefix, new_prefix)
+        elif entry.is_file():
+            _copy_legacy_file(entry, target, old_prefix, new_prefix)
+
+
+def _adopt_legacy_v2(root, target):
+    """Atomically and non-destructively copy compatible state from .photo-curator-v2/ into .photo-curator/v2.1/."""
+    legacy = legacy_v2_dir(root)
+    if is_link(legacy) or not legacy.is_dir():
+        return False
+    if not any((legacy / name).exists() and not is_link(legacy / name) for name in _MIGRATION_STATE_MARKERS):
+        return False
+    _check_legacy_locks_idle(legacy)
+
+    sroot = storage_root(root)
+    staging = Path(tempfile.mkdtemp(prefix='.adopt-v2-', dir=sroot))
+    old_prefix = str(legacy)
+    new_prefix = str(target)
+    try:
+        for entry in sorted(legacy.iterdir(), key=lambda p: p.name):
+            name = entry.name
+            if is_link(entry):
+                raise RuntimeError(f'旧版工作目录包含不支持的符号链接：{LEGACY_V2_RUNTIME}/{name}')
+            if (name in _MIGRATION_SKIP_FILES or name.endswith(('.lock', '.py', '.swift', '.ps1', '.pyc', '.pyo'))
+                    or name.startswith('assets-v') or name == '__pycache__'):
+                continue
+            dest = staging / name
+            if entry.is_dir():
+                dest.mkdir(mode=0o700, exist_ok=True)
+                _copy_legacy_tree(entry, dest, old_prefix, new_prefix)
+            elif entry.is_file():
+                _copy_legacy_file(entry, dest, old_prefix, new_prefix)
+        for sub in (SHARED_ASSETS, 'previews'):
+            (staging / sub).mkdir(exist_ok=True)
+        os.replace(staging, target)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return True
+
+
 def runtime_for(root, *, create=True):
     if sys.platform not in ('darwin', 'win32'):
         raise RuntimeError('请在已经选好照片文件夹的 macOS 或 Windows 电脑上启动。')
     root = root.resolve(strict=True)
     if not root.is_dir() or root in (root.parent, Path.home()):
         raise RuntimeError('请将要整理的照片文件夹设为工作区。')
-    runtime = root / RUNTIME
-    if is_link(runtime):
-        raise RuntimeError('工具目录不能是符号链接。')
+    validate_storage_metadata(root, slot=STORAGE_SLOT)
+    sroot = storage_root(root)
+    runtime = slot_dir(root, STORAGE_SLOT)
     if not create:
         return runtime
-    runtime.mkdir(mode=0o700, exist_ok=True)
-    hide_directory(runtime)
-    for name in (SHARED_ASSETS, 'previews'):
-        path = runtime / name
-        if is_link(path):
-            raise RuntimeError('工具子目录不能是符号链接。')
-        path.mkdir(exist_ok=True)
+    v1_guard = active_v1_round(root)
+    if v1_guard and not (runtime / STATE_FILENAME).exists():
+        raise RuntimeError(v1_guard)
+    sroot.mkdir(mode=0o700, exist_ok=True)
+    hide_directory(sroot)
+    with file_lock(sroot / 'storage.lock', wait=True):
+        validate_storage_metadata(root, slot=STORAGE_SLOT)
+        migrated_from = None
+        if not runtime.exists():
+            if _adopt_legacy_v2(root, runtime):
+                migrated_from = LEGACY_V2_RUNTIME
+            else:
+                runtime.mkdir(mode=0o700, exist_ok=True)
+        for name in (SHARED_ASSETS, 'previews'):
+            path = runtime / name
+            if is_link(path):
+                raise RuntimeError('工具子目录不能是符号链接。')
+            path.mkdir(exist_ok=True)
+        ensure_storage_metadata(root, slot=STORAGE_SLOT, migrated_from=migrated_from)
     return runtime
 
 
@@ -76,7 +203,7 @@ def service_url(runtime, expected_revision=None):
         url = service_address(runtime)
         with urllib.request.urlopen(url + 'health', timeout=0.5) as response:
             health = json.load(response)
-            if health.get('workspace') == str(runtime.parent) and health.get('protocol') == APP_PROTOCOL:
+            if health.get('workspace') == str(workspace_root(runtime)) and health.get('protocol') == APP_PROTOCOL:
                 expected = expected_revision or revision()
                 if health.get('revision') != expected or (runtime / 'package.revision').read_text() != expected:
                     raise RuntimeError(UPGRADE_WAIT)
@@ -126,7 +253,7 @@ def idle_upgrade(runtime):
         with urllib.request.urlopen(service_address(runtime)+'health',timeout=1) as response:
             health = json.load(response)
         key = health.get('upgrade_key')
-        if (not isinstance(key,str) or not key.isalnum() or health.get('workspace')!=str(runtime.parent)
+        if (not isinstance(key,str) or not key.isalnum() or health.get('workspace')!=str(workspace_root(runtime))
                 or health.get('protocol')!=APP_PROTOCOL):
             raise RuntimeError(UPGRADE_WAIT)
         with staged_file(runtime/'upgrade.request') as tmp:
@@ -147,7 +274,8 @@ def idle_upgrade(runtime):
 
 
 def deploy(runtime):
-    v1_guard = active_v1_round(runtime.parent)
+    root = workspace_root(runtime)
+    v1_guard = active_v1_round(root)
     if v1_guard and not (runtime / STATE_FILENAME).exists():
         raise RuntimeError(v1_guard)
     for folder, target, names in (('scripts', runtime, MODULES),
@@ -155,14 +283,15 @@ def deploy(runtime):
         for name in names:
             with staged_file(target / name) as temp:
                 shutil.copyfile(PACKAGE / folder / name, temp)
+    win_runtime = RUNTIME.replace('/', '\\')
     for name, command in LAUNCHERS.items():
-        launcher = runtime.parent / (name + ('.cmd' if WINDOWS else '.command'))
+        launcher = root / (name + ('.cmd' if WINDOWS else '.command'))
         if launcher.exists() or launcher.is_symlink():
             continue
         with launcher.open('x', encoding='utf-8') as file:
             if WINDOWS:
                 file.write(
-                    f'@echo off\nsetlocal\ncd /d "%~dp0{RUNTIME}" || exit /b 1\n'
+                    f'@echo off\nsetlocal\ncd /d "%~dp0{win_runtime}" || exit /b 1\n'
                     'set "KIT=%LOCALAPPDATA%\\PhotoCurator\\v2"\n'
                     'set "PATH=%KIT%\\media;%PATH%"\nset "PY=python"\n'
                     'if exist "%KIT%\\python\\python.exe" set "PY=%KIT%\\python\\python.exe"\n'

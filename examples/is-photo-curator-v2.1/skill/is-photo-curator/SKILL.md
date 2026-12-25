@@ -43,7 +43,7 @@ Reply with a number (`1`, `3`, `4`, or `5`), or ask to curate, open only, export
 
 ## Core Mental Model & Commands
 
-Run all commands through the bundled `scripts/workspace.py` targeting the user's selected media folder (`--root <FOLDER>`). The local runtime lives strictly inside `<FOLDER>/.photo-curator-v2/` and never touches legacy `<FOLDER>/.photo-curator/` records.
+Run all commands through the bundled `scripts/workspace.py` targeting the user's selected media folder (`--root <FOLDER>`). The local runtime lives strictly inside `<FOLDER>/.photo-curator/v2.1/` under the single hidden root `<FOLDER>/.photo-curator/` (with root metadata in `.photo-curator/manifest.json` and slot metadata in `.photo-curator/v2.1/storage.json`). Legacy flat v1 `.photo-curator/*` files and sibling nested slots (e.g. `.photo-curator/v2/`) stay untouched; if an existing top-level `<FOLDER>/.photo-curator-v2/` folder is present, v2.1 atomically copies compatible state into `.photo-curator/v2.1/` and keeps `.photo-curator-v2/` as a backup.
 
 ### 1. Opening or Starting Review
 
@@ -76,7 +76,7 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 ### 2. Batch Curation Loop & Live Progress Animation (When Running AI Review)
 - Follow the verified batch loop (`curation-step`, `curation-begin`, `curation-submit`, `open-curated`) documented in [references/curation-guide.md](references/curation-guide.md):
 - Option 1 displays the live animated robot stage (`?curating=<RUN>`) and read-only event preview cards throughout preparation and AI review.
-- Prefer piping decisions JSON directly into `curation-submit --run <RUN> --batch <N> - --begin-next` (or `--stdin`) via heredoc so each batch takes 2 turns instead of 3; all progress checkpoints locally in `.photo-curator-v2/` so users can `/compact` or resume in a fresh chat anytime on large folders.
+- Prefer piping decisions JSON directly into `curation-submit --run <RUN> --batch <N> - --begin-next` (or `--stdin`) via heredoc so each batch takes 2 turns instead of 3; all progress checkpoints locally in `.photo-curator/v2.1/` so users can `/compact` or resume in a fresh chat anytime on large folders.
 - Report real focus transitions via `curation-begin --run <RUN> --batch <N> --review-step inspect|compare|frames|moments|sound [--focus ...]` before inspecting evidence (never split batches purely for animation).
 - Never invent visual verdicts without inspecting the generated contact sheets (`grids`), video frames (`video-grids`), or audio cues (`video-context`). For paired Apple Live Photos (`live_review` batches), follow the Live Photo sound verdict schema (`complete` vs `listen`) and `live_cover_source: video` check in [references/curation-guide.md](references/curation-guide.md).
 - Follow the current batch guide under the installed skill directory. For finish, follow [review.md](references/review.md). Save up to ten verified group or boundary judgments per checkpoint and finish only after both checks return empty lists.
@@ -101,7 +101,7 @@ For promising Live Photos or when asked to suggest a better still, follow [revie
   - Never asks users to press `一键还原` to unlock the workbench.
 
 ### 4. Safety & Legacy v1 Coexistence
-- If a folder still has an active un-restored legacy `.photo-curator` (v1) round, v2 refuses disk cleanup and clearly guides the user to finish or restore that v1 round in v1 first.
+- If a folder still has an active un-restored legacy `.photo-curator` (v1) round (`待删除` / `一键还原.command`), v2.1 refuses to proceed or run disk cleanup and clearly guides the user to finish or restore that v1 round in v1 first.
 - All file hashes, previews, GPS extraction, audio analysis, and cleanup happen **100% locally**. See [references/platforms.md](references/platforms.md) and [references/features-and-tests.md](references/features-and-tests.md).
 
 For **单条视频重新复核**, follow [single video second opinion](references/video-context.md#single-video-second-opinion). Give advice in chat only.

@@ -14,6 +14,7 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 | Know what was checked | **声音能力** distinguishes tool configuration from actual video and Live Photo coverage. | With only one engine, expect **部分就绪**. Imported subtitles, silence, missing tools, failed decoding and skipped analysis have different meanings. |
 | Keep a better Live Photo | Playback returns to the current cover. Preview another frame, compare manually, then confirm **设为静图**. Sound advice remains separate. | Playback and browsing leave the saved still unchanged. Switching to still only warns when protected sound would be lost. |
 | Stay in control of output | Review, export and cleanup are separate decisions. | Inspect the library before export. Check the discard count, destination and companion files before confirming cleanup. |
+| Upgrade safely without losing work | All runtime state stays under one hidden root `.photo-curator/` using nested version slots (`.photo-curator/v2.1/`). Originals never move; legacy v1 flat files, sibling slots, and existing `.photo-curator-v2/` backups stay intact. | Test fresh init, active v1 round guard, inactive flat v1 coexistence, atomic non-destructive `.photo-curator-v2/` adoption, sibling slot isolation, and loud rejection of higher incompatible schema versions. |
 | Get help privately | Diagnostics explain processing gaps without including recordings or dialogue. | Inspect **导出诊断** and compare the report with the coverage panel using the definitions below. |
 
 ## Review continuity

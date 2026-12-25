@@ -11,10 +11,10 @@ import event_movie
 import journal
 import operations
 import video_export
-from platform_io import Path, is_link, excerpt_receipt, move_verified
+from platform_io import Path, is_link, excerpt_receipt, move_verified, workspace_root
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = workspace_root(HERE)
 TARGET = ROOT / '精选集'
 RECEIPTS = HERE / 'library-exports'
 _jobs = {}

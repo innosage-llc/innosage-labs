@@ -138,5 +138,16 @@ Single Event Level:
 - **Control Guidance Applied**: [Carbon Buttons](https://www.carbondesignsystem.com/building-blocks/core/components/button/guidelines) & [Apple HIG Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons) (1 primary filled CTA per footer/modal; clear outlined secondary buttons; distinct segmented tracks `#F0F4F1` + active `#FFFFFF` pill with `#6D917B` border + `#185E39` bold text).
 - **Repo Boundary (`innosage-labs`)**:
   - `examples/is-photo-curator/`: Maintenance mode notice added to `README.md` / `README.zh-CN.md`; legacy `.photo-curator` journals & `一键还原` untouched.
-  - `examples/is-photo-curator-v2/`: New unified web workbench + simplified skill + local GPS extraction + tests.
+  - `examples/is-photo-curator-v2/`: Stable unified web workbench + simplified skill + local GPS extraction + tests (uses `.photo-curator-v2/`).
+  - `examples/is-photo-curator-v2.1/`: Active v2.1 evolution workspace using the single-root `.photo-curator/` storage contract below.
+- **Single-Root `.photo-curator/` Storage Contract (v2.1+)**:
+  - Workspace state consolidates under one hidden root folder `<FOLDER>/.photo-curator/` with nested version subfolders (`v2.1/`, and future incompatible slots such as `v3/`).
+  - Root metadata lives in `<FOLDER>/.photo-curator/manifest.json` (verified collision-free with legacy flat v1, which never writes `manifest.json`) with `root_schema_version: 1`, `active_slot: "v2.1"`, and `slots` map; slot metadata lives in `<FOLDER>/.photo-curator/v2.1/storage.json` (`schema_version: 1`, `slot: "v2.1"`, `runtime_family: "v2"`, `writer_version: "2.1"`).
+  - **Forward/backward compatibility**: Unknown additive optional keys and sibling nested version slots (`v2/`, `v3/`, etc.) are preserved untouched; incompatible higher `root_schema_version` or slot `schema_version` fails loudly without mutating disk state.
+  - **Four Folder States**:
+    1. *Fresh folder*: Initializes `.photo-curator/manifest.json` + `.photo-curator/v2.1/storage.json`.
+    2. *Legacy flat v1 `.photo-curator/*` with active filing round (`待删除` / `一键还原.command`)*: Refuses to proceed or run disk cleanup and directs the user to restore via `<FOLDER>/一键还原.command` (or `.cmd`); never touches v1 files.
+    3. *Legacy flat v1 `.photo-curator/*` with no active round*: Leaves flat v1 files untouched with zero filename collision and initializes a clean `.photo-curator/v2.1/` slot.
+    4. *Existing top-level `.photo-curator-v2/`*: When `.photo-curator/v2.1/` does not exist yet, atomically (staging dir + `os.replace`) copies compatible v2 state (reviews, manual choices, holds, video trims, `excluded_ranges`, feedback, events, local speech/ambient artifacts) into `.photo-curator/v2.1/`, rewrites embedded runtime paths, records `migrated_from: ".photo-curator-v2"`, and leaves `.photo-curator-v2/` intact as a non-destructive backup. When both exist, `.photo-curator/v2.1/` is authoritative and never re-migrated.
+  - Both `.photo-curator/` and legacy `.photo-curator-v2/` are treated as hidden internal directories by scan, cleanup, path confinement, and diagnostics.
 - **v2.1 Roadmap Hook**: Conditional `按地点` lens in the left lens bar when ≥2 distinct offline GPS clusters are detected.

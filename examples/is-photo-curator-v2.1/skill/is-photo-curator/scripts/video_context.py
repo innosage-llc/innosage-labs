@@ -13,7 +13,7 @@ import time
 import journal
 import curation_control as control
 import operations
-from platform_io import Path, file_lock, is_link
+from platform_io import Path, file_lock, is_link, workspace_root
 import video_review as vr
 import video_screen
 
@@ -1010,7 +1010,7 @@ def _pairs(state):
         if (photo['kind'] == 'photo' and motion and motion['kind'] == 'live_attachment'
                 and not photo.get('cleared') and not motion.get('cleared')
                 and motion.get('paired_id') == photo['id'] and photo.get('sha256') and motion.get('sha256')
-                and all(Path(x['path']).is_relative_to(vr.HERE.parent) and '..' not in Path(x['path']).parts
+                and all(Path(x['path']).is_relative_to(workspace_root(vr.HERE)) and '..' not in Path(x['path']).parts
                         for x in (photo, motion))):
             yield photo, motion
 

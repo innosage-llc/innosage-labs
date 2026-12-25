@@ -9,7 +9,7 @@ import uuid
 
 import journal
 import operations
-from platform_io import Path, is_link, STATE_FILENAME
+from platform_io import Path, is_link, STATE_FILENAME, workspace_root
 
 HERE = Path(__file__).resolve().parent
 TAGS = ('accurate', 'love', 'incorrect', 'missed', 'prefer', 'timing', 'other')
@@ -80,7 +80,7 @@ def values(item):
 
 def source(item, verify=False):
     path = Path(item['path'])
-    check(path.is_relative_to(HERE.parent) and '..' not in path.parts and not is_link(path), STALE)
+    check(path.is_relative_to(workspace_root(HERE)) and '..' not in path.parts and not is_link(path), STALE)
     journal.check_parents(path)
     stat = path.stat()
     check(path.is_file() and stat.st_size == item['size'] and

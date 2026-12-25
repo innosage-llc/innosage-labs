@@ -20,7 +20,7 @@ try {
         if ($LASTEXITCODE -ne 0 -or $result.status -notin @('ready','unavailable')) { throw "Check $channel configuration." }
         Write-Host "$channel $($result.status)"
     }
-    if (Test-Path -LiteralPath (Join-Path $scene '.photo-curator-v2')) { throw 'Preflight created a workspace.' }
+    if ((Test-Path -LiteralPath (Join-Path $scene '.photo-curator')) -or (Test-Path -LiteralPath (Join-Path $scene '.photo-curator-v2'))) { throw 'Preflight created a workspace.' }
     foreach ($choice in @('on','off')) {
         $state = & $launcher -Root $scene -Action audio-status -Extra @('--set',$choice) | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $state.enabled -ne ($choice -eq 'on')) { throw 'Audio preference failed.' }

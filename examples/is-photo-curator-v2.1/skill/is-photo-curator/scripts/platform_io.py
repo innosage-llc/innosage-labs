@@ -1,4 +1,4 @@
-"""Small platform-specific filesystem and process operations for Photo Curator v2."""
+"""Small platform-specific filesystem and process operations for Photo Curator v2.1."""
 from contextlib import contextmanager
 from pathlib import Path as NativePath
 import errno
@@ -14,8 +14,17 @@ import time
 
 WINDOWS = sys.platform == 'win32'
 APP_PROTOCOL = 5
-RUNTIME = '.photo-curator-v2'
-V1_RUNTIME = '.photo-curator'
+STORAGE_ROOT = '.photo-curator'
+STORAGE_SLOT = 'v2.1'
+RUNTIME = f'{STORAGE_ROOT}/{STORAGE_SLOT}'
+LEGACY_V2_RUNTIME = '.photo-curator-v2'
+V1_RUNTIME = STORAGE_ROOT
+ROOT_MANIFEST = 'manifest.json'
+SLOT_METADATA = 'storage.json'
+ROOT_SCHEMA_VERSION = 1
+SLOT_SCHEMA_VERSION = 1
+RUNTIME_FAMILY = 'v2'
+WRITER_VERSION = '2.1'
 SHARED_ASSETS = f'assets-v{APP_PROTOCOL}'
 STATE_FILENAME = f'scan-v{APP_PROTOCOL}.json'
 CLEANUP_OUTBOX = '待清理'
@@ -108,9 +117,155 @@ def is_link(path):
     return path.is_symlink() or (WINDOWS and hasattr(path, 'is_junction') and path.is_junction())
 
 
+def workspace_root(runtime):
+    """Resolve the user's media folder from a runtime slot (.photo-curator/<slot>) or legacy dir."""
+    runtime = Path(runtime)
+    if runtime.parent.name == STORAGE_ROOT:
+        return runtime.parent.parent
+    return runtime.parent
+
+
+def storage_root(root):
+    return Path(root) / STORAGE_ROOT
+
+
+def slot_dir(root, slot=STORAGE_SLOT):
+    return storage_root(root) / slot
+
+
+def legacy_v2_dir(root):
+    return Path(root) / LEGACY_V2_RUNTIME
+
+
+def _is_positive_int(value):
+    return type(value) is int and value >= 1
+
+
+def _read_json_object(path, label):
+    if is_link(path):
+        raise RuntimeError(f'{label} 不能是符号链接。')
+    if not path.is_file():
+        raise RuntimeError(f'{label} 必须是常规文件。')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f'无法读取 {label}，请先检查本地存储元数据。') from exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f'{label} 格式无效，应为 JSON 对象。')
+    return data
+
+
+def validate_storage_metadata(root, slot=STORAGE_SLOT):
+    """Validate single-root .photo-curator/ manifest and slot metadata; reject incompatible future schemas loudly."""
+    root = Path(root)
+    sroot = storage_root(root)
+    if is_link(sroot):
+        raise RuntimeError(f'工具目录不能是符号链接：{STORAGE_ROOT}')
+    if sroot.exists() and not sroot.is_dir():
+        raise RuntimeError(f'工具目录位置被非目录文件占用：{STORAGE_ROOT}')
+
+    manifest = None
+    manifest_path = sroot / ROOT_MANIFEST
+    if manifest_path.exists() or is_link(manifest_path):
+        manifest = _read_json_object(manifest_path, f'{STORAGE_ROOT}/{ROOT_MANIFEST}')
+        rver = manifest.get('root_schema_version')
+        if not _is_positive_int(rver):
+            raise RuntimeError(f'{STORAGE_ROOT}/{ROOT_MANIFEST} 缺少有效的 root_schema_version。')
+        if rver > ROOT_SCHEMA_VERSION:
+            raise RuntimeError(
+                f'此文件夹的 {STORAGE_ROOT}/{ROOT_MANIFEST} 来自更新版本（root_schema_version={rver}），'
+                f'当前 Photo Curator v2.1 最高支持 root_schema_version={ROOT_SCHEMA_VERSION}。'
+                '请升级 Photo Curator 后重试，原件与现有记录未改动。'
+            )
+        slots = manifest.get('slots')
+        if slots is not None:
+            if not isinstance(slots, dict):
+                raise RuntimeError(f'{STORAGE_ROOT}/{ROOT_MANIFEST} 的 slots 字段格式无效。')
+            entry = slots.get(slot)
+            if entry is not None:
+                if not isinstance(entry, dict):
+                    raise RuntimeError(f'{STORAGE_ROOT}/{ROOT_MANIFEST} 的 slots.{slot} 字段格式无效。')
+                sver = entry.get('schema_version', SLOT_SCHEMA_VERSION)
+                if not _is_positive_int(sver):
+                    raise RuntimeError(f'{STORAGE_ROOT}/{ROOT_MANIFEST} 的 slots.{slot}.schema_version 无效。')
+                if sver > SLOT_SCHEMA_VERSION:
+                    raise RuntimeError(
+                        f'此文件夹的 {STORAGE_ROOT}/{slot} 存储版本较新（schema_version={sver}），'
+                        f'当前 Photo Curator v2.1 最高支持 schema_version={SLOT_SCHEMA_VERSION}。'
+                        '请升级 Photo Curator 后重试，原件与现有记录未改动。'
+                    )
+
+    slot_meta = None
+    slot_path = sroot / slot
+    if is_link(slot_path):
+        raise RuntimeError(f'工具子目录不能是符号链接：{STORAGE_ROOT}/{slot}')
+    if slot_path.exists() and not slot_path.is_dir():
+        raise RuntimeError(f'工具子目录位置被非目录文件占用：{STORAGE_ROOT}/{slot}')
+    meta_path = slot_path / SLOT_METADATA
+    if meta_path.exists() or is_link(meta_path):
+        slot_meta = _read_json_object(meta_path, f'{STORAGE_ROOT}/{slot}/{SLOT_METADATA}')
+        sver = slot_meta.get('schema_version')
+        if not _is_positive_int(sver):
+            raise RuntimeError(f'{STORAGE_ROOT}/{slot}/{SLOT_METADATA} 缺少有效的 schema_version。')
+        if sver > SLOT_SCHEMA_VERSION:
+            raise RuntimeError(
+                f'此文件夹的 {STORAGE_ROOT}/{slot}/{SLOT_METADATA} 来自更新版本（schema_version={sver}），'
+                f'当前 Photo Curator v2.1 最高支持 schema_version={SLOT_SCHEMA_VERSION}。'
+                '请升级 Photo Curator 后重试，原件与现有记录未改动。'
+            )
+    return manifest, slot_meta
+
+
+def ensure_storage_metadata(root, slot=STORAGE_SLOT, *, migrated_from=None):
+    """Create or update .photo-curator/manifest.json and .photo-curator/<slot>/storage.json preserving additive fields and sibling slots."""
+    root = Path(root)
+    manifest, slot_meta = validate_storage_metadata(root, slot=slot)
+    sroot = storage_root(root)
+    slot_path = sroot / slot
+
+    next_slot_meta = dict(slot_meta or {})
+    next_slot_meta.update(
+        schema_version=SLOT_SCHEMA_VERSION,
+        slot=slot,
+        runtime_family=RUNTIME_FAMILY,
+        writer_version=WRITER_VERSION,
+    )
+    if migrated_from and not next_slot_meta.get('migrated_from'):
+        next_slot_meta['migrated_from'] = migrated_from
+
+    meta_path = slot_path / SLOT_METADATA
+    if next_slot_meta != slot_meta or not meta_path.is_file():
+        with staged_file(meta_path) as tmp:
+            tmp.write_text(json.dumps(next_slot_meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+    next_manifest = dict(manifest or {})
+    existing_slots = dict(next_manifest.get('slots') or {})
+    existing_entry = dict(existing_slots.get(slot) or {})
+    existing_entry.update(
+        schema_version=SLOT_SCHEMA_VERSION,
+        runtime_family=RUNTIME_FAMILY,
+        writer_version=WRITER_VERSION,
+    )
+    if next_slot_meta.get('migrated_from'):
+        existing_entry['migrated_from'] = next_slot_meta['migrated_from']
+    existing_slots[slot] = existing_entry
+    next_manifest['root_schema_version'] = ROOT_SCHEMA_VERSION
+    next_manifest['active_slot'] = slot
+    next_manifest['slots'] = existing_slots
+
+    manifest_path = sroot / ROOT_MANIFEST
+    if next_manifest != manifest or not manifest_path.is_file():
+        with staged_file(manifest_path) as tmp:
+            tmp.write_text(json.dumps(next_manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return next_manifest, next_slot_meta
+
+
 def active_v1_round(root):
     """Return a clear message if an un-restored legacy v1 filing round exists in this folder."""
     root = Path(root)
+    launcher = '一键还原.cmd' if WINDOWS else '一键还原.command'
+    warning = (f'此文件夹仍有旧版 Photo Curator (v1) 的未完成整理/归档记录。'
+               f'为避免跨版本冲突，请先双击目录中的「{launcher}」（或在旧版工作台完成调整），再在 v2.1 中继续。')
     candidates = [
         root / V1_RUNTIME / 'scan-v4.json',
         root / V1_RUNTIME / 'scan-v3.json',
@@ -128,9 +283,10 @@ def active_v1_round(root):
             continue
         status = data.get('status')
         if data.get('current_round') or status in ('organized', 'organizing', 'restoring', 'auditing', 'operation_failed'):
-            launcher = '一键还原.cmd' if WINDOWS else '一键还原.command'
-            return (f'此文件夹仍有旧版 Photo Curator (v1) 的未完成整理/归档记录。'
-                    f'为避免跨版本冲突，请先双击目录中的「{launcher}」（或在旧版工作台完成调整），再在 v2 中执行清理。')
+            return warning
+    if ((root / '待删除').is_dir() and not is_link(root / '待删除')
+            and any((root / name).is_file() and not is_link(root / name) for name in ('一键还原.command', '一键还原.cmd'))):
+        return warning
     return None
 
 
@@ -149,15 +305,27 @@ def excerpt_receipt(directory, name):
     return directory / (hashlib.sha256(name.encode('utf-8')).hexdigest() + '.json')
 
 
+def _safe_under(base, target):
+    cur = target
+    while cur != base:
+        if is_link(cur):
+            return False
+        if cur == cur.parent:
+            return False
+        cur = cur.parent
+    return not is_link(base)
+
+
 def is_exported_excerpt(root, path):
     """Ignore only our completed renders. Never claim a user's whole directory."""
+    runtime_dirs = (RUNTIME, LEGACY_V2_RUNTIME, V1_RUNTIME)
     if path.parent.parent == root / '精选集' and not is_link(path):
-        for runtime_name in (RUNTIME, V1_RUNTIME):
+        for runtime_name in runtime_dirs:
             receipts = root / runtime_name / 'library-exports'
             name = path.relative_to(root).as_posix()
             record = excerpt_receipt(receipts, name)
             try:
-                if any(is_link(p) for p in (receipts.parent, receipts, record)) or not record.is_file():
+                if not _safe_under(root, record) or not record.is_file():
                     continue
                 info = path.stat()
                 data = json.loads(record.read_text(encoding='utf-8'))
@@ -174,11 +342,11 @@ def is_exported_excerpt(root, path):
         return True
     if path.parent.name != EXCERPT_FOLDER:
         return False
-    for runtime_name in (RUNTIME, V1_RUNTIME):
+    for runtime_name in runtime_dirs:
         receipts = path.parent.parent / runtime_name / 'video-exports'
         record = excerpt_receipt(receipts, path.name)
         try:
-            if any(is_link(p) for p in (receipts.parent, receipts, record)) or not record.is_file():
+            if not _safe_under(path.parent.parent, record) or not record.is_file():
                 continue
             data = json.loads(record.read_text(encoding='utf-8'))
             status = path.stat()

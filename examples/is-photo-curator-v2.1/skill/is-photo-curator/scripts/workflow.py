@@ -13,7 +13,7 @@ import merge_review
 import operations
 import scan
 import portable_images
-from platform_io import STATE_FILENAME, WINDOWS, is_link, replace_file, Path
+from platform_io import STATE_FILENAME, WINDOWS, is_link, replace_file, workspace_root, Path
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / STATE_FILENAME
@@ -63,7 +63,7 @@ def scan_workspace(progress=None, poster_progress=None, posters=True):
         if previous and any(scan.needs_preview(i, HERE / 'previews') for i in previous['items']):
             # Even a complete old index may have been drawn with blank cells.
             (HERE / 'grids' / 'index.json').unlink(missing_ok=True)
-        state = scan.scan([HERE.parent], output, HERE / 'previews', previous=previous, progress=progress)
+        state = scan.scan([workspace_root(HERE)], output, HERE / 'previews', previous=previous, progress=progress)
         if previous:
             before = {(item['id'], item.get('sha256'), item.get('kind')) for item in previous['items']}
             after = {(item['id'], item.get('sha256'), item.get('kind')) for item in state['items']}
@@ -260,7 +260,7 @@ def status(runtime=HERE):
         if run:
             print(json.dumps(dict(status='scanning', has_current_round=False, event_run=run)))
         elif any((runtime / name).exists() for name in ('scan-v3.json','scan.json','video-review.json')) or (
-                runtime.parent / '.照片整理系统' / 'scan.json').exists():
+                workspace_root(runtime) / '.照片整理系统' / 'scan.json').exists():
             raise RuntimeError('请先核对旧版或独立视频工作台的整理记录。')
         else:
             print(json.dumps(dict(status='not_started', has_current_round=False, event_run=None)))

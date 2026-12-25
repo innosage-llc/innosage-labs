@@ -116,6 +116,7 @@ def main():
     parser.add_argument('ticket')
     parser.add_argument('--start',type=int,default=1)
     args=parser.parse_args()
+    from platform_io import workspace_root
     home=Path(__file__).resolve().parent
     url=urlsplit((home/'service.url').read_text('ascii').strip())
     if (url.scheme!='http' or url.hostname!='127.0.0.1' or not url.port
@@ -123,7 +124,7 @@ def main():
         raise ValueError('先打开本机选片台。')
     conn=http.client.HTTPConnection('127.0.0.1',url.port,timeout=8)
     conn.request('GET',url.path+'health')
-    if json.load(conn.getresponse()).get('workspace')!=str(home.parent):
+    if json.load(conn.getresponse()).get('workspace')!=str(workspace_root(home)):
         raise ValueError('请检查选片台所在文件夹。')
     body=dict(assist=args.command,ticket=args.ticket)
     if args.command=='read':

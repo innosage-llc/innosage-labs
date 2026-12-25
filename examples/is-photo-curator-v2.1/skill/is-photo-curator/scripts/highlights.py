@@ -11,7 +11,10 @@ import re
 from collections import defaultdict
 
 import journal
-from platform_io import CLEANUP_OUTBOX, DISCARD_PHOTOS, DISCARD_VIDEOS, Path, is_link
+from platform_io import (
+    CLEANUP_OUTBOX, DISCARD_PHOTOS, DISCARD_VIDEOS, LEGACY_V2_RUNTIME, STORAGE_ROOT,
+    Path, is_link, workspace_root,
+)
 import video_review as vr
 from video_screen import capture_marker
 
@@ -76,8 +79,9 @@ def _available(item, moved):
     if item.get('cleared'):
         return None
     path = Path(moved.get(item['path'], item['path']))
-    if (not path.is_relative_to(HERE.parent) or '..' in path.parts or
-            set(path.relative_to(HERE.parent).parts) & {CLEANUP_OUTBOX, DISCARD_PHOTOS, DISCARD_VIDEOS, '待删除', HERE.name}):
+    root = workspace_root(HERE)
+    if (not path.is_relative_to(root) or '..' in path.parts or
+            set(path.relative_to(root).parts) & {CLEANUP_OUTBOX, DISCARD_PHOTOS, DISCARD_VIDEOS, '待删除', HERE.name, STORAGE_ROOT, LEGACY_V2_RUNTIME}):
         return None
     try:
         journal.check_parents(path)
