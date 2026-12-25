@@ -1,6 +1,6 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Root,
-    [Parameter(Mandatory = $true)][ValidateSet('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','open-curated','start','open','event-plan','scan','grids','review-checks','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback','live-moments','audio-status')][string]$Action,
+    [string]$Root,
+    [Parameter(Mandatory = $true)][ValidateSet('sample','curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','open-curated','start','open','event-plan','scan','grids','review-checks','scene-check','group-check','status','finish','apply-review','video-review','video-grids','video-context','feedback','live-moments','audio-status')][string]$Action,
     [string]$Batch,
     [string[]]$Extra,
     [switch]$NoOpen,
@@ -13,7 +13,8 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $env:PYTHONUTF8 = '1'
-$rootPath = (Resolve-Path -LiteralPath $Root).Path
+if ($Action -ne 'sample' -and -not $Root) { throw 'Root is required unless -Action sample is used.' }
+$rootPath = if ($Root) { (Resolve-Path -LiteralPath $Root).Path } else { $null }
 $python = Join-Path $Tools 'python\python.exe'
 $media = Join-Path $Tools 'media'
 $ready = Join-Path $Tools 'runtime-1.ready'
@@ -127,10 +128,12 @@ if (-not (Test-Path -LiteralPath $python)) {
     throw 'Photo Curator runtime files are missing from its private tools folder.'
 }
 $env:PATH = "$media;$env:PATH"
-$params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'), '--root', $rootPath, $Action)
-if ($Action -in ('curate','curation-step','curation-begin','curation-submit','open-curated','start','open','video-review') -and $NoOpen) { $params += '--no-open' }
+$params = @('-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'workspace.py'))
+if ($rootPath) { $params += @('--root', $rootPath) }
+$params += $Action
+if ($Action -in ('curate','curation-step','curation-begin','curation-submit','open-curated','sample','start','open','video-review') -and $NoOpen) { $params += '--no-open' }
 if ($Action -eq 'video-review' -and $Batch) { $params += @('--analysis-batch', $Batch) }
-if ($Action -in ('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','feedback','video-context','audio-status','live-moments','open','start') -and $Extra) { $params += $Extra }
+if ($Action -in ('curate','curation-status','curation-next','curation-wait','curation-step','curation-begin','curation-submit','diagnostics','feedback','video-context','audio-status','sample','live-moments','open','start') -and $Extra) { $params += $Extra }
 if ($Action -eq 'video-grids' -and $Retention) { $params += '--retention' }
 if ($Action -eq 'video-grids' -and $Discover) { $params += '--discover' }
 if ($Action -eq 'video-grids' -and $Extra) { $params += '--extra'; $params += $Extra }

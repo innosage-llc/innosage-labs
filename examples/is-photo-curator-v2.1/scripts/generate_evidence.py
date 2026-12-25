@@ -768,21 +768,27 @@ def run_hero_replay(out_evidence_dir: Path | None = None):
                 (out_dir / 'gate-receipts.json').write_text(receipts_text, encoding='utf-8')
                 (out_dir / 'verify-summary.json').write_text(summary_text, encoding='utf-8')
 
+                artifacts = [
+                    {'file': 'grid-01.jpg', 'bytes': len(grid_bytes)},
+                    {'file': 'gate-receipts.json', 'bytes': len(receipts_text.encode('utf-8'))},
+                    {'file': 'verify-summary.json', 'bytes': len(summary_text.encode('utf-8'))},
+                ]
+                for shot in ('workbench-events.png', 'workbench-verify-summary.png'):
+                    shot_path = out_dir / shot
+                    if shot_path.is_file():
+                        artifacts.append({'file': shot, 'bytes': shot_path.stat().st_size})
                 ledger = {
                     'schema_version': 1,
                     'product': 'is-photo-curator-v2.1',
                     'fixture': 'sunny-park-and-birthday',
                     'provenance': {
+                        'hero_sample_sha256': _sha256_file(SCRIPTS_DIR / 'hero_sample.py'),
                         'hero_generator_sha256': _sha256_file(FIXTURES_DIR / 'hero_generator.py'),
                         'hero_transcript_sha256': _sha256_file(FIXTURES_DIR / 'hero_transcript.json'),
                         'runtime_sha256': _sha256_file(EXAMPLE_DIR / 'skill' / 'is-photo-curator' / 'references' / 'runtime.sha256'),
                         'promise_registry_sha256': _sha256_file(PROMISES_DIR / 'registry.json'),
                     },
-                    'artifacts': [
-                        {'file': 'grid-01.jpg', 'bytes': len(grid_bytes)},
-                        {'file': 'gate-receipts.json', 'bytes': len(receipts_text.encode('utf-8'))},
-                        {'file': 'verify-summary.json', 'bytes': len(summary_text.encode('utf-8'))},
-                    ],
+                    'artifacts': artifacts,
                 }
                 ledger_text = json.dumps(ledger, ensure_ascii=False, indent=2) + '\n'
                 if PRIVATE_LEAK_RE.search(ledger_text):

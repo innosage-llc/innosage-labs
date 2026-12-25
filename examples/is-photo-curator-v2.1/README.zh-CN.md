@@ -39,6 +39,17 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 每条建议都来自本机真实生成的拼图、视频帧与可选声音线索，原件始终留在原处，且本机 Python 会拦截漏判照片、截断对白或未核验的分组。查看 [Photo Curator v2.1 如何引导 AI 选片（含真实运行时证据）](docs/how-ai-reviews.zh-CN.md) · [事件分组说明](docs/events.md)。
 
+### 用示例素材一键体验（零 Token 预览或真实试跑）
+
+- **零 Token 立即预览**（在临时目录生成并打开已通过核验的「阳光公园与生日」工作台）：
+  ~~~bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode preview
+  ~~~
+- **真实对话试跑**（仅在临时目录生成干净的原始示例素材，并输出可直接粘贴的 `$is-photo-curator 1` 指令）：
+  ~~~bash
+  python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode live
+  ~~~
+
 <a name="选片进度停住了怎么办"></a>
 
 ## 常见问题
@@ -72,6 +83,7 @@ python3 -B examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspa
 
 ~~~bash
 python3 -B -m unittest discover -s tests -v
+python3 -B scripts/run_promise_health.py --include-ui
 ~~~
 
 [测试范围](tests/README.md) · [平台验证记录](skill/is-photo-curator/references/features-and-tests.md)

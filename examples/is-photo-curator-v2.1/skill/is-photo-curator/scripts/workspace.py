@@ -1,5 +1,6 @@
 """Set up a self-contained local runtime for Photo Curator v2.1."""
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -46,6 +47,7 @@ ASSETS = (
 )
 LAUNCHERS = {'选片台': 'app_v2.py'}
 MENU = {'1': ('unified', 'all')}
+_LAST_SERVER_PID = {}
 
 
 _MIGRATION_STATE_MARKERS = (
@@ -394,11 +396,12 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
             if is_link(runtime / 'service.log') or is_link(runtime / 'service.url'):
                 raise RuntimeError('服务文件位置不能是链接。')
             with (runtime / 'service.log').open('ab') as log:
-                subprocess.Popen(
+                proc = subprocess.Popen(
                     [sys.executable, os.fspath(runtime / 'app_v2.py'), '--no-open'],
                     cwd=runtime, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                     **detached_options(),
                 )
+                _LAST_SERVER_PID[str(runtime)] = proc.pid
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 url = service_url(runtime, version)
@@ -488,10 +491,78 @@ def reviewed(runtime, result):
     return result
 
 
+def run_sample(*, mode='preview', out_dir=None, open_browser=True, as_json=False):
+    """Create a disposable Hero Fixture folder in preview (0 tokens) or live mode."""
+    import hero_sample
+
+    if out_dir is None:
+        base = Path(tempfile.mkdtemp(prefix='photo-curator-sample-'))
+        target = base / 'sunny-park-and-birthday'
+    else:
+        target = Path(out_dir)
+    target = hero_sample.assert_safe_sample_dir(target)
+
+    if mode == 'live':
+        if (target / STORAGE_ROOT).exists() or (target / LEGACY_V2_RUNTIME).exists():
+            raise ValueError('Live sample target must be a clean folder without existing .photo-curator state.')
+        built = hero_sample.build_hero_fixture(target)
+        if (target / STORAGE_ROOT).exists() or (target / LEGACY_V2_RUNTIME).exists():
+            raise RuntimeError('Live sample unexpectedly created runtime state.')
+        prompt = f'请使用 $is-photo-curator 1 智能筛选这个示例文件夹：{target}'
+        payload = {
+            'mode': 'live',
+            'fixture': built['fixture'],
+            'folder': str(target),
+            'files': len(built['files']),
+            'runtime_created': False,
+            'prompt': prompt,
+        }
+        if as_json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+        else:
+            print(f'Sample folder (live raw media, {len(built["files"])} files): {target}', flush=True)
+            print('Paste this prompt in your AI assistant to run a live trial:', flush=True)
+            print(prompt, flush=True)
+        return 0
+
+    sys.stdout.flush()
+    saved_fd1 = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        with contextlib.redirect_stdout(sys.stderr):
+            built = hero_sample.build_preview_workspace(target, ws_pkg=sys.modules[__name__])
+    finally:
+        sys.stdout.flush()
+        os.dup2(saved_fd1, 1)
+        os.close(saved_fd1)
+    runtime = Path(built['runtime'])
+    url = start(runtime, open_browser, ensure_scan=False, query='?tab=curate', quiet=True)
+    payload = {
+        'mode': 'preview',
+        'fixture': built['fixture'],
+        'folder': str(target),
+        'runtime': str(runtime),
+        'url': url,
+        'pid': _LAST_SERVER_PID.get(str(runtime)),
+        'verification': built['verification'],
+    }
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+    else:
+        print(f'Sample folder (0-token verified preview): {target}', flush=True)
+        print(f'Workbench URL: {url}', flush=True)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
     sub = parser.add_subparsers(dest='command', required=True)
+    sample_cmd = sub.add_parser('sample', help='Generate a disposable Hero Fixture in preview (0 tokens) or live mode')
+    sample_cmd.add_argument('--mode', choices=('preview', 'live'), default='preview')
+    sample_cmd.add_argument('--out', type=Path, default=None)
+    sample_cmd.add_argument('--no-open', action='store_true')
+    sample_cmd.add_argument('--json', action='store_true', dest='as_json')
     prepare = sub.add_parser('curate')
     prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
     prepare.add_argument('--run',help='Expected run for recovery')
@@ -592,6 +663,13 @@ def main():
     try:
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
+        if args.command == 'sample':
+            return run_sample(
+                mode=args.mode,
+                out_dir=args.out,
+                open_browser=not args.no_open,
+                as_json=args.as_json,
+            )
         if args.command == 'audio-status':
             import video_context
             folder = runtime_for(args.root, create=bool(args.set))

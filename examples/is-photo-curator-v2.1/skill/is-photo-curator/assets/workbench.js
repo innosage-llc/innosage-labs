@@ -1513,6 +1513,74 @@
       if (report.firstElementChild) box.append(report);
     }
 
+    const rs = model.review_summary;
+    if (rs && (rs.verification?.passed || (rs.photos?.reviewed || 0) > 0 || (rs.videos?.grounded || 0) > 0)) {
+      const details = el('details', 'wb-verify-summary');
+      details.dataset.verifySummary = 'true';
+      const summaryRow = el('summary', 'wb-verify-head');
+      const vState = rs.verification || {};
+      const badgeText = vState.passed
+        ? `已通过核验 · 待办 ${vState.pending_count ?? 0}`
+        : (vState.status === 'in_progress' ? '核验进行中' : '部分已复核');
+      const badge = el('span', 'wb-verify-badge' + (vState.passed ? ' is-passed' : ''), badgeText);
+      const title = el('strong', 'wb-verify-title', '本轮核验摘要');
+      const quick = el(
+        'span',
+        'wb-verify-meta',
+        `照片 ${rs.photos?.reviewed ?? 0}/${rs.photos?.total ?? 0} · 视频 ${rs.videos?.grounded ?? 0}/${rs.videos?.total ?? 0} · 事件 ${rs.events?.total_events ?? 0}`
+      );
+      const toggle = el('span', 'wb-verify-toggle');
+      summaryRow.append(title, badge, quick, toggle);
+      details.append(summaryRow);
+
+      const grid = el('div', 'wb-verify-grid');
+      const addItem = (label, text) => {
+        const card = el('div', 'wb-verify-item');
+        card.append(el('span', 'wb-verify-label', label), el('span', 'wb-verify-val', text));
+        grid.append(card);
+      };
+      const ph = rs.photos || {};
+      addItem(
+        '照片核验',
+        `已逐张查看 ${ph.reviewed ?? 0}/${ph.total ?? 0} 张（保留 ${ph.kept ?? 0} · 待淘汰 ${ph.discarded ?? 0} · 质量观察 ${ph.quality_tagged ?? 0} 张 · 同组复核 ${ph.groups_checked ?? 0} 组 · 相邻分界 ${ph.boundaries_checked ?? 0} 处）`
+      );
+      const lp = rs.live_photos || {};
+      addItem(
+        '实况照片',
+        (lp.total ?? 0) > 0
+          ? `共 ${lp.total} 张（最佳瞬间建议 ${lp.best_moment_suggested ?? 0} 张 · 原声核对 ${lp.sound_reviewed ?? 0} 张 · 原件未改动）`
+          : '本文件夹不含实况照片'
+      );
+      const vd = rs.videos || {};
+      addItem(
+        '视频核验',
+        (vd.total ?? 0) > 0
+          ? `已核验 ${vd.grounded ?? 0}/${vd.total} 条（三帧高光 ${vd.highlights ?? 0} 条 · 精选片段 ${vd.excerpts ?? 0} 条 · 无声静景保留 ${vd.silent_kept ?? 0} 条）`
+          : '本文件夹不含视频'
+      );
+      const ev = rs.events || {};
+      const scopeLabel = rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面';
+      addItem(
+        '事件与范围',
+        `共整理 ${ev.total_events ?? 0} 个事件（含日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${scopeLabel} · 运行目录 ${rs.storage_slot || '.photo-curator/v2.1'}`
+      );
+      details.append(grid);
+
+      const foot = el('div', 'wb-verify-foot');
+      const guideBtn = el('button', 'wb-verify-link', '查看 AI 如何给出这些建议 →');
+      guideBtn.type = 'button';
+      guideBtn.addEventListener('click', () => {
+        if (typeof window.openReviewHelpTopic === 'function') {
+          window.openReviewHelpTopic('ai-how');
+        } else {
+          document.querySelector('.rh-trigger')?.click();
+        }
+      });
+      foot.append(el('span', 'wb-verify-safe', '所有建议均基于本机画面/声音线索，原件始终留在原位。'), guideBtn);
+      details.append(foot);
+      box.append(details);
+    }
+
     // Row 2: Orthogonal Lens (Left) × Media Type (Right)
     const r2 = el('div', 'wb-axis-row');
 

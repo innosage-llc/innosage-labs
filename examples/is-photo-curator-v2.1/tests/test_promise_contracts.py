@@ -68,10 +68,14 @@ class PromiseContractsTest(unittest.TestCase):
             self.assertTrue(entry['promise'].strip())
             self.assertTrue(entry['promise_zh'].strip())
             if entry['status'] == 'implemented':
-                self.assertEqual(entry['tier'], 'tier1-deterministic')
+                self.assertIn(entry['tier'], {'tier1-deterministic', 'tier2-ui'})
                 self.assertIsInstance(entry['positive_check'], str)
-                loaded = run_promise_health._resolve_test_case(entry['positive_check'])
-                self.assertIsNotNone(loaded, f'Unresolvable positive_check for {entry["id"]}: {entry["positive_check"]}')
+                if entry['tier'] == 'tier1-deterministic':
+                    loaded = run_promise_health._resolve_test_case(entry['positive_check'])
+                    self.assertIsNotNone(loaded, f'Unresolvable positive_check for {entry["id"]}: {entry["positive_check"]}')
+                else:
+                    ui_script = EXAMPLE_DIR / entry['positive_check']
+                    self.assertTrue(ui_script.is_file(), f'Missing Tier 2 UI check script: {entry["positive_check"]}')
 
         for expected_id in ('PC-G01', 'PC-G02', 'PC-G03', 'PC-01', 'PC-04', 'PC-05', 'PC-06', 'PC-07', 'PC-08', 'PC-09', 'PC-10', 'PC-11'):
             self.assertIn(expected_id, seen_ids)
@@ -206,19 +210,32 @@ class PromiseContractsTest(unittest.TestCase):
         self.assertTrue(ledger_path.is_file(), 'Missing docs/evidence/hero/ledger.json')
         ledger = json.loads(ledger_path.read_text(encoding='utf-8'))
 
-        # 1. Structural provenance freshness (SHA-256 of generator, transcript, runtime manifest, registry)
+        # 1. Structural provenance freshness (SHA-256 of hero_sample, generator, transcript, runtime manifest, registry)
         prov = ledger['provenance']
+        self.assertEqual(prov['hero_sample_sha256'], _sha256(SKILL_DIR / 'scripts' / 'hero_sample.py'))
         self.assertEqual(prov['hero_generator_sha256'], _sha256(FIXTURES_DIR / 'hero_generator.py'))
         self.assertEqual(prov['hero_transcript_sha256'], _sha256(FIXTURES_DIR / 'hero_transcript.json'))
+        self.assertEqual(
+            _sha256(FIXTURES_DIR / 'hero_transcript.json'),
+            _sha256(SKILL_DIR / 'references' / 'hero-transcript.json'),
+            'Bundled skill hero-transcript.json drifted from fixtures/hero_transcript.json',
+        )
         self.assertEqual(prov['runtime_sha256'], _sha256(SKILL_DIR / 'references' / 'runtime.sha256'))
         self.assertEqual(prov['promise_registry_sha256'], _sha256(PROMISES_DIR / 'registry.json'))
 
         # 2. All committed artifacts exist and meet format/size budgets
         artifact_names = {a['file'] for a in ledger['artifacts']}
-        self.assertEqual(artifact_names, {'grid-01.jpg', 'gate-receipts.json', 'verify-summary.json'})
+        self.assertEqual(
+            artifact_names,
+            {'grid-01.jpg', 'gate-receipts.json', 'verify-summary.json', 'workbench-events.png', 'workbench-verify-summary.png'},
+        )
         grid_bytes = (EVIDENCE_DIR / 'grid-01.jpg').read_bytes()
         self.assertTrue(grid_bytes.startswith(b'\xff\xd8'), 'grid-01.jpg must be a valid JPEG')
         self.assertLess(len(grid_bytes), 200 * 1024, 'grid-01.jpg exceeded 200 KB budget')
+        for shot in ('workbench-events.png', 'workbench-verify-summary.png'):
+            png_bytes = (EVIDENCE_DIR / shot).read_bytes()
+            self.assertTrue(png_bytes.startswith(b'\x89PNG\r\n\x1a\n'), f'{shot} must be a valid PNG')
+            self.assertLess(len(png_bytes), 500 * 1024, f'{shot} exceeded 500 KB budget')
 
         # 3. Strict privacy & token redaction check across all generated JSON and user guides
         files_to_scan = [

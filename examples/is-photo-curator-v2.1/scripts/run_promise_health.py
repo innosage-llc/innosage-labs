@@ -11,6 +11,7 @@ Adapted from InnoSage Draft's executable product-promise health pattern:
 import argparse
 import io
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -84,15 +85,41 @@ def _run_unique_checks(check_paths):
     return results
 
 
-def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
+def _run_ui_check(script_rel: str):
+    """Run a Tier 2 Node/Playwright UI promise check script relative to EXAMPLE_DIR."""
+    script_path = EXAMPLE_DIR / script_rel
+    if not script_path.is_file():
+        return ('missing', f'UI spec not found: {script_rel}')
+    try:
+        res = subprocess.run(
+            ['node', str(script_path)],
+            cwd=str(EXAMPLE_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        return ('blocked', f'Unable to invoke node for {script_rel}: {exc}')
+    if res.returncode == 0:
+        return ('passed', 'ok')
+    tail = next(
+        (ln.strip() for ln in reversed((res.stderr or res.stdout or '').splitlines()) if ln.strip()),
+        f'node exited {res.returncode}',
+    )
+    return ('failed', tail)
+
+
+def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY, *, include_ui: bool = False):
     registry = json.loads(Path(registry_path).read_text(encoding='utf-8'))
     promises = registry.get('promises', [])
 
-    implemented_checks = [
+    tier1_checks = [
         p['positive_check'] for p in promises
-        if p.get('status') == 'implemented' and p.get('positive_check')
+        if p.get('status') == 'implemented'
+        and p.get('tier') == 'tier1-deterministic'
+        and p.get('positive_check')
     ]
-    outcomes = _run_unique_checks(implemented_checks)
+    outcomes = _run_unique_checks(tier1_checks)
 
     rows = []
     counts = {k: 0 for k in VALID_STATUSES}
@@ -100,6 +127,7 @@ def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
 
     for p in promises:
         reg_status = p.get('status', 'unknown')
+        tier = p.get('tier')
         check = p.get('positive_check')
         if reg_status != 'implemented':
             norm = 'skipped'
@@ -108,6 +136,14 @@ def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
             norm = 'missing'
             detail = 'implemented promise has no positive_check'
             exit_code = 1
+        elif tier == 'tier2-ui':
+            if not include_ui:
+                norm = 'skipped'
+                detail = 'tier2-ui skipped by default; pass --include-ui to run Playwright spec'
+            else:
+                norm, detail = _run_ui_check(check)
+                if norm in ('failed', 'missing', 'blocked'):
+                    exit_code = 1
         else:
             norm, detail = outcomes.get(check, ('missing', 'check did not execute'))
             if norm == 'skipped':
@@ -119,7 +155,7 @@ def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
         # Store only IDs/statuses/pointers — never duplicate stale promise prose.
         rows.append({
             'id': p['id'],
-            'tier': p.get('tier'),
+            'tier': tier,
             'registry_status': reg_status,
             'status': norm,
             'positive_check': check,
@@ -130,6 +166,7 @@ def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
         'schema_version': 1,
         'product': registry.get('product'),
         'rubric_version': registry.get('rubric_version'),
+        'include_ui': include_ui,
         'summary': counts,
         'all_implemented_passed': exit_code == 0,
         'promises': rows,
@@ -138,13 +175,14 @@ def evaluate_promise_health(registry_path: Path = DEFAULT_REGISTRY):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Run Tier 1 promise health checks against promises/registry.json.')
+    parser = argparse.ArgumentParser(description='Run Tier 1 (and optional Tier 2 UI) promise health checks against promises/registry.json.')
     parser.add_argument('--registry', default=str(DEFAULT_REGISTRY), help='Path to promises/registry.json')
+    parser.add_argument('--include-ui', action='store_true', help='Also execute implemented Tier 2 Playwright UI specs')
     parser.add_argument('--out', default=None, help='Optional output path for normalized promise-health.json')
     parser.add_argument('--quiet', action='store_true', help='Suppress stdout JSON output')
     args = parser.parse_args(argv)
 
-    report, code = evaluate_promise_health(Path(args.registry))
+    report, code = evaluate_promise_health(Path(args.registry), include_ui=args.include_ui)
     text = json.dumps(report, ensure_ascii=False, indent=2) + '\n'
     if args.out:
         out_path = Path(args.out)

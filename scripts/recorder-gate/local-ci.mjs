@@ -41,6 +41,9 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     if (owner === 'ai-cmo-workbench') check('bash', ['scripts/run-checks.sh'], join(source, 'examples', owner));
     if (['is-photo-curator', 'is-photo-curator-v2', 'is-photo-curator-v2.1', 'tibo-reset-post-generator'].includes(owner)) {
       check('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'], join(source, 'examples', owner));
+      if (owner === 'is-photo-curator-v2.1') {
+        check('python3', ['-B', 'scripts/run_promise_health.py'], join(source, 'examples', owner));
+      }
     }
   }
   // Legacy Mole Disk Watch links route to the same example and suite.

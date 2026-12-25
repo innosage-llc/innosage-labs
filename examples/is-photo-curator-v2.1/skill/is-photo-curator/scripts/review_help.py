@@ -8,12 +8,13 @@ import threading
 import time
 
 import curation as cur
+import curation_control
 import journal
 import operations
 import video_context as context
 import video_jobs
 import video_review as vr
-from platform_io import active_v1_round, file_lock, workspace_root
+from platform_io import RUNTIME, active_v1_round, file_lock, workspace_root
 
 HERE = vr.HERE
 REQUEST = HERE / 'pause-request.json'
@@ -35,6 +36,170 @@ def digest(value):
 def editable(data):
     return (data.get('status') in vr.EDITABLE and not data.get('errors')
             and not data.get('current_round') and not context._safe(vr.STATE).exists())
+
+
+def build_review_summary(state_data=None, video_view=None, desk=None):
+    """Pure read-only verification summary for /workbench and /review-help.
+
+    Contains only fixed enum strings, booleans, and non-negative counts — never
+    local paths, filenames, session tokens, or private transcript text.
+    """
+    data = state_data if isinstance(state_data, dict) else read(vr.PHOTO_STATE)
+    items = data.get('items', []) if isinstance(data.get('items'), list) else []
+    active_items = [i for i in items if isinstance(i, dict) and not i.get('cleared')]
+    active_by_id = {i['id']: i for i in active_items if 'id' in i}
+
+    photos = [i for i in active_items if i.get('kind') == 'photo']
+    reviewed_ids = set(data.get('visually_reviewed', []) or [])
+    reviewed_photos = sum(
+        1 for p in photos
+        if p.get('id') in reviewed_ids or p.get('recommendation') is not None
+    )
+    kept_photos = sum(1 for p in photos if p.get('selection', True) and not p.get('user_hold'))
+    discarded_photos = sum(1 for p in photos if p.get('selection') is False and not p.get('user_hold'))
+    held_photos = sum(1 for p in photos if p.get('user_hold'))
+    quality_tagged = sum(
+        1 for p in photos
+        if isinstance(p.get('observations'), list) and len(p['observations']) > 0
+    )
+    coherence = data.get('scene_coherence')
+    separations = data.get('scene_separations')
+    groups_checked = len(coherence) if isinstance(coherence, (dict, list)) else 0
+    boundaries_checked = len(separations) if isinstance(separations, (dict, list)) else 0
+
+    def is_active_live(photo):
+        pair = active_by_id.get(photo.get('paired_id'))
+        return bool(pair and pair.get('kind') == 'live_attachment' and pair.get('paired_id') == photo.get('id'))
+
+    live_photos = [p for p in photos if is_active_live(p)]
+    live_best_moment = sum(
+        1 for p in live_photos
+        if isinstance(p.get('live_suggestion'), dict) and p['live_suggestion'].get('frame') is not None
+    )
+    live_notes = read(context._live_notes())
+    live_note_items = live_notes if isinstance(live_notes, dict) else {}
+    live_sound_reviewed = sum(
+        1 for p in live_photos
+        if isinstance(live_note_items.get(p.get('id')), dict)
+        or bool(p.get('live_sound_advice'))
+        or bool(p.get('live_sound_keep'))
+    )
+
+    if isinstance(video_view, dict) and isinstance(video_view.get('items'), list):
+        v_items = video_view['items']
+    else:
+        embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
+        if isinstance(embedded_v, list) and embedded_v:
+            v_items = embedded_v
+        else:
+            v_state = read(vr.STATE)
+            v_items = v_state.get('items', []) if isinstance(v_state.get('items'), list) else []
+    videos_by_id = {v['id']: v for v in v_items if isinstance(v, dict) and 'id' in v}
+    non_screen_videos = []
+    for item in active_items:
+        if item.get('kind') != 'video' or item.get('paired_id'):
+            continue
+        v = videos_by_id.get(item['id'])
+        if v is None:
+            non_screen_videos.append({'unprepared': True})
+        elif v.get('screen_recording'):
+            continue
+        else:
+            non_screen_videos.append(v)
+
+    grounded_videos = sum(
+        1 for v in non_screen_videos
+        if not v.get('unprepared') and (
+            (v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard')
+            or v.get('recommendation') in ('keep', 'discard')
+        )
+    )
+    highlight_videos = sum(
+        1 for v in non_screen_videos
+        if not v.get('unprepared') and (
+            (v.get('discovery') or {}).get('picks')
+            or ((v.get('segments') or {}).get('highlight') or {}).get('source') == 'visual'
+        )
+    )
+    excerpt_videos = sum(
+        1 for v in non_screen_videos
+        if not v.get('unprepared') and ((v.get('discovery') or {}).get('retention') or {}).get('mode') == 'excerpts'
+    )
+    silent_kept_videos = sum(
+        1 for v in non_screen_videos
+        if not v.get('unprepared')
+        and (v.get('analysis') or {}).get('has_audio') is False
+        and vr.effective(v) == 'keep'
+    )
+
+    event_map = read(cur.events.PLAN)
+    if isinstance(desk, dict) and isinstance(desk.get('events'), list):
+        event_list = desk['events']
+    else:
+        event_list = event_map.get('events', []) if isinstance(event_map.get('events'), list) else []
+    daily_snapshots = sum(1 for e in event_list if isinstance(e, dict) and e.get('daily'))
+    boundary_review = event_map.get('boundary_review')
+    boundary_reviewed = 1 if isinstance(boundary_review, dict) and bool(boundary_review.get('reason')) else 0
+    boundary_flags = boundary_reviewed
+
+    receipt = cur.load()
+    ver = receipt.get('verification') if isinstance(receipt.get('verification'), dict) else {}
+    pending_raw = ver.get('pending_count')
+    if receipt.get('status') == 'ready' and ver.get('result') == 'passed' and int(pending_raw or 0) == 0:
+        ver_status = 'passed'
+        pending_count = 0
+        ver_passed = True
+    elif receipt.get('status') in ACTIVE:
+        ver_status = 'in_progress'
+        pending_count = len(receipt.get('pending') or [])
+        ver_passed = False
+    elif reviewed_photos > 0 or grounded_videos > 0:
+        ver_status = 'pending'
+        pending_count = int(pending_raw or 0)
+        ver_passed = False
+    else:
+        ver_status = 'not_started'
+        pending_count = 0
+        ver_passed = False
+
+    audio_on = bool(curation_control.audio_enabled(HERE))
+    return {
+        'storage_slot': RUNTIME,
+        'scope': 'visual_and_sound' if audio_on else 'visual_only',
+        'photos': {
+            'total': len(photos),
+            'reviewed': reviewed_photos,
+            'kept': kept_photos,
+            'discarded': discarded_photos,
+            'held': held_photos,
+            'quality_tagged': quality_tagged,
+            'groups_checked': groups_checked,
+            'boundaries_checked': boundaries_checked,
+        },
+        'live_photos': {
+            'total': len(live_photos),
+            'best_moment_suggested': live_best_moment,
+            'sound_reviewed': live_sound_reviewed,
+        },
+        'videos': {
+            'total': len(non_screen_videos),
+            'grounded': grounded_videos,
+            'highlights': highlight_videos,
+            'excerpts': excerpt_videos,
+            'silent_kept': silent_kept_videos,
+        },
+        'events': {
+            'total_events': len(event_list),
+            'daily_snapshots': daily_snapshots,
+            'boundary_flags': boundary_flags,
+            'boundary_reviewed': boundary_reviewed,
+        },
+        'verification': {
+            'status': ver_status,
+            'pending_count': pending_count,
+            'passed': ver_passed,
+        },
+    }
 
 
 def status():
@@ -68,6 +233,7 @@ def status():
         can_reset=editable(data) and phase in ('idle', 'paused', 'blocked', 'ready'),
         can_undo=context._safe(BEFORE).is_file(),
         revision=revision[:8] if re.fullmatch('[0-9a-f]{40}', revision) else None,
+        review_summary=build_review_summary(state_data=data),
     )
 
 

@@ -162,6 +162,12 @@ window.eventActivity = function(root, panel, run='') {
   // A batch identifies a set, not an ordered series of inferred comparisons.
   const photoSteps={inspect:'正在查看照片',compare:'正在比较相似照片',
     scene:'正在核对场景连续性',confirm:'正在确认筛选建议'};
+  const stageWhy={
+    inspect:'逐张查看清晰度、表情与构图，避免漏看。',
+    compare:'同类连拍横向比较，优先保留最清晰、表情最自然的一张。',
+    scene:'核对相邻照片是否属于同一场景，防止同组拆散或误合。',
+    confirm:'逐项核验建议完整性后再开放工作台编辑。',
+  };
   const criteria={sharpness:'清晰度',expression:'表情',framing:'构图',
     light:'光线',duplicate:'重复画面',action:'动作'};
   let photo=null, gestureKey='', clipId='', reviewLabel='';
@@ -545,6 +551,10 @@ window.eventActivity = function(root, panel, run='') {
     }
     phase=waiting?'等待更新 · '+label:label;
     if(photo)phase+=' · 本批 '+work.length+' 张';
+    const whyText=photo&&Object.hasOwn(stageWhy,photo.step)?stageWhy[photo.step]:
+      options.requirement==='events'?'正在核对事件与日期/地点分界，避免活动被拆碎。':
+      options.requirement==='finish'?'正在核对相似分组与相邻场景分界，确认无误后再开放编辑。':'';
+    if(whyText&&message&&!active&&!finish)message.textContent=whyText;
     if(waiting||(current&&clip.stage==='failed')||(reviewing&&stale))mode='hold';
     stage.classList.toggle('awaiting',mode==='idle');
     if(mode==='hold'){cancelQueue();work=[]}
