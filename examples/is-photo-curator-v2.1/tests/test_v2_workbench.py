@@ -438,7 +438,7 @@ class TestPhotoCuratorV2Workbench(unittest.TestCase):
 
             # 7. Active legacy v1 .photo-curator round guard blocks cleanup cleanly
             v1_dir = self.root / '.photo-curator'
-            v1_dir.mkdir()
+            v1_dir.mkdir(exist_ok=True)
             (v1_dir / 'scan-v4.json').write_text(json.dumps({
                 'status': 'organized', 'current_round': str(v1_dir / 'rounds' / 'abc.json'),
             }), encoding='utf-8')

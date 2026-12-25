@@ -70,7 +70,7 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
 
 ## 3. Performance & Large-Folder Discipline
 - **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.
-- **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator-v2/curation-progress.json`. Keep tool output compact. Recover from interruptions using the saved receipt. Unsubmitted judgments still need verification.
+- **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator/v2.1/curation-progress.json`. Keep tool output compact. Recover from interruptions using the saved receipt. Unsubmitted judgments still need verification.
 
 ## 4. Handling Workbench Feedback & Movie Requests
 - **Workbench feedback**: `python3 -B scripts/workspace.py --root "<FOLDER>" feedback ...`

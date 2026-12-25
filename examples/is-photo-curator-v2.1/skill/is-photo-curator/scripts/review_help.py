@@ -13,7 +13,7 @@ import operations
 import video_context as context
 import video_jobs
 import video_review as vr
-from platform_io import active_v1_round, file_lock
+from platform_io import active_v1_round, file_lock, workspace_root
 
 HERE = vr.HERE
 REQUEST = HERE / 'pause-request.json'
@@ -40,7 +40,7 @@ def editable(data):
 def status():
     state = cur.load()
     data = read(vr.PHOTO_STATE)
-    v1_guard = active_v1_round(HERE.parent)
+    v1_guard = active_v1_round(workspace_root(HERE))
     phase = state.get('status', 'idle')
     pending = context._safe(PENDING).exists()
     if pending:
@@ -226,7 +226,7 @@ def change(payload):
             raise ValueError('changed')
         data = before['data']
         active_items = [i for i in data['items'] if not i.get('cleared')]
-        files, errors = cur.workflow.scan.inventory_paths([HERE.parent])
+        files, errors = cur.workflow.scan.inventory_paths([workspace_root(HERE)])
         if (errors or {str(p) for _, p in files} != {i['path'] for i in active_items}
                 or not all(vr.source_current(i) for i in active_items)):
             raise ValueError('changed')
@@ -238,7 +238,7 @@ def change(payload):
             after['state'] = dict(
                 run=secrets.token_hex(12), status='paused', desk='unified',
                 scope='all', audio=s.get('audio', True),
-                folder=HERE.parent.name, rows={}, counts={}, started=time.time(), updated=time.time(),
+                folder=workspace_root(HERE).name, rows={}, counts={}, started=time.time(), updated=time.time(),
                 resume_preparation=True, skill_revision=s.get('skill_revision'),
             )
             if action in ('reassess', 'fresh') or (s.get('independent_review') and s.get('status') != 'ready'):

@@ -132,4 +132,4 @@ When `live_cover_source === 'video'`, the workbench discloses **`封面取自实
 ## 6. Roadmap: `.LIVP` Support (v2.1)
 
 `.LIVP` files package a still and `.MOV` inside a single ZIP file. Because Photo Curator v2 strictly never mutates user originals on disk:
-- v2.1 will treat `.LIVP` as an **immutable virtual Live Photo container**: validate ZIP entries against zip-slip and decompression bombs, unpack previews into `.photo-curator-v2/cache/`, support playback/audio/discard (moving the `.livp` file atomically), export paired `still + mov` into `精选集/`, and explicitly disable `仅留静图` on `.livp` cards (explaining that single-file `.livp` archives are never rewritten in place).
+- v2.1 will treat `.LIVP` as an **immutable virtual Live Photo container**: validate ZIP entries against zip-slip and decompression bombs, unpack previews into `.photo-curator/v2.1/cache/`, support playback/audio/discard (moving the `.livp` file atomically), export paired `still + mov` into `精选集/`, and explicitly disable `仅留静图` on `.livp` cards (explaining that single-file `.livp` archives are never rewritten in place).

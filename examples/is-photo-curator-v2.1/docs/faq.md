@@ -104,9 +104,14 @@ Only **screenshots**, **screen recordings**, and **unreadable/corrupt media** wh
 
 ---
 
-### Q11. Why did cleanup warn that a legacy `.photo-curator` (v1) round is active?
+### Q11. Where does v2.1 store its workspace state, and what happens with legacy `.photo-curator` (v1) or `.photo-curator-v2` folders?
 
-Photo Curator v2 isolates its state in `<FOLDER>/.photo-curator-v2/`. If the folder still contains an unfinished v1 filing round inside `<FOLDER>/.photo-curator/`, v2 refuses disk cleanup so it cannot conflict with v1's move journal. Finish or restore that legacy round using the folder's v1 `一键还原.command` (or `.cmd`) first.
+Photo Curator v2.1 consolidates all runtime state under one hidden root folder `<FOLDER>/.photo-curator/` using a nested version subfolder `<FOLDER>/.photo-curator/v2.1/` (plus root metadata `<FOLDER>/.photo-curator/manifest.json` and slot metadata `<FOLDER>/.photo-curator/v2.1/storage.json`). Four existing folder states are handled deterministically:
+
+1. **Fresh folder:** Initializes `.photo-curator/manifest.json` and `.photo-curator/v2.1/` cleanly.
+2. **Active legacy v1 `.photo-curator/` round (`待删除` / `一键还原.command`):** v2.1 refuses to proceed or run disk cleanup so it cannot conflict with v1's move journal. Finish or restore that legacy round using `<FOLDER>/一键还原.command` (or `.cmd`) first.
+3. **Inactive legacy flat v1 `.photo-curator/*` files:** Legacy v1 files stay untouched (v1 never writes `manifest.json`, so there is zero filename collision) while v2.1 runs cleanly inside `.photo-curator/v2.1/`.
+4. **Existing top-level `.photo-curator-v2/` folder:** On first open when `.photo-curator/v2.1/` does not exist yet, v2.1 atomically copies compatible v2 reviews, manual selections, holds, video trims, `excluded_ranges`, feedback, events, and local sound artifacts into `.photo-curator/v2.1/` and leaves `.photo-curator-v2/` intact as a backup. Once `.photo-curator/v2.1/` exists, it is authoritative and never re-migrated. Sibling nested slots (such as `.photo-curator/v2/` or `.photo-curator/v3/`) stay completely isolated, and higher incompatible schema versions fail loudly without modifying disk state.
 
 ---
 

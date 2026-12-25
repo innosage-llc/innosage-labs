@@ -29,8 +29,9 @@ class ReviewContinuation(unittest.TestCase):
         self.c = curation
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.runtime = Path(folder.name).resolve() / '.photo-curator-v2'
-        self.runtime.mkdir()
+        self.root = Path(folder.name).resolve()
+        self.runtime = self.root / '.photo-curator' / 'v2.1'
+        self.runtime.mkdir(parents=True)
         self.path = self.runtime / 'curation-progress.json'
         self.state = dict(run='sample01', status='preparing', desk='unified', scope='all',
                           rows={}, started=time.time(), updated=time.time(), counts={})
@@ -128,7 +129,7 @@ class ReviewContinuation(unittest.TestCase):
         if sys.platform not in ('darwin','win32'):
             self.skipTest('Requires native media helpers')
         from test_v2_workbench import write_synthetic_jpeg, write_synthetic_mp4
-        root = self.runtime.parent
+        root = self.root
         w = self.w
         w.deploy(w.runtime_for(root))
         self.path.unlink()
@@ -230,7 +231,7 @@ class ReviewContinuation(unittest.TestCase):
             server.wait(timeout=10)
 
     def launch(self,*args):
-        root = self.runtime.parent
+        root = self.root
         job = subprocess.run([sys.executable,'-B','-X','utf8',str(SCRIPTS/'workspace.py'),
                               '--root',str(root),*args,'--no-open'],capture_output=True,
                              encoding='utf-8',check=False,timeout=120)
@@ -241,7 +242,7 @@ class ReviewContinuation(unittest.TestCase):
         if sys.platform not in ('darwin','win32'):
             self.skipTest('Requires native media helpers')
         from test_v2_workbench import write_synthetic_jpeg
-        root = self.runtime.parent
+        root = self.root
         self.w.deploy(self.w.runtime_for(root))
         self.path.unlink()
         write_synthetic_jpeg(root/'blue.jpg',width=480,height=320,seed=1)
@@ -337,7 +338,7 @@ class ReviewContinuation(unittest.TestCase):
         for _ in range(2):
             self.w.diagnostics.recover_wait(s,events)
         self.assertEqual(s['timing']['totals'],{'waiting':18000,'photos/general':5})
-        self.w.deploy(self.w.runtime_for(self.runtime.parent))
+        self.w.deploy(self.w.runtime_for(self.root))
         self.assertFalse(self.w.build_status(self.runtime)['reasons'])
         (self.runtime/self.w.SHARED_ASSETS/'activity.js').write_text('stale')
         self.assertEqual(self.w.build_status(self.runtime)['reasons'],['files'])

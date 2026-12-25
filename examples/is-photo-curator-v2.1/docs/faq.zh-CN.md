@@ -27,3 +27,12 @@
 ## 素材会上传吗？
 
 选片台在本机处理文件，不需要把整个文件夹上传到云端。使用 AI 复核时，助手会看到抽样预览，也可以查看你授权使用的文字。本机声音分析默认关闭；启用后，声音模型在本机运行，安装模型可能需要下载。[查看声音分析的使用说明](product-promises.md)
+
+## 隐藏状态目录 `.photo-curator/` 如何存放与兼容旧版？
+
+Photo Curator v2.1 将所有运行状态统一收敛到单一隐藏根目录 `<文件夹>/.photo-curator/` 下，并按版本子目录隔离（当前为 `<文件夹>/.photo-curator/v2.1/`，根目录元数据为 `.photo-curator/manifest.json`，版本槽元数据为 `.photo-curator/v2.1/storage.json`）：
+
+- **全新文件夹**：自动初始化 `.photo-curator/manifest.json` 与 `.photo-curator/v2.1/`。
+- **存在未完成的旧版 v1 归档轮次（`待删除` / `一键还原.command`）**：v2.1 会主动拦截并提示先通过文件夹内的 `一键还原.command`（或 `.cmd`）完成或还原，绝不覆盖旧版文件。
+- **仅存在已结束的旧版 v1 平铺文件（`.photo-curator/*`）**：原样保留所有 v1 文件（v1 从不使用 `manifest.json`，零文件名冲突），v2.1 在 `.photo-curator/v2.1/` 内独立初始化运行。
+- **存在旧版 `.photo-curator-v2/` 目录**：首次运行且 `.photo-curator/v2.1/` 尚不存在时，会通过临时目录原子切换的方式，将已有选片记录、手动选择、待复核、视频片段裁剪与排除区间、反馈、事件和本机声音结果无损复制到 `.photo-curator/v2.1/`，同时保留原 `.photo-curator-v2/` 作为备份；当 `.photo-curator/v2.1/` 已存在时，以 `.photo-curator/v2.1/` 为准，不再重复迁移。其他同级版本子目录（如 `v2/`、`v3/`）互不干扰；若遇到更高不兼容的 `schema_version`，会直接报错停止，绝不静默覆盖。

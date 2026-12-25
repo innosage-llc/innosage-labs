@@ -141,6 +141,53 @@ class TestV2SetupAndManifest(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn('local changes', res.stderr)
 
+    def test_setup_sh_managed_upgrade_between_v2_and_v2_1(self):
+        v2_dir = EXAMPLE_DIR.parent / 'is-photo-curator-v2'
+        if not (v2_dir / 'setup.sh').is_file():
+            self.skipTest('Sibling is-photo-curator-v2 example not present')
+        with tempfile.TemporaryDirectory(prefix='pc-v2-v21-switch-') as tmp:
+            repo = Path(tmp) / 'repo'
+            ex_v2 = repo / 'examples' / 'is-photo-curator-v2'
+            ex_v21 = repo / 'examples' / 'is-photo-curator-v2.1'
+            shutil.copytree(v2_dir, ex_v2, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            shutil.copytree(EXAMPLE_DIR, ex_v21, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.com'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'commit', '-q', '-m', 'init'], check=True)
+            rev = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+
+            skills_dir = Path(tmp) / 'skills'
+            target = skills_dir / 'is-photo-curator'
+
+            def run_setup(setup_script, expected_action):
+                plan_out = subprocess.check_output(
+                    ['bash', str(setup_script), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
+                    text=True,
+                )
+                self.assertIn(f'Action: {expected_action}', plan_out)
+                token = re.search(r'PLAN ([0-9a-f]{40})', plan_out).group(1)
+                return subprocess.check_output(
+                    ['bash', str(setup_script), '--revision', rev, '--expect-plan', token, '--skills-dir', str(skills_dir)],
+                    text=True,
+                )
+
+            # 1. Fresh install from v2
+            out_v2 = run_setup(ex_v2 / 'setup.sh', 'install')
+            self.assertIn('Verified', out_v2)
+            self.assertIn('.photo-curator-v2/', (target / 'SKILL.md').read_text(encoding='utf-8'))
+
+            # 2. Managed upgrade in place from v2 -> v2.1 (no tamper error)
+            out_v21 = run_setup(ex_v21 / 'setup.sh', 'update')
+            self.assertIn('Verified', out_v21)
+            self.assertIn('.photo-curator/v2.1/', (target / 'SKILL.md').read_text(encoding='utf-8'))
+
+            # 3. Managed switch back from v2.1 -> v2 (no tamper error)
+            out_back = run_setup(ex_v2 / 'setup.sh', 'update')
+            self.assertIn('Verified', out_back)
+            self.assertIn('.photo-curator-v2/', (target / 'SKILL.md').read_text(encoding='utf-8'))
+
 
 if __name__ == '__main__':
     unittest.main()

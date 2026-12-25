@@ -1,4 +1,4 @@
-# Photo Curator v2 Automated Tests
+# Photo Curator v2.1 Automated Tests
 
 Run from `examples/is-photo-curator-v2.1/`:
 
@@ -28,6 +28,13 @@ For a manual stress run, preserve a disposable folder's source hashes and a save
   - OS Trash mode (via deterministic test seam) and root `待清理/` outbox mode with SHA-256 verification and collision-safe naming
   - Optional `截图与录屏/` tidy + non-locking `cleanup-undo`
   - Graceful sync when the user deletes `待清理/` directly in Finder/Explorer (no crash or `operation_failed`)
+- **`test_v2_1_storage_contract.py`**: Single-root `.photo-curator/` storage contract & migration verification:
+  - Fresh folder initialization (`.photo-curator/manifest.json` + `.photo-curator/v2.1/storage.json`) and scan/cleanup ignoring both `.photo-curator/` and `.photo-curator-v2/`
+  - Active legacy v1 round guard (`待删除` / `一键还原.command`) refusing safely without modifying v1 files
+  - Inactive legacy flat v1 coexistence with zero filename collision
+  - Atomic non-destructive `.photo-curator-v2/` adoption preserving selections, holds, video trims, `excluded_ranges`, feedback, events, and sound artifacts, plus idempotent re-open when both exist
+  - Incompatible future `root_schema_version` / slot `schema_version` loud rejection and unknown additive field preservation
+  - Sibling nested version slot isolation (`.photo-curator/v2/`, `.photo-curator/v3/`) and zero writes to user originals
 - **`test_v2_setup_and_manifest.py`**: Packaging & installer verification:
   - `references/runtime.sha256` exact match across all `assets/` and `scripts/`
   - `workspace.MODULES` / `workspace.ASSETS` completeness (no legacy v1 modes/modules)

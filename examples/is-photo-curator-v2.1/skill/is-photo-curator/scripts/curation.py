@@ -18,7 +18,7 @@ import video_context as context
 import video_review as vr
 import workflow
 import video_progress as vp
-from platform_io import detached_options, Path, file_lock, is_link, service_address
+from platform_io import detached_options, Path, file_lock, is_link, service_address, workspace_root
 
 HERE = vr.HERE
 STATE = HERE / 'curation-progress.json'
@@ -520,14 +520,15 @@ def join_media(s):
 
 def prepare(s, reveal=None):
     """Prepare local inputs once. The current assistant still authors the actual decisions."""
-    standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
+    root = workspace_root(HERE)
+    standalone = vr.STATE.is_file() or (root.name=='独立视频' and not vr.PHOTO_STATE.exists())
     if standalone and vr.PHOTO_STATE.exists():
         raise ValueError('请核对独立视频目录与照片工作区。')
     def meter(name,n,total,failed=0,note=''):
         step(s,name,n,total,'running',note,failed)
         publish(s, n in (0,total))
     if not standalone:
-        vr.guard_parent(HERE.parent.parent)
+        vr.guard_parent(root.parent)
         if vr.PHOTO_STATE.exists():
             old = journal.load(vr.PHOTO_STATE)
             if old.get('current_round') or old['status'] not in (*vr.EDITABLE,'scanning'):
@@ -810,7 +811,7 @@ def resume_review(s, no_open):
         raise ValueError('另一个工作台仍在复核，请先完成或暂停该任务。')
     if prior.get('resume_preparation') or prior.get('status') == 'preparing' or (not same and not data.get('analysis_complete')):
         return False
-    paths, errors = workflow.scan.inventory_paths([HERE.parent])
+    paths, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
     if errors:
         raise ValueError('无法核对素材清单，请检查文件夹权限。')
     if ({str(p) for _,p in paths} != {item['path'] for item in data['items']}
@@ -1057,12 +1058,13 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
 def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None):
     if command=='curate':
         now=time.time()
-        standalone = vr.STATE.is_file() or (HERE.parent.name=='独立视频' and not vr.PHOTO_STATE.exists())
+        root = workspace_root(HERE)
+        standalone = vr.STATE.is_file() or (root.name=='独立视频' and not vr.PHOTO_STATE.exists())
         if resume and standalone:
             raise ValueError('当前为独立视频工作台，请先核对原工作区。')
         desk = 'unified'
         s=dict(run=secrets.token_hex(12), scope='all', desk=desk, audio=audio, status='preparing',
-               started=now, rows={}, counts={}, folder=HERE.parent.name,
+               started=now, rows={}, counts={}, folder=root.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
         step(s,'scan',0,0,'running')
         with operations.exclusive(HERE, wait=True):

@@ -9,7 +9,7 @@ import time
 import zipfile
 
 from curation_control import checkpoint_info, gap_seconds, ACTIONS, REPAIRS, snapshot, verified
-from platform_io import STATE_FILENAME, file_lock, is_link, staged_file
+from platform_io import STATE_FILENAME, file_lock, is_link, staged_file, workspace_root
 
 STATES = ('preparing','review','checking','ready','blocked','paused')
 DESKS = ('unified', 'events')
@@ -144,7 +144,8 @@ def clean_counts(data, names):
 def ffmpeg_version(runtime):
     # Do not execute a binary from a media directory when exporting a report.
     for path in os.get_exec_path():
-        if not os.path.isabs(path) or os.path.realpath(path) in (str(runtime), str(runtime.parent), os.path.realpath(os.getcwd())):
+        if not os.path.isabs(path) or os.path.realpath(path) in (
+                str(runtime), str(runtime.parent), str(workspace_root(runtime)), os.path.realpath(os.getcwd())):
             continue
         program = os.path.join(path,'ffmpeg.exe' if os.name=='nt' else 'ffmpeg')
         if os.path.isfile(program):

@@ -15,8 +15,8 @@ import uuid
 
 import journal
 from platform_io import (
-    CLEANUP_OUTBOX, TIDY_FOLDER, WINDOWS, Path,
-    active_v1_round, is_link, move_verified,
+    CLEANUP_OUTBOX, LEGACY_V2_RUNTIME, STORAGE_ROOT, TIDY_FOLDER, WINDOWS, Path,
+    active_v1_round, is_link, move_verified, workspace_root,
 )
 from video_screen import capture_marker
 
@@ -312,7 +312,8 @@ def reconcile_outbox(runtime, data):
 def _verify_entry(root, entry):
     src = Path(entry['path'])
     journal.check_parents(src)
-    if not src.is_relative_to(root) or '..' in src.parts or is_link(src) or not src.is_file():
+    if (not src.is_relative_to(root) or '..' in src.parts or is_link(src) or not src.is_file()
+            or set(src.relative_to(root).parts) & {STORAGE_ROOT, LEGACY_V2_RUNTIME}):
         raise ValueError(f'文件缺失或不在当前文件夹内：{entry["name"]}')
     expected = entry.get('sha256')
     actual = journal.digest(src)
@@ -324,7 +325,7 @@ def _verify_entry(root, entry):
 def execute(runtime, data, video_view=None, *, mode='trash', include_tidy=False, token=None, trash_fn=None):
     """Execute non-locking cleanup: keep keepers in place, move discards to OS Trash or 待清理/."""
     runtime = Path(runtime)
-    root = runtime.parent.resolve(strict=True)
+    root = workspace_root(runtime).resolve(strict=True)
     v1_guard = active_v1_round(root)
     if v1_guard:
         raise RuntimeError(v1_guard)
@@ -460,7 +461,7 @@ def execute(runtime, data, video_view=None, *, mode='trash', include_tidy=False,
 def undo_last(runtime, data):
     """Restore files still on disk from the latest folder-outbox / tidy cleanup batch."""
     runtime = Path(runtime)
-    root = runtime.parent.resolve(strict=True)
+    root = workspace_root(runtime).resolve(strict=True)
     history = load_history(runtime)
     target_batch = None
     for batch in reversed(history.get('batches', [])):

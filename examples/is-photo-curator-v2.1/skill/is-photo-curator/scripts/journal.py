@@ -6,7 +6,7 @@ import os
 import uuid
 from datetime import datetime
 import asset_manifest
-from platform_io import ARCHIVE_FOLDERS, is_exported_excerpt, is_link, move_verified, staged_file, sync_directory, Path, walk
+from platform_io import ARCHIVE_FOLDERS, is_exported_excerpt, is_link, move_verified, staged_file, sync_directory, Path, walk, workspace_root
 
 
 def stamp():
@@ -163,7 +163,7 @@ def matches_inventory_file(path, item):
 def sync_asset_manifest(journal_path):
     """Project the original manifest through the round's recorded destinations."""
     data = load(journal_path)
-    root = Path(journal_path).parent.parent.parent
+    root = workspace_root(Path(journal_path).parent.parent)
     path = root / 'assets.yml'
     item = next((entry for entry in data['inventory'] if entry['path'] == str(path)), None)
     if not item or item.get('type') != 'file':

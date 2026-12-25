@@ -15,8 +15,11 @@ import video_analysis
 import preview_media
 import video_segments
 import video_progress as vp
-from platform_io import (ARCHIVE_FOLDERS, DISCARD_VIDEOS, EXCERPT_FOLDER, RUNTIME, STATE_FILENAME, V1_RUNTIME,
-                         Path, excerpt_receipt, file_lock, is_link, sync_directory)
+from platform_io import (
+    ARCHIVE_FOLDERS, DISCARD_VIDEOS, EXCERPT_FOLDER, LEGACY_V2_RUNTIME, RUNTIME,
+    STATE_FILENAME, STORAGE_ROOT, V1_RUNTIME,
+    Path, excerpt_receipt, file_lock, is_link, sync_directory, workspace_root,
+)
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / 'video-review.json'
@@ -26,17 +29,26 @@ EDITABLE = ('awaiting_visual_review', 'adjusting')
 
 
 def guard_scope():
-    root = HERE.parent
+    root = workspace_root(HERE)
     if root.name != '独立视频':
         raise ValueError('请选择已分类的「独立视频」文件夹')
     guard_parent(root)
 
 
 def guard_parent(root):
+    markers = (STATE_FILENAME, 'scan-v4.json', 'scan-v3.json', 'scan.json')
     for parent in (root, *root.parents):
-        for dirname in (RUNTIME, V1_RUNTIME, '.照片整理系统'):
-            runtime = parent / dirname
-            if any((runtime / name).exists() for name in (STATE_FILENAME, 'scan-v4.json', 'scan-v3.json', 'scan.json')):
+        candidates = [parent / dirname for dirname in (RUNTIME, LEGACY_V2_RUNTIME, V1_RUNTIME, '.照片整理系统')]
+        sroot = parent / STORAGE_ROOT
+        if sroot.is_dir() and not is_link(sroot):
+            try:
+                for child in sroot.iterdir():
+                    if child.is_dir() and not is_link(child):
+                        candidates.append(child)
+            except OSError:
+                pass
+        for runtime in candidates:
+            if any((runtime / name).exists() for name in markers):
                 raise ValueError('已有照片整理记录关联此目录。当前预览请使用独立测试副本。')
 
 
@@ -53,7 +65,7 @@ def identities(items):
 
 def source_current(item):
     path = Path(item['path'])
-    if not path.is_relative_to(HERE.parent) or '..' in path.parts:
+    if not path.is_relative_to(workspace_root(HERE)) or '..' in path.parts:
         return False
     journal.check_parents(path)
     if is_link(path) or not path.is_file():
@@ -196,7 +208,7 @@ def prepare(progress=None, *, inspecting=None):
         if previous.get('round'):
             raise ValueError('请先还原本轮视频整理，再重新分析')
         sources = []
-        for path in sorted(HERE.parent.iterdir(), key=lambda entry: entry.name.casefold()):
+        for path in sorted(workspace_root(HERE).iterdir(), key=lambda entry: entry.name.casefold()):
             if path.suffix.lower() in scan.VIDEOS and not is_link(path) and path.is_file():
                 identifier = hashlib.sha256(os.fsencode(str(path))).hexdigest()[:20]
                 sources.append({'id': identifier, 'path': str(path)})
@@ -226,7 +238,7 @@ def _report_progress(done, total, failed):
 def prepare_mixed(progress=None, *, inspecting=None):
     # Decode outside the photo lock. Re-read the latest choices before publishing.
     with file_lock(HERE / 'video-prepare.lock'):
-        guard_parent(HERE.parent.parent)
+        guard_parent(workspace_root(HERE).parent)
         if STATE.exists():
             raise ValueError('目录已有单独的视频选片记录，请先核对工作区。')
         data = journal.load(PHOTO_STATE)
@@ -279,10 +291,11 @@ def analyze_sources(sources, previous, locations=None, *, progress=None, inspect
         prior = old.get(str(original), {})
         try:
             journal.check_parents(path)
-            if (not path.is_relative_to(HERE.parent) or '..' in path.parts or is_link(path) or not path.is_file()
+            root = workspace_root(HERE)
+            if (not path.is_relative_to(root) or '..' in path.parts or is_link(path) or not path.is_file()
                     or original.suffix.lower() not in scan.VIDEOS
                     or any(part.startswith('.') or part in ARCHIVE_FOLDERS
-                           for part in original.relative_to(HERE.parent).parts)):
+                           for part in original.relative_to(root).parts)):
                 raise ValueError('视频不在可复核目录内')
             info = path.stat()
             item['size'] = info.st_size
@@ -348,8 +361,9 @@ def analyze_sources(sources, previous, locations=None, *, progress=None, inspect
         if item['id'] in copies and not item.get('feedback_text'):
             item.pop('visual_review', None)
             attach_review_frames(item)
+    root = workspace_root(HERE)
     state = {'status': 'review', 'revision': previous['revision'] + 1, 'items': items, 'groups': groups,
-             'folder': HERE.parent.name, 'parent': HERE.parent.parent.name,
+             'folder': root.name, 'parent': root.parent.name,
              'event_candidates': video_analysis.event_candidates(items, groups)}
     attach_visual_groups(state, previous.get('visual_groups', []))
     return state
@@ -695,7 +709,8 @@ def save(state, reviewed=False):
 
 def check_standalone_round(state, log):
     # A sibling journal in rounds/ may belong to a photo workspace.
-    if state.get('mixed') or HERE.parent.name != '独立视频' or type(state['revision']) is not int:
+    root = workspace_root(HERE)
+    if state.get('mixed') or root.name != '独立视频' or type(state['revision']) is not int:
         raise ValueError('独立视频整理记录与当前工作区不符')
     expected = {i['path']: i['sha256'] for i in state['items'] if i.get('analysis') and effective(i) == 'discard'}
     records = journal.load(log)
@@ -703,8 +718,8 @@ def check_standalone_round(state, log):
     moves = {op['source']: op['sha256'] for op in records['operations']}
     if (not expected or inventory != expected or moves != expected
             or len(records['operations']) != len(expected)
-            or any(Path(op['source']).parent != HERE.parent
-                   or Path(op['destination']).parent != HERE.parent / DISCARD_VIDEOS
+            or any(Path(op['source']).parent != root
+                   or Path(op['destination']).parent != root / DISCARD_VIDEOS
                    for op in records['operations'])):
         raise ValueError('视频整理日志与本轮选择不符')
 
@@ -725,7 +740,7 @@ def organize(state, action):
         log = round_file(state)
         log.parent.mkdir(exist_ok=True)
         sources = {item['path']: item['sha256'] for item in rejected}
-        journal.new_round(log, [HERE.parent], [(item['path'], DISCARD_VIDEOS) for item in rejected], expected=sources,
+        journal.new_round(log, [workspace_root(HERE)], [(item['path'], DISCARD_VIDEOS) for item in rejected], expected=sources,
                           only_sources=sources)
         state['status'] = 'moving'
         save(state)
@@ -1012,14 +1027,14 @@ def _saved_copies():
             if (not isinstance(name, str) or name != Path(name).name or not name.endswith('.mp4')
                     or record != excerpt_receipt(directory, name)):
                 continue
-            saved.setdefault(data['key'], []).append((HERE.parent / EXCERPT_FOLDER / name, data['sha256']))
+            saved.setdefault(data['key'], []).append((workspace_root(HERE) / EXCERPT_FOLDER / name, data['sha256']))
         except (ValueError, TypeError, OSError, KeyError):
             continue
     return saved
 
 
 def publish_excerpts(temp, item):
-    root = HERE.parent
+    root = workspace_root(HERE)
     directory = root / EXCERPT_FOLDER
     journal.check_parents(directory / 'output')
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -1081,7 +1096,7 @@ def export_queued(snapshot, report=None):
                 for path, expected in existing:
                     journal.check_parents(path)
                     if not is_link(path) and path.is_file() and journal.digest(path) == expected:
-                        reused = path.relative_to(HERE.parent).as_posix()
+                        reused = path.relative_to(workspace_root(HERE)).as_posix()
                         break
                 if reused:
                     paths.append(reused)
