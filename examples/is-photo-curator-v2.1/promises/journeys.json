@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "product": "is-photo-curator-v2.1",
+  "title": "How Photo Curator v2.1 Guides AI Review",
+  "title_zh": "Photo Curator v2.1 如何引导 AI 做出高质量选片建议",
+  "subtitle": "Four stages that keep originals untouched, ground every suggestion in inspected evidence, and verify completeness before unlocking the workbench.",
+  "subtitle_zh": "四个阶段环环相扣：原件留在原处、每条建议都有真实画面或声音依据、提交前由本机 Python 严格核验。",
+  "nodes": [
+    {
+      "id": "local-prep",
+      "order": 1,
+      "actor": "local-python",
+      "label": "1. Local Prep",
+      "label_zh": "1. 本机准备（零 Token）",
+      "summary": "Scans the folder on your computer, hashes originals, extracts offline EXIF/QuickTime GPS, pairs Apple Live Photos + .AAE sidecars, and renders numbered contact sheets and video keyframes inside .photo-curator/v2.1/.",
+      "summary_zh": "在你的电脑上扫描文件夹、计算原件指纹、离线提取 EXIF/QuickTime GPS、配对实况照片与 .AAE 文件，并在 .photo-curator/v2.1/ 中生成编号拼图与视频关键帧。",
+      "promises": ["PC-01", "PC-02", "PC-05", "PC-11"]
+    },
+    {
+      "id": "guided-batches",
+      "order": 2,
+      "actor": "python-orchestrator",
+      "label": "2. Guided Batches",
+      "label_zh": "2. 逐批领取证据",
+      "summary": "Hands the assistant bounded, numbered batches (photos, Live Photo sound, videos, then events) bound to the exact current files so large folders checkpoint locally and resume safely.",
+      "summary_zh": "将照片、实况原声、视频与事件拆分为带编号的小批次交给助手逐批核对，并绑定当前文件指纹，大文件夹随时可断点续跑。",
+      "promises": ["PC-03", "PC-G01"]
+    },
+    {
+      "id": "editorial-rubric",
+      "order": 3,
+      "actor": "ai-assistant",
+      "label": "3. Editorial Rubric (curation-v3)",
+      "label_zh": "3. 共用选片标准（curation-v3）",
+      "summary": "Applies the shared Human+Agent rubric: closest-alternative test and QUALITY tags for photos, 9-frame Best Moment for Live Photos, 3-frame before -> change -> outcome plus complete spoken sentences for videos, and Day -> Event -> Scene -> Moment grouping.",
+      "summary_zh": "按人和助手共用的选片标准判断：照片用最强替代测试与 QUALITY 标签，实况比对 9 帧最佳瞬间，视频核验三帧变化与完整对白，事件按 日 -> 事件 -> 场景 -> 瞬间 组织。",
+      "promises": ["PC-G02", "PC-04", "PC-05", "PC-06", "PC-07"]
+    },
+    {
+      "id": "python-gates",
+      "order": 4,
+      "actor": "local-python",
+      "label": "4. Python Verification Gates",
+      "label_zh": "4. 本机硬门禁核验",
+      "summary": "Rejects skipped photos, invalid QUALITY tags, unverified group/boundary checks, cut-off speech, under-evidenced highlights, and over-split events before handing off to the editable workbench while keeping originals untouched.",
+      "summary_zh": "在解锁工作台前自动拦截漏判照片、非法标签、未核验分组与分界、截断对白、缺帧高光和过度拆分的事件；通过后才交付工作台，全程不改动原件。",
+      "promises": ["PC-G03", "PC-03", "PC-04", "PC-06", "PC-07", "PC-08", "PC-09"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "local-prep",
+      "to": "guided-batches",
+      "label": "Numbered sheets, video frames & optional local cues",
+      "label_zh": "编号拼图、视频采样帧与可选本机声音线索"
+    },
+    {
+      "from": "guided-batches",
+      "to": "editorial-rubric",
+      "label": "Bounded task + reference guide",
+      "label_zh": "受限批次任务 + 对应复核指南"
+    },
+    {
+      "from": "editorial-rubric",
+      "to": "python-gates",
+      "label": "Structured decisions with visible & audible evidence",
+      "label_zh": "带可见与可听依据的结构化建议"
+    },
+    {
+      "from": "python-gates",
+      "to": "guided-batches",
+      "kind": "reject-retry",
+      "label": "Reject shortcut or missing check -> retry same batch",
+      "label_zh": "拦截偷懒或漏检 -> 退回当前批次重审"
+    }
+  ]
+}

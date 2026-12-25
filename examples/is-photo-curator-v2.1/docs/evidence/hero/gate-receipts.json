@@ -1,0 +1,134 @@
+{
+  "passed_stages": [
+    {
+      "stage": "photos",
+      "batch": 1,
+      "items_reviewed": 8,
+      "groups_recorded": 1,
+      "quality_observations_recorded": 3
+    },
+    {
+      "stage": "live_moments",
+      "photo": "IMG_0005.jpg",
+      "sampled_frames": 9,
+      "suggested_frame": 15,
+      "original_untouched": true
+    },
+    {
+      "stage": "live_review",
+      "batch": 2,
+      "items_reviewed": 1
+    },
+    {
+      "stage": "finish",
+      "batch": 3,
+      "scene_coherence_checked": 1,
+      "scene_separations_checked": 5
+    },
+    {
+      "stage": "videos",
+      "videos_reviewed": [
+        {
+          "file": "CLIP_0006.mp4",
+          "recommendation": "keep",
+          "retention_mode": "whole",
+          "has_highlight": false,
+          "has_speech_pick": false
+        },
+        {
+          "file": "VID_0010.mp4",
+          "recommendation": "keep",
+          "retention_mode": "excerpts",
+          "has_highlight": true,
+          "has_speech_pick": true
+        },
+        {
+          "file": "VID_0011.mp4",
+          "recommendation": "keep",
+          "retention_mode": "whole",
+          "has_highlight": false,
+          "has_speech_pick": false
+        }
+      ]
+    },
+    {
+      "stage": "events",
+      "batch": 7,
+      "events_created": 3,
+      "daily_events": 1,
+      "screenshot_excluded": true
+    }
+  ],
+  "rejected_adversarial_gates": [
+    {
+      "id": "missing_photo_cell",
+      "promise": "PC-04",
+      "stage": "photos",
+      "title": "Skipped photo cell in batch",
+      "title_zh": "批次漏判照片编号",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "请逐项覆盖本批未判定的照片。"
+    },
+    {
+      "id": "invalid_quality_observation",
+      "promise": "PC-G03",
+      "stage": "photos",
+      "title": "Unknown QUALITY observation tag",
+      "title_zh": "非法 QUALITY 观察标签",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "画面观察 observations 必须为受控 QUALITY 标签列表，且不可用于 keep:null。"
+    },
+    {
+      "id": "stale_review_token",
+      "promise": "PC-03",
+      "stage": "photos",
+      "title": "Replaying a stale or tampered review_token",
+      "title_zh": "重放过期或伪造的 review_token",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "请重新查看本批证据，独立判断，并在新 JSON 顶层填写本批 curation-begin 返回的 review_token。"
+    },
+    {
+      "id": "unverified_finish",
+      "promise": "PC-04",
+      "stage": "finish",
+      "title": "Finish attempted before group/boundary checks",
+      "title_zh": "未完成分组与分界核验直接收尾",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "仍有 1 组需核对主体和互动。运行 group-check，按 review.md 用 apply-review 保存 scene_coherence，再检查两份清单。"
+    },
+    {
+      "id": "truncated_speech_clip",
+      "promise": "PC-06",
+      "stage": "video",
+      "title": "Video speech excerpt cuts off mid-sentence",
+      "title_zh": "视频对白精选截断整句话",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "[selection] 对白需保留完整的一句话。"
+    },
+    {
+      "id": "under_evidenced_motion_highlight",
+      "promise": "PC-06",
+      "stage": "video",
+      "title": "Video motion excerpt cites fewer than 3 sequential frames",
+      "title_zh": "视频动作精选缺少至少三个连续阶段画面",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "[selection] 请引用高清画面，动作需至少三个连续阶段"
+    },
+    {
+      "id": "oversplit_single_item_events",
+      "promise": "PC-07",
+      "stage": "events",
+      "title": "Every single photo/video split into its own event without boundary_review",
+      "title_zh": "每项独立成事件且无边界复核",
+      "rejected": true,
+      "state_unchanged": true,
+      "error": "请复核活动边界：同日每项独立成事件（事件 1,2,3,4,5,6，共 11 组）、同日相似组被拆分（事件 1,2,3，共 3 组）。按活动合并或按阶段细分场景后重交本批。若有依据保留原分组，在同一提交顶层添加 boundary_review={\"token\":\"<REDACTED>\",\"reason\":\"说明实际依据\"}。"
+    }
+  ]
+}

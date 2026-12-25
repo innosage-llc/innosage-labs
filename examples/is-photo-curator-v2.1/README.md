@@ -33,6 +33,12 @@ Uploading adds the skill to your account. It does not grant access to local phot
 2. Use the link from the assistant to open the workbench. Compare similar photos, replay Live Photos or preview video highlights, then choose what to keep.
 3. Open **Curated Library** (`精选素材库`) to see your picks. Export a copy or make a short movie if you like. Cleaning up rejected items is a separate choice, never part of review or export.
 
+### How AI guides every suggestion (4 stages)
+
+`1. Local Prep (0 tokens)` → `2. Guided Batches` → `3. Shared Editorial Rubric (curation-v3)` → `4. Python Verification Gates`
+
+Every suggestion is grounded in real local contact sheets, video frames, and optional on-device sound cues — while originals stay untouched and local Python blocks skipped photos, cut-off speech, or unverified splits. Read [How AI Reviews Your Folder (with real runtime evidence)](docs/how-ai-reviews.md) · [How Events Are Grouped](docs/events.md).
+
 ## Frequently asked questions
 
 [Review progress stalled?](docs/faq.md#q3-how-do-i-resume-a-review) · [More FAQs](docs/faq.md)

@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "fixture": "sunny-park-and-birthday",
+  "rubric": "curation-v3",
+  "stub_audio_cues": {
+    "IMG_0005.jpg": {
+      "speech": [],
+      "ambient": [
+        {"at": 0.6, "end": 1.4, "text": "Laughter", "score": 0.88}
+      ]
+    },
+    "VID_0010.mp4": {
+      "speech": [
+        {"at": 4.2, "end": 6.2, "text": "生日快乐"}
+      ],
+      "ambient": [
+        {"at": 4.4, "end": 6.4, "text": "Applause", "score": 0.84}
+      ]
+    }
+  },
+  "golden": {
+    "photos": {
+      "IMG_0001.jpg": {
+        "keep": true,
+        "reason": "公园草坪单人肖像：眼神明亮、笑容自然、主体清晰，是连拍组最佳帧。",
+        "observations": []
+      },
+      "IMG_0002.jpg": {
+        "keep": false,
+        "reason": "与 IMG_0001 同一动作但存在明显横向拖影模糊，保留 IMG_0001 即可覆盖该瞬间。",
+        "observations": ["blur"]
+      },
+      "IMG_0003.jpg": {
+        "keep": false,
+        "reason": "与 IMG_0001 同角度连拍但人物闭眼，表情明显弱于 IMG_0001。",
+        "observations": ["expression"]
+      },
+      "IMG_0004.jpg": {
+        "keep": true,
+        "reason": "双人同框挥手的独立互动瞬间，与单人连拍内容不同，应独立保留。",
+        "observations": []
+      },
+      "IMG_0005.jpg": {
+        "keep": true,
+        "reason": "实况照片独立记录公园微笑互动，动态帧中含清晰露齿笑与笑声。",
+        "observations": ["expression"]
+      },
+      "IMG_0007.jpg": {
+        "keep": true,
+        "reason": "午间桌面笔记本与咖啡的独立生活细节，归入日常随拍。",
+        "observations": []
+      },
+      "IMG_0008.jpg": {
+        "keep": true,
+        "reason": "下午生日蛋糕近景特写，蜡烛火光清晰，交代庆生主体。",
+        "observations": []
+      },
+      "IMG_0009.jpg": {
+        "keep": true,
+        "reason": "餐桌全景与双人同框视角，与蛋糕特写构图互补。",
+        "observations": []
+      }
+    },
+    "photo_groups": [
+      ["IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"]
+    ],
+    "live_best_moment": {
+      "file": "IMG_0005.jpg",
+      "reason": "动态第 7 帧人物睁眼并展开自然笑容，明显优于默认闭眼封面。"
+    },
+    "live_review": {
+      "IMG_0005.jpg": {
+        "verdict": "complete",
+        "reason": "实况动态中人物展开笑容并伴随真实笑声，完整实况比单张静图更有回忆价值。"
+      }
+    },
+    "videos": {
+      "CLIP_0006.mp4": {
+        "recommendation": "keep",
+        "event": "公园挥手短片",
+        "reason": "00:01 · 公园日光下人物挥手互动，画质清晰。",
+        "highlight_note": "短片整体动作连贯简洁，保留整段即可。",
+        "retention_mode": "whole",
+        "retention_reason": "2.2 秒短片完整记录公园挥手，无需裁剪。",
+        "summary": "公园日光下的 2 秒挥手互动短片。"
+      },
+      "VID_0010.mp4": {
+        "recommendation": "keep",
+        "event": "点蜡烛唱生日歌",
+        "reason": "00:04–00:07 · 蜡烛亮起、笑容展开并同步录下完整一句生日祝福。",
+        "highlight_kind": "interaction",
+        "highlight_phases": ["烛光未亮前的平静餐桌", "点亮蜡烛并展开笑容", "伴随祝福声定格微笑"],
+        "highlight_reason": "同一镜头连续记录点亮蜡烛、表情转折与完整祝福瞬间。",
+        "highlight_note": "画面变化与「生日快乐」原声完整重叠，最值得回放。",
+        "retention_mode": "excerpts",
+        "retention_reason": "第 4–7 秒完整覆盖点蜡烛与整句祝福，前后空镜较长可精简。",
+        "pick_at": 4.0,
+        "pick_end": 7.2,
+        "pick_kind": "speech",
+        "pick_reason": "保留完整的「生日快乐」祝福与蜡烛亮起的表情转折。",
+        "pick_use": "回忆电影与家庭相册高潮片段",
+        "summary": "点亮生日蜡烛并说出生日快乐的完整庆生片段。"
+      },
+      "VID_0011.mp4": {
+        "recommendation": "keep",
+        "event": "傍晚窗边光影",
+        "reason": "00:01 · 安静的落日窗景空镜，无声绝不构成淘汰理由。",
+        "highlight_note": "稳定空镜无明显事件转折，但适合作为回忆收尾。",
+        "retention_mode": "whole",
+        "retention_reason": "4 秒安静落日空镜结构完整，原样保留。",
+        "summary": "安静的傍晚落日空镜。"
+      }
+    },
+    "events": [
+      {
+        "title": "上午公园散步与人像",
+        "summary": "阳光草坪上的单人连拍、双人挥手、实况照片与短片。",
+        "idea": "公园晴天外出",
+        "scenes": [
+          {
+            "title": "草坪单人连拍",
+            "files": ["IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"],
+            "advice": "对比表情与清晰度，保留眼神清晰的 IMG_0001。"
+          },
+          {
+            "title": "公园互动与实况",
+            "files": ["IMG_0004.jpg", "IMG_0005.jpg", "CLIP_0006.mp4"],
+            "advice": "保留双人挥手、带笑声的实况与公园短片。"
+          }
+        ]
+      },
+      {
+        "daily": true,
+        "title": "10 月 5 日随拍",
+        "summary": "午间零星记录的桌面笔记本细节。",
+        "scenes": [
+          {
+            "title": "午间桌面笔记",
+            "files": ["IMG_0007.jpg"],
+            "advice": "无 GPS 关联的零星生活记录，归入日常随拍。"
+          }
+        ]
+      },
+      {
+        "title": "下午生日餐桌",
+        "summary": "距公园超过 3 公里的生日蛋糕特写、餐桌合照、点蜡烛祝福与傍晚光影。",
+        "idea": "生日庆祝",
+        "scenes": [
+          {
+            "title": "蛋糕与餐桌视角",
+            "files": ["IMG_0008.jpg", "IMG_0009.jpg"],
+            "advice": "特写与全景互补保留。"
+          },
+          {
+            "title": "点蜡烛与生日祝福",
+            "files": ["VID_0010.mp4", "VID_0011.mp4"],
+            "advice": "保留完整祝福高光与安静的傍晚落日收尾。"
+          }
+        ]
+      }
+    ]
+  },
+  "adversarial_gates": [
+    {
+      "id": "missing_photo_cell",
+      "promise": "PC-04",
+      "stage": "photos",
+      "title": "Skipped photo cell in batch",
+      "title_zh": "批次漏判照片编号",
+      "expected_error_substring": "逐项覆盖"
+    },
+    {
+      "id": "invalid_quality_observation",
+      "promise": "PC-G03",
+      "stage": "photos",
+      "title": "Unknown QUALITY observation tag",
+      "title_zh": "非法 QUALITY 观察标签",
+      "invalid_tag": "sharpness",
+      "expected_error_substring": "QUALITY"
+    },
+    {
+      "id": "unverified_finish",
+      "promise": "PC-04",
+      "stage": "finish",
+      "title": "Finish attempted before group/boundary checks",
+      "title_zh": "未完成分组与分界核验直接收尾",
+      "expected_error_substring": "核对"
+    },
+    {
+      "id": "truncated_speech_clip",
+      "promise": "PC-06",
+      "stage": "video",
+      "title": "Video speech excerpt cuts off mid-sentence",
+      "title_zh": "视频对白精选截断整句话",
+      "cut_at": 4.2,
+      "cut_end": 5.0,
+      "expected_error_substring": "完整的一句话"
+    },
+    {
+      "id": "under_evidenced_motion_highlight",
+      "promise": "PC-06",
+      "stage": "video",
+      "title": "Video motion excerpt cites fewer than 3 sequential frames",
+      "title_zh": "视频动作精选缺少至少三个连续阶段画面",
+      "expected_error_substring": "至少三个连续阶段"
+    },
+    {
+      "id": "oversplit_single_item_events",
+      "promise": "PC-07",
+      "stage": "events",
+      "title": "Every single photo/video split into its own event without boundary_review",
+      "title_zh": "每项独立成事件且无边界复核",
+      "expected_error_substring": "请复核活动边界"
+    },
+    {
+      "id": "stale_review_token",
+      "promise": "PC-03",
+      "stage": "photos",
+      "title": "Replaying a stale or tampered review_token",
+      "title_zh": "重放过期或伪造的 review_token",
+      "expected_error_substring": "review_token"
+    }
+  ]
+}
