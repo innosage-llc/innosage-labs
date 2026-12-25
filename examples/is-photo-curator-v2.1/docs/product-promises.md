@@ -17,6 +17,18 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 | Upgrade safely without losing work | All runtime state stays under one hidden root `.photo-curator/` using nested version slots (`.photo-curator/v2.1/`). Originals never move; legacy v1 flat files, sibling slots, and existing `.photo-curator-v2/` backups stay intact. | Test fresh init, active v1 round guard, inactive flat v1 coexistence, atomic non-destructive `.photo-curator-v2/` adoption, sibling slot isolation, and loud rejection of higher incompatible schema versions. |
 | Get help privately | Diagnostics explain processing gaps without including recordings or dialogue. | Inspect **导出诊断** and compare the report with the coverage panel using the definitions below. |
 
+## Live analysis activity (PC-13)
+
+During analysis, three dots beside the current action and the robot’s inspection gesture continue between reports, including on a narrow screen. A fixed **14 / 18** can be normal. Only a report can change the count, estimate basis, selected items or media position. Without a reported clip the robot looks around. A filmstrip requires frames from the current item. The moving dots carry no completion estimate.
+
+For mixed folders, the photo batch keeps its own deadline. After handoff, **准备预览与线索** follows the current local preparation report, including the switch to visual or sound analysis. The elapsed clock counts the overlapping work once. A local clip without a new report for 30 seconds or a preparation or review without a report for two minutes becomes a quiet wait. A missing worker calls for recovery. Fresh valid reports resume activity.
+
+**暂停动效** stops animation while reports continue. The system motion setting applies immediately. The action, last report and counts remain readable. Opening a preview suspends the animation. Waiting for a batch or submission, loss of connection, pause, failure and completion also stop it.
+
+Synthetic Hero examples · [14 / 18 between reports](evidence/analysis/held.gif) · [Current clip and authorized frames](evidence/analysis/playing.png) · [Two-photo inspection at 390 px](evidence/analysis/scene-390.png)
+
+The [browser check](../tests/test_v2_analysis_motion.cjs) replays controlled progress snapshots over locally generated media. It measures visible movement across ordinary polls and checks that inactive views stay still.
+
 ## Review continuity
 
 Menu 1 covers preparation, evidence review, required checks and a verified handoff. The agent shares the Menu 1 link while the local worker is running. Keep that conversation active. The workbench may remain open for browsing.

@@ -43,7 +43,7 @@
 .ac-pin b{font-variant-numeric:tabular-nums;white-space:nowrap}
 .ac-phones,.ac-stamp,.ac-pair,.listening .ac-lens{display:none}
 .listening .ac-phones{display:block}
-.ac-art[data-mode=film] .ac-print:after{height:90%;width:2px;animation:ac-scrub 2.4s ease-in-out infinite alternate}
+.ac-art[data-mode=film] .ac-print:after{height:90%;width:2px;display:none;animation:none}
 .ac-art.ac-decide .ac-body{animation:ac-nod .54s ease-in-out}
 .ac-decide .ac-stamp{display:grid;place-items:center;position:absolute;z-index:6;top:85px;left:224px;width:40px;height:40px;border-radius:100%;background:#266249;color:white;border:3px solid white;font-size:23px;animation:ac-stamp .45s ease-out}
 .ac-print.ac-flying{position:fixed;z-index:11}
@@ -51,7 +51,6 @@
 @keyframes ac-nod{50%{transform:translateY(7px) rotate(10deg)}}
 @keyframes ac-stamp{from{transform:scale(2);opacity:0}75%{transform:scale(.8)}}
 @keyframes ac-dot{0%{opacity:0}30%,65%{opacity:1}100%{left:100%;opacity:0}}
-@keyframes ac-scrub{to{left:95%}}
 .ac-robot{position:absolute;width:159px;top:0;left:0}
 .ac-body{animation:ac-look 3.5s ease-in-out infinite;transform-origin:75px 145px}
 .ac-lens{animation:ac-lens 2.8s ease-in-out infinite;transform-origin:105px 121px}
@@ -61,7 +60,20 @@
 .ac-print.film{background:#1a362b;border-top:5px dashed #fff;border-bottom:5px dashed #fff;padding:2px}
 .ac-print b{position:absolute;right:7px;bottom:12px;background:#163722da;color:white;padding:2px 6px;border-radius:6px}
 .ac-art .ac-print:after{content:"";position:absolute;top:5%;left:4%;width:92%;height:2px;background:#ffe391;box-shadow:0 0 10px #fff;animation:ac-scan 2.8s ease-in-out infinite alternate}
-.ac-message{margin:7px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ac-message{margin:7px 0;display:flex;justify-content:center;align-items:center;gap:9px;line-height:1.5}
+.ac-report:not([hidden]){display:block;margin:-6px auto 12px;color:#4e6759;font-size:13px;font-variant-numeric:tabular-nums}
+/* The marker signals activity only. No simulated sweep, progress or seek. */
+.ac-pulse{display:none;gap:4px;flex:none}
+.ac-stage.working .ac-pulse{display:inline-flex}
+.ac-pulse i{width:6px;height:6px;border-radius:50%;background:#266249;animation:ac-beat 1.15s ease-in-out infinite}
+.ac-pulse i:nth-child(2){animation-delay:.14s}
+.ac-pulse i:last-child{animation-delay:.28s}
+@keyframes ac-beat{0%,58%,100%{transform:translateY(2px)}28%{transform:translateY(-5px)}}
+.ac-art[data-mode=search] .ac-print{display:none}
+.ac-art[data-mode=search] .ac-robot{left:60px}
+.ac-art[data-mode=search] .ac-lens{animation:ac-search 2.6s ease-in-out infinite}
+@keyframes ac-search{0%,100%{transform:rotate(-16deg)}50%{transform:translate(8px,-5px) rotate(8deg)}}
+.ac-robot{overflow:visible}
 .ac-buddy .ac-pause{font-size:13px;padding:4px 12px;color:#315b40;background:transparent;border:1px solid #aac5b1;border-radius:15px}
 .ac-heading,.ac-bar{display:flex;align-items:center;gap:12px;justify-content:space-between}
 .ac-heading h2{font-size:20px;margin:24px 0 14px}
@@ -96,7 +108,8 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
 .ac-wave i:nth-child(even){animation-delay:-.4s;height:13px}
 .ac-wave i:nth-child(3n){animation-delay:-.25s;height:21px}
 @keyframes ac-audio{to{transform:scaleY(.2)}}
-.ac-stage:has(~ dialog[open]) *,.ac-stage:has(~ dialog[open]) *:after{animation-play-state:paused!important}
+.ac-stage:has(~ dialog[open]) *,.ac-stage:has(~ dialog[open]) *:after,
+.ac-root:has(dialog[open]) .ac-pin *{animation-play-state:paused!important;transition:none!important}
 
 .ac-bar .ac-compact{margin-left:auto;font-weight:normal;text-align:right}
 
@@ -120,6 +133,7 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
  .ac-scene{grid-template-columns:1fr 43% 1fr;gap:2px}
  .ac-path{display:none}
  .ac-art{width:100%;height:26cqw;scale:calc(43cqw / 280px)}
+ .ac-wave{left:158px;top:125px;bottom:auto;transform-origin:top left;scale:1.7}
  .ac-stack,.ac-target{width:78%;height:15cqw}
  .ac-stack img,.ac-target{border-width:2px}
  .ac-target:before{left:-2px;top:-6px;height:5px}
@@ -132,7 +146,13 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
  .ac-pin .ac-meter{display:none}
  .ac-pin svg{width:34px}
 }
-.ac-stage:is(.still,.holding) *,.ac-stage:is(.still,.holding) *:after,.ac-stage:is(.still,.holding)~.ac-pin *{animation:none!important}
+.ac-stage:is(.still,.holding,.awaiting) *,.ac-stage:is(.still,.holding,.awaiting) *:after,
+.ac-stage:is(.still,.holding,.awaiting)~.ac-pin *{animation:none!important;transition:none!important}
+.ac-root:has(.still,.holding,.awaiting,dialog[open]) progress::-webkit-progress-value{transition:none!important}
+@media(prefers-reduced-motion:reduce){
+ .ac-root .ac-stage *,.ac-root .ac-stage *:after,.ac-root .ac-pin *{animation:none!important;transition:none!important}
+ .ac-root progress::-webkit-progress-value{transition:none!important}
+}
 
 /* A collection count and a separate, measured clock for the current pass. */
 .ac-video{max-width:620px;margin:0 auto 16px;color:#415a4a}
@@ -158,8 +178,8 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
 @keyframes ac-frame{from{opacity:.35;transform:scale(1.06)}}
 @media(max-width:580px){.ac-summary,.ac-warning:not(:empty){font-size:12px}.ac-video{margin-bottom:12px}.ac-pin:not([hidden]){flex-wrap:wrap;gap:5px}}
 
-/* The prints and hands share one transform. Only an active comparison
-   repeats. The eye, head, hands and both beams use the same cycle. */
+/* The prints and hands share one transform. The eyes, head, hands and both
+   beams repeat together as long as the same focus remains active. */
 .ac-arms{display:none}
 .ac-art[data-mode=compare] .ac-arms{display:block}
 .ac-art[data-mode=compare] .ac-robot{overflow:visible}
@@ -205,8 +225,7 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
 .ac-slot.focus{outline:2px solid #df7829}
 .ac-slot.focus b{background:#a64c0c}
 .ac-art[data-mode=group] .ac-print:after,.ac-art.ac-decide .ac-print:after{display:none}
-.ac-art[data-gesture=compare]{--ac-cycle:5.4s ease-in-out var(--ac-passes,1)}
-.ac-art.ac-loop{--ac-passes:infinite}
+.ac-art[data-gesture=compare]{--ac-cycle:5.4s ease-in-out infinite}
 .ac-art[data-gesture=compare] .ac-eyes{animation:ac-glance var(--ac-cycle)}
 .ac-art[data-gesture=compare] .ac-body{animation:ac-turn var(--ac-cycle)}
 .ac-art[data-gesture=compare] .ac-pair{animation:ac-left var(--ac-cycle)}
@@ -219,12 +238,12 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
   3%,20%{opacity:1}
   23%,100%{top:81%;opacity:0}
 }
-.ac-art[data-gesture=close] .ac-eyes{animation:ac-close-eyes 3s ease-in-out}
-.ac-art[data-gesture=close] .ac-body{animation:ac-close-head 3s ease-in-out}
-.ac-art[data-gesture=close] .ac-print{animation:ac-lift 3s ease-in-out}
-.ac-art[data-gesture=close] .ac-print:after{animation:ac-read 1.6s .62s ease-in-out}
-.ac-art[data-gesture=batch] .ac-eyes{animation:ac-overview 3s ease-in-out}
-.ac-art[data-gesture=batch] .ac-sheet{animation:ac-lift 3s ease-in-out}
+.ac-art[data-gesture=close] .ac-eyes{animation:ac-close-eyes 3s ease-in-out infinite}
+.ac-art[data-gesture=close] .ac-body{animation:ac-close-head 3s ease-in-out infinite}
+.ac-art[data-gesture=close] .ac-print{animation:ac-lift 3s ease-in-out infinite}
+.ac-art[data-gesture=close] .ac-print:after{animation:ac-read 3s ease-in-out infinite}
+.ac-art[data-gesture=batch] .ac-eyes{animation:ac-overview 3s ease-in-out infinite}
+.ac-art[data-gesture=batch] .ac-sheet{animation:ac-lift 3s ease-in-out infinite}
 @keyframes ac-glance{
   0%,100%{transform:none}
   5%,35%,78%,82%{transform:translate(-14px,7px)}
@@ -246,7 +265,7 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
   49%,71%{transform:translate(7px,-15px) rotate(3deg) scale(1.08)}
   81%,91%{transform:translate(-12px,5px) rotate(4deg)}
 }
-@keyframes ac-read{0%{top:7%;opacity:0}12%,86%{opacity:1}100%{top:81%;opacity:0}}
+@keyframes ac-read{0%,21%{top:7%;opacity:0}27%,67%{opacity:1}74%,100%{top:81%;opacity:0}}
 @keyframes ac-close-eyes{8%,77%{transform:translate(7px,3px)}}
 @keyframes ac-close-head{0%,4%,100%{transform:none}16%,77%{transform:rotate(6deg)}}
 @keyframes ac-lift{0%,9%,100%{translate:0 0}22%,76%{translate:0 -7px}}
@@ -325,7 +344,4 @@ dialog.ac-modal{background:var(--bg-surface,#fff);color:var(--text-primary,#1725
  .pc-steps .pc-now{row-gap:3px!important}
 }
 
-/* Waiting can still receive a genuine arrival. Suppress the inspection loop only. */
-.ac-stage.awaiting .ac-path:after,.ac-stage.awaiting .ac-art[data-mode=idle] :is(.ac-body,.ac-lens),
-.ac-stage.awaiting .ac-stack img,.ac-stage.awaiting~.ac-pin .ac-body{animation:none}
 .ac-stage.awaiting~.ac-pin .ac-lens{display:none}

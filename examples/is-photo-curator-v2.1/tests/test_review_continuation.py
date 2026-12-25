@@ -125,6 +125,40 @@ class ReviewContinuation(unittest.TestCase):
         self.assertTrue(repeated['task']['repeated'])
         self.assertNotEqual(peek['sheet_key'],repeated['task']['sheet_key'])
 
+    def test_warm_reports_real_clip_changes_without_writing_review(self):
+        c = self.c
+        self.state.update(status='review', pipeline='example', rows={'preview': {'status': 'waiting'}})
+        self.save()
+        inventory = self.runtime/'inventory.json'
+        inventory.write_text('{}')
+        seen = []
+
+        def prepare(state, data, view, standalone, clips, targets, pairs, notify):
+            c.step(state, 'preview', 14, 18, 'running')
+            notify(state)
+            c.vp.begin('a'*20, 15, dict(duration=21, frames=[dict(file='00.jpg', at=1)]))
+            seen.append(c.media_status(state))
+            c.vp.step('verify')
+            seen.append(c.media_status(state))
+            c.step(state, 'preview', 15, 18, 'running')
+            notify(state, False)
+            seen.append(c.media_status(state))
+            state.pop('clip', None)
+            state.pop('inspecting', None)
+
+        with mock.patch.object(c, 'HERE', self.runtime), mock.patch.object(c, 'STATE', self.path), \
+             mock.patch.object(c.vr, 'PHOTO_STATE', inventory), mock.patch.object(c.vr, 'mixed_view'), \
+             mock.patch.object(c, 'plan', return_value=([], [], [], [], {})), \
+             mock.patch.object(c, 'prepare_media', side_effect=prepare):
+            c.warm('example')
+            self.assertEqual(seen[0].get('inspecting'), 'a'*20)
+            self.assertEqual(seen[0]['clip']['frames'], [0])
+            self.assertEqual(seen[1]['clip']['stage'], 'verify')
+            self.assertEqual(seen[2]['rows']['preview']['done'], 15)
+            self.assertNotIn('clip', c.media_status(self.state))
+            self.assertEqual(c.media_status(dict(pipeline='next')), {})
+            self.assertEqual(c.load(), self.state)
+
     def test_real_mixed_launch_and_reconnect(self):
         if sys.platform not in ('darwin','win32'):
             self.skipTest('Requires native media helpers')

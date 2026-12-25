@@ -463,13 +463,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     latest, stamp = PROGRESS_VIEW
                     return self.respond(200, dict(listening=latest == key and time.monotonic() - stamp < 12))
                 PROGRESS_VIEW = (key, time.monotonic())
-                if progress.get('status') == 'preparing' and time.time()-progress.get('updated',time.time()) >= 30:
-                    owner = curation_control.follow(HERE, expected=key)
-                    progress['interrupted'] = owner['next_action']['type'] == 'resume_interrupted_preparation'
-                if progress.get('pipeline'):
-                    media = curation.media_status(progress)
-                    progress['rows'].update(media.get('rows',{}))
-                    progress['media_status'] = media.get('status')
+                curation.project_progress(progress)
                 progress.pop('review_owner', None)
                 progress.pop('last_receipt', None)
                 progress['workspace'] = str(ROOT)
@@ -491,6 +485,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     state = curation.load()
                     if query['run'] != [state.get('run')]:
                         return self.respond(410, {})
+                    if state.get('pipeline'):
+                        curation.project_progress(state)
                     assessed = state.get('reviewed_videos', [])
                     activity = [state['run'], assessed, *(state['rows'].get(k, {}).get('done') for k in ('poster', 'preview'))]
                 else:

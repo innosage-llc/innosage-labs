@@ -40,6 +40,8 @@ def status():
                              inspecting=_job.get('inspecting'), clip=_job.get('clip'), now=time.time())
         # The CLI writes counts to an atomic snapshot. No new analysis on a GET.
         state = curation.load()
+        if state.get('status') == 'preparing' and state.get('pipeline'):
+            curation.project_progress(state)
         rows = state.get('rows', {})
         if state.get('status') in ('preparing','review','checking'):
             for phase in ('preview', 'sound', 'videos'):
@@ -57,7 +59,8 @@ def status():
                         row=dict(row,note='')
                     return _snapshot(label, row, state['started'], job=state['run'], phase=phase,
                                      clip=state.get('clip'), now=time.time(), inspecting=state.get('inspecting'),
-                                     stale=time.time()-state['updated'] > 240)
+                                     stale=bool(state.get('interrupted')) or
+                                     time.time()-(state.get('media_updated') or state['updated']) > 240)
             if state['status']=='preparing' and (not state.get('counts') or rows.get('preview',{}).get('status')=='waiting'):
                 return _snapshot('正在准备视频', dict(total=state.get('counts',{}).get('videos',0)),
                                  state['started'],job=state['run'],phase='scan')

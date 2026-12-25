@@ -501,7 +501,7 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   assert.equal(curatorV21.commands[1].command, 'python3');
   assert.deepEqual(curatorV21.commands[1].args, ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v']);
   assert.equal(curatorV21.commands[2].command, 'python3');
-  assert.deepEqual(curatorV21.commands[2].args, ['-B', 'scripts/run_promise_health.py']);
+  assert.deepEqual(curatorV21.commands[2].args, ['-B', 'scripts/run_promise_health.py', '--include-ui']);
   const alias = check(['examples/mole-disk-watch/llms.txt', 'examples/is-clean-my-mac/disk_watch.py']);
   assert.equal(alias.recorder.affected, false);
   assert.deepEqual(alias.commands.map(entry => entry.cwd), ['.', 'examples/is-clean-my-mac']);
