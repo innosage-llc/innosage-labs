@@ -81,7 +81,7 @@ def _available(item, moved):
     path = Path(moved.get(item['path'], item['path']))
     root = workspace_root(HERE)
     if (not path.is_relative_to(root) or '..' in path.parts or
-            set(path.relative_to(root).parts) & {CLEANUP_OUTBOX, DISCARD_PHOTOS, DISCARD_VIDEOS, '待删除', HERE.name, STORAGE_ROOT, LEGACY_V2_RUNTIME}):
+            set(path.relative_to(root).parts) & {CLEANUP_OUTBOX, DISCARD_PHOTOS, DISCARD_VIDEOS, '待删除', STORAGE_ROOT, LEGACY_V2_RUNTIME}):
         return None
     try:
         journal.check_parents(path)

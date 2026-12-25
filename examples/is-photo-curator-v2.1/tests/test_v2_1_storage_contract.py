@@ -325,6 +325,160 @@ class StorageContractTest(unittest.TestCase):
         self.assertEqual(_sha256(v3_file), v3_sha)
         self._assert_original_untouched()
 
+    def test_highlights_keeps_user_v2_1_subfolder_and_excludes_hidden_runtimes(self):
+        import highlights
+        import workspace
+        from unittest.mock import patch
+
+        runtime = workspace.runtime_for(self.root)
+        user_v21 = self.root / 'v2.1' / 'IMG_0001.jpg'
+        user_v21.parent.mkdir()
+        user_v21.write_bytes(b'\xff\xd8\xff\xe0user-v21-photo\xff\xd9')
+        st = user_v21.stat()
+        item = {
+            'id': 'u1', 'kind': 'photo', 'path': str(user_v21), 'selection': 'keep',
+            'size': st.st_size, 'mtime_ns': st.st_mtime_ns,
+        }
+
+        hidden_v21 = runtime / 'decoy.jpg'
+        hidden_v21.write_bytes(b'\xff\xd8\xff\xd9')
+        hst = hidden_v21.stat()
+        hidden_v21_item = {'id': 'h1', 'path': str(hidden_v21), 'size': hst.st_size, 'mtime_ns': hst.st_mtime_ns}
+
+        hidden_legacy = self.root / '.photo-curator-v2' / 'decoy.jpg'
+        hidden_legacy.parent.mkdir(parents=True)
+        hidden_legacy.write_bytes(b'\xff\xd8\xff\xd9')
+        lst = hidden_legacy.stat()
+        hidden_legacy_item = {'id': 'h2', 'path': str(hidden_legacy), 'size': lst.st_size, 'mtime_ns': lst.st_mtime_ns}
+
+        with patch.object(highlights, 'HERE', runtime):
+            self.assertEqual(highlights._available(item, {}), user_v21)
+            self.assertIsNone(highlights._available(hidden_v21_item, {}))
+            self.assertIsNone(highlights._available(hidden_legacy_item, {}))
+
+    def test_deploy_updates_unmodified_legacy_v2_launcher_and_preserves_custom_or_symlink(self):
+        import os
+        import stat
+        import platform_io as pio
+        import workspace
+
+        # Check helper for both macOS .command and Windows .cmd (LF and CRLF).
+        legacy_mac = workspace._launcher_content('app_v2.py', pio.LEGACY_V2_RUNTIME, windows=False)
+        legacy_win = workspace._launcher_content('app_v2.py', pio.LEGACY_V2_RUNTIME, windows=True)
+        self.assertTrue(workspace._is_unmodified_legacy_v2_launcher(legacy_mac, 'app_v2.py', windows=False))
+        self.assertTrue(workspace._is_unmodified_legacy_v2_launcher(legacy_win, 'app_v2.py', windows=True))
+        self.assertTrue(workspace._is_unmodified_legacy_v2_launcher(
+            legacy_win.replace('\n', '\r\n'), 'app_v2.py', windows=True,
+        ))
+        self.assertFalse(workspace._is_unmodified_legacy_v2_launcher(legacy_mac + '# custom\n', 'app_v2.py', windows=False))
+        self.assertFalse(workspace._is_unmodified_legacy_v2_launcher(legacy_win + 'rem custom\n', 'app_v2.py', windows=True))
+
+        # Unmodified legacy v2 launcher is atomically rewritten to target .photo-curator/v2.1.
+        ext = '.cmd' if pio.WINDOWS else '.command'
+        launcher = self.root / f'选片台{ext}'
+        legacy_text = workspace._launcher_content('app_v2.py', pio.LEGACY_V2_RUNTIME, windows=pio.WINDOWS)
+        launcher.write_text(legacy_text, encoding='utf-8')
+        if not pio.WINDOWS:
+            launcher.chmod(0o755)
+
+        runtime = workspace.runtime_for(self.root)
+        workspace.deploy(runtime)
+        expected_v21 = workspace._launcher_content('app_v2.py', pio.RUNTIME, windows=pio.WINDOWS)
+        self.assertEqual(launcher.read_text(encoding='utf-8').replace('\r\n', '\n'), expected_v21)
+        if not pio.WINDOWS:
+            self.assertEqual(stat.S_IMODE(launcher.stat().st_mode), 0o755)
+
+        # User-customized launcher is left completely untouched.
+        custom_text = legacy_text + '# user custom tweak\n'
+        launcher.write_text(custom_text, encoding='utf-8')
+        workspace.deploy(runtime)
+        self.assertEqual(launcher.read_text(encoding='utf-8'), custom_text)
+
+        # Symlinked launcher is left completely untouched.
+        if not pio.WINDOWS:
+            target_file = self.root / 'custom-target.sh'
+            target_file.write_text(legacy_text, encoding='utf-8')
+            launcher.unlink()
+            os.symlink(target_file, launcher)
+            workspace.deploy(runtime)
+            self.assertTrue(launcher.is_symlink())
+            self.assertEqual(target_file.read_text(encoding='utf-8'), legacy_text)
+
+    def test_legacy_v2_adoption_locks_nested_lock_and_stray_storage_json(self):
+        import platform_io as pio
+        import workspace
+
+        legacy = self.root / '.photo-curator-v2'
+        (legacy / 'video-preview').mkdir(parents=True)
+        (legacy / 'scan-v5.json').write_text(json.dumps({'status': 'awaiting_visual_review', 'items': []}), encoding='utf-8')
+        (legacy / 'video-preview' / 'play.lock').write_text('nested-lock', encoding='utf-8')
+        (legacy / 'storage.json').write_text('{corrupt stray storage metadata', encoding='utf-8')
+
+        # Holding video-grids.lock blocks migration cleanly.
+        with pio.file_lock(legacy / 'video-grids.lock', wait=False):
+            with self.assertRaises(RuntimeError):
+                workspace.runtime_for(self.root)
+        self.assertFalse((self.root / '.photo-curator' / 'v2.1').exists())
+
+        # Holding any top-level *.lock file also blocks migration cleanly.
+        with pio.file_lock(legacy / 'custom-worker.lock', wait=False):
+            with self.assertRaises(RuntimeError):
+                workspace.runtime_for(self.root)
+        self.assertFalse((self.root / '.photo-curator' / 'v2.1').exists())
+
+        # Once locks are idle, adoption succeeds, skips nested play.lock and stray storage.json.
+        runtime = workspace.runtime_for(self.root)
+        self.assertFalse((runtime / 'video-preview' / 'play.lock').exists())
+        slot_meta = json.loads((runtime / 'storage.json').read_text(encoding='utf-8'))
+        self.assertEqual(slot_meta['schema_version'], 1)
+        self.assertEqual(slot_meta['slot'], 'v2.1')
+        self.assertEqual(slot_meta['migrated_from'], '.photo-curator-v2')
+
+    def test_active_v1_round_plus_legacy_v2_blocks_before_migration(self):
+        import workspace
+
+        legacy = self.root / '.photo-curator-v2'
+        legacy.mkdir()
+        legacy_scan = legacy / 'scan-v5.json'
+        legacy_scan.write_text(json.dumps({'status': 'awaiting_visual_review', 'items': []}), encoding='utf-8')
+        legacy_sha = _sha256(legacy_scan)
+
+        (self.root / '待删除').mkdir()
+        (self.root / '一键还原.command').write_text('#!/bin/sh\n', encoding='utf-8')
+
+        with self.assertRaises(RuntimeError) as ctx:
+            workspace.runtime_for(self.root)
+        self.assertIn('一键还原', str(ctx.exception))
+        self.assertFalse((self.root / '.photo-curator' / 'v2.1').exists())
+        self.assertFalse((self.root / '.photo-curator' / 'manifest.json').exists())
+        self.assertEqual(_sha256(legacy_scan), legacy_sha)
+        self._assert_original_untouched()
+
+    def test_malformed_storage_metadata_fails_loudly_without_mutating_disk(self):
+        import workspace
+
+        sroot = self.root / '.photo-curator'
+        slot = sroot / 'v2.1'
+        slot.mkdir(parents=True)
+
+        # Malformed root manifest.json
+        bad_manifest = '{not valid json'
+        manifest_path = sroot / 'manifest.json'
+        manifest_path.write_text(bad_manifest, encoding='utf-8')
+        with self.assertRaises(RuntimeError):
+            workspace.runtime_for(self.root)
+        self.assertEqual(manifest_path.read_text(encoding='utf-8'), bad_manifest)
+
+        # Valid root manifest, malformed slot storage.json
+        manifest_path.write_text(json.dumps({'root_schema_version': 1, 'active_slot': 'v2.1', 'slots': {}}), encoding='utf-8')
+        bad_slot = '[1, 2, 3]'
+        slot_path = slot / 'storage.json'
+        slot_path.write_text(bad_slot, encoding='utf-8')
+        with self.assertRaises(RuntimeError):
+            workspace.runtime_for(self.root)
+        self.assertEqual(slot_path.read_text(encoding='utf-8'), bad_slot)
+        self._assert_original_untouched()
+
 
 if __name__ == '__main__':
     unittest.main()

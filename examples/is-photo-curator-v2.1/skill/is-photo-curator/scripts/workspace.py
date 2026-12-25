@@ -55,10 +55,12 @@ _MIGRATION_STATE_MARKERS = (
 _MIGRATION_SKIP_FILES = frozenset({
     'service.url', 'service.log', 'upgrade.request', 'package.revision', 'pause-request.json',
     'preview', 'grids-tool', 'trash-tool', 'movie-cover', 'video-people', 'screen-ocr',
+    SLOT_METADATA,
 })
 _MIGRATION_LOCK_FILES = (
     f'server-v{APP_PROTOCOL}.lock', 'curation.lock', 'operation.lock',
     'media-warm.lock', 'video-prepare.lock', 'video-context.lock', 'startup.lock',
+    'event-inventory.lock', 'video-grids.lock', 'video-export.lock',
 )
 
 
@@ -84,7 +86,11 @@ def _rewrite_runtime_paths(value, old_prefix, new_prefix):
 
 
 def _check_legacy_locks_idle(legacy):
-    for name in _MIGRATION_LOCK_FILES:
+    names = sorted({
+        *_MIGRATION_LOCK_FILES,
+        *(entry.name for entry in legacy.iterdir() if entry.name.endswith('.lock')),
+    })
+    for name in names:
         lock_path = legacy / name
         if is_link(lock_path):
             raise RuntimeError(f'旧版工作目录包含符号链接：{LEGACY_V2_RUNTIME}/{name}')
@@ -117,6 +123,8 @@ def _copy_legacy_tree(src, dst, old_prefix, new_prefix):
     for entry in sorted(src.iterdir(), key=lambda p: p.name):
         if is_link(entry):
             raise RuntimeError(f'旧版工作目录包含不支持的符号链接：{entry.name}')
+        if entry.name.endswith('.lock'):
+            continue
         target = dst / entry.name
         if entry.is_dir():
             target.mkdir(mode=0o700, exist_ok=True)
@@ -273,6 +281,28 @@ def idle_upgrade(runtime):
     raise RuntimeError(UPGRADE_WAIT)
 
 
+def _launcher_content(command, runtime_dir, *, windows=WINDOWS):
+    if windows:
+        win_runtime = runtime_dir.replace('/', '\\')
+        return (
+            f'@echo off\nsetlocal\ncd /d "%~dp0{win_runtime}" || exit /b 1\n'
+            'set "KIT=%LOCALAPPDATA%\\PhotoCurator\\v2"\n'
+            'set "PATH=%KIT%\\media;%PATH%"\nset "PY=python"\n'
+            'if exist "%KIT%\\python\\python.exe" set "PY=%KIT%\\python\\python.exe"\n'
+            f'"%PY%" -X utf8 {command}\nif errorlevel 1 pause\n'
+        )
+    return (
+        '#!/bin/sh\n'
+        f'cd "$(dirname "$0")/{runtime_dir}" || exit 1\n'
+        'export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
+        f'exec /usr/bin/python3 {command}\n'
+    )
+
+
+def _is_unmodified_legacy_v2_launcher(content, command, *, windows=WINDOWS):
+    return content.replace('\r\n', '\n') == _launcher_content(command, LEGACY_V2_RUNTIME, windows=windows)
+
+
 def deploy(runtime):
     root = workspace_root(runtime)
     v1_guard = active_v1_round(root)
@@ -283,27 +313,27 @@ def deploy(runtime):
         for name in names:
             with staged_file(target / name) as temp:
                 shutil.copyfile(PACKAGE / folder / name, temp)
-    win_runtime = RUNTIME.replace('/', '\\')
     for name, command in LAUNCHERS.items():
         launcher = root / (name + ('.cmd' if WINDOWS else '.command'))
-        if launcher.exists() or launcher.is_symlink():
+        desired = _launcher_content(command, RUNTIME, windows=WINDOWS)
+        if is_link(launcher):
+            continue
+        if launcher.exists():
+            if not launcher.is_file():
+                continue
+            try:
+                existing = launcher.read_text(encoding='utf-8')
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not _is_unmodified_legacy_v2_launcher(existing, command, windows=WINDOWS):
+                continue
+            with staged_file(launcher) as temp:
+                temp.write_text(desired, encoding='utf-8')
+                if not WINDOWS:
+                    temp.chmod(0o755)
             continue
         with launcher.open('x', encoding='utf-8') as file:
-            if WINDOWS:
-                file.write(
-                    f'@echo off\nsetlocal\ncd /d "%~dp0{win_runtime}" || exit /b 1\n'
-                    'set "KIT=%LOCALAPPDATA%\\PhotoCurator\\v2"\n'
-                    'set "PATH=%KIT%\\media;%PATH%"\nset "PY=python"\n'
-                    'if exist "%KIT%\\python\\python.exe" set "PY=%KIT%\\python\\python.exe"\n'
-                    f'"%PY%" -X utf8 {command}\nif errorlevel 1 pause\n'
-                )
-            else:
-                file.write(
-                    '#!/bin/sh\n'
-                    f'cd "$(dirname "$0")/{RUNTIME}" || exit 1\n'
-                    'export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
-                    f'exec /usr/bin/python3 {command}\n'
-                )
+            file.write(desired)
         if not WINDOWS:
             launcher.chmod(0o755)
     if actual_revision(runtime)!=revision():
