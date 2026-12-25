@@ -1,0 +1,45 @@
+# Photo Curator v2 Automated Tests
+
+Run from `examples/is-photo-curator-v2.1/`:
+
+```bash
+python3 -B -m unittest discover -s tests -v
+```
+
+## Recovery acceptance
+
+Run the full suite on macOS and Windows. The continuation tests use generated media and temporary workspaces. The mixed test joins local preparation with photo review, reopens a claim, migrates a legacy scope and submits photo, finish, video and event judgments through a verified handoff. Separate fixtures exercise Live Photo cue limits, identical retries, competing reviewers, historical timing correction and grid drift.
+
+For a manual stress run, preserve a disposable folder's source hashes and a saved selection. End the host after a claim, after inspecting video evidence and immediately after a successful write. Inspect the last accepted batch before recovery. Check the two, five and fifteen minute states, transfer only an expired review whose previous owner stopped, then verify the same run reaches zero pending. Compare hashes and selections. Keep private material out of test reports.
+
+## Suites
+
+- **`test_v2_workbench.py`**: End-to-end synthetic workspace and live loopback HTTP server checks:
+  - Unified `workbench.html` shell & `/workbench` API payload
+  - Orthogonal Lens (`events` / `duplicates` / `time`) × Media (`all` / `photos` / `videos` / `other`) × Status (`keep` / `discard` / `hold`) data model
+  - Offline GPS parsing (ISO 6709 QuickTime tags & macOS EXIF ImageIO) and >1 km automatic event splitting
+  - Always-live `精选素材库` (`/highlights`) without requiring `完成本组`
+  - Soft event pacing (`POST /event-seen`)
+  - Inline unverified clip promotion (`POST /video_kind`)
+  - Origin CSRF guard (`403`) and active legacy v1 `.photo-curator/` round protection
+- **`test_v2_cleanup.py`**: Non-locking disk cleanup verification:
+  - Keepers, held (`待复核`), and unverified clips remain untouched in place
+  - Discarded photos + paired Live Photo `.mov` attachments, plus kept static-only Live `.mov` attachments
+  - OS Trash mode (via deterministic test seam) and root `待清理/` outbox mode with SHA-256 verification and collision-safe naming
+  - Optional `截图与录屏/` tidy + non-locking `cleanup-undo`
+  - Graceful sync when the user deletes `待清理/` directly in Finder/Explorer (no crash or `operation_failed`)
+- **`test_v2_setup_and_manifest.py`**: Packaging & installer verification:
+  - `references/runtime.sha256` exact match across all `assets/` and `scripts/`
+  - `workspace.MODULES` / `workspace.ASSETS` completeness (no legacy v1 modes/modules)
+  - `SKILL.md` bilingual 5-option menu parity
+  - `setup.sh` `--plan` / install / `reuse` / tamper rejection in an isolated git fixture
+
+## Sound and Windows verification
+
+The Python suite checks partial model readiness, scoped Live Photo evidence, visual-only tasks, launcher action parity, preview revision validation, local SRT import and preservation, and the private diagnostic ZIP. Synthetic video tests require FFmpeg and ffprobe. Model combination tests use stubs and require no downloads.
+
+On a Windows device with the private runtime already installed, run `& .\tests\check_windows_audio.ps1` from PowerShell. It checks UTF-8 and long paths, model status and launcher forwarding without installing anything. Use the [product journeys](../docs/product-promises.md) for native playback, real recognition and recovery checks.
+
+## Review continuity on macOS and Windows
+
+Run `python -B -m unittest discover -s tests -p test_review_continuation.py -v` from the example root. The protocol tests simulate 30 and 60 minutes of lock contention. The native tests need FFmpeg, ffprobe and the platform image tools. They use temporary media, a loopback server, mixed-menu rejoin and a full photo-only submission through verification. Check the [manual journey](../docs/product-promises.md#review-continuity) separately in the host agent and Windows PowerShell.

@@ -39,7 +39,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     if (owner === 'is-penpot-studio') check(process.execPath, ['--test', 'connections.test.mjs', 'ios-snapshot.test.mjs', 'setup.test.mjs'], join(source, 'examples', owner));
     if (owner === 'studio-workspace') npm(owner);
     if (owner === 'ai-cmo-workbench') check('bash', ['scripts/run-checks.sh'], join(source, 'examples', owner));
-    if (['is-photo-curator', 'is-photo-curator-v2', 'tibo-reset-post-generator'].includes(owner)) {
+    if (['is-photo-curator', 'is-photo-curator-v2', 'is-photo-curator-v2.1', 'tibo-reset-post-generator'].includes(owner)) {
       check('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'], join(source, 'examples', owner));
     }
   }

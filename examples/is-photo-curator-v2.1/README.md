@@ -1,0 +1,69 @@
+# Photo Curator v2.1: AI Photo & Video Workbench
+
+**English** · [简体中文](README.zh-CN.md)
+
+> **Preview & verification track (`v2.1`):** This folder is the active v2.1 preview/verification copy (same `$is-photo-curator` skill name). Looking for the untouched stable release? Use [Photo Curator v2](../is-photo-curator-v2/README.md).
+
+## Pick the photos and moments you want to keep
+
+Took eight versions of the same group photo? Point Photo Curator at a folder of photos, Live Photos and videos. AI helps you compare similar shots and find the best few seconds of a clip. You decide what stays, and the originals stay in place by default.
+
+## Install or Update with Your Agent
+
+### Codex or a Compatible Local Agent
+
+On the Mac or Windows computer holding your photos, paste both lines below into an assistant that can run commands on that computer. **This is a chat prompt, not a terminal command.**
+
+~~~text
+Follow the guide below to install or upgrade Photo Curator v2.1 (skill: is-photo-curator) on this computer. Verify the installation and show me the menu in English.
+https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-photo-curator-v2.1/llms.txt
+~~~
+
+Check that the assistant reports the installed v2.1 revision and shows the menu. See [Prerequisites & Privacy](#prerequisites--privacy) for first-time setup.
+
+### ChatGPT Web
+
+Have an assistant with local file access prepare the Skill ZIP using the [v2.1 packaging instructions](llms.txt#L46-L56). In ChatGPT, go to **Skills → Add → Upload from your computer** to upload or replace it. If you don't see Skills, check [OpenAI's Skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt).
+
+Uploading adds the skill to your account. It does not grant access to local photos. To open the workbench, connect [Desktop Commander](skill/is-photo-curator/references/platforms.md#chatgpt-web--desktop-commander) on the computer that holds the media and authorize that one folder.
+
+## Your first review
+
+1. Run **`$is-photo-curator`** and choose **1** with a small folder to try. Choose **3** or say “open only” to browse without starting a new AI review.
+2. Use the link from the assistant to open the workbench. Compare similar photos, replay Live Photos or preview video highlights, then choose what to keep.
+3. Open **Curated Library** (`精选素材库`) to see your picks. Export a copy or make a short movie if you like. Cleaning up rejected items is a separate choice, never part of review or export.
+
+## Frequently asked questions
+
+[Review progress stalled?](docs/faq.md#q3-how-do-i-resume-a-review) · [More FAQs](docs/faq.md)
+
+## Prerequisites & Privacy
+
+- **macOS:** Python 3 and Apple Command Line Tools. Videos and Live Photos also need `ffmpeg` and `ffprobe`.
+- **Windows:** Use Git Bash to install and the [PowerShell launcher](skill/is-photo-curator/references/platforms.md#windows) to run. The first installation of the private 64-bit runtime needs your approval.
+- The workbench processes files on your computer. AI review looks at sampled previews and any text you authorize. Sound analysis is off by default and can be enabled per folder. See [privacy and file safety](docs/faq.md#q12-is-any-of-my-media-audio-or-gps-location-sent-to-the-cloud).
+
+## What Changed in v2
+
+Browse by event, similarity or time in one workbench. You can export from Curated Library without finishing each event first. If you're halfway through a v1 folder, finish or undo that round in the [maintenance-only v1 workbench](../is-photo-curator/README.md) before cleaning up that folder in v2.
+
+[User journeys & Windows checks](docs/product-promises.md) · [Live Photo formats](docs/live-photo.md) · [Workbench specification](docs/unified-workbench-spec.md)
+
+### Manual Local Launch (From a Cloned Checkout)
+
+From the repository root, with the local prerequisites installed, open the workbench without starting an AI review:
+
+~~~bash
+python3 -B examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspace.py \
+  --root /path/to/your-photo-folder open
+~~~
+
+## Verification
+
+From `examples/is-photo-curator-v2.1/` run:
+
+~~~bash
+python3 -B -m unittest discover -s tests -v
+~~~
+
+[Test scope](tests/README.md) · [Platform verification](skill/is-photo-curator/references/features-and-tests.md)
