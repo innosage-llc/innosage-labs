@@ -46,6 +46,11 @@ For a manual stress run, preserve a disposable folder's source hashes and a save
   - `video_segments.RUBRIC` (`curation-v3`) matches `references/editorial-rubric.md` and `quiet-sequences.png` exists as a valid PNG
   - All `references/*.md` / `.png` links across `SKILL.md` and reference guides resolve cleanly
   - `curation_batch` photo `submission_shape` exposes `observations`, `review.md` documents all `merge_review.QUALITY` tags vs. `--criterion`, valid `observations` persist cleanly via `curation-submit`, invalid tags fail loudly, and omitted/empty `observations` stay backward-compatible
+- **`test_v2_1_sample_and_summary.py`**: Two-mode `workspace.py sample --mode preview|live` isolation, overwrite/symlink guards, pure read-only `/workbench` & `/review-help` `review_summary` parity + privacy checks, and installed-skill `sample` smoke test.
+- **`test_v2_1_editorial_slices.py`**: Ported visual & video editorial slices (`tests/fixtures/slices/{quiet_fixtures,video_fixtures}.py` + `expected.json`) verified against v2.1's `video_segments.py` with zero dependency on legacy v1.
+- **`test_v2_1_eval_and_health_report.py`**: Tier 3 rubric scorer (`tests/eval_live_agent.py`), `run_promise_health.py` `--include-tier3-dryrun` / `--tier3-results`, and local HTML/Markdown report rendering (`scripts/render_promise_health.py`) with XSS escaping, privacy checks, and bounded 30-run history trimming.
+- **`test_v2_ui_promises.cjs`** *(Tier 2 Playwright, run directly or via `scripts/run_promise_health.py --include-ui`)*: End-to-end headless Chrome verification of `PC-10` (`本轮核验摘要`, `帮助` drawer 4-stage proof, Hero video view, zero console/network errors, zero privacy/protocol leaks).
+- **`eval_live_agent.py`** *(Tier 3 opt-in, manual/release-scoped — never blocks default local CI)*: Scores a real assistant-reviewed Hero workspace (`--score-workspace` / `--runner-cmd`) or runs the 0-token golden dry-run (`--score-golden`). See [docs/promotion-checklist.md](../docs/promotion-checklist.md).
 - **`test_v2_setup_and_manifest.py`**: Packaging & installer verification:
   - `references/runtime.sha256` exact match across all `assets/` and `scripts/`
   - `workspace.MODULES` / `workspace.ASSETS` completeness (no legacy v1 modes/modules)

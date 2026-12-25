@@ -56,7 +56,7 @@ class PromiseContractsTest(unittest.TestCase):
             'status', 'last_known_risk',
         }
         valid_tiers = {'tier1-deterministic', 'tier2-ui', 'tier3-live-eval'}
-        valid_statuses = {'implemented', 'planned-m4', 'planned-m5'}
+        valid_statuses = {'implemented', 'opt-in-eval', 'planned-m4', 'planned-m5'}
 
         seen_ids = set()
         for entry in promises:
@@ -67,15 +67,14 @@ class PromiseContractsTest(unittest.TestCase):
             self.assertIn(entry['status'], valid_statuses)
             self.assertTrue(entry['promise'].strip())
             self.assertTrue(entry['promise_zh'].strip())
-            if entry['status'] == 'implemented':
-                self.assertIn(entry['tier'], {'tier1-deterministic', 'tier2-ui'})
+            if entry['status'] in ('implemented', 'opt-in-eval'):
                 self.assertIsInstance(entry['positive_check'], str)
                 if entry['tier'] == 'tier1-deterministic':
                     loaded = run_promise_health._resolve_test_case(entry['positive_check'])
                     self.assertIsNotNone(loaded, f'Unresolvable positive_check for {entry["id"]}: {entry["positive_check"]}')
                 else:
-                    ui_script = EXAMPLE_DIR / entry['positive_check']
-                    self.assertTrue(ui_script.is_file(), f'Missing Tier 2 UI check script: {entry["positive_check"]}')
+                    script_path = EXAMPLE_DIR / entry['positive_check']
+                    self.assertTrue(script_path.is_file(), f'Missing check script for {entry["id"]}: {entry["positive_check"]}')
 
         for expected_id in ('PC-G01', 'PC-G02', 'PC-G03', 'PC-01', 'PC-04', 'PC-05', 'PC-06', 'PC-07', 'PC-08', 'PC-09', 'PC-10', 'PC-11'):
             self.assertIn(expected_id, seen_ids)

@@ -283,19 +283,24 @@
     {
       "id": "PC-12",
       "category": "live-agent-eval",
-      "promise": "Periodic opt-in live-LLM evaluations against the Hero Fixture confirm real assistant runs adhere to curation-v3 rubric quality and pass every Python gate without human intervention.",
-      "promise_zh": "定期可选的真实大模型评测验证助手在示例素材上遵循 curation-v3 审美标准，并自主通过全部 Python 门禁。",
-      "owner_boundary": "examples/is-photo-curator-v2.1/fixtures/hero_generator.py",
+      "promise": "Opt-in live-LLM evaluations against the Hero Fixture and ported visual/video editorial slices confirm real assistant runs adhere to curation-v3 rubric quality and pass every Python gate without human intervention.",
+      "promise_zh": "可选的真实大模型评测基于 Hero 示例与移植的视觉/视频片段，验证助手遵循 curation-v3 审美标准并自主通过全部 Python 门禁。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/tests/eval_live_agent.py",
       "fixture": "hero-fixture",
       "tier": "tier3-live-eval",
       "platforms": ["macos", "windows"],
-      "positive_check": null,
+      "positive_check": "tests/eval_live_agent.py",
       "negative_gates": [
-        "live_eval_skipped_by_default_in_pr_ci"
+        "live_eval_skipped_by_default_in_pr_ci",
+        "badly_curated_workspace_fails_rubric_scorer"
       ],
-      "doc_evidence": ["docs/how-ai-reviews.md"],
-      "status": "planned-m5",
-      "last_known_risk": "Scheduled for M5 (#365); non-deterministic model runs remain opt-in outside PR CI."
+      "doc_evidence": [
+        "docs/how-ai-reviews.md",
+        "docs/how-ai-reviews.zh-CN.md",
+        "docs/promotion-checklist.md"
+      ],
+      "status": "opt-in-eval",
+      "last_known_risk": "Live vision-model rubric evals are opt-in and non-deterministic (never block default local CI); --include-tier3-dryrun verifies the scorer deterministically with 0 tokens. Native Windows regression pass deferred."
     }
   ]
 }
