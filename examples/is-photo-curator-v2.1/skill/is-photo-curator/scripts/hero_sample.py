@@ -495,8 +495,13 @@ def load_transcript(path: Path | None = None) -> dict:
 
 
 def assert_safe_sample_dir(out_dir: Path) -> Path:
-    """Refuse writing disposable samples inside the skill package or repository checkout."""
-    resolved = Path(out_dir).resolve()
+    """Refuse writing disposable samples into symlinks, non-empty/non-dir paths, or package/repo trees."""
+    raw = Path(out_dir)
+    if raw.is_symlink():
+        raise ValueError(
+            'Sample output path cannot be a symlink. Omit --out or pass a new/empty directory.'
+        )
+    resolved = raw.resolve()
     forbidden = [PACKAGE.resolve()]
     # When running from a repo checkout (examples/is-photo-curator-v2.1/skill/is-photo-curator),
     # also protect the example directory and repository root.
@@ -511,6 +516,15 @@ def assert_safe_sample_dir(out_dir: Path) -> Path:
             raise ValueError(
                 'Sample output directory must be a disposable folder outside the skill package and repository.'
             )
+    if resolved.exists():
+        if not resolved.is_dir():
+            raise ValueError(
+                'Sample output path already exists and is not a directory. Omit --out or pass a new/empty directory.'
+            )
+        if any(resolved.iterdir()):
+            raise ValueError(
+                'Sample output directory is not empty. Omit --out or pass a new/empty directory to protect existing files.'
+            )
     return resolved
 
 
@@ -523,10 +537,13 @@ def load_deployed_runtime(runtime: Path):
         'scan', 'cleanup', 'highlights', 'event_desk', 'video_review',
         'audio_setup', 'qwen_local', 'video_speech', 'video_ambience',
         'video_context', 'video_analysis', 'video_segments', 'video_screen',
-        'video_jobs', 'video_progress', 'preview_media', 'live_preview',
-        'live_covers', 'merge_review', 'workflow', 'feedback', 'review_help',
-        'curation', 'curation_control', 'curation_batch', 'curation_diagnostics',
-        'video_grids', 'app_v2',
+        'video_jobs', 'video_progress', 'video_previews', 'video_detail',
+        'video_waveform', 'video_export', 'preview_media', 'live_preview',
+        'live_covers', 'merge_review', 'workflow', 'feedback', 'feedback_evidence',
+        'review_help', 'curation', 'curation_control', 'curation_batch',
+        'curation_diagnostics', 'video_grids', 'library_export', 'asset_manifest',
+        'event_movie', 'movie_brief', 'movie_assist', 'movie_score', 'movie_styles',
+        'app_v2',
     ]
     for name in mod_names:
         if name in sys.modules:

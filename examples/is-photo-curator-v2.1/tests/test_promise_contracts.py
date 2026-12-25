@@ -372,6 +372,46 @@ class PromiseContractsTest(unittest.TestCase):
             self.assertEqual(by_id['PC-FAIL']['status'], 'failed')
             self.assertEqual(by_id['PC-SKIP']['status'], 'blocked')
 
+            # Case D: Failing Tier 2 UI check skips cleanly in default mode (exit 0), fails with exit 1 under --include-ui!
+            failing_ui = tdir / 'failing_ui_check.cjs'
+            failing_ui.write_text('console.error("deliberate ui failure"); process.exit(1);\n', encoding='utf-8')
+            ui_reg = tdir / 'ui-fail-registry.json'
+            ui_out_default = tdir / 'ui-default-health.json'
+            ui_out_inc = tdir / 'ui-include-health.json'
+            ui_reg.write_text(json.dumps({
+                'schema_version': 1,
+                'product': 'is-photo-curator-v2.1',
+                'rubric_version': 'curation-v3',
+                'promises': [
+                    {
+                        'id': 'PC-UI-FAIL',
+                        'tier': 'tier2-ui',
+                        'status': 'implemented',
+                        'positive_check': str(failing_ui),
+                    },
+                ],
+            }), encoding='utf-8')
+            res_d_default = subprocess.run(
+                [sys.executable, '-B', str(HELPER_SCRIPTS_DIR / 'run_promise_health.py'),
+                 '--registry', str(ui_reg), '--out', str(ui_out_default), '--quiet'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_d_default.returncode, 0, res_d_default.stderr)
+            health_d_default = json.loads(ui_out_default.read_text(encoding='utf-8'))
+            self.assertTrue(health_d_default['all_implemented_passed'])
+            self.assertEqual(health_d_default['promises'][0]['status'], 'skipped')
+
+            res_d_inc = subprocess.run(
+                [sys.executable, '-B', str(HELPER_SCRIPTS_DIR / 'run_promise_health.py'),
+                 '--registry', str(ui_reg), '--include-ui', '--out', str(ui_out_inc), '--quiet'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_d_inc.returncode, 1)
+            health_d_inc = json.loads(ui_out_inc.read_text(encoding='utf-8'))
+            self.assertFalse(health_d_inc['all_implemented_passed'])
+            self.assertEqual(health_d_inc['summary']['failed'], 1)
+            self.assertEqual(health_d_inc['promises'][0]['status'], 'failed')
+
 
 if __name__ == '__main__':
     unittest.main()

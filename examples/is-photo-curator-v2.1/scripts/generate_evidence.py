@@ -50,10 +50,13 @@ def _load_deployed(runtime: Path):
         'scan', 'cleanup', 'highlights', 'event_desk', 'video_review',
         'audio_setup', 'qwen_local', 'video_speech', 'video_ambience',
         'video_context', 'video_analysis', 'video_segments', 'video_screen',
-        'video_jobs', 'video_progress', 'preview_media', 'live_preview',
-        'live_covers', 'merge_review', 'workflow', 'feedback', 'review_help',
-        'curation', 'curation_control', 'curation_batch', 'curation_diagnostics',
-        'video_grids', 'app_v2',
+        'video_jobs', 'video_progress', 'video_previews', 'video_detail',
+        'video_waveform', 'video_export', 'preview_media', 'live_preview',
+        'live_covers', 'merge_review', 'workflow', 'feedback', 'feedback_evidence',
+        'review_help', 'curation', 'curation_control', 'curation_batch',
+        'curation_diagnostics', 'video_grids', 'library_export', 'asset_manifest',
+        'event_movie', 'movie_brief', 'movie_assist', 'movie_score', 'movie_styles',
+        'app_v2',
     ]
     for name in mod_names:
         if name in sys.modules:

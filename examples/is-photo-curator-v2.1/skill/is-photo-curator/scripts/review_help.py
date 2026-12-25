@@ -133,10 +133,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
     )
 
     event_map = read(cur.events.PLAN)
-    if isinstance(desk, dict) and isinstance(desk.get('events'), list):
-        event_list = desk['events']
-    else:
-        event_list = event_map.get('events', []) if isinstance(event_map.get('events'), list) else []
+    event_list = event_map.get('events', []) if isinstance(event_map.get('events'), list) else []
     daily_snapshots = sum(1 for e in event_list if isinstance(e, dict) and e.get('daily'))
     boundary_review = event_map.get('boundary_review')
     boundary_reviewed = 1 if isinstance(boundary_review, dict) and bool(boundary_review.get('reason')) else 0

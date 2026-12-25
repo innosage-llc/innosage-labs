@@ -106,6 +106,22 @@ async function main() {
   const sampleDir = path.join(tempBase, 'sunny-park-and-birthday');
   let serverPid = null;
   let browser = null;
+  let cleaned = false;
+
+  function cleanupSync() {
+    if (cleaned) return;
+    cleaned = true;
+    if (serverPid) {
+      try { process.kill(serverPid, 'SIGTERM'); } catch {}
+      serverPid = null;
+    }
+    try { fs.rmSync(tempBase, { recursive: true, force: true }); } catch {}
+  }
+
+  const onSigInt = () => { cleanupSync(); process.exit(130); };
+  const onSigTerm = () => { cleanupSync(); process.exit(143); };
+  process.once('SIGINT', onSigInt);
+  process.once('SIGTERM', onSigTerm);
 
   try {
     const raw = execFileSync(
@@ -245,13 +261,12 @@ async function main() {
       captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png'] : [],
     }, null, 2));
   } finally {
+    process.removeListener('SIGINT', onSigInt);
+    process.removeListener('SIGTERM', onSigTerm);
     if (browser) {
       try { await browser.close(); } catch {}
     }
-    if (serverPid) {
-      try { process.kill(serverPid, 'SIGTERM'); } catch {}
-    }
-    try { fs.rmSync(tempBase, { recursive: true, force: true }); } catch {}
+    cleanupSync();
   }
 }
 
