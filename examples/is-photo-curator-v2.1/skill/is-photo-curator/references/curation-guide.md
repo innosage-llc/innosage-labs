@@ -1,4 +1,6 @@
-# Photo Curator v2 · Curation & Batch Workflow Guide
+# Photo Curator v2.1 · Curation & Batch Workflow Guide
+
+> This guide covers the operational batch loop, live progress reporting, and recovery protocol. For shared Human+Agent judgment principles (`curation-v3`), visual comparison exercises, and `QUALITY` photo observation tags, read [editorial-rubric.md](editorial-rubric.md) and [review.md](review.md).
 
 ## 1. Starting a Review Run
 Follow the folder's saved sound preference and [Windows launcher](platforms.md). Resume with the previous audio scope. Windows submissions use a UTF-8 file instead of a shell heredoc.
@@ -44,6 +46,7 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
 2. If a task was not pre-begun, call `curation-begin` **before** inspecting the returned contact sheet / video grid / audio cues so the live animation mirrors the real active batch:
    - Whole photo sheet: `curation-begin --run "<RUN>" --batch <N> --review-step inspect`
    - Comparing two specific grid numbers (e.g. `#3` vs `#1`): `curation-begin --run "<RUN>" --batch <N> --review-step compare --focus 3 1 [--criterion sharpness|expression|framing|light|duplicate|action]`
+     *(Note: `--criterion` is an ephemeral live-progress UI label for `activity.js`; persisted per-photo defect/quality tags go in `decisions[].observations` using the 6 `QUALITY` tags documented in [review.md](review.md).)*
    - Single photo close-up: `curation-begin --run "<RUN>" --batch <N> --review-step inspect --focus 3`
    - Video batches: pass `--review-step frames|moments|sound|takes|confirm` (report real transitions only — never split batches or add artificial delays purely for animation).
 3. Inspect the reported contact sheet / video grid / audio cues directly with your vision tools.
@@ -73,7 +76,7 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
 - **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator/v2.1/curation-progress.json`. Keep tool output compact. Recover from interruptions using the saved receipt. Unsubmitted judgments still need verification.
 
 ## 4. Handling Workbench Feedback & Movie Requests
-- **Workbench feedback**: `python3 -B scripts/workspace.py --root "<FOLDER>" feedback ...`
+- **Workbench feedback**: Follow [references/feedback.md](feedback.md) (`python3 -B scripts/workspace.py --root "<FOLDER>" feedback list|inspect|evidence|apply|block`).
 - **Curated Library & Movie Assist**: The `精选素材库` tab is always live. Users can export clean copies (`精选集/<日期 事件名>/`) or render 1080p local movies (`回忆电影`, `精彩集锦`, `原声日记`) at any time without moving originals.
 
 ### Optional video performance diagnostics
