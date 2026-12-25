@@ -105,6 +105,6 @@ Generate the same synthetic **"Sunny Park & Birthday"** fixture in a disposable 
 ### For Builders
 The evidence above is generated automatically from code and verified on every CI run (0 LLM tokens):
 - Promise catalog & 4-stage flow: [promises/registry.json](../promises/registry.json) · [promises/journeys.json](../promises/journeys.json)
-- Deterministic fixture & transcript: [fixtures/hero_generator.py](../fixtures/hero_generator.py) · [fixtures/hero_transcript.json](../fixtures/hero_transcript.json)
-- Executable Tier 1 & Tier 2 contracts and health runner: [tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [tests/test_v2_ui_promises.cjs](../tests/test_v2_ui_promises.cjs) · [scripts/run_promise_health.py](../scripts/run_promise_health.py) (`--include-ui` for headless browser verification)
-- Provenance ledger & user journeys: [evidence/hero/ledger.json](evidence/hero/ledger.json) · [product-promises.md](product-promises.md)
+- Deterministic fixture, ported editorial slices & transcript: [fixtures/hero_generator.py](../fixtures/hero_generator.py) · [fixtures/hero_transcript.json](../fixtures/hero_transcript.json) · [tests/fixtures/slices/expected.json](../tests/fixtures/slices/expected.json)
+- Executable Tier 1 / Tier 2 / opt-in Tier 3 contracts & local health report: [tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [tests/test_v2_ui_promises.cjs](../tests/test_v2_ui_promises.cjs) · [tests/eval_live_agent.py](../tests/eval_live_agent.py) · [scripts/run_promise_health.py](../scripts/run_promise_health.py) · [scripts/render_promise_health.py](../scripts/render_promise_health.py)
+- Provenance ledger, user journeys & promotion checklist: [evidence/hero/ledger.json](evidence/hero/ledger.json) · [product-promises.md](product-promises.md) · [promotion-checklist.md](promotion-checklist.md)

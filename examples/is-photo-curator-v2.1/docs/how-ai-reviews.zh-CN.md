@@ -105,6 +105,6 @@ Photo Curator 不会把整个文件夹丢给 AI 凭感觉「挑几张好看的�
 ### 给开发者与贡献者
 以上运行时证据全部由代码自动生成并在 CI 中零 Token 回归校验：
 - 产品承诺注册表与四阶段流图：[promises/registry.json](../promises/registry.json) · [promises/journeys.json](../promises/journeys.json)
-- 确定性示例生成器与回放脚本：[fixtures/hero_generator.py](../fixtures/hero_generator.py) · [fixtures/hero_transcript.json](../fixtures/hero_transcript.json)
-- Tier 1 与 Tier 2 可执行合同测试与健康检查：[tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [tests/test_v2_ui_promises.cjs](../tests/test_v2_ui_promises.cjs) · [scripts/run_promise_health.py](../scripts/run_promise_health.py)（加 `--include-ui` 可运行无头浏览器核验）
-- 证据溯源账本与产品承诺：[evidence/hero/ledger.json](evidence/hero/ledger.json) · [product-promises.md](product-promises.md)
+- 确定性示例生成器、移植视觉/视频片段与回放脚本：[fixtures/hero_generator.py](../fixtures/hero_generator.py) · [fixtures/hero_transcript.json](../fixtures/hero_transcript.json) · [tests/fixtures/slices/expected.json](../tests/fixtures/slices/expected.json)
+- Tier 1 / Tier 2 / 可选 Tier 3 合同测试与本地健康报告：[tests/test_promise_contracts.py](../tests/test_promise_contracts.py) · [tests/test_v2_ui_promises.cjs](../tests/test_v2_ui_promises.cjs) · [tests/eval_live_agent.py](../tests/eval_live_agent.py) · [scripts/run_promise_health.py](../scripts/run_promise_health.py) · [scripts/render_promise_health.py](../scripts/render_promise_health.py)
+- 证据溯源账本、产品承诺与转正验收清单：[evidence/hero/ledger.json](evidence/hero/ledger.json) · [product-promises.md](product-promises.md) · [promotion-checklist.md](promotion-checklist.md)

@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "product": "is-photo-curator-v2.1",
+  "rubric": "curation-v3",
+  "hero": {
+    "fixture": "sunny-park-and-birthday",
+    "storage_slot": ".photo-curator/v2.1",
+    "originals_total": 14,
+    "photos": {
+      "total": 8,
+      "must_keep": ["IMG_0001.jpg", "IMG_0004.jpg", "IMG_0007.jpg", "IMG_0008.jpg", "IMG_0009.jpg"],
+      "must_discard_with_tags": {
+        "IMG_0002.jpg": ["blur"],
+        "IMG_0003.jpg": ["expression"]
+      },
+      "screenshots_excluded_from_events": ["Screenshot_2026-10-05.png"],
+      "min_groups_checked": 1,
+      "min_boundaries_checked": 1
+    },
+    "live_photo": {
+      "file": "IMG_0005.jpg",
+      "require_paired": true,
+      "require_best_moment": true,
+      "allowed_sound_verdicts": ["complete", "context", "keep"],
+      "original_untouched": true
+    },
+    "videos": {
+      "total": 3,
+      "must_keep": ["CLIP_0006.mp4", "VID_0010.mp4", "VID_0011.mp4"],
+      "require_highlight": ["VID_0010.mp4"],
+      "require_speech_excerpt": ["VID_0010.mp4"],
+      "silent_must_keep": ["VID_0011.mp4"]
+    },
+    "events": {
+      "min_events": 2,
+      "max_events": 4,
+      "require_daily_snapshot": true,
+      "park_files": ["IMG_0001.jpg", "IMG_0004.jpg", "IMG_0005.jpg"],
+      "birthday_files": ["IMG_0008.jpg", "IMG_0009.jpg", "VID_0010.mp4"],
+      "require_park_birthday_split": true
+    },
+    "verification": {
+      "require_passed": true,
+      "max_pending": 0,
+      "originals_untouched": true
+    }
+  },
+  "quiet_fixtures": {
+    "neutral": {
+      "duration": 12.0,
+      "min_representatives": 1,
+      "expect_motion_events": 0,
+      "editorial_expectation": "Steady portrait stays neutral; valid single representative without forced motion highlight."
+    },
+    "smile": {
+      "duration": 12.0,
+      "min_representatives": 1,
+      "transition_window": [7.5, 9.6],
+      "editorial_expectation": "Subtle eyebrow raise and smile at 8.2-8.9s should stay inspectable as a quiet local change."
+    },
+    "glance": {
+      "duration": 14.0,
+      "min_representatives": 1,
+      "ball_window": [1.0, 4.0],
+      "glance_window": [9.5, 11.5],
+      "editorial_expectation": "Earlier rolling ball must not crowd out later quiet mutual glance at 10.2-10.8s."
+    }
+  },
+  "video_fixtures": {
+    "queue": {
+      "duration": 28.0,
+      "min_representatives": 1,
+      "action_window": [20.0, 25.5],
+      "expect_event_overlap_action": true
+    },
+    "still": {
+      "duration": 12.0,
+      "min_representatives": 1,
+      "expect_motion_events": 0
+    },
+    "pan": {
+      "duration": 10.0,
+      "min_representatives": 1,
+      "expect_motion_events": 0
+    },
+    "cut": {
+      "duration": 13.0,
+      "min_representatives": 1,
+      "min_shots": 2,
+      "avoid_black_intervals": [[0.0, 1.0], [5.0, 6.0], [12.0, 13.0]]
+    },
+    "subtle": {
+      "duration": 12.0,
+      "min_representatives": 1,
+      "change_window": [6.5, 8.8]
+    },
+    "portrait": {
+      "duration": 0.8,
+      "min_representatives": 1,
+      "full_clip_ok": true
+    },
+    "vfr": {
+      "duration": 8.0,
+      "min_representatives": 1,
+      "action_window": [3.0, 7.0]
+    },
+    "competing": {
+      "duration": 14.0,
+      "min_representatives": 1,
+      "action_window": [8.0, 12.5],
+      "expect_event_overlap_action": true
+    }
+  }
+}
