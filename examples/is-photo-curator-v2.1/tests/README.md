@@ -35,6 +35,11 @@ For a manual stress run, preserve a disposable folder's source hashes and a save
   - Atomic non-destructive `.photo-curator-v2/` adoption preserving selections, holds, video trims, `excluded_ranges`, feedback, events, and sound artifacts, plus idempotent re-open when both exist
   - Incompatible future `root_schema_version` / slot `schema_version` loud rejection and unknown additive field preservation
   - Sibling nested version slot isolation (`.photo-curator/v2/`, `.photo-curator/v3/`) and zero writes to user originals
+- **`test_v2_1_rubric_and_guides.py`**: Shared editorial rubric, `QUALITY` observations, and guide integrity verification:
+  - Every `guide` path in `curation_control.TASKS` exists and provides real agent instructions (including `references/video-review.md`)
+  - `video_segments.RUBRIC` (`curation-v3`) matches `references/editorial-rubric.md` and `quiet-sequences.png` exists as a valid PNG
+  - All `references/*.md` / `.png` links across `SKILL.md` and reference guides resolve cleanly
+  - `curation_batch` photo `submission_shape` exposes `observations`, `review.md` documents all `merge_review.QUALITY` tags vs. `--criterion`, valid `observations` persist cleanly via `curation-submit`, invalid tags fail loudly, and omitted/empty `observations` stay backward-compatible
 - **`test_v2_setup_and_manifest.py`**: Packaging & installer verification:
   - `references/runtime.sha256` exact match across all `assets/` and `scripts/`
   - `workspace.MODULES` / `workspace.ASSETS` completeness (no legacy v1 modes/modules)

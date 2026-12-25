@@ -495,7 +495,10 @@ def begin(state, number, inspect, report, step, focus, criterion):
     if clip:
         state['clip'] = clip
     examples = {
-        'photos': dict(decisions=[dict(numbers=list(mapping)[:1], keep=True, reason='visible evidence')]),
+        'photos': dict(decisions=[dict(
+            numbers=list(mapping)[:1], keep=True, reason='visible evidence',
+            observations=[],
+        )]),
         'live_review': dict(items=[dict(number=1, cue=None)]),
         'events': dict(events=[dict(title='event title', summary='event summary', idea='theme', scenes=[
             dict(title='scene title', numbers=list(mapping)[:1], advice='visible reason to group these items')])]),
@@ -504,6 +507,11 @@ def begin(state, number, inspect, report, step, focus, criterion):
         task['submission_shape'] = examples[task['requirement']]
         task['instruction'] += ' Shape only. Account for every current number exactly once. Use actual evidence.'
     if task['requirement'] == 'photos':
+        task['instruction'] += (
+            ' Optional observations tags per decision must come from QUALITY '
+            '(blur|exposure|composition|expression|occlusion|framing); omit or use [] for clean keeps or keep:null. '
+            'Follow references/review.md and references/editorial-rubric.md.'
+        )
         pool = {i['id']:i for i in journal.load(vr.PHOTO_STATE)['items']}
         live = [n for n,i in mapping.items() if pool[i].get('paired_id') in pool
                 and pool[pool[i]['paired_id']]['kind']=='live_attachment']
@@ -540,6 +548,12 @@ def check_photos(payload, mapping):
                 seen.add(n)
     for row in payload.get('decisions',[]):
         check(row['numbers'], True)
+        if 'observations' in row:
+            obs = row['observations']
+            if (not isinstance(obs, list)
+                    or any(not isinstance(tag, str) or tag not in merge_review.QUALITY for tag in obs)
+                    or (row.get('keep') is None and obs)):
+                raise ValueError('画面观察 observations 必须为受控 QUALITY 标签列表，且不可用于 keep:null。')
     if 'screenshots' in payload:
         for n in payload['screenshots']:
             check([n], True)
