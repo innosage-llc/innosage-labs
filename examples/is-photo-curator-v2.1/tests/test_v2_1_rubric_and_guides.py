@@ -210,17 +210,18 @@ class RubricAndGuidesTest(unittest.TestCase):
                     batch.submit(run_state, 1, bad_null_file, lambda _: pending)
                 self.assertEqual(state_path.read_text(encoding='utf-8'), before_text)
 
-                # 3. Non-list observations is rejected loudly.
-                bad_type_file = root / 'bad-type.json'
-                bad_type_file.write_text(json.dumps({'decisions': [
-                    {'numbers': [1], 'keep': False, 'reason': 'Blurry', 'observations': 'blur'},
-                    {'numbers': [2], 'keep': True, 'reason': 'Clear'},
-                    {'numbers': [3], 'keep': True, 'reason': 'Clear'},
-                    {'numbers': [4], 'keep': True, 'reason': 'Clear'},
-                ]}), encoding='utf-8')
-                with self.assertRaises(ValueError):
-                    batch.submit(run_state, 1, bad_type_file, lambda _: pending)
-                self.assertEqual(state_path.read_text(encoding='utf-8'), before_text)
+                # 3. Non-list, None, and non-string element observations are rejected loudly without mutating state.
+                for bad_value in ('blur', None, [123]):
+                    bad_type_file = root / 'bad-type.json'
+                    bad_type_file.write_text(json.dumps({'decisions': [
+                        {'numbers': [1], 'keep': False, 'reason': 'Blurry', 'observations': bad_value},
+                        {'numbers': [2], 'keep': True, 'reason': 'Clear'},
+                        {'numbers': [3], 'keep': True, 'reason': 'Clear'},
+                        {'numbers': [4], 'keep': True, 'reason': 'Clear'},
+                    ]}), encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        batch.submit(run_state, 1, bad_type_file, lambda _: pending)
+                    self.assertEqual(state_path.read_text(encoding='utf-8'), before_text)
 
                 # 4. Valid submission combining: valid tags (deduplicated), empty [], omitted (backward-compat), and keep:null.
                 good_file = root / 'good.json'
@@ -235,13 +236,70 @@ class RubricAndGuidesTest(unittest.TestCase):
             saved = {item['id']: item for item in json.loads(state_path.read_text(encoding='utf-8'))['items']}
             self.assertEqual(saved['p1']['observations'], ['expression', 'blur'])
             self.assertFalse(saved['p1']['recommendation'])
-            self.assertEqual(saved['p2']['observations'], [])
+            self.assertNotIn('observations', saved['p2'])
             self.assertTrue(saved['p2']['recommendation'])
             self.assertNotIn('observations', saved['p3'])
             self.assertTrue(saved['p3']['recommendation'])
             self.assertIsNone(saved['p4']['recommendation'])
             self.assertTrue(saved['p4']['analysis_unavailable'])
-            self.assertEqual(saved['p4']['observations'], [])
+            self.assertNotIn('observations', saved['p4'])
+
+            # 5. Re-reviewing p1 (had ['expression', 'blur']) with omitted observations or [] clears stale observations.
+            with patch.object(merge_review, 'HERE', runtime):
+                # Re-review p1 -> keep=True with observations omitted
+                merge_review.merge({'decisions': [
+                    {'numbers': [1], 'keep': True, 'reason': 'Closer inspection shows sharp eyes'},
+                ]})
+                after_omit = {item['id']: item for item in json.loads(state_path.read_text(encoding='utf-8'))['items']}
+                self.assertTrue(after_omit['p1']['recommendation'])
+                self.assertNotIn('observations', after_omit['p1'])
+
+                # Set observations back on p1, then re-review with observations=[] -> cleared cleanly
+                merge_review.merge({'decisions': [
+                    {'numbers': [1], 'keep': False, 'reason': 'Blur confirmed', 'observations': ['blur']},
+                ]})
+                self.assertEqual(
+                    {item['id']: item for item in json.loads(state_path.read_text(encoding='utf-8'))['items']}['p1']['observations'],
+                    ['blur'],
+                )
+                merge_review.merge({'decisions': [
+                    {'numbers': [1], 'keep': True, 'reason': 'Keep after all', 'observations': []},
+                ]})
+                after_empty = {item['id']: item for item in json.loads(state_path.read_text(encoding='utf-8'))['items']}
+                self.assertTrue(after_empty['p1']['recommendation'])
+                self.assertNotIn('observations', after_empty['p1'])
+
+    def test_setup_sh_installs_rubric_feedback_and_quiet_sequences(self):
+        import shutil
+        import subprocess
+
+        with tempfile.TemporaryDirectory(prefix='pc-v21-m2-setup-') as tmp:
+            repo = Path(tmp) / 'repo'
+            ex = repo / 'examples' / 'is-photo-curator-v2.1'
+            shutil.copytree(EXAMPLE_DIR, ex, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.com'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'commit', '-q', '-m', 'init'], check=True)
+            rev = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+
+            skills_dir = Path(tmp) / 'skills'
+            setup = ex / 'setup.sh'
+            plan_out = subprocess.check_output(
+                ['bash', str(setup), '--plan', '--revision', rev, '--skills-dir', str(skills_dir)],
+                text=True,
+            )
+            token = re.search(r'PLAN ([0-9a-f]{40})', plan_out).group(1)
+            subprocess.check_output(
+                ['bash', str(setup), '--revision', rev, '--expect-plan', token, '--skills-dir', str(skills_dir)],
+                text=True,
+            )
+            installed_refs = skills_dir / 'is-photo-curator' / 'references'
+            self.assertTrue((installed_refs / 'editorial-rubric.md').is_file())
+            self.assertTrue((installed_refs / 'feedback.md').is_file())
+            self.assertTrue((installed_refs / 'quiet-sequences.png').is_file())
+            self.assertTrue((installed_refs / 'quiet-sequences.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
 
 
 if __name__ == '__main__':

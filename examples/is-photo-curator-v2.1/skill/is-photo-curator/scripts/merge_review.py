@@ -155,8 +155,12 @@ def merge(batch, *, guard=None):
                     if (not isinstance(observations, list) or any(not isinstance(tag, str) or tag not in QUALITY for tag in observations)
                             or (new is None and observations)):
                         raise ValueError('画面观察必须来自已查看的照片，并使用审核协议中的标签。')
-                    item['observations'] = list(dict.fromkeys(observations))
-                elif new is None:
+                    deduped = list(dict.fromkeys(observations))
+                    if deduped:
+                        item['observations'] = deduped
+                    else:
+                        item.pop('observations', None)
+                else:
                     item.pop('observations', None)
                 item['analysis_unavailable'] = new is None
                 reviewed.add(item['id'])

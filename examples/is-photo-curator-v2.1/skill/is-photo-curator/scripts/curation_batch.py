@@ -507,9 +507,10 @@ def begin(state, number, inspect, report, step, focus, criterion):
         task['submission_shape'] = examples[task['requirement']]
         task['instruction'] += ' Shape only. Account for every current number exactly once. Use actual evidence.'
     if task['requirement'] == 'photos':
+        quality_tags = '|'.join(sorted(merge_review.QUALITY))
         task['instruction'] += (
-            ' Optional observations tags per decision must come from QUALITY '
-            '(blur|exposure|composition|expression|occlusion|framing); omit or use [] for clean keeps or keep:null. '
+            f' Optional observations tags per decision must come from QUALITY ({quality_tags}); '
+            'omit or use [] for clean keeps or keep:null. '
             'Follow references/review.md and references/editorial-rubric.md.'
         )
         pool = {i['id']:i for i in journal.load(vr.PHOTO_STATE)['items']}
