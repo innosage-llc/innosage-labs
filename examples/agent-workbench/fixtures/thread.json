@@ -1,0 +1,14 @@
+{
+  "thread": "018b87f2-e134-7a5c-8acd-7ba0f404968c",
+  "other": "018b87f2-e134-7c99-92d2-5838b37f13b4",
+  "terminal": "Our code is PINE-17. Pack a tent and boil water.",
+  "saved": "Pack a tent and boil water.",
+  "browser": "Remember DUNE-42. What was the terminal code?",
+  "recall": "PINE-17",
+  "followup": "What was the browser code?",
+  "answer": "DUNE-42",
+  "selection": "boil water",
+  "checklist": "- [ ] Boil water.",
+  "hidden": "INTERNAL-TOOL-OUTPUT",
+  "unrelated": "ORCHID-OTHER-THREAD"
+}

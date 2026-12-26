@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "product": "agent-workbench",
+  "promises": [
+    {
+      "id": "AW-01", "promise": "One skill invocation opens a connected browser on this native thread.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_launch",
+      "negative_gates": ["wrong thread", "replayed pairing", "foreign origin", "wrong host", "missing authorization"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-02", "promise": "Live terminal messages appear once in the browser.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_terminal",
+      "negative_gates": ["reordered and duplicate events", "disconnection", "other thread", "private items"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-03", "promise": "Browser messages reach Codex and appear in the attached terminal.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_browser",
+      "negative_gates": ["concurrent sends", "duplicate operation", "busy turn", "unconfirmed receipt"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-04", "promise": "Both surfaces see the same replies and original context after the launcher returns.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_context",
+      "negative_gates": ["wrong read identity", "unloaded session", "lost connection", "synthetic history transfer"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-05", "promise": "Make checklist sends one turn about the selected text and displays the synchronized result.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_selection",
+      "negative_gates": ["absent selection", "invented selection", "duplicate click"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    }
+  ]
+}
