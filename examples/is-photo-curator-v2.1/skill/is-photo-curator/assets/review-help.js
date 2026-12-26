@@ -47,6 +47,10 @@ addEventListener('DOMContentLoaded', () => {
     #rh .rh-verify-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;background:#e4efe8;color:#1b5c39}
     #rh .rh-verify ul{margin:4px 0 0;padding-left:16px;color:#395244}
     #rh .rh-verify li{margin:3px 0;line-height:1.45}
+    #rh .rh-folder{overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+    #rh .rh-start{margin:16px 0 4px}
+    #rh .rh-start button{color:#8e431d;border-color:#bd8b70}
+    #rh .rh-start button:disabled{opacity:.6;cursor:default}
     #rh textarea{width:100%;height:120px;font:inherit}
   `;
   document.head.append(css);
@@ -63,6 +67,7 @@ addEventListener('DOMContentLoaded', () => {
     return b;
   };
 
+  let handoff;
   let en = false, current, timer, preview, busy = false, topic = '', generation = 0;
   try { en = sessionStorage.getItem('pc-help-lang') === 'en'; } catch {}
   const t = (zh, english) => en ? english : zh;
@@ -112,21 +117,24 @@ addEventListener('DOMContentLoaded', () => {
   const actions = {
     recommendations: ['恢复 AI 推荐', 'Use AI photo picks'],
     reassess: ['重新进行 AI 分析', 'Reassess with AI'],
-    fresh: ['恢复初始工作状态', 'Start a clean round'],
+    fresh: ['从头重新分析…', 'Reset & Analyze from Scratch…'],
     undo: ['恢复上次快照', 'Restore previous snapshot'],
     recover: ['恢复重置前的记录', 'Recover interrupted reset'],
   };
 
-  const copy = (label, message, review = false) => button(label, async e => {
+  const copy = (label, message, review = false, fresh = false) => button(label, async e => {
+    const text = fresh ? message : '$is-photo-curator ' + message;
     const b = e.currentTarget;
     try {
-      await navigator.clipboard.writeText('$is-photo-curator ' + message);
-      b.textContent = t('已复制，请粘贴到对话', 'Copied. Paste in chat');
+      await navigator.clipboard.writeText(text);
+      b.textContent = fresh ? t('已复制，请在新对话中发送', 'Copied. Send in a new chat')
+        : t('已复制，请粘贴到对话', 'Copied. Paste in chat');
       window.pcDiagnostics?.record('copied');
     } catch {
       const field = el('textarea');
       field.readOnly = true;
-      field.value = '$is-photo-curator ' + message;
+      field.value = text;
+      field.setAttribute('aria-label', label);
       b.replaceWith(field); field.focus(); field.select();
     }
   }, review ? 'rh-action rh-write' : 'rh-action');
@@ -154,16 +162,23 @@ addEventListener('DOMContentLoaded', () => {
   }
 
   async function refresh() {
-    if (busy || preview) return;
+    if (busy || preview || handoff?.ended) return;
     const id = ++generation;
     try {
       const next = await api();
       if (id !== generation || !dialog.open) return;
-      const changed = !current || ['run', 'phase', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
+      if (handoff) {
+        if (Date.now() < handoff.expires) return;
+        handoff = null;
+        note.textContent = t('指令已过期。请先查看对话进度。', 'Prompt expired. Check your chat before retrying.');
+        current = null;
+      }
+      const changed = !current || ['run', 'phase', 'can_fresh', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
       current = next;
       if (changed) render(); else statusLine();
     } catch {
       if (id !== generation) return;
+      if (handoff) handoff = { ended: true };
       current = null;
       render();
     }
@@ -177,12 +192,15 @@ addEventListener('DOMContentLoaded', () => {
     if (busy) return;
     generation++;
     busy = true; note.textContent = '';
-    const submit = dialog.querySelector(':focus');
-    if (submit) submit.disabled = true;
+    const controls = [...dialog.querySelectorAll('button')];
+    for (const control of controls) control.disabled = true;
     try {
       const result = await api(payload);
       if (payload.op === 'preview') preview = { ...result, action: payload.action };
-      else {
+      else if (result.phase === 'waiting') {
+        preview = null;
+        handoff = { ...result, expires: Date.now() + 15 * 60 * 1000 };
+      } else {
         preview = null; current = result; topic = 'resume';
         if (payload.op === 'confirm') {
           const query = result.phase === 'paused' ? '?curating=' + encodeURIComponent(result.run) : '?tab=curate';
@@ -192,14 +210,32 @@ addEventListener('DOMContentLoaded', () => {
         }
       }
       render();
-      body.querySelector('button')?.focus();
+      dialog.scrollTop = 0;
+      body.querySelector('button')?.focus({ preventScroll: true });
     } catch (err) {
-      preview = null; current = null;
+      preview = null;
+      if (payload.action === 'fresh') {
+        const errors = {
+          installation: ['无法验证已安装的 v2.1 技能。请在对话中检查安装并重新打开工作台。', 'Could not verify the installed v2.1 skill. Check the installation in chat and reopen this folder.'],
+          tools: ['缺少本机媒体工具，请在对话中检查。', 'Check the required local media tools in chat.'],
+          busy: ['请等待当前操作结束后再试。', 'Wait for the current job to finish, then try again.'],
+        };
+        note.textContent = t(...(errors[err.message] || [
+          '无法确认请求。请核对文件夹、其他窗口和对话中的进度。',
+          'Request unconfirmed. Check the folder, other tabs and your chat before retrying.'
+        ]));
+        render();
+        return;
+      }
+      current = null;
       note.textContent = err.message === 'unfinished'
         ? t('请先完成照片分析。', 'Finish photo analysis first.')
         : t('操作未确认。请检查文件、进度和其他窗口后重试。', 'Action unconfirmed. Check files and progress, then retry.');
       render();
-    } finally { busy = false; }
+    } finally {
+      busy = false;
+      for (const control of controls) control.disabled = false;
+    }
   }
 
   function statusLine() {
@@ -237,6 +273,23 @@ addEventListener('DOMContentLoaded', () => {
     now.replaceChildren();
     body.replaceChildren();
     statusLine();
+    const paragraph = (zh, english) => el('p', t(zh, english));
+    if (handoff?.ended) {
+      now.replaceChildren(el('strong', t('此页面已断开连接', 'This page is disconnected')));
+      body.append(paragraph('请在新对话中核对进度，使用其中的新链接打开选片台。', 'Check the new chat for progress and use its latest workbench link.'));
+      return;
+    }
+    if (handoff) {
+      now.replaceChildren(el('strong', t('等待新对话接手', 'Waiting for a new chat')));
+      body.append(
+        handoff.automatic
+          ? paragraph('已请求 Orca 打开新对话。若未打开，请复制指令到本文件夹的新对话中发送。', 'Orca was asked to open a new chat. If it doesn’t open, send the prompt in a new chat for this folder.')
+          : paragraph('复制指令，在有权访问此文件夹的本机 AI 助手中新建对话，粘贴并发送。请勿使用原对话。', 'Copy the prompt. Start a new chat in a local assistant with access to this folder, then paste and send it.'),
+        copy(t('复制新对话指令', 'Copy prompt for new chat'), handoff.prompts[en ? 1 : 0], false, true),
+        paragraph('请求 15 分钟内有效。新对话接手前，现有记录不变。开始后请在新打开的进度页查看，或使用对话里的链接。', 'The request expires in 15 minutes. Your review stays intact until the new chat starts the run. Follow progress in the new tab or use the link in chat.')
+      );
+      return;
+    }
     if (!current) {
       body.append(
         button(t('重新连接', 'Reconnect'), refresh, 'rh-action'),
@@ -248,10 +301,28 @@ addEventListener('DOMContentLoaded', () => {
     const ask = action => button(t(...actions[action]), () => act({ op: 'preview', action }), 'rh-action rh-write');
     if (preview) {
       const { action, photos, videos, choices, protected: held, token } = preview;
+      if (action === 'fresh') {
+        const audio = preview.audio ? t('声音分析已开启', 'Sound on') : t('声音分析已关闭', 'Sound off');
+        const confirm = () => act({ op: 'confirm', action, token, language: en ? 'en' : 'zh' });
+        now.replaceChildren(el('strong', t('从头分析此文件夹？', 'Analyze this folder from scratch?')),
+          el('p', preview.folder, 'rh-folder'), el('span', 'v2.1 · ' + preview.revision + ' · ' + audio));
+        body.append(
+          el('h3', t('此操作无法撤销', 'This cannot be undone')),
+          paragraph('此文件夹的上次分析、手动选择、反馈、编辑和旧审核快照都将永久清除。原片和已保存的导出文件不受影响。',
+            'This permanently discards previous analysis, manual choices, feedback, edits and review snapshots for this folder. Originals and saved exports are unaffected.'),
+          paragraph('新版规则将用于重新分析所有符合条件的原片，包括之前跳过或淘汰的素材。',
+            'The installed skill will apply its current highlight rules to all eligible originals, including skipped and rejected items.'),
+          preview.automatic
+            ? paragraph('确认后，将请求 Orca 在本机为此文件夹打开新的 Codex 对话。新对话接手后才会清除旧记录。', 'Orca will request a new local Codex chat for this folder. Your review is cleared only when that chat starts the run.')
+            : paragraph('确认后，请将指令复制到新对话中。新对话接手时才会清除旧记录。', 'After confirming, copy the prompt into a new chat. Your old review is cleared only when that chat starts the run.'),
+          button(t('取消', 'Cancel'), () => { preview = null; render(); refresh(); body.querySelector('button')?.focus(); }, 'rh-action'),
+          button(t('清除并从头分析', 'Reset & Analyze'), confirm, 'rh-confirm')
+        );
+        return;
+      }
       const impact = {
         recommendations: ['用已有 AI 推荐替换照片保留/淘汰选择，不会重新分析。', 'Replace photo selections with existing AI recommendations without re-running analysis.'],
         reassess: ['重做照片、视频建议和事件分组。保留手动选择和受保护的剪辑。', 'Renew AI advice and event groups while keeping manual choices and protected edits.'],
-        fresh: ['清空本轮勾选、待复核、剪辑选择和反馈。旧记录存入快照。', 'Clear current picks, holds, clip edits and feedback. Saves a backup snapshot.'],
         undo: ['用上次快照替换当前工作记录。', 'Restore previous review snapshot.'],
         recover: ['恢复中断前的工作记录。', 'Recover records from before interruption.'],
       };
@@ -270,8 +341,15 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (s.phase === 'interrupted') { body.append(ask('recover')); return; }
-    const paragraph = (zh, english) => el('p', t(zh, english));
     const active = s.can_pause || s.phase === 'pausing';
+    if (s.can_fresh || active) {
+      const section = el('div', '', 'rh-start');
+      const start = ask('fresh');
+      start.disabled = !s.can_fresh;
+      section.append(start);
+      if (active) section.append(paragraph('请先暂停或等待本轮分析结束。', 'Pause or finish the current review first.'));
+      body.append(section);
+    }
     if (s.can_pause) now.append(button(t('暂停分析', 'Pause analysis'), () => act({ op: 'pause', run: s.run }), 'rh-primary'));
     if (s.phase === 'paused') now.append(copy(t('复制继续指令', 'Copy resume prompt'), promptFor(), true));
     if (s.v1_guard) now.append(paragraph(s.v1_guard, s.v1_guard));
@@ -382,13 +460,12 @@ addEventListener('DOMContentLoaded', () => {
       paragraph('分析中点击上方「暂停分析」，待状态变为「分析已暂停」后即可切换模型或稍后继续。',
         'Click Pause analysis and wait for confirmation before switching models or resuming later.'),
       ...(!active ? [copy(t('复制继续指令', 'Copy resume prompt'), promptFor(), true)] : []));
-    row('reset', '重新开始或撤销重置', 'Start over or undo',
-      paragraph('恢复 AI 推荐仅重置照片勾选；重新分析会保留你的手动选择；从头开始会先保存快照再清空本轮选择。',
-        'Use AI picks resets photo selections; reassess preserves manual picks; start clean saves a snapshot first.'),
+    row('reset', '重新评估或恢复审核', 'Reassess or restore a review',
+      paragraph('恢复 AI 推荐仅重置照片选择。重新进行 AI 分析会保留手动选择和受保护的剪辑。只有这些操作可以恢复上次快照。',
+        'Use AI photo picks resets photo selections. Reassess keeps manual choices and protected edits. Only these actions save a review snapshot.'),
       ...(s.can_reset ? [
         ...(s.recommended ? [ask('recommendations')] : []),
         ask('reassess'),
-        ask('fresh'),
         ...(s.can_undo ? [ask('undo')] : []),
       ] : []));
     row('diag', '导出本地诊断包', 'Export local diagnostics',

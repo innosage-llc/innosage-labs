@@ -15,7 +15,11 @@ If the marker was missed, run `python3 -B scripts/workspace.py --root "<FOLDER>"
 
 ### Handoff
 
-The launcher begins Smart Review automatically. The browser displays progress and copies instructions. It cannot schedule an AI turn. Keep the original conversation active. If the host must suspend, report the last saved batch, outstanding task and exact rejoin command. Never promise unattended review.
+**Help → Reset & Analyze from Scratch…** uses [the confirmed Help request](../SKILL.md#confirmed-help-request--从头重新分析). A local Orca-launched Codex workbench can request a new Codex chat only for its exact local worktree. Otherwise use **Copy prompt for new chat** with an assistant that can access this folder and the installed skill. A request expires after 15 minutes or when that service exits. Waiting for a chat does no review work. The new preparation process first verifies the installation receipt, folder, inventory and saved preference. It retires old tabs and discards previous choices, edits, feedback and review snapshots without creating a recovery copy. Old requests, runs and batch files cannot be reused. Reassess remains separate and keeps protected choices.
+
+Use the same new chat for review helpers. For a later explicit edit from another chat after completion, verify the current run with `curation-next` before setting `PC_REVIEW_RUN` to that ID for legacy write helpers. Never set it to replay a previous submission. If clearing was interrupted, use Menu 1 in the new chat to finish that same run, without another request.
+
+For normal Smart Review the launcher starts preparation and the browser shows progress. Keep the reviewing conversation active. If the host must suspend, report the last saved batch, outstanding task and exact rejoin command. Never promise unattended review.
 
 1. Use the same folder and `curation-next --run <RUN>`. Check `checkpoint.batch`, `checkpoint.submitted`, `last_accepted`, `remaining` and `runtime_sha256`. A local lock only describes local work. An expired lease leaves the task intact.
 2. Codex uses `CODEX_THREAD_ID`. Other hosts should set a stable, unique `PC_REVIEWER_ID` for each conversation across all launcher calls. An anonymous host has unknown ownership and only local writer serialization. Never put the identifier in a prompt or log.

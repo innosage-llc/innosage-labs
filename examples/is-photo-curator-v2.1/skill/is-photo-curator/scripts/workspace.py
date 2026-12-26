@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ import webbrowser
 import curation_control as control
 import curation_diagnostics as diagnostics
 import journal
+import fresh_review
 from platform_io import (
     APP_PROTOCOL, LEGACY_V2_RUNTIME, RUNTIME, SHARED_ASSETS, SLOT_METADATA,
     STATE_FILENAME, STORAGE_ROOT, STORAGE_SLOT, WINDOWS,
@@ -26,7 +28,7 @@ from platform_io import (
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULES = (
-    'review_help.py', 'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
+    'fresh_review.py', 'review_help.py', 'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
     'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py',
     'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py',
@@ -365,11 +367,17 @@ def ensure_inventory(runtime):
             raise RuntimeError('未能建立本地素材清单，请检查扫描提示。')
 
 
-def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False):
-    with file_lock(runtime / 'startup.lock', wait=True):
+def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
+    with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=not fresh):
         version = revision()
+        if fresh:
+            # Retire the old URL even for a guides-only update. The grant lives
+            # only in the service that issued the prompt.
+            with fresh_review.writers(runtime):
+                fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
+                idle_upgrade(runtime)
         try:
-            url = service_url(runtime, version)
+            url = None if fresh else service_url(runtime, version)
             if url and actual_revision(runtime)!=version:
                 raise RuntimeError(UPGRADE_WAIT)
         except RuntimeError:
@@ -390,6 +398,15 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                         if (state.get('review_owner') and state.get('status') in ('review','checking')
                                 and not control.checkpoint_info(state)['expired']):
                             raise RuntimeError(UPGRADE_WAIT)
+                    if fresh and fresh_review.installed(PACKAGE) != fresh['build']:
+                        raise ValueError(fresh_review.CHANGED)
+                    if fresh:
+                        # -B suppresses writes but can still read same-size, same-second bytecode.
+                        for name in MODULES:
+                            if name.endswith('.py'):
+                                cache = Path(importlib.util.cache_from_source(str(runtime / name)))
+                                if cache.parent == runtime / '__pycache__':
+                                    fresh_review.safe(cache).unlink(missing_ok=True)
                     deploy(runtime)
             except BlockingIOError as error:
                 raise RuntimeError(UPGRADE_WAIT) from error
@@ -397,7 +414,8 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 raise RuntimeError('服务文件位置不能是链接。')
             with (runtime / 'service.log').open('ab') as log:
                 proc = subprocess.Popen(
-                    [sys.executable, os.fspath(runtime / 'app_v2.py'), '--no-open'],
+                    [sys.executable, '-B', os.fspath(runtime / 'app_v2.py'), '--no-open'],
+                    env=dict(os.environ, PC_INSTALLED_SKILL=str(PACKAGE)),
                     cwd=runtime, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                     **detached_options(),
                 )
@@ -410,6 +428,10 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 time.sleep(0.15)
             if not url:
                 raise RuntimeError('选片台未启动。请检查系统权限及隐藏目录内的 service.log。')
+        if fresh:
+            if actual_revision(runtime) != version or fresh_review.installed(PACKAGE) != fresh['build']:
+                raise ValueError(fresh_review.CHANGED)
+            fresh['service'] = url
         if ensure_scan:
             run = journal.event_run(runtime)
             if run:
@@ -424,7 +446,7 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
     return full_url
 
 
-def curation(runtime, *args, begin_first=False):
+def curation(runtime, *args, begin_first=False, fresh=None):
     for name in MODULES:
         path = runtime / name
         if is_link(path) or not path.is_file() or path.read_bytes() != (PACKAGE / 'scripts' / name).read_bytes():
@@ -434,8 +456,10 @@ def curation(runtime, *args, begin_first=False):
     if not begin_first:
         return subprocess.call(cmd, cwd=runtime)
     # Stream stderr (link and provisional sheet). Return exactly one JSON result on stdout.
-    prepared = subprocess.run(cmd, cwd=runtime, stdout=subprocess.PIPE, encoding='utf-8',
-                              env=dict(os.environ, PC_BEGIN_FIRST='1'))
+    env = dict(os.environ, PC_BEGIN_FIRST='1')
+    if fresh:
+        env['PC_FRESH_START'] = json.dumps(fresh)
+    prepared = subprocess.run(cmd, cwd=runtime, stdout=subprocess.PIPE, encoding='utf-8', env=env)
     if prepared.returncode:
         print(prepared.stdout, end='')
         return prepared.returncode
@@ -567,6 +591,7 @@ def main():
     prepare.add_argument('--begin-first', action='store_true', help='Stay attached through preparation and begin the first review batch')
     prepare.add_argument('--run',help='Expected run for recovery')
     prepare.add_argument('--take-over',action='store_true')
+    prepare.add_argument('--fresh-request', help='Redeem one confirmed Help request in a new chat')
     prepare.add_argument('--menu', choices=MENU, help='1 = smart folder review')
     prepare.add_argument('--scope', choices=('all',))
     prepare.add_argument('--visual-only', action='store_true')
@@ -636,6 +661,10 @@ def main():
 
     args = parser.parse_args()
     os.environ.pop('PC_TAKE_OVER', None)
+    os.environ.pop('PC_FRESH_START', None)
+    if getattr(args, 'fresh_request', None) is not None and (
+            not args.fresh_request or args.menu != '1' or args.take_over or args.run or args.visual_only):
+        parser.error('--fresh-request requires --menu 1 and cannot resume, transfer or change scope')
     if getattr(args,'take_over',False):
         if args.command=='curate' and not args.run:
             parser.error('--take-over requires --run')
@@ -660,6 +689,9 @@ def main():
     started = time.monotonic()
     result = 1
     mismatch = False
+    helpers = contextlib.ExitStack()
+    ticket = getattr(args, 'fresh_request', None)
+    operation = 'working' if getattr(args, 'working', None) else args.command
     try:
         if not WINDOWS:
             os.environ['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + os.environ.get('PATH', '')
@@ -686,8 +718,22 @@ def main():
             workflow_status(runtime_for(args.root, create=False))
             return 0
         observe = args.command in ('curation-next', 'curation-wait', 'curation-step', 'curation-begin', 'curation-submit', 'diagnostics')
-        runtime = runtime_for(args.root, create=not observe)
-        operation = 'working' if getattr(args, 'working', None) else args.command
+        # Never create a new slot or import legacy choices to satisfy a handoff.
+        runtime = runtime_for(args.root, create=not observe and not ticket)
+        if ticket and not runtime.is_dir():
+            raise ValueError(fresh_review.CHANGED)
+        # Serialize helpers that lack a run argument across the handoff boundary.
+        guarded = args.command in ('apply-review', 'finish', 'event-plan', 'video-context', 'video-review',
+                                    'video-grids', 'live-moments', 'review-checks', 'group-check', 'scene-check',
+                                    'grids', 'scan')
+        if guarded or args.command in ('curation-status', 'open-curated'):
+            helpers.enter_context(file_lock(fresh_review.safe(runtime / 'review-helper.lock')))
+            fresh_review.authorize_helper(args, control.snapshot(runtime))
+        if not ticket and args.command not in ('diagnostics', 'curation-next', 'curation-wait', 'open', 'start'):
+            current = control.snapshot(runtime)
+            if current.get('fresh_build') and current.get('status') != 'ready':
+                if fresh_review.installed(PACKAGE) != current['fresh_build']:
+                    raise ValueError('Installed skill changed during the fresh review. Check the current run.')
         if operation != 'curate':
             diagnostics.command(runtime, operation, started, None, expected=getattr(args, 'run', None))
         if observe:
@@ -749,8 +795,6 @@ def main():
             with receipt.open(encoding='utf-8-sig', errors='replace') as f:
                 os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
         # Legacy evidence and checkpoint helpers share the same ownership boundary.
-        guarded = args.command in ('apply-review','finish','event-plan','video-context','video-review',
-                                    'video-grids','live-moments','review-checks','group-check','scene-check','grids','scan')
         if guarded and control.snapshot(runtime).get('status') in ('preparing','checking','review','paused','blocked'):
             if control.snapshot(runtime).get('status') in ('preparing','paused'):
                 raise ValueError('请先用选项 1 接续本轮筛选。')
@@ -779,23 +823,29 @@ def main():
         print(str(error), file=sys.stderr)
         return 1
     finally:
-        if runtime is not None:
+        helpers.close()
+        if runtime is not None and not ticket:
             diagnostics.command(runtime, operation, started, result, mismatch, getattr(args, 'run', None))
 
 
 def dispatch(args, runtime, guarded=False):
     if args.command in ('curate', 'curation-status', 'open-curated'):
+        fresh = dict(ticket=args.fresh_request) if getattr(args, 'fresh_request', None) else None
         if not guarded:
-            start(runtime, False, ensure_scan=False, quiet=True)
+            start(runtime, False, ensure_scan=False, quiet=True, fresh=fresh)
         flags = []
         if args.command == 'curate':
-            if not control.audio_enabled(runtime):
+            if fresh:
+                os.environ['PC_SKILL_REVISION'] = fresh['build']['revision']
+                args.visual_only = not fresh['scope']['audio']
+            elif not control.audio_enabled(runtime):
                 args.visual_only = True
             desk, scope = MENU[args.menu] if args.menu else ('unified', args.scope or 'all')
             flags = ['--scope', scope, '--desk', desk]
             os.environ['PC_SHARE_WORKBENCH_URL'] = '1'
             args.begin_first = True
-            flags.append('--resume')
+            if not fresh:
+                flags.append('--resume')
             if args.run:
                 flags.extend(['--run',args.run])
         for flag in ('no_open', 'visual_only', 'pause'):
@@ -810,7 +860,7 @@ def dispatch(args, runtime, guarded=False):
                 flags.extend(['--focus', *args.focus])
             if args.criterion:
                 flags.extend(['--criterion', args.criterion])
-        return curation(runtime, args.command, *flags, begin_first=getattr(args, 'begin_first', False))
+        return curation(runtime, args.command, *flags, begin_first=getattr(args, 'begin_first', False), fresh=fresh)
     if args.command == 'live-moments':
         if not guarded:
             start(runtime, False, ensure_scan=False, quiet=True)
