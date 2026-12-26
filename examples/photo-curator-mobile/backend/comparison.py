@@ -22,7 +22,7 @@ def _inside(subject, crop):
 
 def _box(image, area):
     x, y, w, h = area
-    return tuple(round(f * n) for f, n in zip((x, y, x + w, y + h), image.size * 2))
+    return tuple(min(n, f * n) for f, n in zip((x, y, x + w, y + h), image.size * 2))
 
 
 def _image(row):
@@ -51,8 +51,10 @@ def check_images(targets, evidence):
     that the target pair also contains information lost at preview scale.
     The reviewer decides what it means, including whether it suffices.
     """
-    samples = {}
+    samples = []
     observations = []
+    projections = []
+    reduced_views = []
     resolved = False
     for target in targets:
         name = target["asset"]
@@ -63,13 +65,17 @@ def check_images(targets, evidence):
         crop = source.get("crop", FULL)
         region = target["region"]
         subject = _inside(region, crop)
-        expected = preview.crop(_box(preview, crop))
+        area = _box(preview, crop)
+        expected = preview.crop(area)
         require(min(expected.size) >= 12)
         require(all(a >= 2 * b for a, b in zip(detail.size, expected.size)))
         require(abs(detail.width * expected.height / (detail.height * expected.width) - 1) < 0.10)
         reduced = detail.resize(expected.size, Image.Resampling.LANCZOS)
-        require(_error(reduced, expected) <= 14)
+        projections.append(preview.resize(expected.size, Image.Resampling.LANCZOS, area))
+        reduced_views.append(reduced)
         # An interpolated preview is not a new observation of either finalist.
+        # Cameras crop before scaling. Test both rounded pixel boundaries
+        # and the continuous source rectangle to avoid a half-pixel shift.
         for method in (
             Image.Resampling.NEAREST,
             Image.Resampling.BILINEAR,
@@ -77,18 +83,29 @@ def check_images(targets, evidence):
             Image.Resampling.LANCZOS,
         ):
             require(_distinct(detail, expected.resize(detail.size, method)))
+            if crop != FULL:
+                require(_distinct(detail, preview.resize(detail.size, method, area)))
         box = _box(detail, subject)
         region_image = detail.crop(box)
         require(min(region_image.size) >= 24)
         blurred = reduced.resize(detail.size, Image.Resampling.BICUBIC).crop(box)
         resolved |= _error(region_image, blurred) >= 2
-        samples[name] = region_image.resize((96, 96), Image.Resampling.LANCZOS)
+        samples.append(region_image)
+    # A plausible match in isolation is not enough. Both assignments can
+    # look plausible after cropping. Require an unambiguous correspondence
+    # in the low-resolution context or leave the pair unresolved.
+    for i, view in enumerate(reduced_views):
+        own = _error(view, projections[i])
+        other = projections[1-i].resize(view.size, Image.Resampling.LANCZOS)
+        require(own <= 14 and _distinct(projections[i], other) and own + 1 < _error(view, other))
     # Reject reused captures before comparing subject boxes. Two different
     # boxes within the same image can have arbitrarily different content.
     first, second = observations
     require(_distinct(first, second.resize(first.size, Image.Resampling.LANCZOS)))
-    first, second = samples.values()
-    require(resolved and _error(first, second) >= 1)
+    # Preserve the common sampling density. A fixed-size thumbnail can
+    # erase the very detail the reviewer asked to compare.
+    common = tuple(map(min, samples[0].size, samples[1].size))
+    require(resolved and _error(*(im.resize(common, Image.Resampling.LANCZOS) for im in samples)) >= 1)
 
 
 def validate(result, params, *, strict=False, committed=None):

@@ -76,9 +76,13 @@ twice the sampling in each dimension before another paid turn. It compares
 the full observations with each other and with common preview enlargements
 before comparing subject boxes. To tolerate ordinary JPEG noise it looks
 for a residual of at least 16 luma levels on 1% of pixels after mild smoothing.
-It also checks for gross misalignment and for information lost at preview
-scale in the target area. It checks both cited histories and the unchanged
-target pair again before commit.
+It compares both rounded and fractional preview crops against the upload.
+Each detail reduced to preview size must match the corresponding field
+more closely than the other finalist's field. Indistinguishable fields
+cannot establish which frame supplied which detail. The server compares
+subject boxes at their common sampling density so a second thumbnail
+cannot erase a fine feature. It checks both cited histories and the
+unchanged target pair again before commit.
 
 These are conservative checks. They cannot authenticate the scene, detect
 every altered image or prove what a feature means. A subtle difference or

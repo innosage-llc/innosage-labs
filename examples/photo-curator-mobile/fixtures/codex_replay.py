@@ -21,6 +21,7 @@ from .weekend import generate, manifest
 class ScriptedResponses:
     def __init__(self, adversarial):
         self.adversarial = adversarial
+        self.settings = set()
         self.turns = self.jpeg_bytes = 0
 
     def __call__(self, payload, key, *, guard):
@@ -29,6 +30,8 @@ class ScriptedResponses:
 
     def respond(self, payload, key):
         self.turns += 1
+        self.settings.add((payload["model"], payload["reasoning"]["effort"]))
+        require(self.settings == {("gpt-6-luna", "medium")}, "unexpected reviewer settings")
         require(key == "offline" and not payload["tools"] and payload["store"] is False,
                 "unexpected capabilities")
         contents = payload["input"][0]["content"]
@@ -102,7 +105,8 @@ def matched(adversarial=False):
                     "turns": stub.turns
                 }
             _, report = run_case(base, manifest(), client, audio=False, interrupt=False)
-            report.update(provider="Scripted local Responses via private App Server",
+            (model, effort), = stub.settings
+            report.update(provider="Scripted local Responses via private App Server", model=model, effort=effort,
                           turns=stub.turns, jpegBytesIncludingResends=stub.jpeg_bytes,
                           usageBasis="Simulated tokens and estimated cost only", billedUsd=0,
                           externalCalls=0)

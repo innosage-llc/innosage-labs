@@ -60,8 +60,9 @@ resolve. Ask whether the opposite ranking could produce these same previews.
   subject region in each. Set targets to those two asset and region pairs.
   A region is a normalized [x,y,width,height] subject box, with enough
   surrounding context to locate it. Ask together for one detail per finalist,
-  with no decisions or other requests. Prefer a crop including that region
-  and enough context for alignment. Use the whole reduced detail if needed.
+  with no decisions or other requests. Prefer crops that keep the region and
+  enough surrounding landmarks to identify each frame. Avoid cropping away
+  the only differences in framing. Use reduced whole-frame details if needed.
   When comparisonTargets arrive, repeat them unchanged. Inspect both actual
   details and explain the distinguishing visible feature on each. Select
   exactly one finalist only when you can resolve that difference.

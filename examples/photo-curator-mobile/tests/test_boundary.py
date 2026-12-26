@@ -10,6 +10,7 @@ class Boundary(unittest.TestCase):
     def test_mixed_media_uses_private_sdk_on_replayed_provider(self):
         receipt = matched()
         self.assertEqual(receipt["reviewed"], 11)
+        self.assertEqual((receipt["model"], receipt["effort"]), ("gpt-6-luna", "medium"))
         self.assertEqual(receipt["burstComparisons"], 2)
         self.assertEqual(receipt["turns"], 4)
         self.assertEqual(receipt["externalCalls"], 0)

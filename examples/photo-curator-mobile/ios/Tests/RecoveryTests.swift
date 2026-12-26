@@ -59,8 +59,8 @@ final class RecoveryTests: XCTestCase {
                                              revision: 6, assets: ["a010", "a011"])))
         XCTAssertTrue(review.permits(Action(action: "compare", instruction: "Finest detail",
                                             revision: 6, assets: ["a001", "a011"])))
-        XCTAssertEqual(review.similarGroups(matching: job.picks), [choices])
-        XCTAssertEqual(review.similarGroups(matching: [choices[10]]), [choices])
+        XCTAssertEqual(review.similarGroups(matching: job.picks), [job.picks])
+        XCTAssertEqual(review.similarGroups(matching: [choices[10]]), [[choices[10]]])
         XCTAssertTrue(review.similarGroups(matching: []).isEmpty)
         XCTAssertFalse(job.auditProvider.contains("Luna"))
     }

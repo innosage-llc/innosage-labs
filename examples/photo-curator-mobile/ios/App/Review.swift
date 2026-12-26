@@ -41,16 +41,17 @@ struct Review: Codable, Identifiable {
         return job.picks.filter { !names.contains($0.id) && catalog[$0.id]?.asset.kind != .video }.count < 9
     }
 
-    /// Search chooses which sets to show. Retain the other takes for comparison.
+    /// Compute membership before filtering so even one matching take
+    /// has its group. The detail screen still offers the other takes.
     func similarGroups(matching hits: [Decision]) -> [[Decision]] {
         let photos = (job?.decisions ?? []).filter { catalog[$0.id]?.asset.kind != .video }
         let names = Set(hits.map(\.id))
         let groups = Dictionary(grouping: photos) { [$0.event, $0.scene] }
         return photos.compactMap { photo in
             guard let group = groups[[photo.event, photo.scene]], group.count > 1,
-                  group.first?.id == photo.id, group.contains(where: { !$0.pick }),
-                  group.contains(where: { names.contains($0.id) }) else { return nil }
-            return group
+                  group.first?.id == photo.id, group.contains(where: { !$0.pick }) else { return nil }
+            let visible = group.filter { names.contains($0.id) }
+            return visible.isEmpty ? nil : visible
         }
     }
 

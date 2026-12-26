@@ -54,6 +54,11 @@ This retires the pending batch, keeps the review partial, and allows
 editing and exporting verified picks without another provider request.
 The same cancelled batch can instead be resumed or retried if allowed.
 
+Live snapshots and exports include `model` and `effort` together from the
+first reserved attempt when all attempts share one recorded configuration.
+They describe the requested settings. Fixture runs, unstarted reviews,
+mixed configurations and historical jobs without that record omit both.
+
 Every snapshot carries action permissions. `retryAllowed` permits a
 revision-bound retry after a failure or ambiguous cancellation.
 `resumeAllowed` permits an ordinary cancelled transfer to resume.

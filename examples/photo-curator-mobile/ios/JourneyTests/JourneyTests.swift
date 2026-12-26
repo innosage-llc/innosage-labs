@@ -65,6 +65,8 @@ final class JourneyTests: XCTestCase {
         capture("03-restored")
         segment("Time")
         segment("Videos")
+        XCTAssertTrue(app.staticTexts["decision-a010"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["decision-a010"].label.contains("Keep"))
         capture("08-videos")
         tap("play-a010")
         XCTAssertTrue(app.descendants(matching: .any)["player"].waitForExistence(timeout: 15))

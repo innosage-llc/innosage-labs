@@ -223,17 +223,22 @@ struct Job: Codable {
     let bytes, originals, audioBytes: Int
     let usage: Usage
     let message: String
+    var model: String?
+    var effort: String?
 
     var picks: [Decision] { decisions.filter(\.pick) }
     var gaps: [Asset] { assets.filter { item in !decisions.contains { $0.asset == item.id } } }
     var running: Bool { status == .waiting || status == .reviewing }
-    // The original v1 ledger stores a provider and aggregate costs, never a
-    // per-turn model. A saved job may span multiple server releases.
+    // Legacy and mixed histories cannot be attributed to the current release.
     var auditProvider: String {
-        mode == .live ? "\(provider) · Model and effort not recorded per turn" : provider
+        guard mode == .live else { return provider }
+        guard let model, let effort else { return "\(provider) · Model history unavailable" }
+        return "\(provider) · \(model) · \(effort) reasoning"
     }
 
     func validate(_ expected: Create, mode: Mode, revision: Int) throws {
+        guard (model == nil && effort == nil) ||
+                (mode == .live && model == "gpt-6-luna" && effort == "medium") else { throw Failure.unsafe }
         guard id == expected.id, UUID(uuidString: id) != nil, self.mode == mode, provider == mode.provider,
               assets == expected.assets, (1...128).contains(assets.count), self.revision >= revision,
               audio == expected.audio, originals == 0, bytes >= 0, (0...bytes).contains(audioBytes),

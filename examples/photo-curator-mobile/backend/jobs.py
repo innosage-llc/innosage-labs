@@ -7,6 +7,7 @@ import secrets
 from . import comparison
 from .protocol import USAGE, Error, check_review, check_usage, require, validate_action
 from .replay import replay, sample_order
+from .review_support import transport
 
 BATCH = 8
 EVIDENCE_TTL = 30 * 60
@@ -185,7 +186,7 @@ class Job:
         self.work.update(instruction="", todo=[], plan=[], targets=None, strict=False,
                          reassessment=None, needsRetry=False)
         if self.decisions:
-            reason += " Earlier choices and locks are unchanged."
+            reason += " No changes from this batch. Verified batches and locks retained."
         if self.has_job_budget:
             reason += " Compare again or choose manually." if self.decisions else " Start a new review."
         self.status("partial", reason)
@@ -203,6 +204,14 @@ class Job:
         if not self.can_attempt():
             self.stop()
             return
+        if self.view["mode"] == "live":
+            # One aggregate can span an upgrade. Only label it when every
+            # reserved turn has the same recorded model and reasoning effort.
+            if not self.work["attempts"]:
+                self.view.update(model=transport.MODEL, effort=transport.EFFORT)
+            elif (self.view.get("model"), self.view.get("effort")) != (transport.MODEL, transport.EFFORT):
+                self.view.pop("model", None)
+                self.view.pop("effort", None)
         self.work["attempts"] += 1
         self.work["tries"] += 1
         self.work["current"] = secrets.token_hex(16)

@@ -39,6 +39,8 @@ final class FocusTests: XCTestCase {
             app.refresh(continueWork: true)
             let initial = try await idle(app)
             XCTAssertEqual(initial.status, .complete)
+            XCTAssertTrue(initial.auditProvider.contains("gpt-6-luna"))
+            XCTAssertTrue(initial.auditProvider.contains("medium"))
             XCTAssertEqual(initial.reviewed, 2)
             func compare(_ job: Job) {
                 app.act(Action(action: "compare", instruction: preference,

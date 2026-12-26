@@ -83,7 +83,7 @@ struct Workbench: View {
             } else if lens == .similar {
                 ForEach(pairs, id: \.first?.id) { group in
                     if let first = group.first {
-                        section("\(first.scene) · \(group.count) similar", group)
+                        section("\(first.scene) · \(group.count) shown", group)
                     }
                 }
             } else {
@@ -214,6 +214,7 @@ struct Workbench: View {
             ForEach(group) { pick in
                 if let item = review.catalog[pick.id], item.asset.kind == .video {
                     ClipStrip(item: item, pick: pick)
+                    decisionState(pick)
                     Text(pick.reason).font(.subheadline)
                     Button("View details", systemImage: "info.circle") { app.path.append(pick.id) }
                         .frame(minHeight: 44).accessibilityIdentifier("detail-\(pick.id)")
@@ -233,6 +234,13 @@ struct Workbench: View {
                 }
             }
         }
+    }
+
+    private func decisionState(_ pick: Decision) -> some View {
+        let status = pick.pick ? "Keep" : "Alternative"
+        return Text(pick.locked ? "\(status) · Locked" : status)
+            .font(.caption.bold()).foregroundStyle(pick.pick ? Color.curator : Color.secondary)
+            .accessibilityIdentifier("decision-\(pick.id)")
     }
 
     private func tile(_ pick: Decision, _ item: LocalItem) -> some View {
@@ -263,8 +271,7 @@ struct Workbench: View {
                 }.font(.subheadline).frame(minHeight: 44)
                     .accessibilityIdentifier("toggle-\(pick.id)")
             } else {
-                Text(pick.locked ? "Locked" : pick.pick ? "Keep" : "Alternative")
-                    .font(.caption.bold()).foregroundStyle(pick.pick ? Color.curator : Color.secondary)
+                decisionState(pick)
                 Text(pick.reason).font(.caption).lineLimit(3).foregroundStyle(.secondary)
             }
         }

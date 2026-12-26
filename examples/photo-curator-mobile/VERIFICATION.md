@@ -132,6 +132,15 @@ passed. The regression now checks the complete views before the subject
 boxes. The loopback HTTPS test checks the refusal before another SDK turn
 and verifies that export still references the previous decisions.
 
+Run `python -B -m unittest discover -s tests -p test_details.py -v` for
+the second review. Fractional crops and swapped details initially passed,
+while re-thumbnailing a real subject erased the lines. The new checks
+reject both interpolated crops and swaps, preserve genuine offset details
+and leave an explicit gap for perfectly aligned crops whose preview fields
+cannot distinguish the two sources. They also exercise a later batch
+failure after a successful reassessment and prevent historical or mixed
+attempts from inheriting the current model label.
+
 Run `python -B -m fixtures.focus` to check the model, effort and evidence
 at the final provider boundary. The synthetic control reaches the real
 App Server twice per order. Its scripted provider must observe the opposite
