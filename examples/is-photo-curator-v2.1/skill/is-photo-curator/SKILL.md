@@ -64,7 +64,7 @@ Run all commands through the bundled `scripts/workspace.py` targeting the user's
 
 On Windows use [PowerShell launch instructions](references/platforms.md) for every command below. Use a temporary UTF-8 JSON file for decisions. The shell examples below are for macOS.
 
-**Measured review / 本轮 Token 用量.** When the user requests a measured Codex analysis, use the [measured reviewer](references/curation-guide.md#measured-codex-review) for each eligible Menu 1 batch in place of your own judgment. Never perform extra inference to measure past work or authorize API cost without explicit user consent. Other hosts can keep using their normal decisions. Show the user **本轮核验摘要** or Help for available usage and any gaps.
+**Measured review / 本轮 Token 用量.** When the user requests a measured Codex or direct OpenAI API analysis, use the [measured reviewer](references/curation-guide.md#measured-codex-review) for each eligible Menu 1 batch in place of your own judgment. Never perform extra inference to measure past work or authorize API cost without explicit user consent. Other hosts can keep using their normal decisions. Show the user **本轮核验摘要** or Help for available usage and any gaps.
 
 **Sound preference.** Start Menu 1 without an audio setup question. The launcher follows one saved folder switch for videos, screen recordings and paired Live Photos. It defaults off for new folders. When enabled, use available local models and assigned sound cues, including timed text, during AI review. Do not ask again for transcript access. When off, keep review visual and leave existing evidence available to the owner. An explicit visual-only request can use `--visual-only` for that run. Preserve the scope of ongoing work.
 

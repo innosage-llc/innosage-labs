@@ -4,6 +4,7 @@ import re
 import shutil
 import tempfile
 import threading
+import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -56,9 +57,10 @@ responses_websockets_v2 = false
 """
 
 
-def _stream(number, reply, usage):
+def _stream(number, reply, usage, model, tier):
     text = json.dumps(reply)
-    response = dict(id=f'resp_{number}', object='response', status='in_progress', output=[])
+    response = dict(id=f'resp_{number}', object='response', status='in_progress',
+                    model=model, service_tier=tier, output=[])
     item = dict(id=f'msg_{number}', type='message', role='assistant', status='in_progress', content=[])
     yield dict(type='response.created', response=response)
     yield dict(type='response.output_item.added', output_index=0, item=item)
@@ -95,16 +97,31 @@ class _Responses(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         size = int(self.headers['Content-Length'])
-        if not 0 < size <= 64 * 1024 * 1024 or len(self.rfile.read(size)) != size:
+        body = self.rfile.read(size) if 0 < size <= 64 * 1024 * 1024 else None
+        if not body or len(body) != size:
             self.send_error(400)
             return
         reply, usage = mock.fixtures[mock.calls]
         mock.calls += 1
+        events = _stream(uuid.uuid4().hex, reply, usage, mock.model, mock.tier)
+        if mock.direct:
+            request = json.loads(body)
+            if (request['store'] is not False or request['model'] != 'gpt-6-luna'
+                    or request['service_tier'] != 'default' or _DUMMY.encode() in body):
+                self.send_error(400)
+                return
+            payload = json.dumps(list(events)[-1]['response']).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Connection', 'close')
         self.end_headers()
-        for seq, event in enumerate(_stream(mock.calls, reply, usage)):
+        for seq, event in enumerate(events):
             event['sequence_number'] = seq
             self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
 
@@ -147,13 +164,14 @@ class _Provider(TCPServer):
 
 
 @contextmanager
-def provider(replies, usages=None):
+def provider(replies, usages=None, *, direct=False, model='fixture-unknown', tier='priority'):
     """One JSON object and optional Responses usage object per request, in order."""
     if usages is None:
         usages = [USAGE] * len(replies)
     if len(usages) != len(replies):
         raise ValueError('Provide one usage per reply')
     with tempfile.TemporaryDirectory() as root, _Provider(('127.0.0.1', 0), _Responses) as mock:
+        mock.direct, mock.model, mock.tier = direct, model, tier
         mock.root = Path(root).resolve()
         mock.endpoint = f'http://127.0.0.1:{mock.server_address[1]}/v1'
         mock.fixtures = list(zip(replies, usages))

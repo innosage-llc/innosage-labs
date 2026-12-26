@@ -78,14 +78,15 @@ addEventListener('DOMContentLoaded', () => {
     const u = usage || {};
     const known = n => Number.isFinite(n) && n >= 0;
     const format = n => n.toLocaleString(en ? 'en-US' : 'zh-CN', { maximumFractionDigits: 4 });
-    const measured = u.status === 'measured';
+    const simulated = u.simulated === true || u.status === 'simulated';
+    const measured = u.status === 'measured' || u.status === 'simulated';
     const partial = u.status === 'partial';
     const noCalls = u.status === 'no_calls';
     const state = noCalls ? t('未调用 AI', 'No AI calls')
       : partial ? t('仅有部分记录', 'Partial records')
       : measured ? t('实测', 'Measured') : t('用量不可用', 'Usage unavailable');
     const simulation = t('模拟数据', 'Simulation');
-    const status = u.simulated ? (measured ? simulation : simulation + ' · ' + state) : state;
+    const status = simulated ? (measured ? simulation : simulation + ' · ' + state) : state;
     const method = {
       chatgpt: 'ChatGPT', api_key: t('API 密钥', 'API key'), mixed: t('多种调用方式', 'Mixed methods'),
       ambiguous: t('调用方式无法确认', 'Method unclear'), unknown: t('调用方式未知', 'Unknown method'),
@@ -153,7 +154,7 @@ addEventListener('DOMContentLoaded', () => {
     if (u.method === 'api_key' && typeof u.simulated === 'boolean') {
       const date = /^\d{4}-\d{2}-\d{2}$/.test(u.price_date) ? t(` · ${u.price_date} 费率`, ` · ${u.price_date} rates`) : '';
       const usd = known(u.usd) ? u.usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 10 }) : '';
-      const label = u.simulated ? t('模拟 API 费用估算', 'Simulated API cost estimate')
+      const label = simulated ? t('模拟 API 费用估算', 'Simulated API cost estimate')
         : t('按 API 标准费率估算', 'Estimated standard API cost');
       section.append(el('div', usd ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
     }

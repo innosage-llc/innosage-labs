@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import usage_demo as demo
+import usage_loopback as loopback
 
 sys.path.insert(0, str(demo.SKILL / 'scripts'))
 import codex_review_usage as client
@@ -66,14 +67,35 @@ class UsageTest(unittest.TestCase):
         self.record['attempts'][1]['counts'][0] += 1
         self.assertEqual(usage.summary(self.state, {})['status'], 'partial')
 
+    def direct(self, number, model=client.MODEL, tier='default', usage_data=None):
+        body = usage_data or dict(input_tokens=5000, input_tokens_details=dict(cached_tokens=4000),
+                                  output_tokens=250, output_tokens_details=dict(reasoning_tokens=100),
+                                  total_tokens=5250)
+        response = list(loopback._stream(number, demo.PHOTO, body, model, tier))[-1]['response']
+        connection = mock.Mock()
+        connection.getresponse.return_value.status = 200
+        connection.getresponse.return_value.read.return_value = json.dumps(response).encode()
+        with mock.patch.object(client, 'HTTPSConnection', return_value=connection) as connect, \
+                mock.patch.dict(os.environ, OPENAI_API_KEY=loopback._DUMMY, OPENAI_BASE_URL=demo.PRIVATE):
+            actual = client.analyze(dict(input=[]), True, self.record, lambda: None, direct=True)
+        connect.assert_called_once_with('api.openai.com', timeout=180)
+        self.assertEqual(connection.request.call_args.args, ('POST', '/v1/responses'))
+        self.assertEqual(actual, demo.PHOTO)
+        self.assertNotIn(loopback._DUMMY, json.dumps(self.record))
+        return usage.summary(self.state, {})
+
     def test_api_estimate_and_incremental_retries(self):
-        first = self.send('apiKey', paid=True)
-        second = self.send('apiKey', paid=True, sequence=2)
+        first = self.direct(1)
+        second = self.direct(2)
         self.assertEqual(first['calls'], 1)
         self.assertEqual([second[k] for k in ('input', 'cached', 'output', 'reasoning', 'raw')],
                          [10000, 8000, 500, 200, 10500])
         self.assertEqual([second[k] for k in ('weighted', 'value', 'unit', 'usd', 'price_date')],
                          [4900, 24500, 'photos', .00053, '2026-12-26'])
+
+    def test_codex_missing_effective_model_never_infers_tariff(self):
+        result = self.send('apiKey', paid=True)
+        self.assertEqual((result['raw'], result['usd'], result['model']), (5250, None, None))
         request = [json.loads(line) for line in self.server.stdin.getvalue().splitlines()]
         thread = next(r['params'] for r in request if r['method'] == 'thread/start')
         self.assertTrue(thread['ephemeral'])
@@ -86,6 +108,13 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(result['status'], 'measured')
         self.assertIsNone(result['usd'])
         self.assertNotIn(demo.PRIVATE, json.dumps(self.record))
+        for model, tier in [(demo.PRIVATE, 'default'), (client.MODEL, 'priority'), (client.MODEL, None)]:
+            self.record['attempts'].clear()
+            result = self.direct(1, model, tier)
+            self.assertEqual((result['raw'], result['usd']), (5250, None))
+            self.assertNotIn(demo.PRIVATE, json.dumps(self.record))
+        self.record['attempts'].clear()
+        self.direct(2)
         attempt = self.record['attempts'][0]
         for extra in (dict(model=demo.PRIVATE), dict(model=client.MODEL, standard=False),
                       dict(model=client.MODEL, standard=True, counts=[272001, 0, 50, 0])):
@@ -95,6 +124,23 @@ class UsageTest(unittest.TestCase):
             self.assertNotIn(demo.PRIVATE, json.dumps(public))
         attempt['counts'] = [272000, 0, 0, 0]
         self.assertEqual(usage.summary(self.state, {})['usd'], .0272)
+
+    def test_direct_requires_explicit_authorization_and_successful_response(self):
+        with mock.patch.object(client, 'HTTPSConnection') as connect, \
+                mock.patch.dict(os.environ, OPENAI_API_KEY=loopback._DUMMY):
+            with self.assertRaises(ValueError):
+                client.analyze(dict(input=[]), False, self.record, lambda: None, direct=True)
+            connect.assert_not_called()
+            connect.return_value.getresponse.return_value.status = 307
+            with self.assertRaises(ValueError) as failed:
+                client.analyze(dict(input=[]), True, self.record, lambda: None, direct=True)
+            self.assertEqual(connect.return_value.request.call_count, 1)
+            self.assertNotIn(loopback._DUMMY, str(failed.exception))
+            self.assertEqual(usage.summary(self.state, {})['method'], 'unknown')
+        with mock.patch.dict(os.environ, OPENAI_API_KEY=''), mock.patch.object(client, 'HTTPSConnection') as connect:
+            with self.assertRaises(ValueError):
+                client.analyze(dict(input=[]), True, self.record, lambda: None, direct=True)
+            connect.assert_not_called()
 
     def test_no_inference_on_auth_conflict_or_custom_provider(self):
         for auth, paid, change in [
@@ -186,11 +232,12 @@ class UsageTest(unittest.TestCase):
             report = dict(requirement='photos', numbers=[1], artifact=str(grid), run=demo.PRIVATE,
                           review_token=demo.PRIVATE, instruction='Review the grid',
                           submission_shape=dict(review_token=demo.PRIVATE))
-            packet = json.dumps(client.packet(report, root))
+            with mock.patch('review_sheets.photo', return_value=[grid.read_bytes()]):
+                packet = json.dumps(client.packet(report, root))
             self.assertNotIn(demo.PRIVATE, packet)
             self.assertNotIn(str(root), packet)
             with self.assertRaises(ValueError):
-                client.packet(dict(report, artifact=str(root / 'other.jpg')), root)
+                client.packet(dict(requirement='events', items=[dict(number=1, preview='other.jpg')]), root)
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'Disposable macOS installation and native previews')

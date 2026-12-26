@@ -29,7 +29,8 @@ from platform_io import (
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULES = (
-    'review_usage.py', 'codex_review_usage.py', 'fresh_review.py', 'review_help.py', 'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
+    'review_usage.py', 'codex_review_usage.py', 'review_sheets.py', 'fresh_review.py', 'review_help.py',
+    'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
     'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py',
     'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py',
@@ -626,8 +627,10 @@ def main():
             task.add_argument('--begin-next', action='store_true')
             task.add_argument('--codex', action='store_true',
                               help='Use one measured local Codex review in place of a decision file')
+            task.add_argument('--openai-api', action='store_true',
+                              help='Review this batch directly with OpenAI Responses using OPENAI_API_KEY')
             task.add_argument('--allow-api-cost', action='store_true',
-                              help='Authorize that single review with an existing API-key sign-in')
+                              help='Authorize API-key billing for this single review')
             task.add_argument('--stdin', action='store_true', dest='use_stdin',
                               help='Read decisions JSON directly from stdin (alias for "-")')
             task.add_argument('decisions', nargs='?', type=lambda value: '-' if value == '-' else str(Path(value).resolve()))
@@ -680,9 +683,11 @@ def main():
         if args.decisions and args.decisions != '-':
             parser.error('Pass either a decisions file path or --stdin (not both)')
         args.decisions = '-'
-    if args.command == 'curation-submit' and (args.allow_api_cost or args.codex):
-        if not args.codex or args.decisions is not None:
-            parser.error('Use --codex without a decision file or stdin. Only add --allow-api-cost for API billing.')
+    if args.command == 'curation-submit' and (args.allow_api_cost or args.codex or args.openai_api):
+        if args.openai_api == args.codex or args.decisions is not None:
+            parser.error('Choose --codex or --openai-api without a decision file or stdin.')
+        if args.openai_api and not args.allow_api_cost:
+            parser.error('--openai-api requires --allow-api-cost for this batch.')
     if args.command == 'curate' and args.begin_first and not args.menu:
         parser.error('--begin-first requires --menu')
     if args.command == 'curate' and args.menu and args.scope:
@@ -787,8 +792,8 @@ def main():
                 flags = ['--no-open'] if args.no_open else []
                 if args.command == 'curation-submit' and args.begin_next:
                     flags.append('--begin-next')
-                if args.command == 'curation-submit' and args.codex:
-                    flags.append('--codex')
+                if args.command == 'curation-submit' and (args.codex or args.openai_api):
+                    flags.append('--codex' if args.codex else '--openai-api')
                     if args.allow_api_cost:
                         flags.append('--allow-api-cost')
                 for field in ('decisions', 'review_step', 'criterion', 'focus'):
@@ -807,30 +812,39 @@ def main():
             with receipt.open(encoding='utf-8-sig', errors='replace') as f:
                 os.environ['PC_SKILL_REVISION'] = f.readline(42).strip()
         # Legacy evidence and checkpoint helpers share the same ownership boundary.
-        if guarded and control.snapshot(runtime).get('status') in ('preparing','checking','review','paused','blocked'):
+        judgment = (args.command == 'apply-review'
+                    or (args.command == 'event-plan' and args.batch is not None)
+                    or (args.command == 'video-review' and args.analysis_batch is not None)
+                    or (args.command == 'video-context' and args.args and
+                        args.args[0] in ('apply', 'review-speech', 'review-live', 'overview'))
+                    or (args.command == 'live-moments' and args.suggest is not None))
+        if guarded and (judgment or control.snapshot(runtime).get('status') in
+                        ('preparing','checking','review','paused','blocked')):
             if control.snapshot(runtime).get('status') in ('preparing','paused'):
                 raise ValueError('请先用选项 1 接续本轮筛选。')
             start(runtime,False,ensure_scan=False,quiet=True)
             with file_lock(runtime/'curation.lock'):
                 prior = control.snapshot(runtime)
                 control.authorize(prior)
+                if prior.get('status') in ('preparing', 'paused'):
+                    raise ValueError('请先用选项 1 接续本轮筛选。')
                 if prior.get('runtime_sha256') not in (None,revision()):
                     raise RuntimeError(UPGRADE_WAIT)
                 result = dispatch(args,runtime,guarded=True)
-                if result==0 and prior.get('status')=='review' and prior.get('claim'):
+                # A helper can write between claims, including after local finish.
+                external = result == 0 and judgment and isinstance(prior.get('usage_record'), dict)
+                renew = result == 0 and prior.get('status') == 'review' and prior.get('claim')
+                if external:
+                    review_usage.external(prior)
+                if renew:
                     # A real helper completed. Split quiet time before renewing.
                     import curation as activity
                     now = time.time()
                     activity.record_timing(prior,now)
-                    if (args.command in ('apply-review', 'event-plan', 'video-review')
-                            or (args.command == 'video-context' and args.args and
-                                args.args[0] in ('apply', 'review-speech', 'review-live', 'overview'))
-                            or (args.command == 'live-moments' and args.suggest)):
-                        review_usage.external(prior)
                     control.contact(prior,now)
+                if external or renew:
                     journal.save(runtime/'curation-progress.json',prior)
-            if args.command in ('apply-review','finish','event-plan','video-review') or (
-                    args.command=='video-context' and args.args and args.args[0] in ('apply','review-speech','review-live','overview')):
+            if args.command in ('finish', 'video-review') or (judgment and args.command != 'live-moments'):
                 return reviewed(runtime,result)
         else:
             result = dispatch(args, runtime)

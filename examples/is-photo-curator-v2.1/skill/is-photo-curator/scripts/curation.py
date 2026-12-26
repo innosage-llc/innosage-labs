@@ -938,7 +938,36 @@ def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None)
     return report
 
 
-def measured_submission(state, batch, paid):
+def _save_check_page(state, batch, checks, payload):
+    """A measured turn may resolve only the groups and boundaries it saw."""
+    if set(payload) - {'scene_coherence', 'scene_separations'}:
+        raise ValueError('Group checks need interactive review.')
+    for field, expected in (('scene_coherence', checks['groups']),
+                            ('scene_separations', [e['numbers'] for e in checks['edges']])):
+        actual = [row['numbers'] for row in payload.get(field, [])]
+        if (any(not isinstance(ns, list) or any(type(n) is not int for n in ns) for ns in actual)
+                or sorted(map(sorted, actual)) != sorted(expected)):
+            raise ValueError('Check the requested groups and boundaries.')
+
+    def guard():
+        if (batches.resolve(state, batch, inspect)[-1] != state['begun']
+                or workflow.review_checks(journal.load(vr.PHOTO_STATE)) != checks):
+            raise ValueError('Group checks changed.')
+
+    workflow.merge_review.merge(payload, guard=guard)
+    with operations.exclusive(HERE, wait=True):
+        remaining = workflow.review_checks(journal.load(vr.PHOTO_STATE))
+    if remaining['groups'] or remaining['edges']:
+        # The requirement is still "finish", so normal inspection would reuse
+        # this batch number. Retire the page before issuing the next claim.
+        state.pop('claim')
+        state['submitted'] = state.get('submitted', 0) + 1
+        state['submitted_at'] = time.time()
+        return True
+    return False
+
+
+def measured_submission(state, batch, paid, direct=False):
     """One explicit request in place of the host decision. The ordinary writer still validates it."""
     import codex_review_usage as reviewer
     record = state.get('usage_record')
@@ -958,20 +987,16 @@ def measured_submission(state, batch, paid):
         raise ValueError('This batch needs interactive review. No review request sent.') from None
     if requested(state) or state['begun'] != stamp:
         raise ValueError('Review paused or evidence changed. No review request sent.')
-    payload = reviewer.analyze(inputs, paid, record, lambda: publish(state))
+    payload = reviewer.analyze(inputs, paid, record, lambda: publish(state), direct=direct)
     if requested(state):
         raise ValueError('Review paused. The request was counted and the batch remains open.')
-    if finish:
-        if set(payload) - {'scene_coherence', 'scene_separations'}:
-            raise ValueError('Group checks need interactive review.')
-        def guard():
-            if workflow.review_checks(journal.load(vr.PHOTO_STATE)) != report['pending_checks']:
-                raise ValueError('Group checks changed.')
-        workflow.merge_review.merge(payload, guard=guard)
-        payload = None
-    elif 'review_token' in report:
-        payload['review_token'] = report['review_token']
     try:
+        if finish:
+            if _save_check_page(state, batch, report['pending_checks'], payload):
+                return events.digest(payload)
+            payload = None
+        elif 'review_token' in report:
+            payload['review_token'] = report['review_token']
         return batches.submit(state, batch, payload, inspect)
     except (KeyError, ValueError, TypeError, AttributeError, IndexError, RuntimeError):
         raise ValueError('Review was counted. Check the outstanding batch before retrying.') from None
@@ -979,8 +1004,10 @@ def measured_submission(state, batch, paid):
 
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unified', working=None,
         review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None,
-        begin=False, begin_next=False, codex=False, allow_api_cost=False):
-    if (codex or allow_api_cost) and (not codex or command != 'curation-submit' or decisions is not None):
+        begin=False, begin_next=False, codex=False, allow_api_cost=False, openai_api=False):
+    measured = codex or openai_api
+    if (measured or allow_api_cost) and (codex == openai_api or (openai_api and not allow_api_cost)
+                                       or command != 'curation-submit' or decisions is not None):
         raise ValueError('Choose one reviewer for this batch.')
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
@@ -1050,7 +1077,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                     return 0
                 if command=='curation-submit' and (current.get('last_receipt') or {}).get('number')==batch:
                     receipt = current['last_receipt']
-                    if not (codex and receipt.get('codex')) and receipt['digest'] != events.digest(batches.read_submission(decisions)):
+                    if not (measured and receipt.get('measured')) and receipt['digest'] != events.digest(batches.read_submission(decisions)):
                         raise ValueError('此批已保存，提交内容不同。请先核对进度。')
                     report = control.instruction(current)
                     report.update(status=current['status'], repeated=True,
@@ -1071,16 +1098,17 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                             return 0
                         print(json.dumps(report,ensure_ascii=False))
                         return 0
-                    if codex:
-                        digest = measured_submission(current, batch, allow_api_cost)
+                    requirement = current['claim']['requirement']
+                    if measured:
+                        digest = measured_submission(current, batch, allow_api_cost, openai_api)
                     else:
-                        if current['claim']['requirement'] != 'finish':
+                        if requirement != 'finish':
                             review_usage.external(current)
                             publish(current)
                         digest = batches.submit(current,batch,decisions,inspect)
-                    accepted = dict(run=current['run'], number=batch, requirement=current['claim']['requirement'])
-                    if codex:
-                        accepted['codex'] = True
+                    accepted = dict(run=current['run'], number=batch, requirement=requirement)
+                    if measured:
+                        accepted['measured'] = True
                     for field in ('working','photo','clip','begun'):
                         current.pop(field,None)
                 if current['status'] in ('preparing','paused','blocked'):
@@ -1305,6 +1333,7 @@ if __name__=='__main__':
     parser.add_argument('--begin',action='store_true')
     parser.add_argument('--begin-next',action='store_true')
     parser.add_argument('--codex', action='store_true')
+    parser.add_argument('--openai-api', action='store_true')
     parser.add_argument('--allow-api-cost', action='store_true')
     parser.add_argument('--resume',action='store_true')
     parser.add_argument('--review-step')
@@ -1317,7 +1346,7 @@ if __name__=='__main__':
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
                      args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions,
-                     args.begin,args.begin_next,args.codex,args.allow_api_cost))
+                     args.begin,args.begin_next,args.codex,args.allow_api_cost,args.openai_api))
     except (ValueError,TypeError,AttributeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

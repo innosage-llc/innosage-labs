@@ -83,7 +83,12 @@ For a user-requested measured review, start Menu 1 as above. Use the local Codex
 python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> --codex --begin-next
 ```
 
-The command checks the effective sign-in automatically. The default allows an existing ChatGPT session only. For an existing API-key sign-in, **only with explicit user authorization for the cost of this batch**, add `--allow-api-cost`. That flag requires API-key auth. Neither command changes login, accepts credentials or switches billing methods. A flag authorizes one batch, including a possible billable attempt that fails validation. Never run an automatic paid retry. Check the saved receipt and outstanding batch before continuing. An empty finish check is local.
+The command checks the effective sign-in automatically. The default allows an existing ChatGPT session only. **Only with explicit user authorization for the cost and provider of this batch**, choose one of these alternatives.
+
+* `--codex --allow-api-cost` requires an existing Codex API-key sign-in. Counts are available, but the app-server does not attest the final tariff.
+* Replace `--codex` with `--openai-api --allow-api-cost` to use the direct OpenAI Responses client with an existing `OPENAI_API_KEY`. This path can report an estimated cost from the returned model, tier and token details. Never ask for a key or copy one into chat or arguments.
+
+No command changes login or switches billing methods. A flag authorizes one batch, including a possible billable attempt that fails validation. Never run an automatic paid retry. Check the saved receipt and outstanding batch before continuing. An empty finish check is local. A page of group checks can return another batch number. It requires a separate decision before any further paid request.
 
 Continue with the returned batch through the usual verification. Complex evidence, additional context, event revisions or unsupported clients can require interactive review. Use the normal workflow with user-approved scope, preserve the checkpoint and disclose any gap. Never issue an extra call to fill in counters. The workbench **本轮核验摘要** and Help show attributed tokens and the reference index, plus dated standard API estimates when supported. Missing external telemetry stays unavailable. The optional video performance fields below cannot establish billing or whole-run usage.
 

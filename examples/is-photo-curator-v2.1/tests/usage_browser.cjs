@@ -24,7 +24,10 @@ async function check() {
       assert.ok(text.includes(usage.value.toLocaleString('en-US')));
       if (usage.method === 'api_key') {
         assert.match(text, /API 密钥/);
-        assert.ok(text.includes('$' + usage.usd + ' USD'));
+        if (usage.usd === null) {
+          assert.match(text, /暂无 API 费用估算/);
+          assert.doesNotMatch(text, /USD|\$/);
+        } else assert.ok(text.includes('$' + usage.usd + ' USD'));
       } else {
         assert.match(text, /ChatGPT/);
         assert.doesNotMatch(text, /USD|\$|额度/);

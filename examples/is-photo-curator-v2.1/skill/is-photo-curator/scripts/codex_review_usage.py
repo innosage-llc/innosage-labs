@@ -1,6 +1,7 @@
-"""One explicit, ephemeral Codex review. No saved transcripts or account details."""
+"""One explicit Codex or Responses review. No saved transcripts or account details."""
 import base64
 import hashlib
+from http.client import HTTPSConnection
 import json
 import os
 from pathlib import Path
@@ -13,9 +14,9 @@ import review_usage
 MODEL = 'gpt-6-luna'
 METHODS = {'apiKey': 'api_key', 'apikey': 'api_key',
            'chatgpt': 'chatgpt', 'chatgptAuthTokens': 'chatgpt'}
-FAILURE = 'Codex review could not finish. Check the current batch before retrying.'
+FAILURE = 'Review could not finish. Check the current batch before retrying.'
 NO_AUTH = 'No supported OpenAI sign-in for this review. No review request sent.'
-CONSENT = 'API billing requires --codex --allow-api-cost. No review request sent.'
+CONSENT = 'API billing requires explicit --allow-api-cost. No review request sent.'
 FIELDS = ('inputTokens', 'cachedInputTokens', 'outputTokens', 'reasoningOutputTokens')
 
 
@@ -23,18 +24,20 @@ def packet(report, runtime):
     """Only attach locally prepared evidence. Never send inventory, paths, GPS or run tokens."""
     import video_context
     inputs = []
+    def attach(data):
+        if not data.startswith(b'\xff\xd8') or len(inputs) >= 32:
+            raise ValueError('This batch needs interactive review.')
+        inputs.append(dict(type='image', url='data:image/jpeg;base64,' + base64.b64encode(data).decode()))
+        return len(inputs)
+
     def image(path):
         path = Path(path)
         relative = path.relative_to(runtime)
-        if (relative.parts[0] not in ('grids', 'video-grids', 'video-extra', 'video-context',
+        if (relative.parts[0] not in ('video-grids', 'video-extra', 'video-context',
                                       'video-retention', 'previews', 'short-clip-grids')
                 or '..' in relative.parts or path.suffix != '.jpg' or len(inputs) >= 32):
             raise ValueError('This batch needs interactive review.')
-        data = video_context._safe(path).read_bytes()
-        if not data.startswith(b'\xff\xd8'):
-            raise ValueError('Missing review image.')
-        inputs.append(dict(type='image', url='data:image/jpeg;base64,' + base64.b64encode(data).decode()))
-        return len(inputs)
+        return attach(video_context._safe(path).read_bytes())
 
     kind = report['requirement']
     task = {k: report[k] for k in ('requirement', 'numbers', 'instruction', 'submission_shape') if k in report}
@@ -42,12 +45,10 @@ def packet(report, runtime):
         task['submission_shape'] = dict(task['submission_shape'])
         task['submission_shape'].pop('review_token', None)
     if kind == 'photos':
-        task['sheet'] = image(report['artifact'])
-        page = (report['numbers'][0] - 1) // 16 + 1
-        for neighbour in (page - 1, page + 1):
-            path = runtime / 'grids' / f'grid-{neighbour:02d}.jpg'
-            if neighbour > 0 and path.is_file():
-                image(path)
+        import review_sheets
+        task['sheet'] = 1
+        for data in review_sheets.photo(runtime, report['numbers']):
+            attach(data)
         task['instruction'] += (' Keep distinct poses and expressions. Discard only with a clearly stronger '
                                 'alternative and a visible reason. If uncertain keep. Optional groups are '
                                 'arrays of assigned numbers in the same continuous burst.')
@@ -56,8 +57,9 @@ def packet(report, runtime):
         checks['edges'] = [{k: e[k] for k in ('numbers', 'scene_members', 'seconds_apart')}
                            for e in checks['edges']]
         groups = checks['groups'] + [g for e in checks['edges'] for g in e['scene_members']]
-        for page in sorted({(n - 1) // 16 + 1 for group in groups for n in group}):
-            image(runtime / 'grids' / f'grid-{page:02d}.jpg')
+        import review_sheets
+        for data in review_sheets.finish(runtime, [n for group in groups for n in group]):
+            attach(data)
         task['instruction'] = ('Check every listed group and boundary. Return scene_coherence with numbers, '
                                'subject and continuity per group, scene_separations with numbers and reason per '
                                'edge. Return {} if any grouping needs correction.')
@@ -146,7 +148,7 @@ class Session:
             if event['method'] == 'account/updated':
                 self.updates.add(METHODS.get(event['params'].get('authMode'), 'unknown'))
             elif event['method'] in ('turn/completed', 'thread/tokenUsage/updated',
-                                     'item/completed', 'model/rerouted', 'error'):
+                                     'item/completed', 'error'):
                 self.events.append(event)
         return event
 
@@ -190,7 +192,9 @@ class Session:
                 or thread['thread'].get('modelProvider', 'openai') != 'openai'
                 or self.auth() != method or self.updates - {method}):
             raise ValueError(NO_AUTH)
-        attempt = dict(method=method, model=MODEL, standard=True, incomplete=True)
+        # The app-server confirms the requested model, not the upstream reply's
+        # actual model/tier. Never price a Codex turn from request parameters.
+        attempt = dict(method=method, incomplete=True, source='codex')
         record['attempts'].append(attempt)
         publish()  # Persist even an interrupted request before starting the turn.
         try:
@@ -218,8 +222,6 @@ class Session:
                     continue
                 if kind == 'thread/tokenUsage/updated':
                     observe(attempt, params['tokenUsage'])
-                elif kind == 'model/rerouted':
-                    attempt['model'] = None
                 elif kind == 'item/completed':
                     item = params['item']
                     if item['type'] == 'agentMessage':
@@ -262,8 +264,69 @@ def observe(attempt, usage):
     attempt['counts'] = values
 
 
-def analyze(inputs, paid, record, publish):
+def response_usage(attempt, response):
+    """Only a direct response can attest the model and tariff that actually served it."""
+    if response.get('object') != 'response' or not isinstance(response.get('id'), str) or not response['id']:
+        return
+    attempt.update(key=hashlib.sha256(response['id'].encode()).hexdigest(), method='api_key',
+                   source='responses')
+    usage = response.get('usage') or {}
+    details = usage.get('input_tokens_details') or {}
+    values = [usage.get('input_tokens'), details.get('cached_tokens'), usage.get('output_tokens'),
+              (usage.get('output_tokens_details') or {}).get('reasoning_tokens')]
+    if (not review_usage.valid(values) or type(usage.get('total_tokens')) is not int
+            or usage['total_tokens'] != values[0] + values[2]):
+        return
+    attempt.update(counts=values, incomplete=response.get('status') != 'completed')
+    if response.get('model') in review_usage.RATES:
+        attempt['model'] = response['model']
+        attempt['standard'] = (response.get('service_tier') == 'default'
+                               and details.get('cache_write_tokens', 0) == 0)
+
+
+def responses(inputs, paid, record, publish):
+    """Explicit key authorization only. Single request to a fixed TLS origin, no redirects or retry."""
+    if not paid:
+        raise ValueError(CONSENT)
+    key = os.environ.get('OPENAI_API_KEY')
+    if not key:
+        raise ValueError(NO_AUTH)
+    content = [dict(type='input_text', text=item['text']) if item['type'] == 'text'
+               else dict(type='input_image', image_url=item['url']) for item in inputs['input']]
+    body = dict(model=MODEL, input=[dict(role='user', content=content)], store=False,
+                service_tier='default', reasoning=dict(effort='low'), max_output_tokens=8192)
+    if 'outputSchema' in inputs:
+        body['text'] = dict(format=dict(type='json_schema', name='event_review', strict=True,
+                                        schema=inputs['outputSchema']))
+    attempt = dict(method='unknown', incomplete=True)
+    record['attempts'].append(attempt)
+    publish()
+    connection = HTTPSConnection('api.openai.com', timeout=180)
     try:
+        connection.request('POST', '/v1/responses', body=json.dumps(body).encode(),
+                           headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
+        result = connection.getresponse()
+        if result.status != 200:
+            raise ValueError(FAILURE)
+        response = json.loads(result.read(4 * 1024 * 1024))
+        response_usage(attempt, response)
+        if attempt.get('method') != 'api_key' or response.get('status') != 'completed':
+            raise ValueError(FAILURE)
+        answer, = [part['text'] for item in response['output'] if item['type'] == 'message'
+                   and item['role'] == 'assistant' for part in item['content'] if part['type'] == 'output_text']
+        payload = json.loads(answer)
+        if not isinstance(payload, dict) or not payload:
+            raise ValueError(FAILURE)
+        return payload
+    finally:
+        connection.close()
+        publish()
+
+
+def analyze(inputs, paid, record, publish, *, direct=False):
+    try:
+        if direct:
+            return responses(inputs, paid, record, publish)
         with tempfile.TemporaryDirectory() as folder, start_server(folder) as server:
             timeout = threading.Timer(180, server.kill)
             timeout.start()

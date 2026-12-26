@@ -109,7 +109,7 @@ def _summary(state, data):
         methods.add(method if method in METHODS else 'unknown')
         model = attempt.get('model')
         models.add(model if model in RATES else None)
-        if attempt.get('incomplete') or method not in ('chatgpt', 'api_key'):
+        if attempt.get('incomplete') is not False or method not in ('chatgpt', 'api_key'):
             gap = True
         values = attempt.get('counts')
         key = attempt.get('key')
@@ -124,7 +124,8 @@ def _summary(state, data):
         covered += 1
         for i, value in enumerate(values):
             totals[i] = None if value is None or totals[i] is None else totals[i] + value
-        if model in RATES and attempt.get('standard') is True and values[0] <= 272000:
+        if (attempt.get('source') == 'responses' and model in RATES
+                and attempt.get('standard') is True and values[0] <= 272000):
             unit, cache, output = RATES[model]
             price += (values[0] - values[1]) * unit + values[1] * cache + values[2] * output
         else:
@@ -138,7 +139,7 @@ def _summary(state, data):
         return result
     i, c, o, _ = totals
     result.update(zip(METRICS, totals))
-    result.update(raw=i + o, status='partial' if gap else 'measured')
+    result.update(raw=i + o, status='partial' if gap else 'simulated' if result['simulated'] else 'measured')
     if gap:
         return result
 

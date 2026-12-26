@@ -2,6 +2,8 @@
 import argparse
 import contextlib
 import io
+import http.client
+import os
 import json
 from pathlib import Path
 import shutil
@@ -111,6 +113,7 @@ def usage(url):
 
 def offline(launch, runtime, method, provider=None, *, retry=False, switch=False):
     import hero_sample
+    import usage_loopback
     first = launch('curate', '--menu', '1', '--begin-first')
     progress = runtime / 'curation-progress.json'
     mods, restore = hero_sample.load_deployed_runtime(runtime)
@@ -125,9 +128,22 @@ def offline(launch, runtime, method, provider=None, *, retry=False, switch=False
             nonlocal seq
             seq += 1
             api = (method == 'api_key') != (switch and payload == EVENT)
+            direct = api and not provider
             fake = stream('apiKey' if api else 'chatgpt', payload, sequence=seq)
             with contextlib.ExitStack() as stack:
-                if provider:
+                stack.enter_context(mock.patch.dict(os.environ, OPENAI_API_KEY=usage_loopback._DUMMY))
+                if direct:
+                    sample = dict(input_tokens=5000, input_tokens_details=dict(cached_tokens=4000),
+                                  output_tokens=250, output_tokens_details=dict(reasoning_tokens=100),
+                                  total_tokens=5250)
+                    fixture = stack.enter_context(usage_loopback.provider(
+                        [payload], [sample], direct=True, model='gpt-6-luna', tier='default'))
+                    def loopback(host, timeout):
+                        assert host == 'api.openai.com'
+                        return http.client.HTTPConnection(*fixture.server_address, timeout=timeout)
+                    stack.enter_context(mock.patch.object(client, 'HTTPSConnection', loopback))
+                    stack.enter_context(mock.patch.object(client, 'start_server', side_effect=AssertionError))
+                elif provider:
                     supported = client.supported_config
                     def isolated(config):
                         if config.get('openai_base_url') != provider.endpoint or supported(config):
@@ -139,9 +155,12 @@ def offline(launch, runtime, method, provider=None, *, retry=False, switch=False
                     stack.enter_context(mock.patch.object(client, 'start_server', return_value=fake))
                 output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 mods['curation'].run('curation-submit', expected=first['run'], batch=task['task']['number'],
-                                     no_open=True, begin_next=True, codex=True, allow_api_cost=api)
+                                     no_open=True, begin_next=True, codex=not direct, openai_api=direct,
+                                     allow_api_cost=api)
                 result = json.loads(output.getvalue().strip().splitlines()[-1])
-                if not provider:
+                if direct:
+                    assert fixture.calls == int(bool(payload) and not repeat)
+                elif not provider:
                     requests = fake.stdin.getvalue()
                     assert requests.count(b'"method": "turn/start"') == int(bool(payload) and not repeat)
                     assert PRIVATE.encode() not in requests and str(runtime).encode() not in requests
@@ -161,6 +180,9 @@ def offline(launch, runtime, method, provider=None, *, retry=False, switch=False
         done = submit(events, EVENT)
         assert done['completed'] and done['verification']['run'] == first['run']
         assert PRIVATE not in progress.read_text()
+        for item in runtime.rglob('*'):
+            if item.is_file() and usage_loopback._DUMMY.encode() in item.read_bytes():
+                raise AssertionError('Fixture credential leaked into the workspace')
     finally:
         restore()
 
@@ -184,14 +206,13 @@ def main():
                 assert fake.calls == 2
             result = usage(url)
             assert result['raw'] == 4864 and result['cached'] == 2048 and result['reasoning'] == 256
-            for item in runtime.rglob('*'):
-                if item.is_file() and usage_loopback._DUMMY.encode() in item.read_bytes():
-                    raise AssertionError('Fixture credential leaked into the workspace')
+            assert result['usd'] is None and result['model'] is None
         else:
             offline(launch, runtime, args.method)
             result = usage(url)
             assert result['raw'] == 10500
-        assert result['method'] == args.method and result['simulated'] and result['status'] == 'measured'
+            assert result['usd'] == (0.00053 if args.method == 'api_key' else None)
+        assert result['method'] == args.method and result['simulated'] and result['status'] == 'simulated'
         if args.browser:
             test = Path(__file__).with_name('usage_browser.cjs')
             check = subprocess.run(['node', str(test)], input=json.dumps(dict(url=url, usage=result)),

@@ -53,7 +53,7 @@ def _load_deployed(runtime: Path):
         'video_jobs', 'video_progress', 'video_previews', 'video_detail',
         'video_waveform', 'video_export', 'preview_media', 'live_preview',
         'live_covers', 'merge_review', 'workflow', 'feedback', 'feedback_evidence',
-        'review_usage', 'codex_review_usage', 'review_help', 'curation', 'curation_control', 'curation_batch',
+        'review_usage', 'codex_review_usage', 'review_sheets', 'review_help', 'curation', 'curation_control', 'curation_batch',
         'curation_diagnostics', 'video_grids', 'library_export', 'asset_manifest',
         'event_movie', 'movie_brief', 'movie_assist', 'movie_score', 'movie_styles',
         'app_v2',
