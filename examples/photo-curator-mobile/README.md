@@ -11,6 +11,15 @@ synthetic replay or the [Photo Curator v2.1 review skill](backend/review_support
 through the official Codex SDK and private App Server. No InnoSage account,
 relay or hosting is required.
 
+<p>
+  <img src="walkthrough/01-review.png" width="30%" alt="Sunny Park with 11 items reviewed, six photos and three videos">
+  <img src="walkthrough/02-compare.png" width="30%" alt="A sharp portrait beside a blurred alternative and the Replace with a002 control">
+  <img src="walkthrough/03-restored.png" width="30%" alt="After relaunch, the second portrait appears first with a lock">
+</p>
+
+*Compact iPhone Simulator, synthetic replay. The second portrait stays
+locked after the app relaunches.*
+
 ## Try the free demo
 
 Use a Mac with Xcode, an installed iOS 18+ Simulator runtime, Python 3.14,
@@ -41,7 +50,6 @@ Keep the terminal open. No camera, personal library or API key is needed.
    Play a highlight, then try **Export** → **Share local media**. Dismiss
    the system sheet to keep everything local.
 4. Press Return in the terminal to dispose of this simulator and server.
-   For another run, use a fresh output directory if the old one exists.
 
 The fixture server replays scripted choices. It never contacts OpenAI.
 The [automated verification guide](VERIFICATION.md) covers the small and
