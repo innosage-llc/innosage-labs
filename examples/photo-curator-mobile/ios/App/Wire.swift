@@ -1,0 +1,263 @@
+import Foundation
+
+enum Failure: Error, LocalizedError {
+    case insufficientFrames
+    case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
+    case http(Int)
+    var errorDescription: String? {
+        switch self {
+        case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
+        case .unsafe: "The server or request didn’t match this review. No more media will be sent."
+        case .expired: "This code has expired. Ask your server for a new one."
+        case .unavailable: "This media isn’t available locally. Open it in Photos and try again."
+        case .blocked: "Photos access changed. Check Settings before continuing."
+        case .missing: "An item is missing. Restore access in Photos, then check again."
+        case .tooMany: "Choose fewer dates. A review can include up to 128 items across 31 days."
+        case .empty: "No visible photos or videos on those dates. Check access or choose other dates."
+        case .storage: "Couldn’t read or save the private library. Unlock the phone and try again."
+        case .pin: "Couldn’t verify the server certificate. Check your server and pairing code."
+        case .disconnected: "Connection interrupted. Check your server and refresh before retrying."
+        case .http(401), .http(410): "Access was revoked or the code expired. Pair again with a new code."
+        case .http(404): "The server can’t find this review. Check the server or remove the local record."
+        case .http(409): "This review changed. Refresh to see the latest choices."
+        case .http(413), .http(422): "The server couldn’t use this preview. Check the source in Photos."
+        case .http(429): "The server reached its review limit. Check the limit before retrying."
+        case .http: "The server couldn’t finish the request. Refresh before retrying."
+        }
+    }
+}
+
+enum Wire {
+    /// JSONDecoder otherwise ignores extra fields, including fields in nested requests.
+    static func decode<T: Codable>(_ type: T.Type, _ data: Data) throws -> T {
+        let value = try JSONDecoder().decode(type, from: data)
+        let received = try JSONSerialization.jsonObject(with: data)
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        guard sameFields(received, encoded) else { throw Failure.unsafe }
+        return value
+    }
+
+    private static func sameFields(_ input: Any, _ expected: Any) -> Bool {
+        if var input = input as? [String: Any], let expected = expected as? [String: Any] {
+            if input["crop"] is NSNull && expected["timesMs"] != nil { input.removeValue(forKey: "crop") }
+            return input.count == expected.count && input.allSatisfy { k, v in
+                expected[k].map { sameFields(v, $0) } ?? false
+            }
+        }
+        if let input = input as? [Any], let expected = expected as? [Any] {
+            return input.count == expected.count && zip(input, expected).allSatisfy(sameFields)
+        }
+        return true
+    }
+
+    static func opaque(_ s: String, limit: Int = 128) -> Bool {
+        !s.isEmpty && s.utf8.count <= limit &&
+            s.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
+                (97...122).contains($0) || [45, 95, 46].contains($0) }
+    }
+}
+
+enum Mode: String, Codable {
+    case fixture, live
+    var provider: String { self == .fixture ? "Offline replay" : "OpenAI" }
+}
+
+struct Endpoint: Codable, Equatable {
+    let origin, pin: String
+    let mode: Mode
+
+    func checkedURL() throws -> URL {
+        guard origin.utf8.count <= 275,
+              let url = URL(string: origin, encodingInvalidCharacters: false),
+              url.scheme == "https", let host = url.host, let port = url.port, (1...65535).contains(port),
+              origin == "https://\(host):\(port)", !host.isEmpty,
+              host.range(of: #"^(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])$"#, options: .regularExpression) != nil,
+              pin.utf8.count == 64, pin.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
+            throw Failure.unsafe
+        }
+        return url
+    }
+}
+
+struct Scan: Codable {
+    let v: Int
+    var origin, pin: String
+    let challenge: String
+    let expires: Int
+    let mode: Mode
+    var provider: String
+    var endpoint: Endpoint { Endpoint(origin: origin, pin: pin, mode: mode) }
+
+    func check(now: Int = Int(Date().timeIntervalSince1970)) throws {
+        guard expires > now else { throw Failure.expired }
+        guard v == 1, provider == mode.provider, Wire.opaque(challenge, limit: 256),
+              challenge.count >= 16 else { throw Failure.unsafe }
+        _ = try endpoint.checkedURL()
+    }
+}
+
+struct Pair: Encodable { let origin, challenge: String }
+struct Paired: Codable { let token: String; let mode: Mode; let provider: String }
+
+struct Create: Codable {
+    let id: String
+    var audio: Bool
+    var assets: [Asset]
+}
+
+struct Asset: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable {
+        case photo, live, video
+        var label: String { self == .live ? "Live Photo" : rawValue.capitalized }
+        var icon: String { self == .live ? "livephoto" : self == .photo ? "photo" : "film" }
+    }
+    let id: String
+    let kind: Kind
+    var durationMs: Int
+    let day, minute: Int
+    var available: Bool
+
+    var time: String { String(format: "%02d:%02d", minute / 60, minute % 60) }
+}
+
+struct Request: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case preview, frames, detail, clip, audio }
+    let id, asset: String
+    var kind: Kind
+    var timesMs: [Int]
+    var startMs, endMs: Int
+    var crop: [Double]?
+
+    func supports(start: Int, end: Int) -> Bool {
+        guard kind == .frames || kind == .clip else { return false }
+        if start == 0 && end == 0 { return Set(timesMs).count >= 3 }
+        guard start >= 0, end > start,
+              kind != .clip || (startMs <= start && end <= endMs) else { return false }
+        return Set(timesMs.filter { (start..<end).contains($0) }).count >= 3
+    }
+
+    func check(_ source: Asset, audio: Bool) throws {
+        guard Wire.opaque(id), asset == source.id, source.available,
+              timesMs.count <= 9, timesMs.allSatisfy({ 0 <= $0 && $0 < source.durationMs }),
+              zip(timesMs, timesMs.dropFirst()).allSatisfy(<) else { throw Failure.unsafe }
+        if let crop {
+            guard kind == .detail, crop.count == 4, crop.allSatisfy({ (0...1).contains($0) }),
+                  crop[2] > 0, crop[3] > 0, crop[0] + crop[2] <= 1,
+                  crop[1] + crop[3] <= 1 else { throw Failure.unsafe }
+        }
+        if kind == .clip || kind == .audio {
+            guard startMs >= 0, endMs > startMs, endMs <= source.durationMs,
+                  endMs - startMs <= 6000, timesMs.allSatisfy({ (startMs..<endMs).contains($0) })
+            else { throw Failure.unsafe }
+        } else if startMs != 0 || endMs != 0 { throw Failure.unsafe }
+        switch kind {
+        case .preview: guard source.kind != .video, timesMs.isEmpty else { throw Failure.unsafe }
+        case .frames, .clip: guard source.kind != .photo, timesMs.count >= 3 else { throw Failure.unsafe }
+        case .detail:
+            guard timesMs.count <= 1, source.kind != .video || timesMs.count == 1 else { throw Failure.unsafe }
+        case .audio: guard source.kind != .photo, audio, timesMs.isEmpty else { throw Failure.unsafe }
+        }
+    }
+}
+
+struct Upload: Encodable {
+    let request: String
+    let data: [Data]
+    let timesMs: [Int]?
+
+    init(observed: Request, data: [Data]) {
+        request = observed.id
+        self.data = data
+        timesMs = observed.timesMs.isEmpty ? nil : observed.timesMs
+    }
+}
+struct Action: Codable, Equatable {
+    let action: String
+    var asset: String?
+    var other: String?
+    var instruction: String?
+    var enabled: Bool?
+    var durationMs: Int?
+    var revision: Int?
+
+    func checkRevision(_ current: Int) throws {
+        if action == "retry" || action == "finish" {
+            guard revision == current else { throw Failure.http(409) }
+        } else if revision != nil {
+            throw Failure.unsafe
+        }
+    }
+
+    static func replace(_ from: String, _ to: String) -> Action {
+        Action(action: "replace", asset: from, other: to)
+    }
+}
+
+struct Decision: Codable, Identifiable, Equatable {
+    let asset, event, scene, reason: String
+    let pick, locked: Bool
+    let evidence: [String]
+    let startMs, endMs: Int
+    let quality: [String]
+    var id: String { asset }
+    var range: String {
+        endMs == 0 ? "Whole take" :
+            String(format: "%.2f – %.2f s", Double(startMs) / 1000, Double(endMs) / 1000)
+    }
+}
+
+struct Job: Codable {
+    enum Status: String, Codable { case waiting, reviewing, complete, partial, cancelled, failed }
+    struct Usage: Codable { let input, output: Int; let usd: Double; let elapsedMs: Int }
+    let id: String
+    let audio: Bool
+    let assets: [Asset]
+    var status: Status
+    let retryAllowed, resumeAllowed, newWorkAllowed: Bool
+    let mode: Mode
+    let provider: String
+    let reviewed, revision: Int
+    let requests: [Request]
+    let decisions: [Decision]
+    let bytes, originals, audioBytes: Int
+    let usage: Usage
+    let message: String
+
+    var picks: [Decision] { decisions.filter(\.pick) }
+    var gaps: [Asset] { assets.filter { item in !decisions.contains { $0.asset == item.id } } }
+    var running: Bool { status == .waiting || status == .reviewing }
+
+    func validate(_ expected: Create, mode: Mode, revision: Int) throws {
+        guard id == expected.id, UUID(uuidString: id) != nil, self.mode == mode, provider == mode.provider,
+              assets == expected.assets, (1...128).contains(assets.count), self.revision >= revision,
+              audio == expected.audio, originals == 0, bytes >= 0, (0...bytes).contains(audioBytes),
+              usage.usd.isFinite, usage.usd >= 0, usage.elapsedMs >= 0, usage.input >= 0, usage.output >= 0,
+              reviewed == decisions.count, Set(decisions.map(\.asset)).count == reviewed,
+              Set(requests.map(\.id)).count == requests.count, requests.count <= 1024,
+              !retryAllowed || status == .failed || status == .cancelled,
+              !resumeAllowed || (status == .cancelled && !retryAllowed),
+              !newWorkAllowed || status == .complete || status == .partial,
+              (status == .waiting) == !requests.isEmpty || status == .reviewing,
+              status != .complete || reviewed == assets.count else { throw Failure.unsafe }
+        var taken = Set<String>()
+        var photos = 0
+        for decision in decisions {
+            guard let item = assets.first(where: { $0.id == decision.asset }), item.available,
+                  [decision.reason, decision.scene, decision.event].allSatisfy({
+                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  }), !decision.evidence.isEmpty,
+                  decision.evidence.allSatisfy({ Wire.opaque($0) && taken.insert($0).inserted }),
+                  Set(decision.quality).isSubset(of: ["blur","exposure","composition","expression","occlusion","framing"]),
+                  (decision.startMs == 0 && decision.endMs == 0) ||
+                    (item.kind == .video && decision.startMs >= 0 && decision.endMs > decision.startMs &&
+                     decision.endMs <= item.durationMs) else { throw Failure.unsafe }
+            if item.kind != .video && decision.pick { photos += 1 }
+        }
+        guard photos <= 9 else { throw Failure.unsafe }
+        for request in requests {
+            guard let source = assets.first(where: { $0.id == request.asset }), !taken.contains(request.id)
+            else { throw Failure.unsafe }
+            try request.check(source, audio: audio)
+        }
+    }
+}

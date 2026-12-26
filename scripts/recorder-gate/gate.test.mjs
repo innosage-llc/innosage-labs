@@ -478,7 +478,7 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   };
   const counts = {
     'agent-workbench': 2, 'ai-cmo-workbench': 1, 'is-clean-my-mac': 1, 'is-penpot-studio': 1, 'is-photo-curator': 1, 'is-photo-curator-v2': 1, 'is-photo-curator-v2.1': 2,
-    'studio-workspace': 3, 'tibo-reset-post-generator': 1,
+    'photo-curator-mobile': 1, 'studio-workspace': 3, 'tibo-reset-post-generator': 1,
   };
   for (const [owner, count] of Object.entries(counts)) {
     const ci = check(['examples/README.md', `examples/${owner}/source`]);
@@ -506,6 +506,9 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   assert.deepEqual(curatorV21.commands[1].args, ['-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v']);
   assert.equal(curatorV21.commands[2].command, 'python3');
   assert.deepEqual(curatorV21.commands[2].args, ['-B', 'scripts/run_promise_health.py', '--include-ui']);
+  const mobile = check(['examples/photo-curator-mobile/ios/App/WeekendApp.swift']);
+  assert.equal(mobile.commands[1].command, 'bash');
+  assert.deepEqual(mobile.commands[1].args, ['scripts/accept.sh']);
   const alias = check(['examples/mole-disk-watch/llms.txt', 'examples/is-clean-my-mac/disk_watch.py']);
   assert.equal(alias.recorder.affected, false);
   assert.deepEqual(alias.commands.map(entry => entry.cwd), ['.', 'examples/is-clean-my-mac']);

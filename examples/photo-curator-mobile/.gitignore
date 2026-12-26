@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+.pytest_cache/
+*.py[cod]
+.build/
+xcuserdata/
+DerivedData/
+.state/
+.env*
+*.xcresult/

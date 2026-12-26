@@ -1,0 +1,15 @@
+**
+!backend/
+backend/**
+!backend/jobs.py
+!backend/protocol.py
+!backend/replay.py
+!backend/requirements.txt
+!backend/reviewer.py
+!backend/server.py
+!backend/smoke.py
+!backend/storage.py
+!backend/review_support/
+backend/review_support/**
+!backend/review_support/*.py
+!backend/review_support/SKILL.md

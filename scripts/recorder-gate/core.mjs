@@ -57,7 +57,7 @@ export function changedPaths(raw) {
 }
 const registeredExamples = new Set([
   'agent-workbench', 'ai-cmo-workbench', 'ai-recorder', 'is-clean-my-mac', 'is-penpot-studio', 'is-photo-curator', 'is-photo-curator-v2', 'is-photo-curator-v2.1', 'mole-disk-watch',
-  'double-exposure', 'paper-street', 'studio-workspace', 'tibo-reset-post-generator',
+  'double-exposure', 'paper-street', 'photo-curator-mobile', 'studio-workspace', 'tibo-reset-post-generator',
 ]);
 
 export function exampleScope(paths) {

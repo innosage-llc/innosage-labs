@@ -1,0 +1,157 @@
+import Foundation
+import CryptoKit
+import Security
+
+struct Connection: Codable {
+    let endpoint: Endpoint
+    let token: String
+    let scope: UUID
+
+    static func pair(_ scan: Scan) async throws -> Connection {
+        try scan.check()
+        let api = API(endpoint: scan.endpoint)
+        let data = try await api.send("/v1/pair", method: "POST",
+                                      body: Pair(origin: scan.origin, challenge: scan.challenge))
+        let response = try Wire.decode(Paired.self, data)
+        guard response.mode == scan.mode, response.provider == scan.provider,
+              Wire.opaque(response.token, limit: 256) else { throw Failure.unsafe }
+        return Connection(endpoint: scan.endpoint, token: response.token, scope: UUID())
+    }
+
+    var api: API { API(endpoint: endpoint, token: token) }
+}
+
+private final class PinnedServer: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let url: URL
+    let pin: String
+    init(url: URL, pin: String) {
+        self.url = url
+        self.pin = pin
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    // Bind trust and redirect checks to the individual async byte stream as well as the session.
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        urlSession(session, didReceive: challenge, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host == url.host, space.port == url.port,
+              let trust = space.serverTrust,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+              SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == pin,
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, space.host as CFString)) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
+
+struct API {
+    let endpoint: Endpoint
+    var token: String?
+
+    func send(_ path: String, method: String = "GET", body: (any Encodable)? = nil) async throws -> Data {
+        let base = try endpoint.checkedURL()
+        guard path.hasPrefix("/v1/"), !path.contains(".."), !path.contains("//"),
+              let url = URL(string: endpoint.origin + path), url.host == base.host, url.port == base.port,
+              url.query == nil, url.fragment == nil else { throw Failure.unsafe }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let body {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            let data = try encoder.encode(body)
+            guard data.count <= 5 * 1024 * 1024 else { throw Failure.http(413) }
+            request.httpBody = data
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 45
+        configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+        let delegate = PinnedServer(url: base, pin: endpoint.pin)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            try Task.checkCancellation()
+            let (stream, response) = try await session.bytes(for: request, delegate: delegate)
+            guard let http = response as? HTTPURLResponse, http.url == url else { throw Failure.unsafe }
+            guard (200...299).contains(http.statusCode) else { throw Failure.http(http.statusCode) }
+            guard response.mimeType == "application/json" else { throw Failure.unsafe }
+            var bytes = Data()
+            for try await byte in stream {
+                guard bytes.count < 2 * 1024 * 1024 else { throw Failure.unsafe }
+                bytes.append(byte)
+            }
+            try Task.checkCancellation()
+            return bytes
+        } catch let error as URLError {
+            try Task.checkCancellation()
+            switch error.code {
+            case .cancelled, .serverCertificateUntrusted, .secureConnectionFailed,
+                 .serverCertificateHasBadDate, .userCancelledAuthentication: throw Failure.pin
+            default: throw Failure.disconnected
+            }
+        }
+    }
+
+    func job(_ id: String, route: String = "", body: (any Encodable)? = nil) async throws -> Job {
+        guard UUID(uuidString: id) != nil else { throw Failure.unsafe }
+        let path = body is Create ? "/v1/jobs" : "/v1/jobs/" + id + route
+        return try Wire.decode(Job.self, await send(path, method: body == nil ? "GET" : "POST", body: body))
+    }
+
+    func remove(_ id: String? = nil) async throws {
+        let path = id.map { "/v1/jobs/" + $0 } ?? "/v1/device"
+        let values = try Wire.decode([String: Bool].self, await send(path, method: "DELETE"))
+        guard values == [id == nil ? "revoked" : "deleted": true] else { throw Failure.unsafe }
+    }
+}
+
+enum Keychain {
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "org.example.curator.Weekend.pair",
+        kSecAttrAccount as String: "review",
+        kSecAttrSynchronizable as String: false
+    ]
+    static func read() throws -> Connection? {
+        var search = query
+        search[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        let result = SecItemCopyMatching(search as CFDictionary, &value)
+        if result == errSecItemNotFound { return nil }
+        guard result == errSecSuccess, let data = value as? Data else { throw Failure.storage }
+        return try JSONDecoder().decode(Connection.self, from: data)
+    }
+
+    static func save(_ connection: Connection) throws {
+        var item = query
+        item[kSecValueData as String] = try JSONEncoder().encode(connection)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw Failure.storage }
+    }
+
+    static func clear() throws {
+        let result = SecItemDelete(query as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw Failure.storage }
+    }
+}
