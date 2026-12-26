@@ -1,0 +1,161 @@
+# Verify the weekend
+
+Run all commands below from `examples/photo-curator-mobile` with the
+[demo environment](README.md#try-the-free-demo) active. Use an unchanged
+Labs checkout including v2.1. [Issue #379](https://github.com/innosage-llc/innosage-labs/issues/379)
+tracks reviewed revisions and the separate result on merged main.
+
+## One local gate
+
+Tested tools on Apple silicon include Xcode 27.3, an iOS 27.2 Simulator
+runtime with compact and Pro Max devices, Python 3.14.7, the pinned
+[requirements](backend/requirements.txt), FFmpeg and FFprobe 9, Node 24,
+Chrome and Playwright 1.66.1. Use Docker with Linux containers. The Linux
+smoke uses the [pinned Alpine image](backend/README.md#linux-container-smoke).
+Keep 40 GiB free before each device. Install missing dependencies before
+going offline. A first container build needs public image and package access.
+
+If Playwright is absent, install it in a dedicated directory outside Labs.
+Use Chrome or install Chromium for Playwright.
+
+```sh
+checks="$(mktemp -d)"
+npm install --prefix "$checks" --no-save playwright@1.66.1
+export PLAYWRIGHT_MODULE="$checks/node_modules/playwright"
+```
+
+Choose an unused path on durable private storage. The command also works
+without arguments and creates a unique directory in `~/PhotoCuratorChecks`.
+The [Labs local check](../../scripts/recorder-gate/local-ci.mjs) uses the
+same entry point for this example.
+
+```sh
+bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)"
+```
+
+- The script clears provider credentials for its children. No API key,
+  billed inference, consumer login or real media is needed. Ignore results
+  with a nonzero exit, `dirty: true`, an unexpected revision or a result
+  other than `local automation passed`. A partial `--core-only` run is for
+  development. It omits the native app and v2.1 regression gate.
+- Read `summary.json`, the four comparison JSON files, `desktop-health.json`
+  and each `ios/<size>/` receipt, test count and four walkthrough captures.
+  Compare the revision with `git rev-parse HEAD`. Private Xcode result
+  bundles stay in a separate sibling directory ending in `-private`. Keep
+  them local. Review captures before sharing any evidence.
+- Run in the foreground until teardown. On Macs with the build scratch
+  helper installed, the command enters a lease automatically, joins the
+  parallel regression checks and keeps the simulator lease through capture
+  and shutdown. See [native checks](ios/README.md#native-gates) for the
+  individual invocations. The Docker check removes its own temporary tags.
+- For a failure, use the first failing suite below to isolate the problem.
+  Check installed simulator device types and free space for a provisioning
+  error. Check Docker availability, image cache and package access for a
+  failed build. Never substitute a missing test with a simulated success.
+
+## What the checks establish
+
+| Reproduce | Expected observation |
+| --- | --- |
+| `python -B -m unittest discover -s tests -v` | Pinned inputs, schema and completion mutations, media sanitization, matched SDK comparison, hostile text, forced compaction and phone receipt checks |
+| `python -B -m unittest discover -s backend -v` | Pairing and authorization, media limits, consent, expiry, delete, restart, measured and unknown usage, SDK response validation, timeout and cleanup |
+| `python -B -m backend.smoke` | Real CLI startup, health, QR consumption, accepted preview, restart, export, delete and revoke. The container repeats this with networking disabled. |
+| `python -B -m fixtures.reference` | v2.1 preview generation, original hashes, membership, judgments, coverage and timed highlight |
+| `python -B -m fixtures.trial` | Pinned HTTPS with non-loopback DNS and sockets denied in both Python peers. Counts accepted bytes independently, interrupts an upload, replaces a pick and restarts the server. Includes sound off, sound on and scale. |
+| `python -B -m backend.sdk_smoke` | Official SDK and private App Server, three actual JPEG previews and one requested detail, new thread, scripted Responses stream |
+| `python -B -m fixtures.codex_replay` | Phone-like HTTPS client, actual private SDK, scripted Responses endpoint, four review turns including a crop-capable detail request and a timed clip |
+| `python ios/verify.py --device compact --case small` | Native Release build, Debug tests, generated Photos imports, paired touch journey, relaunch and share sheet on a disposable iPhone |
+| `python ios/verify.py --device large --case scale` | Same checks with 100 photos including the Live Photo and ten videos. Use fresh output paths as documented in the iOS guide. |
+
+From `../is-photo-curator-v2.1`, reproduce the existing regression checks
+with `python3 -B -m unittest discover -s tests -v` and
+`python3 -B scripts/run_promise_health.py --include-ui --include-tier3-dryrun --out "$checks/desktop-health.json" --quiet`.
+The UI checks drive the actual workbench in Chrome. Tier 3 checks the golden
+scorer with known data. It never invokes a model.
+
+## Desktop reference and touch comparison
+
+The [baseline](fixtures/baseline.json) pins the v2.1 skill revision, rubric,
+transcript, synthetic speech and generator. `python -B -m fixtures.weekend
+"$checks/weekend" --case small` materializes the same files with job aliases
+and relative time labels. Use a fresh directory for `scale` or `missing`.
+The sample represents one day of the selected weekend. A separate native
+test covers the local weekend over a daylight-saving transition.
+
+To inspect the desktop visually, use the v2.1 sample command with a new
+output directory. Its output includes a private loopback link. Keep that
+output out of reports.
+
+```sh
+python3 -B ../is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspace.py \
+  sample --mode preview --out "$checks/desktop" --no-open --json
+```
+
+Open that link in a separate local browser session. For example, set
+`PREVIEW_URL` privately, then run `agent-browser --session weekend-review
+open "$PREVIEW_URL"` and `agent-browser --session weekend-review snapshot -i`.
+Use the controls below, then close the named session and stop only that
+sample workbench after verifying its process and workspace. The automated
+reference uses the same CLI preview builder without leaving a server.
+
+| v2.1 sample observation | iPhone equivalent and deliberate differences |
+| --- | --- |
+| The verification summary showed no pending items. Fourteen source files produced eleven eligible items and three events. | Review progress counts verified items including non-picks. A paired still and motion count once. The phone sends no sidecar, screenshot or absolute capture date. Unavailable items produce gaps. |
+| Similar photos showed one burst. Keeping the blurred second take changed the curated count from seven to eight and the kept count from nine to ten. The correction survived reload. | Compare a001 with the blurred a002 and closed-eye a003. Replace a001 with a002. This swaps and locks two decisions, preserving the number of picks. Kill and relaunch to check the lock. |
+| Events and the video lens exposed the brief wave, quiet sunset and birthday sequence. Playback reached the greeting at 4.3 seconds. | Filter by event and scene, inspect all reviewed items or just picks and play the local clip. The replay returns a 2.40–6.60 s birthday range. The desktop visual highlight is 2.45–6.55 s. Both cover 4.20–6.20 s. |
+| The desktop sound view distinguished one dialogue example and two environmental examples. | Local playback preserves sound. Optional server evidence is at most six seconds of PCM per request. The model gets numeric levels only. No automatic transcription or listening claim. |
+| Library and event views retained the changed choice. | The phone keeps the local asset map, supports a separate decision report and uses the native share sheet. The receiving app determines how Live Photo components are handled. |
+
+Compare the six photo and Live Photo picks a001, a004, a005, a007, a008 and
+a009 and coverage of a006, a010 and a011. Preserve the desk pause and quiet
+sunset. The scale case adds repeated takes and has nine photo slots. The
+gate compares the first eleven by alias and checks total verified coverage.
+A script can reproduce these relations exactly. Judge live results by evidence
+and explanation, including any differences. Never require identical wording.
+
+## Development observations
+
+These sample measurements are from local development runs, before merge.
+They vary by host, codec and execution time. See the linked issue for the
+merged revision and its separate simulator numbers. All rows cost USD 0.
+Bytes are accepted media payloads without HTTP, Base64 and TLS overhead.
+SDK attachment counts include resends.
+
+| Path | Reviewed | Client → server bytes | SDK JPEG bytes | Elapsed | Input / output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop replay | 11 | 0 | 0 | 8,497 ms | 0 / 0 |
+| HTTPS fixture | 11 | 288,694 | 0 | 547 ms | 0 / 0 |
+| HTTPS with explicit sound | 11 | 352,694 | 0 | 555 ms | 0 / 0 |
+| HTTPS scale | 110 | 1,214,187 | 0 | 1,258 ms | 0 / 0 |
+| SDK burst with scripted detail | 3 | Direct input | 51,579 | 1,559 ms | 200 / 40 simulated |
+| HTTPS and SDK with scripted responses | 11 | 208,418 | 384,246 | 3,494 ms | 400 / 80 simulated |
+
+The burst and mixed token examples would cost USD 0.000276 and 0.000552
+at the [documented rates](backend/REVIEWER.md#isolation-limits-and-cost).
+The scripted provider is local. These figures give no evidence of real
+provider judgment, billed usage or API compatibility. The optional
+[paid check](backend/REVIEWER.md#explicit-paid-synthetic-check) permits
+up to two requests on the synthetic burst only. Use it solely with explicit
+billing authorization and a dedicated test credential. Inspect the reported
+detail count. No live call or physical device is included in the gate.
+
+## Failures that shaped the checks
+
+- Missing generator and v1 files failed the initial contract run. A false
+  completion, missing citation, duplicated assignment or invalid range
+  still fails after implementation.
+- The [service checks](backend/README.md#verification-record) began with a
+  missing module. They exposed early HTTP resets, stale evidence references
+  and incomplete accounting for rejected verdicts.
+- The [reviewer](backend/REVIEWER.md#local-verification-record) initially
+  failed to import. The first burst integration got HTTP 422 for JPEG comments
+  preserved by Pillow. A fresh encoding now removes metadata and the
+  fixture tests inspect the result. Unauthorized audio requested after
+  visible instructions inside an image fails the job.
+- Compaction first left work pending. The test now waits for the actual
+  App Server compaction item and completed turn, then checks the saved eight
+  decisions and remaining clip request across process boundaries. Only
+  synthetic provider responses reach that test thread.
+- An unregistered example failed the Labs scope check. The new route runs
+  the full command. Missing or mismatched native receipts, empty test suites
+  and skipped desktop promises fail the gate.
