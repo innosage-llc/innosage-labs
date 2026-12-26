@@ -1682,3 +1682,45 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
   .wb-scene-row { grid-template-columns: minmax(0, 1fr); }
   .wb-regroup .wb-dlg-body, .wb-regroup .wb-dlg-foot { padding: 12px; }
 }
+
+/* The header wraps naturally on small screens. The folder status stays under both tabs. */
+#wb-pass:not([hidden]) {
+  flex: 0 0 100%;
+  max-width: 1192px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 12px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-brand-subtle);
+}
+#wb-pass:is([data-state=partial], [data-state=failed], [data-state=reconnecting]) {
+  border-color: var(--border-warning);
+  background: var(--bg-warning-subtle);
+}
+.wb-pass-copy { flex: 1 1 320px; display: grid; gap: 3px; }
+.wb-pass-copy strong { font-size: 16px; }
+.wb-pass-copy span { font-size: 13px; color: var(--text-secondary); }
+.wb-pass-actions { display: flex; gap: 8px; align-items: center; }
+.wb-pass-progress { flex: 0 1 180px; color: var(--bg-brand); font-variant-numeric: tabular-nums; }
+#wb-pass .ac-meter { margin: 6px 0 0; }
+#wb-pass .ac-meter::-webkit-progress-value { transition: none; }
+#wb-pass [hidden] { display: none; }
+.wb-pass-agent { position: relative; width: 98px; height: 54px; }
+#wb-pass .ac-robot { width: 58px; top: -2px; }
+#wb-pass .ac-wave { top: 17px; left: 55px; gap: 2px; scale: 1; }
+#wb-pass .ac-wave i { width: 3px; }
+.wb-pass-agent.still *, body:has(dialog[open]) .wb-pass-agent * { animation: none !important; }
+[data-audio-frozen], .lib-choice:has(:disabled), .lib-all:has(:disabled) { opacity: .5; }
+@media (max-width: 720px) {
+  #wb-pass:not([hidden]) { gap: 6px 12px; padding: 9px 12px; }
+  .wb-pass-copy { flex-basis: 165px; }
+  .wb-pass-progress { flex: 1 0 104px; font-size: 12px; }
+  .wb-pass-actions { margin-left: auto; flex-wrap: wrap; }
+  .wb-footer-inner { gap: 6px; padding: 10px 12px; }
+  body[data-audio-locked] .wb-footer-summary span { display: none; }
+  #wb-pass .wb-btn { padding: 5px 8px; font-size: 12px; }
+}

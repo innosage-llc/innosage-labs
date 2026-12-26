@@ -368,7 +368,9 @@ License: MIT
     return control;
   }
 
+  const folderLocked = () => document.body.hasAttribute('data-audio-locked');
   async function postVideo(action, value, signal) {
+    if (folderLocked()) throw Error('正在分析声音，本文件夹暂时只读。');
     const response = await fetch(base + 'video/' + action, {
       signal,
       method: 'POST',
@@ -1325,7 +1327,7 @@ License: MIT
       choose(a, b, cue);
     }
     surface.onkeydown = event => {
-      if (event.key !== 'Enter' || lock || pointer || timeline.dragging) return;
+      if (folderLocked() || event.key !== 'Enter' || lock || pointer || timeline.dragging) return;
       event.preventDefault();
       if (!selection) {
         const at = Math.max(0, Math.min(round(session.video.currentTime - 3), duration - 6));
@@ -1367,7 +1369,7 @@ License: MIT
       return [a, b];
     }
     surface.onpointermove = e => {
-      if (pointer?.id !== e.pointerId || lock) return;
+      if (folderLocked() || pointer?.id !== e.pointerId || lock) return;
       if (!pointer.drag && Math.abs(e.clientX-pointer.x) < 3) return;
       pointer.drag = true;
       const t = atPointer(e);
@@ -1390,7 +1392,7 @@ License: MIT
         if (prev.drag) clear();
         return;
       }
-      if (range) begin(...range);
+      if (range && !folderLocked()) begin(...range);
       else {
         clear();
         seekPreview(item, preview, timeline, prev.at);
@@ -1671,7 +1673,7 @@ License: MIT
       handle.setAttribute('aria-label', start ? '精选开始时间' : '精选结束时间');
       handle.title = '拖动调整，或用左右方向键调整 0.1 秒';
       handle.onpointerdown = event => {
-        if (saving || drag || !event.isPrimary || event.button !== 0) return;
+        if (folderLocked() || saving || drag || !event.isPrimary || event.button !== 0) return;
         event.preventDefault();
         const pick = picks[index];
         drag = {id:event.pointerId, x:event.clientX, pick, previous:{at:pick.at, end:pick.end}};
@@ -1704,6 +1706,7 @@ License: MIT
         }
       };
       handle.onkeydown = event => {
+        if (folderLocked()) return;
         const step = {ArrowLeft:-1, ArrowRight:1, ArrowDown:-1, ArrowUp:1}[event.key];
         if (!step) return;
         event.preventDefault();
@@ -2109,6 +2112,7 @@ License: MIT
         status.textContent = '请手动复制选中的指令，粘贴到 Codex 并发送。';
       }
     },'primary');
+    copy.dataset.folderWrite = '';
     function updatePrompt() {
       custom.hidden = focus.value !== '自定义要求';
       const goal = custom.hidden ? focus.value : custom.value.trim();
@@ -2157,7 +2161,7 @@ License: MIT
       () => contextJob([item], false), 'video-context-one'));
     if (canAnalyze(item) && analysis.has_audio && !hasSubtitles(item) && !state.speech_ready &&
         !context?.cues?.some(c => c.kind === 'speech') && window.eventSoundSettings) {
-      heading.append(button('声音能力', window.eventSoundSettings, 'video-context-one'));
+      heading.append(button('声音能力', window.eventSoundSettings, 'video-context-one video-settings'));
     }
     if (canAnalyze(item) && context) heading.append(button('请 AI 重新复核',
       () => requestReview(item), 'video-context-one'));

@@ -358,6 +358,11 @@ class _Preview:
                     details=dict(self.report) if self.output else {})
 
 
+def rendering():
+    with _CONDITION:
+        return any(job.active() and not job.error and not job.output for job in _JOBS.values())
+
+
 def start_preview(keys, by_event=False, style='memory', brief='', ticket=''):
     if style not in STYLES:
         raise ValueError('请选择成片风格。')

@@ -8,7 +8,6 @@ import threading
 import time
 
 import curation as cur
-import curation_control
 import journal
 import operations
 import video_context as context
@@ -159,7 +158,8 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         pending_count = 0
         ver_passed = False
 
-    audio_on = bool(curation_control.audio_enabled(HERE))
+    # A later opt-in or local fill does not change what this review covered.
+    audio_on = bool(receipt.get('audio'))
     return {
         'storage_slot': RUNTIME,
         'scope': 'visual_and_sound' if audio_on else 'visual_only',

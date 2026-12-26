@@ -14,7 +14,7 @@
       "label_zh": "1. 本机准备（零 Token）",
       "summary": "Scans the folder on your computer, hashes originals, extracts offline EXIF/QuickTime GPS, pairs Apple Live Photos + .AAE sidecars, and renders numbered contact sheets and video keyframes inside .photo-curator/v2.1/.",
       "summary_zh": "在你的电脑上扫描文件夹、计算原件指纹、离线提取 EXIF/QuickTime GPS、配对实况照片与 .AAE 文件，并在 .photo-curator/v2.1/ 中生成编号拼图与视频关键帧。",
-      "promises": ["PC-01", "PC-02", "PC-05", "PC-11", "PC-13"]
+      "promises": ["PC-01", "PC-02", "PC-05", "PC-11", "PC-13", "PC-14"]
     },
     {
       "id": "guided-batches",

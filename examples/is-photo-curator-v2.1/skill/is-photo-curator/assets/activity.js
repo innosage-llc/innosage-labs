@@ -1,13 +1,5 @@
-// Read-only view of committed milestones. Progress polling owns the clock.
-window.eventActivity = function(root, panel, run='') {
-  const el=(tag,cls='',text='')=>{
-    const node=document.createElement(tag);
-    node.className=cls;
-    node.textContent=text;
-    return node;
-  };
-  const base=location.pathname;
-  const stage=el('section','ac-stage'), art=el('div','ac-art');
+// Use the same listening agent in the analysis stage and the folder's audio strip.
+window.drawDeskAgent = function(art) {
   art.setAttribute('aria-hidden','true');
   art.innerHTML=`<svg class="ac-robot" viewBox="0 0 160 160" aria-hidden="true">
 <ellipse cx="75" cy="146" rx="47" ry="6" fill="#c0d4c3"/>
@@ -22,6 +14,23 @@ window.eventActivity = function(root, panel, run='') {
 <path d="M12 79C4 5 139 5 133 79" fill="none" stroke-width="7"/>
 <rect x="3" y="62" width="18" height="37" rx="9"/><rect x="124" y="62" width="18" height="37" rx="9"/></g>
 <g class="ac-lens"><path d="M102 124l21-28" stroke="#243c30" stroke-width="9" stroke-linecap="round"/><circle cx="132" cy="80" r="23" fill="#c8f4eb70" stroke="#365847" stroke-width="5"/><path d="M119 77q2-9 11-11" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/><circle cx="105" cy="121" r="11" fill="#fff9ea"/></g></g></svg>`;
+  const wave=document.createElement('div');
+  wave.className='ac-wave';
+  for(let i=0;i<9;i++)wave.append(document.createElement('i'));
+  art.append(wave);
+};
+
+// Read-only view of committed milestones. Progress polling owns the clock.
+window.eventActivity = function(root, panel, run='') {
+  const el=(tag,cls='',text='')=>{
+    const node=document.createElement(tag);
+    node.className=cls;
+    node.textContent=text;
+    return node;
+  };
+  const base=location.pathname;
+  const stage=el('section','ac-stage'), art=el('div','ac-art');
+  window.drawDeskAgent(art);
   const print=el('div','ac-print'), action=el('div','ac-message');
   const pulse=el('span','ac-pulse'), message=el('span','','正在读取本机预览…');
   const lastReport=el('small','ac-report');
@@ -30,9 +39,6 @@ window.eventActivity = function(root, panel, run='') {
   action.setAttribute('role','status');
   action.setAttribute('aria-atomic','true');
   action.append(pulse,message);
-  const wave=el('div','ac-wave');
-  for(let i=0;i<9;i++)wave.append(el('i'));
-  art.append(wave);
   const pause=el('button','ac-pause','暂停动效');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let manualPause=false, paused=reduced.matches;

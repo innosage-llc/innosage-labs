@@ -117,7 +117,7 @@ addEventListener('DOMContentLoaded', () => {
     recover: ['恢复重置前的记录', 'Recover interrupted reset'],
   };
 
-  const copy = (label, message) => button(label, async e => {
+  const copy = (label, message, review = false) => button(label, async e => {
     const b = e.currentTarget;
     try {
       await navigator.clipboard.writeText('$is-photo-curator ' + message);
@@ -129,7 +129,7 @@ addEventListener('DOMContentLoaded', () => {
       field.value = '$is-photo-curator ' + message;
       b.replaceWith(field); field.focus(); field.select();
     }
-  }, 'rh-action');
+  }, review ? 'rh-action rh-write' : 'rh-action');
 
   function promptFor() {
     const cmd = '1';
@@ -170,6 +170,10 @@ addEventListener('DOMContentLoaded', () => {
   }
 
   async function act(payload) {
+    if (document.body.hasAttribute('data-audio-locked')) {
+      note.textContent = t('正在分析声音，本文件夹暂时只读。', 'Audio analysis is running. This folder is temporarily read-only.');
+      return;
+    }
     if (busy) return;
     generation++;
     busy = true; note.textContent = '';
@@ -241,7 +245,7 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     const s = current;
-    const ask = action => button(t(...actions[action]), () => act({ op: 'preview', action }), 'rh-action');
+    const ask = action => button(t(...actions[action]), () => act({ op: 'preview', action }), 'rh-action rh-write');
     if (preview) {
       const { action, photos, videos, choices, protected: held, token } = preview;
       const impact = {
@@ -269,7 +273,7 @@ addEventListener('DOMContentLoaded', () => {
     const paragraph = (zh, english) => el('p', t(zh, english));
     const active = s.can_pause || s.phase === 'pausing';
     if (s.can_pause) now.append(button(t('暂停分析', 'Pause analysis'), () => act({ op: 'pause', run: s.run }), 'rh-primary'));
-    if (s.phase === 'paused') now.append(copy(t('复制继续指令', 'Copy resume prompt'), promptFor()));
+    if (s.phase === 'paused') now.append(copy(t('复制继续指令', 'Copy resume prompt'), promptFor(), true));
     if (s.v1_guard) now.append(paragraph(s.v1_guard, s.v1_guard));
 
     function row(id, zh, english, ...children) {
@@ -377,7 +381,7 @@ addEventListener('DOMContentLoaded', () => {
     row('pause', '怎样暂停或继续 AI 分析？', 'How do I pause or resume?',
       paragraph('分析中点击上方「暂停分析」，待状态变为「分析已暂停」后即可切换模型或稍后继续。',
         'Click Pause analysis and wait for confirmation before switching models or resuming later.'),
-      ...(!active ? [copy(t('复制继续指令', 'Copy resume prompt'), promptFor())] : []));
+      ...(!active ? [copy(t('复制继续指令', 'Copy resume prompt'), promptFor(), true)] : []));
     row('reset', '重新开始或撤销重置', 'Start over or undo',
       paragraph('恢复 AI 推荐仅重置照片勾选；重新分析会保留你的手动选择；从头开始会先保存快照再清空本轮选择。',
         'Use AI picks resets photo selections; reassess preserves manual picks; start clean saves a snapshot first.'),
