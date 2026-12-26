@@ -55,6 +55,10 @@ Verify with the [synthetic Apple recording](../test-fixtures/subtitles/recorder-
 
 For example, a new Rename action belongs in each Library. Change the display name once in shared logic. Preserve the recording ID, audio, saved edits and results. Each platform can place the action in its usual menu.
 
+## Isolated experiments (not release behavior)
+
+[Single-phone MCP evidence demo](../android-mcp-demo/README.md) is an Android-only debug experiment with one synthetic fixture. It does not change the shared Send to AI owner, production Android, iOS or Web. Account eligibility, Android tunnel polling and model-visible evidence in stock Android ChatGPT must be verified separately; the manual Send to AI path remains the fallback.
+
 ## Verification and review
 
 1. From `examples/ai-recorder`, run `npm run typecheck` and `npm test`. Give each changed outcome common synthetic examples, including failure and recovery. Check [platform resolution](../platform.test.mjs) and the [mounted action](../../../scripts/recorder-gate/import-test/observe.mjs).
