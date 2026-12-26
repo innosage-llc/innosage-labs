@@ -27,3 +27,12 @@ class Workbench(unittest.TestCase):
 
     def test_selection(self):
         self.check_case('AW-05')
+
+    def test_install(self):
+        self.check_case('AW-06')
+
+    def test_shared(self):
+        self.check_case('AW-07')
+
+    def test_dedicated(self):
+        self.check_case('AW-08')

@@ -11,6 +11,7 @@ InnoSage Labs is a public collection of small tools, agent workflows, and engine
 | Artifact | When it helps | Try / read |
 | --- | --- | --- |
 | **Road Atlas** | Build a private 3D replay from a dashcam and contribute a reviewed view to an invited map | [Live tour](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [Agent prompt](examples/road-atlas/README.md) · [Model a clip](examples/road-atlas/MODEL.md) · [中文](examples/road-atlas/README.zh-CN.md) |
+| **Agent Workbench** | Send one [install prompt](examples/agent-workbench/README.md) to Codex, then use `$agent-workbench` in a native CLI chat | [Install and verify · 中文](examples/agent-workbench/README.md) |
 | **AI CMO Workbench (LAN-only lab)** | Android capture → local Mac Qwen → OpenAI Intake → CMO → XHS review; requires private credentials, **not a hosted web tool** | [Isolated demo source](examples/ai-cmo-workbench/README.md) |
 | **is-clean-my-mac** | Check Mac health, plan safe recovery, monitor disk space and release disposable build output | [Set up with your agent](examples/is-clean-my-mac/README.md) |
 | **Penpot Studio** | Compare designs with your agent, build from a chosen board and check the result | [Try it with Codex](examples/is-penpot-studio/README.md) · [简体中文](examples/is-penpot-studio/README.zh-CN.md) |

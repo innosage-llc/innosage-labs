@@ -12,7 +12,7 @@ This is an **index**, not a mirror. The original project README, code, versions,
 | **Penpot Studio** | Practice design judgment with an agent across apps, PDF layouts and editorial images | [Example and Codex skill](is-penpot-studio/README.md) · [简体中文](is-penpot-studio/README.zh-CN.md) | Includes an offline Recorder exercise. Live design uses the official Penpot AI Kit. |
 | **Photo Curator v2** | Compare similar photos, replay Live Photos and find video highlights | [Get started](is-photo-curator-v2/README.md) · [简体中文](is-photo-curator-v2/README.zh-CN.md) | Recommended for macOS and Windows; does not move originals by default |
 | **Photo Curator v1** *(Maintenance only)* | Finish or undo a folder already started in the old workbench | [Legacy instructions](is-photo-curator/README.md) · [简体中文](is-photo-curator/README.zh-CN.md) | New users should start with [Photo Curator v2](is-photo-curator-v2/README.md) |
-| **Agent Workbench** | Open a browser on the same native Codex conversation and turn selected text into a checklist | [Run locally](agent-workbench/README.md) | macOS, Codex CLI and Node.js. Includes offline promise checks. |
+| **Agent Workbench** | Paste the [install prompt](#agent-workbench) into Codex, then send `$agent-workbench` from any folder | [English and 中文](agent-workbench/README.md) | One native Codex chat in the terminal and browser. macOS and Node.js 22+. |
 | **AI CMO Workbench (private-LAN lab)** | Expo Web/Android + Python single-process WAL + local Qwen + OpenAI CMO | [Isolated runnable example](ai-cmo-workbench/README.md) | Mac Studio/LAN only; APK first, iOS TODO; never commit real recordings/secrets |
 | **Tibo Reset Post Generator** | From Tibo post evidence to a real Chinese poster and caption | [Project and Web quick start](tibo-reset-post-generator/README.md) | Checks reset claims, timestamps and image-output limitations; no bundled third-party assets |
 | **Draft Skills** | Install agent skills for Draft CLI page workflows | [Repository + installation](https://github.com/innosage-llc/draft-skills#readme) | Check the current skill version and CLI compatibility; a skill update does not automatically upgrade your runtime |
@@ -20,6 +20,16 @@ This is an **index**, not a mirror. The original project README, code, versions,
 | **Issue → PR workflow** | Copy a bounded task prompt for a coding agent | [Workflow](../workflows/issue-to-pr/README.md) · [Prompt](../workflows/issue-to-pr/PROMPT.md) | A documentation template, **not** an installed agent or automation service |
 
 [Download both finished vertical posts and their covers, or reproduce the edits](../workflows/fold-and-light-reels/README.md).
+
+## Agent Workbench
+
+Paste into the local Codex CLI once. [English prompt, requirements and verification](agent-workbench/README.md).
+
+~~~text
+请用 Codex 内置的 $skill-installer 从 https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/.agents/skills/agent-workbench 安装 agent-workbench 到当前 $CODEX_HOME/skills（未设置时用默认目录）。若已有同名技能，请停止并告知我，不要覆盖。核对 SKILL.md、scripts 和 web 是否齐全，安装后告诉我如何使用，先不要启动。
+~~~
+
+在任意目录的原生 Codex CLI 中发送 `$agent-workbench`，按提示确认一次授权。需要已登录、启用本地后台服务的 Codex 和 Node.js 22+。
 
 ## What we will add
 

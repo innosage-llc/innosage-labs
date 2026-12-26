@@ -31,6 +31,24 @@
       "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_selection",
       "negative_gates": ["absent selection", "invented selection", "duplicate click"],
       "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-06", "promise": "One installable skill includes its entire runnable workbench.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_install",
+      "negative_gates": ["missing runtime or UI", "overwrite", "repository dependency", "missing CLI or identity"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-07", "promise": "The installed skill joins only the invoking live native thread, even on repeat launch.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_shared",
+      "negative_gates": ["different thread", "inactive caller", "foreign events", "stale access", "lost daemon"],
+      "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-08", "promise": "A separate native CLI and browser require an explicit new-chat choice.",
+      "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_dedicated",
+      "negative_gates": ["silent fallback", "unknown arguments", "failed opener", "inherited chat identity"],
+      "tier": "tier1-deterministic", "status": "implemented"
     }
   ]
 }

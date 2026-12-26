@@ -1,60 +1,67 @@
 # Agent Workbench
 
-Open a second view of **one native Codex CLI thread**. Send a message in either window, then highlight part of a reply in the browser and choose **Make checklist**. The terminal shows the same prompt and result.
+Send one installation prompt to Codex, then open the same native CLI chat in a browser with `$agent-workbench`. Send from either window or select part of a reply and choose **Make checklist**.
 
-## Try it
+## Install once · 一条消息安装
 
-Use a trusted local checkout of Labs on macOS with Node.js 22+, npm, an interactive terminal, a default browser for HTML files and a signed-in [Codex CLI](https://learn.chatgpt.com/docs/cli/reference). Tested with Codex 0.177.4. Check `codex login status` first. In the Labs root, prepare the example once.
+Paste **one** of these prompts into the signed-in local [Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli). Review any one-time download or write approval. No checkout, package manager or setup script is needed.
 
-```sh
-cd examples/agent-workbench
+~~~text
+请用 Codex 内置的 $skill-installer 从 https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/.agents/skills/agent-workbench 安装 agent-workbench 到当前 $CODEX_HOME/skills（未设置时用默认目录）。若已有同名技能，请停止并告知我，不要覆盖。核对 SKILL.md、scripts 和 web 是否齐全，安装后告诉我如何使用，先不要启动。
+~~~
+
+~~~text
+Use the built-in $skill-installer to install agent-workbench from https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/.agents/skills/agent-workbench in this Codex user's skills directory. Stop and tell me if it already exists. Verify SKILL.md, scripts and web, then tell me how to use it without launching yet.
+~~~
+
+The built-in [skill installer](https://learn.chatgpt.com/docs/build-skills) copies [this entire folder](.agents/skills/agent-workbench) to its user skill location (normally `$CODEX_HOME/skills/agent-workbench`, default `~/.codex/skills/agent-workbench`). It refuses an existing destination. Use the next turn. If the skill picker has not refreshed, restart Codex and resume the intended chat.
+
+**Requirements.** A local Mac, a browser that opens HTML files, Node.js 22+, and the native Codex CLI with its shared local daemon. Tested with Codex 0.177.4. Installation needs GitHub access and Python 3 for the installer. Use a trusted working folder and allow the specific local launcher to access the Unix socket, bind loopback and open the browser. A restricted host can block this. Linux desktop launch is experimental. Windows and other agents are unverified.
+
+## Open from any working directory · 在任意工作目录使用
+
+1. In an ordinary primary CLI chat, ask Codex to remember a random word and reply “saved”.
+2. Type `$agent-workbench`, select the skill and send. Review any command approval. Wait for the reply and **Connected** in the browser. Check the thread suffix against the CLI receipt.
+3. Ask the browser for the first word and give it another random word to remember. Check the terminal for both the question and reply. Ask the terminal for the second word and a packing suggestion.
+4. Highlight part of the suggestion in the browser and choose **Make checklist**. Both windows should show one request and the same checklist. Reload the page to reconnect without submitting again.
+
+在任意可信目录的原生 Codex CLI 中，让它先记住一个随机词。下一轮输入 `$agent-workbench`，选中技能并发送，按需确认本次运行。若技能尚未出现，重启 Codex 后恢复原对话。等网页显示 **Connected**，核对会话编号末八位。在网页问第一个词并给出第二个词，回终端问第二个词。选中网页回复中的一句，点 **Make checklist**，两边只应新增一轮。需要 macOS、已登录的 Codex CLI 和 Node.js 22+。
+
+## Reconnect, stop or update
+
+- Send `$agent-workbench` again in the same chat to open another tab and revoke the old one. Send `$agent-workbench stop` to shut down the shared-chat bridge immediately. Closing the tab leaves a five-minute reconnect window. The bridge also stops on daemon loss or thread unload. **Quit alone can leave a loaded chat accessible** during Codex's [inactivity grace period](https://learn.chatgpt.com/docs/app-server). Stop the bridge first. Stay in the paired chat. Changing chats never redirects the tab.
+- If the daemon cannot expose this thread (including `--no-daemon`), check `/daemon`, the CLI version and permissions. The skill can offer to open a **new, empty** native CLI and browser together after you explicitly agree. Review any trust prompt in that terminal. Only the new pair shares messages. Quit that terminal with `/quit` to stop it. No conversation is copied. 如果当前会话无法接入，只有在你明确同意后才会打开新终端和网页。新会话不继承原聊天记录。
+- If the browser fails to connect, check the default HTML opener, retry in the same terminal and wait for confirmation. A missing file means the skill is incomplete. Ask Codex to verify the installed package with its bundled `scripts/open.mjs --check` using Node. This checks files only.
+- To remove or update, stop the workbench first. Ask Codex to show the exact installed directory and check for local changes. After confirming, move just that directory to a backup outside all skill paths. For an update use the installation prompt again and verify before discarding the backup. For removal leave it outside the skill paths. Restart Codex if necessary. No global configuration to undo.
+
+## Scope
+
+The tab can act in this one conversation with your account, model, permissions and inference costs. Keep it private and use trusted prompts. Approve, decline or interrupt in the CLI. This example is for small text chats. It reads submitted messages and final text roughly every 600 ms, omitting tool output, private reasoning, intermediate commentary and attachments. Send from one window at a time. The bridge rejects busy or duplicate submissions and never retries an uncertain send. Check the terminal before resending. Forks, subagents, switching threads and reattaching after a daemon restart are outside this example.
+
+## Developer checks
+
+The installed skill uses only Node built-ins and the local Codex CLI. From a trusted checkout of this example, `npm start` still starts the original dedicated CLI. Invoke the skill there to pair the browser. For **offline regression tests** use Python 3.10+, Chrome and the locked test-only dependencies.
+
+~~~sh
 npm ci --ignore-scripts
-```
-
-Start a workbench-capable native session with one command.
-
-```sh
-npm start
-```
-
-1. In that terminal tell Codex to remember a random word and reply “saved”.
-2. Type `$agent-workbench`, select the skill and submit. Review any command permission prompt in Codex. The skill runs `node open.mjs` and returns after the browser connects. Wait for its reply and **Connected**.
-3. In the browser ask for the word and supply a different word to remember. Check that both the prompt and the answer appear in the terminal.
-4. Ask the terminal for the browser word and a packing suggestion. Both appear in the browser. Highlight part of the suggestion and choose **Make checklist**. Check for one new request and matching checklist in both windows.
-5. Reload the browser to reconnect. Quit this Codex terminal with `/quit` to stop the server and revoke access.
-
-**中文验证**
-
-启动后先在终端让 Codex 记住一个随机词，再输入 `$agent-workbench`，选中并发送。如有提示，确认本次运行 `node open.mjs`。等网页显示 Connected 后，在网页问第一个词并给出第二个词。回终端问第二个词并请它给出出行建议。选中网页回复中的一句，点 **Make checklist**，两边应只新增一轮。
-
-## Scope and recovery
-
-- Start with `npm start` **before** the conversation. This launches the real TUI with `codex --remote` on a dedicated [Codex App Server](https://learn.chatgpt.com/docs/app-server) over a private Unix socket. An arbitrary existing standalone CLI cannot be attached later. The workbench binds the first original thread observed on this server and checks the invoking command's thread ID. Stay in that thread. Switching threads, forks, other providers and resuming after quitting are outside this example.
-- The launcher needs a visible [repository skill](https://learn.chatgpt.com/docs/build-skills), Unix socket access and permission to open a local HTML file. If the skill is unavailable, check the working directory, repository trust and CLI version. If pairing times out, fix browser or sandbox access and invoke the skill again in the same terminal. A new pairing replaces the previous tab's access.
-- Small text conversations only. The browser requests an authoritative `thread/read` snapshot roughly every 600 ms while active. It shows submitted user text and final agent text. Tool output, private reasoning, intermediate commentary, attachments and token-by-token rendering are excluded. The terminal remains the place for tool prompts, approvals and interruption.
-- Messages and selections go to the same Codex account, model and permissions as terminal work, with the same inference costs and possible tool effects. Use only trusted content and keep secrets out of prompts and replies. Anyone who can use the paired tab can act in this thread. This is a single-user local example.
-- Send from one surface at a time. The bridge rejects busy or duplicate browser submissions and never automatically retries an uncertain send. Codex can combine a simultaneous terminal submission with an active turn. If delivery is unclear, check the terminal first. A lost app-server connection fails closed. Browser reconnect only works while the original supervisor and server are alive.
-
-## Offline checks
-
-With the dependencies above, local Google Chrome, Python 3.10+ and the Labs checkout, run this command from the example. No account, API key, Codex process or model request is needed.
-
-```sh
 npm test
-```
+~~~
 
-The [registry](promises/registry.json) maps each ID to a test using the [synthetic thread](fixtures/thread.json). The [Labs promise runner](../is-photo-curator-v2.1/scripts/run_promise_health.py) reports each result. Missing, skipped or misbound checks fail the command. The [local CI dispatcher](../../scripts/recorder-gate/local-ci.mjs) runs a locked offline install and this suite on changes to the example. Prime the local npm cache with the one-time install first.
+The [registry](promises/registry.json) maps IDs to executable tests using a [synthetic thread](fixtures/thread.json). The [Labs promise runner](../is-photo-curator-v2.1/scripts/run_promise_health.py) reports each result. Missing, skipped or misbound checks fail the command. The [local CI dispatcher](../../scripts/recorder-gate/local-ci.mjs) runs an offline install and this suite on changes to the example. Prime the npm cache first.
 
 | Promise | Behavioral check |
 | --- | --- |
-| AW-01 | Exercise the startup command with stand-ins, connect a browser through the real helper process and HTML redirect, reject wrong threads, forged origins, hosts, missing auth and reused pairing codes. |
-| AW-02 | Read terminal messages, ignore private and foreign events, recover from disconnection and reload without duplicates. |
-| AW-03 | Submit through the bound server, reject competing operations and keep an unobserved receipt pending. |
-| AW-04 | Exchange both markers after the helper exits, compare both views and fail closed on mismatched, inaccessible or lost sessions. |
-| AW-05 | Validate the selected substring, double-click the action and check for one turn and its exact reply. |
+| AW-01 | Exercise the original launcher, real helper, HTML redirect and browser. Reject wrong threads, forged origins, hosts, missing auth and reused codes. |
+| AW-02 | Read terminal messages, ignore private and foreign events and recover on reload without duplicates. |
+| AW-03 | Send through the bound server, reject competing operations and keep an unobserved receipt pending. |
+| AW-04 | Exchange both markers after the helper exits. Reject mismatched, inaccessible or lost sessions. |
+| AW-05 | Double-click the selection action and check one turn with its exact reply. |
+| AW-06 | Copy only the installable directory. Check completeness, missing files, missing prerequisites and repeated installation. |
+| AW-07 | Launch the installed copy from an unrelated folder with a synthetic daemon, pair twice, send, reload and revoke. |
+| AW-08 | Require a deliberate new-chat choice, open the dedicated pair and handle a failed desktop launcher. |
 
-The tests exercise the real browser UI, HTTP server and provider adapter against a synthetic WebSocket peer standing in for Codex and the terminal. Run **Try it** separately to verify a live model and native TUI with a new CLI release.
+The tests use real Chrome, the local HTTP server and provider adapter with stand-ins for Codex and desktop openers. Verify the exact GitHub prompt, native CLI and model separately using the steps above in a disposable home.
 
 ## Adapter boundary
 
-`start.mjs` owns the foreground CLI and app-server lifetime. `codex.mjs` observes the original thread, reads public text and issues only scoped `turn/start` requests. `workbench.mjs` accepts a session with a name, identity check, read and send operations. It serves the provider-independent browser on a random IPv4 loopback port with exact Host and Origin checks. A short-lived single-use fragment pairs the tab. Subsequent API calls require a bearer token held in session storage. A send receipt alone adds no message. The next snapshot must contain the turn. There is no session picker or transcript import.
+The [skill](.agents/skills/agent-workbench/SKILL.md) runs its own short-lived launcher. The shared bridge uses the local socket reported by `codex app-server daemon version` and the invoking primary thread ID. The dedicated supervisor observes the native TUI's original thread on its own private server. Both use [App Server](https://learn.chatgpt.com/docs/app-server) reads and scoped `turn/start` calls. No listing, resume, transcript import or terminal automation. The provider-independent browser uses a random IPv4 loopback port, exact Host and Origin checks, a short-lived single-use fragment and a bearer token in session storage. A send receipt alone adds no message. The next snapshot must contain the turn.

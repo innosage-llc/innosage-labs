@@ -11,7 +11,8 @@ from run_promise_health import evaluate_promise_health
 registry = ROOT / 'promises/registry.json'
 cases = json.loads(registry.read_text())['promises']
 expected = {f'AW-{i:02}': 'contracts.Workbench.test_' + name
-            for i, name in enumerate(('launch', 'terminal', 'browser', 'context', 'selection'), 1)}
+            for i, name in enumerate(('launch', 'terminal', 'browser', 'context', 'selection',
+                                         'install', 'shared', 'dedicated'), 1)}
 if len(cases) != len(expected) or {p['id']: p['positive_check'] for p in cases} != expected:
     sys.exit('Missing, duplicate or remapped promise check')
 for case in cases:

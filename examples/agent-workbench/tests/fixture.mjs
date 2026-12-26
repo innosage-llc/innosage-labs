@@ -11,13 +11,13 @@ export async function fakeCodex(socket) {
   const ws = new WebSocketServer({ server })
   server.listen(socket)
   await once(server, 'listening')
-  const thread = { id: f.thread, cwd: process.cwd(), parentThreadId: null, ephemeral: false,
+  const thread = { preview: '', id: f.thread, sessionId: f.thread, originator: 'codex-tui', cwd: process.cwd(), parentThreadId: null, forkedFromId: null, ephemeral: false,
     turns: [], status: { type: 'idle' } }
   const terminal = []
   const starts = []
   const reads = []
-  function notify(method, params) {
-    for (const peer of ws.clients) peer.send(JSON.stringify({ method, params }))
+  function notify(method, params, id) {
+    for (const peer of ws.clients) peer.send(JSON.stringify({ method, params, id }))
   }
   function start() {
     notify('thread/started', { thread })
@@ -38,7 +38,7 @@ export async function fakeCodex(socket) {
     }
     return id
   }
-  const peer = { thread, starts, reads, terminal, append, start,
+  const peer = { thread, starts, reads, terminal, append, start, notify,
     close() { for (const c of ws.clients) c.terminate(); ws.close(); server.close() } }
   ws.on('connection', (_client, request) => {
     if (request.url === '/fixture-tui') start()
@@ -46,13 +46,27 @@ export async function fakeCodex(socket) {
   ws.on('connection', client => client.on('message', data => {
     const { id, method, params } = JSON.parse(data)
     function respond(result) { client.send(JSON.stringify({ id, result })) }
+    assert.ok(method, 'the browser bridge answered a server request')
     if (method === 'initialize') return respond({ userAgent: 'fixture' })
     if (method === 'initialized') return
     assert.equal(params.threadId, f.thread, 'attempted to address a different thread')
+    if (method === 'thread/turns/list') {
+      assert.equal(params.itemsView, 'full')
+      assert.equal(params.sortDirection, 'asc')
+      if (peer.unmaterialized && !thread.turns.length) {
+        const message = 'thread ' + f.thread + ' is not materialized yet; thread/turns/list is unavailable before first user message'
+        return client.send(JSON.stringify({ id, error: { code: -32600, message } }))
+      }
+      // Force pagination whenever a second turn is present.
+      const offset = Number(params.cursor || 0)
+      const nextCursor = thread.turns.length > offset + 1 ? String(offset + 1) : null
+      return respond({ data: thread.turns.slice(offset, offset + 1), nextCursor })
+    }
     if (method === 'thread/read') {
       reads.push(params)
       if (peer.offline) return client.send(JSON.stringify({ id, error: { code: -1, message: f.hidden } }))
-      return respond({ thread: peer.wrong ? { ...thread, id: f.other, turns: [] } : thread })
+      return respond({ thread: { ...thread, id: peer.wrong ? f.other : thread.id,
+        turns: params.includeTurns ? thread.turns : [] } })
     }
     assert.equal(method, 'turn/start', 'forbidden RPC')
     starts.push(params)
