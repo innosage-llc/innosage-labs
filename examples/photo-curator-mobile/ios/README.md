@@ -56,4 +56,6 @@ Only use a trusted server you control. A physical phone needs a reachable privat
 
 ## Verification boundaries
 
+The Sound & transfer sheet reports the provider, measured usage and estimate for the saved review. Its v1 ledger can span a server upgrade and has no per-turn model or effort field. Check the dated server evidence for those settings. This release requests GPT-6 Luna Medium for new live turns. Older GPT-5.4 mini results retain their original rates.
+
 An offline replay is a test of the mobile workflow. Physical camera scanning, hardware-specific codecs, iCloud-only recovery, interactive limited-selection changes, third-party share destinations, VoiceOver interaction and real provider judgment require separate verification. The simulator gates do not establish those outcomes.

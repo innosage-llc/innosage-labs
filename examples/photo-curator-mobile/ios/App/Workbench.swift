@@ -48,16 +48,7 @@ struct Workbench: View {
         }
     }
     private var events: [String] { matches.map(\.event).ordered }
-    private var pairs: [[Decision]] {
-        let photos = matches.filter { review.catalog[$0.id]?.asset.kind != .video }
-        let groups = Dictionary(grouping: photos) { [$0.event, $0.scene] }
-        return photos.compactMap { d in
-            guard let group = groups[[d.event, d.scene]], group.count > 1,
-                  group.first?.id == d.id, group.contains(where: { !$0.pick })
-            else { return nil }
-            return group
-        }
-    }
+    private var pairs: [[Decision]] { review.similarGroups(matching: matches) }
 
     var body: some View {
         Group {

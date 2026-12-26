@@ -227,6 +227,11 @@ struct Job: Codable {
     var picks: [Decision] { decisions.filter(\.pick) }
     var gaps: [Asset] { assets.filter { item in !decisions.contains { $0.asset == item.id } } }
     var running: Bool { status == .waiting || status == .reviewing }
+    // The original v1 ledger stores a provider and aggregate costs, never a
+    // per-turn model. A saved job may span multiple server releases.
+    var auditProvider: String {
+        mode == .live ? "\(provider) · Model and effort not recorded per turn" : provider
+    }
 
     func validate(_ expected: Create, mode: Mode, revision: Int) throws {
         guard id == expected.id, UUID(uuidString: id) != nil, self.mode == mode, provider == mode.provider,

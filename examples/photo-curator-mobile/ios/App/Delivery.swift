@@ -105,11 +105,16 @@ struct Instruction: View {
                                 }
                             }
                             Text("\(comparison.count) of 8 selected").font(.caption)
+                            let room = review.hasRoomForWinner(in: comparison)
+                            if !room {
+                                Text("Nine photos are already kept. Include a current pick or move one to alternatives first.")
+                                    .font(.footnote)
+                            }
                             Primary("Compare selected photos", "viewfinder", "comparePhotos") {
                                 app.sheet = nil
                                 app.act(Action(action: "compare", instruction: text,
                                                revision: job.revision, assets: eligible.map(\.id).filter(comparison.contains)))
-                            }.disabled(text.isEmpty || comparison.count < 2 || text.unicodeScalars.count > 500)
+                            }.disabled(!room || text.isEmpty || comparison.count < 2 || text.unicodeScalars.count > 500)
                         }
                         .onAppear {
                             guard !comparisonSeeded else { return }

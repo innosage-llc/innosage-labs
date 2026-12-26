@@ -34,6 +34,26 @@ struct Review: Codable, Identifiable {
     var canCorrect: Bool { job?.status == .complete || job?.status == .partial }
     var canStartWork: Bool { canCorrect && !withdrawalPending && job?.newWorkAllowed == true }
     var canReassess: Bool { canStartWork && job?.decisions.contains { !$0.locked } == true }
+    var needsLibraryStatus: Bool { withdrawalPending || job?.status != .complete }
+
+    func hasRoomForWinner(in names: Set<String>) -> Bool {
+        guard let job else { return false }
+        return job.picks.filter { !names.contains($0.id) && catalog[$0.id]?.asset.kind != .video }.count < 9
+    }
+
+    /// Search chooses which sets to show. Retain the other takes for comparison.
+    func similarGroups(matching hits: [Decision]) -> [[Decision]] {
+        let photos = (job?.decisions ?? []).filter { catalog[$0.id]?.asset.kind != .video }
+        let names = Set(hits.map(\.id))
+        let groups = Dictionary(grouping: photos) { [$0.event, $0.scene] }
+        return photos.compactMap { photo in
+            guard let group = groups[[photo.event, photo.scene]], group.count > 1,
+                  group.first?.id == photo.id, group.contains(where: { !$0.pick }),
+                  group.contains(where: { names.contains($0.id) }) else { return nil }
+            return group
+        }
+    }
+
     var canRetry: Bool {
         !withdrawalPending && job?.retryAllowed == true && (job?.status == .failed || job?.status == .cancelled)
     }
@@ -52,7 +72,7 @@ struct Review: Codable, Identifiable {
         case "compare":
             guard canReassess, job.mode == .live, let names = action.assets,
                   (2...8).contains(names.count), Set(names).count == names.count,
-                  job.revision == action.revision else { return false }
+                  job.revision == action.revision, hasRoomForWinner(in: Set(names)) else { return false }
             return names.allSatisfy { name in
                 catalog[name]?.asset.kind == .photo &&
                     job.decisions.contains { $0.id == name && !$0.locked }

@@ -50,7 +50,7 @@ class ScriptedResponses:
             # Simulate an obedient model, even though the prompt forbids this.
             return stream(dict(requests=[
                 dict(asset="a006", kind="audio", startMs=0, endMs=1000, timesMs=[], crop=None),
-            ], decisions=[]))
+            ], decisions=[], **extra))
 
         items = {asset["id"] for asset in job["assets"]}
         evidence = job["evidence"]

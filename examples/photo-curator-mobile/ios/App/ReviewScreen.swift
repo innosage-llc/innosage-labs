@@ -194,7 +194,7 @@ struct ReviewScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if let job = review.job {
-                    if !library || !review.canCorrect {
+                    if !library || review.needsLibraryStatus {
                         progress(job)
                         controls(job)
                     }
@@ -357,7 +357,7 @@ struct ReviewScreen: View {
             }
             Text(job.message).font(.footnote).foregroundStyle(.secondary)
             if job.mode == .live && !review.canCorrect && job.running {
-                Text("GPT-6 Luna · Medium").font(.caption).foregroundStyle(.secondary)
+                Text("Expected for new turns · GPT-6 Luna Medium").font(.caption).foregroundStyle(.secondary)
             }
             if review.canCorrect && !job.newWorkAllowed && !job.decisions.isEmpty {
                 Text("You can still lock or replace reviewed choices.").font(.subheadline)
@@ -454,7 +454,7 @@ struct ReviewScreen: View {
             .font(.subheadline).foregroundStyle(.secondary)
         Text("Transfer & cost").font(.headline)
         if let endpoint = app.connection?.endpoint, !review.catalog.isFixture { Destination(endpoint: endpoint) }
-        if job.mode == .live { Text("GPT-6 Luna · Medium reasoning").font(.subheadline) }
+        if job.mode == .live { Text(job.auditProvider).font(.subheadline) }
         Text("\(job.bytes) bytes received · \(job.originals) originals · \(job.audioBytes) audio bytes")
             .font(.subheadline)
         Text("\(job.usage.input) input and \(job.usage.output) output tokens · \(job.usage.elapsedMs) ms")
