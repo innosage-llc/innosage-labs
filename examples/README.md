@@ -23,10 +23,10 @@ This is an **index**, not a mirror. The original project README, code, versions,
 
 ## Agent Workbench
 
-Paste into the local Codex CLI once. [English prompt, requirements and verification](agent-workbench/README.md).
+在本地 Codex CLI 里发送这一句。[English prompt and setup guide](agent-workbench/README.md)
 
 ~~~text
-请用 Codex 内置的 $skill-installer 从 https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/.agents/skills/agent-workbench 安装 agent-workbench 到当前 $CODEX_HOME/skills（未设置时用默认目录）。若已有同名技能，请停止并告知我，不要覆盖。核对 SKILL.md、scripts 和 web 是否齐全，安装后告诉我如何使用，先不要启动。
+请按这份指南安装并验证 Agent Workbench，然后用中文告诉我如何使用。 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/agent-workbench/llm.txt
 ~~~
 
 在任意目录的原生 Codex CLI 中发送 `$agent-workbench`，按提示确认一次授权。需要已登录、启用本地后台服务的 Codex 和 Node.js 22+。

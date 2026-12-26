@@ -9,6 +9,8 @@ Use the absolute path of **this** SKILL.md to locate its sibling `scripts/open.m
 Run it with Node.js 22+ from the caller's unchanged working directory. Quote the
 absolute path. Never search the workspace for an entry point or use a different
 copy. No package installation or configuration changes are needed.
+An installation or verification request alone never authorizes opening a
+browser or starting a conversation.
 
 1. For `$agent-workbench`, run `node "<absolute skill directory>/scripts/open.mjs"` once.
    Request the normal one-time command approval outside the sandbox when needed

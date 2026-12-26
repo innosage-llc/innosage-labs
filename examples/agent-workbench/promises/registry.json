@@ -49,6 +49,12 @@
       "fixture": "fixtures/thread.json", "positive_check": "contracts.Workbench.test_dedicated",
       "negative_gates": ["silent fallback", "unknown arguments", "failed opener", "inherited chat identity"],
       "tier": "tier1-deterministic", "status": "implemented"
+    },
+    {
+      "id": "AW-09", "promise": "One short prompt selects a complete skill from the exact installation guide revision.",
+      "fixture": "fixtures/install.json", "positive_check": "contracts.Workbench.test_guide",
+      "negative_gates": ["installer checklist", "wrong source", "fallback to main", "guide drift", "incomplete or modified skill"],
+      "tier": "tier1-deterministic", "status": "implemented"
     }
   ]
 }

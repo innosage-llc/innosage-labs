@@ -4,17 +4,19 @@ Send one installation prompt to Codex, then open the same native CLI chat in a b
 
 ## Install once · 一条消息安装
 
-Paste **one** of these prompts into the signed-in local [Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli). Review any one-time download or write approval. No checkout, package manager or setup script is needed.
+在已登录的本地 Codex CLI 中发送下面这句话。安装后，在想要同步的对话里发送 `$agent-workbench`。
 
 ~~~text
-请用 Codex 内置的 $skill-installer 从 https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/.agents/skills/agent-workbench 安装 agent-workbench 到当前 $CODEX_HOME/skills（未设置时用默认目录）。若已有同名技能，请停止并告知我，不要覆盖。核对 SKILL.md、scripts 和 web 是否齐全，安装后告诉我如何使用，先不要启动。
+请按这份指南安装并验证 Agent Workbench，然后用中文告诉我如何使用。 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/agent-workbench/llm.txt
 ~~~
+
+Send this message in your local [Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli). Then send `$agent-workbench` in the chat you want to share with the browser.
 
 ~~~text
-Use the built-in $skill-installer to install agent-workbench from https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/.agents/skills/agent-workbench in this Codex user's skills directory. Stop and tell me if it already exists. Verify SKILL.md, scripts and web, then tell me how to use it without launching yet.
+Please follow this guide to install and verify Agent Workbench, then show me how to use it. https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/agent-workbench/llm.txt
 ~~~
 
-The built-in [skill installer](https://learn.chatgpt.com/docs/build-skills) copies [this entire folder](.agents/skills/agent-workbench) to its user skill location (normally `$CODEX_HOME/skills/agent-workbench`, default `~/.codex/skills/agent-workbench`). It refuses an existing destination. Use the next turn. If the skill picker has not refreshed, restart Codex and resume the intended chat.
+Codex may ask for permission to download or install the skill. It checks the whole package and leaves existing copies untouched. Installation alone opens no browser. If the skill picker hasn’t refreshed, restart Codex and resume the intended chat.
 
 **Requirements.** A local Mac, a browser that opens HTML files, Node.js 22+, and the native Codex CLI with its shared local daemon. Tested with Codex 0.177.4. Installation needs GitHub access and Python 3 for the installer. Use a trusted working folder and allow the specific local launcher to access the Unix socket, bind loopback and open the browser. A restricted host can block this. Linux desktop launch is experimental. Windows and other agents are unverified.
 
@@ -59,8 +61,11 @@ The [registry](promises/registry.json) maps IDs to executable tests using a [syn
 | AW-06 | Copy only the installable directory. Check completeness, missing files, missing prerequisites and repeated installation. |
 | AW-07 | Launch the installed copy from an unrelated folder with a synthetic daemon, pair twice, send, reload and revoke. |
 | AW-08 | Require a deliberate new-chat choice, open the dedicated pair and handle a failed desktop launcher. |
+| AW-09 | Check the short prompts, [guide](llm.txt), [source fixtures](fixtures/install.json), pinned installer arguments and all package checksums. |
 
 The tests use real Chrome, the local HTTP server and provider adapter with stand-ins for Codex and desktop openers. Verify the exact GitHub prompt, native CLI and model separately using the steps above in a disposable home.
+
+After changing the skill or [installation guide](llm.txt), review the packaged files, then run `python3 -B scripts/refresh_guide.py` to refresh the checksums and [Photo Curator spelling](llms.txt). For pre-merge verification, use the full PR commit in place of `main` in the raw URL. The guide always uses the supplied revision.
 
 ## Adapter boundary
 

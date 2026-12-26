@@ -36,3 +36,7 @@ class Workbench(unittest.TestCase):
 
     def test_dedicated(self):
         self.check_case('AW-08')
+
+    def test_guide(self):
+        from guide import check_guide
+        check_guide(self)

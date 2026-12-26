@@ -10,7 +10,6 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { f } from './fixture.mjs'
 
 const artifact = '.agents/skills/agent-workbench'
-const url = 'https://github.com/innosage-llc/innosage-labs/tree/main/examples/agent-workbench/' + artifact
 const read = path => readFileSync(path, 'utf8')
 function install({ dir, peer, browser }) {
   const home = dir + '/Codex home'
@@ -57,10 +56,6 @@ function install({ dir, peer, browser }) {
 export const installedCases = {
   async 'AW-06'(ctx) {
     const { root, invoke, redirect } = install(ctx)
-    for (const file of ['README.md', '../README.md']) {
-      const doc = read(file)
-      assert.ok(doc.includes(url) && doc.includes('$skill-installer') && doc.includes('$agent-workbench'))
-    }
     const skill = read(root + '/SKILL.md')
     assert.match(skill, /name: agent-workbench\n/)
     assert.ok(skill.includes('scripts/open.mjs') && !skill.includes('npm start'))
