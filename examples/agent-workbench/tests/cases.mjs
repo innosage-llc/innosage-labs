@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { promisify } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { f, fakeCodex } from './fixture.mjs'
 import { connectCodex } from '../codex.mjs'
@@ -24,6 +25,20 @@ const cases = {
     assert.equal(await post('/state', {}, { host: 'elsewhere.invalid' }), 403)
     assert.equal(await post('/send', { ...message(), threadId: f.other }), 400)
     assert.equal(peer.starts.length, 0)
+    // An already-open tab must not confirm the next invocation. Hold back
+    // the new navigation while the old tab successfully reads its state.
+    const oldKey = key
+    const next = Promise.withResolvers()
+    const navigate = Promise.withResolvers()
+    openPage = async url => { next.resolve(); await navigate.promise; await page.goto(url) }
+    const second = invoke(f.thread)
+    await next.promise
+    assert.equal(await post('/state', {}), 200)
+    assert.equal(await Promise.race([second.then(() => true), delay(80, false)]), false)
+    navigate.resolve()
+    await second
+    assert.equal(await post('/state', {}, { authorization: 'Bearer ' + oldKey }), 403)
+    assert.equal(opened.length, 2)
   },
 
   async 'AW-02'() {
@@ -94,7 +109,7 @@ const cases = {
     await launch()
     const action = button('Make checklist')
     assert.ok(await action.isDisabled())
-    assert.equal(await post('/send', { id: crypto.randomUUID(), selection: 'invented', item: 'aturn-0' }), 400)
+    assert.equal(await post('/send', { id: crypto.randomUUID(), selection: 'invented', item: 'turn-0/aturn-0' }), 400)
     await page.getByText(f.saved, { exact: true }).evaluate((el, text) => {
       const range = new Range()
       const start = el.textContent.indexOf(text)
@@ -119,6 +134,7 @@ const dir = mkdtempSync('/tmp/awb-test-')
 const control = dir + '/launch.sock'
 const peer = await fakeCodex(dir + '/app.sock')
 let browser, page, origin, key, stop, session
+let openPage = url => page.goto(url)
 const opened = []
 const button = name => page.getByRole('button', { name, exact: true })
 const visible = text => page.getByText(text, { exact: true }).waitFor()
@@ -158,7 +174,7 @@ try {
     return url.hostname === '127.0.0.1' ? route.continue() : route.abort()
   })
   session = await connectCodex(dir + '/app.sock')
-  stop = await serve({ session, control, open(url) { opened.push(url); return page.goto(url) } })
+  stop = await serve({ session, control, open(url) { opened.push(url); return openPage(url) } })
   peer.start()
   await cases[id]()
   console.log(id + ' passed')
