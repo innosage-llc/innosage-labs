@@ -142,6 +142,24 @@ class UsageCoverage(unittest.TestCase):
         return dict(scene_separations=[dict(numbers=e['numbers'], reason='Color change.')
                                        for e in task['begin']['pending_checks']['edges']])
 
+    def test_interactive_finish_accepts_original_batch_only_for_local_validation(self):
+        page = self.first_check_page()
+        flags = ('--run', page['run'], '--batch', str(page['task']['number']))
+        path = self.root.parent / 'boundaries.json'
+        path.write_text(json.dumps(self.decisions(page)), encoding='utf-8')
+        self.helper('apply-review', str(path))
+        with self.assertRaises(ValueError):
+            self.submit(page)
+        self.helper('curation-submit', *flags, success=False)
+        tail = json.loads(self.helper('review-checks'))
+        self.assertEqual(tail['remaining_edges'], 1)
+        path.write_text(json.dumps(self.decisions(dict(begin=dict(pending_checks=tail)))), encoding='utf-8')
+        self.helper('apply-review', str(path))
+        events = self.launch('curation-submit', *flags, '--begin-next')
+        self.assertEqual(events['task']['requirement'], 'events')
+        self.assertEqual(self.http.return_value.request.call_count, 1)
+        self.assertTrue(self.curation.load()['usage_record']['external'])
+
     def test_finish_pages_are_separate_paid_checkpoints(self):
         page = self.first_check_page()
         next_page = self.submit(page, self.decisions(page))

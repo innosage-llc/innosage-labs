@@ -98,7 +98,7 @@
       "title_zh": "未完成分组与分界核验直接收尾",
       "rejected": true,
       "state_unchanged": true,
-      "error": "仍有 1 组需核对主体和互动。运行 group-check，按 review.md 用 apply-review 保存 scene_coherence，再检查两份清单。"
+      "error": "请先核对本轮照片及所有相似组。"
     },
     {
       "id": "truncated_speech_clip",

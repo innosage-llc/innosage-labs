@@ -988,10 +988,6 @@ def _save_check_page(state, batch, checks, payload):
         if remaining['groups'] or remaining['edges']:
             control.retire_claim(state)
             return True
-        # The last page can proceed to local validation only. Never publish a
-        # reusable authorization for the empty page.
-        state['claim'] = control.batch_identity('finish', [], {'finish': remaining})
-        state['begun'] = batches.resolve(state, batch, inspect)[-1]
     return False
 
 

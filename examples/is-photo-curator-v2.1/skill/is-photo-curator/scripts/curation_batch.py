@@ -668,7 +668,17 @@ def submit(state, number, path, inspect):
                     supply(row,context_key=fields['context_key'])
 
     if key == 'finish':
-        workflow.finish(guard=guard)
+        # An interactive reviewer saves one or more pages via apply-review, then
+        # uses the original batch number to run local validation. This path never
+        # sends evidence. Measured requests still require the exact page in resolve.
+        def local_finish():
+            pending = inspect(state)
+            checks = pending.get('finish')
+            if (state.get('claimed') != number or not isinstance(checks, dict)
+                    or control.instruction(state)['next_action'].get('requirement') != 'finish'
+                    or checks['groups'] or checks['edges']):
+                raise ValueError('请先核对本轮照片及所有相似组。')
+        workflow.finish(guard=local_finish)
     elif key == 'events':
         with operations.exclusive(vr.HERE):
             guard()
