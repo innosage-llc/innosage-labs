@@ -11,7 +11,15 @@ def size(value):
                           separators=(',', ':')).encode())
 
 
+def valid(counters):
+    return (isinstance(counters, (tuple, list)) and len(counters) == 3
+            and all(type(v) is int and v >= 0 for v in counters)
+            and counters[1] <= counters[0])
+
+
 def score(counters, scope):
+    if not valid(counters):
+        counters = None
     i, c, o = counters if counters is not None else (None, None, None)
     n = scope['eligible']
     unit, factor = 'total', 1
@@ -41,8 +49,7 @@ class Meter:
         """Turn IDs are stable, ordered within a thread. Never add overlapping totals."""
         key = stream, turn
         values = tuple(usage.get(k) for k in FIELDS) if isinstance(usage, dict) else ()
-        if (not values or any(type(v) is not int or v < 0 for v in values)
-                or values[1] > values[0]):
+        if not valid(values):
             self.gap = 'missing or invalid counters'
             return
         if self.modes.setdefault(stream, cumulative) != cumulative:

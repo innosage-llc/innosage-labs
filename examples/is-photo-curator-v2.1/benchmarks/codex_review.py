@@ -10,6 +10,8 @@ import tempfile
 
 MODEL = 'gpt-6-luna'
 EFFORT = 'low'
+
+
 def schema_for(n):
     return dict(type='object', additionalProperties=False, required=['rows'],
                 properties=dict(rows=dict(type='array', minItems=n, maxItems=n,
@@ -45,12 +47,16 @@ def login():
 def parse(output, meter, threads):
     thread, answer, completed, turn = None, '', False, 0
     for line in output.splitlines():
-        event = json.loads(line)
-        kind = event['type']
+        try:
+            event = json.loads(line)
+            kind = event['type']
+        except (ValueError, TypeError, KeyError):
+            meter.gap = 'unreadable telemetry'
+            raise ValueError(meter.gap) from None
         if kind == 'thread.started':
             identifier = event.get('thread_id')
             thread = hashlib.sha256(identifier.encode()).hexdigest() if identifier else None
-            if not thread or thread in threads:
+            if not thread or thread in threads or completed or turn:
                 meter.gap = 'missing or reused thread'
                 raise ValueError(meter.gap)
             threads.add(thread)
@@ -59,7 +65,7 @@ def parse(output, meter, threads):
             if turn > 1:
                 meter.gap = 'unexpected additional turn'
         if kind == 'turn.completed':
-            if not thread:
+            if not thread or turn != 1:
                 meter.gap = 'unattributed completion'
             meter.observe(thread, turn, event.get('usage'))
             completed = True
@@ -110,6 +116,7 @@ def review(runtime, numbers, meter, threads):
                           if key.encode() in errors), 'Codex execution failed')
         raise ValueError(meter.gap)
     rows = json.loads(answer)['rows']
-    if len(rows) * 4 != len(numbers) or not all(re.fullmatch('[SPBEU]{4}', r) for r in rows):
+    if (not isinstance(rows, list) or len(rows) * 4 != len(numbers)
+            or not all(isinstance(r, str) and re.fullmatch('[SPBEU]{4}', r) for r in rows)):
         raise ValueError('invalid assignment coverage')
     return dict(zip(numbers, ''.join(rows)))

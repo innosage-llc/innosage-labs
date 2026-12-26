@@ -23,8 +23,12 @@ def scenario(bank, cases, cache, threads, extra):
         root = Path(folder).resolve() / 'album'
         root.mkdir()
         if cases == ['preview']:
+            _, files, _, scope = albums.fixture(bank, 'preview')
             summary = hero_sample.build_preview_workspace(root, workspace)
-            scope = albums.fixture(bank, 'preview')[3]
+            # The preview adds a launcher alongside the original media.
+            if (summary['originals_total'] != len(files) or not summary['originals_untouched']
+                    or any((root / name).read_bytes() != src.read_bytes() for name, src in files.items())):
+                raise RuntimeError('preview fixture changed')
             return [dict(**scope, case='preview', gap=None, completed=0, missing=0, reused=0,
                          rechecked=0, status='verified',
                          work=dict(calls=0, originals=summary['originals_total']),
@@ -53,9 +57,12 @@ def scenario(bank, cases, cache, threads, extra):
                 albums.materialize({k: v for k, v in files.items() if v != before.get(k)}, root)
                 try:
                     status = review.run(case, extra and case == 'long')
-                except (ValueError, OSError, subprocess.SubprocessError, KeyError, RuntimeError) as exc:
+                except (ValueError, OSError, subprocess.SubprocessError, KeyError, RuntimeError, TypeError) as exc:
                     if threads is None:
                         raise
+                    if not review.meter.counts['calls']:
+                        rows.append(blocked(case, scope, 'before measurement (' + type(exc).__name__ + ')'))
+                        continue
                     status = 'partial'
                     if not review.meter.gap:
                         review.meter.counts['rejected'] += 1

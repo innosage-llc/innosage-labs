@@ -17,6 +17,10 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 | Upgrade safely without losing work | All runtime state stays under one hidden root `.photo-curator/` using nested version slots (`.photo-curator/v2.1/`). Originals never move; legacy v1 flat files, sibling slots, and existing `.photo-curator-v2/` backups stay intact. | Test fresh init, active v1 round guard, inactive flat v1 coexistence, atomic non-destructive `.photo-curator-v2/` adoption, sibling slot isolation, and loud rejection of higher incompatible schema versions. |
 | Get help privately | Diagnostics explain processing gaps without including recordings or dialogue. | Inspect **导出诊断** and compare the report with the coverage panel using the definitions below. |
 
+## Advisory review measurements
+
+The [generated fixture benchmark](../benchmarks/README.md) shows work, coverage and decision quality alongside optional usage comparisons. It replays the same review checks in isolation. Its measurements remain outside the required promise totals.
+
 ## Live analysis activity (PC-13)
 
 During analysis, three dots beside the current action and the robot’s inspection gesture continue between reports, including on a narrow screen. A fixed **14 / 18** can be normal. Only a report can change the count, estimate basis, selected items or media position. Without a reported clip the robot looks around. A filmstrip requires frames from the current item. The moving dots carry no completion estimate.
