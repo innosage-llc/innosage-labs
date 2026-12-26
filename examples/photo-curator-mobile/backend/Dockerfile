@@ -8,5 +8,8 @@ RUN python -m pip install --no-cache-dir --disable-pip-version-check -r backend/
     && python -m pip check \
     && mkdir -m 700 /state && chown 10001:10001 /state
 COPY backend/ ./backend/
+# A private checkout can have mode 0600. Keep the allowlisted code root-owned
+# and readable by the server, independent of the host's umask.
+RUN chmod -R a=rX /app/backend
 USER 10001:10001
 CMD ["python", "-m", "backend.server", "--state", "/state", "--host", "127.0.0.1", "--port", "8743", "--mode", "fixture", "--qr-file", "/state/pair.json"]

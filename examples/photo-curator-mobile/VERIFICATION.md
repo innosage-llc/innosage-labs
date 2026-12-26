@@ -159,6 +159,10 @@ detail count. No live call or physical device is included in the gate.
 - An unregistered example failed the Labs scope check. The new route runs
   the full command. Missing or mismatched native receipts, empty test suites
   and skipped desktop promises fail the gate.
+- A clean checkout made with `umask 077` produced a container whose
+  unprivileged server could not read `backend/smoke.py`. The image now sets
+  read access on the allowlisted server code only. A rebuild from the
+  same private sources passed the isolated smoke as UID 10001.
 - The 480-pixel portrait initially had an identical preview and detail
   on iPhone. The app now requests a 320-pixel preview, keeping up to
   1,280 pixels for authorized detail. The [comparison capture](walkthrough/02-compare.png)
