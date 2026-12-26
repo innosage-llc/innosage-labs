@@ -179,6 +179,11 @@ def status(token):
             return dict(j, folders=list(j['folders']))
 
 
+def active():
+    with _guard:
+        return any(job['active'] for job in _jobs.values())
+
+
 def start(payload):
     keys = payload.get('tiles')
     if (set(payload) != {'tiles', 'by_event'} or type(payload['by_event']) is not bool

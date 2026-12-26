@@ -32,8 +32,10 @@
   const list=el('div','lib-list'), notice=el('p','lib-notice','正在读取已选素材…');
   top.append(heading,search);
   const selected=new Set();
+  const readOnly=()=>document.body.hasAttribute('data-audio-locked');
+  document.addEventListener('folder-access',sync);
   const bar=el('footer','lib-bar'), inner=el('div','lib-inner'), stats=el('div','lib-stats');
-  const tally=el('strong'), detail=el('span','lib-hint'), reset=button('清空','lib-reset',()=>{selected.clear();sync()});
+  const tally=el('strong'), detail=el('span','lib-hint'), reset=button('清空','lib-reset',()=>{if(!readOnly()){selected.clear();sync()}});
   const create=button('一键成片','lib-create',()=>{const choice=selection();if(choice.tiles.length)movie(choice)});
   create.prepend(el('span','lib-star','✦'));create.disabled=true;reset.hidden=true;
   let exporting=false;
@@ -49,7 +51,7 @@
   }
   async function exportChoice(){
     const keys=selection().tiles.map(t=>t.pick_key);
-    if(!keys.length||exporting)return;
+    if(readOnly()||!keys.length||exporting)return;
     exporting=true;sync();
     try{
       const r=await fetch(base+'library-export',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -108,15 +110,17 @@
     if(videos)counts.push(videos+' 段视频');
     tally.textContent=n?'已选 '+counts.join(' · '):'已选 0 项';
     detail.textContent=n?choice.count+' 个事件 · 封面 '+choice.title:'可跨事件选择';
-    create.disabled=!n||exporting;reset.hidden=!n;
-    save.disabled=!n||exporting;
+    create.disabled=save.disabled=!n||exporting||readOnly();
+    reset.disabled=readOnly();reset.hidden=!n;
     if(!exporting)save.textContent='导出精选集';
     for(const box of document.querySelectorAll('.lib-check')){
+      box.disabled=readOnly();
       box.checked=selected.has(box.value);
       box.closest('.lib-item')?.classList.toggle('lib-picked',box.checked);
     }
     for(const box of list.querySelectorAll('.lib-all input')){
       const total=box.groupKeys.length, checked=box.groupKeys.filter(k=>selected.has(k)).length;
+      box.disabled=readOnly();
       box.checked=checked===total;box.indeterminate=checked>0&&checked<total;
       box.nextElementSibling.textContent=box.checked?'取消全选':'全选';
       box.parentElement.querySelector('small').textContent=checked?checked+' / '+total:'';
@@ -126,7 +130,8 @@
     const wrap=el('label',full?'lib-in-view':'lib-choice'), input=el('input','lib-check');
     input.type='checkbox';input.value=tile.pick_key;input.checked=selected.has(tile.pick_key);
     input.setAttribute('aria-label','选择素材 '+tile.label+(tile.video?' '+fmt(tile.at):''));
-    input.onchange=()=>{if(input.checked)selected.add(input.value);else selected.delete(input.value);sync()};
+    input.disabled=readOnly();
+    input.onchange=()=>{if(readOnly())return sync();if(input.checked)selected.add(input.value);else selected.delete(input.value);sync()};
     wrap.append(input);if(full)wrap.append('选择素材');
     return wrap;
   }
@@ -134,7 +139,9 @@
     const wrap=el('label','lib-all'), input=el('input');
     input.type='checkbox';input.groupKeys=tiles.map(t=>t.pick_key);
     wrap.title='选择本事件全部 '+tiles.length+' 项，包含折叠的素材';
+    input.disabled=readOnly();
     input.onchange=()=>{
+      if(readOnly())return sync();
       for(const k of input.groupKeys){if(input.checked)selected.add(k);else selected.delete(k)}
       sync();
     };
@@ -233,6 +240,7 @@
     stage.append(v);v.src=base+tile.play+'#t='+tile.at+','+tile.end;
   }
   function movie(event){
+    if(readOnly())return;
     show('选择成片风格');
     const tiles=event.tiles, clips=tiles.filter(t=>t.video), voices=clips.filter(t=>t.speech);
     const hasSound=clips.some(t=>t.has_audio!==false);
@@ -429,6 +437,7 @@
       stage.replaceChildren(video);video.src=url;video.play().catch(()=>{});
     }
     function choose(style){
+      if(readOnly())return;
       if(planning||brief&&!variants?.[style.id]||variants?.[style.id]?.error)return;
       resetPlayer();active=style;
       title.textContent=style.name+' · '+(variants?.[style.id]?.title||event.title);
@@ -575,7 +584,10 @@
       onCountChange?.(data.total_tiles ?? current.size);
       render(); latest=body;
     }catch(e){if(ticket!==request)return;
-      events=[];latest='';list.replaceChildren();sync();totals.textContent='';notice.hidden=false;
+      if(!readOnly()){
+        events=[];latest='';list.replaceChildren();sync();totals.textContent='';
+      }
+      notice.hidden=false;
       notice.replaceChildren(document.createTextNode(e.message+'　'),button('重试','',()=>load(true)))}
   }
   search.addEventListener('input',render);
@@ -588,12 +600,14 @@
       focus=opts.focus||null;
       onCountChange=opts.onCount||null;
       main.replaceChildren(top,notice,list);
+      sync();
       bar.hidden=false;
       latest='';
       load(true);
       try{const id=sessionStorage.getItem(jobKey);if(/^[0-9a-f]{32}$/.test(id))follow(id)}catch{}
     },
     unmount(){
+      request++;
       mounted=false;
       bar.hidden=true;
       if(dialog.open)dialog.close();

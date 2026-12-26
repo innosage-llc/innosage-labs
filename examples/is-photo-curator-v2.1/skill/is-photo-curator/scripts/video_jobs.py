@@ -25,6 +25,17 @@ def _snapshot(label, row, started, **extra):
     return out
 
 
+def audio_status():
+    """This server owns one folder. A fill keeps its identity through preview and sound."""
+    with _guard:
+        if _job.get('kind') != 'audio-fill':
+            return None
+        row = _job['rows'][_job['phase']]
+        return dict(kind='audio-fill', job=_job['id'], active=_job['active'], phase=_job['phase'],
+                    done=row['done'], total=row['total'], failed=row['failed'],
+                    error=_job.get('error', ''), notice=_job.get('notice', ''))
+
+
 def local_active():
     """A calendar in another tab only needs to know when to attach."""
     with _guard:
@@ -36,7 +47,7 @@ def status():
         if _job.get('active'):
             phase = _job['phase']
             row = _job['rows'][phase]
-            return _snapshot(row['label'], row, _job['started'], job=_job['id'], phase=phase,
+            return _snapshot(row['label'], row, _job['started'], job=_job['id'], kind=_job['kind'], phase=phase,
                              inspecting=_job.get('inspecting'), clip=_job.get('clip'), now=time.time())
         # The CLI writes counts to an atomic snapshot. No new analysis on a GET.
         state = curation.load()
@@ -72,7 +83,8 @@ def status():
             return dict(active=False, error='本轮有素材未能处理，已完成的结果已保留。')
         if _job:
             row = _job['rows'][_job['phase']]
-            return dict(active=False, phase=_job['phase'], done=row['done'], total=row['total'], failed=row['failed'],
+            return dict(active=False, job=_job['id'], kind=_job['kind'], phase=_job['phase'],
+                        done=row['done'], total=row['total'], failed=row['failed'],
                         error=_job.get('error',''), notice=_job.get('notice',''))
         return current
 
@@ -173,7 +185,9 @@ def _worker(audio, display_only=False, fill=False):
                     notice = f'{failed} 条对白未能转写。可在「批量与设置」中重试，视频预览已保留。'
     except BlockingIOError:
         # A separate launcher won the lock. Follow its snapshot instead of restarting.
-        if display_only:
+        if fill:
+            error = '另一个本机任务正在进行，请稍后重试。'
+        elif display_only:
             error = '另一个本机任务正在进行，稍后可继续更新视频预览。'
         else:
             notice = '正在同步本机任务进度。'
@@ -216,7 +230,8 @@ def begin(payload):
 def _start(audio, display_only, fill):
     with _guard:
         _job.clear()
-        _job.update(id=uuid.uuid4().hex, active=True, rows={}, started=time.time())
+        _job.update(id=uuid.uuid4().hex, kind='audio-fill' if fill else 'preview',
+                    active=True, rows={}, started=time.time())
         _report(0, 0, phase='sound' if fill else 'display' if display_only else 'preview')
         try:
             threading.Thread(target=_worker, args=(audio, display_only, fill), daemon=True).start()

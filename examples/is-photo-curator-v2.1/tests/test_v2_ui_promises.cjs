@@ -148,7 +148,7 @@ async function withHero(check) {
   }
 }
 
-module.exports = { withHero };
+module.exports = { withHero, resolvePlaywright, launchBrowser, parseArgs };
 
 if (require.main === module) {
   withHero(async ({ browser, info, captureDir }) => {

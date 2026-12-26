@@ -41,7 +41,7 @@ PROGRESS_VIEW = (None, 0)
 UPGRADE_KEY = secrets.token_hex(16)
 
 STATIC_ASSETS = frozenset({
-    'workbench.css', 'workbench.js', 'sound-panel.js', 'sound-example.wav', 'icon.svg', 'innosage-mark.png',
+    'workbench.css', 'workbench.js', 'audio-pass.js', 'sound-panel.js', 'sound-example.wav', 'icon.svg', 'innosage-mark.png',
     'next-video.css', 'next-video.js',
     'highlights.css', 'highlights.js',
     'activity.css', 'activity.js',
@@ -123,6 +123,8 @@ def build_workbench_payload():
             'errors': data.get('errors', []), 'v1_guard': v1_guard,
         }
 
+    # Snapshot before reading coverage so a terminal job cannot carry pre-commit counts.
+    audio_job = video_jobs.audio_status()
     raw_video_view = video_api().mixed_view(data)
     cleanup_plan = cleanup.plan(data, raw_video_view, include_tidy=False)
     cleanup_plan_tidy = cleanup.plan(data, raw_video_view, include_tidy=True)
@@ -252,6 +254,7 @@ def build_workbench_payload():
         },
         'windows': WINDOWS,
         'audio': audio,
+        'audio_job': audio_job,
         'counts': {
             'all': len(photos) + len(non_screen_videos) + len(other_ids),
             'curatable': len(photos) + len(non_screen_videos),
@@ -445,7 +448,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == base + 'event-run':
             try:
                 import video_jobs
-                return self.respond(200, {'run': journal.event_run(HERE), 'preview': video_jobs.local_active()})
+                return self.respond(200, {'run': journal.event_run(HERE), 'preview': video_jobs.local_active(),
+                                          'audio_job': video_jobs.audio_status()})
             except (OSError, ValueError, TypeError):
                 return self.respond(503, {})
 
@@ -709,15 +713,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.respond(200, dict(info, original=original,
                     strip=base64.b64encode(strip).decode('ascii')))
 
-            if action == 'review-help':
-                import review_help
-                try:
-                    with LOCK:
-                        result = review_help.handle(payload)
-                    return self.respond(200, result)
-                except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
-                    return self.respond(409, dict(error='unfinished' if str(error) == 'unfinished' else 'changed'))
-
             if action == 'diagnostics':
                 import curation_diagnostics
                 if not isinstance(payload.get('events', []), list):
@@ -728,11 +723,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.respond(503, {'error': '暂时无法生成诊断包。'})
                 return self.send_bytes(200, archive, 'application/zip')
 
+            return self._dispatch(action, video_action, payload)
+        except (ValueError, KeyError, RuntimeError, OSError, TypeError, subprocess.SubprocessError) as exc:
+            return self.respond(409, {'error': str(exc)})
+
+    def _dispatch(self, action, video_action, payload):
+        import video_jobs
+        # Serialize acceptance with writes, including requests from other tabs. The worker
+        # does not hold LOCK while decoding, so browsing and progress reads remain available.
+        with LOCK:
+            filling = video_jobs.audio_status()
+            closing_preview = action == 'event-movie' and set(payload) == {'close'}
+            if filling and filling['active'] and action != 'open_folder' and not closing_preview:
+                return self.respond(409, {'error': '正在分析声音，本文件夹暂时只读。'})
+
+            if action == 'review-help':
+                import review_help
+                try:
+                    result = review_help.handle(payload)
+                    return self.respond(200, result)
+                except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
+                    return self.respond(409, dict(error='unfinished' if str(error) == 'unfinished' else 'changed'))
+
             if action != 'open_folder' and journal.event_run(HERE):
                 return self.respond(409, {'error': 'AI 筛选尚未完成核验，当前仅可预览。'})
 
             if action in ('audio-setting', 'audio-fill'):
-                import video_jobs
                 try:
                     if video_jobs.status()['active']:
                         raise ValueError('请等待当前任务结束后再试。')
@@ -740,6 +756,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         curation_control.set_audio(HERE, payload['enabled'])
                         return self.respond(200, payload)
                     if action == 'audio-fill' and not payload:
+                        import event_movie
+                        import library_export
+                        if library_export.active() or event_movie.rendering():
+                            raise ValueError('请等待导出或成片结束后再分析声音。')
                         return self.respond(202, video_jobs.begin_audio())
                     return self.send_error(400)
                 except BlockingIOError:
@@ -794,16 +814,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if video_action is not None:
                 try:
                     if video_action == 'begin':
-                        import video_jobs
                         return self.respond(202, video_jobs.begin(payload))
                     if video_action == 'prepare':
-                        import video_jobs
                         if video_jobs.status()['active']:
                             return self.respond(202, dict(video_api().desk_state(), preparation=video_jobs.status()))
                     return self.respond(200, video_api().desk_state(video_api().update(video_action, payload)))
                 except BlockingIOError:
                     if video_action in ('prepare', 'begin'):
-                        import video_jobs
                         progress = video_jobs.status()
                         if progress['active']:
                             return self.respond(202, progress if video_action == 'begin' else dict(video_api().desk_state(), preparation=progress))
@@ -821,7 +838,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.respond(200, {'path': 'burst-gif/' + identifier})
 
             saving_photo = action in ('live_still', 'selection', 'selection_batch', 'hold', 'live_mode', 'live_mode_all', 'event-seen', 'event-progress', 'event-edit')
-            with LOCK, operations.exclusive(STATE.parent, wait=saving_photo):
+            with operations.exclusive(STATE.parent, wait=saving_photo):
                 data = journal.load(STATE)
                 status = data['status']
                 if action != 'open_folder' and journal.event_run(HERE):
@@ -956,8 +973,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.respond(200, {'saved': True})
 
             return self.respond(409, {'error': '当前状态不可执行此操作。'})
-        except (ValueError, KeyError, RuntimeError, OSError, TypeError, subprocess.SubprocessError) as exc:
-            return self.respond(409, {'error': str(exc)})
 
 
 def start_server(open_browser=True):

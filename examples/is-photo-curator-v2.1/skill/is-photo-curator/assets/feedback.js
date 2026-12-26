@@ -70,7 +70,10 @@
     alertTimer = setTimeout(() => alert.replaceChildren(), 4200);
   }
 
+  const folderLocked = () => document.body.hasAttribute('data-audio-locked');
+  document.addEventListener('folder-access', decorate);
   async function sync(change) {
+    if (change && folderLocked()) return notify('正在分析声音，本文件夹暂时只读。');
     if (pending) return;
     const id = ++requestId;
     pending = !!change;
@@ -123,8 +126,8 @@
     const count = items.filter(t => t.status !== 'resolved').length;
     menu.trigger.textContent = count ? '反馈 · ' + count + ' ▾' : '反馈 ▾';
     inboxBtn.textContent = '查看反馈 Beta' + (count?' · '+count:'');
-    modeBtn.disabled = locked || (!targets.size && !cards().length);
-    if (locked && active) setMode(false);
+    modeBtn.disabled = folderLocked() || locked || (!targets.size && !cards().length);
+    if ((locked || folderLocked()) && active) setMode(false);
     const controls = main.querySelector('.actions button.primary, .video-controls button.primary')?.parentElement;
     lockNote(controls);
     warnMixed();
@@ -271,6 +274,7 @@
     note.required = true;
     const submit = node('button', 'primary', '提交反馈');
     submit.type = 'submit';
+    submit.dataset.folderWrite = '';
     const footer = node('div', 'fb-footer');
     footer.append(button('取消', () => panel.close()), submit);
     form.append(node('strong', 'fb-name', target.name), field, prior, chips, peer, note,
@@ -405,6 +409,7 @@
     if (target) nav.append(button('定位素材', () => locate(target), 'fb-link'));
     side.append(nav);
     const actions = node('div', 'fb-footer');
+    actions.dataset.folderWrite = '';
     if (target && thread.status === 'needs_review') {
       actions.append(button('退回重审', change('reject')), accept);
     } else if (target && ['resolved','blocked'].includes(thread.status)) {

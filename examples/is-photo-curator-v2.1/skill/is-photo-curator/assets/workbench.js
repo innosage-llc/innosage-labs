@@ -11,6 +11,7 @@
 
   // ── State ──
   let model = null;
+  let modelVersion = 0;
   let busy = false;
   let updatingPreviews = false;
   let toastTimer = null;
@@ -52,6 +53,11 @@
     });
     return b;
   };
+  const editBtn = (...args) => {
+    const control = btn(...args);
+    control.dataset.folderWrite = '';
+    return control;
+  };
   const fmtBytes = (bytes) => {
     const n = Number(bytes) || 0;
     if (n < 1024) return n + ' B';
@@ -84,12 +90,16 @@
   function readUrl() {
     const q = new URLSearchParams(location.search);
     ui.tab = q.get('tab') === 'library' ? 'library' : 'curate';
+    if (ui.tab === 'library') {
+      ui.focusLib = q.get('focus') || null;
+      return;
+    }
     ui.group = ['events', 'duplicates', 'time'].includes(q.get('group')) ? q.get('group') : 'events';
     ui.media = ['all', 'photos', 'videos', 'other'].includes(q.get('media')) ? q.get('media') : 'all';
     ui.status = ['all', 'keep', 'discard', 'hold'].includes(q.get('status')) ? q.get('status') : 'all';
     ui.eventKey = q.get('event') || null;
-    ui.focusLib = ui.tab === 'library' ? (q.get('focus') || null) : null;
-    ui.focusItem = ui.tab === 'curate' ? (q.get('focus') || null) : null;
+    ui.focusLib = null;
+    ui.focusItem = q.get('focus') || null;
   }
 
   function writeUrl(push = false) {
@@ -115,6 +125,7 @@
 
   // ── API Helper ──
   async function postJson(endpoint, payload = {}) {
+    if (locked() && endpoint !== 'open_folder') throw Error('正在分析声音，本文件夹暂时只读。');
     if (busy) return null;
     busy = true;
     try {
@@ -122,9 +133,10 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: endpoint === 'audio-fill' ? AbortSignal.timeout(10000) : undefined,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || '操作未保存，请刷新重试。');
+      if (!res.ok) throw Object.assign(Error(data.error || '操作未保存，请刷新重试。'), {rejected:true});
       return data;
     } finally {
       busy = false;
@@ -216,7 +228,7 @@
         if (panel.isConnected) saved();
       } catch (err) { status.textContent = err.message; }
     };
-    if (item.live_still) heading.append(btn('恢复原图', 'wb-btn wb-btn-sm', () => save(null)));
+    if (item.live_still) heading.append(editBtn('恢复原图', 'wb-btn wb-btn-sm', () => save(null)));
     if (!activeLivePair(item)) {
       status.textContent = '动态附件已移除，仅可恢复原图。';
       return;
@@ -267,7 +279,7 @@
     });
     transport.hidden = !video;
 
-    const apply = btn('设为静图', 'wb-btn wb-btn-primary', () => {
+    const apply = editBtn('设为静图', 'wb-btn wb-btn-primary', () => {
       if (frame === loaded && picking && !comparing) return save(frame, motion);
     });
     const compare = btn('对比封面', 'wb-btn wb-btn-sm', () => {
@@ -511,10 +523,9 @@
       const libCount = model.counts?.library_count ?? model.counts?.keep ?? 0;
       libCountEl.textContent = String(libCount);
       const audio = model.audio || {};
-      const label = model.audio ? window.soundPanel.label(audio) : '';
       audioBtn.disabled = !model.audio;
       audioBtn.classList.toggle('is-ready', !!audio.ready);
-      audioBtn.querySelector('.wb-audio-label').textContent = '声音能力' + (label ? ' · ' + label : '');
+      audioBtn.querySelector('.wb-audio-label').textContent = '声音能力';
       document.title = (ui.tab === 'library' ? '精选素材库' : (model.folder || '选片台')) + ' · InnoSage';
     }
   }
@@ -534,7 +545,10 @@
 
     const inner = el('div', 'wb-footer-inner');
     const summary = el('div', 'wb-footer-summary');
-    if (ui.status === 'discard') {
+    if (locked()) {
+      summary.append(el('strong', '', '已保留 ' + (c.keep ?? 0) + ' 项 · 原件未移动'),
+        el('span', '', '可以继续浏览精选素材库，恢复编辑后即可清理、导出和成片。'));
+    } else if (ui.status === 'discard') {
       summary.append(
         el('strong', '', `共 ${discardCount} 项待淘汰（约 ${fmtBytes(discardBytes)}） · 原件未移动`),
         el('span', '', '随时可切换单张保留/淘汰状态，保留的原件永远留在原位。')
@@ -550,7 +564,7 @@
     const cleanLabel = discardCount > 0
       ? `清理 ${discardCount} 项淘汰素材…`
       : '清理淘汰素材…';
-    const cleanBtn = btn(cleanLabel, 'wb-btn', () => openCleanupModal());
+    const cleanBtn = editBtn(cleanLabel, 'wb-btn', () => openCleanupModal());
     if (discardCount === 0 && (cl.screenshot_count || 0) + (cl.screen_video_count || 0) === 0) {
       cleanBtn.disabled = true;
       cleanBtn.title = '当前没有待淘汰或待整理的素材';
@@ -567,12 +581,13 @@
   }
 
   // ── Audio Capability Discovery Modal ──
-  function openAudioModal() {
+  function openAudioModal(resultsOnly = false) {
+    resultsOnly = resultsOnly === true;
     let audio = model?.audio;
     if (!audio || document.querySelector('.wb-audio-dialog')) return;
     const sound = window.soundPanel;
     const dlg = el('dialog', 'wb-dialog wb-audio-dialog');
-    dlg.setAttribute('aria-label', '声音能力');
+    dlg.setAttribute('aria-label', resultsOnly ? '声音线索' : '声音能力');
     const head = el('div', 'wb-dlg-head');
     const title = el('h2');
     title.setAttribute('aria-live', 'polite');
@@ -617,6 +632,7 @@
     });
     let reviewPrompt = false;
     const copy = async (part) => {
+      if (locked() && (part === 'review' || reviewPrompt)) return;
       if (part !== 'current') reviewPrompt = part === 'review';
       if (part === 'review') {
         prompt.value = '请用 is-photo-curator v2 为当前选片台文件夹执行「增量声音复核」。' +
@@ -627,6 +643,7 @@
         await navigator.clipboard.writeText(prompt.value);
         message.textContent = '已复制。粘贴到 Codex 并发送，返回后会自动检查。';
       } catch {
+        details.hidden = false;
         details.open = true;
         prompt.focus();
         prompt.select();
@@ -637,7 +654,11 @@
       btn('复制上方指令', 'wb-btn wb-btn-sm', () => copy('current')),
       el('p', '', '安装不会自动分析素材或更改文件夹设置。关闭分析后仍可回放和搜索已有结果。'),
       recheck);
-    body.append(intro, actions, hint, message, findings, details, report, folder);
+    if (resultsOnly) {
+      details.hidden = true;
+      body.append(findings, report, actions, hint, message, details);
+      report.open = true;
+    } else body.append(intro, actions, hint, message, findings, details, report, folder);
     dlg.append(head, body);
     document.body.append(dlg);
 
@@ -649,16 +670,12 @@
       render();
       window.scrollTo(0, 0);
     }
-    async function fill(e) {
-      e.currentTarget.disabled = true;
+    async function fill() {
+      if (saving || starting || locked()) return;
       saving = toggle.disabled = true;
       version++;
-      try {
-        const job = await postJson('audio-fill');
-        if (!job) throw Error('正在保存，请稍后重试。');
-        dlg.close();
-        updateVideoPreviews(job);
-      } catch (err) { saving = false; message.textContent = err.message; draw(); }
+      try { await startAudio(dlg); }
+      finally { saving = false; if (dlg.open) draw(); }
     }
     function draw() {
       const a = audio;
@@ -674,9 +691,11 @@
       const focus = document.activeElement;
       const inReport = report.contains(focus);
       const restore = actions.contains(focus) || config.contains(focus) || inReport || findings.contains(focus);
-      title.textContent = '声音能力' + (plan.status ? ' · ' + plan.status : '');
+      title.textContent = resultsOnly ? '声音线索' : '声音能力' + (plan.status ? ' · ' + plan.status : '');
       toggle.checked = a.enabled;
-      toggle.disabled = !!(saving || model.curating || updatingPreviews || model.video?.preparation?.active);
+      const prep = model.video?.preparation;
+      toggle.disabled = !!(locked() || starting || saving || model.curating || updatingPreviews ||
+        (prep?.active && prep.kind !== 'audio-fill'));
       actions.replaceChildren();
       let primary = false;
       const offer = (text, run, promote = true) => {
@@ -685,7 +704,9 @@
         primary ||= prominent;
       };
       hint.textContent = '';
-      if (waiting) {
+      if (locked()) {
+        hint.textContent = uncertain ? '正在确认分析进度，暂时只读。' : '正在分析声音，本文件夹暂时只读。分析结束后自动恢复编辑。';
+      } else if (waiting && !resultsOnly) {
         const phases = {installing:'正在安装', verifying:'正在验证'};
         const channel = [a.speech_status, a.ambient_status].map((phase,i) =>
           phases[phase] ? phases[phase] + (i ? '环境声识别' : '对白识别') : '').filter(Boolean);
@@ -693,20 +714,19 @@
         if (a.speech_ready) channel.push('对白已可用');
         actions.append(el('strong', 'wb-sound-progress', channel.join(' · ')));
         hint.textContent = plan.hint;
-      } else if (!a.ready) {
+      } else if (!a.ready && !resultsOnly) {
         offer(plan.copyLabel, () => copy());
         hint.textContent = plan.hint;
       }
-      if (!waiting && pending && a.enabled && !toggle.disabled) {
+      if (!resultsOnly && !refreshing && !waiting && pending && a.enabled && !toggle.disabled) {
         offer('补充声音分析 · ' + pending + ' 项', fill);
-        if (a.ready) hint.textContent = '只补充缺失的声音线索，保留已有选择和字幕。';
+        hint.textContent = '保留已有选片和字幕。分析期间可浏览和播放，本文件夹暂时不能编辑。';
       }
       findings.replaceChildren();
       const link = (text, key) => findings.append(btn(text, 'wb-sound-link', () => browse('sound_' + key)));
-      if (awaiting && a.enabled && !toggle.disabled && !waiting && (!pending || sum('failed'))) {
-        offer('复制增量复核指令给 Codex', () => copy('review'));
-        if (a.ready) hint.textContent = pending ? '先补充缺失的线索，再交给 Codex 复核。已有选择和字幕会保留。' :
-          '粘贴到 Codex 复核新线索，仅生成建议。完成后刷新选片台。';
+      if (awaiting && a.enabled && !toggle.disabled && !refreshing && (!pending || sum('failed') || resultsOnly)) {
+        offer('复制复核指令', () => copy('review'));
+        hint.textContent = '可选 · 让 AI 复核这 ' + awaiting + ' 项。将指令粘贴到 Codex 并发送后才会开始复核，只生成建议。';
       }
       if (results) {
         link('有声音线索 · ' + sum('assets') + ' 项', 'any');
@@ -717,7 +737,7 @@
         if (sum('cited')) link('AI 已引用 ' + sum('cited') + ' 项', 'cited');
       }
       if (sum('failed')) link('查看失败原因 · ' + sum('failed') + ' 项', 'failed');
-      if (a.ready && !actions.children.length) {
+      if (!locked() && !resultsOnly && a.ready && !actions.children.length) {
         hint.textContent = !total ? '此文件夹暂无视频或实况照片。' : toggle.disabled ? '当前任务结束后可继续。' :
           !a.enabled ? '开启本文件夹声音分析后，可以补充声音线索。' :
           results ? '点击下方结果，回听对应的原声。' : '暂无可补充的声音线索。';
@@ -741,7 +761,8 @@
           if (!ready) config.append(btn('仅复制' + part + '安装指令', 'wb-btn wb-btn-sm', () => copy(part)));
         }
       }
-      if (!a.enabled || !awaiting) reviewPrompt = false;
+      if (locked() || !a.enabled || !awaiting) reviewPrompt = false;
+      if (resultsOnly && !reviewPrompt) details.hidden = true;
       if (!reviewPrompt) prompt.value = plan.prompt();
       report.hidden = !hasReport;
       report.replaceChildren(el('summary', '', results ? '已找到 ' + results + ' 条声音线索' : '查看分析结果'));
@@ -765,12 +786,13 @@
         if (!data) throw Error('正在保存，请稍后重试。');
         audio.enabled = data.enabled;
         changed = true;
+        syncPass();
         message.textContent = data.enabled ? '' : '已关闭，已有结果保留。';
       } catch (err) { message.textContent = err.message; }
       finally { saving = false; draw(); if (!dlg.open) load(true); }
     };
     async function check(manual = false) {
-      if (checking || saving || !dlg.open || document.hidden) return;
+      if (checking || saving || locked() || refreshing || !dlg.open || document.hidden) return;
       const current = version;
       checking = recheck.disabled = true;
       try {
@@ -782,8 +804,9 @@
           if (!data.ok) throw Error();
           const freshModel = await data.json();
           const next = freshModel.audio;
-          if (!next || current !== version || !dlg.open) return;
+          if (!next || current !== version || !dlg.open || locked() || refreshing) return;
           model = freshModel;
+          syncPass();
           audio = next;
           changed = true;
           syncHeader();
@@ -793,16 +816,24 @@
       } catch { message.textContent = '暂时无法检查。请重试，或让 Codex 重新打开选片台。'; }
       finally { checking = recheck.disabled = false; }
     }
+    const refresh = () => {
+      if (!dlg.open) return;
+      version++;
+      audio = model.audio;
+      draw();
+    };
+    document.addEventListener('audio-result', refresh);
     const returned = () => check('return');
     window.addEventListener('focus', returned);
     document.addEventListener('visibilitychange', returned);
     dlg.onclose = () => {
       clearInterval(timer);
+      document.removeEventListener('audio-result', refresh);
       demo.dispose();
       window.removeEventListener('focus', returned);
       document.removeEventListener('visibilitychange', returned);
       dlg.remove();
-      if (changed && !updatingPreviews) load(true);
+      if (changed && !updatingPreviews && !locked() && !refreshing && !starting) load(true);
     };
     draw();
     dlg.showModal();
@@ -927,7 +958,7 @@
 
     const foot = el('div', 'wb-dlg-foot');
     const cancelBtn = btn('取消', 'wb-btn wb-btn-subtle', () => dlg.close());
-    const confirmBtn = btn('', 'wb-btn wb-btn-primary', async () => {
+    const confirmBtn = editBtn('', 'wb-btn wb-btn-primary', async () => {
       confirmBtn.disabled = true;
       errBox.hidden = true;
       confirmBtn.textContent = '正在执行清理…';
@@ -1296,7 +1327,7 @@
         navLeft.setAttribute('aria-label', '保留方式');
         for (const [value, label] of [['complete', '完整实况'], ['static', '仅留静图']]) {
           const active = (item.live_mode || 'complete') === value;
-          const choice = btn((active ? '✓ ' : '') + label, 'wb-btn wb-btn-sm', async () => {
+          const choice = editBtn((active ? '✓ ' : '') + label, 'wb-btn wb-btn-sm', async () => {
             if (active) return;
             await postJson('live_mode', {id: item.id, value});
             await load(true);
@@ -1312,17 +1343,17 @@
       }
       const decRight = el('div', 'wb-event-actions');
       decRight.append(
-        btn(st === 'keep' ? '✓ 已保留' : '保留', 'wb-btn wb-btn-sm' + (st === 'keep' ? ' wb-btn-primary' : ''), async () => {
+        editBtn(st === 'keep' ? '✓ 已保留' : '保留', 'wb-btn wb-btn-sm' + (st === 'keep' ? ' wb-btn-primary' : ''), async () => {
           await postJson('selection', { id: item.id, selection: true });
           await load(true);
           drawDetails();
         }),
-        btn(st === 'discard' ? '✕ 待淘汰' : '淘汰', 'wb-btn wb-btn-sm' + (st === 'discard' ? ' wb-btn-warn' : ''), async () => {
+        editBtn(st === 'discard' ? '✕ 待淘汰' : '淘汰', 'wb-btn wb-btn-sm' + (st === 'discard' ? ' wb-btn-warn' : ''), async () => {
           await postJson('selection', { id: item.id, selection: false });
           await load(true);
           drawDetails();
         }),
-        btn(st === 'hold' ? '取消待复核' : '标为待复核', 'wb-btn wb-btn-sm', async () => {
+        editBtn(st === 'hold' ? '取消待复核' : '标为待复核', 'wb-btn wb-btn-sm', async () => {
           await postJson('hold', { id: item.id, hold: st !== 'hold' });
           await load(true);
           drawDetails();
@@ -1451,7 +1482,7 @@
         await load(true);
       }));
     }
-    btns.append(btn(st === 'hold' ? '已待复核' : '标为待复核', 'wb-mini-btn' + (st === 'hold' ? ' is-active' : ''), async () => {
+    btns.append(editBtn(st === 'hold' ? '已待复核' : '标为待复核', 'wb-mini-btn' + (st === 'hold' ? ' is-active' : ''), async () => {
       await postJson('hold', { id: item.id, hold: st !== 'hold' });
       await load(true);
     }));
@@ -1523,7 +1554,7 @@
         ? `已通过核验 · 待办 ${vState.pending_count ?? 0}`
         : (vState.status === 'in_progress' ? '核验进行中' : '部分已复核');
       const badge = el('span', 'wb-verify-badge' + (vState.passed ? ' is-passed' : ''), badgeText);
-      const title = el('strong', 'wb-verify-title', '本轮核验摘要');
+      const title = el('strong', 'wb-verify-title', locked() ? '已有选片核验' : '本轮核验摘要');
       const quick = el(
         'span',
         'wb-verify-meta',
@@ -1670,7 +1701,7 @@
     searchInput.value = ui.search;
     searchInput.addEventListener('input', () => {
       ui.search = searchInput.value;
-      renderContent(maps);
+      renderContent(itemMaps());
     });
     tools.append(searchInput);
 
@@ -1721,7 +1752,7 @@
 
     batchMenu.panel.append(
       el('div', 'wb-menu-label', '批量选择'),
-      btn('将当前筛选照片全部保留', '', async () => {
+      editBtn('将当前筛选照片全部保留', '', async () => {
         const ids = visiblePhotoIds();
         if (!ids.length) return showToast('当前没有可批量操作的照片。');
         batchMenu.close();
@@ -1729,7 +1760,7 @@
         await load(true);
         showToast(`已将 ${ids.length} 张照片设为保留。`);
       }),
-      btn('将当前筛选照片全部淘汰', '', async () => {
+      editBtn('将当前筛选照片全部淘汰', '', async () => {
         const ids = visiblePhotoIds();
         if (!ids.length) return showToast('当前没有可批量操作的照片。');
         batchMenu.close();
@@ -1737,7 +1768,7 @@
         await load(true);
         showToast(`已将 ${ids.length} 张照片标为待淘汰。`);
       }),
-      btn('恢复全部照片为 AI 推荐', '', async () => {
+      editBtn('恢复全部照片为 AI 推荐', '', async () => {
         batchMenu.close();
         await postJson('reset', {});
         await load(true);
@@ -1749,13 +1780,13 @@
       batchMenu.panel.append(
         el('div', 'wb-menu-sep'),
         el('div', 'wb-menu-label', '实况照片模式'),
-        btn('全部实况保留完整动态', '', async () => {
+        editBtn('全部实况保留完整动态', '', async () => {
           batchMenu.close();
           await postJson('live_mode_all', { value: 'complete' });
           await load(true);
           showToast('已将全部实况照片设为保留完整动态。');
         }),
-        btn('全部实况仅留静态图（省空间）', '', async () => {
+        editBtn('全部实况仅留静态图（省空间）', '', async () => {
           batchMenu.close();
           await postJson('live_mode_all', { value: 'static' });
           await load(true);
@@ -1768,7 +1799,7 @@
     const curStrength = model.analysis?.desired_strength || 'smart';
     batchMenu.panel.append(el('div', 'wb-menu-sep'), el('div', 'wb-menu-label', '筛选标准偏好'));
     for (const [val, label] of [['light', '宽松（少淘汰）'], ['smart', '智能平衡（默认）'], ['strict', '严格（只留精选）']]) {
-      batchMenu.panel.append(btn((curStrength === val ? '✓ ' : '') + label, '', async () => {
+      batchMenu.panel.append(editBtn((curStrength === val ? '✓ ' : '') + label, '', async () => {
         batchMenu.close();
         await postJson('strength', { value: val });
         await load(true);
@@ -1779,7 +1810,7 @@
     batchMenu.panel.append(el('div', 'wb-menu-sep'), el('div', 'wb-menu-label', '工具与目录'));
     if (model.video?.status === 'unprepared') batchMenu.panel.append(...previewButtons(() => batchMenu.close()));
     const audioTools = window.eventVideo?.audioTools();
-    const command = (label, run) => batchMenu.panel.append(btn(label, '', () => {
+    const command = (label, run) => batchMenu.panel.append((run === openAudioModal ? btn : editBtn)(label, '', () => {
       batchMenu.close();
       return run();
     }));
@@ -1793,7 +1824,7 @@
     if (cl.undo?.available) {
       batchMenu.panel.append(
         el('div', 'wb-menu-sep'),
-        btn(`撤销上次清理（恢复 ${cl.undo.restorable_count} 个文件）`, '', () => {
+        editBtn(`撤销上次清理（恢复 ${cl.undo.restorable_count} 个文件）`, '', () => {
           batchMenu.close();
           runUndoCleanup();
         })
@@ -1845,17 +1876,17 @@
       el('h1', 'wb-folder-title', ev.title),
       el('span', 'wb-reassure', `${fmtDay(ev.day)} · ${(ev.start || '').slice(0, 5)}–${(ev.end || '').slice(0, 5)}`)
     );
-    const seenBtn = btn(ev.seen ? '已查看 ✓' : '标为已查看',
+    const seenBtn = editBtn(ev.seen ? '已查看 ✓' : '标为已查看',
       'wb-seen-toggle' + (ev.seen ? ' is-seen' : ''), async () => {
         await postJson('event-seen', { key: ev.key, seen: !ev.seen });
         await load(true);
       });
     left.append(seenBtn);
     if (model.grouping?.editable && !ev.clips_only) {
-      left.append(btn('调整事件', 'wb-btn wb-btn-sm', () => editGrouping(ev, maps)));
+      left.append(editBtn('调整事件', 'wb-btn wb-btn-sm', () => editGrouping(ev, maps)));
     }
     if (model.grouping?.undo) {
-      left.append(btn('撤销上次分组', 'wb-btn wb-btn-sm', () => saveGrouping({action:'undo', token:model.token})));
+      left.append(editBtn('撤销上次分组', 'wb-btn wb-btn-sm', () => saveGrouping({action:'undo', token:model.token})));
     }
     r1.append(left);
 
@@ -1916,13 +1947,13 @@
 
     const evMenu = window.deskMenu('本事件批量');
     evMenu.panel.append(
-      btn('本事件照片全部保留', '', async () => {
+      editBtn('本事件照片全部保留', '', async () => {
         if (!evPhotos.length) return;
         evMenu.close();
         await postJson('selection_batch', { ids: evPhotos.map(p => p.id), selection: true });
         await load(true);
       }),
-      btn('本事件照片全部淘汰', '', async () => {
+      editBtn('本事件照片全部淘汰', '', async () => {
         if (!evPhotos.length) return;
         evMenu.close();
         await postJson('selection_batch', { ids: evPhotos.map(p => p.id), selection: false });
@@ -2072,7 +2103,7 @@
     title.placeholder = '新事件名';
     title.setAttribute('aria-label', '新事件名');
     const selected = new Set();
-    const all = btn('全选', 'wb-btn wb-btn-sm', () => {
+    const all = editBtn('全选', 'wb-btn wb-btn-sm', () => {
       const check = selected.size !== ids.length;
       for (const input of body.querySelectorAll('input[type=checkbox]')) {
         input.checked = check;
@@ -2084,7 +2115,7 @@
     const foot = el('div', 'wb-dlg-foot');
     const message = el('span', 'wb-reassure');
     message.setAttribute('role', 'status');
-    const apply = btn('移动', 'wb-btn wb-btn-primary', async () => {
+    const apply = editBtn('移动', 'wb-btn wb-btn-primary', async () => {
       const action = ['split','daily'].includes(dest.value) ? dest.value : selected.size === ids.length ? 'merge' : 'move';
       try {
         await saveGrouping({action, token, source:ev.key, target:dest.value, title:title.value, ids:[...selected]}, dialog);
@@ -2280,7 +2311,7 @@
         const card = el('div', 'wb-group-card');
         const head = el('div', 'wb-group-head');
         head.append(el('h3', '', `关联短片 · ${sc.title || basename(shortItem.path)}`));
-        head.append(btn('标为独立视频', 'wb-btn wb-btn-sm', async () => {
+        head.append(editBtn('标为独立视频', 'wb-btn wb-btn-sm', async () => {
           await postJson('video_kind', { id: shortItem.id, independent: true });
           await load(true);
           showToast('已标为独立视频。');
@@ -2331,17 +2362,17 @@
             const ids = scenePhotos.map(p => p.id);
             const burst = (model.bursts || []).find(b => (b.ids || []).some(id => ids.includes(id)));
             if (burst) {
-              right.append(btn('下载连拍 GIF', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+              right.append(editBtn('下载连拍 GIF', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
                 const res = await postJson('burst_export', { id: burst.id });
                 if (res?.path) window.open(base + res.path, '_blank');
               }));
             }
             right.append(
-              btn('本组全保留', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+              editBtn('本组全保留', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
                 await postJson('selection_batch', { ids, selection: true });
                 await load(true);
               }),
-              btn('本组全淘汰', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+              editBtn('本组全淘汰', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
                 await postJson('selection_batch', { ids, selection: false });
                 await load(true);
               })
@@ -2476,17 +2507,17 @@
 
         const right = el('div', 'wb-group-actions');
         if (grp.burst_id) {
-          right.append(btn('下载连拍 GIF', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+          right.append(editBtn('下载连拍 GIF', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
             const res = await postJson('burst_export', { id: grp.burst_id });
             if (res?.path) window.open(base + res.path, '_blank');
           }));
         }
         right.append(
-          btn('本组全保留', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+          editBtn('本组全保留', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
             await postJson('selection_batch', { ids: grp.ids, selection: true });
             await load(true);
           }),
-          btn('本组全淘汰', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
+          editBtn('本组全淘汰', 'wb-btn wb-btn-sm wb-btn-subtle', async () => {
             await postJson('selection_batch', { ids: grp.ids, selection: false });
             await load(true);
           })
@@ -2622,7 +2653,7 @@
 
         const acts = el('div', 'wb-other-actions');
         if (hasStream) {
-          acts.append(btn('标为独立视频', 'wb-btn wb-btn-sm wb-btn-primary', async () => {
+          acts.append(editBtn('标为独立视频', 'wb-btn wb-btn-sm wb-btn-primary', async () => {
             await postJson('video_kind', { id, independent: true });
             await load(true);
             showToast(`已将「${basename(item.path)}」标为独立视频。`);
@@ -2634,6 +2665,7 @@
         if (model.can_assign && day && model.clip_holds?.[id]) {
           const sameDayEvents = (model.events || []).filter(e => e.day === day);
           const sel = el('select');
+          sel.dataset.folderWrite = '';
           sel.setAttribute('aria-label', '设置事件归属');
           sel.add(new Option('设置事件归属…', ''));
           for (const ev of sameDayEvents) sel.add(new Option(`归入：${ev.title}`, 'link:' + ev.key));
@@ -2774,6 +2806,7 @@
   // ── Full Render ──
   function render() {
     syncHeader();
+    syncPass();
     renderFooter();
     if (!model) return;
 
@@ -2852,12 +2885,15 @@
     renderContent(maps);
   }
 
+  const tabScroll = {curate:0, library:0};
   function switchTab(nextTab, focusEventKey = null) {
+    tabScroll[ui.tab] = scrollY;
     ui.tab = nextTab;
     ui.focusLib = nextTab === 'library' ? focusEventKey : null;
     writeUrl(true);
     render();
-    window.scrollTo({ top: 0 });
+    requestAnimationFrame(() => window.scrollTo(0, focusEventKey ? 0 : tabScroll[nextTab]));
+    watchRun();
   }
 
   function followCurating(run) {
@@ -2868,7 +2904,7 @@
   }
 
   function previewButtons(close = () => {}) {
-    const make = (label, audio) => btn(label, 'wb-btn wb-btn-sm', async () => {
+    const make = (label, audio) => editBtn(label, 'wb-btn wb-btn-sm', async () => {
       close();
       const request = {revision:model.video.revision, audio};
       if (window.eventActivity) return updateVideoPreviews(null, request);
@@ -2925,6 +2961,11 @@
     };
 
     const paint = (p) => {
+      if (p.kind === 'audio-fill') {
+        updatingPreviews = false;
+        main.classList.remove('ac-root');
+        return load(true);
+      }
       const waiting = activity.progress(p.inspecting, p.label || '正在生成播放预览', {
         clip: p.clip, now: p.now,
         mode: p.phase === 'sound' ? 'sound' : 'film',
@@ -2986,12 +3027,14 @@
 
   async function load(silent = false) {
     if (updatingPreviews) return;
+    const ticket = ++modelVersion;
     if (!silent && !model) {
       main.replaceChildren(el('div', 'wb-loading', '正在读取统一选片台…'));
     }
     try {
       const res = await fetch(base + 'workbench', { cache: 'no-store' });
       const data = await res.json();
+      if (ticket !== modelVersion) return;
       if (!res.ok) throw new Error(data.error || '暂时无法读取工作台。');
       if (data.curating && ui.tab !== 'library') {
         followCurating(data.curating);
@@ -3001,7 +3044,7 @@
         location.replace(base);
         return;
       }
-      if (data.video?.preparation?.active && ui.tab !== 'library' && window.eventActivity) {
+      if (data.video?.preparation?.active && data.video.preparation.kind !== 'audio-fill' && ui.tab !== 'library' && window.eventActivity) {
         model = data;
         syncHeader();
         updateVideoPreviews(data.video.preparation);
@@ -3031,33 +3074,142 @@
         });
       }
     } catch (err) {
-      main.replaceChildren(el('div', 'wb-empty', err.message));
+      if (ticket !== modelVersion) return;
+      if (model) return showToast('暂时无法刷新，现有选片已保留。');
+      main.replaceChildren(el('div', 'wb-empty', err.message), btn('重新连接', 'wb-btn', () => load()));
+      setTimeout(() => { if (!model && ticket === modelVersion) load(true); }, 2500);
     }
   }
 
-  // Watch for a new curation run or video preview job started while this workbench tab is open
-  async function watchRun() {
+  // The server token in base identifies a single folder, including when basenames
+  // match. Keep the job in this document, never in a tab component or shared storage.
+  let uncertain = false, refreshing = false, starting = false;
+  let watchTimer, revision = 0;
+  const locked = () => !!(uncertain || model?.audio_job?.active);
+  const drawPass = window.createAudioPass({
+    start: () => startAudio(), settings: openAudioModal, reconnect: watchRun,
+    browse: () => {
+      const target = main.querySelector('.lib-list, #wb-content, .wb-photo-card, .video-row') || main;
+      const header = document.querySelector('.wb-header');
+      window.scrollBy(0, target.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12);
+    }
+  });
+  document.addEventListener('folder-access', () => {
+    const title = main.querySelector('.wb-verify-title');
+    if (title) title.textContent = locked() ? '已有选片核验' : '本轮核验摘要';
+    renderFooter();
+  });
+  function syncPass() {
+    const prep = model?.video?.preparation;
+    const otherRun = model?.curating || (prep?.active && prep.kind !== 'audio-fill');
+    drawPass(otherRun ? null : model?.audio, model?.audio_job, uncertain, refreshing, starting);
+  }
+  async function startAudio(dialog) {
+    if (starting || locked() || refreshing) return;
+    if (busy || window.eventVideo?.busy?.()) {
+      showToast('正在保存，请稍后重试。');
+      return;
+    }
+    starting = true;
+    modelVersion++;
+    revision++;
+    syncPass();
     try {
-      if (!document.hidden && !updatingPreviews && ui.tab !== 'library') {
-        const res = await fetch(base + 'event-run', { cache: 'no-store' });
-        if (res.ok) {
-          const { run, preview } = await res.json();
-          if (run) {
-            followCurating(run);
-            return;
-          }
-          if (preview && model && !busy && !(window.eventVideo?.busy?.()) && !document.querySelector('dialog[open]')) {
-            load(true);
-          }
-        }
+      const job = await postJson('audio-fill');
+      if (job?.kind !== 'audio-fill' || !job.job) throw Error();
+      model.audio_job = job;
+      dialog?.close();
+    } catch (error) {
+      // A lost acknowledgement may mean the job was accepted. Never replay the POST.
+      if (error.rejected) {
+        if (dialog) dialog.querySelector('[role=status]').textContent = error.message;
+        else showToast(error.message);
+      } else {
+        uncertain = true;
+        dialog?.close();
       }
-    } catch {
-      /* Reconnect on next poll */
     } finally {
-      setTimeout(watchRun, 1800);
+      starting = false;
+      syncPass();
+      document.dispatchEvent(new Event('audio-result'));
+      watchRun();
     }
   }
-  setTimeout(watchRun, 1800);
+
+  // Update coverage in place. Do not unmount a player, close a detail view or
+  // reset a search when a job finishes in the background.
+  function refreshResults(data) {
+    model = data;
+    syncHeader();
+    window.eventVideo?.setState(data.video);
+    document.dispatchEvent(new Event('audio-result'));
+    const refresh = () => {
+      if (data !== model) return;
+      const viewer = document.querySelector('dialog[open]');
+      if (viewer) {
+        viewer.addEventListener('close', refresh, {once:true});
+        return;
+      }
+      if (ui.tab === 'library') return window.v2Library.reload();
+      const playing = [...main.querySelectorAll('video')].find(video => !video.paused);
+      if (playing) {
+        playing.addEventListener('ended', refresh, {once:true});
+        return;
+      }
+      const y = scrollY;
+      renderContent(itemMaps());
+      window.scrollTo(0, y);
+    };
+    refresh();
+  }
+
+  async function watchRun() {
+    clearTimeout(watchTimer);
+    const ticket = ++revision;
+    try {
+      if (!model || starting || updatingPreviews || document.hidden) return;
+      const res = await fetch(base + 'event-run', {cache:'no-store', signal:AbortSignal.timeout(9000)});
+      if (!res.ok) throw Error();
+      const {run, preview, audio_job: job} = await res.json();
+      if (ticket !== revision) return;
+      if (job !== null && (!job?.job || job.kind !== 'audio-fill' || typeof job.active !== 'boolean')) throw Error();
+      const prior = model.audio_job;
+      const changed = prior?.job !== job?.job || !!prior?.active !== !!job?.active;
+      if (changed) modelVersion++;
+      if (job?.active && model.audio) model.audio.enabled = true;
+      const wasUncertain = uncertain;
+      uncertain = false;
+      model.audio_job = job;
+      refreshing = !job?.active && (refreshing || changed || wasUncertain);
+      syncPass();
+      if (changed || wasUncertain) document.dispatchEvent(new Event('audio-result'));
+      if (job?.active) {
+        if (wasUncertain && ui.tab === 'library' && !document.querySelector('dialog[open]')) window.v2Library.reload();
+        return;
+      }
+      if (run) return followCurating(run);
+      if (refreshing) {
+        const version = ++modelVersion;
+        const response = await fetch(base + 'workbench', {cache:'no-store', signal:AbortSignal.timeout(60000)});
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (ticket !== revision || version !== modelVersion) return;
+        refreshing = false;
+        refreshResults(data);
+        syncPass();
+      } else if (preview && ui.tab !== 'library' && !busy && !window.eventVideo?.busy?.() && !document.querySelector('dialog[open]')) {
+        load(true);
+      }
+    } catch {
+      if (ticket !== revision || !locked()) return;
+      uncertain = true;
+      syncPass();
+      document.dispatchEvent(new Event('audio-result'));
+    } finally {
+      if (ticket === revision) watchTimer = setTimeout(watchRun, locked() ? 1100 : 1800);
+    }
+  }
+  watchTimer = setTimeout(watchRun, 1800);
 
   // Wire primary tabs & header controls
   for (const b of tabButtons) {
@@ -3066,21 +3218,24 @@
   window.eventSoundSettings = openAudioModal;
   audioBtn.addEventListener('click', openAudioModal);
   window.addEventListener('focus', async () => {
-    if (!model?.audio || updatingPreviews || busy || document.querySelector('dialog[open]')) return;
+    watchRun();
+    if (locked() || refreshing || !model?.audio || updatingPreviews || busy || document.querySelector('dialog[open]')) return;
     try {
       const res = await fetch(base + 'audio-status', {cache:'no-store'});
       if (!res.ok) return;
       const fresh = await res.json();
-      if (Object.keys(fresh).some(k => fresh[k] !== model.audio[k]) && !document.querySelector('dialog[open]')) load(true);
+      if (!locked() && !refreshing && Object.keys(fresh).some(k => fresh[k] !== model.audio[k]) && !document.querySelector('dialog[open]')) load(true);
     } catch { /* The next visit to the panel provides retry guidance. */ }
   });
 
   // Hook for next-video.js embedded mutations
   window.eventReload = () => load(true);
-  window.addEventListener('popstate', () => { readUrl(); render(); });
-  window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
+  window.addEventListener('popstate', () => { readUrl(); render(); watchRun(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) watchRun(); });
+  window.addEventListener('online', watchRun);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !updatingPreviews && !busy && !(window.eventVideo?.busy?.()) && !document.querySelector('dialog[open]')) {
+    if (!document.hidden) watchRun();
+    if (!locked() && !refreshing && !document.hidden && !updatingPreviews && !busy && !(window.eventVideo?.busy?.()) && !document.querySelector('dialog[open]')) {
       load(true);
     }
   });

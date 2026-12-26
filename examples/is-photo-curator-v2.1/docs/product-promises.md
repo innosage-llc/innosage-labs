@@ -29,6 +29,14 @@ Synthetic Hero examples · [14 / 18 between reports](evidence/analysis/held.gif)
 
 The [browser check](../tests/test_v2_analysis_motion.cjs) replays controlled progress snapshots over locally generated media. It measures visible movement across ordinary polls and checks that inactive views stay still.
 
+## Additional audio analysis (PC-14)
+
+Open **声音能力** to check the device and opt in for this folder. **开始声音分析** keeps your existing picks. Once the local task starts, the same listening agent and reported count appear above **选片** and **精选素材库**. Browse, search, filter and play while changes, exports, movie creation and review wait. Other folders stay editable.
+
+Returning, refreshing and reconnecting query the original job. A connection gap keeps this folder read-only until the local server confirms its status. Completion, partial results and failure restore editing on the current tab. Retry only missing work. **查看声音线索** opens the results. Copying an optional incremental review instruction does not start AI review or change an earlier review’s scope.
+
+The [browser check](../tests/test_v2_audio_pass.cjs) drives the shipped server and worker in disposable folders with matching names and synthetic media.
+
 ## Review continuity
 
 Menu 1 covers preparation, evidence review, required checks and a verified handoff. The agent shares the Menu 1 link while the local worker is running. Keep that conversation active. The workbench may remain open for browsing.

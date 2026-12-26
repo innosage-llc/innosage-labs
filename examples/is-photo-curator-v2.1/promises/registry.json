@@ -301,6 +301,26 @@
       "last_known_risk": "The Hero fixture exercises Chrome with synthetic progress and real local media. Native Windows verification remains a release check."
     },
     {
+      "id": "PC-14",
+      "category": "interactive-workbench-ui",
+      "promise": "An optional audio pass follows this folder across both tabs, Back, reload and reconnection. Browse and play while edits wait. Completion, partial results and failure restore editing independently of AI review.",
+      "promise_zh": "补充声音分析时可跨页浏览、播放。返回、刷新或重连会找回本文件夹的原任务。完成、部分完成或失败后自动恢复编辑，AI 复核由用户决定。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/audio-pass.js",
+      "fixture": "tests/audio_pass_fixture.py",
+      "tier": "tier2-ui",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests/test_v2_audio_pass.cjs",
+      "negative_gates": [
+        "replayed_start_or_lost_progress",
+        "conflicting_write_or_cross_folder_lock",
+        "stale_edit_lock_after_terminal_report",
+        "review_scope_or_selection_changed_by_opt_in"
+      ],
+      "doc_evidence": ["docs/product-promises.md", "tests/README.md"],
+      "status": "implemented",
+      "last_known_risk": "Synthetic audio tests use controlled recognition responses. Native Windows and recognition accuracy require separate checks."
+    },
+    {
       "id": "PC-12",
       "category": "live-agent-eval",
       "promise": "Opt-in live-LLM evaluations against the Hero Fixture and ported visual/video editorial slices confirm real assistant runs adhere to curation-v3 rubric quality and pass every Python gate without human intervention.",

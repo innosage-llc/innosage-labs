@@ -128,6 +128,19 @@
         <span class="wb-audio-label">声音能力</span>
       </button>
     </div>
+    <section id="wb-pass" aria-label="本文件夹声音分析" hidden>
+      <div class="wb-pass-agent listening" aria-hidden="true" hidden></div>
+      <div class="wb-pass-copy" role="status" aria-atomic="true"><strong></strong><span></span></div>
+      <div class="wb-pass-progress" hidden>
+        <strong></strong>
+        <progress class="ac-meter" aria-label="声音分析进度"></progress>
+      </div>
+      <div class="wb-pass-actions">
+        <button type="button" class="wb-btn wb-btn-sm wb-pass-findings" hidden>查看声音线索</button>
+        <button type="button" class="wb-btn wb-btn-sm wb-pass-motion" hidden>暂停动效</button>
+        <button type="button" class="wb-btn wb-btn-sm wb-pass-action"></button>
+      </div>
+    </section>
   </header>
 
   <main id="app" class="wb-main" aria-live="polite">
@@ -141,6 +154,7 @@
   <script src="next-video.js"></script>
   <script src="highlights.js"></script>
   <script src="sound-panel.js"></script>
+  <script src="audio-pass.js"></script>
   <script src="workbench.js"></script>
   <script src="feedback-picker.js"></script>
   <script src="feedback.js"></script>

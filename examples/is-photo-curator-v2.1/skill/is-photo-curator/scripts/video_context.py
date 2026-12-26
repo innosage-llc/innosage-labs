@@ -1171,6 +1171,12 @@ def _require_sound_review():
 
 
 def sound_next():
+    """Do not review a partially updated set of cues during a local fill."""
+    with file_lock(_safe(vr.HERE / 'curation.lock')):
+        return _sound_next()
+
+
+def _sound_next():
     """Advice only. Read one media type at a time and skip already reviewed evidence."""
     _require_sound_review()
     view = vr.read(verify=False)
@@ -1208,6 +1214,11 @@ def sound_next():
 
 
 def sound_submit(batch):
+    with file_lock(_safe(vr.HERE / 'curation.lock')):
+        return _sound_submit(batch)
+
+
+def _sound_submit(batch):
     if not isinstance(batch, dict):
         raise ValueError('请提交声音复核结果。')
     if set(batch) == {'speech_reviews'}:
