@@ -45,6 +45,10 @@ The workbench can request a new local Codex chat in Orca for a matching workspac
 
 Every suggestion is grounded in real local contact sheets, video frames, and optional on-device sound cues — while originals stay untouched and local Python blocks skipped photos, cut-off speech, or unverified splits. Read [How AI Reviews Your Folder (with real runtime evidence)](docs/how-ai-reviews.md) · [How Events Are Grouped](docs/events.md).
 
+### Check token usage
+
+Expand **本轮核验摘要** in the workbench or open Help. [See both methods offline](docs/review-usage.md) and learn how to request measured Codex review. The card distinguishes ChatGPT, API key, mixed methods and missing data. API estimates use dated model rates.
+
 ### Try it with a disposable sample (0 tokens or live)
 
 - **Instant 0-token preview** (opens the pre-verified "Sunny Park & Birthday" workbench in a temp folder):

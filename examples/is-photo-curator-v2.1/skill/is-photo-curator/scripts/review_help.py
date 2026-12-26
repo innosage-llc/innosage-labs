@@ -9,6 +9,7 @@ import time
 
 import curation as cur
 import journal
+import review_usage
 import fresh_review
 import operations
 import video_context as context
@@ -164,6 +165,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
     audio_on = bool(receipt.get('audio'))
     return {
         'storage_slot': RUNTIME,
+        'usage': review_usage.summary(receipt, data),
         'scope': 'visual_and_sound' if audio_on else 'visual_only',
         'photos': {
             'total': len(photos),
@@ -405,6 +407,7 @@ def change(payload):
                 folder=workspace_root(HERE).name, rows={}, counts={}, started=time.time(), updated=time.time(),
                 resume_preparation=True, skill_revision=s.get('skill_revision'),
             )
+            review_usage.begin(after['state'])
             if action == 'reassess' or (s.get('independent_review') and s.get('status') != 'ready'):
                 after['state']['independent_review'] = True
             if 'video_review' in after['data']:

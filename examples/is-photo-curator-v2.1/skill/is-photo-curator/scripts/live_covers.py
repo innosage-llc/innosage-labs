@@ -106,6 +106,9 @@ def repair(state, state_path):
             changed = True
         if source != 'unavailable':
             photo['preview'] = str(output)
+            if source == 'video':
+                photo['review_preview_sha256'] = journal.digest(output)
+                changed = True
     if changed:
         journal.save(state_path, state)
 

@@ -13,6 +13,7 @@ import webbrowser
 
 import event_desk as events
 import journal
+import review_usage
 import fresh_review
 import operations
 import video_context as context
@@ -200,11 +201,28 @@ def plan(s, data, view):
     return photos, clips, targets, (pairs if s['audio'] else []), media
 
 
+def _check_result(data):
+    return events.digest([data.get('scene_coherence', {}), data.get('scene_separations', {})])
+
+
+def _recover_check_page(state, data):
+    record = state.get('usage_record')
+    if not isinstance(record, dict) or record.get('run') != state.get('run'):
+        return
+    write = record.pop('saving_checks', None)
+    if (isinstance(write, dict) and not state.get('claim') and write.get('number') == state.get('claimed')
+            and isinstance(write.get('digest'), str) and write.get('result') == _check_result(data)):
+        control.retire_claim(state)
+        state['last_receipt'] = dict(run=state['run'], number=write['number'], requirement='finish',
+                                     measured=True, digest=write['digest'])
+
+
 def inspect(s, final=False):
     """Recompute each requirement from persisted evidence, never from elapsed time."""
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
+    _recover_check_page(s, data)
     if final and s.get('fresh_build'):
         files, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
         if (errors or {str(p) for _, p in files} != {i['path'] for i in data['items']}
@@ -226,6 +244,7 @@ def inspect(s, final=False):
              '同步准备视频与声音' if s.get('audio') else '同步准备视频画面')
         pending = dict(photos=left, media=True)
         s['status']='review'
+        review_usage.scope(s, data, pending, [])
         control.record_requirements(s,pending,False)
         return pending
     s.pop('photo_checks', None)
@@ -290,6 +309,7 @@ def inspect(s, final=False):
         if n==len(photos) and 'finish' in pending:
             msg.append('核对相似组')
             if not left and 'stale_photo' not in pending and workflow.grid_current(data):
+                pending['finish'] = workflow.review_checks(data)
                 index = workflow.review_index(data)
                 groups = workflow.merge_review.scene_memberships(data, index)
                 edges = workflow.merge_review.scene_boundaries(data, index)
@@ -403,6 +423,7 @@ def inspect(s, final=False):
     s['status'] = 'blocked' if any(k in pending for k in ('preview','stale_photo','live_audio','context')) else 'review'
     if not pending:
         s['status'] = 'ready' if final else 'checking'
+    review_usage.scope(s, data, pending, view['items'])
     control.record_requirements(s, pending, final)
     return pending
 
@@ -754,7 +775,7 @@ def summary(s,pending=None, *, busy=False, accepted=None):
     if report['completed']:
         report['verification'] = s['verification']
     if pending is not None:
-        report['pending']=pending
+        report['pending'] = dict(pending, finish=True) if 'finish' in pending else pending
     print(json.dumps(report,ensure_ascii=False),flush=True)
 
 
@@ -823,6 +844,9 @@ def resume_review(s, no_open):
             raise ValueError('本轮声音范围已改变，请检查文件夹设置。')
         s['fresh_build'] = prior['fresh_build']
     if same:
+        if 'usage_record' not in prior and prior.get('status') != 'ready':
+            review_usage.begin(prior)
+            review_usage.external(prior)
         run = prior['run']
         if not isinstance(run, str) or not run.isascii() or not run.isalnum():
             raise ValueError('进度编号异常。')
@@ -832,7 +856,7 @@ def resume_review(s, no_open):
             # within this run or accept a submission from the old sheet.
             # Re-preparation during the same run keeps measured history and closes
             # any explicit pause when the first new scan report is published.
-            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round', 'review_owner', 'review_contact', 'last_receipt', 'takeovers'):
+            for key in ('claimed', 'submitted', 'timing', 'started', 'timing_inventory', 'timing_round', 'review_owner', 'review_contact', 'last_receipt', 'takeovers', 'usage_record'):
                 if key in prior:
                     s[key] = prior[key]
     if is_link(vr.PHOTO_STATE) or is_link(vr.STATE) or (vr.PHOTO_STATE.exists() and vr.STATE.exists()):
@@ -932,9 +956,83 @@ def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None)
     return report
 
 
+def _save_check_page(state, batch, checks, payload):
+    """A measured turn may resolve only the groups and boundaries it saw."""
+    if set(payload) - {'scene_coherence', 'scene_separations'}:
+        raise ValueError('Group checks need interactive review.')
+    for field, expected in (('scene_coherence', checks['groups']),
+                            ('scene_separations', [e['numbers'] for e in checks['edges']])):
+        actual = [row['numbers'] for row in payload.get(field, [])]
+        if (any(not isinstance(ns, list) or any(type(n) is not int for n in ns) for ns in actual)
+                or sorted(map(sorted, actual)) != sorted(expected)):
+            raise ValueError('Check the requested groups and boundaries.')
+
+    def guard():
+        if batches.resolve(state, batch, inspect)[-1] != state['begun']:
+            raise ValueError('Group checks changed.')
+        # Under both writer locks, invalidate the paid batch before the merge.
+        # Only the exact committed result can restore its receipt after a crash.
+        data = journal.load(vr.PHOTO_STATE)
+        index = workflow.review_index(data)
+        workflow.merge_review.record_scene_coherence(data, index, payload.get('scene_coherence', []))
+        workflow.merge_review.record_scene_separations(data, index, payload.get('scene_separations', []))
+        write = dict(number=batch, digest=events.digest(payload), result=_check_result(data))
+        saving = dict(state, usage_record=dict(state['usage_record'], saving_checks=write))
+        saving.pop('claim')
+        saving.pop('begun')
+        context._write(STATE, saving)
+
+    workflow.merge_review.merge(payload, guard=guard)
+    with operations.exclusive(HERE, wait=True):
+        remaining = workflow.review_checks(journal.load(vr.PHOTO_STATE))
+        if remaining['groups'] or remaining['edges']:
+            control.retire_claim(state)
+            return True
+    return False
+
+
+def measured_submission(state, batch, paid, direct=False):
+    """One explicit request in place of the host decision. The ordinary writer still validates it."""
+    import codex_review_usage as reviewer
+    record = state.get('usage_record')
+    if not isinstance(record, dict) or record.get('run') != state['run'] or not state.get('begun'):
+        raise ValueError('Begin this review batch with the current skill before measuring it.')
+    stamp = state['begun']
+    with operations.exclusive(HERE, wait=True):
+        if batches.resolve(state, batch, inspect)[-1] != stamp:
+            raise ValueError('Review evidence changed. Begin this batch again.')
+    report = _begin_claimed(state, batch)
+    finish = report['requirement'] == 'finish'
+    if finish and not any(report['pending_checks'][k] for k in ('groups', 'edges')):
+        return batches.submit(state, batch, None, inspect)
+    try:
+        inputs = reviewer.packet(report, HERE)
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+        raise ValueError('This batch needs interactive review. No review request sent.') from None
+    if requested(state) or state['begun'] != stamp:
+        raise ValueError('Review paused or evidence changed. No review request sent.')
+    payload = reviewer.analyze(inputs, paid, record, lambda: publish(state), direct=direct)
+    if requested(state):
+        raise ValueError('Review paused. The request was counted and the batch remains open.')
+    try:
+        if finish:
+            if _save_check_page(state, batch, report['pending_checks'], payload):
+                return events.digest(payload)
+            payload = None
+        elif 'review_token' in report:
+            payload['review_token'] = report['review_token']
+        return batches.submit(state, batch, payload, inspect)
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, RuntimeError):
+        raise ValueError('Review was counted. Check the outstanding batch before retrying.') from None
+
+
 def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unified', working=None,
         review_step=None, focus=None, criterion=None, resume=False, expected=None, batch=None, decisions=None,
-        begin=False, begin_next=False):
+        begin=False, begin_next=False, codex=False, allow_api_cost=False, openai_api=False):
+    measured = codex or openai_api
+    if (measured or allow_api_cost) and (codex == openai_api or (openai_api and not allow_api_cost)
+                                       or command != 'curation-submit' or decisions is not None):
+        raise ValueError('Choose one reviewer for this batch.')
     if (working and command!='curation-status') or ((review_step or focus or criterion) and not working and command!='curation-begin'):
         raise ValueError('请使用 curation-status --working 指定当前批次。')
     if (begin and command!='curation-step') or (begin_next and command!='curation-submit'):
@@ -1003,7 +1101,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                     return 0
                 if command=='curation-submit' and (current.get('last_receipt') or {}).get('number')==batch:
                     receipt = current['last_receipt']
-                    if receipt['digest'] != events.digest(batches.read_submission(decisions)):
+                    if not (measured and receipt.get('measured')) and receipt['digest'] != events.digest(batches.read_submission(decisions)):
                         raise ValueError('此批已保存，提交内容不同。请先核对进度。')
                     report = control.instruction(current)
                     report.update(status=current['status'], repeated=True,
@@ -1013,7 +1111,8 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                     print(json.dumps(report))
                     return 0
                 if command!='curation-step':
-                    if current['status']!='review' or not batch or batch!=current.get('claimed'):
+                    if (current['status']!='review' or not batch or batch!=current.get('claimed')
+                            or not current.get('claim')):
                         raise ValueError('当前任务已改变，请核对本轮与批次。')
                     if command=='curation-begin':
                         try:
@@ -1024,8 +1123,17 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                             return 0
                         print(json.dumps(report,ensure_ascii=False))
                         return 0
-                    digest = batches.submit(current,batch,decisions,inspect)
-                    accepted = dict(run=current['run'], number=batch, requirement=current['claim']['requirement'])
+                    requirement = current['claim']['requirement']
+                    if measured:
+                        digest = measured_submission(current, batch, allow_api_cost, openai_api)
+                    else:
+                        if requirement != 'finish':
+                            review_usage.external(current)
+                            publish(current)
+                        digest = batches.submit(current,batch,decisions,inspect)
+                    accepted = dict(run=current['run'], number=batch, requirement=requirement)
+                    if measured:
+                        accepted['measured'] = True
                     for field in ('working','photo','clip','begun'):
                         current.pop(field,None)
                 if current['status'] in ('preparing','paused','blocked'):
@@ -1126,6 +1234,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         s=dict(run=secrets.token_hex(12), scope='all', desk=desk, audio=audio, status='preparing',
                started=now, rows={}, counts={}, folder=root.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
+        review_usage.begin(s)
         step(s,'scan',0,0,'running')
         if fresh:
             s['review_owner'] = control.reviewer(s)
@@ -1248,6 +1357,9 @@ if __name__=='__main__':
     parser.add_argument('--no-open',action='store_true')
     parser.add_argument('--begin',action='store_true')
     parser.add_argument('--begin-next',action='store_true')
+    parser.add_argument('--codex', action='store_true')
+    parser.add_argument('--openai-api', action='store_true')
+    parser.add_argument('--allow-api-cost', action='store_true')
     parser.add_argument('--resume',action='store_true')
     parser.add_argument('--review-step')
     parser.add_argument('--focus',nargs='+')
@@ -1259,7 +1371,7 @@ if __name__=='__main__':
     try:
         sys.exit(run(args.command,args.scope,not args.visual_only,args.no_open,args.pause,args.desk,args.working,
                      args.review_step,args.focus,args.criterion,args.resume,args.run,args.batch,args.decisions,
-                     args.begin,args.begin_next))
+                     args.begin,args.begin_next,args.codex,args.allow_api_cost,args.openai_api))
     except (ValueError,TypeError,AttributeError,RuntimeError,OSError,KeyError,subprocess.SubprocessError) as exc:
         print(str(exc),file=sys.stderr)
         sys.exit(1)

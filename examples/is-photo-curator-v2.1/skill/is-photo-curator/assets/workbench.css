@@ -1646,6 +1646,18 @@ button.wb-sound-link:hover { text-decoration-color: currentColor; }
 .wb-verify-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:6px 0 12px; border-top:1px dashed #d3e5da; font-size:12px; color:#486958; }
 .wb-verify-link { border:0; background:none; padding:2px 0; color:#1e6b43; font:inherit; font-weight:600; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
 .wb-verify-link:hover { color:#144d2f; }
+@media (max-width: 360px) {
+  .wb-controls { padding-inline: 12px; }
+}
+.pc-usage { margin: 10px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pc-usage:empty { display: none; }
+.pc-usage-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 16px; }
+.pc-usage-head span, .pc-usage-note { color: var(--text-secondary); }
+.pc-usage-value { display: block; margin-top: 4px; font-size: 14px; color: var(--bg-brand); }
+.pc-usage dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 2px 24px; margin: 6px 0; }
+.pc-usage dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.pc-usage dd { margin: 0; font-weight: 600; text-align: end; }
+.pc-usage-note { margin-bottom: 4px; }
 .wb-time-report .pc-longest { font-size:14px; color:#39634c; }
 .wb-time-report .pc-phase>summary { background:linear-gradient(#73ad89,#73ad89) left bottom / var(--share) 3px no-repeat; }
 .wb-time-report .pc-unknown>summary { background-image:linear-gradient(#a3aaa6,#a3aaa6); }

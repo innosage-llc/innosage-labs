@@ -71,6 +71,97 @@ addEventListener('DOMContentLoaded', () => {
   let en = false, current, timer, preview, busy = false, topic = '', generation = 0;
   try { en = sessionStorage.getItem('pc-help-lang') === 'en'; } catch {}
   const t = (zh, english) => en ? english : zh;
+
+  // Both surfaces use the run's reported counts, comparison and pricing. Never
+  // derive missing values from the current folder or the user's sign-in.
+  function renderUsage(section, usage) {
+    const u = usage || {};
+    const known = n => Number.isFinite(n) && n >= 0;
+    const format = n => n.toLocaleString(en ? 'en-US' : 'zh-CN', { maximumFractionDigits: 4 });
+    const simulated = u.simulated === true || u.status === 'simulated';
+    const measured = u.status === 'measured' || u.status === 'simulated';
+    const partial = u.status === 'partial';
+    const noCalls = u.status === 'no_calls';
+    const state = noCalls ? t('未调用 AI', 'No AI calls')
+      : partial ? t('仅有部分记录', 'Partial records')
+      : measured ? t('实测', 'Measured') : t('用量不可用', 'Usage unavailable');
+    const simulation = t('模拟数据', 'Simulation');
+    const status = simulated ? (measured ? simulation : simulation + ' · ' + state) : state;
+    const method = {
+      chatgpt: 'ChatGPT', api_key: t('API 密钥', 'API key'), mixed: t('多种调用方式', 'Mixed methods'),
+      ambiguous: t('调用方式无法确认', 'Method unclear'), unknown: t('调用方式未知', 'Unknown method'),
+    };
+    const source = [];
+    if (!noCalls) {
+      if (Object.hasOwn(method, u.method)) source.push(method[u.method]);
+      if (typeof u.model === 'string' && /^[\w.-]{1,100}$/.test(u.model)) source.push(u.model);
+      // Unavailable records can carry a placeholder zero. Only no_calls confirms it.
+      if (known(u.calls) && u.calls > 0) source.push(t(`调用 ${format(u.calls)} 次`, `${format(u.calls)} AI ${u.calls === 1 ? 'call' : 'calls'}`));
+    }
+
+    section.lang = en ? 'en' : 'zh-CN';
+    const head = el('div', '', 'pc-usage-head');
+    head.append(el('strong', t('本轮 Token 用量', 'Token usage this run') + ' · ' + status));
+    if (source.length) head.append(el('span', source.join(' · ')));
+    section.replaceChildren(head);
+    if (noCalls) return;
+    if (!measured && !partial) {
+      section.append(el('div', t(
+        '外部应用可能未提供本轮的 Token 计数。',
+        'External hosts may not report token counts for each run.'
+      ), 'pc-usage-note'));
+      return;
+    }
+    if (partial) section.append(el('div', t(
+      '仅显示已记录的部分用量，无法比较或估算费用。',
+      'Only recorded counts are shown. Comparison and cost estimates are unavailable.'
+    )));
+
+    const unit = u.unit === 'photos' ? t('每 100 张符合条件的照片', 'per 100 eligible photos')
+      : u.unit === 'video' ? t('每分钟原视频', 'per minute of source video')
+      : u.unit === 'total' ? t('本轮合计', 'for this run') : '';
+    const comparable = measured && unit && known(u.value);
+    if (comparable) {
+      const value = format(u.value);
+      section.append(el('strong', t(
+        `参考指数 · ${unit} ${value} 加权单位`,
+        `Reference index · ${value} weighted units ${unit}`
+      ), 'pc-usage-value'));
+    }
+
+    const counts = el('dl');
+    function count(label, n) {
+      if (!known(n)) return;
+      const pair = el('div');
+      pair.append(el('dt', label), el('dd', format(n)));
+      counts.append(pair);
+    }
+    count(t('输入', 'Input'), u.input);
+    count(t('其中已缓存', 'Cached input'), u.cached);
+    count(t('输出', 'Output'), u.output);
+    count(t('其中用于推理', 'Reasoning output'), u.reasoning);
+    count(partial ? t('已知 Token 数', 'Recorded tokens') : t('Token 总数', 'Total tokens'), u.raw);
+    if (measured && !(comparable && u.unit === 'total')) count(t('本轮加权单位', 'Weighted units this run'), u.weighted);
+    if (measured && u.unit === 'photos') count(t('符合条件的照片', 'Eligible photos'), u.photos);
+    if (measured && u.unit === 'video') count(t('原视频时长（秒）', 'Source video (seconds)'), u.seconds);
+    if (counts.childElementCount) section.append(counts);
+    if (!measured) return;
+
+    if (comparable) section.append(el('div', t(
+      'pc-work-v1 = 未缓存输入 + 0.05 × 已缓存输入 + 5 × 输出。同类任务中，数值越低越省。',
+      'pc-work-v1 = uncached input + 0.05 × cached input + 5 × output. Lower means less work for similar reviews.'
+    ), 'pc-usage-note'));
+    if (u.method === 'api_key' && typeof u.simulated === 'boolean') {
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(u.price_date) ? t(` · ${u.price_date} 费率`, ` · ${u.price_date} rates`) : '';
+      const usd = known(u.usd) ? u.usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 10 }) : '';
+      const label = simulated ? t('模拟 API 费用估算', 'Simulated API cost estimate')
+        : t('按 API 标准费率估算', 'Estimated standard API cost');
+      section.append(el('div', usd ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
+    }
+  }
+  window.renderReviewUsage = renderUsage;
+  document.dispatchEvent(new Event('review-language'));
+
   const dialog = el('dialog'), top = el('div', '', 'rh-head'), now = el('div', '', 'rh-now');
   const note = el('p', '', 'rh-note'), body = el('div', '', 'rh-body');
   dialog.id = 'rh';
@@ -174,6 +265,10 @@ addEventListener('DOMContentLoaded', () => {
         current = null;
       }
       const changed = !current || ['run', 'phase', 'can_fresh', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
+      const usage = dialog.querySelector('.pc-usage');
+      if (!changed && usage && JSON.stringify(current.review_summary?.usage) !== JSON.stringify(next.review_summary?.usage)) {
+        renderUsage(usage, next.review_summary?.usage);
+      }
       current = next;
       if (changed) render(); else statusLine();
     } catch {
@@ -266,6 +361,7 @@ addEventListener('DOMContentLoaded', () => {
         en = !en;
         try { sessionStorage.setItem('pc-help-lang', en ? 'en' : 'zh'); } catch {}
         open.textContent = t('帮助', 'Help');
+        document.dispatchEvent(new Event('review-language'));
         render();
       }),
       button(t('关闭', 'Close'), () => dialog.close())
@@ -454,6 +550,9 @@ addEventListener('DOMContentLoaded', () => {
       )));
     }
 
+    const usage = el('section', '', 'pc-usage');
+    renderUsage(usage, rs?.usage);
+    verifyCard.append(usage);
     row('ai-how', 'AI 是如何给出这些建议的？', 'How does AI make these suggestions?',
       stagesList, verifyCard);
     row('pause', '怎样暂停或继续 AI 分析？', 'How do I pause or resume?',

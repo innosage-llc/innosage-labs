@@ -19,6 +19,8 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 
 ## Advisory review measurements
 
+Open **本轮核验摘要** to check [run-specific token usage](review-usage.md). The card distinguishes measured work, simulations and missing data. Only supported API-key reviews show a cost estimate. These numbers are advisory.
+
 The [generated fixture benchmark](../benchmarks/README.md) shows work, coverage and decision quality alongside optional usage comparisons. It replays the same review checks in isolation. Its measurements remain outside the required promise totals.
 
 ## Live analysis activity (PC-13)

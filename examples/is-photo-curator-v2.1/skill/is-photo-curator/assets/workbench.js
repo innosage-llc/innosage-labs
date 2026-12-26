@@ -1518,6 +1518,14 @@
   }
 
   // ── Controls Bar (Folder Level) ──
+  // Help initializes at DOMContentLoaded and owns the language switch. Keep
+  // the open summary and the rest of the workbench in place when it changes.
+  function refreshUsage() {
+    const section = main.querySelector('.wb-verify-summary .pc-usage');
+    if (section) window.renderReviewUsage?.(section, model.review_summary?.usage);
+  }
+  document.addEventListener('review-language', refreshUsage);
+
   function renderFolderControls(maps) {
     const c = model.counts || {};
     const cl = model.cleanup || {};
@@ -1595,7 +1603,9 @@
         '事件与范围',
         `共整理 ${ev.total_events ?? 0} 个事件（含日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${scopeLabel} · 运行目录 ${rs.storage_slot || '.photo-curator/v2.1'}`
       );
-      details.append(grid);
+      const usage = el('section', 'pc-usage');
+      window.renderReviewUsage?.(usage, rs.usage);
+      details.append(grid, usage);
 
       const foot = el('div', 'wb-verify-foot');
       const guideBtn = el('button', 'wb-verify-link', '查看 AI 如何给出这些建议 →');
@@ -3140,6 +3150,7 @@
   // reset a search when a job finishes in the background.
   function refreshResults(data) {
     model = data;
+    refreshUsage();
     syncHeader();
     window.eventVideo?.setState(data.video);
     document.dispatchEvent(new Event('audio-result'));
