@@ -85,6 +85,8 @@ python3 -B examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspa
 
 ## 自动化验证
 
+在本示例目录运行 `python3 -B benchmarks/review.py`，即可用生成的照片离线复核。[用量基准说明](benchmarks/README.md)将模拟用量与自愿启用的 Codex 实测分开，可与最新 main 做同条件比较。用量变化只供参考。
+
 从 `examples/is-photo-curator-v2.1/` 运行：
 
 ~~~bash

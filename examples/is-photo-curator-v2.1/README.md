@@ -83,6 +83,8 @@ python3 -B examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/workspa
 
 ## Verification
 
+Run `python3 -B benchmarks/review.py` from this example for a quick offline review on generated photos. The [advisory benchmark](benchmarks/README.md) separates simulated usage from opt-in Codex measurements and compares matched runs with current main.
+
 From `examples/is-photo-curator-v2.1/` run:
 
 ~~~bash
