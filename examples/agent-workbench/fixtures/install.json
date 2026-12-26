@@ -1,0 +1,20 @@
+{
+  "prompts": [
+    "请按这份指南安装并验证 Agent Workbench，然后用中文告诉我如何使用。 https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/agent-workbench/llm.txt",
+    "Please follow this guide to install and verify Agent Workbench, then show me how to use it. https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/agent-workbench/llm.txt"
+  ],
+  "refs": {
+    "main": "abababababababababababababababababababab",
+    "feat/one-prompt": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  "candidate": "ecececececececececececececececececececec",
+  "invalid": [
+    "",
+    "../main",
+    "main?next=other",
+    "missing",
+    "main/../other",
+    "-x",
+    "feat//other"
+  ]
+}

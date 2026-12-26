@@ -5,14 +5,15 @@ import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { f, fakeCodex } from './fixture.mjs'
-import { connectCodex } from '../codex.mjs'
-import { serve } from '../workbench.mjs'
+import { connectCodex } from '../.agents/skills/agent-workbench/scripts/codex.mjs'
+import { serve } from '../.agents/skills/agent-workbench/scripts/workbench.mjs'
+import { installedCases } from './installed.mjs'
 
 const cases = {
   async 'AW-01'() {
     const skill = readFileSync('.agents/skills/agent-workbench/SKILL.md', 'utf8')
     assert.match(skill, /name: agent-workbench\n/)
-    assert.match(skill, /node open\.mjs/)
+    assert.ok(skill.includes('scripts/open.mjs'))
     await assert.rejects(invoke(f.other))
     assert.equal(opened.length, 0)
     await launch()
@@ -197,16 +198,20 @@ async function send(text) {
 }
 try {
   browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
-  page = await browser.newPage()
-  page.setDefaultTimeout(5000)
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url())
-    return url.hostname === '127.0.0.1' ? route.continue() : route.abort()
-  })
-  session = await connectCodex(dir + '/app.sock')
-  stop = await serve({ session, control, open(url) { opened.push(url); return openPage(url) } })
-  peer.start()
-  await cases[id]()
+  if (installedCases[id]) {
+    await installedCases[id]({ dir, peer, browser })
+  } else {
+    page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url())
+      return url.hostname === '127.0.0.1' ? route.continue() : route.abort()
+    })
+    session = await connectCodex(dir + '/app.sock')
+    stop = await serve({ session, control, open(url) { opened.push(url); return openPage(url) } })
+    peer.start()
+    await cases[id]()
+  }
   console.log(id + ' passed')
 } finally {
   await browser?.close()
