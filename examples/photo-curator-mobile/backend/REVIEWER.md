@@ -76,7 +76,9 @@ twice the sampling in each dimension before another paid turn. It compares
 the full observations with each other and with common preview enlargements
 before comparing subject boxes. To tolerate ordinary JPEG noise it looks
 for a residual of at least 16 luma levels on 1% of pixels after mild smoothing.
-It compares both rounded and fractional preview crops against the upload.
+For crops it checks both the fractional projection and the closest matching
+pixel grid. It tests both rounding directions for each edge, including
+the enclosing rectangle used by the native encoder.
 Each detail reduced to preview size must match the corresponding field
 more closely than the other finalist's field. Indistinguishable fields
 cannot establish which frame supplied which detail. The server compares

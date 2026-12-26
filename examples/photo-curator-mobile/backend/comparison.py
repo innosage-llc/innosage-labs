@@ -1,6 +1,8 @@
 """Evidence requirements for a two-finalist still comparison. Never ranks photos."""
 
 from io import BytesIO
+from itertools import product
+from math import ceil, floor
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
@@ -44,6 +46,20 @@ def _distinct(first, second):
     return 100 * sum(difference.histogram()[16:]) >= first.width * first.height
 
 
+def _check_sampling(preview, detail, area, reduced):
+    # Crop first, scale second. Register to the closest pixel grid before
+    # testing for upsampling. Each edge can round in either direction
+    # (including CGRect.integral). Only the best of <=16 tiny projections
+    # needs to be enlarged. Also check the continuous source rectangle.
+    grids = product(*({floor(v), ceil(v)} for v in area))
+    aligned = min((preview.crop(box) for box in grids),
+                  key=lambda image: _error(image.resize(reduced.size, Image.Resampling.LANCZOS), reduced))
+    for method in Image.Resampling:
+        require(_distinct(detail, aligned.resize(detail.size, method)))
+        if area != (0, 0, *preview.size):
+            require(_distinct(detail, preview.resize(detail.size, method, area)))
+
+
 def check_images(targets, evidence):
     """Check scale and correspondence before another provider turn and at commit.
 
@@ -73,18 +89,7 @@ def check_images(targets, evidence):
         reduced = detail.resize(expected.size, Image.Resampling.LANCZOS)
         projections.append(preview.resize(expected.size, Image.Resampling.LANCZOS, area))
         reduced_views.append(reduced)
-        # An interpolated preview is not a new observation of either finalist.
-        # Cameras crop before scaling. Test both rounded pixel boundaries
-        # and the continuous source rectangle to avoid a half-pixel shift.
-        for method in (
-            Image.Resampling.NEAREST,
-            Image.Resampling.BILINEAR,
-            Image.Resampling.BICUBIC,
-            Image.Resampling.LANCZOS,
-        ):
-            require(_distinct(detail, expected.resize(detail.size, method)))
-            if crop != FULL:
-                require(_distinct(detail, preview.resize(detail.size, method, area)))
+        _check_sampling(preview, detail, area, reduced)
         box = _box(detail, subject)
         region_image = detail.crop(box)
         require(min(region_image.size) >= 24)

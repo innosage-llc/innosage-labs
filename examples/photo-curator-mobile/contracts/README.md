@@ -54,7 +54,11 @@ This retires the pending batch, keeps the review partial, and allows
 editing and exporting verified picks without another provider request.
 The same cancelled batch can instead be resumed or retried if allowed.
 
-Live snapshots and exports include `model` and `effort` together from the
+Send `X-Curator-Settings: 1` to request reviewer settings on job responses,
+including evidence acknowledgments and exports. Without this header the
+original strict v1 response shape is preserved. An older server can omit
+the extension even when requested. With this extension, live snapshots
+and exports include `model` and `effort` together from the
 first reserved attempt when all attempts share one recorded configuration.
 They describe the requested settings. Fixture runs, unstarted reviews,
 mixed configurations and historical jobs without that record omit both.

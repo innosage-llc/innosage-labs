@@ -141,6 +141,12 @@ cannot distinguish the two sources. They also exercise a later batch
 failure after a successful reassessment and prevent historical or mixed
 attempts from inheriting the current model label.
 
+An additional control caught upscaled previews cropped with the phone's
+enclosing rectangle, inward rounding and truncation. The test uses both
+focus orders and one or two enlarged images. The backend recovery suite
+also checks the original strict v1 keys on an upload acknowledgment and
+the opt-in model and effort extension after restart.
+
 Run `python -B -m fixtures.focus` to check the model, effort and evidence
 at the final provider boundary. The synthetic control reaches the real
 App Server twice per order. Its scripted provider must observe the opposite

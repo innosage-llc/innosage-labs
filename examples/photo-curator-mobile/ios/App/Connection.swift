@@ -70,6 +70,7 @@ struct API {
               url.query == nil, url.fragment == nil else { throw Failure.unsafe }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        request.setValue("1", forHTTPHeaderField: "X-Curator-Settings")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body {
             let encoder = JSONEncoder()

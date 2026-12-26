@@ -332,6 +332,21 @@ class Recovery(HTTPS):
         self.restart()
         self.pair()
 
+    def test_legacy_response_shape_and_opt_in_settings(self):
+        self.use(final)
+        initial = self.create(job(count=1))
+        ack = self.submit(initial["requests"][0])
+        complete, _ = self.finish(ack)
+        self.assertEqual(complete["status"], "complete")
+        self.assertEqual(set(ack), set(initial))
+        self.assertEqual(set(complete), set(initial))
+        self.restart()
+        for suffix in ("", "/export"):
+            legacy = self.call("GET", self.path + suffix)
+            self.assertEqual(set(legacy), set(initial) | ({"evidenceMap"} if suffix else set()))
+            settings = self.call("GET", self.path + suffix, headers={"X-Curator-Settings": "1"})
+            self.assertEqual(settings, dict(legacy, model="gpt-6-luna", effort="medium"))
+
     def test_measured_usage_on_failure_and_recovery(self):
         def rejected(**_):
             raise ReviewError("unverified", USAGE.copy())

@@ -1,6 +1,7 @@
 """Controls for source attribution and spatial detail across multiple batches."""
 
 from io import BytesIO
+from math import ceil, floor
 from pathlib import Path
 import tempfile
 import unittest
@@ -42,8 +43,13 @@ class Details(unittest.TestCase):
             self.assertEqual(job.report()["evidenceMap"], before["evidenceMap"])
             self.assertEqual(job.view["decisions"], before["decisions"])
 
-    def test_subpixel_preview_enlargement_is_not_detail(self):
-        crop = [.22, .10, .56, .62]
+    def test_preview_enlargement_is_not_detail(self):
+        for bounds in ("fractional", "integral", "interior", "truncate"):
+            with self.subTest(bounds=bounds):
+                self.enlargement(bounds)
+
+    def enlargement(self, bounds):
+        crop = [.22, .10 if bounds == "fractional" else .12, .56, .62]
         request = plan(crop)
         for target in request["comparison"]["targets"]:
             target["region"] = [.30, .17, .42, .48]
@@ -55,11 +61,19 @@ class Details(unittest.TestCase):
                      Image.open(BytesIO(items[index+2]["data"][0])) as detail:
                     x, y, w, h = crop
                     box = (x*source.width, y*source.height, (x+w)*source.width, (y+h)*source.height)
+                    if bounds != "fractional":
+                        # The native encoder uses CGRect.integral. Other clients
+                        # may truncate coordinates or take only whole pixels.
+                        lo = ceil if bounds == "interior" else floor
+                        hi = ceil if bounds == "integral" else floor
+                        source = source.crop((lo(box[0]), lo(box[1]), hi(box[2]), hi(box[3])))
+                        box = None
                     source.resize(detail.size, sampling, box).save(out, "JPEG", quality=86)
                 items[index+2]["data"] = [out.getvalue()]
 
         for media in self.pair:
-            self.exercise(media, request, accepted=True)
+            if bounds in ("fractional", "integral"):
+                self.exercise(media, request, accepted=True)
             for sampling, indexes in ((Image.Resampling.NEAREST, [0, 1]), (Image.Resampling.BICUBIC, [1])):
                 with self.subTest(order=media.root.name, sampling=sampling):
                     self.exercise(media, request, enlarge)
