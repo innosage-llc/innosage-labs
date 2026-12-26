@@ -3,10 +3,10 @@
   "product": "is-photo-curator-v2.1",
   "fixture": "sunny-park-and-birthday",
   "provenance": {
-    "hero_sample_sha256": "fa7bb6291d83a63846f666a331d065b3aa607227db08e3b22e92bd21fb7d8e9b",
+    "hero_sample_sha256": "592c691fb5b865427f1c42acdfb4f07b7a59fe5b152fd212d2b531e3f1ee3574",
     "hero_generator_sha256": "1c91dc09af002c86abb5251e3ebeca77e8ca3803bca39c082db344bcc4362ce9",
     "hero_transcript_sha256": "c0df967a3d17c013ebeb219851c89dc45a93630a9ba2bb562dbebf9ed1bc3b90",
-    "runtime_sha256": "9b7a93dc30ec8d93d2446af18e6378e22a9c442fa9d608757f91f87bcf029339",
+    "runtime_sha256": "5960e4a08f53ca07005f50afebe113dc91c22ce43d596e787f8557d4edf02757",
     "promise_registry_sha256": "eba183aaba49835f3581931822ae8e4a4c8a296e3b05619f738c1b23eeafcd6e"
   },
   "artifacts": [

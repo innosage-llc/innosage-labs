@@ -562,6 +562,14 @@ def run_sample(*, mode='preview', out_dir=None, open_browser=True, as_json=False
         os.dup2(saved_fd1, 1)
         os.close(saved_fd1)
     runtime = Path(built['runtime'])
+    # Only this freshly generated preview used scripted decisions. A live
+    # sample returns above and later Menu 1 reviews create their own records.
+    progress = runtime / 'curation-progress.json'
+    sample = journal.load(progress)
+    review_usage.begin(sample)
+    sample['usage_record']['simulated'] = True
+    review_usage.scope(sample, journal.load(runtime / STATE_FILENAME), {}, [])
+    journal.save(progress, sample)
     url = start(runtime, open_browser, ensure_scan=False, query='?tab=curate', quiet=True)
     payload = {
         'mode': 'preview',

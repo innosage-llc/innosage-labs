@@ -25,9 +25,7 @@ class UsageCoverage(unittest.TestCase):
                                             OPENAI_API_KEY=fixture._DUMMY))
         self.launch, self.runtime, self.url = stack.enter_context(demo.album())
         self.root = self.runtime.parent.parent
-        import hero_sample
-        mods, restore = hero_sample.load_deployed_runtime(self.runtime)
-        stack.callback(restore)
+        mods = stack.enter_context(demo.deployed_review(self.runtime))
         self.curation = mods['curation']
         client = mods['codex_review_usage']
         stack.enter_context(mock.patch.object(client, 'start_server', side_effect=AssertionError))

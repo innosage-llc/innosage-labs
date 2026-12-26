@@ -111,13 +111,31 @@ def usage(url):
     return result
 
 
-def offline(launch, runtime, method, provider=None, *, retry=False, switch=False):
+@contextlib.contextmanager
+def deployed_review(runtime):
+    """Isolate reviewer modules alongside the shared Hero fixture's runtime imports."""
     import hero_sample
+    import importlib
+    names = ('review_usage', 'codex_review_usage', 'review_sheets')
+    saved = {name: sys.modules.pop(name) for name in names if name in sys.modules}
+    try:
+        mods, restore = hero_sample.load_deployed_runtime(runtime)
+        try:
+            mods['codex_review_usage'] = importlib.import_module('codex_review_usage')
+            yield mods
+        finally:
+            restore()
+    finally:
+        for name in names:
+            sys.modules.pop(name, None)
+        sys.modules.update(saved)
+
+
+def offline(launch, runtime, method, provider=None, *, retry=False, switch=False):
     import usage_loopback
     first = launch('curate', '--menu', '1', '--begin-first')
     progress = runtime / 'curation-progress.json'
-    mods, restore = hero_sample.load_deployed_runtime(runtime)
-    try:
+    with deployed_review(runtime) as mods:
         client = mods['codex_review_usage']
         # Only the test harness can mark synthetic runs. No simulation inputs on the web server.
         state = mods['curation'].load()
@@ -183,8 +201,6 @@ def offline(launch, runtime, method, provider=None, *, retry=False, switch=False
         for item in runtime.rglob('*'):
             if item.is_file() and usage_loopback._DUMMY.encode() in item.read_bytes():
                 raise AssertionError('Fixture credential leaked into the workspace')
-    finally:
-        restore()
 
 
 def main():
