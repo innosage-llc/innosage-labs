@@ -2,6 +2,7 @@
 !backend/
 backend/**
 !backend/jobs.py
+!backend/comparison.py
 !backend/protocol.py
 !backend/replay.py
 !backend/requirements.txt

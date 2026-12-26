@@ -102,7 +102,7 @@ class ReviewerTests(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["usage"]["input"], 100)
         self.assertEqual(result["usage"]["output"], 20)
-        self.assertAlmostEqual(result["usage"]["usd"], 0.000138)
+        self.assertAlmostEqual(result["usage"]["usd"], 0.0000164)
         self.assertGreaterEqual(result["usage"]["elapsedMs"], 0)
 
     def test_audio_cues_need_consent_and_are_never_attached(self):
@@ -219,6 +219,21 @@ class ReviewerTests(unittest.TestCase):
 
 
 class AppServerTests(unittest.TestCase):
+    def test_luna_standard_cache_write_and_long_prompt_accounting(self):
+        from backend.review_support import transport
+        data = stream({}).replace(b'"cached_tokens": 40',
+            b'"cached_tokens": 40, "cache_write_tokens": 20, "cache_write_tokens_details": '
+            b'{"ttl_30m_tokens": 12, "ttl_12h_tokens": 8}')
+        counts = transport._completed_counts(data)
+        self.assertEqual(counts, (100, 40, 20, 20, 8))
+        self.assertAlmostEqual(reviewer._usage(*counts, started=0)["usd"], .0000179, places=10)
+        self.assertAlmostEqual(reviewer._usage(272000, 0, 100, started=0)["usd"], .02725)
+        self.assertAlmostEqual(reviewer._usage(272001, 0, 100, started=0)["usd"], .0544752)
+        with self.assertRaises(ValueError):
+            reviewer._usage(100, 91, 20, 10, started=0)
+        with self.assertRaises(ValueError):
+            transport._completed_counts(data.replace(b'"ttl_12h_tokens": 8', b'"ttl_12h_tokens": 12'))
+
     def test_provider_url_and_no_redirect_or_retry(self):
         from backend.review_support import transport
         with patch.object(transport.http.client, "HTTPSConnection") as connect:
@@ -270,9 +285,11 @@ class AppServerTests(unittest.TestCase):
             self.assertEqual(second["decisions"][0]["evidence"], ["r1", "r2"])
             self.assertEqual(second["requests"], [])
             self.assertEqual(second["usage"]["output"], 20)
-            self.assertAlmostEqual(second["usage"]["usd"], 0.000138)
+            self.assertAlmostEqual(second["usage"]["usd"], 0.0000164)
         self.assertEqual(len(seen), 2)
         for count, payload in enumerate(seen, start=1):
+            self.assertEqual(payload["model"], "gpt-6-luna")
+            self.assertEqual(payload["reasoning"], {"effort": "medium"})
             self.assertFalse(payload["store"])
             self.assertFalse(payload.get("tools"))
             self.assertLessEqual(payload["max_output_tokens"], 8192)
@@ -349,7 +366,7 @@ class PairedReviewTests(HTTPS):
             self.assertEqual(requests, [["preview"], ["preview", "detail"]])
             self.assertEqual(state["decisions"][0]["evidence"], [r["id"] for r in accepted])
             self.assertEqual(state["usage"]["input"], 200)
-            self.assertAlmostEqual(state["usage"]["usd"], 0.000276)
+            self.assertAlmostEqual(state["usage"]["usd"], 0.0000328)
             self.restart()
             self.assertEqual(self.call("GET", self.path), state)
             self.assertEqual(len(requests), 2)

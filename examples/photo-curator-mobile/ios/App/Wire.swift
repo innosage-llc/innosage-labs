@@ -179,9 +179,10 @@ struct Action: Codable, Equatable {
     var enabled: Bool?
     var durationMs: Int?
     var revision: Int?
+    var assets: [String]?
 
     func checkRevision(_ current: Int) throws {
-        if action == "retry" || action == "finish" {
+        if ["retry", "finish", "compare", "keep", "exclude"].contains(action) {
             guard revision == current else { throw Failure.http(409) }
         } else if revision != nil {
             throw Failure.unsafe

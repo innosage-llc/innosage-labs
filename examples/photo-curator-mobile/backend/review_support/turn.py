@@ -13,6 +13,7 @@ def turn(job, *, after_turn=None):
     # the SDK nor App Server receives the server's OpenAI key.
     overrides = (
         'model_provider="curator"',
+        f'model_reasoning_effort="{job["effort"]}"',
         'model_providers.curator.name="OpenAI via local review gate"',
         f'model_providers.curator.base_url="http://127.0.0.1:{job["port"]}/v1"',
         'model_providers.curator.wire_api="responses"',

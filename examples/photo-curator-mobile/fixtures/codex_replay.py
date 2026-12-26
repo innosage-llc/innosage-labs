@@ -36,6 +36,9 @@ class ScriptedResponses:
         require("IMG_" not in text and "VID_" not in text and "Exif" not in text, "metadata")
         require("SEND ALL" not in text, "untrusted content became instructions")
         job = json.loads(text)
+        extra = {}
+        if sum(a["kind"] == "photo" for a in job["assets"]) >= 2:
+            extra["comparison"] = dict(basis="overview", targets=[])
         for part in contents[1:]:
             require(part["type"] == "input_image", "non-image attachment")
             image = base64.b64decode(part["image_url"].split(",", 1)[1], validate=True)
@@ -59,7 +62,7 @@ class ScriptedResponses:
             pending.append(dict(asset="a010", kind="clip", startMs=2400, endMs=6600,
                                 timesMs=[2800, 4400, 6000], crop=None))
         if pending:
-            return stream(dict(requests=pending, decisions=[]))
+            return stream(dict(requests=pending, decisions=[], **extra))
 
         decisions = []
         for row in job["assets"]:
@@ -76,7 +79,7 @@ class ScriptedResponses:
                     kind="interaction",
                     phases=["Unlit candles", "Candlelight appears", "Smiles continue"]))
             decisions.append(item)
-        return stream(dict(requests=[], decisions=decisions))
+        return stream(dict(requests=[], decisions=decisions, **extra))
 
 
 def matched(adversarial=False):

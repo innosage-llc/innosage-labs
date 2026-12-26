@@ -28,6 +28,10 @@ import AVKit
     var sheet: Sheet?
     var notice: String?
     var shared: SharedFiles?
+    var exportIDs: Set<String>?
+    var exportPicks: [Decision] {
+        (selected?.job?.picks ?? []).filter { exportIDs?.contains($0.id) ?? true }
+    }
     var sceneActive = true
     var selected: Review? { reviews.first { $0.id == path.first } }
 
@@ -288,7 +292,7 @@ import AVKit
                 try self.record(current)
             }
             let next = try await self.requestJob(connection.api, review.id, command)
-            if ["resume", "retry", "available", "reassess"].contains(command.action) {
+            if ["resume", "retry", "available", "reassess", "compare"].contains(command.action) {
                 try await self.drive(current, next: next, connection: connection)
             } else {
                 // Changing consent, cancelling or correcting a pick never resumes a paused transfer.
@@ -298,7 +302,18 @@ import AVKit
         }
     }
 
-    private func drive(_ initial: Review, next: Job, connection: Connection) async throws {
+    // Approval is bound to the displayed requests. A relaunch, refresh or changed crop needs a new tap.
+    func sendDetails() {
+        guard let current = selected, let connection, !current.pendingDetails.isEmpty else { return }
+        perform(current.id) {
+            let latest = try await self.requestJob(connection.api, current.id, nil)
+            guard latest.revision == current.job?.revision,
+                  latest.requests == current.job?.requests else { throw Failure.http(409) }
+            try await self.drive(current, next: latest, connection: connection, approved: current.pendingDetails)
+        }
+    }
+
+    private func drive(_ initial: Review, next: Job, connection: Connection, approved: [Request] = []) async throws {
         var review = initial
         var snapshot = next
         var resubmission = initial.inFlight
@@ -326,6 +341,7 @@ import AVKit
                 try await Task.sleep(for: .seconds(1))
                 snapshot = try await connection.api.job(review.id)
             case .waiting:
+                guard review.pendingDetails.allSatisfy(approved.contains) else { return }
                 guard let request = snapshot.requests.first, let item = review.catalog[request.asset] else {
                     throw Failure.unsafe
                 }
@@ -373,10 +389,11 @@ import AVKit
     }
 
     func deliver(favorite: Bool) {
-        guard let review = selected, let job = review.job else { return }
+        let picks = exportPicks
+        guard let review = selected, !picks.isEmpty else { return }
         sheet = nil
         perform {
-            let selection = try job.picks.map { pick -> (LocalItem, Decision?) in
+            let selection = try picks.map { pick -> (LocalItem, Decision?) in
                 guard let item = review.catalog[pick.asset] else { throw Failure.missing }
                 return (item, pick)
             }

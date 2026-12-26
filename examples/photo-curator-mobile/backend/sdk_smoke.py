@@ -54,7 +54,8 @@ class Stub:
         require(len(images) == 2 + self.calls, "unexpected evidence count")
         if self.calls == 1:
             request = dict(kind="detail", asset="a001", startMs=0, endMs=0, timesMs=[], crop=None)
-            return stream(dict(requests=[request], decisions=[]))
+            return stream(dict(requests=[request], decisions=[],
+                               comparison=dict(basis="overview", targets=[])))
         require(self.calls == 2 and images[0] != images[-1], "missing detail")
         answers = []
         for name, tags in (("a001", []), ("a002", ["blur"]), ("a003", ["expression"])):
@@ -62,7 +63,7 @@ class Stub:
             answers.append(dict(asset=name, pick=not tags, event="Sunny Park", scene="Portraits",
                                 quality=tags, reason="Scripted burst comparison.", evidence=refs,
                                 startMs=0, endMs=0, highlight=None))
-        return stream(dict(requests=[], decisions=answers))
+        return stream(dict(requests=[], decisions=answers, comparison=dict(basis="overview", targets=[])))
 
 
 def run(*, paid=False):
@@ -108,7 +109,7 @@ def run(*, paid=False):
             require(turn == 2 and summary["burstComparisons"] == 2, "incomplete check")
         return dict(
             mode="OpenAI paid synthetic" if paid else "Local Responses stub, scripted judgments",
-            sdk=version("openai-codex"), model=transport.MODEL, rubric="curation-v3",
+            sdk=version("openai-codex"), model=transport.MODEL, effort=transport.EFFORT, rubric="curation-v3",
             reviewed=len(result["decisions"]), turns=turn, detailRequests=turn - 1,
             imageAttachments=attachments, jpegBytesIncludingResends=transferred,
             originals=0, audioBytes=0, externalCalls=turn if paid else 0,

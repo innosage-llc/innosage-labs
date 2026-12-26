@@ -233,6 +233,21 @@ class Pairing(HTTPS):
 
 
 class Replay(HTTPS):
+    def test_manual_keep_and_exclude_are_revision_bound_and_retain_locks(self):
+        self.pair()
+        state, _ = self.finish(self.create(job()))
+        self.action("keep", asset="a002", revision=0, code=409)
+        kept = self.action("keep", asset="a002", revision=state["revision"])
+        self.assertTrue(kept["decisions"][1]["pick"] and kept["decisions"][1]["locked"])
+        self.action("exclude", asset="a002", revision=kept["revision"], code=409)
+        updated = self.action("exclude", asset="a010", revision=kept["revision"])
+        clip = updated["decisions"][9]
+        self.assertEqual((clip["pick"], clip["locked"], clip["startMs"], clip["endMs"]),
+                         (False, True, 0, 0))
+        final, _ = self.finish(self.action("reassess", instruction="Quiet"))
+        self.assertEqual(final["decisions"][9], clip)
+        self.assertEqual(final["decisions"][1], kept["decisions"][1])
+
     def test_upload_requires_real_observation_times_and_exports_them(self):
         self.pair()
         body = job()

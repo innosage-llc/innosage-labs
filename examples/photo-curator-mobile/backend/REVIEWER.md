@@ -3,7 +3,10 @@
 Use the live reviewer when a paired phone has authorized OpenAI processing and
 the server owner has approved the cost. Keep the server in `--mode fixture`
 for the free demo. Replay lives in [replay.py](replay.py) and makes scripted
-choices. The live reviewer has no replay or alternate-provider fallback.
+choices. The live reviewer uses **GPT-6 Luna with medium reasoning**. The
+private App Server sets the model and effort explicitly, and the gate checks
+both in the SDK request and sends them to Responses. Rejected access or
+settings stop the job with an on-screen explanation. There is no fallback.
 
 ## Verify without a provider account
 
@@ -17,6 +20,7 @@ python -m pip check
 python -m unittest backend.test_reviewer
 python -m backend.sdk_smoke
 python -m fixtures.codex_replay
+python -m fixtures.focus
 ```
 
 - The first smoke uses three generated Sunny Park burst previews. The real
@@ -40,6 +44,44 @@ python -m fixtures.codex_replay
   and bundled CLI are distributed separately under Apache-2.0. Keep the
   matching versions together. Recheck actual wire inputs before upgrading.
 
+## What a citation establishes
+
+A request ID ties a decision to an actual upload. It cannot tell whether
+the feature that separates two photos survived downsampling. The
+[Moonrise incident](https://github.com/innosage-llc/innosage-labs/issues/382#issuecomment-8095500611)
+showed why that matters. GPT-5.4 mini at low effort picked the first image
+for a print from two 320 px previews. Swapping the finely engraved version
+left both preview byte strings unchanged, so the right choice was unknowable.
+
+For at least two ordinary still photos the reviewer declares one basis.
+
+- **Overview** permits a direct decision on features visible in the preview.
+  An ordinary review can also ask for a single isolated defect or motion check.
+- **Detail** identifies two finalists and a normalized subject region in each.
+  The model must request one detail per finalist together. Only a valid
+  model request reaches the phone. The server never constructs these requests
+  from the feedback. Both regions must survive the crop. The user approves
+  the displayed requests. Targets persist across threads and restarts.
+- **Insufficient** leaves a gap without changing earlier decisions.
+
+**Compare fine detail** is a user-selected acceptance requirement for one
+winner from 2–8 unlocked photos. The agent still gets the ordinary preference
+and assets. A direct overview, even with valid citations, cannot commit in
+this mode. The user can also choose ordinary reassessment for a broad change.
+Free-text preferences alone rely on the reviewer to identify the kind of
+evidence needed. Use the comparison control to require a detail check.
+
+[The server](comparison.py) rejects coverage failures, duplicate or
+interpolated previews, gross misalignment and uninformative pairs before
+a paid follow-up. It checks that the received crop offers at least twice
+the sampling in both dimensions and that the target regions differ and
+contain information lost at preview scale. It checks both cited histories
+and the unchanged target pair again before commit. These are conservative
+sanity checks. They cannot authenticate the scene or prove what a feature
+means. A difficult crop can leave a gap. No local sharpness score chooses
+the winner. A declined, expired, exhausted or failed comparison keeps prior
+choices editable. The user may start a new comparison within the job limit.
+
 ## Explicit paid synthetic check
 
 Only the server owner should inject `OPENAI_API_KEY` into the server process
@@ -57,6 +99,28 @@ Inspect `detailRequests` before claiming a live detail round trip. An out-of-sco
 request or a further request on turn two fails the check. The command accepts
 no media path, provider URL or model override. It reports estimates, never a
 provider invoice. No paid call was performed for the local verification below.
+
+For a separately authorized neutral test, use a clean reviewed checkout and
+the pinned dependencies. Run the **offline** command first.
+
+```sh
+python -B -m fixtures.focus
+```
+
+It tests both orders with the real SDK and scripted provider responses.
+The test-only oracle measures the engraving inside the final details and
+checks the winner independently. No oracle output reaches a live prompt.
+
+**Only with separate spending authorization**, a server operator may invoke
+`python -B -m fixtures.focus --once --allow-paid` once. It generates the
+primary order only. It starts with two previews and permits one additional
+POST only after a valid paired request. At most six JPEG attachments including
+resends, 8,192 output tokens per turn, no audio or originals, no retries.
+Direct, rejected and incomplete responses end the run. Check
+`verifiedRoundTrip` separately from `verifiedComparison`, including both
+citations, measured line contrast and the selected alias. The usage field
+is a rate estimate. A null billing field means unknown. Never include
+a secret, server pairing file or unsanitized logs in the result.
 
 For the paired service, start with a private state directory and a fresh
 private QR destination. The loopback example serves local clients only.
@@ -147,11 +211,16 @@ before adopting a highlight.
   8,192 output tokens. [Job limits](jobs.py) allow two follow-up rounds,
   three attempts per step and 64 persisted attempts per job. These limits
   do not guarantee a dollar ceiling across jobs.
-- [GPT-5.4 mini standard rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini/)
-  used here are USD 0.75 per million uncached input tokens, 0.075 cached
-  and 4.50 output. The estimate uses SDK totals, subtracts cached input
-  before pricing uncached tokens and includes output reasoning tokens once.
-  For example, 10,000 uncached input and 1,000 output tokens yield USD 0.012.
+- [GPT-6 Luna standard rates](https://developers.openai.com/api/docs/models/gpt-6-luna)
+  as checked on 2026-12-26 are USD 0.10 per million ordinary input tokens,
+  0.01 per million cached reads and 0.50 per million output tokens, including
+  reasoning. [Cache writes](https://developers.openai.com/api/docs/guides/prompt-caching)
+  cost 0.125 for 30 minutes and 0.25 for 12 hours. Deduct reads and writes
+  from the total before pricing ordinary input. Above 272,000 input tokens
+  per request, double input and cache rates and multiply output rates by 1.5.
+  The gate cross-checks provider totals against the SDK. Estimates exclude
+  regional premiums and account-specific pricing. For example, 10,000
+  uncached input and 1,000 output tokens yield USD 0.0015.
   Image charges are reflected in model input tokens. Recheck rates and
   project terms before running. Elapsed time includes local setup and review.
 - A missing key, rejected media, refusal, incomplete stream, timeout, missing
@@ -161,7 +230,7 @@ before adopting a highlight.
   displayed totals. Inspect provider usage and job state before explicit
   retry. Never fall back to replay to complete a live job.
 
-## Local verification record
+## Historical local verification with GPT-5.4 mini and low effort
 
 On 2026-12-26, all tests and captures here ran through
 `with-build-scratch run --` with the prepared environment active.

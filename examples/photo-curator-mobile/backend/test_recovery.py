@@ -24,7 +24,8 @@ def final(assets, evidence, remaining, **_):
         refs = [r["id"] for r in evidence if r["asset"] == a["id"]]
         decisions.append(dict(asset=a["id"], event="Park", scene="Lake", reason="Reflection",
                               evidence=refs, startMs=0, endMs=0, quality=[], pick=pick, locked=False))
-    return {"decisions": decisions, "requests": [], "usage": USAGE.copy()}
+    return {"decisions": decisions, "requests": [], "usage": USAGE.copy(),
+            "comparison": {"basis": "overview", "targets": []}}
 
 
 def more(kind="detail", **changes):

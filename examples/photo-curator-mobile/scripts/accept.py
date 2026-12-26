@@ -90,7 +90,8 @@ def review(out):
     results = {"contractAndIntegration": tests("tests"), "backend": tests("backend")}
     check("PASS" in run(*PYTHON, "-m", "backend.smoke"), "startup missing")
     for name, module in (("transport", "fixtures.trial"), ("burstSDK", "backend.sdk_smoke"),
-                         ("mixedSDK", "fixtures.codex_replay"), ("desktop", "fixtures.reference")):
+                         ("mixedSDK", "fixtures.codex_replay"), ("moonrise", "fixtures.focus"),
+                         ("desktop", "fixtures.reference")):
         data = json.loads(run(*PYTHON, "-m", module))
         save(out / (name + ".json"), data)
     results["container"] = container()

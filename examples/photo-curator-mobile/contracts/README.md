@@ -64,3 +64,27 @@ is pending, the phone blocks further transfers and review starts until a
 server snapshot confirms the change.
 
 Preserve manual choices and accepted coverage through restart. Reassess and retry are explicit, potentially billed operations. Users can export decisions independently from sharing local media. Deleting a job removes server decisions and temporary evidence. Cancellation clears temporary evidence and stops new work. Cancelling a reassessment leaves existing verified decisions editable. Server expiry and retention limits are described in the setup guide.
+
+## Comparing fine detail
+
+A live phone can post `{"action":"compare","assets":["a001","a002"],"instruction":"Which expression is sharper?","revision":7}`.
+Supply 2–8 distinct, unlocked, reviewed stills from this job and 1–500
+characters. The current revision, one available photo slot in the selected
+set or outside the existing picks, and two remaining attempts are required.
+The selection bounds the batch. It never authorizes unrequested detail.
+The server uses the same ordinary preference input as reassessment.
+
+The phone sends the subset's previews first. A valid reviewer plan identifies
+two competing regions and issues one scoped detail per finalist. The app
+displays pending assets, crop or time and transfer cap, then checks the
+exact revision and requests again on approval. Reopening, refreshing and
+resuming do not approve details. Declining sends cancel. The phone can
+continue an interrupted upload after the owner approves the remaining
+requests. The service retires a failed comparison as partial, preserves
+the previous decisions, locks and evidence map and discards temporary images.
+A fresh user action is required to try again.
+
+A user may also post `keep` or `exclude` with one unlocked `asset` and
+the current `revision`. These actions lock the resulting choice. Exclusion
+clears a video pick's selected range. Neither action sends evidence, removes
+a local file or changes the nine-photo limit. Use replace at capacity.

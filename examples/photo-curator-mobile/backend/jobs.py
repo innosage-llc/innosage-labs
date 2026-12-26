@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 
+from . import comparison
 from .protocol import USAGE, Error, check_review, check_usage, require, validate_action
 from .replay import replay, sample_order
 
@@ -95,8 +96,9 @@ class Job:
             self.view["requests"].append(issued)
         self.status("waiting", "Waiting for requested evidence from the phone.")
 
-    def next_batch(self):
-        self.work.update(rounds=0, tries=0, plan=[], observations={}, due=0, current=None, needsRetry=False)
+    def next_batch(self, *, strict=False):
+        self.work.update(rounds=0, tries=0, plan=[], observations={}, due=0, current=None,
+                         needsRetry=False, strict=strict, targets=None)
         if not self.batch:
             self.work["instruction"] = ""
             if any(k not in self.decisions and eligible(a) for k, a in self.assets.items()):
@@ -171,7 +173,30 @@ class Job:
             evidence.append(dict(r, data=data))
         return dict(assets=[dict(self.assets[k], audioEnabled=audio) for k in self.batch],
                     evidence=evidence, previous=self.view["decisions"],
-                    instruction=self.work["instruction"], remaining=9 - photos)
+                    instruction=self.work["instruction"], remaining=9 - photos,
+                    **({"targets": self.work["targets"]} if self.work.get("targets") else {}))
+
+    @property
+    def comparing(self):
+        return bool(self.work.get("strict") or self.work.get("targets"))
+
+    def gap(self, reason="The comparison needs clearer evidence."):
+        self.discard_media()
+        self.work.update(instruction="", todo=[], plan=[], targets=None, strict=False,
+                         reassessment=None, needsRetry=False)
+        if self.decisions:
+            reason += " Earlier choices and locks are unchanged."
+        if self.has_job_budget:
+            reason += " Compare again or choose manually." if self.decisions else " Start a new review."
+        self.status("partial", reason)
+
+    def supports_followup(self, params):
+        try:
+            comparison.check_images(self.work["targets"], params["evidence"])
+        except (Error, KeyError, ValueError, TypeError, OSError, OverflowError):
+            self.gap()
+            return False
+        return True
 
     def prepare(self):
         """Commit the debit and a fresh correlation ID before invoking a paid reviewer."""
@@ -186,6 +211,9 @@ class Job:
     def fail(self, measured=False):
         self.work.update(uncertain=self.work["uncertain"] or not measured,
                          needsRetry=True, current=None)
+        if self.comparing:
+            self.gap()
+            return
         if self.can_attempt():
             self.status("failed", "Review interrupted or unverified. Retry explicitly to continue.")
         else:
@@ -210,6 +238,16 @@ class Job:
                 raise
             self.fail(measured)
             return
+        if self.view["mode"] == "live":
+            try:
+                targets = comparison.validate(result, params, strict=self.work.get("strict"),
+                                               committed=self.work.get("targets"))
+                if targets:
+                    require(self.work["rounds"] == 0 and self.has_job_budget)
+                    self.work["targets"] = targets
+            except (Error, KeyError, ValueError, TypeError, OSError, OverflowError):
+                self.gap()
+                return
         self.work.update(tries=0, needsRetry=False)
         if result["requests"]:
             self.work["rounds"] += 1
@@ -229,6 +267,9 @@ class Job:
 
     def stop(self):
         """Retire this step without discarding accepted batches or its retry debit."""
+        if self.comparing:
+            self.gap("Comparison stopped before verification.")
+            return
         self.discard_media()
         message = "Reassessment stopped." if self.work["instruction"] else "Review stopped."
         if self.work["tries"] >= MAX_TRIES and self.has_job_budget:
@@ -239,6 +280,9 @@ class Job:
         self.status("complete" if len(self.decisions) == len(self.assets) else "partial", message)
 
     def interrupt(self, status, message):
+        if self.comparing:
+            self.stop()
+            return
         if not self.can_attempt() or (status == "cancelled" and self.work["instruction"]):
             self.stop()
             return
@@ -287,7 +331,7 @@ class Job:
             require(status in DONE, 409)
             # A distinct new request starts its own step in next_batch. Only the
             # job-wide cap carries over after the previous step is retired.
-            if name in ("available", "reassess"):
+            if name in ("available", "reassess", "compare"):
                 require(self.view["newWorkAllowed"], 429)
             if name == "available":
                 key = body["asset"]
@@ -300,27 +344,43 @@ class Job:
                 asset["available"] = True
                 self.work.update(todo=[key] if eligible(asset) else [], reassessment=None)
                 self.next_batch()
-            elif name == "reassess":
+            elif name in ("reassess", "compare"):
                 instruction = body["instruction"].strip()
-                require(fingerprint(instruction) != self.work["reassessment"], 409)
                 todo = [k for k in self.assets if k in self.decisions and not self.decisions[k]["locked"]]
+                strict = name == "compare"
+                if strict:
+                    require(self.view["mode"] == "live" and self.view["revision"] == body["revision"], 409)
+                    require(all(k in todo and self.assets[k]["kind"] == "photo" for k in body["assets"]), 409)
+                    todo = [k for k in todo if k in body["assets"]]
+                    require(self.work["attempts"] + 2 <= MAX_ATTEMPTS, 429)
+                    require(sum(d["pick"] for k, d in self.decisions.items()
+                                if k not in todo and self.assets[k]["kind"] != "video") < 9, 409)
+                key = fingerprint([instruction, todo] if strict else instruction)
+                require(key != self.work["reassessment"], 409)
                 require(todo, 409)
-                self.work.update(todo=todo, instruction=instruction,
-                                 reassessment=fingerprint(instruction))
-                self.next_batch()
+                self.work.update(todo=todo, instruction=instruction, reassessment=key)
+                self.next_batch(strict=strict)
             else:
                 self.correction(name, body)
 
     def correction(self, name, body):
         current = self.decisions.get(body["asset"])
         require(current is not None, 409)
-        if name == "replace":
+        if name in ("keep", "exclude"):
+            keep = name == "keep"
+            require(self.view["revision"] == body["revision"] and not current["locked"]
+                    and current["pick"] != keep, 409)
+            if keep and self.assets[body["asset"]]["kind"] != "video":
+                require(sum(d["pick"] for k, d in self.decisions.items()
+                            if self.assets[k]["kind"] != "video") < 9, 409)
+            current.update(pick=keep, locked=True, startMs=0, endMs=0)
+        elif name == "replace":
             other = self.decisions.get(body["other"])
             require(current["pick"] and not current["locked"] and other is not None
                     and not other["pick"] and not other["locked"], 409)
             require((self.assets[current["asset"]]["kind"] == "video") ==
                     (self.assets[other["asset"]]["kind"] == "video"), 409)
-            current.update(pick=False, locked=True)
+            current.update(pick=False, locked=True, startMs=0, endMs=0)
             other.update(pick=True, locked=True)
         else:
             require(current["locked"] != (name == "lock"), 409)

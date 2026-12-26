@@ -12,7 +12,7 @@ through the official Codex SDK and private App Server. No InnoSage account,
 relay or hosting is required.
 
 <p>
-  <img src="walkthrough/01-review.png" width="30%" alt="Sunny Park with 11 items reviewed, six photos and three videos">
+  <img src="walkthrough/01-review.png" width="30%" alt="Sunny Park with 11 items reviewed, eight photos and three videos">
   <img src="walkthrough/02-compare.png" width="30%" alt="A sharp portrait beside a blurred alternative and the Replace with a002 control">
   <img src="walkthrough/03-restored.png" width="30%" alt="After relaunch, the second portrait appears first with a lock">
 </p>
@@ -43,14 +43,16 @@ Keep the terminal open. If Xcode opens Device Hub, select the booted
 
 1. Tap **Use simulator code**, check the address and **Offline replay**, and
    tap **Pair with server**. The one-use code expires in five minutes.
-2. Start the weekend with audio off. Wait for **11 of 11**. Look for the
-   sharp portrait, the quiet desk and a birthday clip. Review the transfer
-   and cost summary.
-3. Compare the portrait, replace it with a002 and confirm. Quit and reopen
-   the app. Open the review from **Curated library** and check the lock.
-   Play a highlight, then try **Export** → **Share local media**. Dismiss
-   the system sheet to keep everything local.
-4. Press Return in the terminal to dispose of this simulator and server.
+2. Start the weekend with audio off. Watch the analysis reach **11 / 11**.
+   Open the first event to browse its scenes. Return to all events, then
+   use **Similar** to compare the portrait with its alternatives.
+3. Replace the portrait with a002 and confirm. Quit and reopen the app.
+   Open the saved review and check the lock. Under **Time**, filter to
+   **Videos** and play a highlight. Check **Sound & transfer** for usage.
+4. In **Feedback**, try “Favor quiet moments” and reassess. Check the lock
+   again. In **Curated library**, select a single item for export and
+   choose **Share local media**. Dismiss the system sheet to stay local.
+5. Press Return in the terminal to dispose of this simulator and server.
 
 The fixture server replays scripted choices. It never contacts OpenAI.
 The [automated verification guide](VERIFICATION.md) covers the small and
@@ -86,6 +88,13 @@ only. Start a separate service, then pair explicitly with **OpenAI**.
 python -m backend.server --state .state/live-phone --host "${PRIVATE_IPV4:?choose a private LAN address}" \
   --port 8743 --mode live
 ```
+
+Live review uses **GPT-6 Luna** with medium reasoning. For a choice that
+depends on fine focus or texture, use **Feedback → Compare fine detail**,
+select two to eight unlocked photos and describe the preference. Review
+the two finalists before approving any requested details. If the agent
+cannot support a winner, the earlier choices stay in place. Ordinary
+reassessment still allows a decision based on previews alone.
 
 Use the same [v1 contract](contracts/README.md) for each deployment. Keep
 identities, tokens, databases, secrets and network boundaries independent.
