@@ -23,7 +23,9 @@ npm start
 4. Ask the terminal for the browser word and a packing suggestion. Both appear in the browser. Highlight part of the suggestion and choose **Make checklist**. Check for one new request and matching checklist in both windows.
 5. Reload the browser to reconnect. Quit this Codex terminal with `/quit` to stop the server and revoke access.
 
-For a Chinese walkthrough, 启动后先在终端让 Codex 记住一个随机词，再输入 `$agent-workbench`，选中并发送。如有提示，确认本次运行 `node open.mjs`。等网页显示 Connected 后，在网页问第一个词并给出第二个词。回终端问第二个词并请它给出出行建议。选中网页回复中的一句，点 **Make checklist**，两边应只新增一轮。
+**中文验证**
+
+启动后先在终端让 Codex 记住一个随机词，再输入 `$agent-workbench`，选中并发送。如有提示，确认本次运行 `node open.mjs`。等网页显示 Connected 后，在网页问第一个词并给出第二个词。回终端问第二个词并请它给出出行建议。选中网页回复中的一句，点 **Make checklist**，两边应只新增一轮。
 
 ## Scope and recovery
 
@@ -45,7 +47,7 @@ The [registry](promises/registry.json) maps each ID to a test using the [synthet
 
 | Promise | Behavioral check |
 | --- | --- |
-| AW-01 | Launch through the actual helper process, connect a browser, reject wrong threads, forged origins, hosts, missing auth and reused pairing codes. |
+| AW-01 | Exercise the startup command with stand-ins, connect a browser through the real helper process and HTML redirect, reject wrong threads, forged origins, hosts, missing auth and reused pairing codes. |
 | AW-02 | Read terminal messages, ignore private and foreign events, recover from disconnection and reload without duplicates. |
 | AW-03 | Submit through the bound server, reject competing operations and keep an unobserved receipt pending. |
 | AW-04 | Exchange both markers after the helper exits, compare both views and fail closed on mismatched, inaccessible or lost sessions. |

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
@@ -39,6 +39,7 @@ const cases = {
     await second
     assert.equal(await post('/state', {}, { authorization: 'Bearer ' + oldKey }), 403)
     assert.equal(opened.length, 2)
+    await startup()
   },
 
   async 'AW-02'() {
@@ -141,6 +142,35 @@ const visible = text => page.getByText(text, { exact: true }).waitFor()
 const ready = () => visible('Connected')
 const transcript = () => page.locator('#messages p').allTextContents()
 const message = () => ({ id: crypto.randomUUID(), text: f.browser })
+
+// Exercise the documented entry point and the real HTML redirect. No global
+// config, installed codex binary or desktop opener is reachable on this PATH.
+async function startup() {
+  symlinkSync(process.execPath, dir + '/node')
+  for (const name of ['codex', 'open', 'xdg-open']) {
+    symlinkSync(new URL('./standin.mjs', import.meta.url), dir + '/' + name)
+  }
+  const pkg = JSON.parse(readFileSync('package.json'))
+  assert.equal(pkg.scripts.start, 'node start.mjs')
+  const launch = promisify(execFile)(process.execPath, ['start.mjs'], {
+    env: { PATH: dir, HOME: dir }, timeout: 12000
+  })
+  const redirect = dir + '/open.html'
+  while (!existsSync(redirect)) {
+    const done = await Promise.race([delay(30, false), launch.then(() => true)])
+    assert.equal(done, false, 'Launcher exited before pairing')
+  }
+  const tab = await browser.newPage()
+  await tab.route('**/*', route => {
+    const url = new URL(route.request().url())
+    return url.protocol === 'file:' || url.hostname === '127.0.0.1' ? route.continue() : route.abort()
+  })
+  await tab.goto('file://' + redirect)
+  await tab.getByText('Connected', { exact: true }).waitFor({ timeout: 5000 })
+  assert.ok((await tab.locator('header').innerText()).includes(f.thread.slice(-8)))
+  await launch
+  await tab.close()
+}
 
 async function invoke(thread) {
   return promisify(execFile)(process.execPath, ['open.mjs'], {

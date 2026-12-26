@@ -40,6 +40,9 @@ export async function fakeCodex(socket) {
   }
   const peer = { thread, starts, reads, terminal, append, start,
     close() { for (const c of ws.clients) c.terminate(); ws.close(); server.close() } }
+  ws.on('connection', (_client, request) => {
+    if (request.url === '/fixture-tui') start()
+  })
   ws.on('connection', client => client.on('message', data => {
     const { id, method, params } = JSON.parse(data)
     function respond(result) { client.send(JSON.stringify({ id, result })) }
