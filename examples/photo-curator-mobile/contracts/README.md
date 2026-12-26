@@ -39,12 +39,20 @@ range and at most 250 ms earlier than the corresponding target. Reject
 repeated or out-of-range frames on the phone. The server checks the same
 constraints and records only observed times in review evidence and export.
 A highlight needs three observations from one source inside its range.
+Only the active plan retains original targets for resampling on resume or
+expiry. Never seek again from a rounded measurement.
 
 ## State and actions
 
 All job response fields in v1.json are required. Status is waiting (requests), reviewing, complete, partial (gaps), cancelled or failed. Decisions are one per verified asset including non-picks. Evidence contains actual accepted request IDs for that asset. Use the v2.1 six quality tags. Video startMs/endMs specify a highlight, both zero for a whole take. Picks include at most nine photo/live assets plus video highlights. Show uncovered assets, authorized audio and any errors. No inference that a fixture was reviewed by AI.
 
 Post an object with action and only the indicated additional fields. Actions are cancel, resume, retry (revision), lock (asset), unlock (asset), replace (asset plus other, the replacement), reassess (instruction, 1–500 characters), audio (enabled boolean) and available (asset, signal newly accessible). Refresh before applying a subsequent action. Retry must supply the integer revision from the failure the user approved. A stale approval returns 409, even after another failure.
+
+After cancellation with at least one verified decision the owner may post
+`{"action":"finish","revision":7}`, using the current cancelled revision.
+This retires the pending batch, keeps the review partial, and allows
+editing and exporting verified picks without another provider request.
+The same cancelled batch can instead be resumed or retried if allowed.
 
 Every snapshot carries action permissions. `retryAllowed` permits a
 revision-bound retry after a failure or ambiguous cancellation.

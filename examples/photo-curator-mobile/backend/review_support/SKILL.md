@@ -41,7 +41,8 @@ answer. Do not invent evidence to fill a gap.
    ambiguous. Do not assign a score. Sound is unavailable except for optional
    timed level measurements. You have heard nothing. Do not identify sound,
    claim dialogue or silence, quote speech or use loudness as a reason to pick.
-   Suggest listening locally if sound could change the choice.
+   Use no quotations in titles, phases or reasons. Suggest listening locally
+   if sound could change the choice.
 
 ## Two possible submissions
 

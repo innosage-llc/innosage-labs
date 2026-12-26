@@ -96,11 +96,11 @@ class Job:
         self.status("waiting", "Waiting for requested evidence from the phone.")
 
     def next_batch(self):
-        self.work.update(rounds=0, tries=0, plan=[], due=0, current=None, needsRetry=False)
+        self.work.update(rounds=0, tries=0, plan=[], observations={}, due=0, current=None, needsRetry=False)
         if not self.batch:
             self.work["instruction"] = ""
             if any(k not in self.decisions and eligible(a) for k, a in self.assets.items()):
-                self.status("partial", "An earlier step reached its attempt limit.")
+                self.status("partial", "Some available items remain unreviewed.")
             elif len(self.decisions) < len(self.assets):
                 self.status("partial", "Some items are unavailable or too short for three frames.")
             elif self.view["mode"] == "fixture":
@@ -120,8 +120,12 @@ class Job:
                 self.view["usage"]["elapsedMs"] += max(0, round((now - start) * 1000))
             self.work["started"] = now if self.view["status"] == "waiting" else None
 
-    def accepted(self, request, length, now):
+    def accepted(self, request, length, now, times):
         self.view["requests"].remove(request)
+        if times is not None:
+            # A target can fall between frames. Reissuing the rounded presentation
+            # time after media expiry could select the previous frame.
+            self.work.setdefault("observations", {})[request["id"]] = times
         self.view["bytes"] += length
         if request["kind"] == "audio":
             self.view["audioBytes"] += length
@@ -135,6 +139,15 @@ class Job:
         require(evidence.keys() == refs, 503)
         return dict(self.view, evidenceMap=evidence)
 
+    def observed_plan(self):
+        measured = self.work.get("observations", {})
+        for request in self.work["plan"]:
+            if request["timesMs"]:
+                require(request["id"] in measured, 409)
+                yield dict(request, timesMs=measured[request["id"]])
+            else:
+                yield request
+
     def remember(self):
         # Reassessments replace the affected records. Every retained batch has
         # at least one active decision, so the history cannot outgrow the manifest.
@@ -144,14 +157,14 @@ class Job:
             prior["evidence"] = [r for r in prior["evidence"] if r["asset"] not in replaced]
         self.work["history"] = [b for b in self.work["history"] if b["assets"]]
         self.work["history"].append(dict(batch=self.work["batchId"], assets=self.batch,
-                                         evidence=self.work["plan"]))
+                                         evidence=list(self.observed_plan())))
 
     def params(self, parts):
         photos = sum(d["pick"] for k, d in self.decisions.items()
                      if k not in self.batch and self.assets[k]["kind"] != "video")
         audio = self.view["audio"]
         evidence = []
-        for r in self.work["plan"]:
+        for r in self.observed_plan():
             require(r["kind"] != "audio" or audio, 409)
             data = parts.get(r["id"])
             require(data and len(data) == (len(r["timesMs"]) or 1), 409)
@@ -211,7 +224,7 @@ class Job:
     def discard_media(self):
         if self.work["current"]:
             self.work.update(uncertain=True, needsRetry=True)
-        self.work.update(due=0, current=None)
+        self.work.update(due=0, current=None, observations={})
         self.view["requests"] = []
 
     def stop(self):
@@ -250,6 +263,9 @@ class Job:
             if self.work["current"] or self.work["needsRetry"]:
                 message += " Use explicit retry to continue."
             self.interrupt("cancelled", message)
+        elif name == "finish":
+            require(status == "cancelled" and self.decisions and body["revision"] == self.view["revision"], 409)
+            self.stop()
         elif name in ("resume", "retry"):
             if name == "retry":
                 require(body["revision"] == self.view["revision"], 409)

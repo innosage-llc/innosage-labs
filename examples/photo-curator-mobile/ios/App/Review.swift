@@ -41,6 +41,7 @@ struct Review: Codable, Identifiable {
         guard let job else { return false }
         switch action.action {
         case "cancel": return job.running || job.status == .failed
+        case "finish": return job.status == .cancelled && !job.decisions.isEmpty
         case "resume": return canResume
         case "retry": return canRetry
         case "reassess": return canReassess

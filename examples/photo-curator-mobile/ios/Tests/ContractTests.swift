@@ -40,6 +40,8 @@ final class ContractTests: XCTestCase {
     func testRetryOnlyForUserConfirmedRevision() throws {
         let action = Action(action: "retry", revision: 7)
         try action.checkRevision(7)
+        try Action(action: "finish", revision: 7).checkRevision(7)
+        XCTAssertThrowsError(try Action(action: "finish", revision: 6).checkRevision(7))
         XCTAssertThrowsError(try action.checkRevision(8))
         XCTAssertThrowsError(try Action(action: "retry").checkRevision(7))
         XCTAssertThrowsError(try Action(action: "resume", revision: 7).checkRevision(7))

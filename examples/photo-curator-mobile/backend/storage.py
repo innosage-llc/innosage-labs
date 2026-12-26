@@ -175,11 +175,7 @@ class Ledger:
         require(total + length <= 256 * 1024 * 1024, 429)
         self.db.executemany("INSERT INTO media VALUES (?,?,?,?,?)",
                             ((*key, req["id"], i, data) for i, data in enumerate(parts)))
-        job.accepted(req, length, self.clock())
-        if targets:
-            # Only measured presentation times may enter a review, retry or export.
-            accepted = next(r for r in job.work["plan"] if r["id"] == req["id"])
-            accepted["timesMs"] = actual
+        job.accepted(req, length, self.clock(), body.get("timesMs"))
 
     def request(self, owner, operation, job_id, body):
         self.sweep()

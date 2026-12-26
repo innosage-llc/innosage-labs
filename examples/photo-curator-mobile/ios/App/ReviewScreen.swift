@@ -99,6 +99,7 @@ struct ReviewScreen: View {
     @State private var deleting = false
     @State private var cancelling = false
     @State private var retryRevision: Int?
+    @State private var finishRevision: Int?
     @State private var enabling = false
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var size
@@ -216,6 +217,20 @@ struct ReviewScreen: View {
         }
     }
 
+    private func finishButton(_ job: Job) -> some View {
+        Button("Finish with verified picks", systemImage: "checkmark.circle") {
+            finishRevision = job.revision
+        }.disabled(app.busy).frame(minHeight: 44).accessibilityIdentifier("finishReview")
+        .confirmationDialog("Keep the reviewed items and leave the rest unreviewed?", isPresented: Binding(
+            get: { finishRevision != nil }, set: { if !$0 { finishRevision = nil } }
+        ), titleVisibility: .visible, presenting: finishRevision) { revision in
+            Button("Finish with gaps") { app.act(Action(action: "finish", revision: revision)) }
+                .accessibilityIdentifier("confirmFinish")
+        } message: { _ in
+            Text("You can edit and export the verified choices. You won’t be able to resume this batch.")
+        }
+    }
+
     @ViewBuilder private func controls(_ job: Job) -> some View {
         if review.withdrawalPending {
             VStack(alignment: .leading, spacing: 8) {
@@ -237,6 +252,9 @@ struct ReviewScreen: View {
         } else if review.canResume {
             Primary("Resume review", "play", "resumeCancelled") { app.act(Action(action: "resume")) }
                 .disabled(app.busy)
+        }
+        if review.permits(Action(action: "finish")) {
+            finishButton(job)
         }
         let canCancel = review.permits(Action(action: "cancel"))
         if review.canRetry || canCancel {

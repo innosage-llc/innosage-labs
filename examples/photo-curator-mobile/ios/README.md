@@ -49,7 +49,7 @@ Only use a trusted server you control. A physical phone needs a reachable privat
 - Revocation removes the phone’s pairing and all its jobs from the server and clears the local review history. Keep any desired report before revoking. If the host is inaccessible or its certificate changed, **Forget on this phone only** clears the local connection and reviews. Server access and stored jobs then require separate handling by the server owner. The app does not manage third-party backups or provider retention.
 
 - If **Audio opt-out pending** appears after a disconnect, reconnect and use **Turn off audio on server**. The phone pauses further transfers until the server confirms. The server may still process previously sent evidence until it receives the request.
-- If a requested clip would repeat a frame or sample outside its interval, the transfer stops. Cancel the review to discard pending evidence. For a new run, use a longer source with distinct frames.
+- If a requested clip would repeat a frame or sample outside its interval, the transfer stops. Choose **Cancel review** to discard pending evidence. After a verified batch, **Finish with verified picks** keeps earlier choices editable and leaves the remaining items marked unreviewed. Choose **Resume review** instead to retry the original sample times.
 
 ## Verification boundaries
 

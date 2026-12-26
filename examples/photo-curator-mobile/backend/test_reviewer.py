@@ -47,7 +47,9 @@ class ReviewerTests(unittest.TestCase):
                 state["evidence"].append(dict(kind="audio", asset="a001", timesMs=[], startMs=0,
                                               endMs=1000, id="r3", data=[bytes(32000)]))
             item = decision(*(r["id"] for r in state["evidence"]))
-            for claim in ("She says hello in a song.", "She sings a song.", "The sound of applause is clear."):
+            for claim in ("She says hello in a song.", "She sings a song.", "The sound of applause is clear.",
+                          'She whispered "hello".', 'He shouted "Good morning!"', '“Come here,” she called.',
+                          "She murmured a greeting.", "He yelled in reply.", "He replied 'see you'."):
                 for key in ("reason", "scene", "event", "phase"):
                     verdict = item.copy()
                     if key == "phase":

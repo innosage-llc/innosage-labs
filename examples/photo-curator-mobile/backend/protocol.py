@@ -23,7 +23,8 @@ SENSITIVE = re.compile(
 )
 USAGE = {"input": 0, "output": 0, "usd": 0, "elapsedMs": 0}
 ACTIONS = {
-    "cancel": (), "resume": (), "retry": ("revision",), "lock": ("asset",), "unlock": ("asset",),
+    "cancel": (), "finish": ("revision",), "resume": (), "retry": ("revision",),
+    "lock": ("asset",), "unlock": ("asset",),
     "replace": ("asset", "other"), "available": ("asset",), "audio": ("enabled",),
     "reassess": ("instruction",),
 }
@@ -123,7 +124,7 @@ def validate_action(body):
             alias(body[key])
     if name == "audio":
         require(type(body["enabled"]) is bool)
-    if name == "retry":
+    if name in ("retry", "finish"):
         integer(body["revision"])
     if name == "reassess":
         text(body["instruction"], 500)
@@ -251,11 +252,13 @@ _DISCLOSURE = re.compile(
     r"listen to (?:the )?(?:sound|audio) locally)\b", re.I)
 _UNSUPPORTED_SOUND = re.compile(
     r"\b(?:audio|sounds?|speech|hear(?:d|ing)?|listens?|listening|audible|voice[sd]?|"
-    r"says?|said|speaks?|spoke[ns]?|speaking|talks?|talking|dialogue|transcript|silent|silence|"
-    r"whisper(?:s|ing)?|sings?|singing|sang|songs?|music|soundtrack|laughter|cheers?|applause|"
-    r"noises?|shouts?|shouting|screams?|loud(?:ly|ness)?)\b|"
+    r"say(?:s|ing)?|said|speak(?:s|ing)?|spoken?|talk(?:s|ed|ing)?|dialogue|transcript|silent|silence|"
+    r"(?:whisper|murmur|yell|call|shout|scream|chant|mutter|cheer|exclaim|chatter)(?:s|ed|ing)?|"
+    r"repl(?:y|ies|ied|ying)|told|sings?|singing|sang|sung|songs?|music|soundtrack|laughter|"
+    r"applause|noises?|loud(?:ly|ness)?)\b|"
+    r"[\"“”«»「」『』]|(?<!\w)[‘']\S.*?[’'](?!\w)|"
     r"听到|听见|聽到|声音|聲音|語音|语音|音频|音樂|音乐|说话|說話|歌声|歌聲|笑声|笑聲|"
-    r"无声|無聲|静音|对话|對話|掌声|掌聲|唱歌", re.I)
+    r"无声|無聲|静音|对话|對話|掌声|掌聲|唱歌|低语|低語|喊道|叫喊|说道|說道", re.I)
 
 
 def visual_text(value):

@@ -189,3 +189,10 @@ detail count. No live call or physical device is included in the gate.
 - On Xcode 27.3 the original launcher started the app but could not open
   a standalone Simulator window. The launcher now opens Device Hub when
   installed. Press Return to stop the demo and release the device.
+- Rechecking the repairs exposed a clip request starting between frames.
+  Reissuing a rounded sample time such as 1033 ms could move the request
+  one frame earlier. Resume and expiry now reuse 1050 ms for the original
+  target while reporting 1033 ms for the actual frame. For a clip that
+  cannot be supplied, the owner can finish a cancelled review with eight
+  verified choices, make a correction and export after restart. Tests also
+  reject quoted speech and past-tense attributions with and without levels.

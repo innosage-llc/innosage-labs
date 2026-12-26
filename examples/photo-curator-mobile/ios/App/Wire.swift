@@ -6,7 +6,7 @@ enum Failure: Error, LocalizedError {
     case http(Int)
     var errorDescription: String? {
         switch self {
-        case .insufficientFrames: "This segment has too few distinct frames at the requested times. Cancel to stop the review."
+        case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
         case .unsafe: "The server or request didn’t match this review. No more media will be sent."
         case .expired: "This code has expired. Ask your server for a new one."
         case .unavailable: "This media isn’t available locally. Open it in Photos and try again."
@@ -181,7 +181,7 @@ struct Action: Codable, Equatable {
     var revision: Int?
 
     func checkRevision(_ current: Int) throws {
-        if action == "retry" {
+        if action == "retry" || action == "finish" {
             guard revision == current else { throw Failure.http(409) }
         } else if revision != nil {
             throw Failure.unsafe

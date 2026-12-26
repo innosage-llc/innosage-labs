@@ -114,6 +114,7 @@ within its range. Both endpoints check the [timed upload rules](../contracts/REA
 | Cancel | Removes temporary media and invalidates outstanding results. Resume reissues the unfinished batch's evidence requests. A potentially billed interruption requires explicit retry. Cancelling a reassessment restores the verified selection for editing, even after exhausting retries. |
 | Disable audio | Discards pending and stored audio from the active batch. An in-flight review stops. Previously transferred bytes remain counted. |
 | Step exhausted | Review gaps remain visible. Keep editing verified choices. A newly available asset or different reassessment can start a distinct step with the remaining job budget. |
+| Unavailable evidence | Cancel to clear temporary media. With a verified batch, choose **Finish with verified picks** to leave the remaining items unreviewed and edit earlier choices. Resume retains the original sample targets. |
 | Lock, replace or reassess | A replacement locks both choices. Reassessment requests new evidence for unlocked decisions only. Repeating the same instruction without a change returns 409. |
 
 ## Limits and retention

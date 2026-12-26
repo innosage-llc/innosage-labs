@@ -71,6 +71,7 @@ final class LoopbackTests: XCTestCase {
         XCTAssertEqual(resumed.job?.decisions.first, locked.decisions.first)
         try await checkWithdrawal(phone, catalog: review.catalog, media: media)
         try await checkChangedResubmission(phone, catalog: review.catalog)
+        try await checkFinishWithGaps(phone, catalog: review.catalog, media: media)
         try await api.remove(review.id)
         do {
             _ = try await api.job(review.id)
@@ -168,6 +169,41 @@ final class LoopbackTests: XCTestCase {
         app.delete()
         await app.task?.value
         XCTAssertTrue(try disk.load().isEmpty)
+    }
+
+    @MainActor private func checkFinishWithGaps(_ phone: Connection, catalog: Catalog, media: Media) async throws {
+        let api = phone.api
+        var review = Review(catalog: catalog, audio: false)
+        let job = try await api.job(review.id, body: review.create)
+        try review.accept(job, mode: .fixture)
+        for _ in 0..<30 {
+            let request = try XCTUnwrap(review.job?.requests.first)
+            if request.kind == .clip && request.asset == "a010" { break }
+            _ = try await upload(request, review: &review, media: media, api: api)
+        }
+        XCTAssertEqual(review.job?.reviewed, 8)
+        XCTAssertEqual(review.job?.requests.first?.kind, .clip)
+        let cancelled = try await api.job(review.id, route: "/action", body: Action(action: "cancel"))
+        try review.accept(cancelled, mode: .fixture)
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        try disk.save([review])
+        let app = Curator(readConnection: { phone })
+        app.path = [review.id]
+        let finish = Action(action: "finish", revision: cancelled.revision)
+        XCTAssertTrue(review.permits(finish))
+        app.act(finish)
+        await app.task?.value
+        XCTAssertEqual(app.selected?.job?.status, .partial)
+        XCTAssertEqual(app.selected?.job?.gaps.count, 3)
+        XCTAssertEqual(app.selected?.canResume, false)
+        app.act(.replace("a001", "a002"))
+        await app.task?.value
+        let saved = try XCTUnwrap(disk.load().first)
+        XCTAssertTrue(saved.job?.picks.contains { $0.asset == "a002" && $0.locked } == true)
+        let data = try await api.send("/v1/jobs/" + review.id + "/export")
+        XCTAssertNoThrow(try saved.report(data, mode: .fixture))
+        try await api.remove(review.id)
     }
 
     private func upload(_ request: Request, review: inout Review, media: Media, api: API) async throws -> Job {

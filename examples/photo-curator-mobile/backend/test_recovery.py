@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.test_server import HTTPS, job
+from backend.test_server import HTTPS, job, upload
 from backend.reviewer import ReviewError
 
 USAGE = {"input": 50, "output": 20, "usd": 0.01, "elapsedMs": 12}
@@ -33,6 +33,91 @@ def more(kind="detail", **changes):
 
 
 class Recovery(HTTPS):
+    def wait_for_input(self, snapshot):
+        for _ in range(500):
+            if snapshot["status"] != "reviewing":
+                return snapshot
+            time.sleep(.01)
+            snapshot = self.call("GET", self.path)
+        self.fail("No snapshot after review")
+
+    def test_finish_after_declining_an_unsatisfiable_clip(self):
+        def needs_clip(**params):
+            if params["previous"]:
+                return more("clip", asset="a010", startMs=2500, endMs=6500, timesMs=[2500, 4400, 6000])
+            result = final(**params)
+            result["decisions"][1]["pick"] = False
+            return result
+
+        self.use(needs_clip)
+        snapshot = self.create(job())
+        for _ in range(20):
+            req = snapshot["requests"][0]
+            if req["kind"] == "clip":
+                break
+            snapshot = self.wait_for_input(self.submit(req))
+        self.assertEqual((req["kind"], snapshot["reviewed"]), ("clip", 8))
+        # The requested 2500 ms instant in this 5 fps take shows the frame at
+        # 2400 ms. Decline the excerpt instead of claiming a false observation.
+        self.call("POST", self.path + "/evidence", dict(upload(req), timesMs=[2400, 4400, 6000]), code=400)
+        cancelled = self.action("cancel")
+        self.action("finish", revision=cancelled["revision"] - 1, code=409)
+        done = self.action("finish", revision=cancelled["revision"])
+        self.assertEqual((done["status"], done["requests"], done["reviewed"]), ("partial", [], 8))
+        self.assertEqual(done["decisions"], snapshot["decisions"])
+        self.assert_actions(done, new=True)
+        self.action("resume", code=409)
+        self.action("lock", asset="a003")
+        edited = self.action("replace", asset="a001", other="a002")
+        self.restart()
+        report = self.call("GET", self.path + "/export")
+        self.assertEqual(report["decisions"], edited["decisions"])
+        self.assertEqual(set(report["evidenceMap"]), {r for d in done["decisions"] for r in d["evidence"]})
+        self.assertEqual(self.service.ledger.db.execute("SELECT count(*) FROM media").fetchone()[0], 0)
+
+    def test_reissue_uses_targets_and_review_uses_presentation_times(self):
+        targets = [1050, 1450, 1850]
+        measured = [1033, 1433, 1833]
+        seen = []
+
+        def request_clip(**params):
+            if not any(r["kind"] == "clip" for r in params["evidence"]):
+                report = more("clip", asset="a006", startMs=1010, endMs=2000, timesMs=targets)
+                report["requests"].append(more()["requests"][0])
+                return report
+            seen.append(next(r["timesMs"] for r in params["evidence"] if r["kind"] == "clip"))
+            return final(**params)
+
+        self.use(request_clip)
+        for expire in (False, True):
+            with self.subTest(expire=expire):
+                body = job()
+                body["assets"] = [body["assets"][i] for i in (0, 5)]
+                image, frames = self.create(body)["requests"]
+                self.submit(image)
+                original = [0, 533, 1066, 1633, 2166]
+                url = self.path + "/evidence"
+                state = self.wait_for_input(self.call("POST", url, dict(upload(frames), timesMs=original)))
+                clip = state["requests"][0]
+                self.call("POST", url, dict(upload(clip), timesMs=measured))
+                if expire:
+                    self.now += 1801
+                    new = self.action("retry")
+                else:
+                    stopped = self.action("cancel")
+                    self.action("finish", revision=stopped["revision"], code=409)
+                    new = self.action("resume")
+                image2, frames2, clip2, detail = new["requests"]
+                self.assertEqual(clip2["timesMs"], targets)
+                self.assertEqual(frames2["timesMs"], frames["timesMs"])
+                self.submit(image2)
+                self.call("POST", url, dict(upload(frames2), timesMs=original))
+                self.call("POST", url, dict(upload(clip2), timesMs=measured))
+                done = self.wait_for_input(self.submit(detail))
+                self.assertEqual(done["status"], "complete")
+                self.assertEqual(seen[-1], measured)
+                self.assertEqual(self.call("GET", self.path + "/export")["evidenceMap"][clip2["id"]]["timesMs"], measured)
+
     def assert_actions(self, snapshot, *, retry=False, resume=False, new=False):
         for flag, expected in (("retryAllowed", retry), ("resumeAllowed", resume),
                                ("newWorkAllowed", new)):
