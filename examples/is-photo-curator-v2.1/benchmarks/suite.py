@@ -64,9 +64,10 @@ def scenario(bank, cases, cache, threads, extra):
                         rows.append(blocked(case, scope, 'before measurement (' + type(exc).__name__ + ')'))
                         continue
                     status = 'partial'
-                    if not review.meter.gap:
+                    if not review.meter.counts['rejected']:
                         review.meter.counts['rejected'] += 1
-                    review.meter.failure = 'review incomplete (' + type(exc).__name__ + ')'
+                    if not review.meter.failure:
+                        review.meter.failure = 'review incomplete (' + type(exc).__name__ + ')'
                 row = review.result(scope, targets, before, status)
                 if any(albums.digest((root / k).read_bytes()) != albums.digest(v.read_bytes())
                        for k, v in files.items()):

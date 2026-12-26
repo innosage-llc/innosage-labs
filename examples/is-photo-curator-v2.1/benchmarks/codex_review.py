@@ -55,8 +55,11 @@ def parse(output, meter, threads):
             raise ValueError(meter.gap) from None
         if kind == 'thread.started':
             identifier = event.get('thread_id')
-            thread = hashlib.sha256(identifier.encode()).hexdigest() if identifier else None
-            if not thread or thread in threads or completed or turn:
+            if thread or not isinstance(identifier, str) or not identifier:
+                meter.gap = 'missing or multiple thread identities'
+                raise ValueError(meter.gap)
+            thread = hashlib.sha256(identifier.encode()).hexdigest()
+            if thread in threads or completed or turn:
                 meter.gap = 'missing or reused thread'
                 raise ValueError(meter.gap)
             threads.add(thread)
@@ -73,16 +76,29 @@ def parse(output, meter, threads):
             item = event['item']
             if item['type'] == 'agent_message':
                 answer = item['text']
+                if not isinstance(answer, str):
+                    raise ValueError('invalid response')
             elif item['type'] not in ('reasoning', 'plan_update'):
                 meter.gap = 'unexpected tool or child activity'
         if kind in ('turn.failed', 'error'):
-            meter.gap = 'Codex error'
+            meter.failure = 'Codex error'
     if not completed:
         meter.gap = 'no completed turn'
     return answer
 
 
 def review(runtime, numbers, meter, threads):
+    """A rejected invocation can still have valid, attributable turn usage."""
+    calls = meter.counts['calls']
+    try:
+        return invoke(runtime, numbers, meter, threads)
+    except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError):
+        if meter.counts['calls'] > calls:
+            meter.counts['rejected'] += 1
+        raise
+
+
+def invoke(runtime, numbers, meter, threads):
     if not numbers or numbers != list(range(numbers[0], numbers[-1] + 1)) or len(numbers) % 4:
         raise ValueError('unexpected assignment')
     pages = sorted({(n - 1) // 16 + 1 for n in numbers})
@@ -109,12 +125,13 @@ def review(runtime, numbers, meter, threads):
             raise
     answer = parse(result.stdout, meter, threads)
     meter.counts['response_bytes'] += len(answer.encode())
-    if result.returncode:
+    if result.returncode or meter.failure:
         errors = (result.stdout + result.stderr).lower()
-        meter.gap = next((key for key in ('usage limit', 'rate limit', 'unsupported', 'not supported',
-                                          'authentication', 'not available', 'invalid', 'timeout')
-                          if key.encode() in errors), 'Codex execution failed')
-        raise ValueError(meter.gap)
+        reasons = ('usage limit', 'rate limit', 'unsupported', 'not supported',
+                   'authentication', 'not available', 'invalid', 'timeout')
+        meter.failure = next((key for key in reasons if key.encode() in errors),
+                             meter.failure or 'Codex execution failed')
+        raise ValueError(meter.failure)
     rows = json.loads(answer)['rows']
     if (not isinstance(rows, list) or len(rows) * 4 != len(numbers)
             or not all(isinstance(r, str) and re.fullmatch('[SPBEU]{4}', r) for r in rows)):

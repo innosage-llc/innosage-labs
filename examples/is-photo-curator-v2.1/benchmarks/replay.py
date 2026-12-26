@@ -289,7 +289,9 @@ class Review:
                 self.finish(task)
             elif key == 'events':
                 result = events(task, case in ('sound-on', 'sound-off'))
-                self.record(task, result)
+                hints = sum(len(item.get('sound_sample', {})) for item in task['items'])
+                self.meter.counts['event_cues'] += hints
+                self.record(task, result, cues=hints)
                 self.submit(task, result)
             elif key == 'video':
                 self.clip(task)

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -63,6 +64,31 @@ class Accounting(unittest.TestCase):
         with self.assertRaises(ValueError):
             codex_review.parse(packet, other, threads)
         self.assertIsNone(other.totals())
+
+    def test_failed_invocation_preserves_only_attributed_usage(self):
+        start = [dict(type='thread.started', thread_id='a'), dict(type='turn.started')]
+        done = dict(type='turn.completed', usage=event(10000, 8000, 500))
+        error = dict(type='error', message='synthetic failure')
+        with tempfile.TemporaryDirectory() as folder, mock.patch('subprocess.run') as cmd:
+            rt = Path(folder)
+            (rt / 'grids').mkdir()
+            (rt / 'grids/grid-01.jpg').write_bytes(b'test')
+            cmd.return_value.returncode = 1
+            cmd.return_value.stderr = b''
+            for suffix, expected in [([done], (10000, 8000, 500)),
+                                     ([done, error], (10000, 8000, 500)),
+                                     ([error], None), ([dict(type='turn.completed')], None),
+                                     ([done, dict(done, usage=event(5000, 0, 1))], None)]:
+                cmd.return_value.stdout = '\n'.join(map(json.dumps, start + suffix)).encode()
+                meter = Meter('fresh-100')
+                with self.assertRaises(ValueError):
+                    codex_review.review(rt, [1, 2, 3, 4], meter, set())
+                self.assertEqual(meter.counts['calls'], 1)
+                self.assertEqual(meter.counts['rejected'], 1)
+                self.assertEqual(meter.totals(), expected)
+                self.assertTrue(meter.failure or meter.gap)
+                row = dict(score(meter.totals(), PHOTOS), status='partial', gap=meter.failure)
+                self.assertEqual(report.compare(row, row)['direction'], 'inconclusive')
 
     def test_unavailable_login_has_no_zeros_or_calls(self):
         scope = dict(PHOTOS, fixture='demo')
@@ -143,6 +169,9 @@ def inspect_matrix(path):
             q = rows[name]['quality']
             assert q['live_pairs'] == 1 and q['live_suggestions'] == 1 and q['reviewed_clips'] == 3
             assert rows[name]['unit'] == 'total' and q['events'] == 3
+            hints = 3 if name == 'sound-on' else 0
+            assert rows[name]['work']['event_cues'] == hints
+            assert rows[name]['work']['cues'] == 3 + hints
         for name in ('preview', 'reopen', 'browse', 'change-pick', 'export'):
             assert rows[name]['work']['calls'] == 0
         assert rows['export']['work']['exported'] == 1
