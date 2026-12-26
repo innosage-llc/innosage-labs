@@ -1,0 +1,203 @@
+"""Bounded transport between the private App Server and OpenAI Responses."""
+
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+
+MODEL = "gpt-5.4-mini"
+OUTPUT_LIMIT = 8192
+DEADLINE = 90
+MAX_REQUEST = 48 * 1024 * 1024
+MAX_RESPONSE = 2 * 1024 * 1024
+
+
+def _send(payload, key):
+    """The sole provider call. No redirects, environment proxies or automatic retries."""
+    connection = http.client.HTTPSConnection("api.openai.com", timeout=55)
+    try:
+        connection.request(
+            "POST", "/v1/responses", json.dumps(payload).encode(),
+            {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+        )
+        response = connection.getresponse()
+        if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+            raise RuntimeError("OpenAI refused the request")
+        body = response.read(MAX_RESPONSE + 1)
+        if len(body) > MAX_RESPONSE:
+            raise RuntimeError("Response too large")
+        return body
+    finally:
+        connection.close()
+
+
+def _payload(job, request):
+    """Check the actual SDK submission. Keep local paths, metadata and tools local."""
+    instructions = [part.get("text") for msg in request["input"] if msg.get("role") == "developer"
+                    for part in msg["content"]]
+    if (request["model"] != MODEL or job["instructions"] not in instructions
+            or request["text"]["format"]["schema"] != job["schema"]):
+        raise ValueError("Unexpected review protocol")
+    content = [
+        part for message in request["input"] if message.get("role") == "user"
+        for part in message["content"]
+    ]
+    images = [part["image_url"] for part in content if part["type"] == "input_image"]
+    texts = [part["text"] for part in content if part["type"] == "input_text"]
+    if images != job["images"] or job["text"] not in texts:
+        raise ValueError("Incomplete SDK input")
+    # Explicit allowlist, independent of any new tools or context the CLI may add.
+    parts = [{"type": "input_text", "text": job["text"]}]
+    parts.extend({"type": "input_image", "image_url": url} for url in images)
+    return {
+        "model": MODEL, "store": False, "stream": True,
+        "instructions": job["instructions"],
+        "input": [{"role": "user", "content": parts}],
+        "text": {"format": {"type": "json_schema", "name": "curation",
+                            "strict": True, "schema": job["schema"]}},
+        "max_output_tokens": OUTPUT_LIMIT, "reasoning": {"effort": "low"},
+        "tools": [], "tool_choice": "none",
+    }
+
+
+def _messages(raw):
+    """Only pass complete assistant messages to Codex. Never dispatch a tool call."""
+    accepted = bytearray()
+    message = None
+    completed = False
+    for line in raw.splitlines():
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            break
+        event = json.loads(data)
+        kind = event["type"]
+        if completed or kind in ("response.failed", "error", "response.incomplete"):
+            raise ValueError("Unexpected stream termination")
+        if kind == "response.output_item.done":
+            item = event["item"]
+            if item["type"] == "reasoning":
+                continue
+            if (message is not None or item["type"] != "message" or item["role"] != "assistant"
+                    or item["status"] != "completed" or len(item["content"]) != 1
+                    or item["content"][0]["type"] != "output_text"):
+                raise ValueError("Expected one complete text message")
+            message = item
+        elif kind == "response.completed":
+            response = event["response"]
+            output = [part for part in response["output"] if part["type"] != "reasoning"]
+            if (response["status"] != "completed" or not response["usage"]
+                    or message is None or output != [message]):
+                raise ValueError("Incomplete response")
+            completed = True
+        elif kind != "response.created":
+            continue
+        accepted.extend(f"event: {kind}\ndata: {json.dumps(event)}\n\n".encode())
+    if not completed:
+        raise ValueError("Missing or ambiguous response")
+    return bytes(accepted)
+
+
+class _Gate(ThreadingHTTPServer):
+    """One authenticated call per turn. Only the parent holds the real key."""
+
+    def __init__(self, spec, key):
+        super().__init__(("127.0.0.1", 0), _Responses)
+        self.job = dict(spec, model=MODEL, capability=secrets.token_hex(32), port=self.server_port)
+        self.key = key
+        self.used = False
+        self.lock = threading.Lock()
+        self.expired = threading.Event()
+
+    def claim(self, auth):
+        with self.lock:
+            if (self.used or self.expired.is_set()
+                    or not hmac.compare_digest(auth, "Bearer " + self.job["capability"])):
+                return False
+            self.used = True
+            return True
+
+    def handle_error(self, request, client_address):
+        # Even a malformed request must not write media or exception details to logs.
+        pass
+
+
+class _Responses(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        gate = self.server
+        size = int(self.headers.get("Content-Length", "0"))
+        auth = self.headers.get("Authorization", "")
+        if self.path != "/v1/responses" or not 0 < size <= MAX_REQUEST or not gate.claim(auth):
+            self.send_error(403)
+            return
+        try:
+            request = json.loads(self.rfile.read(size))
+            payload = _payload(gate.job, request)
+            if gate.expired.is_set():
+                raise ValueError("Expired review")
+            body = _messages(_send(payload, gate.key))
+        except Exception:
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def _command(port):
+    script = Path(__file__).with_name("turn.py").resolve()
+    argv = [sys.executable, "-I", "-B", str(script)]
+    if sys.platform == "darwin":
+        # Even SDK descendants can only connect to this loopback gate.
+        policy = ('(version 1)(allow default)(deny network*)'
+                  f'(allow network-outbound (remote ip "localhost:{port}"))')
+        return ["/usr/bin/sandbox-exec", "-p", policy, *argv]
+    return argv
+
+
+def run_turn(spec, key):
+    """A clean process is necessary because CodexConfig.env overlays os.environ."""
+    if any(Path("/etc/codex", name).exists()
+           for name in ("config.toml", "managed_config.toml", "requirements.toml")):
+        raise RuntimeError("Use an isolated host without managed Codex settings")
+    with tempfile.TemporaryDirectory(prefix="curator-") as root, \
+            _Gate(spec, key) as gate:
+        # All non-loopback proxy requests fail locally. API egress belongs to _send.
+        env = dict(HOME=root, CODEX_HOME=root, TMPDIR=root, PATH="/usr/bin:/bin",
+                   NO_PROXY="127.0.0.1", ALL_PROXY=f"http://127.0.0.1:{gate.server_port}")
+        server = threading.Thread(target=gate.serve_forever, args=(0.05,), daemon=True)
+        server.start()
+        try:
+            with subprocess.Popen(
+                _command(gate.server_port), start_new_session=True,
+                cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ) as process:
+                try:
+                    output, _ = process.communicate(json.dumps(gate.job).encode(), timeout=DEADLINE)
+                except BaseException:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    raise
+                if process.returncode or not gate.used:
+                    raise RuntimeError("Codex review failed")
+                return json.loads(output)
+        finally:
+            gate.expired.set()
+            gate.shutdown()
+            server.join()

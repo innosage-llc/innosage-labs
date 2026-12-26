@@ -1,8 +1,8 @@
 """Materialize only the MIT Sunny Park synthetic assets, never scan a library."""
 import argparse
-import importlib.util
 import json
 from pathlib import Path
+import runpy
 import shutil
 
 SOURCE = Path(__file__).resolve().parents[2] / "is-photo-curator-v2.1/skill/is-photo-curator"
@@ -38,12 +38,11 @@ def manifest(case="small"):
 def generate(directory, case):
     directory.mkdir(parents=True, exist_ok=False)
     source = SOURCE / "scripts/hero_sample.py"
-    spec = importlib.util.spec_from_file_location("hero_sample", source)
-    hero = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hero)
-    if not hero.SOUND_EXAMPLE.is_file() or not shutil.which("ffmpeg"):
+    # Run without an import cache in the neighboring example.
+    hero = runpy.run_path(str(source))
+    if not hero["SOUND_EXAMPLE"].is_file() or not shutil.which("ffmpeg"):
         raise RuntimeError("Install ffmpeg and check out the adjacent v2.1 example")
-    hero.build_hero_fixture(directory)
+    hero["build_hero_fixture"](directory)
     rows = manifest(case)
     for row in rows[len(SAMPLE):]:
         if row["available"]:

@@ -1,0 +1,5 @@
+cryptography==51.0.1
+openai-codex==0.177.4
+Pillow==13.0.0
+pydantic==2.14.4
+qrcode==8.3.1

@@ -1,0 +1,249 @@
+"""Local storage and transactions. A single process owns each private state directory."""
+
+import fcntl
+import hashlib
+import json
+import os
+import queue
+import secrets
+import sqlite3
+import threading
+from contextlib import contextmanager
+
+from .jobs import Job, fingerprint
+from .protocol import Error, decode_upload, fields, require, validate_create
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+PRAGMA secure_delete = ON;
+PRAGMA journal_mode = DELETE;
+PRAGMA synchronous = FULL;
+CREATE TABLE IF NOT EXISTS devices (
+    owner TEXT PRIMARY KEY, scope TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    owner TEXT REFERENCES devices ON DELETE CASCADE, id TEXT, snapshot TEXT NOT NULL,
+    work TEXT NOT NULL, due REAL NOT NULL, PRIMARY KEY(owner, id)
+);
+CREATE TABLE IF NOT EXISTS media (
+    owner TEXT, job TEXT, request TEXT, part INTEGER, payload BLOB NOT NULL,
+    PRIMARY KEY(owner, job, request, part),
+    FOREIGN KEY(owner, job) REFERENCES jobs ON DELETE CASCADE
+);
+"""
+
+
+def digest(token):
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+@contextmanager
+def private_state(path):
+    path.mkdir(exist_ok=True, mode=0o700, parents=True)
+    if path.is_symlink() or path.stat().st_uid != os.geteuid() or path.stat().st_mode & 0o077:
+        raise ValueError("private directory required")
+    fd = os.open(path / "owner.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def database(path):
+    target = path / "curator.sqlite"
+    os.close(os.open(target, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+    db = sqlite3.connect(target, check_same_thread=False)
+    db.executescript(SCHEMA)
+    return db
+
+
+class Ledger:
+    """Serialize state transitions, never a model call, under the database lock."""
+
+    def __init__(self, path, origin, mode, provider, clock, reviewer):
+        self.scope = origin + "/" + mode
+        self.mode, self.provider = mode, provider
+        self.clock, self.review = clock, reviewer
+        self.lock = threading.Lock()
+        self.db = database(path)
+        self.queue = queue.SimpleQueue()
+        self.closing = False
+        self.sweep(restart=True)
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
+
+    def close(self):
+        with self.lock:
+            self.closing = True
+            self.queue.put(None)
+        self.worker.join()
+        self.db.close()
+
+    def register(self):
+        with self.lock, self.db:
+            require(self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] < 16, 429)
+            token = secrets.token_urlsafe(32)
+            self.db.execute("INSERT INTO devices VALUES (?,?)", (digest(token), self.scope))
+            return dict(token=token, mode=self.mode, provider=self.provider)
+
+    def authorize(self, owner):
+        require(self.db.execute("SELECT 1 FROM devices WHERE owner=? AND scope=?",
+                                (owner, self.scope)).fetchone(), 401)
+
+    def check(self, owner):
+        with self.lock:
+            self.authorize(owner)
+
+    def _get(self, key):
+        row = self.db.execute("SELECT snapshot, work FROM jobs WHERE owner=? AND id=?", key).fetchone()
+        if row:
+            return Job(json.loads(row[0]), json.loads(row[1]))
+        return None
+
+    def _save(self, key, job):
+        job.sync(self.clock())
+        self.db.execute(
+            """INSERT INTO jobs VALUES (?,?,?,?,?)
+               ON CONFLICT(owner,id) DO UPDATE SET
+               snapshot=excluded.snapshot, work=excluded.work, due=excluded.due""",
+            (*key, json.dumps(job.view), json.dumps(job.work), job.work["due"]))
+        if not job.work["due"]:
+            self.db.execute("DELETE FROM media WHERE owner=? AND job=?", key)
+        return job.view
+
+    def sweep(self, restart=False):
+        with self.lock, self.db:
+            now = self.clock()
+            keys = self.db.execute(
+                "SELECT owner,id FROM jobs WHERE ? OR (due>0 AND due<=?)",
+                (restart, now)).fetchall()
+            for key in keys:
+                job = self._get(key)
+                if job.work["due"] and job.work["due"] <= now:
+                    job.interrupt("failed", "Temporary evidence expired. Retry to request it again.")
+                elif restart and job.view["status"] == "reviewing":
+                    # We cannot know whether a prior provider request was received.
+                    job.fail()
+                else:
+                    continue
+                self._save(key, job)
+
+    def _create(self, owner, body):
+        validate_create(body)
+        key = (owner, body["id"])
+        job = self._get(key)
+        if job:
+            require(job.work["create"] == fingerprint(body), 409)
+            return job.view
+        count = self.db.execute("SELECT COUNT(*) FROM jobs WHERE owner=?", (owner,)).fetchone()[0]
+        require(count < 16, 429)
+        return self._save(key, Job.new(body, self.mode, self.provider, self.clock()))
+
+    def _params(self, key, job):
+        parts = {}
+        for req, data in self.db.execute(
+                "SELECT request,payload FROM media WHERE owner=? AND job=? ORDER BY request,part",
+                key):
+            parts.setdefault(req, []).append(data)
+        return job.params(parts)
+
+    def _accept(self, key, job, body):
+        fields(body, "request", "data")
+        req = next((r for r in job.view["requests"] if r["id"] == body["request"]), None)
+        require(job.view["status"] == "waiting" and req, 409)
+        require(req["kind"] != "audio" or job.view["audio"], 409)
+        parts = decode_upload(req, body["data"])
+        length = sum(map(len, parts))
+        total = self.db.execute("SELECT COALESCE(SUM(length(payload)),0) FROM media").fetchone()[0]
+        require(total + length <= 256 * 1024 * 1024, 429)
+        self.db.executemany("INSERT INTO media VALUES (?,?,?,?,?)",
+                            ((*key, req["id"], i, data) for i, data in enumerate(parts)))
+        job.accepted(req, length, self.clock())
+
+    def request(self, owner, operation, job_id, body):
+        self.sweep()
+        with self.lock, self.db:
+            self.authorize(owner)
+            if operation == "revoke":
+                self.db.execute("DELETE FROM devices WHERE owner=?", (owner,))
+                return {"revoked": True}
+            if operation == "create":
+                return self._create(owner, body)
+            key = (owner, job_id)
+            job = self._get(key)
+            require(job, 404)
+            if operation == "export":
+                return job.report()
+            if operation == "get":
+                return job.view
+            if operation == "delete":
+                self.db.execute("DELETE FROM jobs WHERE owner=? AND id=?", key)
+                return {"deleted": True}
+            if operation == "evidence":
+                self._accept(key, job, body)
+            elif operation == "action":
+                audio_ids = [r["id"] for r in job.work["plan"] if r["kind"] == "audio"]
+                job.action(body)
+                if not job.view["audio"]:
+                    self.db.executemany("DELETE FROM media WHERE owner=? AND job=? AND request=?",
+                                        ((*key, rid) for rid in audio_ids))
+            else:
+                raise Error(404)
+            if job.view["status"] == "waiting" and not job.view["requests"]:
+                if self.mode == "fixture":
+                    job.finish(None, self._params(key, job))
+                else:
+                    job.prepare()
+                    if job.work["current"]:
+                        self.queue.put((key, job.work["current"]))
+            return self._save(key, job)
+
+    def _active(self, key, correlation):
+        job = self._get(key)
+        if job and job.work["current"] == correlation:
+            return job
+        return None
+
+    def _dispatch(self, key, correlation):
+        self.sweep()
+        with self.lock:
+            job = self._active(key, correlation)
+            if not job or self.closing:
+                return
+            params = self._params(key, job)
+        try:
+            result = self.review(**params)
+        except Exception as exc:
+            # A rejected answer may still have consumed a measured provider turn.
+            # Route its usage through the same validator as a successful answer.
+            usage = getattr(exc, "usage", None)
+            result = None if usage is None else dict(usage=usage, decisions=[], requests=[])
+        del params
+        self.sweep()
+        with self.lock, self.db:
+            # Re-read authoritative inputs. Cancellation, revocation, deletion,
+            # consent changes and expiry invalidate an outstanding result.
+            job = self._active(key, correlation)
+            if not job:
+                return
+            if result is None:
+                job.fail()
+            else:
+                job.finish(result, self._params(key, job))
+            self._save(key, job)
+
+    def _work(self):
+        while True:
+            item = self.queue.get()
+            if item is None or self.closing:
+                return
+            try:
+                self._dispatch(*item)
+            except Exception:
+                # No exception details or request content in server logs.
+                with self.lock, self.db:
+                    job = self._active(*item)
+                    if job:
+                        job.fail()
+                        self._save(item[0], job)

@@ -11,14 +11,16 @@ See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this fil
 | GET /v1/jobs/{id} | none | job, poll for latest revision |
 | POST /v1/jobs/{id}/evidence | upload | job |
 | POST /v1/jobs/{id}/action | action | job |
-| GET /v1/jobs/{id}/export | none | decision report, no evidence bytes |
+| GET /v1/jobs/{id}/export | none | job plus evidenceMap, keyed by cited request ID with the original request objects and no media bytes |
 | DELETE /v1/jobs/{id} | none | deleted |
 
 All /v1 routes except pairing require Authorization Bearer token. Success is 2xx. Failure uses a short error code (400 invalid, 401 unpaired, 404 outside scope, 409 stale, 410 expired, 413 too large, 422 invalid media, 429 limit, 5xx unavailable). On ambiguous failures fetch current state before retrying. A phone must explicitly authorize the named origin, provider and optional audio before creating a job. Modes are fixture (Offline replay) or live (OpenAI).
 
 ## Media
 
-Assets are ordered by local capture time, 1–128 per job. Use day offsets from the selected start (0–30), minute of day 0–1439, kind photo, live or video, durationMs zero for stills, positive for motion. A Live Photo is one logical asset. Set available false for a missing source. No GPS, album, personal identifier, filename, absolute capture date or metadata. Send only pending requests, with base64 array data in timestamp order. All times are integer milliseconds from the local asset start, with half-open ranges. Reject overflows and unknown kinds on both sides.
+Assets are ordered by local capture time, 1–128 per job. Use day offsets from the selected start (0–30), minute of day 0–1439, kind photo, live or video, durationMs zero for stills, positive for available motion. A Live Photo is one logical asset. Set available false for a missing source. Unavailable motion can use durationMs zero when its length is unknown. Include the measured positive durationMs in the available action only when recovering that case.
+
+No GPS, album, personal identifier, filename, absolute capture date or embedded metadata. Send only pending requests, with base64 array data in timestamp order. All times are integer milliseconds from the local asset start, with half-open ranges. Reject overflows and unknown kinds on both sides.
 
 | Request kind | Evidence |
 | --- | --- |
