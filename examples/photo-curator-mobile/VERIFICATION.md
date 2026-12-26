@@ -125,6 +125,13 @@ a single request, a changed crop or target, upscaled or substituted views,
 missing citations and duplicate selections. It exercises decline, expiry,
 budget exhaustion, locks, direct refusal and unavailable model access.
 
+Independent review found four false positives. A single enlarged preview,
+two nearest-neighbor enlargements and a reused detail with shifted subject
+boxes all passed after JPEG encoding. Re-encoding the reused detail also
+passed. The regression now checks the complete views before the subject
+boxes. The loopback HTTPS test checks the refusal before another SDK turn
+and verifies that export still references the previous decisions.
+
 Run `python -B -m fixtures.focus` to check the model, effort and evidence
 at the final provider boundary. The synthetic control reaches the real
 App Server twice per order. Its scripted provider must observe the opposite
@@ -135,8 +142,14 @@ behavior. See the [reviewer guide](backend/REVIEWER.md#what-a-citation-establish
 
 The phone follows the workbench’s Events, Similar, Time, Photos, Videos,
 alternatives, selection and export flows. Desktop preview opens already
-verified. Inspect its timing report beside the phone’s actual upload
-progress. Check media, event and scene identity, lock and reload, feedback,
+verified. For a view of work in progress, generate a fresh folder using
+the adjacent `hero_sample.build_hero_fixture` and run its `workspace.py
+--root <folder> curate --menu 1 --begin-first --visual-only --no-open`.
+Open the private workbench in the isolated session during preparation.
+Stop at the first review batch and close the session and local service.
+There is no need to submit decisions or contact a model. Compare the
+stage indicators with the phone’s queue, confirmed uploads and verified
+decisions. Check media, event and scene identity, lock and reload, feedback,
 audio permissions and export on both devices. The phone uses English labels,
 two columns and a bottom action bar, relative times, aliases and local
 playback. Phone feedback applies to unlocked choices. The desktop feedback

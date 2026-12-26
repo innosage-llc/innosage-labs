@@ -15,7 +15,7 @@ from backend.protocol import USAGE, Error
 from backend.review_support import transport
 from backend.sdk_smoke import stream
 from fixtures.focus import PREFERENCE, prior, run
-from fixtures.moonrise import make, rows, contrast, ids
+from fixtures.moonrise import make, rows, contrast, ids, centers
 from fixtures.trial import Evidence
 
 
@@ -218,6 +218,83 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(job.view["status"], "complete" if success else "partial")
                 self.assertEqual(job.decisions["a002"]["pick"], success)
                 self.assertEqual(job.work["due"], 0)
+
+    def test_reencoded_previews_and_repeated_detail_are_not_new_observations(self):
+        media = self.pair[0]
+        for case in ("enlarged", "nearest", "same crop", "recompressed"):
+            with self.subTest(case=case):
+                job, batch, parts = start(media)
+                before = job.report()
+                request = plan()
+                targets = request["comparison"]["targets"]
+                if case in ("same crop", "recompressed"):
+                    # Distinct source regions can show the same content. A shifted
+                    # box within a single JPEG is not a second observation.
+                    for i, (cx, cy) in enumerate(centers):
+                        x, y = cx / 2560, cy / 1920
+                        request["requests"][i]["crop"] = [x - .25, y - .25, .5, .5]
+                        targets[i]["region"] = [x - .12 + .01 * i, y - .14, .24, .28]
+                elif case == "nearest":
+                    for target in targets:
+                        target["region"] = [.30, .17, .42, .48]
+                job.finish(request, batch)
+                follow = stage(job, media, parts)
+                rows = follow["evidence"]
+                if case == "same crop":
+                    rows[2]["data"] = rows[3]["data"]
+                else:
+                    method = Image.Resampling.NEAREST if case == "nearest" else Image.Resampling.BICUBIC
+                    for i in range(2 if case == "nearest" else 1):
+                        out = BytesIO()
+                        source = rows[3 if case == "recompressed" else i]
+                        with Image.open(BytesIO(source["data"][0])) as im:
+                            im.resize((1280, 960), method).save(out, "JPEG", quality=75)
+                        rows[2 + i]["data"] = [out.getvalue()]
+                self.assertFalse(job.supports_followup(follow))
+                self.assertEqual(job.view["status"], "partial")
+                self.assertEqual(job.report()["evidenceMap"], before["evidenceMap"])
+                self.assertEqual(job.view["decisions"], before["decisions"])
+
+    def test_unsupported_detail_stops_before_second_sdk_turn_on_https(self):
+        import time
+        from backend import reviewer
+        from backend.test_server import upload
+        from fixtures import focus
+        from fixtures.trial import Client, collect, serve
+
+        media = self.pair[0]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(focus, "respond", wraps=focus.respond) as posts,
+            focus.stub(),
+            serve(Path(tmp), test_reviewer=reviewer.review) as (qr, port),
+        ):
+            client = Client(qr, port, stubbed_sdk=True)
+            path, initial, _, _ = collect(media.root, rows, client, audio=False, interrupt=False)
+            self.assertEqual(initial["status"], "complete")
+            original = client.call("GET", path + "/export")
+            job = client.call("POST", path + "/action", dict(
+                action="compare", assets=list(ids), revision=initial["revision"], instruction=PREFERENCE
+            ))
+            for step in ("preview", "detail"):
+                self.assertEqual([r["kind"] for r in job["requests"]], [step, step])
+                for req in job["requests"]:
+                    data = media.render(req, False)
+                    if step == "detail" and req["asset"] == ids[0]:
+                        preview = media.render(dict(req, kind="preview"), False)[0]
+                        out = BytesIO()
+                        with Image.open(BytesIO(preview)) as im:
+                            im.resize((1280, 960)).save(out, "JPEG", quality=75)
+                        data = [out.getvalue()]
+                    job = client.call("POST", path + "/evidence", upload(req, data))
+                deadline = time.monotonic() + 20
+                while job["status"] == "reviewing" and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                    job = client.call("GET", path)
+            self.assertEqual(job["status"], "partial")
+            self.assertEqual(posts.call_count, 2)  # initial review, then only the comparison plan
+            self.assertEqual(job["decisions"], initial["decisions"])
+            self.assertEqual(client.call("GET", path + "/export")["evidenceMap"], original["evidenceMap"])
 
     def test_decline_expiry_budget_and_locked_scope(self):
         for event in ("cancel", "expire", "limit"):

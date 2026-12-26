@@ -119,5 +119,8 @@ struct ClipStrip: View {
         } catch { /* The original can still be opened without a strip. */ }
     }
 
-    private func stamp(_ ms: Int) -> String { String(format: "%d:%02d", ms / 60000, (ms / 1000) % 60) }
+    private func stamp(_ ms: Int) -> String {
+        if duration < 10_000 { return String(format: "%.2fs", Double(ms) / 1000) }
+        return String(format: "%d:%02d", ms / 60000, (ms / 1000) % 60)
+    }
 }

@@ -34,6 +34,91 @@ struct Thumbnail: View {
     }
 }
 
+/// The stack follows pending requests. Counts advance only with receipts or decisions.
+private struct ReviewProgress: View {
+    let review: Review
+    let job: Job
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var showingSteps = true
+
+    private var waiting: [LocalItem] {
+        let ids = Set(job.requests.map(\.asset))
+        return review.catalog.items.filter { ids.contains($0.id) }
+    }
+
+    var body: some View {
+        let queue = waiting
+        let events = Set(job.decisions.map(\.event)).count
+        let moving = active && !reduced
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ZStack {
+                    if queue.isEmpty {
+                        Image(systemName: "photo.stack").font(.title)
+                    } else {
+                        ForEach(Array(queue.prefix(3).reversed())) { item in
+                            Thumbnail(item: item, edge: 220, fit: true)
+                                .frame(width: 63)
+                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                                .padding(2).background(.background, in: RoundedRectangle(cornerRadius: 6))
+                                .rotationEffect(.degrees(item.id == queue.first?.id ? -6 : 6))
+                                .transition(.opacity)
+                        }
+                    }
+                }.frame(width: 72, height: 62)
+                    .animation(reduced ? nil : .easeOut(duration: 0.35), value: queue.map(\.id))
+                connector(moving)
+                Image(systemName: "viewfinder.circle.fill")
+                    .font(.system(size: 46))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.curator)
+                    .symbolEffect(.pulse, options: .repeating, isActive: moving)
+                connector(moving)
+                ZStack {
+                    Image(systemName: "folder.fill").font(.system(size: 51))
+                        .foregroundStyle(Color.curator.opacity(0.14))
+                    if let id = job.picks.last?.id, let item = review.catalog[id] {
+                        Thumbnail(item: item, edge: 180, fit: true)
+                            .frame(width: 52).clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                }.frame(width: 66)
+            }.accessibilityHidden(true)
+            if !queue.isEmpty {
+                HStack(spacing: 3) {
+                    ForEach(queue.prefix(8)) { item in
+                        Thumbnail(item: item, edge: 130, fit: true)
+                            .frame(maxWidth: 68).clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                }.accessibilityHidden(true)
+            }
+            DisclosureGroup(isExpanded: $showingSteps) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(job.assets.count == 1 ? "1 item in scope" : "\(job.assets.count) items in scope",
+                          systemImage: "checkmark.circle.fill")
+                    Label(review.receipts.count == 1 ? "1 upload confirmed" : "\(review.receipts.count) uploads confirmed",
+                          systemImage: "arrow.up.circle")
+                    Label("\(job.reviewed) reviewed · \(events) \(events == 1 ? "event" : "events")",
+                          systemImage: "rectangle.stack")
+                }.frame(maxWidth: .infinity, alignment: .leading).font(.subheadline)
+            } label: {
+                Text("Review progress").font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(10)
+        .background(LinearGradient(colors: [Color.curator.opacity(0.09), .orange.opacity(0.08)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func connector(_ moving: Bool) -> some View {
+        Image(systemName: "chevron.forward.2").font(.caption.bold()).foregroundStyle(.orange)
+            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: moving)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 private struct Playback: Identifiable {
     let id: String
     let movie: Movie
@@ -97,7 +182,6 @@ struct ReviewScreen: View {
     @State private var selection = Set<String>()
     @State private var showAudit = false
     @State private var verification = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var deleting = false
     @State private var cancelling = false
     @State private var retryRevision: Int?
@@ -239,7 +323,7 @@ struct ReviewScreen: View {
     @ViewBuilder private func progress(_ job: Job) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             let pending = !review.pendingDetails.isEmpty
-            let title = job.status == .complete ? "Verification complete" :
+            let title = job.status == .complete ? (job.mode == .live ? "Review complete" : "Verification complete") :
                 job.status == .partial ? "Needs review" : pending ? "Review detail requests" :
                 job.status == .waiting ? (app.busy && !review.withdrawalPending ? "Preparing previews" : "Transfer paused") :
                 job.status == .reviewing ? "Analyzing" : job.status.rawValue.capitalized
@@ -251,16 +335,7 @@ struct ReviewScreen: View {
             }
             if job.running {
                 if !pending {
-                    let ids = Set(job.requests.map(\.asset))
-                    let items = review.catalog.items.filter { ids.contains($0.id) }
-                    let shown = items.isEmpty ? review.catalog.items : items
-                    HStack(spacing: 4) {
-                        ForEach(shown.prefix(4)) { item in
-                            Thumbnail(item: item, edge: 240, fit: true)
-                                .clipShape(RoundedRectangle(cornerRadius: 7))
-                                .transition(.opacity)
-                        }
-                    }.animation(reduced ? nil : .easeOut(duration: 0.3), value: items.map(\.id))
+                    ReviewProgress(review: review, job: job, active: app.busy && !review.withdrawalPending)
                 }
                 if job.reviewed == job.assets.count { ProgressView("Reassessing unlocked items") }
                 else { ProgressView(value: Double(job.reviewed), total: Double(job.assets.count)) }

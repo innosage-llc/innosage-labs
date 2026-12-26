@@ -71,16 +71,20 @@ this mode. The user can also choose ordinary reassessment for a broad change.
 Free-text preferences alone rely on the reviewer to identify the kind of
 evidence needed. Use the comparison control to require a detail check.
 
-[The server](comparison.py) rejects coverage failures, duplicate or
-interpolated previews, gross misalignment and uninformative pairs before
-a paid follow-up. It checks that the received crop offers at least twice
-the sampling in both dimensions and that the target regions differ and
-contain information lost at preview scale. It checks both cited histories
-and the unchanged target pair again before commit. These are conservative
-sanity checks. They cannot authenticate the scene or prove what a feature
-means. A difficult crop can leave a gap. No local sharpness score chooses
-the winner. A declined, expired, exhausted or failed comparison keeps prior
-choices editable. The user may start a new comparison within the job limit.
+[The server](comparison.py) checks subject coverage and requires at least
+twice the sampling in each dimension before another paid turn. It compares
+the full observations with each other and with common preview enlargements
+before comparing subject boxes. To tolerate ordinary JPEG noise it looks
+for a residual of at least 16 luma levels on 1% of pixels after mild smoothing.
+It also checks for gross misalignment and for information lost at preview
+scale in the target area. It checks both cited histories and the unchanged
+target pair again before commit.
+
+These are conservative checks. They cannot authenticate the scene, detect
+every altered image or prove what a feature means. A subtle difference or
+difficult crop can leave a gap. No local sharpness score chooses the winner.
+A declined, expired, exhausted or failed comparison keeps prior choices
+editable. The user may start a new comparison within the job limit.
 
 ## Explicit paid synthetic check
 

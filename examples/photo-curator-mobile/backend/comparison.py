@@ -2,7 +2,7 @@
 
 from io import BytesIO
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 from .protocol import check_request, fields, require
 
@@ -34,6 +34,16 @@ def _error(first, second):
     return max(ImageStat.Stat(ImageChops.difference(first, second)).mean)
 
 
+def _distinct(first, second):
+    # A second JPEG encode can change the mean error by several levels on its
+    # own. Require a visible residual (at least 16 levels on 1% of pixels).
+    def smooth(image):
+        return image.convert("L").filter(ImageFilter.GaussianBlur(0.75))
+
+    difference = ImageChops.difference(smooth(first), smooth(second))
+    return 100 * sum(difference.histogram()[16:]) >= first.width * first.height
+
+
 def check_images(targets, evidence):
     """Check scale and correspondence before another provider turn and at commit.
 
@@ -42,12 +52,14 @@ def check_images(targets, evidence):
     The reviewer decides what it means, including whether it suffices.
     """
     samples = {}
+    observations = []
     resolved = False
     for target in targets:
         name = target["asset"]
         rows = {r["kind"]: r for r in evidence if r["asset"] == name}
         source = rows["detail"]
         preview, detail = _image(rows["preview"]), _image(source)
+        observations.append(detail)
         crop = source.get("crop", FULL)
         region = target["region"]
         subject = _inside(region, crop)
@@ -64,13 +76,17 @@ def check_images(targets, evidence):
             Image.Resampling.BICUBIC,
             Image.Resampling.LANCZOS,
         ):
-            require(_error(detail, expected.resize(detail.size, method)) > 1)
+            require(_distinct(detail, expected.resize(detail.size, method)))
         box = _box(detail, subject)
         region_image = detail.crop(box)
         require(min(region_image.size) >= 24)
         blurred = reduced.resize(detail.size, Image.Resampling.BICUBIC).crop(box)
         resolved |= _error(region_image, blurred) >= 2
         samples[name] = region_image.resize((96, 96), Image.Resampling.LANCZOS)
+    # Reject reused captures before comparing subject boxes. Two different
+    # boxes within the same image can have arbitrarily different content.
+    first, second = observations
+    require(_distinct(first, second.resize(first.size, Image.Resampling.LANCZOS)))
     first, second = samples.values()
     require(resolved and _error(first, second) >= 1)
 
