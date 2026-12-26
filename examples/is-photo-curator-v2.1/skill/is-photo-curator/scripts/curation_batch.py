@@ -466,6 +466,13 @@ def resolve(state, number, inspect, *, describe=False):
         fields['sources'] = [photos[i].get('sha256') for i in ids]
         # The numbered index can survive replacement of the image being inspected.
         fields['grid'] = journal.digest(task['artifact'])
+    elif key == 'finish':
+        if not isinstance(pending[key], dict):
+            raise ValueError('请先核对本轮照片网格。')
+        fields['checks'] = pending[key]
+        if describe:
+            task['checks'] = state.get('photo_checks', {})
+            task['pending_checks'] = fields['checks']
     stamp = events.digest([state['run'], number, key, numbers, ids, fields])
     return task, dict(zip(numbers,ids)), fields, stamp
 
@@ -520,9 +527,6 @@ def begin(state, number, inspect, report, step, focus, criterion):
             task['instruction'] += (' Live Photo numbers '+str(live)+
                 ': for missed expressions, blur or action, inspect live-moments NUMBER before deciding. '
                 'Only suggest visibly better frames per references/review.md.')
-    if task['requirement'] == 'finish':
-        task['checks'] = state.get('photo_checks', {})
-        task['pending_checks'] = workflow.review_checks(journal.load(vr.PHOTO_STATE))
     if state.get('independent_review') is True and task['requirement'] != 'finish':
         task['review_token'] = stamp[:16]
         if 'submission_shape' in task:

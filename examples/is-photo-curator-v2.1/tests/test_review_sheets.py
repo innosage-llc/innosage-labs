@@ -97,6 +97,8 @@ class ReviewSheetsTest(unittest.TestCase):
             preview = self.previews / path.name
             shutil.copyfile(path, preview)
             items.append(dict(id=key, kind='photo', path=str(path), preview=str(preview),
+                              sha256=self.sheets.scan.fingerprint(path),
+                              review_preview_sha256=self.sheets.scan.fingerprint(preview),
                               size=path.stat().st_size, mtime_ns=path.stat().st_mtime_ns))
             index.append(dict(id=key, number=n, path=str(path)))
             if (n - 1) % 16 == 0:
@@ -107,6 +109,15 @@ class ReviewSheetsTest(unittest.TestCase):
         marker = self.sheets.workflow.grid_generation(self.runtime, index)
         (self.grids / 'generation.json').write_text(json.dumps(marker), encoding='utf-8')
         return items
+
+    def test_outbound_sheets_drop_metadata_and_reject_unexpected_scans(self):
+        soi, scan = b'\xff\xd8', b'\xff\xda\x00\x02frame\xff\x00\xff\xd9'
+        metadata = b'\xff\xe1\x00\x06Exif\xff\xfe\x00\x05GPS'
+        self.assertEqual(self.sheets.clean_jpeg(soi + metadata + scan), soi + scan)
+        for invalid in (soi + metadata, soi + scan + metadata + scan, soi + scan + b'extra',
+                        soi + b'\xff\xed\x00\x00' + scan):
+            with self.assertRaises(ValueError):
+                self.sheets.clean_jpeg(invalid)
 
     def test_sparse_assignments_and_overlapping_finish_checks(self):
         self.inventory(34)

@@ -228,7 +228,7 @@ class UsageTest(unittest.TestCase):
             root = Path(tmp).resolve()
             grid = root / 'grids' / 'grid-01.jpg'
             grid.parent.mkdir()
-            grid.write_bytes(b'\xff\xd8demo')
+            grid.write_bytes(b'\xff\xd8\xff\xda\x00\x02demo\xff\xd9')
             report = dict(requirement='photos', numbers=[1], artifact=str(grid), run=demo.PRIVATE,
                           review_token=demo.PRIVATE, instruction='Review the grid',
                           submission_shape=dict(review_token=demo.PRIVATE))
@@ -236,7 +236,7 @@ class UsageTest(unittest.TestCase):
                 packet = json.dumps(client.packet(report, root))
             self.assertNotIn(demo.PRIVATE, packet)
             self.assertNotIn(str(root), packet)
-            with self.assertRaises(ValueError):
+            with self.assertRaises((ValueError, OSError)):
                 client.packet(dict(requirement='events', items=[dict(number=1, preview='other.jpg')]), root)
 
 

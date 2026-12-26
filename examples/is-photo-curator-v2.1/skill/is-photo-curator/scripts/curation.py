@@ -201,11 +201,28 @@ def plan(s, data, view):
     return photos, clips, targets, (pairs if s['audio'] else []), media
 
 
+def _check_result(data):
+    return events.digest([data.get('scene_coherence', {}), data.get('scene_separations', {})])
+
+
+def _recover_check_page(state, data):
+    record = state.get('usage_record')
+    if not isinstance(record, dict) or record.get('run') != state.get('run'):
+        return
+    write = record.pop('saving_checks', None)
+    if (isinstance(write, dict) and not state.get('claim') and write.get('number') == state.get('claimed')
+            and isinstance(write.get('digest'), str) and write.get('result') == _check_result(data)):
+        control.retire_claim(state)
+        state['last_receipt'] = dict(run=state['run'], number=write['number'], requirement='finish',
+                                     measured=True, digest=write['digest'])
+
+
 def inspect(s, final=False):
     """Recompute each requirement from persisted evidence, never from elapsed time."""
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
+    _recover_check_page(s, data)
     if final and s.get('fresh_build'):
         files, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
         if (errors or {str(p) for _, p in files} != {i['path'] for i in data['items']}
@@ -292,6 +309,7 @@ def inspect(s, final=False):
         if n==len(photos) and 'finish' in pending:
             msg.append('核对相似组')
             if not left and 'stale_photo' not in pending and workflow.grid_current(data):
+                pending['finish'] = workflow.review_checks(data)
                 index = workflow.review_index(data)
                 groups = workflow.merge_review.scene_memberships(data, index)
                 edges = workflow.merge_review.scene_boundaries(data, index)
@@ -757,7 +775,7 @@ def summary(s,pending=None, *, busy=False, accepted=None):
     if report['completed']:
         report['verification'] = s['verification']
     if pending is not None:
-        report['pending']=pending
+        report['pending'] = dict(pending, finish=True) if 'finish' in pending else pending
     print(json.dumps(report,ensure_ascii=False),flush=True)
 
 
@@ -950,20 +968,30 @@ def _save_check_page(state, batch, checks, payload):
             raise ValueError('Check the requested groups and boundaries.')
 
     def guard():
-        if (batches.resolve(state, batch, inspect)[-1] != state['begun']
-                or workflow.review_checks(journal.load(vr.PHOTO_STATE)) != checks):
+        if batches.resolve(state, batch, inspect)[-1] != state['begun']:
             raise ValueError('Group checks changed.')
+        # Under both writer locks, invalidate the paid batch before the merge.
+        # Only the exact committed result can restore its receipt after a crash.
+        data = journal.load(vr.PHOTO_STATE)
+        index = workflow.review_index(data)
+        workflow.merge_review.record_scene_coherence(data, index, payload.get('scene_coherence', []))
+        workflow.merge_review.record_scene_separations(data, index, payload.get('scene_separations', []))
+        write = dict(number=batch, digest=events.digest(payload), result=_check_result(data))
+        saving = dict(state, usage_record=dict(state['usage_record'], saving_checks=write))
+        saving.pop('claim')
+        saving.pop('begun')
+        context._write(STATE, saving)
 
     workflow.merge_review.merge(payload, guard=guard)
     with operations.exclusive(HERE, wait=True):
         remaining = workflow.review_checks(journal.load(vr.PHOTO_STATE))
-    if remaining['groups'] or remaining['edges']:
-        # The requirement is still "finish", so normal inspection would reuse
-        # this batch number. Retire the page before issuing the next claim.
-        state.pop('claim')
-        state['submitted'] = state.get('submitted', 0) + 1
-        state['submitted_at'] = time.time()
-        return True
+        if remaining['groups'] or remaining['edges']:
+            control.retire_claim(state)
+            return True
+        # The last page can proceed to local validation only. Never publish a
+        # reusable authorization for the empty page.
+        state['claim'] = control.batch_identity('finish', [], {'finish': remaining})
+        state['begun'] = batches.resolve(state, batch, inspect)[-1]
     return False
 
 
@@ -1087,7 +1115,8 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                     print(json.dumps(report))
                     return 0
                 if command!='curation-step':
-                    if current['status']!='review' or not batch or batch!=current.get('claimed'):
+                    if (current['status']!='review' or not batch or batch!=current.get('claimed')
+                            or not current.get('claim')):
                         raise ValueError('当前任务已改变，请核对本轮与批次。')
                     if command=='curation-begin':
                         try:

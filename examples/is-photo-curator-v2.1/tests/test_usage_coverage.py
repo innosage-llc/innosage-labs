@@ -52,6 +52,41 @@ class UsageCoverage(unittest.TestCase):
         self.assertEqual(self.http.return_value.request.call_count, before + int(reply is not None))
         return json.loads(out.getvalue())
 
+    def test_changed_event_media_never_reaches_client(self):
+        import base64
+        import hero_sample
+
+        first = self.launch('curate', '--menu', '1', '--begin-first')
+        events = self.submit(self.submit(first, demo.PHOTO))
+        original = self.root / 'portrait.jpg'
+        preview = self.runtime / events['begin']['items'][0]['preview']
+        data, stamp = preview.read_bytes(), preview.stat()
+
+        def rejected():
+            with self.assertRaisesRegex(ValueError, 'No review request sent'):
+                self.submit(events, demo.EVENT)
+            self.assertEqual(self.http.return_value.request.call_count, 1)
+
+        hidden = original.rename(self.root.parent / 'removed.jpg')
+        rejected()
+        hidden.rename(original)
+        hero_sample._write_jpeg(preview, hero_sample.Canvas(bg=(10, 80, 120)),
+                                captured='2026:10:05 09:20:00', gps=hero_sample.GPS_PARK)
+        self.assertIn(b'Exif', preview.read_bytes())
+        rejected()
+        # Matching length and timestamp are insufficient proof of preview identity.
+        preview.write_bytes(data[:-4] + b'GPS!')
+        os.utime(preview, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        rejected()
+        preview.write_bytes(data)
+        os.utime(preview, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertTrue(self.submit(events, demo.EVENT)['completed'])
+        sent = json.loads(self.http.return_value.request.call_args.kwargs['body'])
+        image = next(x for x in sent['input'][0]['content'] if x['type'] == 'input_image')
+        jpeg = base64.b64decode(image['image_url'].split(',', 1)[1])
+        self.assertNotEqual(jpeg, data)
+        self.assertFalse(b'Exif' in jpeg)
+
     def test_external_event_write_after_local_finish_has_partial_coverage(self):
         first = self.launch('curate', '--menu', '1', '--begin-first')
         self.submit(first, demo.PHOTO)
@@ -91,7 +126,7 @@ class UsageCoverage(unittest.TestCase):
         self.assertIsNotNone(usage['value'])
         self.assertIsNotNone(usage['usd'])
 
-    def test_finish_pages_are_separate_paid_checkpoints(self):
+    def first_check_page(self):
         import hero_sample
         for n in range(1, 12):
             hero_sample._write_jpeg(self.root / f'photo-{n}.jpg', hero_sample.Canvas(bg=(20*n, 80, 120)),
@@ -101,12 +136,15 @@ class UsageCoverage(unittest.TestCase):
                                                        reason='Distinct color samples.')]))
         checks = page['begin']['pending_checks']
         self.assertEqual((len(checks['edges']), checks['remaining_edges']), (10, 11))
+        return page
 
-        def decisions(task):
-            return dict(scene_separations=[dict(numbers=e['numbers'], reason='Color change.')
-                                           for e in task['begin']['pending_checks']['edges']])
+    def decisions(self, task):
+        return dict(scene_separations=[dict(numbers=e['numbers'], reason='Color change.')
+                                       for e in task['begin']['pending_checks']['edges']])
 
-        next_page = self.submit(page, decisions(page))
+    def test_finish_pages_are_separate_paid_checkpoints(self):
+        page = self.first_check_page()
+        next_page = self.submit(page, self.decisions(page))
         self.assertFalse(next_page['completed'] or next_page['may_finish'])
         self.assertEqual(next_page['accepted_batch']['number'], page['task']['number'])
         self.assertEqual(next_page['task']['requirement'], 'finish')
@@ -121,9 +159,62 @@ class UsageCoverage(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.submit(next_page, consent=False)
         self.assertEqual(self.http.return_value.request.call_count, 2)
-        events = self.submit(next_page, decisions(next_page))
+        events = self.submit(next_page, self.decisions(next_page))
         self.assertEqual(events['task']['requirement'], 'events')
         self.assertTrue(self.curation.journal.load(self.curation.vr.PHOTO_STATE)['analysis_complete'])
         self.assertEqual(events['checkpoint']['submitted'], 3)
         self.assertTrue(self.submit(next_page)['repeated'])
         self.assertEqual(len(self.curation.load()['usage_record']['attempts']), 3)
+
+    def test_interrupt_after_real_finish_merge_never_reuses_paid_batch(self):
+        page = self.first_check_page()
+        merger = self.curation.workflow.merge_review
+        merge = merger.merge
+
+        def interrupt(*args, **kwargs):
+            merge(*args, **kwargs)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(merger, 'merge', interrupt), self.assertRaises(KeyboardInterrupt):
+            self.submit(page, self.decisions(page))
+        data = self.curation.journal.load(self.curation.vr.PHOTO_STATE)
+        self.assertEqual(len(data['scene_separations']), 10)
+        self.assertFalse(data['analysis_complete'])
+        with self.assertRaises(ValueError):
+            self.submit(page)
+        self.assertEqual(self.http.return_value.request.call_count, 2)
+        recovered = self.launch('curation-step', '--run', page['run'], '--begin')
+        self.assertEqual(recovered['begin']['pending_checks']['remaining_edges'], 1)
+        self.assertGreater(recovered['task']['number'], page['task']['number'])
+        self.assertEqual(recovered['checkpoint']['submitted'], 2)
+        self.assertFalse(recovered['may_finish'])
+        replay = self.submit(page)
+        self.assertTrue(replay['repeated'])
+        self.assertEqual(replay['accepted_batch']['number'], page['task']['number'])
+        with self.assertRaises(ValueError):
+            self.submit(recovered, consent=False)
+        self.assertEqual(self.http.return_value.request.call_count, 2)
+        events = self.submit(recovered, self.decisions(recovered))
+        self.assertEqual(events['task']['requirement'], 'events')
+        self.assertEqual(events['checkpoint']['submitted'], 3)
+        self.assertEqual(len(self.curation.load()['usage_record']['attempts']), 3)
+
+    def test_interrupted_before_photo_write_never_acknowledges_unsaved_page(self):
+        page = self.first_check_page()
+        save = self.curation.journal.save
+
+        def interrupt(path, data):
+            if path == self.curation.vr.PHOTO_STATE:
+                raise KeyboardInterrupt
+            save(path, data)
+
+        with mock.patch.object(self.curation.journal, 'save', interrupt), self.assertRaises(KeyboardInterrupt):
+            self.submit(page, self.decisions(page))
+        recovered = self.launch('curation-step', '--run', page['run'], '--begin')
+        self.assertEqual(recovered['begin']['pending_checks'], page['begin']['pending_checks'])
+        self.assertGreater(recovered['task']['number'], page['task']['number'])
+        self.assertEqual(recovered['checkpoint']['submitted'], 1)
+        self.assertEqual(self.curation.load()['last_receipt']['requirement'], 'photos')
+        with self.assertRaises(ValueError):
+            self.submit(page)
+        self.assertEqual(self.http.return_value.request.call_count, 2)

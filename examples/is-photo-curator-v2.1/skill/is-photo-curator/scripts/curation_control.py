@@ -69,7 +69,17 @@ def batch_identity(key, ids, pending):
     identity = dict(requirement=key, ids=ids)
     if key == 'events' and pending.get(key) == 'recheck':
         identity['recheck'] = True
+    if key == 'finish' and isinstance(pending[key], dict):
+        identity['page'] = hashlib.sha256(json.dumps(pending[key], sort_keys=True).encode()).hexdigest()
     return identity
+
+
+def retire_claim(state):
+    state.pop('claim', None)
+    for field in ('begun','working','photo','clip'):
+        state.pop(field,None)
+    state['submitted'] = state.get('submitted', 0)+1
+    state['submitted_at'] = time.time()
 
 
 def record_requirements(state, pending, final):
@@ -79,11 +89,7 @@ def record_requirements(state, pending, final):
         # A status read or a successful command alone cannot acknowledge a task.
         if (key not in pending or (claim['ids'] and not set(claim['ids']).intersection(pending[key]))
                 or (key == 'events' and claim != batch_identity(key, [], pending))):
-            state.pop('claim')
-            for field in ('begun','working','photo','clip'):
-                state.pop(field,None)
-            state['submitted'] = state.get('submitted', 0)+1
-            state['submitted_at'] = time.time()
+            retire_claim(state)
     state['remaining'] = {k: len(v) if isinstance(v, list) else int(bool(v))
                           for k, v in pending.items()}
     state.pop('verification', None)
@@ -292,7 +298,8 @@ def claim(runtime, state, pending):
     prior = state.get('claim')
     identity = batch_identity(key, batch.get('ids', []), pending)
     # Keep the original task number when a partial save narrows its sheet.
-    same = bool(prior and prior['requirement']==key and set(identity['ids']) <= set(prior['ids']))
+    same = bool(prior and prior['requirement']==key and prior.get('page') == identity.get('page')
+                and set(identity['ids']) <= set(prior['ids']))
     if not same:
         state['claimed'] = state.get('claimed', 0)+1
         state['claimed_at'] = time.time()

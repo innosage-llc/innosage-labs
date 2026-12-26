@@ -22,10 +22,12 @@ FIELDS = ('inputTokens', 'cachedInputTokens', 'outputTokens', 'reasoningOutputTo
 
 def packet(report, runtime):
     """Only attach locally prepared evidence. Never send inventory, paths, GPS or run tokens."""
+    import review_sheets
     import video_context
     inputs = []
     def attach(data):
-        if not data.startswith(b'\xff\xd8') or len(inputs) >= 32:
+        data = review_sheets.clean_jpeg(data)
+        if len(inputs) >= 32:
             raise ValueError('This batch needs interactive review.')
         inputs.append(dict(type='image', url='data:image/jpeg;base64,' + base64.b64encode(data).decode()))
         return len(inputs)
@@ -34,10 +36,12 @@ def packet(report, runtime):
         path = Path(path)
         relative = path.relative_to(runtime)
         if (relative.parts[0] not in ('video-grids', 'video-extra', 'video-context',
-                                      'video-retention', 'previews', 'short-clip-grids')
+                                      'video-retention', 'short-clip-grids')
                 or '..' in relative.parts or path.suffix != '.jpg' or len(inputs) >= 32):
             raise ValueError('This batch needs interactive review.')
-        return attach(video_context._safe(path).read_bytes())
+        if video_context._safe(path).stat().st_nlink != 1:
+            raise ValueError('This batch needs interactive review.')
+        return attach(path.read_bytes())
 
     kind = report['requirement']
     task = {k: report[k] for k in ('requirement', 'numbers', 'instruction', 'submission_shape') if k in report}
@@ -45,7 +49,6 @@ def packet(report, runtime):
         task['submission_shape'] = dict(task['submission_shape'])
         task['submission_shape'].pop('review_token', None)
     if kind == 'photos':
-        import review_sheets
         task['sheet'] = 1
         for data in review_sheets.photo(runtime, report['numbers']):
             attach(data)
@@ -57,7 +60,6 @@ def packet(report, runtime):
         checks['edges'] = [{k: e[k] for k in ('numbers', 'scene_members', 'seconds_apart')}
                            for e in checks['edges']]
         groups = checks['groups'] + [g for e in checks['edges'] for g in e['scene_members']]
-        import review_sheets
         for data in review_sheets.finish(runtime, [n for group in groups for n in group]):
             attach(data)
         task['instruction'] = ('Check every listed group and boundary. Return scene_coherence with numbers, '
@@ -67,11 +69,15 @@ def packet(report, runtime):
         if report.get('existing_events') or report.get('recheck_token'):
             raise ValueError('Use interactive review for an event revision.')
         task['items'] = []
+        for sheet in review_sheets.stills(runtime, report['items']):
+            attach(sheet)
+        photo = 0
         for row in report['items']:
             item = {k: row[k] for k in ('number', 'day', 'time', 'group', 'video', 'visual_activity',
                                         'sound_sample') if k in row}
-            if row.get('preview'):
-                item['image'] = image(runtime / row['preview'])
+            if not row['video']:
+                item['image'] = photo // 16 + 1
+                photo += 1
             task['items'].append(item)
         task['candidates'] = [dict(candidate=c['candidate'], day=c['day'], time=c['time'],
                                    image=image(c['artifact'])) for c in report.get('candidates', [])]
@@ -81,8 +87,10 @@ def packet(report, runtime):
                                    'There are no clip candidates to check. Include a short visible reason as '
                                    'advice and a theme as idea. Use only the supplied evidence.')
     elif kind == 'live_review':
-        task['items'] = [dict(number=r['number'], cues=r['cues'], image=image(r['still']))
-                         for r in report['items']]
+        for sheet in review_sheets.stills(runtime, report['items'], live=True):
+            attach(sheet)
+        task['items'] = [dict(number=r['number'], cues=r['cues'], image=i // 16 + 1)
+                         for i, r in enumerate(report['items'])]
     else:
         video = report['video']
         if video.get('context') or not video.get('evidence'):

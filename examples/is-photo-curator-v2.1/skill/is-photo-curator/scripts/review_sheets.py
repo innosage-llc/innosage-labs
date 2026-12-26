@@ -1,5 +1,6 @@
 """Number-only review sheets rendered in memory from the current preview generation."""
 import base64
+import hashlib
 import io
 import json
 import subprocess
@@ -15,6 +16,29 @@ from platform_io import Path, STATE_FILENAME, is_link, workspace_root
 CHANGED = 'Photo evidence changed. Rescan the folder before review.'
 
 
+def clean_jpeg(data):
+    """Drop application and comment segments, including AppKit's new EXIF, from generated sheets."""
+    if not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
+        raise ValueError(CHANGED)
+    out = bytearray(data[:2])
+    pos = 2
+    while pos + 4 <= len(data) and data[pos] == 0xff:
+        tag = data[pos + 1]
+        size = int.from_bytes(data[pos + 2:pos + 4], 'big')
+        end = pos + 2 + size
+        if size < 2 or end > len(data) - 2:
+            break
+        if tag == 0xda:  # Only forward the single scan produced by our renderers.
+            import re
+            if re.search(rb'\xff[^\x00\xd0-\xd7]', data[end:-2]):
+                break
+            return bytes(out) + data[pos:]
+        if not (0xe0 <= tag <= 0xef or tag == 0xfe):
+            out.extend(data[pos:end])
+        pos = end
+    raise ValueError(CHANGED)
+
+
 def _file(path):
     journal.check_parents(path)
     if is_link(path) or not path.is_file() or path.stat().st_nlink != 1:
@@ -22,21 +46,31 @@ def _file(path):
     return path
 
 
-def _cell(runtime, item):
+def _source(runtime, item):
     source = Path(item['path'])
     if (item.get('cleared') or not source.is_relative_to(workspace_root(runtime))
-            or '..' in source.parts or not scan.has_preview(item, runtime / 'previews')):
+            or '..' in source.parts):
         raise ValueError(CHANGED)
     info = _file(source).stat()
-    if (info.st_size, info.st_mtime_ns) != (item.get('size'), item.get('mtime_ns')):
+    if ((info.st_size, info.st_mtime_ns) != (item.get('size'), item.get('mtime_ns'))
+            or item.get('sha256') != scan.fingerprint(source)):
         raise ValueError(CHANGED)
+
+
+def _cell(runtime, item, items):
+    _source(runtime, item)
+    if not scan.has_preview(item, runtime / 'previews'):
+        raise ValueError(CHANGED)
+    if item.get('live_cover_source') == 'video':
+        _source(runtime, items[item['paired_id']])
     data = _file(runtime / 'previews' / (item['id'] + '.jpg')).read_bytes()
-    if not data.startswith(b'\xff\xd8'):
+    if (not data.startswith(b'\xff\xd8')
+            or hashlib.sha256(data).hexdigest() != item.get('review_preview_sha256')):
         raise ValueError(CHANGED)
     return data
 
 
-def _snapshot(runtime, numbers, adjacent):
+def _generation(runtime):
     state = journal.load(_file(runtime / STATE_FILENAME))
     folder = runtime / 'grids'
     _file(folder / 'generation.json')  # Older, unbound grids are only for local use.
@@ -44,6 +78,11 @@ def _snapshot(runtime, numbers, adjacent):
     if (state.get('errors') or state.get('current_round') or is_link(runtime / 'previews')
             or not workflow.grid_current(state, runtime)):
         raise ValueError(CHANGED)
+    return index, {item['id']: item for item in state['items']}
+
+
+def _snapshot(runtime, numbers, adjacent):
+    index, items = _generation(runtime)
     if any(type(n) is not int or not 1 <= n <= len(index) for n in numbers):
         raise ValueError(CHANGED)
     pages = sorted({(n - 1) // 16 for n in numbers})
@@ -54,30 +93,56 @@ def _snapshot(runtime, numbers, adjacent):
         pages.extend(p for p in (page - 1, page + 1) if 0 <= p * 16 < len(index))
     if len(pages) > 32:
         raise ValueError('This batch needs interactive review.')
-    items = {item['id']: item for item in state['items']}
-    return [[(entry['number'], _cell(runtime, items[entry['id']]))
+    return [[(entry['number'], _cell(runtime, items[entry['id']], items))
              for entry in index[p * 16:p * 16 + 16]] for p in pages]
 
 
-def _sheets(runtime, numbers, adjacent):
+def _sheets(runtime, snapshot):
     runtime = Path(runtime)
     lock = runtime / 'operation.lock'
     journal.check_parents(lock)
     if is_link(lock) or (lock.exists() and lock.stat().st_nlink != 1):
         raise ValueError(CHANGED)
     with operations.exclusive(runtime, wait=True):
-        pages = _snapshot(runtime, list(numbers), adjacent)
+        pages = snapshot(runtime)
     return [_render(page) for page in pages]
 
 
 def photo(runtime, numbers):
     """Return the assigned page first, then its in-range neighbours."""
-    return _sheets(runtime, numbers, adjacent=True)
+    return _sheets(runtime, lambda rt: _snapshot(rt, list(numbers), True))
 
 
 def finish(runtime, numbers):
     """Return each page involved in the requested checks once, in index order."""
-    return _sheets(runtime, numbers, adjacent=False)
+    return _sheets(runtime, lambda rt: _snapshot(rt, list(numbers), False))
+
+
+def stills(runtime, rows, live=False):
+    """Map event or Live Photo numbers onto current cells. Never send cached JPEGs directly."""
+    photos = [r for r in rows if not r.get('video')]
+    if not photos:
+        return []
+    if len(photos) > 32 * 16:
+        raise ValueError(CHANGED)
+
+    def snapshot(rt):
+        index, items = _generation(rt)
+        valid = {e['id'] for e in index}
+        cells = []
+        for row in photos:
+            path = Path(row['still']) if live else rt / row['preview']
+            key = path.stem
+            if (key not in valid or path != rt / 'previews' / (key + '.jpg')
+                    or items[key]['kind'] != 'photo' or type(row['number']) is not int):
+                raise ValueError(CHANGED)
+            if live:
+                if key != row['id']:
+                    raise ValueError(CHANGED)
+                _source(rt, items[items[key]['paired_id']])
+            cells.append((row['number'], _cell(rt, items[key], items)))
+        return [cells[n:n+16] for n in range(0, len(cells), 16)]
+    return _sheets(runtime, snapshot)
 
 
 # Photo-only macOS installs have Swift and AppKit without Pillow or FFmpeg.

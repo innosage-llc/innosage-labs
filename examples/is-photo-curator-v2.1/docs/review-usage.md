@@ -30,6 +30,8 @@ For a [measured review](../skill/is-photo-curator/references/curation-guide.md#m
 
 The direct client sends a single [authenticated request](https://developers.openai.com/api/reference/overview/) to OpenAI Responses with storage off. It accepts no redirects or custom endpoints and performs no retries. It binds the response ID, [usage, actual model and service tier](https://developers.openai.com/api/reference/python/resources/responses/methods/create) to that request. A key found in the environment alone never establishes usage. Never paste a key into a chat, browser or command line.
 
+Measured photo, event and Live Photo reviews use freshly rendered numbered sheets. The launcher verifies current source files and generated previews under the workspace lock and strips JPEG metadata. Removed, substituted or older unverified previews require a local review before a request can proceed. After an interrupted group check, use `curation-step --run "<RUN>" --begin` to recover the outstanding page. Each new paid batch requires separate consent.
+
 Ordinary external assistants retain their normal submission workflow. If an assistant supplies decisions without trustworthy per-turn usage, the card says **Usage unavailable** or **Partial records**. The app never submits the same images again to measure them.
 
 For Codex, the launcher starts an ephemeral [Codex app-server](https://learn.chatgpt.com/docs/app-server) thread for each requested analysis. It checks the effective built-in OpenAI provider, returned model and `account/read` before the turn and checks the account again after it. Sign-in updates during a turn can make the method unclear. A switch **between** attributable turns gives **Mixed methods**. Custom gateways are unsupported. [Provider credentials can override a login](https://learn.chatgpt.com/docs/auth), and [non-interactive environment overrides](https://learn.chatgpt.com/docs/non-interactive-mode) depend on the client. The launcher strips key and endpoint overrides. It never reads global session totals or attaches to another chat.
@@ -49,5 +51,7 @@ The index is advisory. Neither the score nor any increase changes review eligibi
 ## 在工作台查看本轮用量
 
 展开文件夹名称下方的 **本轮核验摘要**，或打开 **帮助 → AI 是如何给出这些建议的？**。用量跟随本轮记录，切换登录方式不会更改历史结果。支持实测的 Codex 复核会自动识别 ChatGPT 或 API 密钥。外部助手未提供可归属到本轮的用量时，会提示不可用或仅有部分记录。不同批次可显示多种调用方式，同一批次身份冲突会提示无法确认。
+
+照片、事件和实况照片复核会核对原文件和预览，只发送去除元数据的编号图。原文件或预览已变化、旧预览无法验证时，请在本机检查。相似组复核中断后，先恢复进度，再单独确认下一批费用。
 
 输入已包含缓存，输出已包含推理。参考指数按每 100 张符合条件的照片或每分钟原视频比较，混合素材或分母缺失时显示整轮加权总量。ChatGPT 不显示费用或额度百分比。只有完整、费率明确的直接 API 记录才显示美元估算。Codex 的 API 密钥登录可显示用量，但无法确认费率，因此不显示价格。使用已配置的直接 API 复核时，须为本批次明确授权费用，切勿把密钥粘贴到聊天或命令行。上面的两条离线命令均使用生成素材和模拟数据，不读取现有登录信息，也不会产生 API 费用。

@@ -21,7 +21,7 @@
     },
     {
       "stage": "finish",
-      "batch": 3,
+      "batch": 4,
       "scene_coherence_checked": 1,
       "scene_separations_checked": 5
     },
@@ -53,7 +53,7 @@
     },
     {
       "stage": "events",
-      "batch": 7,
+      "batch": 8,
       "events_created": 3,
       "daily_events": 1,
       "screenshot_excluded": true

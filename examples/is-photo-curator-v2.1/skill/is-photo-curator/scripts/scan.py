@@ -600,6 +600,9 @@ def prepare_image(item, path, previews, stat):
                 metadata = json.loads(run.stdout)
             if not staged.stat().st_size:
                 raise ValueError('预览为空。')
+            # Optional provenance for measured review. A later file at the same
+            # cache path must never be sent as if it were this generated image.
+            item['review_preview_sha256'] = fingerprint(staged)
         item.update(metadata)
         display_time(item, path, stat.st_mtime)
         item['preview'] = str(out)
