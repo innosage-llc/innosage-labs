@@ -46,9 +46,8 @@
     ]
   },
   "action": {
-    "action": "replace",
-    "asset": "a001",
-    "other": "a003"
+    "action": "lock",
+    "asset": "a001"
   },
   "job": {
     "id": "00000000-0000-4000-8000-000000000001",

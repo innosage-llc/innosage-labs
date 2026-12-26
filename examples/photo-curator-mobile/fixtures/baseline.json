@@ -1,0 +1,74 @@
+{
+  "source": "innosage-llc/innosage-labs",
+  "revision": "14d763ebf65c331037e5f9a27de91a148b657c73",
+  "mode": "synthetic replay",
+  "rubric": "curation-v3",
+  "sourceHashes": {
+    "scripts/hero_sample.py": "592c691fb5b865427f1c42acdfb4f07b7a59fe5b152fd212d2b531e3f1ee3574",
+    "references/hero-transcript.json": "c0df967a3d17c013ebeb219851c89dc45a93630a9ba2bb562dbebf9ed1bc3b90",
+    "references/editorial-rubric.md": "695ba79743822417f344c12d9e2bccb66cbafcef7c2c63c734d2f4e61eea3c9e",
+    "assets/sound-example.wav": "75d4a472c3845040cd859d45a5cfd5a354688fb97e8a0f18912646e18a8c421e"
+  },
+  "matched": [
+    "a001",
+    "a002",
+    "a003",
+    "a004",
+    "a005",
+    "a006",
+    "a007",
+    "a008",
+    "a009",
+    "a010",
+    "a011"
+  ],
+  "photoPicks": [
+    "a001",
+    "a004",
+    "a005",
+    "a007",
+    "a008",
+    "a009"
+  ],
+  "comparisons": [
+    {
+      "winner": "a001",
+      "peer": "a002",
+      "tag": "blur"
+    },
+    {
+      "winner": "a001",
+      "peer": "a003",
+      "tag": "expression"
+    }
+  ],
+  "events": [
+    [
+      "a001",
+      "a002",
+      "a003",
+      "a004",
+      "a005",
+      "a006"
+    ],
+    [
+      "a007"
+    ],
+    [
+      "a008",
+      "a009",
+      "a010",
+      "a011"
+    ]
+  ],
+  "videos": {
+    "a006": "brief wave",
+    "a010": "candles and greeting",
+    "a011": "quiet sunset"
+  },
+  "speechMs": [
+    4200,
+    6200
+  ],
+  "livePair": "a005"
+}
