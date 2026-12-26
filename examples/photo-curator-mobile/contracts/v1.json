@@ -1,0 +1,123 @@
+{
+  "qr": {
+    "v": 1,
+    "origin": "https://127.0.0.1:8743",
+    "pin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "challenge": "example-cee2366c91d146799c764090fc8cef92",
+    "expires": 1900000000,
+    "mode": "fixture",
+    "provider": "Offline replay"
+  },
+  "pair": {
+    "origin": "https://127.0.0.1:8743",
+    "challenge": "example-cee2366c91d146799c764090fc8cef92"
+  },
+  "paired": {
+    "token": "example-only",
+    "mode": "fixture",
+    "provider": "Offline replay"
+  },
+  "create": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "audio": false,
+    "assets": [
+      {
+        "id": "a001",
+        "kind": "photo",
+        "durationMs": 0,
+        "day": 0,
+        "minute": 561,
+        "available": true
+      },
+      {
+        "id": "a002",
+        "kind": "video",
+        "durationMs": 2200,
+        "day": 0,
+        "minute": 562,
+        "available": true
+      }
+    ]
+  },
+  "upload": {
+    "request": "r001",
+    "data": [
+      "<base64 JPEG>"
+    ]
+  },
+  "action": {
+    "action": "replace",
+    "asset": "a001",
+    "other": "a003"
+  },
+  "job": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "audio": false,
+    "assets": [
+      {
+        "id": "a001",
+        "kind": "photo",
+        "durationMs": 0,
+        "day": 0,
+        "minute": 561,
+        "available": true
+      },
+      {
+        "id": "a002",
+        "kind": "video",
+        "durationMs": 2200,
+        "day": 0,
+        "minute": 562,
+        "available": true
+      }
+    ],
+    "status": "waiting",
+    "mode": "fixture",
+    "provider": "Offline replay",
+    "reviewed": 1,
+    "revision": 2,
+    "requests": [
+      {
+        "id": "r002",
+        "asset": "a002",
+        "kind": "frames",
+        "timesMs": [
+          0,
+          1000,
+          2000
+        ],
+        "startMs": 0,
+        "endMs": 0
+      }
+    ],
+    "decisions": [
+      {
+        "asset": "a001",
+        "event": "Morning in the park",
+        "scene": "Portraits",
+        "reason": "A sharp smile, with both eyes open.",
+        "pick": true,
+        "locked": false,
+        "evidence": [
+          "r001"
+        ],
+        "startMs": 0,
+        "endMs": 0,
+        "quality": []
+      }
+    ],
+    "bytes": 4914,
+    "originals": 0,
+    "audioBytes": 0,
+    "usage": {
+      "input": 0,
+      "output": 0,
+      "usd": 0,
+      "elapsedMs": 400
+    },
+    "message": "Waiting for timed frames."
+  },
+  "error": {
+    "error": "invalid_request"
+  }
+}

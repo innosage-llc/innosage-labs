@@ -1,0 +1,37 @@
+# Weekend wire format v1
+
+See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this file are inert examples. The only network interface is JSON over HTTPS. Origin is exactly `https://host:port`, no paths, user info, query or fragment. Check a trusted local QR, expiry (Unix seconds), host and lowercase hex SHA256 of leaf DER on every connection, refuse redirects. No authorization in URLs. All IDs are opaque ASCII identifiers scoped by owner and job, never file names, paths or Photos identifiers. Clients generate UUIDs for jobs and stable per-job short asset aliases such as a001. Store the private alias map only on the device. JSON is UTF-8. Reject unknown fields.
+
+| Request | Body | Result |
+| --- | --- | --- |
+| GET /health | none | status, mode and provider |
+| POST /v1/pair | pair | paired, verify exact mode and provider from QR |
+| DELETE /v1/device | none | revoked, including phone credentials |
+| POST /v1/jobs | create | job, idempotent for identical body |
+| GET /v1/jobs/{id} | none | job, poll for latest revision |
+| POST /v1/jobs/{id}/evidence | upload | job |
+| POST /v1/jobs/{id}/action | action | job |
+| GET /v1/jobs/{id}/export | none | decision report, no evidence bytes |
+| DELETE /v1/jobs/{id} | none | deleted |
+
+All /v1 routes except pairing require Authorization Bearer token. Success is 2xx. Failure uses a short error code (400 invalid, 401 unpaired, 404 outside scope, 409 stale, 410 expired, 413 too large, 422 invalid media, 429 limit, 5xx unavailable). On ambiguous failures fetch current state before retrying. A phone must explicitly authorize the named origin, provider and optional audio before creating a job. Modes are fixture (Offline replay) or live (OpenAI).
+
+## Media
+
+Assets are ordered by local capture time, 1–128 per job. Use day offsets from the selected start (0–30), minute of day 0–1439, kind photo, live or video, durationMs zero for stills, positive for motion. A Live Photo is one logical asset. Set available false for a missing source. No GPS, album, personal identifier, filename, absolute capture date or metadata. Send only pending requests, with base64 array data in timestamp order. All times are integer milliseconds from the local asset start, with half-open ranges. Reject overflows and unknown kinds on both sides.
+
+| Request kind | Evidence |
+| --- | --- |
+| preview | One upright re-encoded JPEG, longest side ≤512, no metadata |
+| frames | 3–9 ordered timesMs within duration, one such JPEG per time |
+| detail | One higher resolution JPEG ≤1280, optional normalized crop [x,y,width,height], at most one time for motion |
+| clip | Short segment represented by 3–9 timed JPEGs ≤512 within startMs and endMs, ≤6000 ms |
+| audio | Only after opt-in, one mono 16000 Hz signed PCM16 little-endian chunk for startMs to endMs, ≤6000 ms |
+
+Each request has id, asset, kind, timesMs (empty for still or audio), startMs and endMs (zero unless a range). Maximum 512 KiB per JPEG, 5 MiB per HTTP request. Refuse originals. Counters refer to accepted decoded payload bytes. Missing evidence stays visible. No automatic network fetch from Photos.
+
+## State and actions
+
+All job response fields in v1.json are required. Status is waiting (requests), reviewing, complete, partial (gaps), cancelled or failed. Decisions are one per verified asset including non-picks. Evidence contains actual accepted request IDs for that asset. Use the v2.1 six quality tags. Video startMs/endMs specify a highlight, both zero for a whole take. Picks include at most nine photo/live assets plus video highlights. Show uncovered assets, authorized audio and any errors. No inference that a fixture was reviewed by AI.
+
+Post an object with action and only the indicated additional fields. Actions are cancel, resume, retry, lock (asset), unlock (asset), replace (asset plus other, the replacement), reassess (instruction, 1–500 characters), audio (enabled boolean) and available (asset, signal newly accessible). Refresh before applying a subsequent action. Preserve manual choices and accepted coverage through restart. Reassess and retry are explicit, potentially billed operations. Users can export decisions independently from sharing local media. Deleting a job removes server decisions and temporary evidence. Cancellation clears temporary evidence and stops new work. Server expiry and retention limits are described in the setup guide.
