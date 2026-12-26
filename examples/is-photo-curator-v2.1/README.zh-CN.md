@@ -45,6 +45,10 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 每条建议都来自本机真实生成的拼图、视频帧与可选声音线索，原件始终留在原处，且本机 Python 会拦截漏判照片、截断对白或未核验的分组。查看 [Photo Curator v2.1 如何引导 AI 选片（含真实运行时证据）](docs/how-ai-reviews.zh-CN.md) · [事件分组说明](docs/events.md)。
 
+### 查看本轮 Token 用量
+
+在工作台展开 **本轮核验摘要** 或打开帮助，查看 ChatGPT、API 密钥、多种调用方式或缺失记录。支持实测的 Codex 复核会显示参考指数，API 费用按注明日期的模型费率估算。[离线体验两种方式与实测说明](docs/review-usage.md)
+
 ### 用示例素材一键体验（零 Token 预览或真实试跑）
 
 - **零 Token 立即预览**（在临时目录生成并打开已通过核验的「阳光公园与生日」工作台）：

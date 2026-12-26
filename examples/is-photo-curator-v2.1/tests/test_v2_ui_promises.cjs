@@ -11,6 +11,7 @@
  *   5. Hero video assessment visibility (`VID_0010.mp4`).
  *   6. Zero internal protocol jargon in rendered UI text.
  *   7. Optional `--capture-evidence <dir>` saving `workbench-events.png` and `workbench-verify-summary.png`.
+ *   8. Run-scoped usage in both languages and at phone width, using synthetic response fields.
  */
 'use strict';
 
@@ -150,6 +151,104 @@ async function withHero(check) {
 
 module.exports = { withHero, resolvePlaywright, launchBrowser, parseArgs };
 
+async function checkRunUsage(page) {
+  // Exercise both real views without recording usage or contacting a provider.
+  // Deliberately include prices and scores in cases that must suppress them.
+  const photos = {
+    status: 'measured', method: 'chatgpt', model: 'example-model', simulated: false, calls: 3,
+    input: 10000, cached: 8000, output: 500, reasoning: 120, raw: 10500, weighted: 4900,
+    unit: 'photos', value: 24500, photos: 20, seconds: null, usd: 0.000142, price_date: '2026-10-01',
+  };
+  const video = { ...photos, method: 'api_key', unit: 'video', value: 2450, photos: null, seconds: 120 };
+  let usage;
+  const endpoints = /\/(workbench|review-help)$/;
+  await page.route(endpoints, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.review_summary.usage = usage;
+    await route.fulfill({ response, json });
+  });
+  const summary = page.locator('.wb-verify-summary .pc-usage');
+  const help = page.locator('#rh-ai-how .pc-usage');
+  async function show(next) {
+    usage = next;
+    await page.evaluate(() => window.eventReload());
+    await page.locator('.wb-verify-summary > summary').press('Enter');
+    await summary.waitFor();
+    const text = await summary.innerText();
+    assertCleanText('run usage', text);
+    assert.doesNotMatch(text, /undefined|null|NaN|quota|额度|配额/i);
+    return text;
+  }
+  async function fits(locator) {
+    await locator.scrollIntoViewIfNeeded();
+    assert.ok(await locator.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+    }), 'Usage must wrap inside the viewport');
+  }
+
+  const simulated = { ...video, simulated: true, unit: 'total', value: 4900 };
+  assert.match(await show(simulated), /模拟 API 费用估算 \$0\.000142 USD · 2026-10-01 费率/);
+  const zh = await show(photos);
+  assert.match(zh, /本轮 Token 用量 · 实测/);
+  assert.match(zh, /ChatGPT · example-model · 调用 3 次/);
+  assert.match(zh, /参考指数 · 每 100 张符合条件的照片 24,500 加权单位/);
+  assert.match(zh, /其中已缓存\s*8,000/);
+  assert.match(zh, /其中用于推理\s*120/);
+  assert.match(zh, /本轮加权单位\s*4,900/);
+  assert.match(zh, /符合条件的照片\s*20/);
+  assert.doesNotMatch(zh, /\$|USD|2026-10-01/);
+  await fits(summary);
+  await page.click('.wb-verify-link');
+  await help.waitFor();
+  assert.equal(await help.innerText(), zh);
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  const en = await help.innerText();
+  assert.equal(await summary.innerText(), en, 'Language changes preserve the open summary');
+  assert.match(en, /Reference index · 24,500 weighted units per 100 eligible photos/);
+  assert.match(en, /Total tokens\s*10,500/);
+  assert.match(en, /pc-work-v1 = uncached input \+ 0\.05 × cached input \+ 5 × output/);
+  assert.doesNotMatch(en, /\$|USD|quota|2026-10-01/i);
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 320, height: 740 });
+  const api = await show(video);
+  assert.match(api, /2,450 weighted units per minute of source video/);
+  assert.match(api, /Source video \(seconds\)\s*120/);
+  assert.match(api, /Estimated standard API cost \$0\.000142 USD · 2026-10-01 rates/);
+  await fits(summary);
+  assert.ok(await page.locator('.wb-verify-summary').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.click('.wb-verify-link');
+  await help.waitFor();
+  assert.equal(await help.innerText(), api);
+  await fits(help);
+  await page.keyboard.press('Escape');
+
+  const partial = await show({ ...video, status: 'partial', reasoning: null, cached: 0 });
+  assert.match(partial, /Only recorded counts/);
+  assert.match(partial, /Cached input\s*0/);
+  assert.match(partial, /Recorded tokens\s*10,500/);
+  assert.doesNotMatch(partial, /Reasoning output|weighted|pc-work-v1|2,450|4,900|\$|USD|2026-10-01/);
+  const simulation = await show(simulated);
+  assert.match(simulation, /Simulation/);
+  assert.match(simulation, /4,900 weighted units for this run/);
+  assert.match(simulation, /Simulated API cost estimate \$0\.000142 USD · 2026-10-01 rates/);
+  assert.doesNotMatch(simulation, /Measured|per minute|Estimated standard API cost/);
+  for (const method of ['chatgpt', 'unknown', 'mixed', 'ambiguous']) {
+    assert.doesNotMatch(await show({ ...simulated, method }), /\$|USD|2026-10-01|API cost/);
+  }
+  const missing = await show({ status: 'unavailable', method: 'ambiguous', calls: 2 });
+  assert.match(missing, /Usage unavailable/);
+  assert.match(missing, /External hosts may not report token counts for each run/);
+  assert.match(missing, /Method unclear · 2 AI calls/);
+  assert.doesNotMatch(missing, /No AI calls|Total tokens|weighted|\$/);
+  assert.doesNotMatch(await show({ status: 'unavailable', calls: 0 }), /0 AI calls|No AI calls/);
+  assert.match(await show({ status: 'no_calls', calls: 0 }), /No AI calls/);
+  assert.match(await show(undefined), /Usage unavailable/);
+  await page.unroute(endpoints);
+}
+
 if (require.main === module) {
   withHero(async ({ browser, info, captureDir }) => {
     const context = await browser.newContext({
@@ -219,6 +318,7 @@ if (require.main === module) {
     await page.waitForSelector('.wb-verify-summary[open]');
     const verifyText = await page.$eval('.wb-verify-summary', el => el.innerText);
     assert.match(verifyText, /本轮核验摘要/);
+    assert.match(verifyText, /本轮 Token 用量 · 模拟数据 · 未调用 AI/);
     assert.match(verifyText, /已通过核验\s*·\s*待办\s*0/);
     assert.match(verifyText, /8\/8/);
     assert.match(verifyText, /3\/3/);
@@ -261,7 +361,10 @@ if (require.main === module) {
     );
     assertCleanText('Videos view text', bodyText);
 
-    // 5. Verify zero runtime console/page/network errors
+    // 5. Exercise the usage states independently of the Hero's provider data.
+    await checkRunUsage(page);
+
+    // 6. Verify zero runtime console/page/network errors
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors: ${pageErrors.join('; ')}`);
     assert.deepEqual(failedRequests, [], `Failed requests: ${failedRequests.join('; ')}`);
@@ -272,6 +375,7 @@ if (require.main === module) {
       review_summary_verified: true,
       help_drawer_verified: true,
       video_view_verified: true,
+      run_usage_verified: true,
       privacy_clean: true,
       captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png'] : [],
     }, null, 2));

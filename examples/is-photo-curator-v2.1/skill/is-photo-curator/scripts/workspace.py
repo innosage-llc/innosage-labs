@@ -17,6 +17,7 @@ import webbrowser
 import curation_control as control
 import curation_diagnostics as diagnostics
 import journal
+import review_usage
 import fresh_review
 from platform_io import (
     APP_PROTOCOL, LEGACY_V2_RUNTIME, RUNTIME, SHARED_ASSETS, SLOT_METADATA,
@@ -28,7 +29,7 @@ from platform_io import (
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULES = (
-    'fresh_review.py', 'review_help.py', 'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
+    'review_usage.py', 'codex_review_usage.py', 'fresh_review.py', 'review_help.py', 'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
     'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py',
     'movie_brief.py', 'movie_assist.py', 'movie_score.py', 'movie_styles.py',
@@ -623,6 +624,10 @@ def main():
         task.add_argument('--no-open', action='store_true')
         if name == 'curation-submit':
             task.add_argument('--begin-next', action='store_true')
+            task.add_argument('--codex', action='store_true',
+                              help='Use one measured local Codex review in place of a decision file')
+            task.add_argument('--allow-api-cost', action='store_true',
+                              help='Authorize that single review with an existing API-key sign-in')
             task.add_argument('--stdin', action='store_true', dest='use_stdin',
                               help='Read decisions JSON directly from stdin (alias for "-")')
             task.add_argument('decisions', nargs='?', type=lambda value: '-' if value == '-' else str(Path(value).resolve()))
@@ -675,6 +680,9 @@ def main():
         if args.decisions and args.decisions != '-':
             parser.error('Pass either a decisions file path or --stdin (not both)')
         args.decisions = '-'
+    if args.command == 'curation-submit' and (args.allow_api_cost or args.codex):
+        if not args.codex or args.decisions is not None:
+            parser.error('Use --codex without a decision file or stdin. Only add --allow-api-cost for API billing.')
     if args.command == 'curate' and args.begin_first and not args.menu:
         parser.error('--begin-first requires --menu')
     if args.command == 'curate' and args.menu and args.scope:
@@ -779,6 +787,10 @@ def main():
                 flags = ['--no-open'] if args.no_open else []
                 if args.command == 'curation-submit' and args.begin_next:
                     flags.append('--begin-next')
+                if args.command == 'curation-submit' and args.codex:
+                    flags.append('--codex')
+                    if args.allow_api_cost:
+                        flags.append('--allow-api-cost')
                 for field in ('decisions', 'review_step', 'criterion', 'focus'):
                     value = getattr(args, field, None)
                     if value:
@@ -810,6 +822,11 @@ def main():
                     import curation as activity
                     now = time.time()
                     activity.record_timing(prior,now)
+                    if (args.command in ('apply-review', 'event-plan', 'video-review')
+                            or (args.command == 'video-context' and args.args and
+                                args.args[0] in ('apply', 'review-speech', 'review-live', 'overview'))
+                            or (args.command == 'live-moments' and args.suggest)):
+                        review_usage.external(prior)
                     control.contact(prior,now)
                     journal.save(runtime/'curation-progress.json',prior)
             if args.command in ('apply-review','finish','event-plan','video-review') or (

@@ -240,8 +240,8 @@
     {
       "id": "PC-10",
       "category": "interactive-workbench-ui",
-      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer and verification summary directly in the browser without privacy leaks or protocol jargon.",
-      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉与本轮核验摘要，无隐私路径泄露或内部协议术语。",
+      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer and verification summary directly in the browser without privacy leaks or protocol jargon. The summary distinguishes measured run usage, simulations and gaps. API estimates require supported rates.",
+      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉与本轮核验摘要，无隐私路径泄露或内部协议术语。摘要区分本轮实测、模拟和缺失的用量，仅在有适用费率时估算 API 费用。",
       "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/workbench.js",
       "fixture": "hero-fixture",
       "tier": "tier2-ui",
@@ -256,7 +256,8 @@
         "docs/how-ai-reviews.md",
         "docs/how-ai-reviews.zh-CN.md",
         "docs/evidence/hero/workbench-events.png",
-        "docs/evidence/hero/workbench-verify-summary.png"
+        "docs/evidence/hero/workbench-verify-summary.png",
+        "docs/review-usage.md"
       ],
       "status": "implemented",
       "last_known_risk": "Verified locally via macOS headless Chrome/Playwright (--include-ui); native Windows browser pass deferred to cross-platform release acceptance."

@@ -576,6 +576,8 @@ def supply(row, **fields):
 
 
 def read_submission(path):
+    if isinstance(path, dict):  # Validated through the same guard as file/stdin submissions.
+        return path
     if path == '-':
         raw = sys.stdin.read(2 * 1024 * 1024 + 1)
         if len(raw) > 2 * 1024 * 1024:

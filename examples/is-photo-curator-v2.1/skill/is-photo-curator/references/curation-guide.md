@@ -75,6 +75,18 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
 8. Hand off to the unified workbench once all batches pass verification (the live progress page transitions automatically to `?tab=curate`):
    `python3 -B scripts/workspace.py --root "<FOLDER>" open-curated`
 
+### Measured Codex review
+
+For a user-requested measured review, start Menu 1 as above. Use the local Codex CLI (tested with 0.177.4) in place of steps 3–4 for each begun, supported batch. This sends prepared review sheets or previews and any authorized cues to OpenAI for judgment. Skip provisional vision review. Do not send private media to a new provider without permission.
+
+```sh
+python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> --codex --begin-next
+```
+
+The command checks the effective sign-in automatically. The default allows an existing ChatGPT session only. For an existing API-key sign-in, **only with explicit user authorization for the cost of this batch**, add `--allow-api-cost`. That flag requires API-key auth. Neither command changes login, accepts credentials or switches billing methods. A flag authorizes one batch, including a possible billable attempt that fails validation. Never run an automatic paid retry. Check the saved receipt and outstanding batch before continuing. An empty finish check is local.
+
+Continue with the returned batch through the usual verification. Complex evidence, additional context, event revisions or unsupported clients can require interactive review. Use the normal workflow with user-approved scope, preserve the checkpoint and disclose any gap. Never issue an extra call to fill in counters. The workbench **本轮核验摘要** and Help show attributed tokens and the reference index, plus dated standard API estimates when supported. Missing external telemetry stays unavailable. The optional video performance fields below cannot establish billing or whole-run usage.
+
 ## 3. Performance & Large-Folder Discipline
 - **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.
 - **Avoid long-context drag**: On large folders (200+ items), all progress is checkpointed locally in `<FOLDER>/.photo-curator/v2.1/curation-progress.json`. Keep tool output compact. Recover from interruptions using the saved receipt. Unsubmitted judgments still need verification.

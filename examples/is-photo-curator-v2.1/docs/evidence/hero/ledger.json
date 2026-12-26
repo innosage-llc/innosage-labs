@@ -3,11 +3,11 @@
   "product": "is-photo-curator-v2.1",
   "fixture": "sunny-park-and-birthday",
   "provenance": {
-    "hero_sample_sha256": "592c691fb5b865427f1c42acdfb4f07b7a59fe5b152fd212d2b531e3f1ee3574",
+    "hero_sample_sha256": "69ad980a3441aad7ff388752b75c668de9965725cd9c740885b437340ce31133",
     "hero_generator_sha256": "1c91dc09af002c86abb5251e3ebeca77e8ca3803bca39c082db344bcc4362ce9",
     "hero_transcript_sha256": "c0df967a3d17c013ebeb219851c89dc45a93630a9ba2bb562dbebf9ed1bc3b90",
-    "runtime_sha256": "33183d25e708338f4a4c7d1272e2bd48f40defca3281ad685855d2a7ebd28f08",
-    "promise_registry_sha256": "7220fbeb6058505d4b4c530d73e79b5c027f1ff6ef9719c8b2c22b5b0bf54c05"
+    "runtime_sha256": "a3bfba4f1e5e7177228145df94b7324edafdcfd989ad65ccaa89f447714155f2",
+    "promise_registry_sha256": "eba183aaba49835f3581931822ae8e4a4c8a296e3b05619f738c1b23eeafcd6e"
   },
   "artifacts": [
     {
@@ -24,11 +24,11 @@
     },
     {
       "file": "workbench-events.png",
-      "bytes": 171532
+      "bytes": 171712
     },
     {
       "file": "workbench-verify-summary.png",
-      "bytes": 324371
+      "bytes": 323798
     }
   ]
 }

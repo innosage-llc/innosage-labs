@@ -540,7 +540,7 @@ def load_deployed_runtime(runtime: Path):
         'video_jobs', 'video_progress', 'video_previews', 'video_detail',
         'video_waveform', 'video_export', 'preview_media', 'live_preview',
         'live_covers', 'merge_review', 'workflow', 'feedback', 'feedback_evidence',
-        'review_help', 'curation', 'curation_control', 'curation_batch',
+        'review_usage', 'codex_review_usage', 'review_help', 'curation', 'curation_control', 'curation_batch',
         'curation_diagnostics', 'video_grids', 'library_export', 'asset_manifest',
         'event_movie', 'movie_brief', 'movie_assist', 'movie_score', 'movie_styles',
         'app_v2',
@@ -554,7 +554,7 @@ def load_deployed_runtime(runtime: Path):
         for name in (
             'platform_io', 'journal', 'scan', 'workflow', 'merge_review',
             'live_covers', 'video_review', 'video_context', 'event_desk',
-            'curation', 'curation_control', 'curation_batch', 'highlights',
+            'curation', 'curation_control', 'curation_batch', 'highlights', 'review_usage', 'codex_review_usage',
         ):
             loaded[name] = importlib.import_module(name)
     except Exception:
@@ -724,6 +724,9 @@ def build_preview_workspace(out_dir, ws_pkg, transcript: dict | None = None):
             'rows': {},
             'counts': {},
         }
+
+        mods['review_usage'].begin(run_state)
+        run_state['usage_record']['simulated'] = True
 
         def sync_pending(final=False):
             pending = cur.inspect(run_state, final=final)

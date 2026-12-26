@@ -468,6 +468,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.respond(200, dict(listening=latest == key and time.monotonic() - stamp < 12))
                 PROGRESS_VIEW = (key, time.monotonic())
                 curation.project_progress(progress)
+                progress.pop('usage_record', None)
                 progress.pop('review_owner', None)
                 progress.pop('last_receipt', None)
                 progress['workspace'] = str(ROOT)

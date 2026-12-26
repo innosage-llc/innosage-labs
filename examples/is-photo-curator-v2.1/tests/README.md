@@ -8,6 +8,8 @@ python3 -B -m unittest discover -s tests -v
 
 Run `python3 -B -m unittest discover -s tests -p test_fresh_review.py -v` to check the single-use Help handoff with disposable installations, media and review state. The host-launch test uses a test double. No model session is created.
 
+Use [the offline usage demos](../docs/review-usage.md) with `--check --browser` for end-to-end token collection, rendering and reload. The additional macOS `api_key --loopback` case needs native Codex and the platform sandbox. Test-only transport overrides never ship in the skill. `test_review_usage.py` checks consent, auth conflicts, duplicate notifications, mixed and rejected attempts, incomplete data, provenance and pricing without a provider.
+
 ## Recovery acceptance
 
 Run the full suite on macOS and Windows. The continuation tests use generated media and temporary workspaces. The mixed test joins local preparation with photo review, reopens a claim, migrates a legacy scope and submits photo, finish, video and event judgments through a verified handoff. Separate fixtures exercise Live Photo cue limits, identical retries, competing reviewers, historical timing correction and grid drift.
