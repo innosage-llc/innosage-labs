@@ -17,6 +17,8 @@ The launcher creates a disposable Simulator and a temporary HTTPS fixture servic
 3. Inspect the portrait pick and its alternative. Choose **Replace with a002** and confirm. Reopen the review from the curated library after quitting the app. The replacement is locked. Unlock a choice explicitly if you want it reconsidered.
 4. Play a video highlight. Check **Transfer & cost** for evidence, audio and usage. From **Export**, prepare local copies to open the system share sheet, or export the decision report alone. Dismiss the share sheet without sending anything for a local-only walkthrough.
 
+On Xcode versions with [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub/), select the running **Weekend-large** simulator in the sidebar. Earlier versions use the Simulator app.
+
 ## Native gates
 
 Use separate fresh output directories. The default is `.state/ios` under the example. These commands run the same gate on the small and 100-photo / 10-video cases.
@@ -45,6 +47,9 @@ Only use a trusted server you control. A physical phone needs a reachable privat
 - The app stores a protected, backup-excluded local review index and alias map. **Pause transfer** stops new phone work. Reopen a saved review and continue after a disconnect. **Cancel review** asks the server to stop work and discard temporary evidence. Completed decisions and historical byte totals survive cancellation. Retry and reassessment require explicit action and may be billed. Turning audio off blocks new sound requests and cannot undo prior processing.
 - **Export decisions only** checks each cited request against the local evidence ledger. **Share local media** prepares full-resolution local copies and trims highlights on the phone. Copies can include metadata, location and audio independently of review consent. A Live Photo supplies both components. The receiving app controls whether the pair stays linked. Temporary files are removed after sharing or on the next app start. **Mark favorites in Photos** requires confirmation and can sync through Photos. No favorites are changed in the sample library.
 - Revocation removes the phone’s pairing and all its jobs from the server and clears the local review history. Keep any desired report before revoking. If the host is inaccessible or its certificate changed, **Forget on this phone only** clears the local connection and reviews. Server access and stored jobs then require separate handling by the server owner. The app does not manage third-party backups or provider retention.
+
+- If **Audio opt-out pending** appears after a disconnect, reconnect and use **Turn off audio on server**. The phone pauses further transfers until the server confirms. The server may still process previously sent evidence until it receives the request.
+- If a requested clip would repeat a frame or sample outside its interval, the transfer stops. Cancel the review to discard pending evidence. For a new run, use a longer source with distinct frames.
 
 ## Verification boundaries
 

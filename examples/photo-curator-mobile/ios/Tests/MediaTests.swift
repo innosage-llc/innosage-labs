@@ -32,10 +32,21 @@ final class MediaTests: XCTestCase {
         let images = try await media.evidence(frames, from: live, audio: false)
         XCTAssertEqual(images.count, 3)
         for frame in images { try checkJPEG(frame, max: 320) }
-        let clip = Request(id: "r4", asset: video.id, kind: .clip, timesMs: [300, 540, 700],
-                           startMs: 300, endMs: 800)
-        let samples = try await media.evidence(clip, from: video, audio: false)
+        // The 5 fps take displays a frame from 200 ms at 300 ms. Begin sampling
+        // on the first presentation inside the approved interval instead.
+        let clip = Request(id: "r4", asset: video.id, kind: .clip, timesMs: [400, 650, 850],
+                           startMs: 300, endMs: 900)
+        let (observed, samples) = try await media.sample(clip, from: video, audio: false)
+        XCTAssertEqual(observed.timesMs, [400, 600, 800])
         XCTAssertEqual(samples.count, 3)
+        for times in [[0, 1, 2], [1, 500, 1200]] {
+            let boundary = Request(id: "boundary", asset: video.id, kind: .clip, timesMs: times,
+                                   startMs: times[0], endMs: 2000)
+            do {
+                _ = try await media.evidence(boundary, from: video, audio: false)
+                XCTFail("A frame from outside the clip or a repeated observation was accepted")
+            } catch Failure.insufficientFrames {}
+        }
         let sound = Request(id: "r5", asset: video.id, kind: .audio, timesMs: [], startMs: 300, endMs: 800)
         do {
             _ = try await media.evidence(sound, from: video, audio: false)

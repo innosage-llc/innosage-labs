@@ -80,7 +80,7 @@ transcript, synthetic speech and generator. `python -B -m fixtures.weekend
 "$checks/weekend" --case small` materializes the same files with job aliases
 and relative time labels. Use a fresh directory for `scale` or `missing`.
 The sample represents one day of the selected weekend. A separate native
-test covers the local weekend over a daylight-saving transition.
+test covers both daylight-saving transitions, including a repeated hour.
 
 To inspect the desktop visually, use the v2.1 sample command with a new
 output directory. Its output includes a private loopback link. Keep that
@@ -171,3 +171,21 @@ detail count. No live call or physical device is included in the gate.
   cover stale retries, exhausted reassessment, frame budgets, usage on
   refusal, sound claims, missing Live Photo motion, unsupported clip times
   and changes to event membership.
+- The next independent review exposed seven more cases. Interrupted audio
+  withdrawal was lost, a refresh could clear the receipt for an upload
+  still in flight, and exhausting a later step could strand earlier picks.
+  Recovery tests now drop GET and POST, relaunch with sound staged, deliver
+  a late acknowledgement and correct a finished batch after a later failure.
+  Transfers stay paused until the opt-out reaches the server.
+- Decoding at 0, 1 and 2 ms on a synthetic video initially counted a single
+  frame three times. A frame just before the clip could also qualify. Both
+  clients now refuse those samples and send actual presentation times.
+  A single visual text policy rejects claims about songs or applause even
+  with level measurements. The fall transition test accepts 01:59 followed
+  by 01:01 on the same local day while keeping capture order.
+- An incomplete scale receipt once passed by matching only eleven aliases.
+  The gate now checks the entire event partition, pick types and counts,
+  video coverage, highlight keys and ranges, including whole takes.
+- On Xcode 27.3 the original launcher started the app but could not open
+  a standalone Simulator window. The launcher now opens Device Hub when
+  installed. Press Return to stop the demo and release the device.

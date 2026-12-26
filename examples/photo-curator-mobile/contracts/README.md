@@ -11,14 +11,14 @@ See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this fil
 | GET /v1/jobs/{id} | none | job, poll for latest revision |
 | POST /v1/jobs/{id}/evidence | upload | job |
 | POST /v1/jobs/{id}/action | action | job |
-| GET /v1/jobs/{id}/export | none | job plus evidenceMap, keyed by cited request ID with the original request objects and no media bytes |
+| GET /v1/jobs/{id}/export | none | job plus evidenceMap, keyed by cited request ID with the observed times and no media bytes |
 | DELETE /v1/jobs/{id} | none | deleted |
 
 All /v1 routes except pairing require Authorization Bearer token. Success is 2xx. Failure uses a short error code (400 invalid, 401 unpaired, 404 outside scope, 409 stale, 410 expired, 413 too large, 422 invalid media, 429 limit, 5xx unavailable). On ambiguous failures fetch current state before retrying. A phone must explicitly authorize the named origin, provider and optional audio before creating a job. Modes are fixture (Offline replay) or live (OpenAI).
 
 ## Media
 
-Assets are ordered by local capture time, 1–128 per job. Use day offsets from the selected start (0–30), minute of day 0–1439, kind photo, live or video, durationMs zero for stills, positive for available motion. A Live Photo is one logical asset. Set available false for a missing source. Unavailable motion can use durationMs zero when its length is unknown. Include the measured positive durationMs in the available action only when recovering that case.
+Assets are ordered by creation instant, 1–128 per job. Use nondecreasing day offsets from the selected start (0–30), minute of day 0–1439, kind photo, live or video, durationMs zero for stills, positive for available motion. Preserve array order during a repeated local hour. A Live Photo is one logical asset. Set available false for a missing source. Unavailable motion can use durationMs zero when its length is unknown. Include the measured positive durationMs in the available action only when recovering that case.
 
 No GPS, album, personal identifier, filename, absolute capture date or embedded metadata. Send only pending requests, with base64 array data in timestamp order. All times are integer milliseconds from the local asset start, with half-open ranges. Reject overflows and unknown kinds on both sides.
 
@@ -32,10 +32,27 @@ No GPS, album, personal identifier, filename, absolute capture date or embedded 
 
 Each request has id, asset, kind, timesMs (empty for still or audio), startMs and endMs (zero unless a range). Maximum 192 KiB per preview or frame, 512 KiB per detail, 5 MiB per HTTP request. A 413 leaves the pending request open for smaller media. Refuse originals. Counters refer to accepted decoded payload bytes. Missing evidence stays visible. No automatic network fetch from Photos.
 
+Include `timesMs` on uploads of timed JPEGs only. The array must contain
+the actual decoded presentation times in whole milliseconds, one per
+requested frame. Each time must be strictly increasing, inside the authorized
+range and at most 250 ms earlier than the corresponding target. Reject
+repeated or out-of-range frames on the phone. The server checks the same
+constraints and records only observed times in review evidence and export.
+A highlight needs three observations from one source inside its range.
+
 ## State and actions
 
 All job response fields in v1.json are required. Status is waiting (requests), reviewing, complete, partial (gaps), cancelled or failed. Decisions are one per verified asset including non-picks. Evidence contains actual accepted request IDs for that asset. Use the v2.1 six quality tags. Video startMs/endMs specify a highlight, both zero for a whole take. Picks include at most nine photo/live assets plus video highlights. Show uncovered assets, authorized audio and any errors. No inference that a fixture was reviewed by AI.
 
 Post an object with action and only the indicated additional fields. Actions are cancel, resume, retry (revision), lock (asset), unlock (asset), replace (asset plus other, the replacement), reassess (instruction, 1–500 characters), audio (enabled boolean) and available (asset, signal newly accessible). Refresh before applying a subsequent action. Retry must supply the integer revision from the failure the user approved. A stale approval returns 409, even after another failure.
+
+Every snapshot carries action permissions. `retryAllowed` permits a
+revision-bound retry after a failure or ambiguous cancellation.
+`resumeAllowed` permits an ordinary cancelled transfer to resume.
+`newWorkAllowed` permits a distinct reassessment or newly available asset
+within the job budget on complete or partial reviews. Step exhaustion
+preserves editable decisions and retires that step. When a sound withdrawal
+is pending, the phone blocks further transfers and review starts until a
+server snapshot confirms the change.
 
 Preserve manual choices and accepted coverage through restart. Reassess and retry are explicit, potentially billed operations. Users can export decisions independently from sharing local media. Deleting a job removes server decisions and temporary evidence. Cancellation clears temporary evidence and stops new work. Cancelling a reassessment leaves existing verified decisions editable. Server expiry and retention limits are described in the setup guide.

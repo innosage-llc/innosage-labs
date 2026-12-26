@@ -40,6 +40,25 @@ def more(kind="detail"):
 
 
 class ReviewerTests(unittest.TestCase):
+    def test_visual_decisions_cannot_identify_sounds_even_with_levels(self):
+        for enabled in (False, True):
+            state = batch("video", enabled)
+            if enabled:
+                state["evidence"].append(dict(kind="audio", asset="a001", timesMs=[], startMs=0,
+                                              endMs=1000, id="r3", data=[bytes(32000)]))
+            item = decision(*(r["id"] for r in state["evidence"]))
+            for claim in ("She says hello in a song.", "She sings a song.", "The sound of applause is clear."):
+                for key in ("reason", "scene", "event", "phase"):
+                    verdict = item.copy()
+                    if key == "phase":
+                        verdict.update(startMs=0, endMs=1200, highlight=dict(
+                            source="r2", kind="action", timesMs=[0, 500, 1100],
+                            phases=["hands move", claim, "smile"]))
+                    else:
+                        verdict[key] = claim
+                    with self.subTest(claim=claim, key=key, levels=enabled), self.assertRaises(RuntimeError):
+                        self.run_reply(state, [verdict])
+
     def test_describe_sound_limits_without_claiming_silence(self):
         state = batch("video")
         for reason in ("This take is silent", "There is silence.", "She sings a song."):

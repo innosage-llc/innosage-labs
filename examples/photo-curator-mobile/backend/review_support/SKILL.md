@@ -53,6 +53,8 @@ answer. Do not invent evidence to fill a gap.
   set both endpoints to zero, crop to null or normalized [x,y,width,height]
   inside the image, and timesMs to [] for a still or [time] for one frame.
   For clip use 3–9 strictly increasing times inside a range up to 6000 ms.
+  Leave room for earlier frame boundaries at the beginning of the clip,
+  and space samples apart. Only cite the returned presentation times.
   For audio use [] and a range up to 6000 ms only for motion with audioEnabled
   true, and only to inspect levels. Clip and audio require crop=null.
 - Otherwise return requests=[] and one decision per batch asset in order.

@@ -12,7 +12,7 @@ import threading
 from contextlib import contextmanager
 
 from .jobs import Job, fingerprint
-from .protocol import Error, decode_upload, fields, require, validate_create
+from .protocol import Error, decode_upload, fields, integer, require, validate_create
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -126,6 +126,10 @@ class Ledger:
                 elif restart and job.view["status"] == "reviewing":
                     # We cannot know whether a prior provider request was received.
                     job.fail()
+                elif (restart and job.view["status"] in ("failed", "cancelled")
+                      and not job.can_attempt()):
+                    # Older snapshots could still offer recovery after the last attempt.
+                    job.stop()
                 else:
                     continue
                 self._save(key, job)
@@ -150,10 +154,21 @@ class Ledger:
         return job.params(parts)
 
     def _accept(self, key, job, body):
-        fields(body, "request", "data")
+        require(type(body) is dict and "request" in body and "data" in body)
         req = next((r for r in job.view["requests"] if r["id"] == body["request"]), None)
         require(job.view["status"] == "waiting" and req, 409)
         require(req["kind"] != "audio" or job.view["audio"], 409)
+        targets = req["timesMs"]
+        if targets:
+            fields(body, "request", "data", "timesMs")
+            actual = body["timesMs"]
+            require(type(actual) is list and len(actual) == len(targets))
+            previous = -1
+            for at, target in zip(actual, targets):
+                integer(at, max(previous + 1, req["startMs"], target - 250), target)
+                previous = at
+        else:
+            fields(body, "request", "data")
         parts = decode_upload(req, body["data"])
         length = sum(map(len, parts))
         total = self.db.execute("SELECT COALESCE(SUM(length(payload)),0) FROM media").fetchone()[0]
@@ -161,6 +176,10 @@ class Ledger:
         self.db.executemany("INSERT INTO media VALUES (?,?,?,?,?)",
                             ((*key, req["id"], i, data) for i, data in enumerate(parts)))
         job.accepted(req, length, self.clock())
+        if targets:
+            # Only measured presentation times may enter a review, retry or export.
+            accepted = next(r for r in job.work["plan"] if r["id"] == req["id"])
+            accepted["timesMs"] = actual
 
     def request(self, owner, operation, job_id, body):
         self.sweep()

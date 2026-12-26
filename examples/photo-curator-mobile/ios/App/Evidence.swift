@@ -14,17 +14,21 @@ extension Request.Kind {
 
 extension Media {
     func evidence(_ request: Request, from item: LocalItem, audio: Bool) async throws -> [Data] {
+        try await sample(request, from: item, audio: audio).data
+    }
+
+    func sample(_ request: Request, from item: LocalItem, audio: Bool) async throws -> (observed: Request, data: [Data]) {
         try request.check(item.asset, audio: audio)
         try Task.checkCancellation()
         if request.kind == .audio {
             let source = try await movie(item)
             defer { withExtendedLifetime(source) {} }
-            return [try await pcm(source.asset, request)]
+            return (request, [try await pcm(source.asset, request)])
         }
         let limit = request.kind == .detail ? 1280 : 320
         if request.timesMs.isEmpty {
             let image = try Self.upright(try await still(item), limit: request.crop == nil ? limit : 4096)
-            return [try Self.jpeg(image, crop: request.crop, limit: limit, bytes: request.kind.jpegByteLimit)]
+            return (request, [try Self.jpeg(image, crop: request.crop, limit: limit, bytes: request.kind.jpegByteLimit)])
         }
         let source = try await movie(item)
         defer { withExtendedLifetime(source) {} }
@@ -35,13 +39,21 @@ extension Media {
         // Use the frame displayed at the requested time, including the last partial frame.
         generator.requestedTimeToleranceAfter = .zero
         generator.requestedTimeToleranceBefore = CMTime(value: 250, timescale: 1000)
+        var observed = request
+        observed.timesMs = []
         var result = [Data]()
         for time in request.timesMs {
             try Task.checkCancellation()
-            let (image, _) = try await generator.image(at: .ms(time))
+            let (image, actual) = try await generator.image(at: .ms(time))
+            guard actual.isNumeric else { throw Failure.unavailable }
+            let ms = Int(actual.convertScale(1000, method: .roundTowardNegativeInfinity).value)
+            // Accept a frame only at its own presentation time inside the approved excerpt.
+            guard ms >= request.startMs, ms > (observed.timesMs.last ?? -1),
+                  ms <= time, ms >= time - 250 else { throw Failure.insufficientFrames }
+            observed.timesMs.append(ms)
             result.append(try Self.jpeg(image, crop: request.crop, limit: limit, bytes: request.kind.jpegByteLimit))
         }
-        return result
+        return (observed, result)
     }
 
     func thumbnail(_ item: LocalItem, edge: Int) async throws -> CGImage {

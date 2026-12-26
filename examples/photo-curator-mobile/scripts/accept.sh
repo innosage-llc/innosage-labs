@@ -9,4 +9,4 @@ if [[ -x "$helper" && -z "${BUILD_SCRATCH_ID:-}" ]]; then
 fi
 unset OPENAI_API_KEY CODEX_API_KEY PHOTO_CURATOR_TEST_API_KEY
 export PYTHONDONTWRITEBYTECODE=1
-exec python3 -B scripts/accept.py "$@"
+exec python3 -B -m scripts.accept "$@"

@@ -39,6 +39,9 @@ class EvidenceTest(unittest.TestCase):
             self.assertNotEqual(evidence[0], evidence[-1])
             with self.assertRaises(ValueError):
                 self.media.render(dict(req, timesMs=[end + 1]), False)
+        for start, times in [(0, [0, 1, 2]), (1, [1, 500, 1200])]:
+            with self.subTest(start=start), self.assertRaises(ValueError):
+                self.media.render(dict(asset="a010", kind="clip", timesMs=times, startMs=start, endMs=2000), False)
         sound = dict(asset="a010", kind="audio", timesMs=[], startMs=4200, endMs=6200)
         with self.assertRaises(ValueError):
             self.media.render(sound, False)

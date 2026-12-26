@@ -111,7 +111,11 @@ def regression(out):
 
 
 def compare_phone(receipt, expected):
+    from fixtures.weekend import manifest
+
     baseline = json.loads((ROOT / "fixtures/baseline.json").read_text())
+    catalog = {row["id"]: row for row in manifest("small" if expected == 11 else "scale")}
+    check(len(catalog) == expected, "unknown phone case")
     check(receipt["items"] == receipt["reviewed"] == expected
           and receipt["receivedBytes"] == receipt["postedBytes"] > 0
           and receipt["originals"] == receipt["audioBytes"] == receipt["pinFailures"] == 0
@@ -120,14 +124,28 @@ def compare_phone(receipt, expected):
     counts = receipt["counts"]
     check(counts["preview"] == (8 if expected == 11 else 100)
           and counts["frames"] == (4 if expected == 11 else 11)
-          and counts["detail"] == 1 and counts["clip"] >= 2 and not counts.get("audio"),
+          and counts["detail"] == 1 and counts["clip"] == (2 if expected == 11 else 4)
+          and not counts.get("audio"),
           "incomplete phone evidence")
+    members = receipt["eventMembers"]
+    check(len(members) == receipt["eventCount"] and all(members)
+          and sorted(key for group in members for key in group) == sorted(catalog),
+          "events must cover each asset exactly once")
+    videos = {key for key, row in catalog.items() if row["kind"] == "video"}
+    photos = receipt["photos"]
+    check(len(photos) == len(set(photos)) == (6 if expected == 11 else 9)
+          and set(photos) <= catalog.keys() - videos and sorted(receipt["videos"]) == sorted(videos)
+          and receipt["highlights"].keys() == videos, "incomplete or misclassified picks")
+    for key, bounds in receipt["highlights"].items():
+        duration = catalog[key]["durationMs"]
+        check(isinstance(bounds, list) and len(bounds) == 2 and all(type(t) is int for t in bounds)
+              and (bounds == [0, 0] if duration == 4000 else 0 <= bounds[0] < bounds[1] <= duration),
+              "invalid excerpt or whole take")
     matched = set(baseline["matched"])
     groups = sorted(sorted(matched.intersection(group)) for group in receipt["eventMembers"])
     check(sorted(matched.intersection(receipt["photos"])) == baseline["photoPicks"]
           and groups == baseline["events"]
-          and len(receipt["photos"]) <= 9
-          and sorted(matched.intersection(receipt["videos"])) == sorted(baseline["videos"])
+          and sorted(matched.intersection(videos)) == sorted(baseline["videos"])
           and receipt["eventCount"] == len(baseline["events"])
           and receipt["sceneCount"] >= len(baseline["events"]), "phone selection drift")
     start, end = receipt["highlights"]["a010"]

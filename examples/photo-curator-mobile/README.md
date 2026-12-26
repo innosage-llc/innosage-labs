@@ -38,7 +38,8 @@ python ios/verify.py --demo --device large
 
 The launcher builds a real app, provisions a fresh simulator and starts
 a private HTTPS service on loopback. The sample uses only generated media.
-Keep the terminal open. No camera, personal library or API key is needed.
+Keep the terminal open. If Xcode opens Device Hub, select the booted
+**Weekend-large** device. No camera, personal library or API key is needed.
 
 1. Tap **Use simulator code**, check the address and **Offline replay**, and
    tap **Pair with server**. The one-use code expires in five minutes.

@@ -13,6 +13,16 @@ final class ContractTests: XCTestCase {
         let create = try Wire.decode(Create.self, sample("create"))
         let job = try Wire.decode(Job.self, sample("job"))
         try job.validate(create, mode: .fixture, revision: 2)
+        var observed = try XCTUnwrap(job.requests.first)
+        observed.timesMs = [0, 966, 1966]
+        let upload = Upload(observed: observed, data: [Data([1]), Data([2]), Data([3])])
+        let expected = try JSONSerialization.jsonObject(with: sample("timedUpload")) as? NSDictionary
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(upload)) as? NSDictionary
+        XCTAssertEqual(encoded, expected)
+        var invalid = try XCTUnwrap(JSONSerialization.jsonObject(with: sample("job")) as? [String: Any])
+        invalid["resumeAllowed"] = true
+        let changed = try Wire.decode(Job.self, JSONSerialization.data(withJSONObject: invalid))
+        XCTAssertThrowsError(try changed.validate(create, mode: .fixture, revision: 2))
         XCTAssertThrowsError(try job.validate(create, mode: .live, revision: 2))
         XCTAssertThrowsError(try job.validate(create, mode: .fixture, revision: 3))
         var mismatched = create
@@ -56,6 +66,16 @@ final class ContractTests: XCTestCase {
         qr.provider = "Offline replay"
         qr.pin = String(repeating: "G", count: 64)
         XCTAssertThrowsError(try qr.check(now: qr.expires - 1))
+    }
+
+    func testMotionRequiresOneSourceWithThreePresentationTimes() {
+        var clip = Request(id: "clip", asset: "a006", kind: .clip, timesMs: [300, 500, 680],
+                           startMs: 250, endMs: 700)
+        XCTAssertTrue(clip.supports(start: 250, end: 700))
+        XCTAssertFalse(clip.supports(start: 240, end: 700))
+        XCTAssertFalse(clip.supports(start: 250, end: 680))
+        clip.timesMs = [300, 300, 680]
+        XCTAssertFalse(clip.supports(start: 250, end: 700))
     }
 
     func testOnlyBoundedRequestedEvidence() throws {
@@ -104,6 +124,14 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(weekend.end.timeIntervalSince(weekend.start), 47 * 3600)
         XCTAssertTrue(weekend.includes(weekend.start))
         XCTAssertFalse(weekend.includes(weekend.end))
+        let afterFall = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 2)))
+        let fall = WeekendRange.last(before: afterFall, calendar: calendar)
+        XCTAssertEqual(fall.end.timeIntervalSince(fall.start), 49 * 3600)
+        let early = fall.start.addingTimeInterval(25 * 3600 + 59 * 60)
+        let late = early.addingTimeInterval(120)
+        XCTAssertTrue(fall.includes(early) && fall.includes(late))
+        XCTAssertEqual([early, late].map { 60 * calendar.component(.hour, from: $0) +
+            calendar.component(.minute, from: $0) }, [119, 61])
         XCTAssertEqual(Access.photos(.authorized), .full)
         XCTAssertEqual(Access.photos(.limited), .limited)
         XCTAssertEqual(Access.photos(.denied), .blocked)

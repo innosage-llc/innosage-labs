@@ -1,10 +1,12 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
+    case insufficientFrames
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
     var errorDescription: String? {
         switch self {
+        case .insufficientFrames: "This segment has too few distinct frames at the requested times. Cancel to stop the review."
         case .unsafe: "The server or request didn’t match this review. No more media will be sent."
         case .expired: "This code has expired. Ask your server for a new one."
         case .unavailable: "This media isn’t available locally. Open it in Photos and try again."
@@ -126,6 +128,14 @@ struct Request: Codable, Identifiable, Equatable {
     var startMs, endMs: Int
     var crop: [Double]?
 
+    func supports(start: Int, end: Int) -> Bool {
+        guard kind == .frames || kind == .clip else { return false }
+        if start == 0 && end == 0 { return Set(timesMs).count >= 3 }
+        guard start >= 0, end > start,
+              kind != .clip || (startMs <= start && end <= endMs) else { return false }
+        return Set(timesMs.filter { (start..<end).contains($0) }).count >= 3
+    }
+
     func check(_ source: Asset, audio: Bool) throws {
         guard Wire.opaque(id), asset == source.id, source.available,
               timesMs.count <= 9, timesMs.allSatisfy({ 0 <= $0 && $0 < source.durationMs }),
@@ -150,7 +160,17 @@ struct Request: Codable, Identifiable, Equatable {
     }
 }
 
-struct Upload: Encodable { let request: String; let data: [Data] }
+struct Upload: Encodable {
+    let request: String
+    let data: [Data]
+    let timesMs: [Int]?
+
+    init(observed: Request, data: [Data]) {
+        request = observed.id
+        self.data = data
+        timesMs = observed.timesMs.isEmpty ? nil : observed.timesMs
+    }
+}
 struct Action: Codable, Equatable {
     let action: String
     var asset: String?
@@ -193,6 +213,7 @@ struct Job: Codable {
     let audio: Bool
     let assets: [Asset]
     var status: Status
+    let retryAllowed, resumeAllowed, newWorkAllowed: Bool
     let mode: Mode
     let provider: String
     let reviewed, revision: Int
@@ -213,6 +234,9 @@ struct Job: Codable {
               usage.usd.isFinite, usage.usd >= 0, usage.elapsedMs >= 0, usage.input >= 0, usage.output >= 0,
               reviewed == decisions.count, Set(decisions.map(\.asset)).count == reviewed,
               Set(requests.map(\.id)).count == requests.count, requests.count <= 1024,
+              !retryAllowed || status == .failed || status == .cancelled,
+              !resumeAllowed || (status == .cancelled && !retryAllowed),
+              !newWorkAllowed || status == .complete || status == .partial,
               (status == .waiting) == !requests.isEmpty || status == .reviewing,
               status != .complete || reviewed == assets.count else { throw Failure.unsafe }
         var taken = Set<String>()

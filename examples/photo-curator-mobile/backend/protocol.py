@@ -91,7 +91,7 @@ def validate_create(body):
         raise Error() from None
     require(type(body["assets"]) is list and 1 <= len(body["assets"]) <= 128)
     seen = set()
-    previous = (0, 0)
+    previous_day = 0
     for a in body["assets"]:
         fields(a, "id", "kind", "durationMs", "day", "minute", "available")
         alias(a["id"])
@@ -105,8 +105,9 @@ def validate_create(body):
             require(a["durationMs"] > 0)
         integer(a["day"], 0, 30)
         integer(a["minute"], 0, 1439)
-        require(previous <= (a["day"], a["minute"]))
-        previous = a["day"], a["minute"]
+        # The phone supplied creation order. Local minutes repeat when clocks fall back.
+        require(previous_day <= a["day"])
+        previous_day = a["day"]
 
 
 def validate_action(body):
@@ -241,6 +242,26 @@ def check_usage(result):
     return usage
 
 
+# Neither review mode plays recordings to the model. The only service-generated
+# sound annotation describes the numeric envelope. This text check is additional
+# defense, independent of consent, evidence scope and transport validation.
+LEVELS = "sound levels only, no listening"
+_DISCLOSURE = re.compile(
+    r"\b(?:no (?:sound|audio) (?:was |is )?(?:provided|supplied|available)|"
+    r"listen to (?:the )?(?:sound|audio) locally)\b", re.I)
+_UNSUPPORTED_SOUND = re.compile(
+    r"\b(?:audio|sounds?|speech|hear(?:d|ing)?|listens?|listening|audible|voice[sd]?|"
+    r"says?|said|speaks?|spoke[ns]?|speaking|talks?|talking|dialogue|transcript|silent|silence|"
+    r"whisper(?:s|ing)?|sings?|singing|sang|songs?|music|soundtrack|laughter|cheers?|applause|"
+    r"noises?|shouts?|shouting|screams?|loud(?:ly|ness)?)\b|"
+    r"听到|听见|聽到|声音|聲音|語音|语音|音频|音樂|音乐|说话|說話|歌声|歌聲|笑声|笑聲|"
+    r"无声|無聲|静音|对话|對話|掌声|掌聲|唱歌", re.I)
+
+
+def visual_text(value):
+    require(not _UNSUPPORTED_SOUND.search(_DISCLOSURE.sub("", value)))
+
+
 def check_review(result, assets, evidence, remaining):
     """Check coverage again at the persistence boundary, even with an injected reviewer."""
     decisions, requests = result["decisions"], result["requests"]
@@ -281,22 +302,17 @@ def check_review(result, assets, evidence, remaining):
         integer(start, 0, a["durationMs"])
         integer(end, 0, a["durationMs"])
         local = [r for r in evidence if r["asset"] == a["id"]]
-        if not any(r["kind"] == "audio" for r in local):
-            # The text policy is deliberately conservative. Structured evidence
-            # authorization is enforced independently, before any provider call.
-            text_only = re.sub(
-                r"\b(?:no (?:sound|audio) (?:was |is )?(?:provided|supplied|available)|"
-                r"listen to (?:the )?(?:sound|audio) locally)\b", "",
-                " ".join(d[k] for k in ("event", "scene", "reason")), flags=re.I)
-            require(not re.search(
-                r"\b(audio|sound|speech|heard|hear|audible|voice|voices|spoken|speaking|silent|silence|"
-                r"whispers?|sings?|singing|music|soundtrack|laughter|cheers?)\b|"
-                r"听到|声音|語音|语音|音频|音樂|音乐|说话|歌声|笑声|无声|無聲|静音",
-                text_only, re.I))
+        visual_text(d["event"])
+        visual_text(d["scene"])
+        reason = d["reason"]
+        if any(r["kind"] == "audio" for r in local):
+            reason = reason.removesuffix(f", {LEVELS}]")
+        visual_text(reason)
         if start or end:
             require(a["kind"] == "video" and d["pick"] and start < end)
             require(any(len({t for t in r["timesMs"] if start <= t < end}) >= 3
-                        for r in local if r["kind"] in ("frames", "clip")))
+                        for r in local if r["kind"] == "frames" or (r["kind"] == "clip"
+                        and r["startMs"] <= start and end <= r["endMs"])))
         if d["pick"] and a["kind"] != "video":
             remaining -= 1
             require(remaining >= 0)

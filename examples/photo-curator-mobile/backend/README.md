@@ -103,15 +103,17 @@ the same body returns the existing job. Reusing the ID with changed input or
 replaying a fulfilled upload returns 409. Supply only the requested media.
 A missing upload, unanswered request or rejected verdict cannot complete the
 batch. Every decision must cite all of its own verified evidence. A timed
-highlight needs at least three distinct observed frames within its range.
+highlight needs at least three distinct presentation times from one source
+within its range. Both endpoints check the [timed upload rules](../contracts/README.md#media).
 
 | Situation | Recovery and cost |
 | --- | --- |
 | Phone disconnects | Fetch the job. Continue with its pending requests. Poll while reviewing. |
-| Server exits during a paid attempt | The persisted attempt becomes failed on restart. Inspect usage before an explicit retry. No automatic replay occurs. |
+| Server exits during a paid attempt | On restart inspect the failure and usage before an explicit retry. No automatic replay occurs. |
 | Invalid result, timeout or missing provider | Verified batches and choices survive. Measured usage from rejected verdicts counts. If billing is uncertain the message warns that displayed totals can be low. |
 | Cancel | Removes temporary media and invalidates outstanding results. Resume reissues the unfinished batch's evidence requests. A potentially billed interruption requires explicit retry. Cancelling a reassessment restores the verified selection for editing, even after exhausting retries. |
-| Disable audio | Discards pending and stored audio from the active batch. An in-flight review becomes failed. Previously transferred bytes remain counted. |
+| Disable audio | Discards pending and stored audio from the active batch. An in-flight review stops. Previously transferred bytes remain counted. |
+| Step exhausted | Review gaps remain visible. Keep editing verified choices. A newly available asset or different reassessment can start a distinct step with the remaining job budget. |
 | Lock, replace or reassess | A replacement locks both choices. Reassessment requests new evidence for unlocked decisions only. Repeating the same instruction without a change returns 409. |
 
 ## Limits and retention

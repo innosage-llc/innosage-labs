@@ -45,6 +45,11 @@
       "<base64 JPEG>"
     ]
   },
+  "timedUpload": {
+    "request": "r002",
+    "data": ["AQ==", "Ag==", "Aw=="],
+    "timesMs": [0, 966, 1966]
+  },
   "action": {
     "action": "lock",
     "asset": "a001"
@@ -71,6 +76,9 @@
       }
     ],
     "status": "waiting",
+    "retryAllowed": false,
+    "resumeAllowed": false,
+    "newWorkAllowed": false,
     "mode": "fixture",
     "provider": "Offline replay",
     "reviewed": 1,

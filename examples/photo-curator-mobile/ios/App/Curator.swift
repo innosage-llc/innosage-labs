@@ -19,7 +19,10 @@ import AVKit
     private(set) var busy = false
     private(set) var pinFailures = 0
     private var store: LibraryStore?
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
+    typealias JobRequest = @MainActor (API, String, Action?) async throws -> Job
+    private let requestJob: JobRequest
+    private let readConnection: () throws -> Connection?
     private var operation = UUID()
     var path = [String]()
     var sheet: Sheet?
@@ -28,14 +31,20 @@ import AVKit
     var sceneActive = true
     var selected: Review? { reviews.first { $0.id == path.first } }
 
-    init() {
+    init(readConnection: @escaping () throws -> Connection? = Keychain.read,
+         requestJob: @escaping JobRequest = { api, id, action in
+             if let action { return try await api.job(id, route: "/action", body: action) }
+             return try await api.job(id)
+         }) {
+        self.readConnection = readConnection
+        self.requestJob = requestJob
         Temporary.clear()
         restore()
     }
 
     func restore() {
         do {
-            connection = try Keychain.read()
+            connection = try readConnection()
             if let connection {
                 let disk = try LibraryStore(scope: connection.scope)
                 reviews = try disk.load()
@@ -198,8 +207,13 @@ import AVKit
     private func record(_ review: Review) throws {
         try Task.checkCancellation()
         var next = reviews
-        if let index = next.firstIndex(where: { $0.id == review.id }) { next[index] = review }
-        else { next.insert(review, at: 0) }
+        if let index = next.firstIndex(where: { $0.id == review.id }) {
+            // A manually resumed upload must not overwrite the only receipt for a possible late commit.
+            if let pending = next[index].inFlight, let submitted = review.inFlight, pending != submitted {
+                throw Failure.unsafe
+            }
+            next[index] = review
+        } else { next.insert(review, at: 0) }
         try save(next)
     }
 
@@ -228,11 +242,11 @@ import AVKit
             var current = review
             let snapshot: Job
             do {
-                snapshot = try await connection.api.job(review.id)
+                snapshot = try await self.requestJob(connection.api, review.id, nil)
             } catch Failure.http(404) where recreate && review.job == nil {
                 snapshot = try await connection.api.job(review.id, body: review.create)
             }
-            if continueWork {
+            if continueWork && (review.canContinue || (recreate && review.job == nil && !review.withdrawalPending)) {
                 try await self.drive(current, next: snapshot, connection: connection)
             } else {
                 try current.accept(snapshot, mode: connection.endpoint.mode)
@@ -242,37 +256,63 @@ import AVKit
     }
 
     func act(_ action: Action) {
-        guard let review = selected, let connection else { return }
+        let withdrawing = action.action == "audio" && action.enabled == false
+        guard var review = selected, let connection, review.permits(action),
+              !busy || withdrawing || action.action == "cancel" else { return }
         pause()
+        if withdrawing {
+            // Save synchronously, including when the very first GET fails or the app is suspended.
+            review.audioChange = false
+            do { try record(review) } catch { notice = Failure.storage.localizedDescription; return }
+        }
         perform(review.id) {
             var current = review
             var command = action
             let mode = connection.endpoint.mode
-            let latest = try await connection.api.job(review.id)
+            let latest = try await self.requestJob(connection.api, review.id, nil)
             try current.accept(latest, mode: mode)
             try self.record(current)
+            // A previous consent change may already have committed despite a lost response.
+            if action.action == "audio", action.enabled == latest.audio { return }
             try command.checkRevision(latest.revision)
+            guard current.permits(command) else { throw Failure.http(409) }
             if action.action == "available", let key = action.asset, let item = current.catalog[key] {
                 let recovered = try await self.media.recovered(item)
                 if item.asset.kind != .photo && item.asset.durationMs == 0 {
                     command.durationMs = recovered.durationMs
                 }
                 current.recovery = recovered
+                try self.record(current)
+            } else if action.action == "audio", action.enabled == true {
+                current.audioChange = true
+                try self.record(current)
             }
-            if let enabled = action.enabled { current.audioChange = enabled }
-            try self.record(current)
-            let next = try await connection.api.job(review.id, route: "/action", body: command)
-            try await self.drive(current, next: next, connection: connection)
+            let next = try await self.requestJob(connection.api, review.id, command)
+            if ["resume", "retry", "available", "reassess"].contains(command.action) {
+                try await self.drive(current, next: next, connection: connection)
+            } else {
+                // Changing consent, cancelling or correcting a pick never resumes a paused transfer.
+                try current.accept(next, mode: mode)
+                try self.record(current)
+            }
         }
     }
 
     private func drive(_ initial: Review, next: Job, connection: Connection) async throws {
         var review = initial
         var snapshot = next
+        var resubmission = initial.inFlight
         while true {
             try Task.checkCancellation()
             try review.accept(snapshot, mode: connection.endpoint.mode)
             try record(review)
+            guard !review.withdrawalPending else { return }
+            if let pending = review.inFlight {
+                guard pending == resubmission, pending.request.id == snapshot.requests.first?.id else {
+                    throw Failure.unsafe
+                }
+            }
+            resubmission = nil
             #if DEBUG && targetEnvironment(simulator)
             try review.recordFixtureReceipt(connection, pinFailures: pinFailures)
             // A repeatable window to interrupt a real transfer after its first server acknowledgement.
@@ -289,14 +329,14 @@ import AVKit
                 guard let request = snapshot.requests.first, let item = review.catalog[request.asset] else {
                     throw Failure.unsafe
                 }
-                let payload = try await media.evidence(request, from: item, audio: review.approvedAudio)
+                let (observed, payload) = try await media.sample(request, from: item, audio: review.approvedAudio)
                 try Task.checkCancellation()
                 if !review.catalog.isFixture { _ = try item.localAsset() }
                 let bytes = payload.reduce(0) { $0 + $1.count }
-                review.inFlight = Receipt(request: request, bytes: bytes)
+                review.inFlight = Receipt(request: observed, bytes: bytes)
                 try record(review)
                 snapshot = try await connection.api.job(review.id, route: "/evidence",
-                                                         body: Upload(request: request.id, data: payload))
+                                                         body: Upload(observed: observed, data: payload))
             default: return
             }
         }

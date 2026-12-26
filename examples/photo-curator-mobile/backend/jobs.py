@@ -40,6 +40,8 @@ class Job:
         self.work = work
         self.assets = {a["id"]: a for a in snapshot["assets"]}
         self.decisions = {d["asset"]: d for d in snapshot["decisions"]}
+        # Derive permissions even for snapshots saved before these fields existed.
+        self.update_actions()
 
     @classmethod
     def new(cls, body, mode, provider, now):
@@ -58,14 +60,34 @@ class Job:
     def batch(self):
         return self.work["todo"][:BATCH]
 
+    @property
+    def has_job_budget(self):
+        return self.work["attempts"] < MAX_ATTEMPTS
+
+    def can_attempt(self):
+        return self.has_job_budget and self.work["tries"] < MAX_TRIES
+
+    def update_actions(self):
+        status = self.view["status"]
+        cancelled = status == "cancelled"
+        retry = status == "failed" or (cancelled and self.work["needsRetry"])
+        self.view.update(
+            retryAllowed=retry and self.can_attempt(),
+            resumeAllowed=cancelled and not retry and self.can_attempt(),
+            newWorkAllowed=status in DONE and self.has_job_budget,
+        )
+
     def status(self, status, message):
+        if status in DONE and not self.has_job_budget:
+            message += " Job attempt limit reached."
         if self.work["uncertain"]:
             message += " A prior attempt may have been billed outside these totals."
         self.view.update(status=status, message=message)
+        self.update_actions()
 
     def issue(self, requests):
         if not self.can_attempt():
-            self.interrupt("failed", "Review attempt limit reached.")
+            self.stop()
             return
         for req in requests:
             issued = dict(req, id=secrets.token_hex(16))
@@ -77,7 +99,9 @@ class Job:
         self.work.update(rounds=0, tries=0, plan=[], due=0, current=None, needsRetry=False)
         if not self.batch:
             self.work["instruction"] = ""
-            if len(self.decisions) < len(self.assets):
+            if any(k not in self.decisions and eligible(a) for k, a in self.assets.items()):
+                self.status("partial", "An earlier step reached its attempt limit.")
+            elif len(self.decisions) < len(self.assets):
                 self.status("partial", "Some items are unavailable or too short for three frames.")
             elif self.view["mode"] == "fixture":
                 self.status("complete", "Offline replay complete. Scripted choices only.")
@@ -136,13 +160,10 @@ class Job:
                     evidence=evidence, previous=self.view["decisions"],
                     instruction=self.work["instruction"], remaining=9 - photos)
 
-    def can_attempt(self):
-        return self.work["attempts"] < MAX_ATTEMPTS and self.work["tries"] < MAX_TRIES
-
     def prepare(self):
         """Commit the debit and a fresh correlation ID before invoking a paid reviewer."""
         if not self.can_attempt():
-            self.interrupt("failed", "Review attempt limit reached. No new call was made.")
+            self.stop()
             return
         self.work["attempts"] += 1
         self.work["tries"] += 1
@@ -155,7 +176,7 @@ class Job:
         if self.can_attempt():
             self.status("failed", "Review interrupted or unverified. Retry explicitly to continue.")
         else:
-            self.interrupt("failed", "Review attempt limit reached.")
+            self.stop()
 
     def finish(self, result, params):
         if self.view["mode"] == "fixture":
@@ -187,11 +208,28 @@ class Job:
         del self.work["todo"][:BATCH]
         self.next_batch()
 
-    def interrupt(self, status, message):
+    def discard_media(self):
         if self.work["current"]:
             self.work.update(uncertain=True, needsRetry=True)
         self.work.update(due=0, current=None)
         self.view["requests"] = []
+
+    def stop(self):
+        """Retire this step without discarding accepted batches or its retry debit."""
+        self.discard_media()
+        message = "Reassessment stopped." if self.work["instruction"] else "Review stopped."
+        if self.work["tries"] >= MAX_TRIES and self.has_job_budget:
+            message += " Step attempt limit reached."
+        if self.decisions:
+            message += " Retained verified choices."
+        self.work.update(instruction="", todo=[], plan=[], needsRetry=False)
+        self.status("complete" if len(self.decisions) == len(self.assets) else "partial", message)
+
+    def interrupt(self, status, message):
+        if not self.can_attempt() or (status == "cancelled" and self.work["instruction"]):
+            self.stop()
+            return
+        self.discard_media()
         self.status(status, message)
 
     def resume(self):
@@ -208,13 +246,6 @@ class Job:
         status = self.view["status"]
         if name == "cancel":
             require(status in ("waiting", "reviewing", "failed"), 409)
-            if self.work["instruction"]:
-                # Old decisions remain verified while replacements are pending.
-                # Even exhausted paid retries must not lock out local corrections.
-                restored = "complete" if len(self.decisions) == len(self.assets) else "partial"
-                self.interrupt(restored, "Reassessment stopped. Retained verified choices.")
-                self.work.update(instruction="", todo=[], plan=[], needsRetry=False)
-                return
             message = "Cancelled. Temporary media removed."
             if self.work["current"] or self.work["needsRetry"]:
                 message += " Use explicit retry to continue."
@@ -223,10 +254,7 @@ class Job:
             if name == "retry":
                 require(body["revision"] == self.view["revision"], 409)
             require(self.can_attempt(), 429)
-            if name == "resume":
-                require(status == "cancelled" and not self.work["needsRetry"], 409)
-            else:
-                require(status == "failed" or (status == "cancelled" and self.work["needsRetry"]), 409)
+            require(self.view["retryAllowed" if name == "retry" else "resumeAllowed"], 409)
             self.resume()
         elif name == "audio":
             enabled = body["enabled"]
@@ -241,8 +269,11 @@ class Job:
                     self.interrupt("failed", "Audio disabled during review. Retry without audio.")
         else:
             require(status in DONE, 409)
+            # A distinct new request starts its own step in next_batch. Only the
+            # job-wide cap carries over after the previous step is retired.
+            if name in ("available", "reassess"):
+                require(self.view["newWorkAllowed"], 429)
             if name == "available":
-                require(self.can_attempt(), 429)
                 key = body["asset"]
                 require(key in self.assets and not self.assets[key]["available"], 409)
                 asset = self.assets[key]
@@ -254,7 +285,6 @@ class Job:
                 self.work.update(todo=[key] if eligible(asset) else [], reassessment=None)
                 self.next_batch()
             elif name == "reassess":
-                require(self.can_attempt(), 429)
                 instruction = body["instruction"].strip()
                 require(fingerprint(instruction) != self.work["reassessment"], 409)
                 todo = [k for k in self.assets if k in self.decisions and not self.decisions[k]["locked"]]

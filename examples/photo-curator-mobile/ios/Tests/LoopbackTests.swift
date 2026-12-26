@@ -35,6 +35,9 @@ final class LoopbackTests: XCTestCase {
         try review.accept(cancelled, mode: .fixture)
         XCTAssertEqual(cancelled.status, .cancelled)
         XCTAssertTrue(cancelled.requests.isEmpty)
+        XCTAssertTrue(cancelled.resumeAllowed)
+        XCTAssertFalse(cancelled.retryAllowed)
+        XCTAssertFalse(cancelled.newWorkAllowed)
         var resumed = try JSONDecoder().decode(Review.self, from: JSONEncoder().encode(review))
         let resumedJob = try await api.job(review.id, route: "/action", body: Action(action: "resume"))
         try resumed.accept(resumedJob, mode: .fixture)
@@ -66,6 +69,8 @@ final class LoopbackTests: XCTestCase {
         }
         XCTAssertEqual(resumed.job?.status, .complete)
         XCTAssertEqual(resumed.job?.decisions.first, locked.decisions.first)
+        try await checkWithdrawal(phone, catalog: review.catalog, media: media)
+        try await checkChangedResubmission(phone, catalog: review.catalog)
         try await api.remove(review.id)
         do {
             _ = try await api.job(review.id)
@@ -78,11 +83,98 @@ final class LoopbackTests: XCTestCase {
         } catch Failure.http(401) {}
     }
 
+    @MainActor private func checkWithdrawal(_ phone: Connection, catalog: Catalog, media: Media) async throws {
+        var review = Review(catalog: catalog, audio: true)
+        let api = phone.api
+        try review.accept(try await api.job(review.id, body: review.create), mode: .fixture)
+        for _ in 0..<50 {
+            guard let request = review.job?.requests.first else { break }
+            _ = try await upload(request, review: &review, media: media, api: api)
+            if request.kind == .audio { break }
+        }
+        let staged = try XCTUnwrap(review.job)
+        XCTAssertEqual(staged.audioBytes, 64_000)
+        XCTAssertEqual(staged.requests.first?.kind, .clip)
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        try disk.save([review])
+        let withdraw = Action(action: "audio", enabled: false)
+        var dropped = false
+        let interrupted = Curator(readConnection: { phone }) { api, id, command in
+            guard let command else { return try await api.job(id) }
+            XCTAssertEqual(command, withdraw)
+            dropped = true
+            throw Failure.disconnected
+        }
+        interrupted.path = [review.id]
+        interrupted.act(withdraw)
+        await interrupted.task?.value
+        XCTAssertTrue(dropped)
+        XCTAssertEqual(try disk.load().first?.audioChange, false)
+
+        let app = Curator(readConnection: { phone })
+        app.open(review.id)
+        await app.task?.value
+        XCTAssertEqual(app.selected?.approvedAudio, false)
+        XCTAssertEqual(app.selected?.job?.audio, true)
+        app.refresh(continueWork: true)
+        await app.task?.value
+        let paused = try await api.job(review.id)
+        XCTAssertEqual(paused.revision, staged.revision)
+        XCTAssertEqual(paused.bytes, staged.bytes)
+        XCTAssertEqual(paused.requests, staged.requests)
+
+        app.act(withdraw)
+        await app.task?.value
+        XCTAssertNil(app.notice)
+        XCTAssertNil(try disk.load().first?.audioChange)
+        XCTAssertEqual(app.selected?.job?.audio, false)
+        XCTAssertEqual(app.selected?.job?.bytes, staged.bytes, "Withdrawing is not consent to resume a transfer")
+        app.refresh(continueWork: true)
+        await app.task?.value
+        let finished = try XCTUnwrap(app.selected?.job)
+        XCTAssertEqual(finished.status, .complete)
+        XCTAssertTrue(finished.newWorkAllowed)
+        let sound = try XCTUnwrap(review.receipts.values.first { $0.request.kind == .audio })
+        XCTAssertFalse(finished.decisions.flatMap(\.evidence).contains(sound.request.id))
+        app.delete()
+        await app.task?.value
+        XCTAssertTrue(try disk.load().isEmpty)
+    }
+
+    @MainActor private func checkChangedResubmission(_ phone: Connection, catalog: Catalog) async throws {
+        var review = Review(catalog: catalog, audio: false)
+        let job = try await phone.api.job(review.id, body: review.create)
+        try review.accept(job, mode: .fixture)
+        let request = try XCTUnwrap(job.requests.first)
+        // Re-rendering a preview will produce a different byte count from this interrupted upload.
+        review.inFlight = Receipt(request: request, bytes: 1)
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        try disk.save([review])
+        let app = Curator(readConnection: { phone })
+        app.open(review.id)
+        await app.task?.value
+        app.refresh(continueWork: true)
+        await app.task?.value
+        XCTAssertEqual(app.notice, Failure.unsafe.localizedDescription)
+        XCTAssertEqual(try disk.load().first?.inFlight, review.inFlight)
+        let unchanged = try await phone.api.job(review.id)
+        XCTAssertEqual(unchanged.bytes, 0)
+        app.act(Action(action: "cancel"))
+        await app.task?.value
+        XCTAssertNil(app.selected?.inFlight)
+        XCTAssertEqual(app.selected?.canResume, true)
+        app.delete()
+        await app.task?.value
+        XCTAssertTrue(try disk.load().isEmpty)
+    }
+
     private func upload(_ request: Request, review: inout Review, media: Media, api: API) async throws -> Job {
         let item = try XCTUnwrap(review.catalog[request.asset])
-        let data = try await media.evidence(request, from: item, audio: review.approvedAudio)
-        review.inFlight = Receipt(request: request, bytes: data.reduce(0) { $0 + $1.count })
-        let next = try await api.job(review.id, route: "/evidence", body: Upload(request: request.id, data: data))
+        let (observed, data) = try await media.sample(request, from: item, audio: review.approvedAudio)
+        review.inFlight = Receipt(request: observed, bytes: data.reduce(0) { $0 + $1.count })
+        let next = try await api.job(review.id, route: "/evidence", body: Upload(observed: observed, data: data))
         try review.accept(next, mode: .fixture)
         return next
     }

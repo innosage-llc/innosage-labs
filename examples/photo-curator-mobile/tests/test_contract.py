@@ -14,6 +14,17 @@ WIRE = json.loads((ROOT / "contracts/v1.json").read_text())
 
 
 class Contract(unittest.TestCase):
+    def test_fall_back_retains_creation_order(self):
+        from backend.protocol import Error, validate_create
+        data = deepcopy(WIRE["create"])
+        earlier, later = data["assets"]
+        earlier.update(day=1, minute=119)
+        later.update(day=1, minute=61)
+        validate_create(data)
+        later["day"] = 0
+        with self.assertRaises(Error):
+            validate_create(data)
+
     def test_replay_provenance(self):
         pins = json.loads((ROOT / "fixtures/baseline.json").read_text())
         for name, digest in pins["sourceHashes"].items():
@@ -27,6 +38,14 @@ class Contract(unittest.TestCase):
         self.assertEqual(WIRE["create"]["assets"], WIRE["job"]["assets"])
         self.assertEqual(WIRE["job"]["reviewed"], len(WIRE["job"]["decisions"]))
         self.assertEqual(WIRE["job"]["requests"][0]["kind"], "frames")
+        for permission in ("retryAllowed", "resumeAllowed", "newWorkAllowed"):
+            self.assertIs(WIRE["job"][permission], False)
+        frames = WIRE["job"]["requests"][0]
+        upload = WIRE["timedUpload"]
+        self.assertEqual(upload["request"], frames["id"])
+        self.assertEqual(len(upload["data"]), len(frames["timesMs"]))
+        for actual, target in zip(upload["timesMs"], frames["timesMs"], strict=True):
+            self.assertTrue(max(0, target - 250) <= actual <= target)
         self.assertFalse(WIRE["job"]["audio"])
         with self.assertRaises(ValueError):
             validate_completion(WIRE["job"])

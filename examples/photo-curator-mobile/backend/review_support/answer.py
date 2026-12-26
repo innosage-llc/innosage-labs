@@ -1,5 +1,4 @@
 """Constrain generation, then independently check the reply against the batch."""
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -62,6 +61,7 @@ def _explain(decision, asset, evidence):
     """Carry validated phases into the v1 reason without changing the wire format."""
     reason = decision.reason
     v1.text(reason, 500)
+    v1.visual_text(reason)
     highlight = decision.highlight
     if decision.startMs or decision.endMs:
         v1.require(asset["kind"] == "video" and decision.pick and highlight is not None)
@@ -76,22 +76,15 @@ def _explain(decision, asset, evidence):
         v1.require(len(highlight.phases) == len(set(highlight.phases)) == 3)
         for phase in highlight.phases:
             v1.text(phase, 80)
+            v1.visual_text(phase)
         story = " → ".join(f"{t} ms {phase}" for t, phase in zip(times, highlight.phases))
         reason += f" ({highlight.kind} · {story})"
     else:
         v1.require(highlight is None)
     if asset["kind"] != "photo":
         kinds = {e["kind"] for e in evidence.values()}
-        # Even when level measurements were authorized, no audio was played
-        # to this model. Reject common listening claims in the model text.
-        if "audio" in kinds:
-            v1.require(not re.search(
-                r"\b(heard|hear|audible|voice[sd]?|speech|says?|spoken|speaking|dialogue|"
-                r"transcript|music|singing|laughter|cheers?|whispers?|silent|silence)\b|"
-                r"听到|听见|聽到|语音|語音|说话|說話|歌声|笑声|音乐|音樂|对话|對話",
-                " ".join((decision.event, decision.scene, reason)), re.I))
         visual = "Still and sampled frames" if asset["kind"] == "live" else "Sampled frames"
-        audio = "sound levels only, no listening" if "audio" in kinds else "visual only"
+        audio = v1.LEVELS if "audio" in kinds else "visual only"
         reason += f" [{visual}, {audio}]"
     return reason
 

@@ -1,5 +1,6 @@
 """Injected reviewers exercise the live state machine without starting Codex."""
 
+import json
 import os
 import subprocess
 import sys
@@ -32,6 +33,133 @@ def more(kind="detail", **changes):
 
 
 class Recovery(HTTPS):
+    def assert_actions(self, snapshot, *, retry=False, resume=False, new=False):
+        for flag, expected in (("retryAllowed", retry), ("resumeAllowed", resume),
+                               ("newWorkAllowed", new)):
+            self.assertIs(snapshot.get(flag), expected, flag)
+
+    def test_action_flags_follow_cancel_retry_and_restart(self):
+        self.use(lambda **_: None)
+        body = job(count=1)
+        self.assert_actions(self.create(body))
+        self.assert_actions(self.action("cancel"), resume=True)
+        self.action("retry", code=409)
+        waiting = self.action("resume")
+        self.assert_actions(waiting)
+        reviewing = self.submit(waiting["requests"][0])
+        self.assert_actions(reviewing)
+        failed, _ = self.finish(reviewing)
+        self.assert_actions(failed, retry=True)
+        self.action("lock", asset="a001", code=409)
+        cancelled = self.action("cancel")
+        self.assert_actions(cancelled, retry=True)
+        self.review = final
+        self.restart()
+        self.assertEqual(self.create(body), cancelled)
+        self.assertEqual(self.call("GET", self.path), cancelled)
+        self.assert_actions(self.call("GET", self.path + "/export"), retry=True)
+        self.action("resume", code=409)
+        self.action("retry", revision=failed["revision"], code=409)
+        done, _ = self.finish(self.action("retry"))
+        self.assert_actions(done, new=True)
+
+    def test_exhausted_second_batch_keeps_verified_choices_editable(self):
+        def second_batch_fails(**params):
+            if params["previous"]:
+                raise ReviewError("Rejected", USAGE)
+            result = final(**params)
+            result["decisions"][1]["pick"] = False
+            return result
+
+        self.use(second_batch_fails)
+        failed, _ = self.finish(self.create(job()))
+        self.assertEqual(failed["reviewed"], 8)
+        self.action("lock", asset="a001", code=409)
+        again, _ = self.finish(self.action("retry"))
+        exhausted, _ = self.finish(self.action("retry"))
+        self.assertEqual(exhausted["status"], "partial")
+        self.assertEqual(exhausted["decisions"], failed["decisions"])
+        self.assertEqual(exhausted["usage"]["input"], 200)
+        self.assertIn("limit", exhausted["message"])
+        self.assertNotIn("retry", exhausted["message"].lower())
+        self.assert_actions(exhausted, new=True)
+        self.action("retry", revision=again["revision"], code=409)
+        self.action("retry", code=429)
+        self.action("resume", code=429)
+        self.action("cancel", code=409)
+        self.action("available", asset="a009", code=409)
+        self.action("lock", asset="a009", code=409)
+        self.action("lock", asset="a003")
+        self.action("unlock", asset="a003")
+        edited = self.action("replace", asset="a001", other="a002")
+        self.restart()
+        self.assertEqual(self.call("GET", self.path), edited)
+        exported = self.call("GET", self.path + "/export")
+        self.assert_actions(exported, new=True)
+        self.assertEqual(exported["decisions"], edited["decisions"])
+        self.assertEqual([(d["pick"], d["locked"]) for d in edited["decisions"][:2]],
+                         [(False, True), (True, True)])
+        self.assertEqual(set(exported["evidenceMap"]),
+                         {ref for d in failed["decisions"] for ref in d["evidence"]})
+
+    def test_restart_recovers_exhausted_jobs_saved_without_action_flags(self):
+        self.use(lambda **_: None)
+        self.finish(self.create(job(count=1)))
+        cancelled = self.action("cancel")
+        # Older servers persisted exhausted failures and cancellations as resumable jobs.
+        ledger = self.service.ledger
+        with ledger.lock, ledger.db:
+            work, = ledger.db.execute("SELECT work FROM jobs").fetchone()
+            old_work = dict(json.loads(work), tries=3, attempts=3)
+            for flag in ("retryAllowed", "resumeAllowed", "newWorkAllowed"):
+                cancelled.pop(flag)
+            ledger.db.execute("UPDATE jobs SET snapshot=?,work=?",
+                              (json.dumps(cancelled), json.dumps(old_work)))
+        self.restart()
+        recovered = self.call("GET", self.path)
+        self.assertEqual(recovered["status"], "partial")
+        self.assertIn("limit", recovered["message"])
+        self.assertIn("billed", recovered["message"])
+        self.assert_actions(recovered, new=True)
+        self.action("retry", revision=cancelled["revision"], code=409)
+        self.action("retry", code=429)
+        self.restart()
+        self.assertEqual(self.call("GET", self.path), recovered)
+
+    @patch("backend.jobs.MAX_ATTEMPTS", 2)
+    def test_cancel_on_last_attempt_preserves_edits_and_rejects_late_result(self):
+        started, release = threading.Event(), threading.Event()
+
+        def review(instruction, **params):
+            if instruction:
+                started.set()
+                release.wait(3)
+            return final(**params)
+
+        self.use(review)
+        body = job(count=3)
+        body["assets"][-1]["available"] = False
+        self.finish(self.create(body))
+        locked = self.action("lock", asset="a001")
+        try:
+            step = self.action("reassess", instruction="Motion")
+            self.submit(step["requests"][0])
+            self.assertTrue(started.wait(2))
+            restored = self.action("cancel")
+            self.assertEqual(restored["status"], "partial")
+            self.assertEqual(restored["decisions"], locked["decisions"])
+            self.assertIn("Job attempt limit", restored["message"])
+            self.assertIn("billed", restored["message"])
+            self.assert_actions(restored)
+            edited = self.action("unlock", asset="a001")
+        finally:
+            release.set()
+        self.restart()
+        self.action("available", asset="a003", code=429)
+        self.action("reassess", instruction="Landscapes", code=429)
+        self.assertEqual(self.call("GET", self.path), edited)
+        self.assert_actions(self.call("GET", self.path + "/export"))
+
     def test_request_smaller_images_before_reserving_a_paid_attempt(self):
         from io import BytesIO
         from PIL import Image
@@ -74,20 +202,44 @@ class Recovery(HTTPS):
         self.call("POST", url, approved, code=409)
         self.assertEqual(self.call("GET", self.path), failed_again)
 
-    def test_cancel_exhausted_reassessment_keeps_verified_decisions_editable(self):
-        self.use(final)
-        original, _ = self.finish(self.create(job(count=2)))
-        self.review = lambda **_: None
-        self.restart()
-        self.finish(self.action("reassess", instruction="Keep only portraits"))
-        for _ in range(2):
-            failed, _ = self.finish(self.action("retry"))
-            self.assertEqual(failed["status"], "failed")
-        cancelled = self.action("cancel")
-        self.assertEqual(cancelled["decisions"], original["decisions"])
-        self.assertEqual(cancelled["status"], "complete")
-        self.assertIn("stopped", cancelled["message"])
-        self.assertTrue(self.action("lock", asset="a001")["decisions"][0]["locked"])
+    @patch("backend.jobs.MAX_ATTEMPTS", 5)
+    def test_exhausted_reassessment_allows_only_independent_new_work(self):
+        def reject_portraits(instruction, **params):
+            if instruction == "Portraits":
+                raise ReviewError("Rejected", USAGE)
+            return final(**params)
+
+        self.use(reject_portraits)
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                body = job(count=3)
+                body["assets"][-1]["available"] = not missing
+                original, _ = self.finish(self.create(body))
+                locked = self.action("lock", asset="a001")
+                self.finish(self.action("reassess", instruction="Portraits"))
+                self.finish(self.action("retry"))
+                restored, _ = self.finish(self.action("retry"))
+                self.assertEqual(restored["status"], original["status"])
+                self.assertEqual(restored["decisions"], locked["decisions"])
+                self.assertIn("limit", restored["message"])
+                self.assert_actions(restored, new=True)
+                self.restart()
+                self.assertEqual(self.call("GET", self.path), restored)
+                self.action("reassess", instruction=" Portraits ", code=409)
+                self.action("retry", code=429)
+                if missing:
+                    next_step = self.action("available", asset="a003")
+                else:
+                    next_step = self.action("reassess", instruction="Motion")
+                self.assert_actions(next_step)
+                done, _ = self.finish(next_step)
+                self.assertEqual(done["status"], "complete")
+                self.assertEqual(done["decisions"][0], locked["decisions"][0])
+                self.assertEqual(done["usage"]["input"], 250)
+                self.assertIn("Job attempt limit", done["message"])
+                self.assert_actions(done)
+                self.action("reassess", instruction="Landscapes", code=429)
+                self.assertFalse(self.action("unlock", asset="a001")["decisions"][0]["locked"])
 
     def use(self, reviewer):
         self.mode, self.review = "live", reviewer
@@ -256,7 +408,8 @@ class Recovery(HTTPS):
         self.use(lambda **_: more())
         with patch("backend.jobs.MAX_ATTEMPTS", 1):
             failed, sent = self.finish(self.create(job(count=1)))
-            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(failed["status"], "partial")
+            self.assert_actions(failed)
             self.assertEqual([r["kind"] for r in sent], ["preview"])
             self.assertEqual(failed["requests"], [])
             self.action("retry", code=429)
@@ -277,9 +430,9 @@ class Recovery(HTTPS):
             results = [pool.submit(self.submit, request) for _ in range(2)]
         self.assertEqual(sum(f.exception() is None for f in results), 1)
         self.assertEqual(self.finish(self.call("GET", self.path))[0]["status"], "failed")
-        for _ in range(2):
+        for status in ("failed", "partial"):
             self.restart()
-            self.assertEqual(self.finish(self.action("retry"))[0]["status"], "failed")
+            self.assertEqual(self.finish(self.action("retry"))[0]["status"], status)
         self.restart()
         self.action("retry", code=429)
         self.assertEqual(len(calls), 3)

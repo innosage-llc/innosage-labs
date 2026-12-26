@@ -72,7 +72,8 @@ class ScriptedResponses:
                         evidence=refs, highlight=None)
             if asset == "a010":
                 item.update(startMs=2450, endMs=6550, highlight=dict(
-                    source=refs[-1], timesMs=[2800, 4400, 6000], kind="interaction",
+                    source=refs[-1], timesMs=next(e["timesMs"] for e in evidence if e["id"] == refs[-1]),
+                    kind="interaction",
                     phases=["Unlit candles", "Candlelight appears", "Smiles continue"]))
             decisions.append(item)
         return stream(dict(requests=[], decisions=decisions))

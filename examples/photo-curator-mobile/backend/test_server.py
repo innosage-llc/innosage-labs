@@ -39,7 +39,10 @@ def upload(request, data=None):
             data = [jpeg(600 if request["kind"] == "detail" else 32)] * (
                 len(request["timesMs"]) or 1
             )
-    return {"request": request["id"], "data": [base64.b64encode(d).decode() for d in data]}
+    body = {"request": request["id"], "data": [base64.b64encode(d).decode() for d in data]}
+    if request["timesMs"]:
+        body["timesMs"] = request["timesMs"]
+    return body
 
 
 class HTTPS(unittest.TestCase):
@@ -230,6 +233,25 @@ class Pairing(HTTPS):
 
 
 class Replay(HTTPS):
+    def test_upload_requires_real_observation_times_and_exports_them(self):
+        self.pair()
+        body = job()
+        body["assets"] = [body["assets"][5]]
+        first = self.create(body)["requests"][0]
+        payload = upload(first)
+        url = self.path + "/evidence"
+        self.call("POST", url, {k: v for k, v in payload.items() if k != "timesMs"}, code=400)
+        for invalid in ([0, 0, 0, 0, 0], [0, 500], [0, 500, 1000, 1500, 2200],
+                        [0, 1, 2, 3, 4], [False, 500, 1000, 1500, 2000]):
+            self.call("POST", url, dict(payload, timesMs=invalid), code=400)
+        observed = [0, 500, 1000, 1500, 2000]
+        result = self.call("POST", url, dict(payload, timesMs=observed))
+        self.assertEqual(result["status"], "complete")
+        self.assertTrue(result["newWorkAllowed"])
+        self.assertFalse(result["resumeAllowed"] or result["retryAllowed"])
+        report = self.call("GET", self.path + "/export")
+        self.assertEqual(report["evidenceMap"][first["id"]]["timesMs"], observed)
+
     def test_small_missing_recovery_corrections_and_export(self):
         self.pair()
         body = job("missing", audio=True)

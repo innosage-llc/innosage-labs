@@ -167,7 +167,13 @@ def tests(args, size, scratch, evidence, dd):
                 stage_code(qr, fixture())
                 (fixture() / "interactive").touch()
                 run(*SIM, "launch", udid, BUNDLE, "-weekend-fixture")
-                run("open", "-a", "Simulator", "--args", "-CurrentDeviceUDID", udid)
+                developer = Path(run("xcode-select", "-p"))
+                hub = developer.parent / "Applications/DeviceHub.app"
+                if hub.is_dir():
+                    run("open", hub)
+                    print(f"In Device Hub, select the booted Weekend-{size} simulator.", flush=True)
+                else:
+                    run("open", "-a", "Simulator", "--args", "-CurrentDeviceUDID", udid)
                 input("Tap Use simulator code, pair, and curate Sunny Park. Press Return here to finish. ")
             return
 

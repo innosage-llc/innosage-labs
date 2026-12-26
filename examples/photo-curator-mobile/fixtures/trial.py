@@ -68,10 +68,14 @@ class Evidence:
             self.movies[key] = width, height, num, den, raw
         width, height, num, den, raw = self.movies[key]
         stride = width * height * 3
-        offset = ms * num // (1000 * den) * stride
-        return Image.frombytes("RGB", (width, height), raw[offset:offset + stride])
+        frame = ms * num // (1000 * den)
+        offset = frame * stride
+        return Image.frombytes("RGB", (width, height), raw[offset:offset + stride]), frame * 1000 * den // num
 
     def render(self, request, audio):
+        return self.sample(request, audio)[0]
+
+    def sample(self, request, audio):
         row = self.local.get(request["asset"])
         require(row and row["available"], "asset out of scope")
         path = self.root / row["file"]
@@ -87,16 +91,23 @@ class Evidence:
                 chunk = transcode(movie, "-ss", str(start / 1000), "-t", str((end-start) / 1000),
                                   "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le")
                 require(len(chunk) == 32 * (end-start), "incomplete sound")
-                return [chunk]
+                return [chunk], []
             require(all(start <= ms < end for ms in times), "clip times outside segment")
         if kind in ("frames", "clip"):
             require(3 <= len(times) <= 9, "unbounded frames")
         else:
             require((kind == "preview" and not times) or (kind == "detail" and len(times) <= 1),
                     "invalid request")
-        output = []
+        output, observed = [], []
         for ms in times or [None]:
-            with Image.open(path) if ms is None else self.video_frame(movie, ms) as image:
+            if ms is None:
+                source = Image.open(path)
+            else:
+                source, at = self.video_frame(movie, ms)
+                require(at >= max(ms - 250, request.get("startMs", 0)) and (not observed or at > observed[-1]),
+                        "frame outside scope or repeated")
+                observed.append(at)
+            with source as image:
                 clean = image.convert("RGB")
                 # Conversion can carry JPEG COM and ICC metadata forward.
                 clean.info.clear()
@@ -111,7 +122,7 @@ class Evidence:
                 data = stream.getvalue()
                 require(data != path.read_bytes() and b"Exif" not in data, "metadata or original")
                 output.append(data)
-        return output
+        return output, observed
 
 
 @contextmanager
@@ -185,15 +196,17 @@ def collect(base, rows, client, *, audio, interrupt):
         request = job["requests"][0]
         key, kind = request["id"], request["kind"]
         require(key not in uploaded, "repeated accepted request")
-        data = media.render(request, audio)
+        data, observed = media.sample(request, audio)
         payload = {"request": key, "data": [base64.b64encode(d).decode() for d in data]}
+        if observed:
+            payload["timesMs"] = observed
         if interrupt and not uploaded:
             client.call("POST", path + "/evidence", payload, interrupt=True)
             refreshed = client.call("GET", path)
             require(refreshed["bytes"] == 0 and refreshed["requests"][0] == request,
                     "partial upload counted as evidence")
         job = client.call("POST", path + "/evidence", payload)
-        uploaded[key] = request
+        uploaded[key] = dict(request, timesMs=observed)
         totals[kind] += sum(map(len, data))
     return path, job, uploaded, totals
 

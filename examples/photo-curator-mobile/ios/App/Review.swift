@@ -1,6 +1,6 @@
 import Foundation
 
-struct Receipt: Codable {
+struct Receipt: Codable, Equatable {
     let request: Request
     let bytes: Int
 }
@@ -23,7 +23,36 @@ struct Review: Codable, Identifiable {
     }
 
     var create: Create { Create(id: id, audio: audio, assets: catalog.items.map(\.asset)) }
-    var approvedAudio: Bool { audio && audioChange != false }
+    // The last confirmed setting still validates server snapshots while withdrawal is pending.
+    var withdrawalPending: Bool { audioChange == false }
+    var approvedAudio: Bool { audio && !withdrawalPending }
+    var canContinue: Bool { !withdrawalPending && job?.running == true }
+    var canCorrect: Bool { job?.status == .complete || job?.status == .partial }
+    var canStartWork: Bool { canCorrect && !withdrawalPending && job?.newWorkAllowed == true }
+    var canReassess: Bool { canStartWork && job?.decisions.contains { !$0.locked } == true }
+    var canRetry: Bool {
+        !withdrawalPending && job?.retryAllowed == true && (job?.status == .failed || job?.status == .cancelled)
+    }
+    var canResume: Bool {
+        !withdrawalPending && job?.resumeAllowed == true && job?.status == .cancelled
+    }
+
+    func permits(_ action: Action) -> Bool {
+        guard let job else { return false }
+        switch action.action {
+        case "cancel": return job.running || job.status == .failed
+        case "resume": return canResume
+        case "retry": return canRetry
+        case "reassess": return canReassess
+        case "available":
+            return canStartWork && job.assets.contains { $0.id == action.asset && !$0.available }
+        case "lock", "unlock", "replace": return canCorrect
+        case "audio":
+            guard let enabled = action.enabled, enabled != job.audio else { return false }
+            return !enabled || (!withdrawalPending && job.status != .reviewing)
+        default: return false
+        }
+    }
 
     mutating func accept(_ next: Job, mode: Mode) throws {
         var proposed = self
@@ -38,13 +67,16 @@ struct Review: Codable, Identifiable {
         }
         try next.validate(proposed.create, mode: mode, revision: job?.revision ?? 0)
         let priorBytes = job?.bytes ?? 0
-        if let inFlight, next.bytes > priorBytes {
-            guard next.bytes - priorBytes == inFlight.bytes,
-                  !next.requests.contains(where: { $0.id == inFlight.request.id }),
-                  receipts[inFlight.request.id] == nil else { throw Failure.unsafe }
-            proposed.receipts[inFlight.request.id] = inFlight
+        // A GET can overtake the upload. Keep its receipt while that ID is still pending.
+        // A retired ID with no byte increase was invalidated (e.g. by cancellation).
+        if let inFlight, !next.requests.contains(where: { $0.id == inFlight.request.id }) {
+            if next.bytes != priorBytes {
+                guard inFlight.bytes > 0, next.bytes - priorBytes == inFlight.bytes,
+                      receipts[inFlight.request.id] == nil else { throw Failure.unsafe }
+                proposed.receipts[inFlight.request.id] = inFlight
+            }
+            proposed.inFlight = nil
         } else if next.bytes != priorBytes { throw Failure.unsafe }
-        proposed.inFlight = nil
         guard proposed.receipts.values.filter({ $0.request.kind == .audio }).reduce(0, { $0 + $1.bytes }) == next.audioBytes,
               next.requests.allSatisfy({ proposed.receipts[$0.id] == nil }) else { throw Failure.unsafe }
         for decision in next.decisions {
@@ -55,12 +87,8 @@ struct Review: Codable, Identifiable {
             guard let kind = proposed.catalog[decision.asset]?.asset.kind else { throw Failure.unsafe }
             if kind != .video && !evidence.contains(where: { $0.kind == .preview }) { throw Failure.unsafe }
             if kind != .photo {
-                let frames = evidence.filter { [.clip, .frames].contains($0.kind) }.flatMap(\.timesMs)
-                guard Set(frames).count >= 3 else { throw Failure.unsafe }
-                if decision.endMs > 0 {
-                    let inside = frames.filter { (decision.startMs..<decision.endMs).contains($0) }
-                    guard Set(inside).count >= 3 else { throw Failure.unsafe }
-                }
+                guard evidence.contains(where: { $0.supports(start: decision.startMs, end: decision.endMs) })
+                else { throw Failure.unsafe }
             }
         }
         proposed.job = next

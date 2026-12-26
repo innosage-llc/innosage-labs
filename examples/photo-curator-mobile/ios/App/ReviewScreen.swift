@@ -108,10 +108,10 @@ struct ReviewScreen: View {
             LazyVStack(alignment: .leading, spacing: 18) {
                 if let job = review.job {
                     progress(job)
-                    if job.running || job.status == .cancelled || job.status == .failed { controls(job) }
+                    controls(job)
                     if !job.decisions.isEmpty {
                         grid(job)
-                        if job.status == .complete || job.status == .partial {
+                        if review.canReassess {
                             Button("Give instructions & reassess", systemImage: "text.bubble") { app.sheet = .reassess }
                                 .frame(minHeight: 44).disabled(app.busy).accessibilityIdentifier("reassess")
                         }
@@ -122,15 +122,19 @@ struct ReviewScreen: View {
                             HStack {
                                 Label("\(source.kind.label) · \(source.time)", systemImage: source.kind.icon)
                                 Spacer()
-                                if !source.available {
+                                if !source.available && review.canStartWork {
                                     Button("Check again") { app.act(Action(action: "available", asset: source.id)) }
-                                        .disabled(app.busy || job.running)
+                                        .disabled(app.busy)
+                                } else if !source.available {
+                                    Text("Unavailable")
+                                } else if source.durationMs < 3 && source.kind != .photo {
+                                    Text("Too short")
                                 } else {
-                                    Text(source.durationMs < 3 && source.kind != .photo ? "Too short" : "Pending")
+                                    Text(review.canCorrect ? "Unreviewed" : "Pending")
                                 }
                             }
                             .font(.subheadline)
-                            if !source.available {
+                            if !source.available && review.canStartWork {
                                 Text("Open this item in Photos or restore access, then check again.")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
@@ -183,7 +187,7 @@ struct ReviewScreen: View {
     @ViewBuilder private func progress(_ job: Job) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(job.status == .complete ? "Your picks" : job.status == .partial ? "Review with gaps" :
-                    job.status == .waiting ? (app.busy ? "Sending previews" : "Transfer paused") :
+                    job.status == .waiting ? (app.busy && !review.withdrawalPending ? "Sending previews" : "Transfer paused") :
                     job.status.rawValue.capitalized)
                 .font(.system(.title, design: .serif).bold())
                 .accessibilityIdentifier(job.status.rawValue)
@@ -197,6 +201,11 @@ struct ReviewScreen: View {
                 }
             }
             Text(job.message).font(.subheadline).foregroundStyle(.secondary)
+            if review.canCorrect && !job.newWorkAllowed && !job.decisions.isEmpty {
+                Text("You can still lock or replace reviewed choices.").font(.subheadline)
+            } else if (job.status == .failed || job.status == .cancelled) && !job.resumeAllowed && !job.retryAllowed {
+                Text("No review attempts remain.").font(.subheadline)
+            }
             if let pick = job.picks.first(where: \.locked), let item = review.catalog[pick.id] {
                 Label("Locked · \(item.asset.time) · \(pick.id)", systemImage: "lock.fill")
                     .font(.subheadline).foregroundStyle(Color.curator)
@@ -208,24 +217,41 @@ struct ReviewScreen: View {
     }
 
     @ViewBuilder private func controls(_ job: Job) -> some View {
-        if job.running && app.busy {
+        if review.withdrawalPending {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Audio opt-out pending", systemImage: "speaker.slash").font(.headline)
+                Text("Transfers are paused until the server confirms that audio is off.")
+                    .font(.subheadline)
+                Primary("Turn off audio on server", "speaker.slash", "withdrawAudio") {
+                    app.act(Action(action: "audio", enabled: false))
+                }.disabled(app.busy)
+            }
+        } else if job.running && app.busy {
             Primary("Pause transfer", "pause", "pauseReview") { app.pause() }
-        } else if job.running {
+        } else if review.canContinue {
+            if review.inFlight != nil {
+                Text("One upload is unconfirmed. Continue checks the server before resending. If the item changed, cancel the review.")
+                    .font(.subheadline)
+            }
             Primary("Continue", "play", "resumeReview") { app.refresh(continueWork: true) }
-        } else if job.status == .cancelled {
+        } else if review.canResume {
             Primary("Resume review", "play", "resumeCancelled") { app.act(Action(action: "resume")) }
+                .disabled(app.busy)
         }
-        HStack {
-            if job.status == .failed || job.status == .cancelled {
-                Button("Retry review") { retryRevision = job.revision }.disabled(app.busy)
+        let canCancel = review.permits(Action(action: "cancel"))
+        if review.canRetry || canCancel {
+            HStack {
+                if review.canRetry {
+                    Button("Retry review") { retryRevision = job.revision }.disabled(app.busy)
+                }
+                Spacer()
+                if canCancel {
+                    Button("Cancel review", role: .destructive) { cancelling = true }
+                        .accessibilityIdentifier("cancelReview")
+                }
             }
-            Spacer()
-            if job.status != .cancelled {
-                Button("Cancel review", role: .destructive) { cancelling = true }
-                    .accessibilityIdentifier("cancelReview")
-            }
+            .frame(minHeight: 44)
         }
-        .frame(minHeight: 44)
     }
 
     @ViewBuilder private func grid(_ job: Job) -> some View {
@@ -303,8 +329,11 @@ struct ReviewScreen: View {
         Text("Estimated cost · \(job.usage.usd.formatted(.currency(code: "USD").precision(.fractionLength(2...6))))")
         Toggle("Allow requested audio", isOn: Binding(get: { review.approvedAudio }, set: { enabled in
             if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
-        })).accessibilityIdentifier("audioConsent")
-        Text("Turning audio off stops new requests. It can’t recall previously processed sound.")
+        }))
+        .disabled(review.withdrawalPending || (!review.approvedAudio && (app.busy || job.status == .reviewing)))
+        .accessibilityIdentifier("audioConsent")
+        Text(review.withdrawalPending ? "Waiting for the server to confirm audio is off." :
+                "Turning audio off stops new requests. It can’t recall previously processed sound.")
             .font(.footnote).foregroundStyle(.secondary)
         DisclosureGroup("Evidence sent · \(review.receipts.count)", isExpanded: $expanded) {
             ForEach(review.receipts.values.sorted(by: { $0.request.asset < $1.request.asset }),
@@ -348,18 +377,22 @@ struct DetailScreen: View {
                             comparison(item, pick, selected: true)
                             comparison(other, peer, selected: false)
                         }
-                        Primary("Replace with \(other.id)", "arrow.left.arrow.right", "replaceFirst") {
-                            replacement = peer
-                        }.disabled(app.busy || job.running)
+                        if review.canCorrect {
+                            Primary("Replace with \(other.id)", "arrow.left.arrow.right", "replaceFirst") {
+                                replacement = peer
+                            }.disabled(app.busy)
+                        }
                     } else {
                         Thumbnail(item: item, edge: 1280, fit: true)
                         Text(pick.reason)
                         if item.asset.kind != .photo { Play(item: item, pick: pick, key: "playDetail") }
                     }
-                    Button(pick.locked ? "Unlock choice" : "Lock choice",
-                           systemImage: pick.locked ? "lock.open" : "lock") {
-                        app.act(Action(action: pick.locked ? "unlock" : "lock", asset: pick.id))
-                    }.disabled(app.busy || job.running).frame(minHeight: 44).accessibilityIdentifier("lockChoice")
+                    if review.canCorrect {
+                        Button(pick.locked ? "Unlock choice" : "Lock choice",
+                               systemImage: pick.locked ? "lock.open" : "lock") {
+                            app.act(Action(action: pick.locked ? "unlock" : "lock", asset: pick.id))
+                        }.disabled(app.busy).frame(minHeight: 44).accessibilityIdentifier("lockChoice")
+                    }
                     Text("Evidence reviewed").font(.headline)
                     ForEach(pick.evidence, id: \.self) { key in
                         if let receipt = review.receipts[key] {
@@ -375,8 +408,10 @@ struct DetailScreen: View {
                         ForEach(alternatives.dropFirst()) { peer in
                             if let other = review.catalog[peer.id] {
                                 comparison(other, peer, selected: false)
-                                Button("Replace with \(other.id)") { replacement = peer }
-                                    .frame(minHeight: 44).disabled(app.busy || job.running)
+                                if review.canCorrect {
+                                    Button("Replace with \(other.id)") { replacement = peer }
+                                        .frame(minHeight: 44).disabled(app.busy)
+                                }
                             }
                         }
                     }
