@@ -289,6 +289,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self._respond(503, {"error": "unavailable"})
         else:
+            # The original v1 client rejects even additive response keys.
+            # Negotiate the audit extension on each read, including exports.
+            if "model" in result and self.headers.get_all("X-Curator-Settings", []) != ["1"]:
+                result = {k: v for k, v in result.items() if k not in ("model", "effort")}
             self._respond(200, result)
 
     do_GET = do_POST = do_DELETE = handle_api

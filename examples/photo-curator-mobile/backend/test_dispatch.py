@@ -24,6 +24,19 @@ class SocketCheck(TestCase):
 
 
 class Dispatch(HTTPS):
+    def test_unavailable_model_explains_access_without_fallback(self):
+        self.mode, self.review = "live", reviewer.review
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "offline"}, clear=True), \
+                patch.object(transport, "_send", side_effect=transport.ModelUnavailable()) as call:
+            self.restart()
+            self.pair()
+            state, _ = self.finish(self.create(job(count=1)))
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(state["status"], "partial")
+        self.assertIn("GPT-6 Luna Medium", state["message"])
+        self.assertEqual(state["decisions"], [])
+        self.assertFalse(state["retryAllowed"])
+
     def check_withdrawal(self, action):
         staged, release = threading.Event(), threading.Event()
         submitted = []
@@ -91,4 +104,4 @@ class Dispatch(HTTPS):
         self.assertEqual((state["status"], state["reviewed"]), ("failed", 0))
         self.assertEqual(state["usage"]["input"], 100)
         self.assertEqual(state["usage"]["output"], 20)
-        self.assertAlmostEqual(state["usage"]["usd"], 0.000138)
+        self.assertAlmostEqual(state["usage"]["usd"], 0.0000164)

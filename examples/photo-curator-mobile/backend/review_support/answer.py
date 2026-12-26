@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .. import protocol as v1
+from ..comparison import multiple
 
 
 class Strict(BaseModel):
@@ -44,9 +45,31 @@ class Answer(Strict):
     requests: list[Request]
 
 
+class Target(Strict):
+    asset: str
+    region: list[float]
+
+
+class Comparison(Strict):
+    basis: Literal["overview", "detail", "insufficient"]
+    targets: list[Target]
+
+
+class ComparedAnswer(Answer):
+    comparison: Comparison
+
+
+def _answer_type(assets):
+    return ComparedAnswer if multiple(assets) else Answer
+
+
 def schema(assets, evidence):
-    result = Answer.model_json_schema()
+    result = _answer_type(assets).model_json_schema()
     definitions = result["$defs"]
+    if "Target" in definitions:
+        definitions["Target"]["properties"]["asset"]["enum"] = [
+            a["id"] for a in assets if a["kind"] == "photo"
+        ]
     for name in ("Decision", "Request"):
         definitions[name]["properties"]["asset"]["enum"] = [a["id"] for a in assets]
     definitions["Decision"]["properties"]["evidence"]["items"]["enum"] = [
@@ -90,7 +113,7 @@ def _explain(decision, asset, evidence):
 
 
 def validate(raw, assets, evidence, remaining, usage):
-    answer = Answer.model_validate(v1.decode_body(raw.encode("utf-8")))
+    answer = _answer_type(assets).model_validate(v1.decode_body(raw.encode("utf-8")))
     requests = [r.model_dump(exclude_none=True) for r in answer.requests]
     decisions = []
     if answer.decisions:
@@ -101,6 +124,8 @@ def validate(raw, assets, evidence, remaining, usage):
             result.update(locked=False, reason=_explain(decision, asset, refs))
             decisions.append(result)
     result = dict(decisions=decisions, requests=requests, usage=usage)
+    if isinstance(answer, ComparedAnswer):
+        result["comparison"] = answer.comparison.model_dump()
     v1.check_usage(result)
     v1.check_review(result, assets, evidence, remaining)
     return result

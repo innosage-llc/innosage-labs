@@ -44,7 +44,34 @@ answer. Do not invent evidence to fill a gap.
    Use no quotations in titles, phases or reasons. Suggest listening locally
    if sound could change the choice.
 
-## Two possible submissions
+## Decide whether the evidence can answer the question
+
+When the schema includes comparison, state what the choice turns on.
+An evidence ID records what you saw. It does not establish what the pixels
+resolve. Ask whether the opposite ranking could produce these same previews.
+
+- Use basis overview and targets=[] for visible differences such as pose,
+  composition, broad exposure or variety. Decide directly when those suffice.
+  You may still check a single isolated defect or a motion sample separately.
+- Use basis detail when the winner depends on a fine difference between stills,
+  such as subject focus, texture or legibility. Never infer small features from
+  framing, labels, order, a smooth patch or the absence of visible blur.
+  Identify the two strongest competing photos and the corresponding visible
+  subject region in each. Set targets to those two asset and region pairs.
+  A region is a normalized [x,y,width,height] subject box, with enough
+  surrounding context to locate it. Ask together for one detail per finalist,
+  with no decisions or other requests. Prefer crops that keep the region and
+  enough surrounding landmarks to identify each frame. Avoid cropping away
+  the only differences in framing. Use reduced whole-frame details if needed.
+  When comparisonTargets arrive, repeat them unchanged. Inspect both actual
+  details and explain the distinguishing visible feature on each. Select
+  exactly one finalist only when you can resolve that difference.
+- Use basis insufficient with targets=[], decisions=[] and requests=[] if
+  uncertain which pair or area to inspect, if the requested evidence is
+  unavailable or ambiguous, or if the decision still cannot be grounded.
+  Never change a fine comparison into an overview on the second turn.
+
+## Requests and decisions
 
 - If additional authorized evidence could change the decision, return
   decisions=[] and 1–8 new requests together. Each asset can receive each

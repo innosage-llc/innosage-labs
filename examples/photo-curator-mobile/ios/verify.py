@@ -21,7 +21,8 @@ BUNDLE = "org.example.curator.Weekend"
 HELPER = Path.home() / ".local/bin/with-build-scratch"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
-SCREENS = ("01-review", "02-compare", "03-restored", "04-export")
+SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
+           "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library")
 
 
 class GateError(Exception):
@@ -61,7 +62,7 @@ def provision(size, scratch):
 
 
 @contextlib.contextmanager
-def service(provided, scratch):
+def service(provided, scratch, *, focus=False):
     if provided:
         yield provided
         return
@@ -71,6 +72,8 @@ def service(provided, scratch):
     qr = scratch / "pair.json"
     command = [sys.executable, "-m", "backend.server", "--state", scratch / "state",
                "--host", "127.0.0.1", "--port", str(port), "--mode", "fixture", "--qr-file", qr]
+    if focus:
+        command = [sys.executable, "-m", "fixtures.focus_server", scratch]
     if os.environ.get("BUILD_SCRATCH_ID"):
         command = [HELPER, "join", os.environ["BUILD_SCRATCH_ID"], "--", *command]
     process = subprocess.Popen(
@@ -205,8 +208,18 @@ def tests(args, size, scratch, evidence, dd):
 
         native = scratch / "native"
         native.mkdir()
-        with service(None, native) as qr:
+        focus = scratch / "focus"
+        focus.mkdir()
+        with service(None, native) as qr, service(None, focus, focus=True) as internal:
             stage_code(qr, fixture(), "native-pair.json")
+            # Only this internally started stub may exercise the live protocol.
+            # Never accept an external live QR for the journey.
+            scan = json.loads(internal.read_bytes())
+            if scan["mode"] != "live" or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
+                raise GateError("Expected a local comparison control")
+            for image in (focus / "prints").glob("*/*.jpg"):
+                shutil.copyfile(image, fixture() / f"moon-{image.parent.name}-{image.name}")
+            shutil.copyfile(internal, fixture() / "focus-pair.json")
             _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests")
         run(*SIM, "privacy", udid, "revoke", "photos", BUNDLE)
         _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests")

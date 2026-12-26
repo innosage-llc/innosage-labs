@@ -24,7 +24,8 @@ def final(assets, evidence, remaining, **_):
         refs = [r["id"] for r in evidence if r["asset"] == a["id"]]
         decisions.append(dict(asset=a["id"], event="Park", scene="Lake", reason="Reflection",
                               evidence=refs, startMs=0, endMs=0, quality=[], pick=pick, locked=False))
-    return {"decisions": decisions, "requests": [], "usage": USAGE.copy()}
+    return {"decisions": decisions, "requests": [], "usage": USAGE.copy(),
+            "comparison": {"basis": "overview", "targets": []}}
 
 
 def more(kind="detail", **changes):
@@ -330,6 +331,21 @@ class Recovery(HTTPS):
         self.mode, self.review = "live", reviewer
         self.restart()
         self.pair()
+
+    def test_legacy_response_shape_and_opt_in_settings(self):
+        self.use(final)
+        initial = self.create(job(count=1))
+        ack = self.submit(initial["requests"][0])
+        complete, _ = self.finish(ack)
+        self.assertEqual(complete["status"], "complete")
+        self.assertEqual(set(ack), set(initial))
+        self.assertEqual(set(complete), set(initial))
+        self.restart()
+        for suffix in ("", "/export"):
+            legacy = self.call("GET", self.path + suffix)
+            self.assertEqual(set(legacy), set(initial) | ({"evidenceMap"} if suffix else set()))
+            settings = self.call("GET", self.path + suffix, headers={"X-Curator-Settings": "1"})
+            self.assertEqual(settings, dict(legacy, model="gpt-6-luna", effort="medium"))
 
     def test_measured_usage_on_failure_and_recovery(self):
         def rejected(**_):

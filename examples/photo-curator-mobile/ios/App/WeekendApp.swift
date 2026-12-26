@@ -74,7 +74,12 @@ struct WeekendApp: App {
 extension Color {
     static let curator = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.40, green: 0.88, blue: 0.75, alpha: 1) :
-            UIColor(red: 0.02, green: 0.37, blue: 0.32, alpha: 1)
+            UIColor(red: 0.08, green: 0.36, blue: 0.22, alpha: 1)
+    })
+
+    static let deskBackground = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGroupedBackground :
+            UIColor(red: 0.96, green: 0.974, blue: 0.965, alpha: 1)
     })
 }
 

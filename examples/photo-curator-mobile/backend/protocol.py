@@ -25,8 +25,10 @@ USAGE = {"input": 0, "output": 0, "usd": 0, "elapsedMs": 0}
 ACTIONS = {
     "cancel": (), "finish": ("revision",), "resume": (), "retry": ("revision",),
     "lock": ("asset",), "unlock": ("asset",),
+    "keep": ("asset", "revision"), "exclude": ("asset", "revision"),
     "replace": ("asset", "other"), "available": ("asset",), "audio": ("enabled",),
     "reassess": ("instruction",),
+    "compare": ("assets", "instruction", "revision"),
 }
 
 
@@ -124,10 +126,16 @@ def validate_action(body):
             alias(body[key])
     if name == "audio":
         require(type(body["enabled"]) is bool)
-    if name in ("retry", "finish"):
+    if name in ("retry", "finish", "compare", "keep", "exclude"):
         integer(body["revision"])
-    if name == "reassess":
+    if name in ("reassess", "compare"):
         text(body["instruction"], 500)
+    if name == "compare":
+        assets = body["assets"]
+        require(type(assets) is list and 2 <= len(assets) <= 8)
+        for asset in assets:
+            alias(asset)
+        require(len(assets) == len(set(assets)))
     return name
 
 
@@ -233,7 +241,8 @@ def check_request(req, asset):
 
 
 def check_usage(result):
-    fields(result, "usage", "decisions", "requests")
+    extra = ["comparison"] if "comparison" in result else []
+    fields(result, "usage", "decisions", "requests", *extra)
     usage = result["usage"]
     fields(usage, *USAGE)
     for key in ("input", "output", "elapsedMs"):
@@ -269,6 +278,9 @@ def check_review(result, assets, evidence, remaining):
     """Check coverage again at the persistence boundary, even with an injected reviewer."""
     decisions, requests = result["decisions"], result["requests"]
     require(type(decisions) is list and type(requests) is list)
+    if result.get("comparison") == {"basis": "insufficient", "targets": []}:
+        require(not decisions and not requests)
+        return
     require(bool(decisions) != bool(requests))
     batch = {a["id"]: a for a in assets}
     if requests:

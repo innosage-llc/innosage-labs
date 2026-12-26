@@ -35,6 +35,36 @@ final class RecoveryTests: XCTestCase {
         return Connection(endpoint: endpoint, token: "fixture", scope: UUID())
     }
 
+    func testLibraryShowsComparisonGapsAndKeepsContextAtPhotoLimit() throws {
+        let assets = (1...11).map { index in
+            Asset(id: String(format: "a%03d", index), kind: .photo, durationMs: 0, day: 0,
+                  minute: index, available: true)
+        }
+        let choices = assets.map { asset in
+            Decision(asset: asset.id, event: "Park", scene: "Portraits", reason: "Synthetic",
+                     pick: asset.minute <= 9, locked: false, evidence: ["r\(asset.minute)"],
+                     startMs: 0, endMs: 0, quality: [])
+        }
+        var review = Review(catalog: Catalog(items: assets.map { LocalItem(asset: $0) }, title: "Park"),
+                            audio: false)
+        let job = Job(id: review.id, audio: false, assets: assets, status: .partial,
+                      retryAllowed: false, resumeAllowed: false, newWorkAllowed: true,
+                      mode: .live, provider: "OpenAI", reviewed: 11, revision: 6, requests: [],
+                      decisions: choices, bytes: 1000, originals: 0, audioBytes: 0,
+                      usage: try sample().usage, message: "Insufficient evidence.")
+        review.job = job
+        XCTAssertTrue(job.gaps.isEmpty)
+        XCTAssertTrue(review.needsLibraryStatus)
+        XCTAssertFalse(review.permits(Action(action: "compare", instruction: "Finest detail",
+                                             revision: 6, assets: ["a010", "a011"])))
+        XCTAssertTrue(review.permits(Action(action: "compare", instruction: "Finest detail",
+                                            revision: 6, assets: ["a001", "a011"])))
+        XCTAssertEqual(review.similarGroups(matching: job.picks), [job.picks])
+        XCTAssertEqual(review.similarGroups(matching: [choices[10]]), [[choices[10]]])
+        XCTAssertTrue(review.similarGroups(matching: []).isEmpty)
+        XCTAssertFalse(job.auditProvider.contains("Luna"))
+    }
+
     func testInterruptedUploadAndInvalidEvidence() throws {
         let job = try sample()
         let catalog = Catalog(items: job.assets.map { LocalItem(asset: $0) }, title: "Recovery")

@@ -14,11 +14,16 @@ import sys
 import tempfile
 import threading
 
-MODEL = "gpt-5.4-mini"
+MODEL = "gpt-6-luna"
+EFFORT = "medium"
 OUTPUT_LIMIT = 8192
 DEADLINE = 90
 MAX_REQUEST = 48 * 1024 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024
+
+
+class ModelUnavailable(RuntimeError):
+    """Provider rejected the configured account, model or request settings."""
 
 
 def _send(payload, key, *, guard=nullcontext):
@@ -35,6 +40,8 @@ def _send(payload, key, *, guard=nullcontext):
             )
         connection.sock.settimeout(55)
         response = connection.getresponse()
+        if response.status in (400, 401, 403, 404, 422):
+            raise ModelUnavailable()
         if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
             raise RuntimeError("OpenAI refused the request")
         body = response.read(MAX_RESPONSE + 1)
@@ -47,13 +54,17 @@ def _send(payload, key, *, guard=nullcontext):
 
 def _payload(job, request):
     """Check the actual SDK submission. Keep local paths, metadata and tools local."""
-    instructions = [part.get("text") for msg in request["input"] if msg.get("role") == "developer"
+    # Luna's App Server can add developer `additional_tools` records without
+    # message content. Neither these records nor any tool definitions leave here.
+    messages = [msg for msg in request["input"] if msg.get("type", "message") == "message"]
+    instructions = [part.get("text") for msg in messages if msg.get("role") == "developer"
                     for part in msg["content"]]
-    if (request["model"] != MODEL or job["instructions"] not in instructions
+    if (request["model"] != MODEL or request["reasoning"]["effort"] != EFFORT
+            or job["instructions"] not in instructions
             or request["text"]["format"]["schema"] != job["schema"]):
         raise ValueError("Unexpected review protocol")
     content = [
-        part for message in request["input"] if message.get("role") == "user"
+        part for message in messages if message.get("role") == "user"
         for part in message["content"]
     ]
     images = [part["image_url"] for part in content if part["type"] == "input_image"]
@@ -69,7 +80,7 @@ def _payload(job, request):
         "input": [{"role": "user", "content": parts}],
         "text": {"format": {"type": "json_schema", "name": "curation",
                             "strict": True, "schema": job["schema"]}},
-        "max_output_tokens": OUTPUT_LIMIT, "reasoning": {"effort": "low"},
+        "max_output_tokens": OUTPUT_LIMIT, "reasoning": {"effort": EFFORT},
         "tools": [], "tool_choice": "none",
     }
 
@@ -128,8 +139,15 @@ def _completed_counts(raw):
     if completed["status"] != "completed" or events[-1]["type"] != "response.completed":
         return None
     usage = completed["usage"]
-    return (usage["input_tokens"], usage["input_tokens_details"]["cached_tokens"],
-            usage["output_tokens"])
+    details = usage["input_tokens_details"]
+    writes = details.get("cache_write_tokens", 0)
+    periods = details.get("cache_write_tokens_details")
+    long_writes = 0
+    if periods is not None:
+        short, long_writes = periods["ttl_30m_tokens"], periods["ttl_12h_tokens"]
+        if type(short) is not int or short < 0 or short + long_writes != writes:
+            raise ValueError("Inconsistent cache accounting")
+    return usage["input_tokens"], details["cached_tokens"], usage["output_tokens"], writes, long_writes
 
 
 class _Gate(ThreadingHTTPServer):
@@ -137,7 +155,9 @@ class _Gate(ThreadingHTTPServer):
 
     def __init__(self, spec, key, guard=nullcontext):
         super().__init__(("127.0.0.1", 0), _Responses)
-        self.job = dict(spec, model=MODEL, capability=secrets.token_hex(32), port=self.server_port)
+        self.job = dict(spec, model=MODEL, effort=EFFORT, capability=secrets.token_hex(32), port=self.server_port)
+        self.unavailable = False
+        self.counts = None
         self.key = key
         self.guard = guard
         self.rejected_counts = None
@@ -188,9 +208,14 @@ class _Responses(BaseHTTPRequestHandler):
             raw = _send(payload, gate.key, guard=gate.permission)
             try:
                 body = _messages(raw)
+                gate.counts = _completed_counts(raw)
             except Exception:
                 gate.rejected_counts = _completed_counts(raw)
                 raise
+        except ModelUnavailable:
+            gate.unavailable = True
+            self.send_error(400)
+            return
         except Exception:
             self.send_error(400)
             return
@@ -235,11 +260,18 @@ def run_turn(spec, key, *, guard=nullcontext):
                 except BaseException:
                     os.killpg(process.pid, signal.SIGKILL)
                     raise
+                if gate.unavailable:
+                    raise ModelUnavailable()
                 if gate.rejected_counts is not None:
                     raise RejectedResponse(gate.rejected_counts)
-                if process.returncode or not gate.used:
+                if process.returncode or not gate.used or gate.counts is None:
+                    if gate.counts is not None:
+                        raise RejectedResponse(gate.counts)
                     raise RuntimeError("Codex review failed")
-                return json.loads(output)
+                reply, *observed = json.loads(output)
+                if tuple(observed) != gate.counts[:3]:
+                    raise RejectedResponse(gate.counts)
+                return reply, *gate.counts
         finally:
             gate.expired.set()
             gate.shutdown()

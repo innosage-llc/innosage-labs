@@ -68,7 +68,7 @@ def _check_base(request, asset):
             v1.integer(at, 0, asset["durationMs"] - 1)
 
 
-def prepare(assets, evidence, instruction, previous, remaining):
+def prepare(assets, evidence, instruction, previous, remaining, targets=None):
     by_id = _index(assets)
     v1.integer(remaining, 0, 9)
     if instruction != "":
@@ -109,4 +109,6 @@ def prepare(assets, evidence, instruction, previous, remaining):
         v1.require(BASE[asset["kind"]] <= seen[name])
     prompt = dict(assets=assets, evidence=manifest, instruction=instruction,
                   previous=context, remaining=remaining)
+    if targets:
+        prompt["comparisonTargets"] = targets
     return json.dumps(prompt, separators=(",", ":"), ensure_ascii=False), images

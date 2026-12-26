@@ -12,6 +12,7 @@ import threading
 from contextlib import contextmanager
 
 from .jobs import Job, fingerprint
+from .review_support.transport import ModelUnavailable
 from .protocol import Error, decode_upload, fields, integer, require, validate_create
 
 SCHEMA = """
@@ -209,7 +210,7 @@ class Ledger:
             if job.view["status"] == "waiting" and not job.view["requests"]:
                 if self.mode == "fixture":
                     job.finish(None, self._params(key, job))
-                else:
+                elif not job.work.get("targets") or job.supports_followup(self._params(key, job)):
                     job.prepare()
                     if job.work["current"]:
                         self.queue.put((key, job.work["current"]))
@@ -239,9 +240,12 @@ class Ledger:
             if not job or self.closing:
                 return
             params = self._params(key, job)
+        unavailable = False
         try:
             guard = partial(self._permission, key, correlation, job.view["audio"])
             result = self.review(**params, guard=guard)
+        except ModelUnavailable:
+            unavailable = True
         except Exception as exc:
             # A rejected answer may still have consumed a measured provider turn.
             # Route its usage through the same validator as a successful answer.
@@ -255,7 +259,10 @@ class Ledger:
             job = self._active(key, correlation)
             if not job:
                 return
-            if result is None:
+            if unavailable:
+                job.work["current"] = None
+                job.gap("OpenAI rejected GPT-6 Luna Medium or its settings. Check server access.")
+            elif result is None:
                 job.fail()
             else:
                 job.finish(result, self._params(key, job))

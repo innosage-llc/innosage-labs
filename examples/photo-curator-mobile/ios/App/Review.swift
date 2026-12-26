@@ -26,10 +26,35 @@ struct Review: Codable, Identifiable {
     // The last confirmed setting still validates server snapshots while withdrawal is pending.
     var withdrawalPending: Bool { audioChange == false }
     var approvedAudio: Bool { audio && !withdrawalPending }
+    var pendingDetails: [Request] {
+        guard let job, job.mode == .live, job.status == .waiting, !withdrawalPending else { return [] }
+        return job.requests.filter { $0.kind == .detail }
+    }
     var canContinue: Bool { !withdrawalPending && job?.running == true }
     var canCorrect: Bool { job?.status == .complete || job?.status == .partial }
     var canStartWork: Bool { canCorrect && !withdrawalPending && job?.newWorkAllowed == true }
     var canReassess: Bool { canStartWork && job?.decisions.contains { !$0.locked } == true }
+    var needsLibraryStatus: Bool { withdrawalPending || job?.status != .complete }
+
+    func hasRoomForWinner(in names: Set<String>) -> Bool {
+        guard let job else { return false }
+        return job.picks.filter { !names.contains($0.id) && catalog[$0.id]?.asset.kind != .video }.count < 9
+    }
+
+    /// Compute membership before filtering so even one matching take
+    /// has its group. The detail screen still offers the other takes.
+    func similarGroups(matching hits: [Decision]) -> [[Decision]] {
+        let photos = (job?.decisions ?? []).filter { catalog[$0.id]?.asset.kind != .video }
+        let names = Set(hits.map(\.id))
+        let groups = Dictionary(grouping: photos) { [$0.event, $0.scene] }
+        return photos.compactMap { photo in
+            guard let group = groups[[photo.event, photo.scene]], group.count > 1,
+                  group.first?.id == photo.id, group.contains(where: { !$0.pick }) else { return nil }
+            let visible = group.filter { names.contains($0.id) }
+            return visible.isEmpty ? nil : visible
+        }
+    }
+
     var canRetry: Bool {
         !withdrawalPending && job?.retryAllowed == true && (job?.status == .failed || job?.status == .cancelled)
     }
@@ -45,9 +70,23 @@ struct Review: Codable, Identifiable {
         case "resume": return canResume
         case "retry": return canRetry
         case "reassess": return canReassess
+        case "compare":
+            guard canReassess, job.mode == .live, let names = action.assets,
+                  (2...8).contains(names.count), Set(names).count == names.count,
+                  job.revision == action.revision, hasRoomForWinner(in: Set(names)) else { return false }
+            return names.allSatisfy { name in
+                catalog[name]?.asset.kind == .photo &&
+                    job.decisions.contains { $0.id == name && !$0.locked }
+            }
         case "available":
             return canStartWork && job.assets.contains { $0.id == action.asset && !$0.available }
         case "lock", "unlock", "replace": return canCorrect
+        case "keep", "exclude":
+            guard canCorrect, job.revision == action.revision,
+                  let pick = job.decisions.first(where: { $0.id == action.asset }),
+                  !pick.locked, pick.pick == (action.action == "exclude") else { return false }
+            return pick.pick || catalog[pick.id]?.asset.kind == .video ||
+                job.picks.filter { catalog[$0.id]?.asset.kind != .video }.count < 9
         case "audio":
             guard let enabled = action.enabled, enabled != job.audio else { return false }
             return !enabled || (!withdrawalPending && job.status != .reviewing)

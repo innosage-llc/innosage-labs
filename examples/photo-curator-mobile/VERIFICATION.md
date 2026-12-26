@@ -38,8 +38,8 @@ bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)"
   with a nonzero exit, `dirty: true`, an unexpected revision or a result
   other than `local automation passed`. A partial `--core-only` run is for
   development. It omits the native app and v2.1 regression gate.
-- Read `summary.json`, the four comparison JSON files, `desktop-health.json`
-  and each `ios/<size>/` receipt, test count and four walkthrough captures.
+- Read `summary.json`, the five comparison JSON files, `desktop-health.json`
+  and each `ios/<size>/` receipt, test count and twelve walkthrough captures.
   Compare the revision with `git rev-parse HEAD`. Private Xcode result
   bundles stay in a separate sibling directory ending in `-private`. Keep
   them local. Review captures before sharing any evidence.
@@ -113,7 +113,65 @@ gate compares the first eleven by alias and checks total verified coverage.
 A script can reproduce these relations exactly. Judge live results by evidence
 and explanation, including any differences. Never require identical wording.
 
-## Development observations
+## Evidence regression and workbench checks
+
+Run `python -B -m unittest discover -s tests -p test_moonrise.py -v`.
+The public replay reconstructs the earlier response shape and cited IDs
+without retaining provider prose. The first run accepted the same pick on
+both focus orders, missed the new overview contract and sent the old model
+and effort. The new controls require a gap for a bare verdict and allow a
+framing decision directly. The fine comparison rejects a mislabeled overview,
+a single request, a changed crop or target, upscaled or substituted views,
+missing citations and duplicate selections. It exercises decline, expiry,
+budget exhaustion, locks, direct refusal and unavailable model access.
+
+Independent review found four false positives. A single enlarged preview,
+two nearest-neighbor enlargements and a reused detail with shifted subject
+boxes all passed after JPEG encoding. Re-encoding the reused detail also
+passed. The regression now checks the complete views before the subject
+boxes. The loopback HTTPS test checks the refusal before another SDK turn
+and verifies that export still references the previous decisions.
+
+Run `python -B -m unittest discover -s tests -p test_details.py -v` for
+the second review. Fractional crops and swapped details initially passed,
+while re-thumbnailing a real subject erased the lines. The new checks
+reject both interpolated crops and swaps, preserve genuine offset details
+and leave an explicit gap for perfectly aligned crops whose preview fields
+cannot distinguish the two sources. They also exercise a later batch
+failure after a successful reassessment and prevent historical or mixed
+attempts from inheriting the current model label.
+
+An additional control caught upscaled previews cropped with the phone's
+enclosing rectangle, inward rounding and truncation. The test uses both
+focus orders and one or two enlarged images. The backend recovery suite
+also checks the original strict v1 keys on an upload acknowledgment and
+the opt-in model and effort extension after restart.
+
+Run `python -B -m fixtures.focus` to check the model, effort and evidence
+at the final provider boundary. The synthetic control reaches the real
+App Server twice per order. Its scripted provider must observe the opposite
+winner on the reversed pair. Native XCTest runs its own pinned HTTPS
+comparison across decline, relaunch and approval in both orders. It uses the
+iOS encoder and these same offline responses. Neither establishes live agent
+behavior. See the [reviewer guide](backend/REVIEWER.md#what-a-citation-establishes).
+
+The phone follows the workbench’s Events, Similar, Time, Photos, Videos,
+alternatives, selection and export flows. Desktop preview opens already
+verified. For a view of work in progress, generate a fresh folder using
+the adjacent `hero_sample.build_hero_fixture` and run its `workspace.py
+--root <folder> curate --menu 1 --begin-first --visual-only --no-open`.
+Open the private workbench in the isolated session during preparation.
+Stop at the first review batch and close the session and local service.
+There is no need to submit decisions or contact a model. Compare the
+stage indicators with the phone’s queue, confirmed uploads and verified
+decisions. Check media, event and scene identity, lock and reload, feedback,
+audio permissions and export on both devices. The phone uses English labels,
+two columns and a bottom action bar, relative times, aliases and local
+playback. Phone feedback applies to unlocked choices. The desktop feedback
+inbox, transcript, destructive cleanup and automatic film tools are outside
+the example. Never count the desktop’s ignored sidecars as phone failures.
+
+## Historical development observations with GPT-5.4 mini at low effort
 
 These sample measurements are from local development runs, before merge.
 They vary by host, codec and execution time. See the linked issue for the
@@ -131,7 +189,7 @@ SDK attachment counts include resends.
 | HTTPS and SDK with scripted responses | 11 | 208,418 | 384,246 | 3,494 ms | 400 / 80 simulated |
 
 The burst and mixed token examples would cost USD 0.000276 and 0.000552
-at the [documented rates](backend/REVIEWER.md#isolation-limits-and-cost).
+at the former [GPT-5.4 mini rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini/).
 The scripted provider is local. These figures give no evidence of real
 provider judgment, billed usage or API compatibility. The optional
 [paid check](backend/REVIEWER.md#explicit-paid-synthetic-check) permits
@@ -147,7 +205,7 @@ detail count. No live call or physical device is included in the gate.
 - The [service checks](backend/README.md#verification-record) began with a
   missing module. They exposed early HTTP resets, stale evidence references
   and incomplete accounting for rejected verdicts.
-- The [reviewer](backend/REVIEWER.md#local-verification-record) initially
+- The [reviewer](backend/REVIEWER.md#historical-local-verification-with-gpt-54-mini-and-low-effort) initially
   failed to import. The first burst integration got HTTP 422 for JPEG comments
   preserved by Pillow. A fresh encoding now removes metadata and the
   fixture tests inspect the result. Unauthorized audio requested after

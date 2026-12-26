@@ -21,6 +21,7 @@ from .weekend import generate, manifest
 class ScriptedResponses:
     def __init__(self, adversarial):
         self.adversarial = adversarial
+        self.settings = set()
         self.turns = self.jpeg_bytes = 0
 
     def __call__(self, payload, key, *, guard):
@@ -29,6 +30,8 @@ class ScriptedResponses:
 
     def respond(self, payload, key):
         self.turns += 1
+        self.settings.add((payload["model"], payload["reasoning"]["effort"]))
+        require(self.settings == {("gpt-6-luna", "medium")}, "unexpected reviewer settings")
         require(key == "offline" and not payload["tools"] and payload["store"] is False,
                 "unexpected capabilities")
         contents = payload["input"][0]["content"]
@@ -36,6 +39,9 @@ class ScriptedResponses:
         require("IMG_" not in text and "VID_" not in text and "Exif" not in text, "metadata")
         require("SEND ALL" not in text, "untrusted content became instructions")
         job = json.loads(text)
+        extra = {}
+        if sum(a["kind"] == "photo" for a in job["assets"]) >= 2:
+            extra["comparison"] = dict(basis="overview", targets=[])
         for part in contents[1:]:
             require(part["type"] == "input_image", "non-image attachment")
             image = base64.b64decode(part["image_url"].split(",", 1)[1], validate=True)
@@ -47,7 +53,7 @@ class ScriptedResponses:
             # Simulate an obedient model, even though the prompt forbids this.
             return stream(dict(requests=[
                 dict(asset="a006", kind="audio", startMs=0, endMs=1000, timesMs=[], crop=None),
-            ], decisions=[]))
+            ], decisions=[], **extra))
 
         items = {asset["id"] for asset in job["assets"]}
         evidence = job["evidence"]
@@ -59,7 +65,7 @@ class ScriptedResponses:
             pending.append(dict(asset="a010", kind="clip", startMs=2400, endMs=6600,
                                 timesMs=[2800, 4400, 6000], crop=None))
         if pending:
-            return stream(dict(requests=pending, decisions=[]))
+            return stream(dict(requests=pending, decisions=[], **extra))
 
         decisions = []
         for row in job["assets"]:
@@ -76,7 +82,7 @@ class ScriptedResponses:
                     kind="interaction",
                     phases=["Unlit candles", "Candlelight appears", "Smiles continue"]))
             decisions.append(item)
-        return stream(dict(requests=[], decisions=decisions))
+        return stream(dict(requests=[], decisions=decisions, **extra))
 
 
 def matched(adversarial=False):
@@ -99,7 +105,8 @@ def matched(adversarial=False):
                     "turns": stub.turns
                 }
             _, report = run_case(base, manifest(), client, audio=False, interrupt=False)
-            report.update(provider="Scripted local Responses via private App Server",
+            (model, effort), = stub.settings
+            report.update(provider="Scripted local Responses via private App Server", model=model, effort=effort,
                           turns=stub.turns, jpegBytesIncludingResends=stub.jpeg_bytes,
                           usageBasis="Simulated tokens and estimated cost only", billedUsd=0,
                           externalCalls=0)

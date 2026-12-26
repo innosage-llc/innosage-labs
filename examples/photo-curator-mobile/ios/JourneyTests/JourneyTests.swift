@@ -12,10 +12,18 @@ final class JourneyTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let photo = XCTAttachment(screenshot: app.screenshot())
         photo.name = "Weekend-\(name)"
         photo.lifetime = .keepAlways
         add(photo)
+    }
+
+    private func segment(_ key: String) {
+        let button = app.segmentedControls.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH %@", key)).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), key)
+        button.tap()
     }
 
     func testWeekend() throws {
@@ -26,6 +34,8 @@ final class JourneyTests: XCTestCase {
         tap("approveHost")
         tap("lastWeekend")
         tap("startReview")
+        XCTAssertTrue(app.staticTexts["waiting"].waitForExistence(timeout: 10))
+        capture("05-analysis")
         tap("pauseReview")
         app.terminate()
         app.launch()
@@ -33,7 +43,13 @@ final class JourneyTests: XCTestCase {
         tap("resumeReview")
         XCTAssertTrue(app.staticTexts["complete"].waitForExistence(timeout: 120))
         capture("01-review")
-        tap("compareFirst")
+        tap("event-a001")
+        XCTAssertTrue(app.buttons["detail-a001"].waitForExistence(timeout: 8))
+        capture("06-event")
+        tap("allEvents")
+        segment("Similar")
+        capture("07-similar")
+        tap("detail-a001")
         capture("02-compare")
         tap("replaceFirst")
         tap("confirmReplacement")
@@ -47,10 +63,48 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(marker.waitForExistence(timeout: 20))
         XCTAssertEqual(marker.label, correction)
         capture("03-restored")
-        tap("playFirst")
+        segment("Time")
+        segment("Videos")
+        XCTAssertTrue(app.staticTexts["decision-a010"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["decision-a010"].label.contains("Keep"))
+        capture("08-videos")
+        tap("play-a010")
         XCTAssertTrue(app.descendants(matching: .any)["player"].waitForExistence(timeout: 15))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.1))
+        capture("09-player")
         tap("closePlayer")
-        tap("output")
+        tap("sound")
+        let audio = app.switches["audioConsent"].firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 5))
+        XCTAssertEqual(audio.value as? String, "0")
+        capture("10-sound")
+        audio.tap()
+        tap("allowAudio")
+        wait(for: [expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: audio)], timeout: 8)
+        audio.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: audio)], timeout: 8)
+        tap("closeSound")
+        tap("reassess")
+        let instructions = app.descendants(matching: .any)["instructions"].firstMatch
+        XCTAssertTrue(instructions.waitForExistence(timeout: 8))
+        instructions.tap()
+        instructions.typeText("Favor quiet moments")
+        capture("11-feedback")
+        tap("submitInstructions")
+        XCTAssertTrue(app.staticTexts["complete"].waitForExistence(timeout: 120))
+        XCTAssertEqual(marker.label, correction)
+        tap("curated")
+        XCTAssertTrue(app.buttons["detail-a002"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["detail-a004"].exists, "Quiet feedback should change the unlocked pick")
+        tap("select-a002")
+        capture("12-library")
+        let export = app.buttons["exportSelection"].firstMatch
+        XCTAssertTrue(export.label.contains("selected"))
+        tap("select-a002")
+        tap("toggle-a002")
+        XCTAssertEqual(export.label, "Export 1 selected")
+        tap("exportSelection")
+        XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 5))
         capture("04-export")
         tap("sharePicks")
         tap("confirmShare")
