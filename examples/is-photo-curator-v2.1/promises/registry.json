@@ -281,6 +281,26 @@
       "last_known_risk": "Future v3 slot writers must preserve unknown additive keys and bump schema_version cleanly."
     },
     {
+      "id": "PC-13",
+      "category": "interactive-workbench-ui",
+      "promise": "During active analysis the robot and action marker keep moving between real reports, even on narrow screens. The stage, count and clip follow evidence. Waiting stops motion and the status remains readable with motion off.",
+      "promise_zh": "分析进行中，即使计数暂时不变或屏幕较窄，机器人和当前动作旁的标记仍持续活动。阶段、计数与视频详情只反映实际报告，等待时停止动效，关闭动效也能读懂进度。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/activity.js",
+      "fixture": "hero-fixture",
+      "tier": "tier2-ui",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests/test_v2_analysis_motion.cjs",
+      "negative_gates": [
+        "motion_stops_between_reports",
+        "fresh_media_held_or_old_generation_accepted",
+        "unreported_frames_counts_or_seek",
+        "motion_during_wait_pause_dialog_or_reduced_motion"
+      ],
+      "doc_evidence": ["docs/product-promises.md", "tests/README.md"],
+      "status": "implemented",
+      "last_known_risk": "The Hero fixture exercises Chrome with synthetic progress and real local media. Native Windows verification remains a release check."
+    },
+    {
       "id": "PC-12",
       "category": "live-agent-eval",
       "promise": "Opt-in live-LLM evaluations against the Hero Fixture and ported visual/video editorial slices confirm real assistant runs adhere to curation-v3 rubric quality and pass every Python gate without human intervention.",

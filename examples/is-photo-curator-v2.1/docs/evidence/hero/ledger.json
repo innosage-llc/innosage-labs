@@ -6,8 +6,8 @@
     "hero_sample_sha256": "592c691fb5b865427f1c42acdfb4f07b7a59fe5b152fd212d2b531e3f1ee3574",
     "hero_generator_sha256": "1c91dc09af002c86abb5251e3ebeca77e8ca3803bca39c082db344bcc4362ce9",
     "hero_transcript_sha256": "c0df967a3d17c013ebeb219851c89dc45a93630a9ba2bb562dbebf9ed1bc3b90",
-    "runtime_sha256": "60ba21e45b30ae6717e7da6bd5b38647b84116ee761b646f00a922d7acd10ad2",
-    "promise_registry_sha256": "19d98941ebdee8b464a3c7e7610803946b3ff214abfcb54a235e4d5c58594e04"
+    "runtime_sha256": "a33bcc8357e02134fa6e34daf33541251fa4e0af2ffa83c9372ffbf64e70c69c",
+    "promise_registry_sha256": "455a5291a17ea1ca1be9b8da478b65daeba05c5b781c6ad662dee4aa206913f6"
   },
   "artifacts": [
     {

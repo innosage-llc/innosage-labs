@@ -76,7 +76,7 @@ class PromiseContractsTest(unittest.TestCase):
                     script_path = EXAMPLE_DIR / entry['positive_check']
                     self.assertTrue(script_path.is_file(), f'Missing check script for {entry["id"]}: {entry["positive_check"]}')
 
-        for expected_id in ('PC-G01', 'PC-G02', 'PC-G03', 'PC-01', 'PC-04', 'PC-05', 'PC-06', 'PC-07', 'PC-08', 'PC-09', 'PC-10', 'PC-11'):
+        for expected_id in ('PC-G01', 'PC-G02', 'PC-G03', 'PC-01', 'PC-04', 'PC-05', 'PC-06', 'PC-07', 'PC-08', 'PC-09', 'PC-10', 'PC-11', 'PC-13'):
             self.assertIn(expected_id, seen_ids)
 
         journeys = json.loads((PROMISES_DIR / 'journeys.json').read_text(encoding='utf-8'))
@@ -84,7 +84,12 @@ class PromiseContractsTest(unittest.TestCase):
         self.assertEqual(journeys['product'], 'is-photo-curator-v2.1')
         node_ids = [n['id'] for n in journeys['nodes']]
         self.assertEqual(node_ids, ['local-prep', 'guided-batches', 'editorial-rubric', 'python-gates'])
+        motion = next(entry for entry in promises if entry['id'] == 'PC-13')
+        self.assertEqual((motion['tier'], motion['status'], motion['positive_check']),
+                         ('tier2-ui', 'implemented', 'tests/test_v2_analysis_motion.cjs'))
         for node in journeys['nodes']:
+            if node['id'] in ('local-prep', 'guided-batches'):
+                self.assertIn('PC-13', node['promises'])
             self.assertTrue(node['label'].strip() and node['label_zh'].strip())
             for pid in node['promises']:
                 self.assertIn(pid, seen_ids, f'Journey node {node["id"]} references unknown promise {pid}')

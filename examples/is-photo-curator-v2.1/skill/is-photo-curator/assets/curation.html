@@ -92,14 +92,16 @@ body{background:#f6f9f7;color:#192e23}
    if(disconnected)window.pcDiagnostics.record('restored');
    disconnected=false;
    const review=s.status==='review', checking=s.status==='checking';
-   const age=Math.max(0,Math.floor(s.now-((review||checking?
-     s.review_contact??s.operation_at??s.clip?.changed:null)??s.updated)));
+   const joining=s.status==='preparing'&&s.pipeline;
+   const report=review||checking?s.review_contact??s.operation_at??s.clip?.changed:
+     joining?s.media_updated:null;
+   const age=Math.max(0,Math.floor(s.now-(report??s.updated)));
    const checks=review&&s.claim?.requirement==='finish'&&s.photo_checks;
    const quiet=review&&!checks&&!s.working?.length&&!s.begun;
    const unclaimed=quiet&&!s.claim;
    const transitioning=quiet&&Boolean(s.submitted&&s.claim&&age<25);
    const waitingQuiet=quiet&&!transitioning;
-   const stale=age>=120;
+   const stale=age>=120||Boolean(joining&&(!s.media_updated||s.media_status!=='running'));
    const interrupted=s.status==='preparing'&&s.interrupted===true;
    const waiting=interrupted||((review||checking)&&age>=120);
    const first=unclaimed&&!s.submitted&&!s.claimed&&!s.rows.photos?.done&&!s.rows.videos?.done;
@@ -123,7 +125,8 @@ body{background:#f6f9f7;color:#192e23}
    if(review)for(const [key,name] of Object.entries({photos:'照片',live_review:'实况',video:'视频',events:'事件计划'})){
      if(left[key])parts.push(name+'待复核 '+left[key]);
    }
-   if(s.media_status==='running')parts.push('本机同步准备视频与声音');
+   if(review&&s.media_status==='running'&&s.now-s.media_updated<120)
+     parts.push(s.audio?'本机同步准备视频与声音':'本机同步准备视频画面');
    ref('pc-batch').hidden=!parts.length;
    ref('pc-batch').textContent=parts.join(' · ');
    const elapsed=age<60?age+' 秒':Math.floor(age/60)+' 分 '+age%60+' 秒';
@@ -137,7 +140,8 @@ body{background:#f6f9f7;color:#192e23}
    if(!waiting)ref('pc-copy').textContent='复制继续选片指令';
    const checkLabel=!checks?'':stale?'核对进度暂未更新':waiting?'等待下一次核对报告':
      checks.groups_done<checks.groups?'核对相似照片':checks.edges_done<checks.edges?'核对场景分界':'核对完成，等待提交';
-   return {quiet,transitioning,waitingQuiet,stale,checkLabel,checks,recovery,message};
+   return {quiet,transitioning,waitingQuiet,stale,checkLabel,checks,recovery,message,
+     reportAge:joining&&!s.media_updated?undefined:age};
 
  }
  // The launcher owns this inventory. Follow it without creating a review
@@ -171,12 +175,15 @@ body{background:#f6f9f7;color:#192e23}
  }
 
  function draw(s){
-  const {transitioning,waitingQuiet,stale:expired,checkLabel,checks,recovery,message}=attention(s);
+  const {transitioning,waitingQuiet,stale:expired,checkLabel,checks,recovery,message,reportAge}=attention(s);
   const c=s.counts||{}, r=s.rows, rows=Object.values(r), known=c.photos!==undefined;
   const complete=s.status==='ready',hold=['blocked','paused'].includes(s.status);
-  const stale=!hold&&!complete&&expired;
+  const joined=s.status==='preparing'&&s.pipeline&&s.media_status==='done'&&!recovery;
+  const checksDone=checks&&checks.groups_done>=checks.groups&&checks.edges_done>=checks.edges;
+  const quiet=waitingQuiet||checksDone||joined;
+  const stale=!hold&&!complete&&!joined&&expired;
   const pendingLabel=transitioning?'已提交上一批 · 正在衔接下一批':s.claim?'已领取任务 · 等待复核报告':
-    s.submitted||r.photos?.done||r.videos?.done?'等待下一批复核':'素材已准备好，等待 AI 开始复核';
+    s.submitted||r.photos?.done||r.videos?.done?'等待下一批复核':s.pipeline?'照片已就绪，等待 AI 复核':'素材已准备好，等待 AI 开始复核';
   if(['all','photos','videos'].includes(s.scope)&&(!s.desk||s.desk==='unified'||s.desk==='events')&&!activity&&window.eventActivity){
     const panel=ref('prep').querySelector('.panel');
     const details=make('details','ac-details','');
@@ -202,8 +209,8 @@ body{background:#f6f9f7;color:#192e23}
     list.push(li);
   }
   const selection=(row,n)=>busy(row)&&waitingQuiet?'等待复核':busy(row)?row.done<n?'筛选中 '+row.done+' / '+n:'正在核对':'';
-  const checkingLive=reading&&busy(audio)&&live&&videoWork===clips&&liveWork<live;
-  const checkingVideo=reading&&busy(audio)&&videoWork<clips;
+  const checkingLive=reading&&busy(audio)&&live&&(s.part?.name==='photos'||videoWork===clips);
+  const checkingVideo=reading&&busy(audio)&&!checkingLive;
   const saved=r.photos?.done===c.photos;
   line('照片',c.photos,'张',r.photos,checkingLive?'分析实况 '+liveWork+' / '+live:selection(r.photos,c.photos),
        saved?'已有建议':'',r.scan?.status==='error');
@@ -211,37 +218,44 @@ body{background:#f6f9f7;color:#192e23}
        selection(r.videos,clips),reading&&finished(r.preview)?'预览已就绪':'',r.preview?.status==='error');
   if(r.events)line('事件分组',1,'',r.events,busy(r.events)?waitingQuiet?'等待复核':'分组中':'');
   ref('folder').textContent=s.folder;
-  const title=recovery||checkLabel|| (transitioning?'正在整理你的回忆':waitingQuiet?pendingLabel:stale?'等待进度更新':complete?'筛选完成':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
-     !known?'正在读取文件夹':busy(r.events)?'正在整理事件分组':checkingLive?'正在分析实况照片':
-     checkingVideo?'正在分析视频':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选');
   const sound=s.audio&&(checkingVideo||checkingLive);
-  const mode=recovery?'hold':waitingQuiet?'idle':hold||stale?'hold':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
-    busy(r.events)||s.status==='checking'||complete?'group':busy(r.videos)?'film':'inspect';
-  const row=reading?[r.scan,r.poster,r.preview,audio].find(busy):null;
-  const label=recovery?message:checkLabel?checkLabel:transitioning||waitingQuiet?pendingLabel:hold?'已保留进度，请回到对话继续':stale?'等待下一批进度更新':
-    busy(r.preview)?'正在生成视频预览':sound?'正在分析画面和原声':busy(r.poster)?'正在生成视频封面':
+  const unknownMedia=reading&&s.pipeline&&!s.media_status;
+  const row=reading&&!unknownMedia?[audio,r.preview,r.poster,r.scan].find(busy):null;
+  const preparing=checkingLive?'正在分析实况照片':checkingVideo?(sound?'正在分析画面和原声':'正在分析视频画面'):
+    busy(r.preview)?'正在生成视频预览':busy(r.poster)?'正在生成视频封面':
+    busy(r.scan)||!known?'正在读取文件夹':'正在准备分析';
+  const title=recovery||checkLabel||(transitioning?'正在整理你的回忆':waitingQuiet?pendingLabel:joined?'准备完成，等待衔接':
+    stale?'等待进度更新':complete?'筛选完成':s.status==='blocked'?'筛选受阻':hold?'筛选已暂停':s.status==='checking'?'正在核对结果':
+    reading?preparing:busy(r.events)?'正在整理事件分组':busy(r.videos)?'正在筛选视频':busy(r.photos)?'正在筛选照片':'正在筛选');
+  const mode=recovery||hold||stale||complete?'hold':quiet?'idle':reading?(sound?'sound':busy(r.preview)||checkingVideo?'film':'discover'):
+    busy(r.events)||s.status==='checking'?'group':busy(r.videos)?'film':'inspect';
+  const label=recovery?message:checkLabel?checkLabel:transitioning||waitingQuiet?pendingLabel:hold?'已保留进度，请回到对话继续':
+    reading&&s.media_status==='interrupted'?'本机准备已中断，等待核对':stale?(reading?'等待本机准备进度更新':'等待下一批进度更新'):reading||complete||s.status==='checking'?title:
     busy(r.photos)&&r.photos.done===c.photos?'正在核对相似照片和场景':title;
-  const clip=!recovery&&(reading||s.status==='review')?s.clip:null;
+  const clip=!recovery&&!quiet&&(reading||s.status==='review')?s.clip:null;
   const reviewing=s.status==='review'&&clip?.stage==='review'&&s.working?.includes(clip.id);
   const waitingForClip=activity?.progress(reading&&!recovery?s.inspecting:null,label,{
-    mode,clip,now:s.now,title:recovery||checkLabel||(s.status==='paused'?'分析已暂停':waitingQuiet?'等待 AI 复核':undefined),photo:s.status==='review'?s.photo:null,
-    requirement:s.claim?.requirement,
-    working:!recovery&&s.status==='review'&&(!stale||clip)?s.working:[],
-    done:checks?checks.groups_done+checks.edges_done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),total:checks?checks.groups+checks.edges:row?row.total:(c.photos||0)+clips,
-    prefix:checks?'分组与分界':row?row.label:'已核对',stale});
+    mode,clip,now:s.now,title:recovery||checkLabel||(s.status==='paused'?'分析已暂停':waitingQuiet?'等待 AI 复核':
+      complete||joined||hold?title:reading&&!stale?(busy(r.scan)||busy(r.poster)?'正在读取素材':'正在准备预览与线索'):undefined),
+    photo:s.status==='review'?s.photo:null,
+    requirement:s.claim?.requirement,reportAge:!complete&&!hold?reportAge:undefined,
+    working:!recovery&&!quiet&&s.status==='review'&&(!stale||clip)?s.working:[],
+    done:checks?checks.groups_done+checks.edges_done:row?row.done:(r.photos?.done||0)+(r.videos?.done||0),
+    total:unknownMedia?0:checks?checks.groups+checks.edges:row?row.total:(c.photos||0)+clips,
+    prefix:checks?'分组与分界':row&&row===audio&&!s.audio?'画面线索':row?row.label:'已核对',stale});
   ref('phase').textContent=title;
   document.title=title+' · '+s.folder+' · InnoSage';
   ref('steps').replaceChildren(...list);
   if(activity&&s.timing&&window.curationTiming){
     const host=ref('prep').querySelector('.pc-times');
-    window.curationTiming(host,s,stale||waitingForClip,waitingQuiet);
+    window.curationTiming(host,s,stale||waitingForClip||Boolean(recovery),quiet);
     ref('prep').querySelector('.ac-details').hidden=true;
     host.after(ref('totals'));
   }
   const extras=[[c.screenshots,' 张截图'],[c.screen,' 条录屏'],[c.uncertain,' 项待确认']]
     .filter(([v])=>v).map(([v,t])=>v+t);
   ref('totals').textContent=extras.length?'单独列出 '+extras.join('、'):'';
-  const active=rows.find(row=>busy(row)&&row.done<row.total);
+  const active=reading?row:[r.photos,r.videos,r.events].find(row=>busy(row)&&row.done<row.total);
   // One estimate per type. A 3-second Live Photo must not count as a full-length recording.
   const remaining=active&&active===audio?s.part?.until:active?.until;
   const eta=remaining-s.now;
@@ -262,8 +276,9 @@ body{background:#f6f9f7;color:#192e23}
   const why=checks?'为什么要做这一步：二次核对相似照片分组与相邻场景分界，防止连拍被拆散或不同场景误合。':
     busy(r.events)?'为什么要做这一步：核对日期、地点与场景分界，避免把同一活动拆碎，同时把截图留在「其他」。':
     s.status==='checking'?'为什么要做这一步：本机程序正在核验全部项目无遗漏，通过后再开放编辑。':
+    checkingLive?'为什么要做这一步：比对实况照片动态瞬间，原件始终保持原样。':
+    checkingVideo||reading&&busy(r.preview)?'为什么要做这一步：在本机准备视频画面'+(sound?'和原声线索':'')+'，原件始终保持原样。':
     reading?'为什么要做这一步：先在本地扫描指纹、配对实况并生成缩略图（零 Token），绝不改动原件。':
-    checkingLive?'为什么要做这一步：比对实况照片动态瞬间与本机原声线索，原件始终保持原样。':
     busy(r.videos)||checkingVideo?'为什么要做这一步：高光需核验前后变化三帧，对白保留完整句子，无声静景不会被误删。':
     busy(r.photos)?'为什么要做这一步：按编号拼图逐张比对清晰度、表情与同场景连拍，避免漏看或误删。':'';
   if(ref('why-note'))ref('why-note').textContent=why;

@@ -98,7 +98,7 @@ async function launchBrowser(playwright) {
   }
 }
 
-async function main() {
+async function withHero(check) {
   const { captureDir } = parseArgs(process.argv.slice(2));
   const playwright = resolvePlaywright();
 
@@ -137,6 +137,21 @@ async function main() {
     serverPid = info.pid || null;
 
     browser = await launchBrowser(playwright);
+    await check({ browser, info, captureDir });
+  } finally {
+    process.removeListener('SIGINT', onSigInt);
+    process.removeListener('SIGTERM', onSigTerm);
+    if (browser) {
+      try { await browser.close(); } catch {}
+    }
+    cleanupSync();
+  }
+}
+
+module.exports = { withHero };
+
+if (require.main === module) {
+  withHero(async ({ browser, info, captureDir }) => {
     const context = await browser.newContext({
       viewport: { width: 1280, height: 900 },
       deviceScaleFactor: 1,
@@ -260,17 +275,8 @@ async function main() {
       privacy_clean: true,
       captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png'] : [],
     }, null, 2));
-  } finally {
-    process.removeListener('SIGINT', onSigInt);
-    process.removeListener('SIGTERM', onSigTerm);
-    if (browser) {
-      try { await browser.close(); } catch {}
-    }
-    cleanupSync();
-  }
+  }).catch(err => {
+    console.error(err && err.stack ? err.stack : String(err));
+    process.exit(1);
+  });
 }
-
-main().catch(err => {
-  console.error(err && err.stack ? err.stack : String(err));
-  process.exit(1);
-});

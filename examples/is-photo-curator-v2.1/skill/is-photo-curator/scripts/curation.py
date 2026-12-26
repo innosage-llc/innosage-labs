@@ -216,7 +216,8 @@ def inspect(s, final=False):
         left = pending_photos(photos)
         if not left:
             raise ValueError('请用 curation-step 跟进本轮媒体准备。')
-        step(s,'photos',len(photos)-len(left),len(photos),'running','同步准备视频与声音')
+        step(s,'photos',len(photos)-len(left),len(photos),'running',
+             '同步准备视频与声音' if s.get('audio') else '同步准备视频画面')
         pending = dict(photos=left, media=True)
         s['status']='review'
         control.record_requirements(s,pending,False)
@@ -449,7 +450,40 @@ def pending_photos(photos):
 def media_status(s):
     path = context._safe(HERE/'media-warm.json')
     result = journal.load(path) if path.is_file() else {}
-    return result if result.get('generation') == s.get('pipeline') else {}
+    return result if s.get('pipeline') and result.get('generation') == s['pipeline'] else {}
+
+
+def project_progress(s):
+    """Decorate a freshly loaded snapshot only. Never publish this view."""
+    joining = s.get('status') == 'preparing'
+    if joining and (s.get('pipeline') or time.time()-s.get('updated', time.time()) >= 30):
+        # The foreground owner must still be present, even if a detached
+        # decoder is writing. Never replace its timestamps or timing ledger.
+        owner = control.follow(HERE, expected=s['run'])
+        s['interrupted'] = not owner.get('worker_busy')
+    if not s.get('pipeline') or s.get('status') not in ('preparing', 'review'):
+        return
+    media = media_status(s)
+    s['media_status'] = media.get('status')
+    s['media_updated'] = media.get('updated')
+    s['rows'].update(media.get('rows', {}))
+    if joining:
+        for key in ('clip', 'inspecting', 'part'):
+            s.pop(key, None)
+        if media.get('status') == 'running' and not s.get('interrupted'):
+            for key in ('clip', 'inspecting', 'part'):
+                if key in media:
+                    s[key] = media[key]
+
+
+def clip_reporter(state, notify):
+    def detail(sample):
+        prior = state.get('clip', {})
+        state.update(clip=sample, inspecting=sample['id'])
+        # Announce transitions immediately, even when the next clock tick
+        # takes minutes. Coalesce position and thumbnail updates.
+        notify(state, any(sample.get(k) != prior.get(k) for k in ('id', 'stage', 'part')))
+    return detail
 
 
 def warm(generation):
@@ -460,16 +494,21 @@ def warm(generation):
             return
         start = time.time()
         sound_start = None
+        last_counts = None
         def notify(state, force=True, status='running'):
-            nonlocal sound_start
+            nonlocal sound_start, last_counts
             if state['rows'].get('sound',{}).get('status')=='running' and sound_start is None:
                 sound_start = time.time()
-            if not force and time.time()-state.get('updated',0)<.5:
-                return
-            state['updated'] = time.time()
             rows = {k:v for k,v in state['rows'].items() if k in ('preview','sound')}
+            counts = tuple(row.get('done') for row in rows.values())
+            if not force and counts == last_counts and time.time()-state.get('updated',0)<.5:
+                return
+            last_counts = counts
+            state['updated'] = time.time()
+            detail = {k:state[k] for k in ('clip', 'inspecting', 'part') if k in state and status == 'running'}
             context._write(context._safe(HERE/'media-warm.json'),
                            dict(generation=generation, started=start, updated=state['updated'], status=status, rows=rows,
+                                **detail,
                                 preview_s=max(0,(sound_start or state['updated'])-start),
                                 sound_s=max(0,state['updated']-(sound_start or state['updated']))))
         notify(s)
@@ -478,7 +517,8 @@ def warm(generation):
             view = vr.mixed_view(data)
             photos, clips, targets, pairs, _ = plan(s,data,view)
             checkpoint(s)
-            prepare_media(s, data, view, False, clips, targets, pairs, notify)
+            with vp.observe(clip_reporter(s, notify) if live_progress(s) else None):
+                prepare_media(s, data, view, False, clips, targets, pairs, notify)
             notify(s, status='done')
         except Exception:
             notify(s, status='interrupted')
@@ -1128,14 +1168,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
         if command=='curate':
             if not no_open and live_progress(s):
                 webbrowser.open(url+'?curating='+s['run'])
-            def detail(sample):
-                prior = s.get('clip', {})
-                s.update(clip=sample, inspecting=sample['id'])
-                # Announce a transition immediately, even if it has no further
-                # callbacks for minutes. Coalesce clock ticks and frame updates.
-                publish(s, sample['id']!=prior.get('id') or sample['stage']!=prior.get('stage')
-                        or sample.get('part')!=prior.get('part'))
-            with vp.observe(detail if live_progress(s) else None):
+            with vp.observe(clip_reporter(s, publish) if live_progress(s) else None):
                 pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
             if resume and not pending:
                 with operations.exclusive(HERE, wait=True):
