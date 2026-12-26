@@ -1,0 +1,341 @@
+"""No real library, enabled agent host or AI session is used by these tests."""
+import argparse
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+import urllib.request
+
+SKILL = Path(__file__).resolve().parents[1] / 'skill' / 'is-photo-curator'
+
+
+class FreshReview(unittest.TestCase):
+    def setUp(self):
+        old = set(sys.modules)
+        sys.path.insert(0, str(SKILL / 'scripts'))
+
+        def restore():
+            sys.path.pop(0)
+            for name in set(sys.modules) - old:
+                if Path(getattr(sys.modules[name], '__file__', '') or '').parent == SKILL / 'scripts':
+                    sys.modules.pop(name, None)
+        self.addCleanup(restore)
+        import workspace, fresh_review
+        self.w, self.f = workspace, fresh_review
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.package = base / SKILL.name
+        shutil.copytree(SKILL, self.package, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        self.install()
+        self.root = base / '测试 album'
+        self.rt = workspace.slot_dir(self.root)
+        for name in ('previews', workspace.SHARED_ASSETS):
+            (self.rt / name).mkdir(parents=True)
+        workspace.ensure_storage_metadata(self.root)
+        self.original = self.root / 'original.jpg'
+        self.original.write_bytes(b'placeholder')
+        self.scan = self.rt / workspace.STATE_FILENAME
+        self.before = self.rt / 'review-before.json'
+        self.scan.write_text(json.dumps(dict(roots=[str(self.root)], status='adjusting', items=[])))
+        self.before.write_text('{"unwanted": true}')
+        self.progress = self.rt / 'curation-progress.json'
+        self.progress.write_text(json.dumps(dict(run='old', status='ready', audio=True, submitted=11)))
+        self.help = fresh_review.Handoff()
+        env = mock.patch.dict(os.environ, PC_INSTALLED_SKILL=str(self.package), PC_REVIEWER_ID='issuer',
+                              ORCA_CLI_COMMAND='', CODEX_THREAD_ID='')
+        env.start()
+        self.addCleanup(env.stop)
+
+    def install(self, revision='a'):
+        files = sorted((p.relative_to(self.package).as_posix(), p.read_bytes())
+                       for p in self.package.rglob('*') if p.is_file() and p.name != self.f.RECEIPT)
+        listing = b''.join(('./%s\0%s\n' % (k, self.f._blob(v))).encode() for k, v in files)
+        (self.package / self.f.RECEIPT).write_bytes((revision * 40 + '\n' + self.f._blob(listing) + '\n').encode())
+
+    def request(self, op, **fields):
+        with mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False):
+            return self.help.handle(self.rt, dict(op=op, action='fresh', **fields))
+
+    def confirm(self):
+        response = self.request('confirm', token=self.request('preview')['token'])
+        self.assertEqual(response['phase'], 'waiting')
+        self.assertFalse(response['automatic'])
+        tickets = [re.search(r'--fresh-request ([0-9a-f]{64})', text)[1] for text in response['prompts']]
+        self.assertEqual(tickets[0], tickets[1])
+        self.assertIn(json.dumps(str(self.root), ensure_ascii=False), response['prompts'][0])
+        self.assertIn(json.dumps(str(self.package), ensure_ascii=False), response['prompts'][1])
+        return dict(ticket=tickets[0], reviewer='another', package=str(self.package),
+                    build=self.f.installed(self.package))
+
+    def test_deferred_one_use_bound_to_install_folder_and_reviewer(self):
+        before = [p.read_bytes() for p in (self.scan, self.before, self.progress)]
+        args = self.confirm()
+        for invalid in (dict(ticket='0' * 64), dict(package='another'),
+                        dict(reviewer=self.f.control.reviewer({'run': args['ticket']}))):
+            with self.assertRaises(ValueError):
+                self.request('claim', **dict(args, **invalid))
+        self.assertEqual([p.read_bytes() for p in (self.scan, self.before, self.progress)], before)
+        self.request('claim', **args)
+        with self.assertRaises(ValueError):
+            self.request('claim', **args)
+        args = self.confirm()
+        with mock.patch.object(self.f, 'TTL', -1), self.assertRaises(ValueError):
+            self.request('claim', **args)
+        with mock.patch.object(sys, 'argv', ['workspace', '--root', str(self.root.parent / 'missing'),
+                                           'curate', '--menu', '1', '--fresh-request', args['ticket']]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.w.main(), 1)
+        self.assertFalse((self.root.parent / 'missing').exists())
+
+    def test_changes_busy_locks_and_unverified_package_fail_closed(self):
+        token = self.request('preview')['token']
+        for name in ('startup', 'curation', *self.f.LOCKS):
+            with self.subTest(name=name), self.f.file_lock(self.rt / (name + '.lock')), \
+                    self.assertRaises(BlockingIOError):
+                self.request('confirm', token=token)
+        self.original.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            self.request('confirm', token=token)
+        args = self.confirm()
+        self.scan.write_text(self.scan.read_text().replace('"items": []', '"items": [1]'))
+        with self.assertRaises(ValueError):
+            self.request('claim', **args)
+        args = self.confirm()
+        (self.package / 'references/video-review.md').write_bytes(b'new criteria\n')
+        with self.assertRaisesRegex(ValueError, 'installation'):
+            self.request('claim', **args)
+        self.install('b')
+        with self.assertRaises(ValueError):
+            self.request('claim', **args)
+        self.assertNotEqual(self.f.installed(self.package), args['build'])
+        (self.package / 'scripts/workspace.py').write_bytes(b'changed\n')
+        self.install('c')
+        with self.assertRaisesRegex(ValueError, 'installation'):
+            self.request('preview')
+        self.assertTrue(self.before.is_file())
+
+    def test_wrong_slot_folder_and_unsafe_derivative_are_rejected(self):
+        meta = self.rt / 'storage.json'
+        saved = meta.read_bytes()
+        meta.write_text(json.dumps(dict(json.loads(saved), writer_version='2.0')))
+        with self.assertRaises(ValueError):
+            self.request('preview')
+        meta.write_bytes(saved)
+        data = self.scan.read_bytes()
+        self.scan.write_text(json.dumps(dict(json.loads(data), roots=[str(self.root.parent)])))
+        with self.assertRaises(ValueError):
+            self.request('preview')
+        self.scan.write_bytes(data)
+        try:
+            (self.rt / 'event-map.json').symlink_to(self.original)
+        except OSError:
+            self.skipTest('Symlink creation unavailable')
+        with self.assertRaises(ValueError):
+            self.request('preview')
+        self.assertEqual(self.original.read_bytes(), b'placeholder')
+
+    def test_explicit_audio_only_and_revocation_invalidates_consent(self):
+        self.progress.write_text('{"run":"old","status":"paused","audio":true}')
+        self.assertFalse(self.request('preview')['audio'])
+        pref = self.rt / 'audio-preference.json'
+        pref.write_text('{"enabled":true}')
+        self.assertTrue(self.request('preview')['audio'])
+        args = self.confirm()
+        pref.write_text('{"enabled":false}')
+        with self.assertRaises(ValueError):
+            self.request('claim', **args)
+        self.assertFalse(self.request('preview')['audio'])
+        self.assertFalse(self.request('claim', **self.confirm())['scope']['audio'])
+
+    def test_host_is_fixed_and_launch_failure_offers_the_same_ticket(self):
+        env = dict(ORCA_CLI_COMMAND=sys.executable, ORCA_AGENT_SESSION_ID='local', CODEX_THREAD_ID='old')
+        match = mock.Mock(stdout=json.dumps(dict(result=dict(worktree=dict(path=str(self.root))))))
+        other = mock.Mock(stdout=json.dumps(dict(result=dict(worktree=dict(path=str(self.root.parent))))))
+        with mock.patch.dict(os.environ, env), mock.patch.object(self.f.subprocess, 'run') as run:
+            run.side_effect = [other, match, match, OSError(), match, match, mock.Mock()]
+            self.assertFalse(self.request('preview')['automatic'])
+            for succeeds in (False, True):
+                preview = self.request('preview')
+                self.assertTrue(preview['automatic'])
+                response = self.request('confirm', token=preview['token'], command='ignored')
+                self.assertEqual(response['automatic'], succeeds)
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[:-1], [sys.executable, 'agent', 'launch', '--environment', 'local',
+                                           '--worktree', 'path:' + str(self.root), '--agent', 'codex',
+                                           '--surface', 'chat', '--focus', '--json', '--prompt'])
+                self.assertIn(re.search(r'--fresh-request [a-f0-9]+', cmd[-1])[0], response['prompts'][0])
+                with self.assertRaises(ValueError):
+                    self.request('confirm', token=preview['token'])
+        self.assertTrue(self.before.is_file())
+
+    def test_start_failure_never_clears_and_foreign_helpers_cannot_write(self):
+        args = self.confirm()
+        grant = dict(self.request('claim', **args), build=args['build'], package=args['package'])
+        old = self.scan.read_bytes()
+        with mock.patch.object(self.w, 'PACKAGE', self.package), \
+                mock.patch.object(self.f, 'redeem', return_value=grant), \
+                mock.patch.object(self.w, 'idle_upgrade'), \
+                mock.patch.object(subprocess, 'Popen', side_effect=OSError('failed to start')), \
+                self.assertRaisesRegex(OSError, 'failed to start'):
+            self.w.start(self.rt, False, fresh=dict(ticket=args['ticket']))
+        self.assertEqual(self.scan.read_bytes(), old)
+        self.assertTrue(self.before.is_file())
+        state = dict(status='ready', fresh_build=args['build'], run='new', review_owner='someone')
+        with self.assertRaises(ValueError):
+            self.f.authorize_helper(argparse.Namespace(command='apply-review'), state)
+
+    def test_clear_removes_only_review_artifacts_and_can_finish_after_interruption(self):
+        cache = 'video-preview/' + '0' * 64 + '/'
+        remove = [self.before, self.rt / 'event-map.json', self.rt / cache / 'analysis.json',
+                  self.rt / cache / 'segments.json', self.rt / 'video-grids/index.json']
+        preserve = [self.rt / 'cleanup-history.json', self.rt / 'journal.json', self.rt / 'library-exports/a.json',
+                    self.rt / 'video-grids/owner.txt', self.rt.parent / 'v2/scan-v5.json',
+                    self.root / '.photo-curator-v2/scan-v5.json']
+        for path in remove + preserve:
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text('{"old": true}')
+        args = self.confirm()
+        grant = dict(self.request('claim', **args), build=args['build'], package=args['package'])
+        state = dict(run='new', status='preparing')
+        def publish(s):
+            self.progress.write_text(json.dumps(s))
+
+        with mock.patch.object(self.f, 'WINDOWS', False), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'ready', return_value=False), self.assertRaises(ValueError):
+            self.f.begin(self.rt, grant, state, publish)
+        self.assertEqual(json.loads(self.progress.read_text())['run'], 'old')
+        self.assertTrue(all(p.is_file() for p in remove))
+        with mock.patch.object(self.f, 'WINDOWS', False), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'ready', return_value=True), \
+                mock.patch.object(Path, 'unlink', side_effect=OSError('interruption')), \
+                self.assertRaisesRegex(OSError, 'interruption'):
+            self.f.begin(self.rt, grant, state, publish)
+        self.assertTrue(json.loads(self.progress.read_text())['clearing'])
+        self.f.begin(self.rt, None, json.loads(self.progress.read_text()), publish)
+        self.assertFalse(any(p.exists() for p in remove))
+        self.assertTrue(all(json.loads(p.read_text()) == {'old': True} for p in preserve))
+        self.assertEqual(self.original.read_bytes(), b'placeholder')
+        self.assertEqual(json.loads(self.scan.read_text())['items'], [])
+        saved = json.loads(self.progress.read_text())
+        self.assertEqual(saved['run'], 'new')
+        self.assertTrue(saved['independent_review'])
+        self.assertNotIn('clearing', saved)
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native media helpers')
+    def test_current_installed_build_restarts_review_and_verifies_a_skipped_photo(self):
+        from test_v2_workbench import write_synthetic_jpeg
+        self.scan.unlink()
+        write_synthetic_jpeg(self.original, width=480, height=320, seed=1)
+        self.w.deploy(self.rt)
+        self.w.ensure_inventory(self.rt)
+        old = json.loads(self.scan.read_text(encoding='utf-8'))
+        old['items'][0].update(kind='screenshot', user_hold=True, user_modified=True, selection=False,
+                               recommendation=False, reason='OLD', analysis_unavailable=True)
+        old.update(analysis_complete=True, feedback_threads=[{'id': 'OLD'}])
+        self.scan.write_text(json.dumps(old))
+        (self.rt / 'event-map.json').write_text('{"old":true}')
+        pref = self.rt / 'audio-preference.json'
+        pref.write_text('{"enabled":true}')
+        server = subprocess.Popen([sys.executable, '-B', 'app_v2.py', '--no-open'], cwd=self.rt,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def stop():
+            if server.poll() is None:
+                server.terminate()
+            server.wait(timeout=10)
+            # Retire only this fixture's replacement service, even if a batch assertion failed.
+            try:
+                url = self.w.service_address(self.rt)
+                with urllib.request.urlopen(url + 'health', timeout=2) as response:
+                    health = json.load(response)
+            except (ValueError, OSError):
+                return
+            self.assertEqual(health['workspace'], str(self.root))
+            (self.rt / 'upgrade.request').write_text(health['upgrade_key'])
+            for _ in range(100):
+                try:
+                    with self.w.file_lock(self.rt / f'server-v{self.w.APP_PROTOCOL}.lock'):
+                        return
+                except BlockingIOError:
+                    time.sleep(.1)
+            self.fail('Synthetic server did not retire')
+        self.addCleanup(stop)
+        for _ in range(100):
+            url = self.w.service_url(self.rt)
+            if url:
+                break
+            time.sleep(.1)
+        self.assertTrue(url)
+
+        def request(op, **kwargs):
+            data = json.dumps(dict(op=op, action='fresh', **kwargs)).encode()
+            req = urllib.request.Request(url + 'review-help', data=data,
+                                         headers={'Origin': url.rsplit('/', 2)[0], 'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return json.load(response)
+
+        def run(*args, reject=False):
+            job = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
+                                  '--root', str(self.root), *args, '--no-open'], capture_output=True,
+                                 encoding='utf-8', timeout=120)
+            self.assertEqual(job.returncode == 0, not reject, job.stderr)
+            return None if reject else json.loads(job.stdout)
+
+        preview = request('preview')
+        guide = self.package / 'references/editorial-rubric.md'
+        guide.write_bytes(guide.read_bytes() + b'\nNew highlight rules\n')
+        self.install('b')
+        pending = request('confirm', token=preview['token'])
+        ticket = re.search(r'--fresh-request ([a-f0-9]+)', pending['prompts'][0])[1]
+        args = ('curate', '--menu', '1', '--begin-first', '--fresh-request', ticket)
+        run(*args, reject=True)  # same chat
+        self.assertTrue(self.before.exists())
+        os.environ['PC_REVIEWER_ID'] = 'new-chat'
+        work = run(*args)
+        self.assertTrue(work['independent_review'])
+        self.assertEqual(work['fresh_build'], self.f.installed(self.package))
+        self.assertEqual(work['task']['number'], 1)
+        self.assertEqual(work['begin']['numbers'], [1])
+        self.assertNotEqual(url, self.w.service_address(self.rt))
+        self.assertTrue(json.loads(self.progress.read_text())['audio'])
+        self.assertFalse(self.before.exists())
+        self.assertNotIn('OLD', self.scan.read_text(encoding='utf-8'))
+        run(*args, reject=True)
+        run_id = work['run']
+        self.assertNotEqual(run_id, 'old')
+        self.assertEqual(run('curation-step', '--run', 'old', '--begin')['status'], 'changed')
+        payload = self.root.parent / 'decision.json'
+        for _ in range(5):
+            if work['completed']:
+                break
+            task = work['begin']
+            args = ['curation-submit', '--run', run_id, '--batch', str(work['task']['number'])]
+            if task['requirement'] != 'finish':
+                if task['requirement'] == 'photos':
+                    decision = dict(decisions=[dict(numbers=[1], keep=True, reason='Blue study')])
+                    payload.write_text(json.dumps(decision))
+                    run(*args, str(payload), reject=True)  # missing review token
+                else:
+                    self.assertEqual(task['requirement'], 'events')
+                    decision = dict(events=[dict(title='Study', summary='One swatch', idea='Color',
+                                                 scenes=[dict(title='Blue', numbers=[1], advice='Primary swatch')])])
+                payload.write_text(json.dumps(dict(decision, review_token=task['review_token'])))
+                args.append(str(payload))
+            work = run(*args, '--begin-next')
+        self.assertTrue(work['completed'] and work['may_finish'])
+        self.assertEqual(work['verification']['pending_count'], 0)
+        self.assertEqual(work['verification']['run'], run_id)
+        self.assertFalse(self.before.exists())

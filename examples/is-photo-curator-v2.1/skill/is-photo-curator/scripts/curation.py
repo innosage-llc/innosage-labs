@@ -13,6 +13,7 @@ import webbrowser
 
 import event_desk as events
 import journal
+import fresh_review
 import operations
 import video_context as context
 import video_review as vr
@@ -204,6 +205,11 @@ def inspect(s, final=False):
     data = journal.load(vr.PHOTO_STATE) if vr.PHOTO_STATE.is_file() else {}
     if data and (data['status'] not in vr.EDITABLE or data.get('errors') or data.get('current_round')):
         raise ValueError('请先处理未完成的整理或扫描错误。')
+    if final and s.get('fresh_build'):
+        files, errors = workflow.scan.inventory_paths([workspace_root(HERE)])
+        if (errors or {str(p) for _, p in files} != {i['path'] for i in data['items']}
+                or not all(vr.source_current(i) for i in data['items'])):
+            raise ValueError('素材清单已改变，请用选项 1 核对本轮进度。')
     view = vr.read()
     if not data and (view.get('status')!='review' or view.get('round')):
         raise ValueError('无法读取本轮选片记录。')
@@ -812,6 +818,10 @@ def resume_review(s, no_open):
         s['independent_review'] = True
     same = (prior.get('desk','unified') in ('unified', 'events') and s['desk'] in ('unified', 'events')
             and prior.get('scope') == s['scope'] and prior.get('audio') == s['audio'])
+    if prior.get('fresh_build') and prior['status'] != 'ready':
+        if not same:
+            raise ValueError('本轮声音范围已改变，请检查文件夹设置。')
+        s['fresh_build'] = prior['fresh_build']
     if same:
         run = prior['run']
         if not isinstance(run, str) or not run.isascii() or not run.isalnum():
@@ -937,6 +947,16 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
             if (HERE/'review-transition.json').exists():
                 raise ValueError('上次重置中断，请在帮助中恢复。')
             prior = load()
+            grant = os.environ.pop('PC_FRESH_START', None)
+            if grant:
+                if command != 'curate' or resume or expected:
+                    raise ValueError(fresh_review.CHANGED)
+                return locked_run(command, scope, audio, no_open, pause, fresh=json.loads(grant))
+            if prior.get('clearing'):
+                if command != 'curate' or not resume or (expected and expected != prior['run']):
+                    raise ValueError('请先用选项 1 接续本轮从头分析。')
+                control.authorize(prior, expected and os.environ.get('PC_TAKE_OVER') == '1')
+                fresh_review.begin(HERE, None, prior, publish)
             if expected and expected!=prior.get('run'):
                 print(json.dumps(dict(status='changed', completed=False, may_finish=False,
                                       next_action=dict(type='check_workspace'))))
@@ -1095,7 +1115,7 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
         return 0
 
 
-def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None):
+def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,review_step=None,focus=None,criterion=None,resume=False,accepted=None,fresh=None):
     if command=='curate':
         now=time.time()
         root = workspace_root(HERE)
@@ -1107,6 +1127,9 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                started=now, rows={}, counts={}, folder=root.name,
                skill_revision=os.environ.get('PC_SKILL_REVISION'))
         step(s,'scan',0,0,'running')
+        if fresh:
+            s['review_owner'] = control.reviewer(s)
+            fresh_review.begin(HERE, fresh, s, publish)
         with operations.exclusive(HERE, wait=True):
             if resume:
                 if resume_review(s,no_open):
@@ -1170,7 +1193,7 @@ def locked_run(command,scope,audio,no_open,pause,desk='unified',working=None,rev
                 webbrowser.open(url+'?curating='+s['run'])
             with vp.observe(clip_reporter(s, publish) if live_progress(s) else None):
                 pending=prepare(s, None if no_open else lambda route:webbrowser.open(url+route))
-            if resume and not pending:
+            if (resume or fresh) and not pending:
                 with operations.exclusive(HERE, wait=True):
                     pending=inspect(s,final=True)
         else:

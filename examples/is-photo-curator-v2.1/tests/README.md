@@ -6,6 +6,8 @@ Run from `examples/is-photo-curator-v2.1/`:
 python3 -B -m unittest discover -s tests -v
 ```
 
+Run `python3 -B -m unittest discover -s tests -p test_fresh_review.py -v` to check the single-use Help handoff with disposable installations, media and review state. The host-launch test uses a test double. No model session is created.
+
 ## Recovery acceptance
 
 Run the full suite on macOS and Windows. The continuation tests use generated media and temporary workspaces. The mixed test joins local preparation with photo review, reopens a claim, migrates a legacy scope and submits photo, finish, video and event judgments through a verified handoff. Separate fixtures exercise Live Photo cue limits, identical retries, competing reviewers, historical timing correction and grid drift.
