@@ -40,6 +40,14 @@ def more(kind="detail"):
 
 
 class ReviewerTests(unittest.TestCase):
+    def test_describe_sound_limits_without_claiming_silence(self):
+        state = batch("video")
+        for reason in ("This take is silent", "There is silence.", "She sings a song."):
+            with self.assertRaises(RuntimeError):
+                self.run_reply(state, [dict(decision("r2"), reason=reason)])
+        for reason in ("Listen to the sound locally to check.", "No audio was provided."):
+            self.run_reply(state, [dict(decision("r2"), reason=reason)])
+
     def test_missing_key_never_reuses_an_account(self):
         with patch.dict("os.environ", {}, clear=True), self.assertRaisesRegex(RuntimeError, "key"):
             reviewer.review(**batch())
@@ -225,7 +233,7 @@ class AppServerTests(unittest.TestCase):
                    stream(dict(decisions=[decision("r1", "r2")], requests=[]))]
         seen = []
 
-        def synthetic(payload, key):
+        def synthetic(payload, key, *, guard):
             seen.append(payload)
             return replies[len(seen) - 1]
 
@@ -301,7 +309,7 @@ class PairedReviewTests(HTTPS):
 
         requests = []
 
-        def respond(payload, key):
+        def respond(payload, key, *, guard):
             content = payload["input"][0]["content"]
             manifest = json.loads(content[0]["text"])["evidence"]
             requests.append([e["kind"] for e in manifest])

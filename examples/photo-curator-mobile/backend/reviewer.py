@@ -1,11 +1,12 @@
 """Live v1 reviewer. Only call after reserving a paid attempt in durable state."""
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import time
 
 from .review_support import answer
 from .review_support.evidence import prepare
-from .review_support.transport import OUTPUT_LIMIT, run_turn
+from .review_support.transport import OUTPUT_LIMIT, RejectedResponse, run_turn
 
 SKILL = Path(__file__).with_name("review_support") / "SKILL.md"
 # GPT-5.4 mini, standard service USD per million tokens. See REVIEWER.md.
@@ -30,7 +31,7 @@ class ReviewError(RuntimeError):
         self.usage = usage
 
 
-def review(*, assets, evidence, instruction, previous, remaining):
+def review(*, assets, evidence, instruction, previous, remaining, guard=nullcontext):
     """Review one authorized batch in a new thread, without retries or fallback."""
     started = time.monotonic_ns()
     key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -43,8 +44,14 @@ def review(*, assets, evidence, instruction, previous, remaining):
     except Exception:
         raise ReviewError("Invalid or incomplete review evidence") from None
     try:
-        raw, received, cached, generated = run_turn(spec, key)
+        raw, received, cached, generated = run_turn(spec, key, guard=guard)
         usage = _usage(received, cached, generated, started)
+    except RejectedResponse as rejected:
+        try:
+            usage = _usage(*rejected.counts, started)
+        except (TypeError, ValueError):
+            usage = None
+        raise ReviewError("Rejected provider response", usage) from None
     except Exception:
         raise ReviewError("Codex unavailable or incomplete. Usage may be unknown.") from None
     try:

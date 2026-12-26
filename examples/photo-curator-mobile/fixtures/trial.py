@@ -209,8 +209,8 @@ def run_case(base, rows, client, *, audio, interrupt):
     require(totals["detail"] and totals["clip"] and bool(totals["audio"]) == audio, "missing evidence")
     result = compare(job["decisions"])
     require(not result["differentPhotos"] and result["burstComparisons"] == 2, "burst mismatch")
-    require(result["videoCoverage"] == sorted(BASELINE["videos"]), "brief or quiet clip missing")
-    require(result["eventCount"] == len(BASELINE["events"]), "event mismatch")
+    require(result["videoPicks"] == sorted(BASELINE["videos"]), "brief or quiet clip missing")
+    require(result["eventMembers"] == BASELINE["events"], "event membership mismatch")
     start, end = result["timedPicks"]["a010"]
     require(start <= BASELINE["speechMs"][0] and end >= BASELINE["speechMs"][1], "cut off greeting")
     report = client.call("GET", path + "/export")

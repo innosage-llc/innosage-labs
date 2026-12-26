@@ -48,6 +48,8 @@ class Contract(unittest.TestCase):
             lambda j: j["decisions"][1].update(asset="a001"),
             lambda j: j["decisions"][1].update(evidence=["r001"]),
             lambda j: j["decisions"][1].update(endMs=3000),
+            lambda j: j["decisions"][1].update(startMs=1234, endMs=1235),
+            lambda j: j["assets"][0].update(kind="live", durationMs=1000),
             lambda j: j["decisions"][0].update(quality=["invented"]),
             lambda j: j["decisions"][0].update(reason=""),
         ):

@@ -23,7 +23,11 @@ class ScriptedResponses:
         self.adversarial = adversarial
         self.turns = self.jpeg_bytes = 0
 
-    def __call__(self, payload, key):
+    def __call__(self, payload, key, *, guard):
+        with guard():
+            return self.respond(payload, key)
+
+    def respond(self, payload, key):
         self.turns += 1
         require(key == "offline" and not payload["tools"] and payload["store"] is False,
                 "unexpected capabilities")

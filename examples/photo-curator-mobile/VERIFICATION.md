@@ -159,3 +159,15 @@ detail count. No live call or physical device is included in the gate.
 - An unregistered example failed the Labs scope check. The new route runs
   the full command. Missing or mismatched native receipts, empty test suites
   and skipped desktop promises fail the gate.
+- The 480-pixel portrait initially had an identical preview and detail
+  on iPhone. The app now requests a 320-pixel preview, keeping up to
+  1,280 pixels for authorized detail. The [comparison capture](walkthrough/02-compare.png)
+  shows both sizes. The [restored review](walkthrough/03-restored.png)
+  shows the replacement after relaunch.
+- Independent review found that withdrawing consent during SDK startup
+  could still allow the pending upload. The regression pauses before
+  dispatch and verifies zero new provider submissions after cancellation,
+  deletion, revocation, expiry or audio withdrawal. Other regressions
+  cover stale retries, exhausted reassessment, frame budgets, usage on
+  refusal, sound claims, missing Live Photo motion, unsupported clip times
+  and changes to event membership.

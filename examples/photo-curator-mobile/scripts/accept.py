@@ -123,7 +123,9 @@ def compare_phone(receipt, expected):
           and counts["detail"] == 1 and counts["clip"] >= 2 and not counts.get("audio"),
           "incomplete phone evidence")
     matched = set(baseline["matched"])
+    groups = sorted(sorted(matched.intersection(group)) for group in receipt["eventMembers"])
     check(sorted(matched.intersection(receipt["photos"])) == baseline["photoPicks"]
+          and groups == baseline["events"]
           and len(receipt["photos"]) <= 9
           and sorted(matched.intersection(receipt["videos"])) == sorted(baseline["videos"])
           and receipt["eventCount"] == len(baseline["events"])

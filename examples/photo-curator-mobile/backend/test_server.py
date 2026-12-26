@@ -110,6 +110,8 @@ class HTTPS(unittest.TestCase):
         return self.call("POST", "/v1/jobs", body)
 
     def action(self, name, code=200, **fields):
+        if name == "retry" and "revision" not in fields:
+            fields["revision"] = self.call("GET", self.path)["revision"]
         return self.call("POST", self.path + "/action", {"action": name, **fields}, code=code)
 
     def submit(self, request, data=None, code=200):

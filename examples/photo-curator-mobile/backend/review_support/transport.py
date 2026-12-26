@@ -1,5 +1,6 @@
 """Bounded transport between the private App Server and OpenAI Responses."""
 
+from contextlib import contextmanager, nullcontext
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,14 +21,19 @@ MAX_REQUEST = 48 * 1024 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024
 
 
-def _send(payload, key):
+def _send(payload, key, *, guard=nullcontext):
     """The sole provider call. No redirects, environment proxies or automatic retries."""
     connection = http.client.HTTPSConnection("api.openai.com", timeout=55)
     try:
-        connection.request(
-            "POST", "/v1/responses", json.dumps(payload).encode(),
-            {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-        )
+        body = json.dumps(payload).encode()
+        connection.connect()
+        connection.sock.settimeout(10)
+        with guard():
+            connection.request(
+                "POST", "/v1/responses", body,
+                {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+            )
+        connection.sock.settimeout(55)
         response = connection.getresponse()
         if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
             raise RuntimeError("OpenAI refused the request")
@@ -107,16 +113,44 @@ def _messages(raw):
     return bytes(accepted)
 
 
+class RejectedResponse(RuntimeError):
+    def __init__(self, counts):
+        super().__init__("Rejected provider response")
+        self.counts = counts
+
+
+def _completed_counts(raw):
+    # An explicit refusal has no valid verdict, but may include final usage.
+    # Never relay its text or accept conflicting / partial totals.
+    events = [json.loads(line[5:]) for line in raw.splitlines()
+              if line.startswith(b"data:") and line[5:].strip() != b"[DONE]"]
+    completed, = [e["response"] for e in events if e["type"] == "response.completed"]
+    if completed["status"] != "completed" or events[-1]["type"] != "response.completed":
+        return None
+    usage = completed["usage"]
+    return (usage["input_tokens"], usage["input_tokens_details"]["cached_tokens"],
+            usage["output_tokens"])
+
+
 class _Gate(ThreadingHTTPServer):
     """One authenticated call per turn. Only the parent holds the real key."""
 
-    def __init__(self, spec, key):
+    def __init__(self, spec, key, guard=nullcontext):
         super().__init__(("127.0.0.1", 0), _Responses)
         self.job = dict(spec, model=MODEL, capability=secrets.token_hex(32), port=self.server_port)
         self.key = key
+        self.guard = guard
+        self.rejected_counts = None
         self.used = False
         self.lock = threading.Lock()
         self.expired = threading.Event()
+
+    @contextmanager
+    def permission(self):
+        with self.guard():
+            if self.expired.is_set():
+                raise ValueError("Expired review")
+            yield
 
     def claim(self, auth):
         with self.lock:
@@ -147,9 +181,16 @@ class _Responses(BaseHTTPRequestHandler):
         try:
             request = json.loads(self.rfile.read(size))
             payload = _payload(gate.job, request)
-            if gate.expired.is_set():
-                raise ValueError("Expired review")
-            body = _messages(_send(payload, gate.key))
+            # No contact after a withdrawal during preparation. Recheck under
+            # the same lock at the actual socket write after the TLS handshake.
+            with gate.permission():
+                pass
+            raw = _send(payload, gate.key, guard=gate.permission)
+            try:
+                body = _messages(raw)
+            except Exception:
+                gate.rejected_counts = _completed_counts(raw)
+                raise
         except Exception:
             self.send_error(400)
             return
@@ -171,13 +212,13 @@ def _command(port):
     return argv
 
 
-def run_turn(spec, key):
+def run_turn(spec, key, *, guard=nullcontext):
     """A clean process is necessary because CodexConfig.env overlays os.environ."""
     if any(Path("/etc/codex", name).exists()
            for name in ("config.toml", "managed_config.toml", "requirements.toml")):
         raise RuntimeError("Use an isolated host without managed Codex settings")
     with tempfile.TemporaryDirectory(prefix="curator-") as root, \
-            _Gate(spec, key) as gate:
+            _Gate(spec, key, guard) as gate:
         # All non-loopback proxy requests fail locally. API egress belongs to _send.
         env = dict(HOME=root, CODEX_HOME=root, TMPDIR=root, PATH="/usr/bin:/bin",
                    NO_PROXY="127.0.0.1", ALL_PROXY=f"http://127.0.0.1:{gate.server_port}")
@@ -194,6 +235,8 @@ def run_turn(spec, key):
                 except BaseException:
                     os.killpg(process.pid, signal.SIGKILL)
                     raise
+                if gate.rejected_counts is not None:
+                    raise RejectedResponse(gate.rejected_counts)
                 if process.returncode or not gate.used:
                     raise RuntimeError("Codex review failed")
                 return json.loads(output)

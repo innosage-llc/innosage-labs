@@ -12,6 +12,9 @@ from PIL import Image
 
 MAX_BODY = 5 * 1024 * 1024
 MAX_IMAGE = 512 * 1024
+# In a full eight-item batch, reserve space for every possible clip, detail
+# and sound request before accepting even the first upload (see test_recovery).
+MAX_SAMPLE = 192 * 1024
 QUALITY = {"blur", "exposure", "composition", "expression", "occlusion", "framing"}
 SENSITIVE = re.compile(
     r"\b(?:https?|file|ftp)://|\b(?:authorization\s*:|bearer\s+\S+|sk-[A-Za-z0-9_-]{12,})"
@@ -20,7 +23,7 @@ SENSITIVE = re.compile(
 )
 USAGE = {"input": 0, "output": 0, "usd": 0, "elapsedMs": 0}
 ACTIONS = {
-    "cancel": (), "resume": (), "retry": (), "lock": ("asset",), "unlock": ("asset",),
+    "cancel": (), "resume": (), "retry": ("revision",), "lock": ("asset",), "unlock": ("asset",),
     "replace": ("asset", "other"), "available": ("asset",), "audio": ("enabled",),
     "reassess": ("instruction",),
 }
@@ -119,6 +122,8 @@ def validate_action(body):
             alias(body[key])
     if name == "audio":
         require(type(body["enabled"]) is bool)
+    if name == "retry":
+        integer(body["revision"])
     if name == "reassess":
         text(body["instruction"], 500)
     return name
@@ -187,6 +192,8 @@ def decode_upload(request, values):
         if request["kind"] == "audio":
             require(len(data) == 32 * (request["endMs"] - request["startMs"]), 422)
         else:
+            if request["kind"] != "detail":
+                require(len(data) <= MAX_SAMPLE, 413)
             _jpeg(data, 1280 if request["kind"] == "detail" else 512)
         parts.append(data)
     return parts
@@ -277,11 +284,15 @@ def check_review(result, assets, evidence, remaining):
         if not any(r["kind"] == "audio" for r in local):
             # The text policy is deliberately conservative. Structured evidence
             # authorization is enforced independently, before any provider call.
+            text_only = re.sub(
+                r"\b(?:no (?:sound|audio) (?:was |is )?(?:provided|supplied|available)|"
+                r"listen to (?:the )?(?:sound|audio) locally)\b", "",
+                " ".join(d[k] for k in ("event", "scene", "reason")), flags=re.I)
             require(not re.search(
-                r"\b(audio|sound|speech|heard|hear|audible|voice|voices|spoken|speaking|"
+                r"\b(audio|sound|speech|heard|hear|audible|voice|voices|spoken|speaking|silent|silence|"
                 r"whispers?|sings?|singing|music|soundtrack|laughter|cheers?)\b|"
-                r"听到|声音|語音|语音|音频|音樂|音乐|说话|歌声|笑声",
-                " ".join(d[k] for k in ("event", "scene", "reason")), re.I))
+                r"听到|声音|語音|语音|音频|音樂|音乐|说话|歌声|笑声|无声|無聲|静音",
+                text_only, re.I))
         if start or end:
             require(a["kind"] == "video" and d["pick"] and start < end)
             require(any(len({t for t in r["timesMs"] if start <= t < end}) >= 3

@@ -32,6 +32,63 @@ def more(kind="detail", **changes):
 
 
 class Recovery(HTTPS):
+    def test_request_smaller_images_before_reserving_a_paid_attempt(self):
+        from io import BytesIO
+        from PIL import Image
+        from backend import protocol
+        from backend.jobs import BATCH
+        from backend.review_support.evidence import MAX_BYTES
+        import random
+
+        buffer = BytesIO()
+        image = Image.frombytes("RGB", (512, 512), random.Random(379).randbytes(512 * 512 * 3))
+        image.save(buffer, format="JPEG", quality=95)
+        large = buffer.getvalue()
+        self.assertTrue(192 * 1024 < len(large) <= protocol.MAX_IMAGE)
+        self.use(final)
+        body = job()
+        body["assets"] = body["assets"][5:6]
+        state = self.create(body)
+        request = state["requests"][0]
+        self.submit(request, [large] * len(request["timesMs"]), code=413)
+        self.assertEqual(self.call("GET", self.path), state)
+        completed, _ = self.finish(state)
+        self.assertEqual(completed["usage"]["input"], 50)
+        # Worst case per Live Photo: cover, five frames, nine clip samples,
+        # one detail and six seconds of PCM. Even this fits a full batch.
+        self.assertLessEqual(BATCH * (15 * protocol.MAX_SAMPLE + protocol.MAX_IMAGE + 6 * 32000),
+                             MAX_BYTES)
+
+    def test_retry_consumes_failed_revision_once(self):
+        def failed(**_):
+            raise ReviewError("Rejected", USAGE)
+
+        self.use(failed)
+        state, _ = self.finish(self.create(job(count=1)))
+        failed_at = state["revision"]
+        url = self.path + "/action"
+        self.call("POST", url, {"action": "retry"}, code=400)
+        approved = {"action": "retry", "revision": failed_at}
+        failed_again, _ = self.finish(self.call("POST", url, approved))
+        self.assertEqual(failed_again["usage"]["input"], 100)
+        self.call("POST", url, approved, code=409)
+        self.assertEqual(self.call("GET", self.path), failed_again)
+
+    def test_cancel_exhausted_reassessment_keeps_verified_decisions_editable(self):
+        self.use(final)
+        original, _ = self.finish(self.create(job(count=2)))
+        self.review = lambda **_: None
+        self.restart()
+        self.finish(self.action("reassess", instruction="Keep only portraits"))
+        for _ in range(2):
+            failed, _ = self.finish(self.action("retry"))
+            self.assertEqual(failed["status"], "failed")
+        cancelled = self.action("cancel")
+        self.assertEqual(cancelled["decisions"], original["decisions"])
+        self.assertEqual(cancelled["status"], "complete")
+        self.assertIn("stopped", cancelled["message"])
+        self.assertTrue(self.action("lock", asset="a001")["decisions"][0]["locked"])
+
     def use(self, reviewer):
         self.mode, self.review = "live", reviewer
         self.restart()

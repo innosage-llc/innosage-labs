@@ -41,7 +41,11 @@ class Stub:
         self.evidence = evidence
         self.calls = 0
 
-    def __call__(self, payload, key):
+    def __call__(self, payload, key, *, guard):
+        with guard():
+            return self.respond(payload)
+
+    def respond(self, payload):
         self.calls += 1
         parts = payload["input"][0]["content"]
         images = [base64.b64decode(p["image_url"].split(",", 1)[1], validate=True)

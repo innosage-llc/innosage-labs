@@ -12,6 +12,8 @@ class Acceptance(unittest.TestCase):
                        highlights={"a010": [2400, 6600], "a006": [0, 2200], "a011": [0, 0]},
                        provider="Offline replay", destination="127.0.0.1", pinFailures=0, usageUSD=0,
                        receivedBytes=8000, postedBytes=8000, audioBytes=0, originals=0,
+                       eventMembers=[["a001", "a002", "a003", "a004", "a005", "a006"],
+                                     ["a007"], ["a008", "a009", "a010", "a011"]],
                        counts={"preview": 8, "frames": 4, "clip": 2, "detail": 1})
         self.assertEqual(compare_phone(receipt, 11)["matched"], 11)
         for mutate in (
@@ -24,6 +26,7 @@ class Acceptance(unittest.TestCase):
             lambda r: r.update(originals=1),
             lambda r: r.update(audioBytes=1),
             lambda r: r.update(eventCount=2),
+            lambda r: r["eventMembers"][1].append(r["eventMembers"][0].pop(1)),
             lambda r: r["videos"].pop(),
             lambda r: r["photos"].append("a002"),
             lambda r: r["highlights"].update(a010=[4600, 6600]),

@@ -73,7 +73,7 @@ expiry, deletion and durable attempt limits. Stop it with Ctrl-C.
 ## Review contract and evidence
 
 [reviewer.review](reviewer.py) accepts keyword-only `assets`, `evidence`,
-`instruction`, `previous` and `remaining`. The service first persists an attempt
+`instruction`, `previous`, `remaining` and a server-side `guard`. The service first persists an attempt
 and passes 1–8 available assets in order. Each carries the internal
 `audioEnabled` flag. Evidence is a list of accepted [v1](../contracts/README.md)
 requests with IDs and ordered `data` arrays of bytes. A still requires its
@@ -137,6 +137,11 @@ before adopting a highlight.
   withdraw a request already sent. OpenAI's [data controls](https://developers.openai.com/api/docs/guides/your-data)
   describe separate abuse-monitoring retention, generally up to 30 days,
   with policy and account exceptions.
+- The server rechecks device scope, attempt identity, consent and evidence
+  expiry after SDK preparation and again before writing the provider request.
+  The final write and changes to consent are serialized. A cancellation that
+  arrives during an upload cannot recall it. The server discards stale replies.
+  A retry names the exact failed revision the owner approved.
 - Each turn accepts at most 28 MiB of decoded evidence and 160 images. The
   SDK process deadline is 90 seconds, with at most one provider POST and
   8,192 output tokens. [Job limits](jobs.py) allow two follow-up rounds,

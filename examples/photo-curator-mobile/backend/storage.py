@@ -1,6 +1,7 @@
 """Local storage and transactions. A single process owns each private state directory."""
 
 import fcntl
+from functools import partial
 import hashlib
 import json
 import os
@@ -205,6 +206,17 @@ class Ledger:
             return job
         return None
 
+    @contextmanager
+    def _permission(self, key, correlation, audio):
+        # Serialize the actual wire upload with cancel/delete/revoke/expiry.
+        # Never hold this lock across SDK startup, DNS, TLS or model inference.
+        with self.lock:
+            self.authorize(key[0])
+            current = self._active(key, correlation)
+            require(current and not self.closing and current.view["status"] == "reviewing"
+                    and current.view["audio"] == audio and current.work["due"] > self.clock(), 409)
+            yield
+
     def _dispatch(self, key, correlation):
         self.sweep()
         with self.lock:
@@ -213,7 +225,8 @@ class Ledger:
                 return
             params = self._params(key, job)
         try:
-            result = self.review(**params)
+            guard = partial(self._permission, key, correlation, job.view["audio"])
+            result = self.review(**params, guard=guard)
         except Exception as exc:
             # A rejected answer may still have consumed a measured provider turn.
             # Route its usage through the same validator as a successful answer.

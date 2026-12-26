@@ -208,11 +208,20 @@ class Job:
         status = self.view["status"]
         if name == "cancel":
             require(status in ("waiting", "reviewing", "failed"), 409)
+            if self.work["instruction"]:
+                # Old decisions remain verified while replacements are pending.
+                # Even exhausted paid retries must not lock out local corrections.
+                restored = "complete" if len(self.decisions) == len(self.assets) else "partial"
+                self.interrupt(restored, "Reassessment stopped. Retained verified choices.")
+                self.work.update(instruction="", todo=[], plan=[], needsRetry=False)
+                return
             message = "Cancelled. Temporary media removed."
             if self.work["current"] or self.work["needsRetry"]:
                 message += " Use explicit retry to continue."
             self.interrupt("cancelled", message)
         elif name in ("resume", "retry"):
+            if name == "retry":
+                require(body["revision"] == self.view["revision"], 409)
             require(self.can_attempt(), 429)
             if name == "resume":
                 require(status == "cancelled" and not self.work["needsRetry"], 409)

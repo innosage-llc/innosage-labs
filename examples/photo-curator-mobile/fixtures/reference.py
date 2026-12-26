@@ -33,19 +33,26 @@ def validate_completion(job, receipts=None):
         asset = assets[d["asset"]]
         require(asset["available"] and d["reason"].strip() and d["scene"].strip()
                 and d["event"].strip() and set(d["quality"]) <= QUALITY, "missing judgment")
-        require(bool(d["evidence"]), "no evidence")
+        require(d["evidence"] and len(set(d["evidence"])) == len(d["evidence"]), "no unique evidence")
         start, end = d["startMs"], d["endMs"]
-        require(start == end == 0 or 0 <= start < end <= asset["durationMs"], "invalid range")
+        require(start == end == 0 or (asset["kind"] == "video" and d["pick"]
+                                     and 0 <= start < end <= asset["durationMs"]), "invalid range")
         if asset["kind"] != "video":
             picks += int(d["pick"])
         if receipts is not None:
             sources = [receipts.get(key, {}) for key in d["evidence"]]
             require(all(s.get("asset") == d["asset"] for s in sources), "misattribution")
-            if asset["kind"] == "video":
-                times = {t for s in sources if s["kind"] in ("frames", "clip") for t in s["timesMs"]}
-                require(len(times) >= 3, "insufficient frames")
-            else:
+            require(set(d["evidence"]) == {key for key, entry in receipts.items()
+                                            if entry["asset"] == d["asset"]}, "omitted evidence")
+            if asset["kind"] != "video":
                 require(any(s["kind"] == "preview" for s in sources), "missing still")
+            if asset["kind"] != "photo":
+                require(any(s["kind"] == "frames" and len(set(s["timesMs"])) >= 3 for s in sources),
+                        "missing motion")
+                if end:
+                    require(any(len({t for t in s["timesMs"] if start <= t < end}) >= 3
+                                for s in sources if s["kind"] in ("frames", "clip")),
+                            "unobserved range")
     require(picks <= 9, "too many photo picks")
 
 
@@ -58,11 +65,14 @@ def compare(decisions):
     burst = [c for c in BASELINE["comparisons"]
              if {c["peer"], c["winner"]} <= matches]
     events = {rows[a]["event"] for a in matches}
+    groups = sorted(sorted(a for a in matches if rows[a]["event"] == event) for event in events)
     return {
         "matched": len(matches),
         "photoPicks": sorted(proposed),
         "differentPhotos": sorted(proposed ^ (set(BASELINE["photoPicks"]) & photos)),
         "eventCount": len(events),
+        "eventMembers": groups,
+        "videoPicks": sorted(a for a in matches & set(BASELINE["videos"]) if rows[a]["pick"]),
         "burstComparisons": sum(c["winner"] in proposed and c["peer"] not in proposed
                                 and c["tag"] in rows[c["peer"]]["quality"] for c in burst),
         "videoCoverage": sorted(matches & set(BASELINE["videos"])),

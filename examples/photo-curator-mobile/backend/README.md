@@ -110,7 +110,7 @@ highlight needs at least three distinct observed frames within its range.
 | Phone disconnects | Fetch the job. Continue with its pending requests. Poll while reviewing. |
 | Server exits during a paid attempt | The persisted attempt becomes failed on restart. Inspect usage before an explicit retry. No automatic replay occurs. |
 | Invalid result, timeout or missing provider | Verified batches and choices survive. Measured usage from rejected verdicts counts. If billing is uncertain the message warns that displayed totals can be low. |
-| Cancel | Removes temporary media and invalidates outstanding results. Resume reissues the unfinished batch's evidence requests. A potentially billed interruption requires explicit retry. |
+| Cancel | Removes temporary media and invalidates outstanding results. Resume reissues the unfinished batch's evidence requests. A potentially billed interruption requires explicit retry. Cancelling a reassessment restores the verified selection for editing, even after exhausting retries. |
 | Disable audio | Discards pending and stored audio from the active batch. An in-flight review becomes failed. Previously transferred bytes remain counted. |
 | Lock, replace or reassess | A replacement locks both choices. Reassessment requests new evidence for unlocked decisions only. Repeating the same instruction without a change returns 409. |
 
@@ -121,7 +121,9 @@ highlight needs at least three distinct observed frames within its range.
   at most 64 live attempts, three per step and two rounds of follow-up requests
   per batch. Reservations are persisted before dispatch. These are attempt
   limits. Use provider controls to bound spending across jobs.
-- The server accepts up to 5 MiB of JSON per request and 512 KiB per JPEG.
+- The server accepts up to 5 MiB of JSON per request, 192 KiB per preview or
+  frame and 512 KiB per detail. Oversize samples leave their requests open
+  for a smaller encoding. The worst-case batch stays within the SDK budget.
   JPEG markers, dimensions, decode and frame counts are checked. Clip
   and mono PCM windows are at most six seconds. The server can validate
   media shape and scope. Only a trusted phone can ensure a valid small JPEG
