@@ -56,7 +56,7 @@ export function changedPaths(raw) {
   return [...new Set(paths)];
 }
 const registeredExamples = new Set([
-  'ai-cmo-workbench', 'ai-recorder', 'is-clean-my-mac', 'is-penpot-studio', 'is-photo-curator', 'is-photo-curator-v2', 'is-photo-curator-v2.1', 'mole-disk-watch',
+  'agent-workbench', 'ai-cmo-workbench', 'ai-recorder', 'is-clean-my-mac', 'is-penpot-studio', 'is-photo-curator', 'is-photo-curator-v2', 'is-photo-curator-v2.1', 'mole-disk-watch',
   'double-exposure', 'paper-street', 'studio-workspace', 'tibo-reset-post-generator',
 ]);
 

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent Workbench</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><h1>Agent Workbench</h1><span id="thread">Local session</span></div>
+    <span id="status" role="status">Connecting</span>
+  </header>
+  <main>
+    <section id="messages" aria-label="Conversation" role="log"></section>
+    <p id="empty">Send a message here or in the terminal to begin.</p>
+  </main>
+  <footer>
+    <div id="tools"><span id="hint">Select part of a reply to turn it into a checklist.</span>
+      <button id="action" type="button" disabled>Make checklist</button></div>
+    <form>
+      <textarea aria-label="Message" rows="2" maxlength="8000" placeholder="Message this thread…"></textarea>
+      <button id="send" disabled>Send</button>
+    </form>
+    <div id="error" role="alert"></div>
+    <div id="delivery" role="alert"></div>
+    <small>Enter to send · Shift + Enter for a new line · Review permissions in the terminal</small>
+  </footer>
+</body>
+</html>
