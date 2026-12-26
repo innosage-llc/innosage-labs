@@ -119,6 +119,20 @@ class Accounting(unittest.TestCase):
             cmd.return_value.stdout, cmd.return_value.stderr = b'Using API key', b''
             self.assertIsNone(codex_review.login())
 
+    def test_main_resolution_ignores_concurrent_fetch_head(self):
+        main, head = 'a' * 40, 'b' * 40
+        def fake_git(command, *args):
+            if command == 'remote':
+                return 'https://github.com/innosage-llc/innosage-labs.git'
+            if command == 'ls-remote':
+                return main + '\trefs/heads/main'
+            if command == 'rev-parse':
+                return head if args == ('HEAD',) else 'c' * 40
+            return ''
+        with mock.patch.object(review, 'git', side_effect=fake_git) as git:
+            self.assertEqual(review.resolve(True), dict(baseline=main, candidate=head))
+            git.assert_any_call('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', main)
+
     def test_only_matched_complete_pairs(self):
         a = dict(report.settings('one', 'simulated', None), **PHOTOS, case='one', fixture='seed',
                  unit='per 100', completed=20, missing=0, status='verified', value=100)

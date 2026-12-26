@@ -31,8 +31,13 @@ def resolve(compare):
         origin = git('remote', 'get-url', 'origin')
         if not re.fullmatch(r'(?:git@github\.com:|https://github\.com/)innosage-llc/innosage-labs(?:\.git)?', origin):
             raise SystemExit('Use a Labs clone with the official GitHub origin.')
-        git('fetch', '--quiet', '--no-tags', 'origin', 'refs/heads/main')
-        revisions['baseline'] = git('rev-parse', 'FETCH_HEAD')
+        # Another comparison or PR rehearsal may fetch concurrently. Never read FETCH_HEAD.
+        ref = git('ls-remote', '--exit-code', '--refs', 'origin', 'refs/heads/main')
+        match = re.fullmatch(r'([0-9a-f]{40})\s+refs/heads/main', ref)
+        if not match:
+            raise SystemExit('Cannot resolve a unique Labs main commit.')
+        revisions['baseline'] = match[1]
+        git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', match[1])
     revisions['candidate'] = git('rev-parse', 'HEAD')
     if git('status', '--porcelain', '--', 'skill', 'benchmarks', 'tests/fixtures/slices'):
         raise SystemExit('Run from a clean benchmark, fixture and skill checkout.')
