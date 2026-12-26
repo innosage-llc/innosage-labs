@@ -130,6 +130,8 @@ def instruction(state, busy=False):
         result['instruction'] = 'Still preparing or busy. Keep the turn open. Follow the same run until a task or verification arrives.'
     elif status in ('review','checking','ready') and not complete:
         result['instruction'] = 'Continue the review now. Only a matching verified_complete receipt finishes this run.'
+    if state.get('fresh_build'):
+        result['fresh_build'] = state['fresh_build']
     if state.get('independent_review') is True and not complete:
         result['independent_review'] = True
     return result
@@ -155,7 +157,7 @@ def audio_enabled(runtime):
         return json.loads(path.read_text(encoding='utf-8')).get('enabled') is True
     # Older reviews had audio enabled implicitly. Preserve unfinished work only.
     prior = snapshot(runtime)
-    return prior.get('audio') is True and prior.get('status') in ('preparing','review','paused','checking','blocked')
+    return not prior.get('fresh_build') and prior.get('audio') is True and prior.get('status') in ('preparing','review','paused','checking','blocked')
 
 
 def set_audio(runtime, enabled):

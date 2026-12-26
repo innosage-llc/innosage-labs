@@ -9,6 +9,7 @@ import time
 
 import curation as cur
 import journal
+import fresh_review
 import operations
 import video_context as context
 import video_jobs
@@ -20,7 +21,8 @@ REQUEST = HERE / 'pause-request.json'
 BEFORE = HERE / 'review-before.json'
 PENDING = HERE / 'review-transition.json'
 ACTIVE = ('preparing', 'review', 'checking')
-ACTIONS = ('recommendations', 'reassess', 'fresh', 'undo')
+ACTIONS = ('recommendations', 'reassess', 'undo')
+HANDOFF = fresh_review.Handoff()
 MUTEX = threading.Lock()
 
 
@@ -205,7 +207,13 @@ def status():
     v1_guard = active_v1_round(workspace_root(HERE))
     phase = state.get('status', 'idle')
     pending = context._safe(PENDING).exists()
-    if pending:
+    # A repaired filesystem can be scanned again even if a previous scan recorded errors.
+    can_fresh = (phase in ('idle', 'ready', 'paused', 'blocked') and not pending and not v1_guard
+                 and data.get('status') in vr.EDITABLE and not data.get('current_round')
+                 and not context._safe(vr.STATE).exists() and not state.get('clearing'))
+    if state.get('clearing'):
+        phase = 'recovery'
+    elif pending:
         phase = 'interrupted'
     elif v1_guard:
         phase = 'v1_guard'
@@ -225,10 +233,10 @@ def status():
         v1_guard=v1_guard,
         desk='unified', scope=state.get('scope', 'all'), audio=state.get('audio', True),
         independent_review=state.get('independent_review') is True and phase != 'ready',
-        can_pause=phase in ACTIVE,
+        can_pause=phase in ACTIVE, can_fresh=can_fresh,
         recommended=bool(data.get('analysis_complete') and any(i['kind'] == 'photo' and not i.get('cleared') for i in data.get('items', []))),
         can_reset=editable(data) and phase in ('idle', 'paused', 'blocked', 'ready'),
-        can_undo=context._safe(BEFORE).is_file(),
+        can_undo=not state.get('clearing') and context._safe(BEFORE).is_file(),
         revision=revision[:8] if re.fullmatch('[0-9a-f]{40}', revision) else None,
         review_summary=build_review_summary(state_data=data),
     )
@@ -299,23 +307,20 @@ def remove(record, *keys):
 
 def revise(bundle, action):
     data = bundle['data']
-    fresh = action == 'fresh'
     if action == 'recommendations':
         context.attach_live(data)
     for item in data['items']:
         if item.get('cleared'):
             continue
-        if fresh:
-            remove(item, 'video_choice', 'screen_archive', 'live_mode', 'user_hold', 'selection_before_hold', 'user_modified')
         if item['kind'] != 'photo':
             continue
         if action == 'recommendations':
             item['selection'] = bool(item.get('live_sound_keep') or item.get('recommendation') is not False)
             remove(item, 'user_hold', 'selection_before_hold', 'user_modified', 'live_sound_keep', 'live_sound_advice')
             continue
-        if item.get('feedback_fields') and not fresh:
+        if item.get('feedback_fields'):
             continue
-        if fresh or not (item.get('user_modified') or item.get('user_hold')):
+        if not (item.get('user_modified') or item.get('user_hold')):
             item['selection'] = True
         remove(item, 'priority', 'analysis_unavailable', 'observations', 'first_live_review', 'live_sound_keep',
                'live_sound_advice', 'feedback_fields')
@@ -325,8 +330,6 @@ def revise(bundle, action):
         return
     remove(data, 'visually_reviewed', 'manual_groups', 'scene_coherence', 'scene_separations', 'bursts', 'review_strength')
     data.update(analysis_complete=False, groups=data.get('candidate_groups', []))
-    if fresh:
-        remove(data, 'desired_strength', 'feedback_threads')
     notes = bundle['notes']
     notes.update(plan={}, events={}, live={})
     review = data.get('video_review')
@@ -334,10 +337,8 @@ def revise(bundle, action):
         review['reviewed'] = False
         remove(review, 'excerpts')
         for item in review['items']:
-            if not fresh and protect(item):
+            if protect(item):
                 continue
-            if fresh:
-                remove(item, 'selection', 'pending_review', 'save_excerpts', 'feedback_text')
             remove(item, 'visual_review', 'discovery', 'take_comparison')
             if item.get('segment_plan'):
                 item['segments'] = vr.video_segments.local_segments(item['segment_plan'])
@@ -400,11 +401,11 @@ def change(payload):
             s = after['state']
             after['state'] = dict(
                 run=secrets.token_hex(12), status='paused', desk='unified',
-                scope='all', audio=s.get('audio', True),
+                scope='all', audio=cur.control.audio_enabled(HERE),
                 folder=workspace_root(HERE).name, rows={}, counts={}, started=time.time(), updated=time.time(),
                 resume_preparation=True, skill_revision=s.get('skill_revision'),
             )
-            if action in ('reassess', 'fresh') or (s.get('independent_review') and s.get('status') != 'ready'):
+            if action == 'reassess' or (s.get('independent_review') and s.get('status') != 'ready'):
                 after['state']['independent_review'] = True
             if 'video_review' in after['data']:
                 after['data']['video_review']['revision'] = data.get('video_review', {}).get('revision', 0) + 1
@@ -422,6 +423,13 @@ def change(payload):
 
 def handle(payload):
     op = payload.get('op')
+    if payload.get('action') == 'fresh':
+        import event_movie
+        import library_export
+        with MUTEX:
+            if video_jobs.local_active() or library_export.active() or event_movie.rendering():
+                raise ValueError('busy')
+            return HANDOFF.handle(HERE, payload)
     if op == 'pause':
         return pause(payload.get('run'))
     if op == 'preview':

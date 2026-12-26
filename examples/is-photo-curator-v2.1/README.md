@@ -33,6 +33,12 @@ Uploading adds the skill to your account. It does not grant access to local phot
 2. Use the link from the assistant to open the workbench. Compare similar photos, replay Live Photos or preview video highlights, then choose what to keep.
 3. Open **Curated Library** (`精选素材库`) to see your picks. Export a copy or make a short movie if you like. Cleaning up rejected items is a separate choice, never part of review or export.
 
+### Review everything again
+
+Choose **Help → Reset & Analyze from Scratch…** to apply the current installed v2.1 skill to all eligible originals, including earlier skips and rejects. After an update, reopen the folder with option **3** if the action is missing. Confirm once. The new run permanently discards this folder’s review, manual choices, feedback, edits and review snapshots. Originals, saved exports and Cleanup Undo stay intact. To keep protected edits, choose **Reassess with AI** instead.
+
+The workbench can request a new local Codex chat in Orca for a matching workspace. If prompted, choose **Copy prompt for new chat** and send it in a new local chat for the folder within 15 minutes. The review stays intact until a new worker starts. Follow the new live link in chat. Sound analysis requires the folder’s saved opt-in.
+
 ### How AI guides every suggestion (4 stages)
 
 `1. Local Prep (0 tokens)` → `2. Guided Batches` → `3. Shared Editorial Rubric (curation-v3)` → `4. Python Verification Gates`
