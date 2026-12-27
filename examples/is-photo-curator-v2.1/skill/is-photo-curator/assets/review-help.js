@@ -281,14 +281,14 @@ addEventListener('DOMContentLoaded', () => {
     dialog.showModal();
     current = null; topic = ''; preview = null; note.textContent = '';
     render();
-    refresh();
+    refresh(true);
     timer = setInterval(refresh, 3000);
   });
   window.openReviewHelpTopic = (targetTopic = '') => {
     if (!dialog.open) dialog.showModal();
     current = null; topic = targetTopic || ''; preview = null; note.textContent = '';
     render();
-    refresh();
+    refresh(true);
     clearInterval(timer);
     timer = setInterval(refresh, 3000);
   };
@@ -360,8 +360,8 @@ addEventListener('DOMContentLoaded', () => {
     return data;
   }
 
-  async function refresh() {
-    if (busy || preview || handoff?.ended) return;
+  async function refresh(reconnect = false) {
+    if (busy || preview || (handoff?.ended && !reconnect)) return;
     const id = ++generation;
     try {
       const next = await api();
@@ -370,7 +370,8 @@ addEventListener('DOMContentLoaded', () => {
         const request = next.fresh_handoff;
         const phase = request?.sequence === handoff.sequence ? request.phase : 'replaced';
         current = next;
-        if (phase !== handoff.phase) {
+        if (phase !== handoff.phase || handoff.ended) {
+          handoff.ended = false;
           handoff.phase = phase;
           render();
         }
@@ -385,7 +386,7 @@ addEventListener('DOMContentLoaded', () => {
       if (changed) render(); else statusLine();
     } catch {
       if (id !== generation) return;
-      if (handoff) handoff = { ended: true };
+      if (handoff) handoff.ended = true;
       current = null;
       render();
     }
@@ -491,7 +492,8 @@ addEventListener('DOMContentLoaded', () => {
     if (handoff?.ended) {
       now.replaceChildren(el('strong', t('此页面已断开连接', 'This page is disconnected')));
       body.append(paragraph('先到新对话查看进度，使用其中的新链接。若确认未启动，请用选项 3 重新打开同一文件夹，再到帮助 → 从头重新分析获取新指令。',
-        'Check the new chat for progress and use its latest link. If nothing started, reopen the same folder with option 3, then use Help → Reset & Analyze from Scratch for a new prompt.'));
+        'Check the new chat for progress and use its latest link. If nothing started, reopen the same folder with option 3, then use Help → Reset & Analyze from Scratch for a new prompt.'),
+        button(t('重新连接', 'Reconnect'), () => refresh(true), 'rh-action'));
       return;
     }
     if (handoff) {

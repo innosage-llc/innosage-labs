@@ -153,18 +153,55 @@ class FreshReview(unittest.TestCase):
         lock.__enter__()
 
         def settle(_):
-            with self.f.file_lock(self.rt / 'startup.lock'), self.f.file_lock(self.rt / 'review-helper.lock'):
+            with self.f.file_lock(self.rt / 'operation.lock'), self.f.file_lock(self.rt / 'review-helper.lock'):
                 lock.__exit__(None, None, None)
 
+        def claim(*_):
+            # A browser writer ahead of the claim must be able to drain.
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                pass
+            return self.request('claim', **args)
+
+        def retire(_):
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                self.scan.write_bytes(self.scan.read_bytes())
+
         with mock.patch.object(self.w.time, 'sleep', side_effect=settle) as wait, \
-                mock.patch.object(self.f, 'redeem', return_value={}) as redeem, \
-                mock.patch.object(self.w, 'idle_upgrade'):
+                mock.patch.object(self.f, 'redeem', side_effect=claim) as redeem, \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False), mock.patch.object(self.w, 'idle_upgrade', retire):
             with self.w.startup(self.rt, dict(ticket=args['ticket'])):
                 # A queued usage writer cannot slip in during deployment.
                 with self.assertRaises(BlockingIOError), self.f.file_lock(self.rt / 'curation.lock'):
                     pass
         wait.assert_called_once()
         redeem.assert_called_once()
+
+    def test_late_sound_advice_invalidates_consent_but_generated_cues_do_not(self):
+        folder = self.rt / 'video-context'
+        folder.mkdir()
+        for name in ('live-notes.json', '0' * 20 + '.speech.json', '0' * 20 + '.overview.json'):
+            args = self.confirm()
+            (folder / name).write_text('{"saved":true}')
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                self.request('claim', **args)
+            self.assertTrue((folder / name).is_file())
+        args = self.confirm()
+        (folder / ('0' * 20 + '.json')).write_text('{"cues":[]}')
+        self.assertIn('scope', self.request('claim', **args))
+
+    def test_late_edit_while_retiring_service_aborts_before_deployment(self):
+        args = self.confirm()
+        def save(_):
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                self.before.write_text('{"edit":true}')
+        with mock.patch.object(self.f, 'redeem', side_effect=lambda *_: self.request('claim', **args)), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False), mock.patch.object(self.w, 'idle_upgrade', save), \
+                self.assertRaisesRegex(ValueError, 'changed'):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                self.fail('Cannot deploy after an edit')
+        self.assertEqual(json.loads(self.before.read_text()), {'edit': True})
 
     def test_queued_writers_after_deployment_settle_before_fresh_commit(self):
         import curation
@@ -440,7 +477,10 @@ class FreshReview(unittest.TestCase):
         guide = self.package / 'references/editorial-rubric.md'
         guide.write_bytes(guide.read_bytes() + b'\nNew highlight rules\n')
         self.install('b')
-        pending = request('confirm', token=preview['token'])
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            request('confirm', token=preview['token'])
+        self.assertEqual(json.load(rejected.exception)['error'], 'installation')
+        pending = request('confirm', token=request('preview')['token'])
         ticket = re.search(r'--fresh-request ([a-f0-9]+)', pending['prompts'][0])[1]
         args = ('curate', '--menu', '1', '--begin-first', '--fresh-request', ticket)
         run(*args, reject=True, reason='new chat with a distinct reviewer')  # same chat

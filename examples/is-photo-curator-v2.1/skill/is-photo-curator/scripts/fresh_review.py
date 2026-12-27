@@ -104,7 +104,7 @@ def locks(runtime, keys, *, retry=False):
                 if not retry:
                     raise
                 if time.monotonic() >= deadline:
-                    raise ValueError(REASONS['busy']) from error
+                    raise BlockingIOError(REASONS['busy']) from error
             else:
                 yield
                 return
@@ -184,6 +184,13 @@ def binding(runtime):
     for name in ('review-before.json', 'event-map.json', 'event-progress.json', 'audio-preference.json'):
         path = safe(runtime / name)
         state.append(journal.digest(path) if path.is_file() else None)
+    # Sound-only advice can be saved without touching the scan. Bind saved
+    # judgments, leaving generated transcripts, previews and cues free to settle.
+    context = safe(runtime / 'video-context')
+    if context.exists():
+        for path in sorted(context.iterdir()):
+            if re.fullmatch(r'live-notes\.json|[0-9a-f]{20}\.(speech|overview)\.json', path.name):
+                state.append((path.name, journal.digest(safe(path))))
     return dict(folder=str(root), audio=audio,
                 stamp=hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest())
 
@@ -275,7 +282,7 @@ class Handoff:
                 host = None
             else:
                 host = local_host(root)
-            self.offer = (secrets.token_hex(24), now, scope, host)
+            self.offer = (secrets.token_hex(24), now, scope, host, package, build)
             return dict(token=self.offer[0], folder=str(root), audio=scope['audio'],
                         revision=build['revision'][:8], automatic=bool(host))
         if op == 'claim':
@@ -292,22 +299,29 @@ class Handoff:
                 self.reject('installation')
             if payload.get('package') != str(package) or payload.get('build') != build:
                 raise ValueError('installation')
-            try:
-                current = binding(runtime)
-            except (OSError, RuntimeError, ValueError) as exc:
-                self.reject('tools' if str(exc) == 'tools' else 'changed')
-            if current != scope:
-                self.reject('changed')
-            self.offer = self.pending = None
-            self.phase = 'claimed'
-            return dict(scope=scope)
+            # Browser saves run inside this service's dispatch mutex. Acquire
+            # writers here, never in a client waiting for that same mutex.
+            with locks(runtime, ('curation', *LOCKS), retry=True):
+                try:
+                    current = binding(runtime)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self.reject('tools' if str(exc) == 'tools' else 'changed')
+                if current != scope:
+                    self.reject('changed')
+                if time.monotonic() - issued >= TTL:
+                    self.reject('expired')
+                self.offer = self.pending = None
+                self.phase = 'claimed'
+                return dict(scope=scope)
         if op != 'confirm' or not self.offer:
             raise ValueError(CHANGED)
-        token, issued, scope, host = self.offer
+        token, issued, scope, host, offered_package, offered_build = self.offer
         if token != payload.get('token'):
             raise ValueError('replaced')
         if now - issued >= TTL:
             raise ValueError('expired')
+        if package != offered_package or build != offered_build:
+            raise ValueError('installation')
         with locks(runtime, ('startup', 'curation', *LOCKS)):
             if scope != binding(runtime):
                 raise ValueError(CHANGED)

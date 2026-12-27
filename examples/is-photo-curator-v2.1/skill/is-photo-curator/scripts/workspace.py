@@ -379,15 +379,18 @@ def startup(runtime, fresh):
         with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=True):
             yield
         return
-    # Hold all writers through deployment. A queued usage writer may settle
-    # after release, before the preparation process takes the lock again.
-    with fresh_review.locks(runtime, ('startup', 'curation', *fresh_review.LOCKS), retry=True):
+    # Let queued browser saves drain while claiming and retiring the service.
+    # The service checks consent under its own dispatch and writer locks.
+    with fresh_review.locks(runtime, ('startup',), retry=True):
         fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
         try:
             idle_upgrade(runtime)
         except RuntimeError as error:
             raise ValueError('busy') from error
-        yield
+        with fresh_review.locks(runtime, ('curation', *fresh_review.LOCKS), retry=True):
+            if fresh_review.binding(runtime) != fresh['scope']:
+                raise ValueError('changed')
+            yield
 
 
 def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):

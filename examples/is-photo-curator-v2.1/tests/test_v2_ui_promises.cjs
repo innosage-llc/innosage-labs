@@ -155,10 +155,11 @@ module.exports = { withHero, resolvePlaywright, launchBrowser, parseArgs };
 // actual one-use service and independent launcher without a browser clock.
 async function checkFreshDrawer(page) {
   const endpoint = /\/review-help$/;
-  let sequence = 0, phase = 'waiting';
+  let sequence = 0, phase = 'waiting', offline = false;
   const replacements = [];
   await page.route(endpoint, async route => {
     if (route.request().method() === 'GET') {
+      if (offline) return route.fulfill({ status: 200, body: 'interrupted response' });
       const response = await route.fetch();
       const json = await response.json();
       json.fresh_handoff = { sequence, phase };
@@ -179,6 +180,12 @@ async function checkFreshDrawer(page) {
   await page.click('#rh-open');
   await page.click('.rh-start button');
   await page.click('.rh-confirm');
+  await page.getByText('复制新对话指令', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.copied), '中文 1');
+  offline = true;
+  await page.getByText('此页面已断开连接', { exact: true }).waitFor();
+  offline = false;
+  await page.getByRole('button', { name: '重新连接' }).click();
   await page.getByText('复制新对话指令', { exact: true }).click();
   assert.equal(await page.evaluate(() => window.copied), '中文 1');
   phase = 'expired';
