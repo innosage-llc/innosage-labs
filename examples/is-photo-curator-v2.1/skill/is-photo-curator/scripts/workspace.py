@@ -14,6 +14,10 @@ import urllib.error
 import urllib.request
 import webbrowser
 
+if __name__ == '__main__':
+    # A pasted invocation without -B must not add files to the managed install.
+    sys.dont_write_bytecode = True
+
 import curation_control as control
 import curation_diagnostics as diagnostics
 import journal
@@ -369,15 +373,30 @@ def ensure_inventory(runtime):
             raise RuntimeError('未能建立本地素材清单，请检查扫描提示。')
 
 
+@contextlib.contextmanager
+def startup(runtime, fresh):
+    if not fresh:
+        with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=True):
+            yield
+        return
+    # Follow the same helper -> startup order as open-curated. Keep both
+    # across the single claim, retirement and deployment, while letting
+    # browser saves drain under the service's dispatch and writer locks.
+    with fresh_review.locks(runtime, ('review-helper', 'startup'), retry=True):
+        fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
+        try:
+            idle_upgrade(runtime)
+        except RuntimeError as error:
+            raise ValueError('busy') from error
+        with fresh_review.locks(runtime, ('curation', *fresh_review.WRITERS), retry=True):
+            if fresh_review.binding(runtime) != fresh['scope']:
+                raise ValueError('changed')
+            yield
+
+
 def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
-    with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=not fresh):
+    with startup(runtime, fresh):
         version = revision()
-        if fresh:
-            # Retire the old URL even for a guides-only update. The grant lives
-            # only in the service that issued the prompt.
-            with fresh_review.writers(runtime):
-                fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
-                idle_upgrade(runtime)
         try:
             url = None if fresh else service_url(runtime, version)
             if url and actual_revision(runtime)!=version:
@@ -391,8 +410,8 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 raise RuntimeError(UPGRADE_WAIT) from error
         if not url:
             try:
-                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'), file_lock(runtime/'curation.lock'), \
-                        file_lock(runtime/'media-warm.lock'), file_lock(runtime/'operation.lock'):
+                writers = () if fresh else ('curation', 'media-warm', 'operation')
+                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'), fresh_review.locks(runtime, writers):
                     state = control.snapshot(runtime)
                     if state.get('review_schema',1)>2:
                         raise RuntimeError(UPGRADE_WAIT)
@@ -464,6 +483,8 @@ def curation(runtime, *args, begin_first=False, fresh=None):
     prepared = subprocess.run(cmd, cwd=runtime, stdout=subprocess.PIPE, encoding='utf-8', env=env)
     if prepared.returncode:
         print(prepared.stdout, end='')
+        if fresh:
+            print(fresh_review.RECOVERY, file=sys.stderr)
         return prepared.returncode
     if not prepared.stdout.strip():
         raise RuntimeError('未收到准备结果，请用 curation-next 核对当前进度。')
@@ -748,7 +769,10 @@ def main():
                                     'video-grids', 'live-moments', 'review-checks', 'group-check', 'scene-check',
                                     'grids', 'scan')
         if guarded or args.command in ('curation-status', 'open-curated'):
-            helpers.enter_context(file_lock(fresh_review.safe(runtime / 'review-helper.lock')))
+            try:
+                helpers.enter_context(file_lock(fresh_review.safe(runtime / 'review-helper.lock')))
+            except BlockingIOError as error:
+                raise ValueError(fresh_review.REASONS['busy']) from error
             fresh_review.authorize_helper(args, control.snapshot(runtime))
         if not ticket and args.command not in ('diagnostics', 'curation-next', 'curation-wait', 'open', 'start'):
             current = control.snapshot(runtime)
@@ -862,7 +886,13 @@ def main():
         return result
     except (OSError, ValueError, RuntimeError) as error:
         mismatch = str(error) == UPGRADE_WAIT
-        print(str(error), file=sys.stderr)
+        message = str(error)
+        if ticket:
+            print(fresh_review.REASONS.get(message, message), file=sys.stderr)
+            if message != 'reopen':
+                print(fresh_review.RECOVERY, file=sys.stderr)
+        else:
+            print(message, file=sys.stderr)
         return 1
     finally:
         helpers.close()

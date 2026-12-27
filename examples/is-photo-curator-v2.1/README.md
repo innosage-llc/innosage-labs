@@ -39,6 +39,8 @@ Choose **Help → Reset & Analyze from Scratch…** to apply the current install
 
 The workbench can request a new local Codex chat in Orca for a matching workspace. If prompted, choose **Copy prompt for new chat** and send it in a new local chat for the folder within 15 minutes. The review stays intact until a new worker starts. Follow the new live link in chat. Sound analysis requires the folder’s saved opt-in.
 
+If the chat rejects the prompt, check whether another chat already started the review. Follow that run if it did. Otherwise choose **Get new prompt** on the waiting page, check the folder, confirm, and send the new copy in a new chat. If the page disconnected or you just updated, reopen the same folder with **3** first and return to Help.
+
 ### How AI guides every suggestion (4 stages)
 
 `1. Local Prep (0 tokens)` → `2. Guided Batches` → `3. Shared Editorial Rubric (curation-v3)` → `4. Python Verification Gates`

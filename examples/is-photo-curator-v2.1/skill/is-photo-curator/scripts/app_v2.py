@@ -600,8 +600,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_error(404)
 
         if path == base + 'health':
+            import fresh_review
             return self.respond(200, {
                 'workspace': str(ROOT), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
+                'fresh_handoff': fresh_review.HANDOFF_VERSION,
             })
 
         if path.startswith(base + 'burst-gif/'):
@@ -745,7 +747,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.respond(200, result)
                 except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
                     reason = 'busy' if isinstance(error, BlockingIOError) else str(error)
-                    return self.respond(409, dict(error=reason if reason in ('unfinished', 'installation', 'tools', 'busy') else 'changed'))
+                    allowed = reason == 'unfinished' or reason in review_help.fresh_review.REASONS
+                    return self.respond(409, dict(error=reason if allowed else 'changed'))
 
             if action != 'open_folder' and journal.event_run(HERE):
                 return self.respond(409, {'error': 'AI 筛选尚未完成核验，当前仅可预览。'})

@@ -281,14 +281,14 @@ addEventListener('DOMContentLoaded', () => {
     dialog.showModal();
     current = null; topic = ''; preview = null; note.textContent = '';
     render();
-    refresh();
+    refresh(true);
     timer = setInterval(refresh, 3000);
   });
   window.openReviewHelpTopic = (targetTopic = '') => {
     if (!dialog.open) dialog.showModal();
     current = null; topic = targetTopic || ''; preview = null; note.textContent = '';
     render();
-    refresh();
+    refresh(true);
     clearInterval(timer);
     timer = setInterval(refresh, 3000);
   };
@@ -360,17 +360,22 @@ addEventListener('DOMContentLoaded', () => {
     return data;
   }
 
-  async function refresh() {
-    if (busy || preview || handoff?.ended) return;
+  async function refresh(reconnect = false) {
+    if (busy || preview || (handoff?.ended && !reconnect)) return;
     const id = ++generation;
     try {
       const next = await api();
       if (id !== generation || !dialog.open) return;
       if (handoff) {
-        if (Date.now() < handoff.expires) return;
-        handoff = null;
-        note.textContent = t('指令已过期。请先查看对话进度。', 'Prompt expired. Check your chat before retrying.');
-        current = null;
+        const request = next.fresh_handoff;
+        const phase = request?.sequence === handoff.sequence ? request.phase : 'replaced';
+        current = next;
+        if (phase !== handoff.phase || handoff.ended) {
+          handoff.ended = false;
+          handoff.phase = phase;
+          render();
+        }
+        return;
       }
       const changed = !current || ['run', 'phase', 'can_fresh', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
       const usage = dialog.querySelector('.pc-usage');
@@ -381,7 +386,7 @@ addEventListener('DOMContentLoaded', () => {
       if (changed) render(); else statusLine();
     } catch {
       if (id !== generation) return;
-      if (handoff) handoff = { ended: true };
+      if (handoff) handoff.ended = true;
       current = null;
       render();
     }
@@ -399,10 +404,13 @@ addEventListener('DOMContentLoaded', () => {
     for (const control of controls) control.disabled = true;
     try {
       const result = await api(payload);
-      if (payload.op === 'preview') preview = { ...result, action: payload.action };
+      if (payload.op === 'preview') {
+        handoff = null;
+        preview = { ...result, action: payload.action };
+      }
       else if (result.phase === 'waiting') {
         preview = null;
-        handoff = { ...result, expires: Date.now() + 15 * 60 * 1000 };
+        handoff = result;
       } else {
         preview = null; current = result; topic = 'resume';
         if (payload.op === 'confirm') {
@@ -422,6 +430,9 @@ addEventListener('DOMContentLoaded', () => {
           installation: ['无法验证已安装的 v2.1 技能。请在对话中检查安装并重新打开工作台。', 'Could not verify the installed v2.1 skill. Check the installation in chat and reopen this folder.'],
           tools: ['缺少本机媒体工具，请在对话中检查。', 'Check the required local media tools in chat.'],
           busy: ['请等待当前操作结束后再试。', 'Wait for the current job to finish, then try again.'],
+          expired: ['确认已过期。请重新核对文件夹并确认。', 'Confirmation expired. Review the folder and confirm again.'],
+          replaced: ['另一窗口已更新请求。请先核对新对话的进度。', 'Another window updated the request. Check the new chat first.'],
+          changed: ['文件夹、选片记录或声音设置已更改。请重新核对并确认。', 'The folder, review or sound preference changed. Review and confirm again.'],
         };
         note.textContent = t(...(errors[err.message] || [
           '无法确认请求。请核对文件夹、其他窗口和对话中的进度。',
@@ -478,23 +489,58 @@ addEventListener('DOMContentLoaded', () => {
     body.replaceChildren();
     statusLine();
     const paragraph = (zh, english) => el('p', t(zh, english));
+    const back = () => button(t('返回帮助', 'Back to Help'), () => {
+      handoff = null;
+      note.textContent = '';
+      render();
+      refresh();
+    }, 'rh-action');
     if (handoff?.ended) {
       now.replaceChildren(el('strong', t('此页面已断开连接', 'This page is disconnected')));
-      body.append(paragraph('请在新对话中核对进度，使用其中的新链接打开选片台。', 'Check the new chat for progress and use its latest workbench link.'));
+      body.append(paragraph('先到新对话查看进度，使用其中的新链接。若确认未启动，请用选项 3 重新打开同一文件夹，再到帮助 → 从头重新分析获取新指令。',
+        'Check the new chat for progress and use its latest link. If nothing started, reopen the same folder with option 3, then use Help → Reset & Analyze from Scratch for a new prompt.'),
+        button(t('重新连接', 'Reconnect'), () => refresh(true), 'rh-action'), back());
       return;
     }
     if (handoff) {
+      const renew = button(t('获取新指令', 'Get new prompt'), () =>
+        act({ op: 'preview', action: 'fresh', replace: handoff.sequence }), 'rh-action rh-write');
+      const issues = {
+        not_started: ['指令已使用，分析未启动。请先结束播放或其他操作。', 'Prompt used, analysis did not start. Stop playback or finish other operations first.'],
+        expired: ['指令已过期', 'Prompt expired'],
+        changed: ['文件夹、选片记录或声音设置已更改', 'The folder, review or sound preference changed'],
+        installation: ['安装版本已更改，请先核对安装', 'The installed version changed. Check the installation first.'],
+        tools: ['请先检查本机媒体工具', 'Check local media tools first'],
+      };
+      if (handoff.phase === 'claimed' || handoff.phase === 'replaced') {
+        now.replaceChildren(el('strong', handoff.phase === 'claimed'
+          ? t('新对话已接手', 'New chat connected') : t('指令已被替换', 'Prompt replaced')));
+        body.append(paragraph('请查看新对话中的进度或另一窗口中的最新指令。请勿重复启动。',
+          'Check progress in the new chat or use the latest prompt in the other window. Do not start twice.'),
+          back());
+        return;
+      }
+      if (issues[handoff.phase]) {
+        now.replaceChildren(el('strong', t(...issues[handoff.phase])));
+        body.append(paragraph('这条指令没有清除记录。请核对当前文件夹，重新确认后复制新指令，在新对话中发送。',
+          'This prompt did not clear your review. Check the folder, confirm again, then copy and send the new prompt in a new chat.'), renew, back());
+        return;
+      }
       now.replaceChildren(el('strong', t('等待新对话接手', 'Waiting for a new chat')));
       body.append(
         handoff.automatic
           ? paragraph('已请求 Orca 打开新对话。若未打开，请复制指令到本文件夹的新对话中发送。', 'Orca was asked to open a new chat. If it doesn’t open, send the prompt in a new chat for this folder.')
           : paragraph('复制指令，在有权访问此文件夹的本机 AI 助手中新建对话，粘贴并发送。请勿使用原对话。', 'Copy the prompt. Start a new chat in a local assistant with access to this folder, then paste and send it.'),
         copy(t('复制新对话指令', 'Copy prompt for new chat'), handoff.prompts[en ? 1 : 0], false, true),
-        paragraph('请求 15 分钟内有效。新对话接手前，现有记录不变。开始后请在新打开的进度页查看，或使用对话里的链接。', 'The request expires in 15 minutes. Your review stays intact until the new chat starts the run. Follow progress in the new tab or use the link in chat.')
+        paragraph('请求 15 分钟内有效。新对话接手前，现有记录不变。开始后请在新打开的进度页查看，或使用对话里的链接。', 'The request expires in 15 minutes. Your review stays intact until the new chat starts the run. Follow progress in the new tab or use the link in chat.'),
+        paragraph('若对话拒绝指令且未启动分析，可作废此指令并重新确认。', 'If chat rejected the prompt and no run started, invalidate it and confirm again.'),
+        renew, back()
       );
       return;
     }
-    if (!current) {
+    // A replacement preview has its own verified scope. Reopening Help
+    // can leave the status read pending until after the user clicks renew.
+    if (!current && !preview) {
       body.append(
         button(t('重新连接', 'Reconnect'), refresh, 'rh-action'),
         copy(t('复制诊断指令', 'Copy diagnostic prompt'), t('导出选片诊断', 'export diagnostics'))

@@ -95,6 +95,182 @@ class FreshReview(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.request('claim', **args)
 
+    def test_expired_changed_replaced_and_replayed_are_distinct_and_recoverable(self):
+        args = self.confirm()
+        old = self.help.status()
+        self.assertEqual(old, dict(sequence=1, phase='waiting'))
+        with mock.patch.object(self.f, 'TTL', 0):
+            self.assertEqual(self.help.status()['phase'], 'expired')
+            with self.assertRaisesRegex(ValueError, '^expired$'):
+                self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'expired')
+        preview = self.request('preview', replace=old['sequence'])
+        self.assertFalse(preview['automatic'])
+        result = self.request('confirm', token=preview['token'])
+        with self.assertRaisesRegex(ValueError, '^replaced$'):
+            self.request('preview', replace=old['sequence'])
+        with self.assertRaisesRegex(ValueError, '^replaced$'):
+            self.request('claim', **args)
+        args['ticket'] = re.search(r'--fresh-request (\w+)', result['prompts'][1])[1]
+        self.before.write_text('{"late_edit": true}')
+        with self.assertRaisesRegex(ValueError, '^changed$'):
+            self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'changed')
+        self.assertEqual(json.loads(self.before.read_text()), {'late_edit': True})
+        args = self.confirm()
+        self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'claimed')
+        with self.assertRaisesRegex(ValueError, '^inactive$'):
+            self.request('claim', **args)
+
+    def test_replace_cancels_waiting_ticket_even_if_confirmation_is_cancelled(self):
+        args = self.confirm()
+        self.request('preview', replace=self.help.status()['sequence'])
+        with self.assertRaisesRegex(ValueError, '^inactive$'):
+            self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'replaced')
+        self.assertTrue(self.before.exists())
+
+    def test_verification_clocks_can_settle_but_result_and_owner_stay_bound(self):
+        state = dict(status='ready', run='old', remaining={}, review_owner='issuer',
+                     verification=dict(run='old', pending_count=0, result='passed', verified_at=1))
+        self.progress.write_text(json.dumps(state))
+        args = self.confirm()
+        state['updated'] = state['verification']['verified_at'] = 2
+        self.progress.write_text(json.dumps(state))
+        self.request('claim', **args)
+        for change in (dict(run='other'), dict(review_owner='other'), dict(status='paused'),
+                       dict(verification=dict(state['verification'], pending_count=1))):
+            self.progress.write_text(json.dumps(state))
+            args = self.confirm()
+            self.progress.write_text(json.dumps(dict(state, **change)))
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                self.request('claim', **args)
+
+    def test_brief_writer_contention_releases_locks_before_single_claim(self):
+        args = self.confirm()
+        lock = self.f.file_lock(self.rt / 'curation.lock')
+        lock.__enter__()
+
+        def settle(_):
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                lock.__exit__(None, None, None)
+
+        def claim(*_):
+            # A browser writer ahead of the claim must be able to drain.
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                pass
+            return self.request('claim', **args)
+
+        def retire(_):
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                self.scan.write_bytes(self.scan.read_bytes())
+
+        with mock.patch.object(self.w.time, 'sleep', side_effect=settle) as wait, \
+                mock.patch.object(self.f, 'redeem', side_effect=claim) as redeem, \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False), mock.patch.object(self.w, 'idle_upgrade', retire):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                # A queued usage writer cannot slip in during deployment.
+                with self.assertRaises(BlockingIOError), self.f.file_lock(self.rt / 'curation.lock'):
+                    pass
+        wait.assert_called_once()
+        redeem.assert_called_once()
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native launcher')
+    def test_open_curated_arriving_between_claim_and_deployment_cannot_block_startup(self):
+        args = self.confirm()
+        def retire(_):
+            self.assertEqual(self.help.status(self.rt)['phase'], 'claimed')
+            old = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
+                                  '--root', str(self.root), 'open-curated', '--no-open'],
+                                 timeout=5, capture_output=True, encoding='utf-8')
+            self.assertEqual(old.returncode, 1)
+            self.assertIn('Wait for the current operation', old.stderr)
+
+        with mock.patch.object(self.f, 'redeem', side_effect=lambda *_: self.request('claim', **args)), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False), mock.patch.object(self.w, 'idle_upgrade', retire):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                self.assertTrue(self.before.is_file())
+        with self.assertRaisesRegex(ValueError, 'inactive'):
+            self.request('claim', **args)
+
+    def test_late_sound_advice_invalidates_consent_but_generated_cues_do_not(self):
+        folder = self.rt / 'video-context'
+        folder.mkdir()
+        for name in ('live-notes.json', '0' * 20 + '.speech.json', '0' * 20 + '.overview.json'):
+            args = self.confirm()
+            (folder / name).write_text('{"saved":true}')
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                self.request('claim', **args)
+            self.assertTrue((folder / name).is_file())
+        args = self.confirm()
+        (folder / ('0' * 20 + '.json')).write_text('{"cues":[]}')
+        self.assertIn('scope', self.request('claim', **args))
+
+    def test_late_edit_while_retiring_service_aborts_before_deployment(self):
+        args = self.confirm()
+        def save(_):
+            with self.f.file_lock(self.rt / 'operation.lock'):
+                self.before.write_text('{"edit":true}')
+        with mock.patch.object(self.f, 'redeem', side_effect=lambda *_: self.request('claim', **args)), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False), mock.patch.object(self.w, 'idle_upgrade', save), \
+                self.assertRaisesRegex(ValueError, 'changed'):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                self.fail('Cannot deploy after an edit')
+        self.assertEqual(json.loads(self.before.read_text()), {'edit': True})
+
+    def test_queued_writers_after_deployment_settle_before_fresh_commit(self):
+        import curation
+        args = self.confirm()
+        grant = dict(self.request('claim', **args), build=args['build'], package=args['package'])
+        usage = self.f.file_lock(self.rt / 'curation.lock')
+        helper = self.f.file_lock(self.rt / 'review-helper.lock')
+        usage.__enter__()
+        helper.__enter__()
+        pending = [usage, helper]
+
+        def settle(_):
+            pending.pop(0).__exit__(None, None, None)
+
+        def prepare(*args, fresh):
+            self.f.begin(self.rt, fresh, dict(run='new', status='preparing'),
+                         lambda state: self.progress.write_text(json.dumps(state)))
+
+        with mock.patch.dict(os.environ, PC_FRESH_START=json.dumps(grant)), \
+                mock.patch.multiple(curation, HERE=self.rt, STATE=self.progress, locked_run=prepare), \
+                mock.patch.object(self.f.time, 'sleep', side_effect=settle), \
+                mock.patch.object(self.f, 'WINDOWS', False), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'ready', return_value=True):
+            curation.run('curate')
+        self.assertFalse(pending)
+        self.assertEqual(json.loads(self.progress.read_text())['run'], 'new')
+        self.assertFalse(self.before.exists())
+
+    def test_claimed_but_service_could_not_retire_allows_new_confirmation(self):
+        args = self.confirm()
+        seq = self.help.status()['sequence']
+
+        def busy(_):
+            self.assertEqual(self.help.status(self.rt)['phase'], 'claimed')
+            with self.assertRaisesRegex(ValueError, 'replaced'):
+                self.request('preview', replace=seq)
+            raise RuntimeError(self.w.UPGRADE_WAIT)
+
+        with mock.patch.object(self.f, 'redeem', side_effect=lambda *_: self.request('claim', **args)), \
+                mock.patch.object(self.w, 'idle_upgrade', side_effect=busy), self.assertRaisesRegex(ValueError, 'busy'):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                self.fail('Service did not retire')
+        self.assertEqual(self.help.status(self.rt)['phase'], 'not_started')
+        self.assertTrue(self.before.exists())
+        with self.assertRaisesRegex(ValueError, 'inactive'):
+            self.request('claim', **args)
+        preview = self.request('preview', replace=seq)
+        self.assertEqual(self.request('confirm', token=preview['token'])['sequence'], seq + 1)
+
     def test_deferred_one_use_bound_to_install_folder_and_reviewer(self):
         before = [p.read_bytes() for p in (self.scan, self.before, self.progress)]
         args = self.confirm()
@@ -253,6 +429,46 @@ class FreshReview(unittest.TestCase):
         self.assertNotIn('clearing', saved)
 
     @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native media helpers')
+    def test_older_running_service_keeps_ticket_and_directs_updated_launcher_to_option_three(self):
+        # Simulate the old health response while retaining observable pending
+        # state to prove the launcher never sent a claim to the older service.
+        self.w.deploy(self.rt)
+        app = self.rt / 'app_v2.py'
+        app.write_bytes(app.read_bytes().replace(b"'fresh_handoff': fresh_review.HANDOFF_VERSION,", b''))
+        server = subprocess.Popen([sys.executable, '-B', 'app_v2.py', '--no-open'], cwd=self.rt,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                url = self.w.service_url(self.rt)
+                if url:
+                    break
+                time.sleep(.1)
+            self.assertTrue(url)
+            self.install('b')
+            def request(op, **fields):
+                req = urllib.request.Request(url + 'review-help',
+                    data=json.dumps(dict(action='fresh', op=op, **fields)).encode(),
+                    headers={'Origin': url.rsplit('/', 2)[0], 'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    return json.load(response)
+            pending = request('confirm', token=request('preview')['token'])
+            command = next(line for line in pending['prompts'][0].splitlines() if line.startswith('curate '))
+            job = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
+                                  '--root', str(self.root), *command.split(), '--no-open'],
+                                 env=dict(os.environ, PC_REVIEWER_ID='other'), capture_output=True,
+                                 encoding='utf-8', timeout=10)
+            self.assertEqual(job.returncode, 1)
+            self.assertIn('选项 3', job.stderr)
+            self.assertIn('Reopen the same folder with option 3', job.stderr)
+            self.assertNotIn('Get new prompt', job.stderr)
+            with urllib.request.urlopen(url + 'review-help', timeout=5) as response:
+                self.assertEqual(json.load(response)['fresh_handoff']['phase'], 'waiting')
+            self.assertTrue(self.before.exists())
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native media helpers')
     def test_current_installed_build_restarts_review_and_verifies_a_skipped_photo(self):
         from test_v2_workbench import write_synthetic_jpeg
         self.scan.unlink()
@@ -305,21 +521,28 @@ class FreshReview(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=10) as response:
                 return json.load(response)
 
-        def run(*args, reject=False):
+        def run(*args, reject=False, reason=None):
             job = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
                                   '--root', str(self.root), *args, '--no-open'], capture_output=True,
                                  encoding='utf-8', timeout=120)
             self.assertEqual(job.returncode == 0, not reject, job.stderr)
+            if reason:
+                self.assertIn(reason, job.stderr)
+                self.assertIn('获取新指令', job.stderr)
+                self.assertIn('Get new prompt', job.stderr)
             return None if reject else json.loads(job.stdout)
 
         preview = request('preview')
         guide = self.package / 'references/editorial-rubric.md'
         guide.write_bytes(guide.read_bytes() + b'\nNew highlight rules\n')
         self.install('b')
-        pending = request('confirm', token=preview['token'])
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            request('confirm', token=preview['token'])
+        self.assertEqual(json.load(rejected.exception)['error'], 'installation')
+        pending = request('confirm', token=request('preview')['token'])
         ticket = re.search(r'--fresh-request ([a-f0-9]+)', pending['prompts'][0])[1]
         args = ('curate', '--menu', '1', '--begin-first', '--fresh-request', ticket)
-        run(*args, reject=True)  # same chat
+        run(*args, reject=True, reason='new chat with a distinct reviewer')  # same chat
         self.assertTrue(self.before.exists())
         os.environ['PC_REVIEWER_ID'] = 'new-chat'
         work = run(*args)
@@ -331,7 +554,7 @@ class FreshReview(unittest.TestCase):
         self.assertTrue(json.loads(self.progress.read_text())['audio'])
         self.assertFalse(self.before.exists())
         self.assertNotIn('OLD', self.scan.read_text(encoding='utf-8'))
-        run(*args, reject=True)
+        run(*args, reject=True, reason='already active')
         run_id = work['run']
         self.assertNotEqual(run_id, 'old')
         self.assertEqual(run('curation-step', '--run', 'old', '--begin')['status'], 'changed')
@@ -362,3 +585,22 @@ class FreshReview(unittest.TestCase):
         self.assertGreater(usage['estimate']['value'], 0)
         self.assertEqual(len(json.loads(self.progress.read_text())['usage_record']['unmetered']), 3)
         self.assertFalse(self.before.exists())
+
+        # Help can be used as soon as verification completes. The finishing
+        # chat is still instructed to run open-curated, which republishes it.
+        url = self.w.service_url(self.rt)
+        pending = request('confirm', token=request('preview')['token'])
+        copied = next(line for line in pending['prompts'][0].splitlines() if line.startswith('curate '))
+        before = self.scan.read_bytes()
+        previous = json.loads(self.progress.read_text())
+        run('open-curated')
+        self.assertNotEqual(previous['verification']['verified_at'],
+                            json.loads(self.progress.read_text())['verification']['verified_at'])
+        self.assertEqual(before, self.scan.read_bytes())
+        os.environ['PC_REVIEWER_ID'] = 'another-independent-chat'
+        fresh = run(*copied.split())
+        self.assertNotEqual(fresh['run'], run_id)
+        self.assertTrue(fresh['independent_review'])
+        self.assertEqual(fresh['task']['number'], 1)
+        self.assertNotIn('Blue study', self.scan.read_text())
+        run(*copied.split(), reject=True, reason='already active')

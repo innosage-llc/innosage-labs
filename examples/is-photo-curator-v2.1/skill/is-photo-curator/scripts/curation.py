@@ -1040,13 +1040,15 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
         raise ValueError('参数与当前命令不匹配。')
     acquired = False
     accepted = None
+    grant = os.environ.pop('PC_FRESH_START', None)
     try:
-        with file_lock(context._safe(HERE/'curation.lock')):
+        writer = (fresh_review.locks(HERE, ('curation',), retry=True) if grant
+                  else file_lock(context._safe(HERE/'curation.lock')))
+        with writer:
             acquired = True
             if (HERE/'review-transition.json').exists():
                 raise ValueError('上次重置中断，请在帮助中恢复。')
             prior = load()
-            grant = os.environ.pop('PC_FRESH_START', None)
             if grant:
                 if command != 'curate' or resume or expected:
                     raise ValueError(fresh_review.CHANGED)
