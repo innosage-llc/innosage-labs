@@ -156,6 +156,7 @@ module.exports = { withHero, resolvePlaywright, launchBrowser, parseArgs };
 async function checkFreshDrawer(page) {
   const endpoint = /\/review-help$/;
   let sequence = 0, phase = 'waiting', offline = false;
+  let holdStatus, releaseStatus;
   const replacements = [];
   await page.route(endpoint, async route => {
     if (route.request().method() === 'GET') {
@@ -163,6 +164,7 @@ async function checkFreshDrawer(page) {
       const response = await route.fetch();
       const json = await response.json();
       json.fresh_handoff = { sequence, phase };
+      if (holdStatus) await holdStatus;
       return route.fulfill({ response, json });
     }
     const payload = route.request().postDataJSON();
@@ -193,7 +195,14 @@ async function checkFreshDrawer(page) {
   assert.equal(await page.getByText('已复制，请在新对话中发送').count(), 0);
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await page.getByText('Prompt expired', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  holdStatus = new Promise(resolve => { releaseStatus = resolve; });
+  const refresh = page.waitForResponse(r => endpoint.test(r.url()) && r.request().method() === 'GET');
+  await page.click('#rh-open');
   await page.getByRole('button', { name: 'Get new prompt' }).click();
+  await page.getByText('Analyze this folder from scratch?', { exact: true }).waitFor();
+  releaseStatus();
+  await refresh;
   await page.click('.rh-confirm');
   await page.getByRole('button', { name: 'Copy prompt for new chat' }).click();
   assert.equal(await page.evaluate(() => window.copied), 'English 2');
@@ -207,6 +216,13 @@ async function checkFreshDrawer(page) {
   await page.click('.rh-confirm');
   await page.getByText('复制新对话指令', { exact: true }).click();
   assert.equal(await page.evaluate(() => window.copied), '中文 3');
+  assert.deepEqual(replacements, [undefined, 1, 2]);
+  phase = 'tools';
+  await page.getByText('请先检查本机媒体工具', { exact: true }).waitFor();
+  const restored = page.waitForResponse(r => endpoint.test(r.url()) && r.request().method() === 'GET');
+  await page.getByRole('button', { name: '返回帮助' }).click();
+  await restored;
+  await page.getByRole('button', { name: /重新评估或恢复审核/ }).waitFor();
   assert.deepEqual(replacements, [undefined, 1, 2]);
   await page.keyboard.press('Escape');
   await page.unroute(endpoint);

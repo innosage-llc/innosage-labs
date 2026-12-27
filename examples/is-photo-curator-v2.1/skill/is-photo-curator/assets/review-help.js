@@ -489,11 +489,17 @@ addEventListener('DOMContentLoaded', () => {
     body.replaceChildren();
     statusLine();
     const paragraph = (zh, english) => el('p', t(zh, english));
+    const back = () => button(t('返回帮助', 'Back to Help'), () => {
+      handoff = null;
+      note.textContent = '';
+      render();
+      refresh();
+    }, 'rh-action');
     if (handoff?.ended) {
       now.replaceChildren(el('strong', t('此页面已断开连接', 'This page is disconnected')));
       body.append(paragraph('先到新对话查看进度，使用其中的新链接。若确认未启动，请用选项 3 重新打开同一文件夹，再到帮助 → 从头重新分析获取新指令。',
         'Check the new chat for progress and use its latest link. If nothing started, reopen the same folder with option 3, then use Help → Reset & Analyze from Scratch for a new prompt.'),
-        button(t('重新连接', 'Reconnect'), () => refresh(true), 'rh-action'));
+        button(t('重新连接', 'Reconnect'), () => refresh(true), 'rh-action'), back());
       return;
     }
     if (handoff) {
@@ -511,13 +517,13 @@ addEventListener('DOMContentLoaded', () => {
           ? t('新对话已接手', 'New chat connected') : t('指令已被替换', 'Prompt replaced')));
         body.append(paragraph('请查看新对话中的进度或另一窗口中的最新指令。请勿重复启动。',
           'Check progress in the new chat or use the latest prompt in the other window. Do not start twice.'),
-          button(t('返回帮助', 'Back to Help'), () => { handoff = null; render(); refresh(); }, 'rh-action'));
+          back());
         return;
       }
       if (issues[handoff.phase]) {
         now.replaceChildren(el('strong', t(...issues[handoff.phase])));
         body.append(paragraph('这条指令没有清除记录。请核对当前文件夹，重新确认后复制新指令，在新对话中发送。',
-          'This prompt did not clear your review. Check the folder, confirm again, then copy and send the new prompt in a new chat.'), renew);
+          'This prompt did not clear your review. Check the folder, confirm again, then copy and send the new prompt in a new chat.'), renew, back());
         return;
       }
       now.replaceChildren(el('strong', t('等待新对话接手', 'Waiting for a new chat')));
@@ -528,11 +534,13 @@ addEventListener('DOMContentLoaded', () => {
         copy(t('复制新对话指令', 'Copy prompt for new chat'), handoff.prompts[en ? 1 : 0], false, true),
         paragraph('请求 15 分钟内有效。新对话接手前，现有记录不变。开始后请在新打开的进度页查看，或使用对话里的链接。', 'The request expires in 15 minutes. Your review stays intact until the new chat starts the run. Follow progress in the new tab or use the link in chat.'),
         paragraph('若对话拒绝指令且未启动分析，可作废此指令并重新确认。', 'If chat rejected the prompt and no run started, invalidate it and confirm again.'),
-        renew
+        renew, back()
       );
       return;
     }
-    if (!current) {
+    // A replacement preview has its own verified scope. Reopening Help
+    // can leave the status read pending until after the user clicks renew.
+    if (!current && !preview) {
       body.append(
         button(t('重新连接', 'Reconnect'), refresh, 'rh-action'),
         copy(t('复制诊断指令', 'Copy diagnostic prompt'), t('导出选片诊断', 'export diagnostics'))
