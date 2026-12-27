@@ -379,15 +379,16 @@ def startup(runtime, fresh):
         with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=True):
             yield
         return
-    # Let queued browser saves drain while claiming and retiring the service.
-    # The service checks consent under its own dispatch and writer locks.
-    with fresh_review.locks(runtime, ('startup',), retry=True):
+    # Follow the same helper -> startup order as open-curated. Keep both
+    # across the single claim, retirement and deployment, while letting
+    # browser saves drain under the service's dispatch and writer locks.
+    with fresh_review.locks(runtime, ('review-helper', 'startup'), retry=True):
         fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
         try:
             idle_upgrade(runtime)
         except RuntimeError as error:
             raise ValueError('busy') from error
-        with fresh_review.locks(runtime, ('curation', *fresh_review.LOCKS), retry=True):
+        with fresh_review.locks(runtime, ('curation', *fresh_review.WRITERS), retry=True):
             if fresh_review.binding(runtime) != fresh['scope']:
                 raise ValueError('changed')
             yield
@@ -768,7 +769,10 @@ def main():
                                     'video-grids', 'live-moments', 'review-checks', 'group-check', 'scene-check',
                                     'grids', 'scan')
         if guarded or args.command in ('curation-status', 'open-curated'):
-            helpers.enter_context(file_lock(fresh_review.safe(runtime / 'review-helper.lock')))
+            try:
+                helpers.enter_context(file_lock(fresh_review.safe(runtime / 'review-helper.lock')))
+            except BlockingIOError as error:
+                raise ValueError(fresh_review.REASONS['busy']) from error
             fresh_review.authorize_helper(args, control.snapshot(runtime))
         if not ticket and args.command not in ('diagnostics', 'curation-next', 'curation-wait', 'open', 'start'):
             current = control.snapshot(runtime)

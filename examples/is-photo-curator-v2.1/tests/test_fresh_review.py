@@ -153,7 +153,7 @@ class FreshReview(unittest.TestCase):
         lock.__enter__()
 
         def settle(_):
-            with self.f.file_lock(self.rt / 'operation.lock'), self.f.file_lock(self.rt / 'review-helper.lock'):
+            with self.f.file_lock(self.rt / 'operation.lock'):
                 lock.__exit__(None, None, None)
 
         def claim(*_):
@@ -176,6 +176,25 @@ class FreshReview(unittest.TestCase):
                     pass
         wait.assert_called_once()
         redeem.assert_called_once()
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native launcher')
+    def test_open_curated_arriving_between_claim_and_deployment_cannot_block_startup(self):
+        args = self.confirm()
+        def retire(_):
+            self.assertEqual(self.help.status(self.rt)['phase'], 'claimed')
+            old = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
+                                  '--root', str(self.root), 'open-curated', '--no-open'],
+                                 timeout=5, capture_output=True, encoding='utf-8')
+            self.assertEqual(old.returncode, 1)
+            self.assertIn('Wait for the current operation', old.stderr)
+
+        with mock.patch.object(self.f, 'redeem', side_effect=lambda *_: self.request('claim', **args)), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'WINDOWS', False), mock.patch.object(self.w, 'idle_upgrade', retire):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                self.assertTrue(self.before.is_file())
+        with self.assertRaisesRegex(ValueError, 'inactive'):
+            self.request('claim', **args)
 
     def test_late_sound_advice_invalidates_consent_but_generated_cues_do_not(self):
         folder = self.rt / 'video-context'

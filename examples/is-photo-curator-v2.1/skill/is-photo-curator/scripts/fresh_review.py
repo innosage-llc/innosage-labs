@@ -20,8 +20,9 @@ from platform_io import (
 
 RECEIPT = '.innosage-labs-revision'
 TTL = 15 * 60
-LOCKS = ('review-helper', 'media-warm', 'video-prepare', 'video-context', 'video-grids', 'video-export',
-         'event-inventory', 'operation')
+WRITERS = ('media-warm', 'video-prepare', 'video-context', 'video-grids', 'video-export',
+           'event-inventory', 'operation')
+LOCKS = ('review-helper', *WRITERS)
 REASONS = {
     'changed': '文件夹、选片记录或声音设置已更改。 The folder, review or sound preference changed.',
     'expired': '指令已超过 15 分钟有效期。 The 15-minute prompt expired.',
@@ -299,9 +300,9 @@ class Handoff:
                 self.reject('installation')
             if payload.get('package') != str(package) or payload.get('build') != build:
                 raise ValueError('installation')
-            # Browser saves run inside this service's dispatch mutex. Acquire
-            # writers here, never in a client waiting for that same mutex.
-            with locks(runtime, ('curation', *LOCKS), retry=True):
+            # The launcher holds review-helper and startup. Browser saves run
+            # inside this dispatch mutex, so take the data writers here.
+            with locks(runtime, ('curation', *WRITERS), retry=True):
                 try:
                     current = binding(runtime)
                 except (OSError, RuntimeError, ValueError) as exc:
