@@ -89,7 +89,8 @@ addEventListener('DOMContentLoaded', () => {
     if (u.status === 'partial') return t('未计量部分估算', 'Unmetered work estimate');
     return u.estimate?.partial ? t('部分估算', 'Partial estimate') : t('估算', 'Estimated');
   }
-  window.renderEfficiency = (node, u = {}) => {
+  window.renderEfficiency = (node, usage) => {
+    const u = usage || {};
     node.lang = en ? 'en' : 'zh-CN';
     const simulated = u.simulated || u.status === 'simulated';
     const caption = simulated ? t('模拟数据', 'Simulation') : t('Token 效率', 'Token efficiency');
@@ -148,6 +149,18 @@ addEventListener('DOMContentLoaded', () => {
       `混合素材 · 本轮符合条件的照片 ${format(u.photos)} 张，视频 ${format(u.videos)} 条`,
       `Mixed review · ${format(u.photos)} eligible photos and ${format(u.videos)} videos`
     )));
+    if (positive(u.estimated_submissions)) section.append(el('div', t(
+      `本地估算覆盖 ${format(u.estimated_submissions)} 次提交 · 仅计可见材料`,
+      `Local estimate covers ${format(u.estimated_submissions)} submission${u.estimated_submissions === 1 ? '' : 's'} · visible material only`
+    )));
+    if (estimated || partial) {
+      if (positive(u.photos) && !u.videos) section.append(el('div', t(
+        `本轮符合条件的照片 ${format(u.photos)} 张`, `${format(u.photos)} eligible photos this run`
+      )));
+      if (positive(u.seconds) && !u.photos) section.append(el('div', t(
+        `本轮原视频共 ${format(u.seconds)} 秒`, `${format(u.seconds)} seconds of eligible video this run`
+      )));
+    }
     if (estimated) {
       const e = u.estimate;
       section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));

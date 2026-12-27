@@ -240,8 +240,8 @@
     {
       "id": "PC-10",
       "category": "interactive-workbench-ui",
-      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer and verification summary directly in the browser without privacy leaks or protocol jargon. The summary distinguishes measured run usage, simulations and gaps. API estimates require supported rates.",
-      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉与本轮核验摘要，无隐私路径泄露或内部协议术语。摘要区分本轮实测、模拟和缺失的用量，仅在有适用费率时估算 API 费用。",
+      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer and verification summary directly in the browser without privacy leaks or protocol jargon. The collapsed summary shows measured and estimated work separately. Help and reload preserve coverage, simulation labels and gaps at phone width. API estimates require supported rates.",
+      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉与本轮核验摘要，无隐私路径泄露或内部协议术语。无需展开摘要即可区分实测与估算。窄屏、帮助和刷新后仍标明模拟数据与缺失范围，仅在有适用费率时估算 API 费用。",
       "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/workbench.js",
       "fixture": "hero-fixture",
       "tier": "tier2-ui",
@@ -250,7 +250,9 @@
       "negative_gates": [
         "try_it_out_mutates_repo_files",
         "private_path_or_token_leak_in_ui",
-        "protocol_jargon_in_ui"
+        "protocol_jargon_in_ui",
+        "hidden_or_mislabeled_ordinary_efficiency",
+        "estimated_and_measured_added_together"
       ],
       "doc_evidence": [
         "docs/how-ai-reviews.md",
@@ -320,6 +322,25 @@
       "doc_evidence": ["docs/product-promises.md", "tests/README.md"],
       "status": "implemented",
       "last_known_risk": "Synthetic audio tests use controlled recognition responses. Native Windows and recognition accuracy require separate checks."
+    },
+    {
+      "id": "PC-15",
+      "category": "guided-batches",
+      "promise": "Ordinary reviews automatically show attributable counters or a labeled local estimate. Reopening a verified mixed album can reconstruct saved work without another request or a change in decisions.",
+      "promise_zh": "普通复核自动展示可归属的实测用量或注明来源的本地估算。重新打开已核验的混合相册，可用已保存的材料重建工作量，无需再次请求或修改选片。",
+      "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/review_usage.py",
+      "fixture": "tests/ordinary_usage.py",
+      "tier": "tier1-deterministic",
+      "platforms": ["macos", "windows"],
+      "positive_check": "tests.test_ordinary_usage.OrdinaryUsage.test_verified_mixed_saved_evidence",
+      "negative_gates": [
+        "missing_number_on_verified_mixed_summary",
+        "legacy_estimate_reported_as_measured_or_priced",
+        "changed_eligibility_or_review_results"
+      ],
+      "doc_evidence": ["docs/review-usage.md", "docs/product-promises.md", "tests/README.md"],
+      "status": "implemented",
+      "last_known_risk": "Host metadata availability depends on the client. Local estimates exclude hidden context and cannot establish cost."
     },
     {
       "id": "PC-12",

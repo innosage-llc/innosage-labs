@@ -175,6 +175,7 @@ class FreshReview(unittest.TestCase):
                                            '--worktree', 'path:' + str(self.root), '--agent', 'codex',
                                            '--surface', 'chat', '--focus', '--json', '--prompt'])
                 self.assertIn(re.search(r'--fresh-request [a-f0-9]+', cmd[-1])[0], response['prompts'][0])
+                self.assertTrue(all('--codex' not in p and '--allow-api-cost' not in p for p in response['prompts']))
                 with self.assertRaises(ValueError):
                     self.request('confirm', token=preview['token'])
         self.assertTrue(self.before.is_file())
@@ -338,4 +339,9 @@ class FreshReview(unittest.TestCase):
         self.assertTrue(work['completed'] and work['may_finish'])
         self.assertEqual(work['verification']['pending_count'], 0)
         self.assertEqual(work['verification']['run'], run_id)
+        with urllib.request.urlopen(self.w.service_url(self.rt) + 'review-help') as response:
+            usage = json.load(response)['review_summary']['usage']
+        self.assertEqual(usage['status'], 'estimated')
+        self.assertGreater(usage['estimate']['value'], 0)
+        self.assertEqual(len(json.loads(self.progress.read_text())['usage_record']['unmetered']), 3)
         self.assertFalse(self.before.exists())

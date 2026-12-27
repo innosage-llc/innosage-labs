@@ -35,6 +35,10 @@ Synthetic Hero examples · [14 / 18 between reports](evidence/analysis/held.gif)
 
 The [browser check](../tests/test_v2_analysis_motion.cjs) replays controlled progress snapshots over locally generated media. It measures visible movement across ordinary polls and checks that inactive views stay still.
 
+## Automatic efficiency (PC-15 and PC-10)
+
+The [efficiency summary](review-usage.md) appears on the completed workbench before expansion. Menu 1, resume and a confirmed fresh analysis use the same collection path. The mixed regression checks a verified saved result with 98 reviewed photos, 71 Live Photos, 29 sound checks, 17 grounded videos out of 18 and eight events. These are fixture observations. They never set eligibility or weaken verification. PC-10 checks the same summary in the desktop and narrow layouts, including Help and reload. PC-15 checks the read model independently of the browser. An increase in measured or estimated work is advisory.
+
 ## Additional audio analysis (PC-14)
 
 Open **声音能力** to check the device and opt in for this folder. **开始声音分析** keeps your existing picks. Once the local task starts, the same listening agent and reported count appear above **选片** and **精选素材库**. Browse, search, filter and play while changes, exports, movie creation and review wait. Other folders stay editable.

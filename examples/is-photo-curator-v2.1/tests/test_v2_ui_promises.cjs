@@ -151,7 +151,7 @@ async function withHero(check) {
 
 module.exports = { withHero, resolvePlaywright, launchBrowser, parseArgs };
 
-async function checkRunUsage(page) {
+async function checkRunUsage(page, captureDir) {
   // Exercise both real views without recording usage or contacting a provider.
   // Deliberately include prices and scores in cases that must suppress them.
   const photos = {
@@ -160,12 +160,14 @@ async function checkRunUsage(page) {
     unit: 'photos', value: 24500, photos: 20, seconds: null, usd: 0.000142, price_date: '2026-10-01',
   };
   const video = { ...photos, method: 'api_key', unit: 'video', value: 2450, photos: null, seconds: 120 };
-  let usage;
+  const mixed = JSON.parse(execFileSync('python3', ['-B', path.join(__dirname, 'ordinary_usage.py')]));
+  let usage = mixed.usage;
   const endpoints = /\/(workbench|review-help)$/;
   await page.route(endpoints, async route => {
     const response = await route.fetch();
     const json = await response.json();
-    json.review_summary.usage = usage;
+    if (usage === mixed.usage) json.review_summary = mixed;
+    else json.review_summary.usage = usage;
     await route.fulfill({ response, json });
   });
   const summary = page.locator('.wb-verify-summary .pc-usage');
@@ -187,6 +189,29 @@ async function checkRunUsage(page) {
       return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth;
     }), 'Usage must wrap inside the viewport');
   }
+
+  const glance = page.locator('.wb-efficiency');
+  async function checkDefault(expected, name) {
+    usage = mixed.usage;
+    await page.reload();
+    await glance.waitFor();
+    assert.equal(await page.locator('.wb-verify-summary').evaluate(el => el.open), false);
+    assert.match(await glance.innerText(), expected);
+    assert.match(await page.locator('.wb-verify-meta').innerText(), /98\/98.+17\/18.+8/);
+    await fits(glance);
+    if (captureDir) await page.locator('.wb-verify-summary').screenshot({path: path.join(captureDir, name)});
+    await page.locator('.wb-verify-summary > summary').press('Enter');
+    await summary.waitFor();
+    const text = await summary.innerText();
+    assert.match(text, /pc-payload-v1/);
+    assert.doesNotMatch(text, /\$|USD|Unknown method|调用方式未知|用量不可用|Usage unavailable/);
+    await page.click('.wb-verify-link');
+    await help.waitFor();
+    assert.equal(await help.innerText(), text);
+    await fits(help);
+    await page.keyboard.press('Escape');
+  }
+  await checkDefault(/留存记录估算.+25,000 加权单位/, 'mixed-summary.png');
 
   const simulated = { ...video, simulated: true, unit: 'total', value: 4900 };
   assert.match(await show(simulated), /模拟 API 费用估算 \$0\.000142 USD · 2026-10-01 费率/);
@@ -213,7 +238,9 @@ async function checkRunUsage(page) {
   await page.keyboard.press('Escape');
 
   await page.setViewportSize({ width: 320, height: 740 });
+  await checkDefault(/Saved evidence estimate.+25,000 weighted units for this run/, 'mixed-summary-en.png');
   const api = await show(video);
+  assert.match(await glance.innerText(), /Measured 2,450 weighted units per minute/);
   assert.match(api, /2,450 weighted units per minute of source video/);
   assert.match(api, /Source video \(seconds\)\s*120/);
   assert.match(api, /Estimated standard API cost \$0\.000142 USD · 2026-10-01 rates/);
@@ -230,6 +257,13 @@ async function checkRunUsage(page) {
   assert.match(partial, /Cached input\s*0/);
   assert.match(partial, /Recorded tokens\s*10,500/);
   assert.doesNotMatch(partial, /Reasoning output|weighted|pc-work-v1|2,450|4,900|\$|USD|2026-10-01/);
+  const combined = await show({ ...video, status: 'partial', recorded_index: { value: 2400, unit: 'video' },
+    estimate: { value: 1300, raw: 900, unit: 'video' } });
+  assert.match(combined, /Unmetered work estimate · 1,300 weighted units/);
+  assert.match(combined, /Measured part · 2,400 weighted units/);
+  assert.doesNotMatch(combined, /3,700|USD/);
+  assert.match(await glance.innerText(), /Measured part 2,400.+Unmetered work estimate 1,300/);
+  await fits(glance);
   const simulation = await show(simulated);
   assert.match(simulation, /Simulation/);
   assert.match(simulation, /4,900 weighted units for this run/);
@@ -362,7 +396,7 @@ if (require.main === module) {
     assertCleanText('Videos view text', bodyText);
 
     // 5. Exercise the usage states independently of the Hero's provider data.
-    await checkRunUsage(page);
+    await checkRunUsage(page, captureDir);
 
     // 6. Verify zero runtime console/page/network errors
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
@@ -377,7 +411,7 @@ if (require.main === module) {
       video_view_verified: true,
       run_usage_verified: true,
       privacy_clean: true,
-      captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png'] : [],
+      captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png', 'mixed-summary.png', 'mixed-summary-en.png'] : [],
     }, null, 2));
   }).catch(err => {
     console.error(err && err.stack ? err.stack : String(err));

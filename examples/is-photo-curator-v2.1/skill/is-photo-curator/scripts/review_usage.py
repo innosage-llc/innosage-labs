@@ -133,6 +133,34 @@ def summary(state, data, videos=(), events=()):
         return empty()
 
 
+def unique_attempts(attempts):
+    """Count a response once. A damaged or conflicting duplicate forecloses pricing."""
+    seen = {}
+    rows = []
+    conflict = False
+    for attempt in attempts:
+        if not isinstance(attempt, dict):
+            conflict = True
+            continue
+        key = attempt.get('key')
+        if not isinstance(key, str) or not key:
+            rows.append(attempt)
+        elif key not in seen:
+            seen[key] = len(rows)
+            rows.append(attempt)
+        else:
+            old = rows[seen[key]]
+            conflict |= old != attempt
+            if not counted(old) and counted(attempt):
+                rows[seen[key]] = attempt
+    return rows, conflict
+
+
+def counted(attempt):
+    counts = attempt.get('counts')
+    return valid(counts) and bool(counts[0] + counts[2])
+
+
 def _summary(state, data, video_items, events):
     import curation_control
     ready = curation_control.verified(state)
@@ -161,43 +189,38 @@ def _summary(state, data, video_items, events):
     if seconds is not None and not (type(seconds) in (int, float) and
                                     math.isfinite(seconds) and 0 <= seconds <= 2**53):
         return empty()
-    attempts = record['attempts']
+    attempts, conflict = unique_attempts(record['attempts'])
     result.update(photos=photos, videos=videos, seconds=seconds, simulated=record.get('simulated') is True)
     work = list(record.get('unmetered', []))
-    if any(row.get('ticket') for row in work):
+    if any(isinstance(row, dict) and row.get('ticket') for row in work):
         result['collecting'] = True
-    if ready and not work and (record['external'] or (attempts and not any(
-            a.get('work') or a.get('counts') for a in attempts))):
-        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos)
+    work.extend(a['work'] for a in attempts if a.get('work') and not counted(a))
+    if ready and not work and (record['external'] or (not result['simulated'] and
+            (attempts or state.get('submitted')) and not any(counted(a) for a in attempts))):
+        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos, videos)
         if legacy:
             work.append(legacy)
-    missing_keys = set()
-    for attempt in attempts:
-        if not attempt.get('work') or valid(attempt.get('counts')):
-            continue
-        key = attempt.get('key')
-        if key and key in missing_keys:
-            continue
-        missing_keys.add(key)
-        work.append(attempt['work'])
     estimate = review_work.estimate(work, photos, videos, seconds)
     if estimate:
+        if record.get('prior_gap') or not ready or any(not counted(a) and not a.get('work') for a in attempts):
+            estimate['partial'] = True
+        if not estimate['legacy']:
+            result['estimated_submissions'] = len(work)
         result.update(estimate=estimate, status='estimated')
     if not attempts:
-        if ready and not record['external'] and (result['simulated'] or (
+        if ready and not conflict and not work and not record['external'] and (result['simulated'] or (
                 not state.get('claimed') and photos == videos == 0)):
             result.update(status='no_calls', input=0, cached=0, output=0,
                           reasoning=0, raw=0, weighted=0, value=0)
         return result
 
     totals = [0, 0, 0, 0]
-    methods, models, seen = set(), set(), {}
-    duplicates = 0
+    methods, models = set(), set()
     price, covered = 0, 0
     host_calls = 0
-    gap = record['external'] or not ready or videos is None
+    gap = conflict or bool(work) or record['external'] or not ready or videos is None
     for attempt in attempts:
-        method = attempt['method']
+        method = attempt.get('method')
         methods.add(method if method in METHODS else 'unknown')
         model = attempt.get('model')
         models.add(model if model in RATES else None)
@@ -206,14 +229,9 @@ def _summary(state, data, video_items, events):
             gap = True
         values = attempt.get('counts')
         key = attempt.get('key')
-        if not isinstance(key, str) or not key or not valid(values) or not (values[0] + values[2]):
+        if not isinstance(key, str) or not key or not counted(attempt):
             gap = True
             continue
-        if key in seen:
-            duplicates += 1
-            gap |= seen[key] != attempt
-            continue
-        seen[key] = attempt
         covered += 1
         host_calls += int(host)
         for i, value in enumerate(values):
@@ -228,7 +246,7 @@ def _summary(state, data, video_items, events):
         result['method'] = 'ambiguous'
     else:
         result['method'] = 'mixed' if len(methods) > 1 else next(iter(methods))
-    result.update(calls=len(attempts) - duplicates, model=next(iter(models)) if len(models) == 1 else None)
+    result.update(calls=len(attempts), model=next(iter(models)) if len(models) == 1 else None)
     if not covered or not valid(totals) or not count(totals[0] + totals[2]):
         return result
     i, c, o, _ = totals

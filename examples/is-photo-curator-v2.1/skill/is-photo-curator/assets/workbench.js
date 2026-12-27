@@ -3065,6 +3065,7 @@
         return;
       }
       model = data;
+      usageRefreshes = 0;
       // Handle item focus handoff from live analysis preview (?tab=curate&focus=<item_id>)
       let scrollTarget = null;
       if (ui.tab === 'curate' && ui.focusItem) {
@@ -3178,6 +3179,7 @@
     refresh();
   }
 
+  let usageRefreshes = 0;
   async function watchRun() {
     clearTimeout(watchTimer);
     const ticket = ++revision;
@@ -3203,6 +3205,18 @@
         return;
       }
       if (run) return followCurating(run);
+      // Codex publishes command completion after the final submit returns.
+      // Only update the numbers, preserving focus, disclosure and edits.
+      if (!refreshing && model.review_summary?.usage?.collecting && usageRefreshes++ < 5) {
+        const active = model;
+        const result = await fetch(base + 'review-help', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        if (!result.ok) return;
+        const receipt = await result.json();
+        if (active === model && ticket === revision && receipt.run === active.report?.run) {
+          active.review_summary.usage = receipt.review_summary?.usage;
+          refreshUsage();
+        }
+      }
       if (refreshing) {
         const version = ++modelVersion;
         const response = await fetch(base + 'workbench', {cache:'no-store', signal:AbortSignal.timeout(60000)});

@@ -25,7 +25,7 @@ def text(value):
         value = json.dumps(public(value), separators=(',', ':'), ensure_ascii=False, sort_keys=True)
     # English word pieces, groups of up to three digits, CJK characters and
     # short punctuation runs. Deliberately independent of a model tokenizer.
-    return sum(1 for _ in re.finditer(r'[A-Za-z]{1,4}|[0-9]{1,3}|[!-\/:-@\[-\x60{-~]{1,2}|[^\s]', value))
+    return sum(1 for _ in re.finditer(r'[A-Za-z]{1,6}|[0-9]{1,3}|[!-\/:-@\[-\x60{-~]{1,3}|[^\s]', value))
 
 
 def patches(width, height):
@@ -94,11 +94,12 @@ def packet(inputs):
     return row
 
 
-def legacy(data, videos, events, audio, photos):
+def legacy(data, videos, events, audio, photos, eligible_videos):
     """Reconstruct the retained evidence sample. No paths or account access."""
     items = [p for p in data.get('items', []) if not p.get('cleared')]
+    reviewed = set(data.get('visually_reviewed') or [])
     stills = [p for p in items if p.get('kind') == 'photo' and
-              (type(p.get('recommendation')) is bool or p.get('id') in (data.get('visually_reviewed') or []))]
+              (type(p.get('recommendation')) is bool or p.get('id') in reviewed)]
     ids = {v['id'] for v in items if v.get('kind') == 'video' and not v.get('paired_id')}
     clips = [v for v in videos if v.get('id') in ids and not v.get('screen_recording') and
              (v.get('visual_review') or v.get('recommendation') in ('keep', 'discard'))]
@@ -118,10 +119,17 @@ def legacy(data, videos, events, audio, photos):
     for v in clips:
         outputs.append({k: v[k] for k in ('visual_review', 'recommendation', 'reason') if k in v})
     for event in events:
-        outputs.append({k: event[k] for k in ('title', 'summary', 'idea', 'scenes') if k in event})
+        group = {k: event[k] for k in ('title', 'summary', 'idea') if k in event}
+        group['scenes'] = [dict(title=s.get('title'), advice=s.get('advice'),
+                                numbers=list(range(1, len(s.get('ids', [])) + 1)))
+                           for s in event.get('scenes', [])]
+        if any(group.values()):
+            outputs.append(group)
     if not any(outputs):
         return
-    return dict(version=VERSION, images=sheets, vision=sheets * patches(1440, 1200),
+    # Reused judgments cannot be attributed to the smaller incremental scope.
+    whole = photos != len(stills) or eligible_videos != len(clips)
+    return dict(version=VERSION, images=sheets, vision=sheets * patches(1440, 1200), whole=whole,
                 output=text(outputs), missing=1, legacy=True)
 
 
@@ -148,8 +156,9 @@ def estimate(rows, photos, videos, seconds):
     if not input_work and not output:
         return
     legacy = any(r.get('legacy') for r in valid)
-    unit, value = normalize(input_work + 5 * output, None if legacy and not photos else photos,
-                            videos, seconds)
+    if legacy and any(r.get('whole') for r in valid):
+        photos = videos = None
+    unit, value = normalize(input_work + 5 * output, photos, videos, seconds)
     return dict(version=VERSION, unit=unit, value=rounded(value), raw=rounded(input_work + output),
                 images=sum(r.get('images', 0) for r in valid), legacy=legacy,
                 partial=len(valid) != len(rows) or any(r.get('missing') or 'output' not in r for r in valid))

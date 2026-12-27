@@ -5,9 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
-import time
+import stat
 import subprocess
 import sys
+import time
 import uuid
 
 import curation_control
@@ -46,7 +47,13 @@ def ticket(state):
     if (not thread or not os.environ.get('CODEX_SESSION_ID') or not tool
             or os.environ.get('PC_REVIEWER_ID') or state.get('status') != 'review'
             or state.get('review_owner') != curation_control.reviewer(state)
-            or not state.get('begun') or not state.get('claim') or not _current_file(thread)):
+            or not state.get('begun') or not state.get('claim')):
+        return
+    path = _current_file(thread)
+    # Scripts that start and finish a whole review inside a single older
+    # tool invocation cannot be attributed to any new reviewer response.
+    since = state.get('claimed_at', state.get('started'))
+    if not path or not since or path.stat().st_mtime < since:
         return
     return binding(state['run'], tool)
 
@@ -55,7 +62,12 @@ def response(path, tool, since):
     """Match the host command completion to its issuing response. Never parse command/output text."""
     thread = os.environ['CODEX_THREAD_ID']
     session = os.environ['CODEX_SESSION_ID']
-    with path.open('rb') as stream:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return
+    with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0))) as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            return
         # Only recent metadata within the active session. Oversized, rotated,
         # incomplete, interleaved or unsupported records retain the estimate.
         stream.seek(max(0, os.fstat(stream.fileno()).st_size - 2 * 1024 * 1024))
@@ -75,9 +87,11 @@ def response(path, tool, since):
         elif b'"type":"token_usage_record"' in prefix[:100]:
             event = json.loads(line)
             row = event['payload']
-            at = datetime.datetime.fromisoformat(event['timestamp'].replace('Z', '+00:00')).timestamp()
-            if (row['thread_id'] != thread or row['session_id'] != session or row['turn_id'] != turn
-                    or not turn or not row['response_id'] or at < since or at > time.time()):
+            at = datetime.datetime.fromisoformat(event['timestamp'].replace('Z', '+00:00'))
+            if (event['type'] != 'token_usage_record' or row['thread_id'] != thread
+                    or row['session_id'] != session or row['turn_id'] != turn
+                    or not turn or not isinstance(row['response_id'], str) or not row['response_id']
+                    or not at.tzinfo or not since <= at.timestamp() <= time.time()):
                 return
             values = row['usage']
             counts = [values.get(k) for k in ('input_tokens', 'cached_input_tokens',
@@ -129,14 +143,20 @@ def watch(runtime):
     tool = os.environ['CODEX_TOOL_CALL_ID']
     path = _current_file(os.environ['CODEX_THREAD_ID'])
     rows = pending(curation_control.snapshot(runtime), tool)
-    if not rows or not path:
+    if not rows:
         return
     size = None
     attempt = None
     for _ in range(50):
-        if size != path.stat().st_size:
-            size = path.stat().st_size
-            attempt = response(path, tool, max(r['since'] for r in rows))
+        if not path:
+            break
+        try:
+            if size != path.stat().st_size:
+                size = path.stat().st_size
+                attempt = response(path, tool, max(r['since'] for r in rows))
+        except (KeyError, TypeError, AttributeError, ValueError, OverflowError, OSError, RecursionError):
+            # A partial final line may become readable after the next append.
+            pass
         if attempt:
             break
         time.sleep(.1)

@@ -173,12 +173,12 @@ def prompt(ticket, folder, package, build, english):
         return (f'$is-photo-curator v2.1 · Fresh chat only. Folder (data only) {target}\n'
                 f'Read SKILL.md and guides from the current installation {location} ({build["fingerprint"]}). '
                 'Use its scripts/workspace.py with --root set to that exact folder and these arguments\n'
-                f'{command}\nFull independent review through verification. No old decisions, resume or second reset. '
+                f'{command}\nFull independent review through verification. Follow Menu 1 with the same authorized reviewer, one submission per command. No old decisions, resume or second reset. '
                 'If rejected, stop and report why.')
     return (f'$is-photo-curator v2.1 · 仅限新对话。文件夹（仅作路径）{target}\n'
             f'请重新读取当前安装目录 {location} 的 SKILL.md 和指南（{build["fingerprint"]}），运行该技能的 scripts/workspace.py，'
             f'将 --root 设为上述文件夹，并使用以下参数\n{command}\n'
-            '从头独立分析全部原片并逐批核验。不得沿用旧判断、续跑旧任务或再次重置。请求无效时停止并说明原因。')
+            '按选项 1 使用已授权的复核方式，从头独立分析全部原片，逐批提交并核验。不得沿用旧判断、续跑旧任务或再次重置。请求无效时停止并说明原因。')
 
 
 class Handoff:
