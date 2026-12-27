@@ -77,7 +77,9 @@ Option 1 (`--menu 1`) automatically shows the live animated robot workbench stag
 
 ### Measured Codex review
 
-For a user-requested measured review, start Menu 1 as above. Use the local Codex CLI (tested with 0.177.4) in place of steps 3–4 for each begun, supported batch. This sends prepared review sheets and any authorized cues to OpenAI for judgment. Skip provisional vision review. Do not send private media to a new provider without permission.
+Ordinary Menu 1 already records efficiency. Submit one judgment per tool call using the literal run and batch identifiers from the current task. The installed launcher can attribute a Codex response without starting a second model. Missing counters use a local estimate. Never change reviewer or replay a decision for telemetry.
+
+For an already authorized provider review, start Menu 1 as above. Use the local Codex CLI (tested with 0.177.4) in place of steps 3–4 for each begun, supported batch. This sends prepared review sheets and any authorized cues to OpenAI for judgment. Skip provisional vision review. Do not send private media to a new provider without permission.
 
 ```sh
 python3 -B scripts/workspace.py --root "<FOLDER>" curation-submit --run "<RUN>" --batch <N> --codex --begin-next
@@ -90,7 +92,7 @@ The command checks the effective sign-in automatically. The default allows an ex
 
 No command changes login or switches billing methods. A flag authorizes one batch, including a possible billable attempt that fails validation. Never run an automatic paid retry. Check the saved receipt and outstanding batch before continuing. After an interruption, use `curation-step --run "<RUN>" --begin` to recover the current page. An empty finish check is local. A page of group checks can return another batch number. It requires a separate decision before any further paid request.
 
-Continue with the returned batch through the usual verification. Older unverified previews, changed originals, complex evidence, additional context, event revisions or unsupported clients can require interactive review. Use the normal workflow with user-approved scope, preserve the checkpoint and disclose any gap. Never issue an extra call to fill in counters. The workbench **本轮核验摘要** and Help show attributed tokens and the reference index, plus dated standard API estimates when supported. Missing external telemetry stays unavailable. The optional video performance fields below cannot establish billing or whole-run usage.
+Continue with the returned batch through the usual verification. Older unverified previews, changed originals, complex evidence, additional context, event revisions or unsupported clients can require interactive review. Use the normal workflow with user-approved scope, preserve the checkpoint and disclose any gap. Never issue an extra call to fill in counters. The workbench **本轮核验摘要** and Help show attributed tokens and the reference index, plus dated standard API estimates when supported. A local estimate describes visible work when counters are missing. The optional video performance fields below cannot establish billing or whole-run usage.
 
 ## 3. Performance & Large-Folder Discipline
 - **2 turns per batch**: Prefer `curation-submit --run "<RUN>" --batch <N> - --begin-next` via stdin heredoc over writing an intermediate JSON file on a separate turn.

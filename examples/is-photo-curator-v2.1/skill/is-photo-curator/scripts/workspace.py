@@ -29,7 +29,7 @@ from platform_io import (
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULES = (
-    'review_usage.py', 'codex_review_usage.py', 'review_sheets.py', 'fresh_review.py', 'review_help.py',
+    'host_usage.py', 'review_work.py', 'review_usage.py', 'codex_review_usage.py', 'review_sheets.py', 'fresh_review.py', 'review_help.py',
     'curation_control.py', 'curation_batch.py', 'curation_diagnostics.py',
     'curation.py', 'video_progress.py', 'video_jobs.py', 'library_export.py',
     'preview_media.py', 'event_desk.py', 'app_v2.py', 'highlights.py', 'event_movie.py',
@@ -843,7 +843,7 @@ def main():
                 external = result == 0 and judgment and isinstance(prior.get('usage_record'), dict)
                 renew = result == 0 and prior.get('status') == 'review' and prior.get('claim')
                 if external:
-                    review_usage.external(prior)
+                    review_usage.helper(prior, args)
                 if renew:
                     # A real helper completed. Split quiet time before renewing.
                     import curation as activity

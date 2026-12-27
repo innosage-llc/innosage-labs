@@ -3,6 +3,8 @@ import hashlib
 import json
 import math
 
+import review_work
+
 # pc-work-v1, as in benchmarks/usage.py. Independent of review eligibility.
 # Standard short-context USD per million, uncached / cached / output.
 # https://developers.openai.com/api/docs/pricing/
@@ -53,6 +55,62 @@ def scope(state, data, pending, videos):
             type(t) in (int, float) and 0 < t < 1e10 for t in times) else None
 
 
+def offer(state, report, runtime):
+    """Bind the reference packet to the exact begun evidence, including resumed claims."""
+    record = state.get('usage_record')
+    if not isinstance(record, dict) or record.get('run') != state.get('run'):
+        return
+    record.pop('offer', None)
+    try:
+        record['offer'] = dict(stamp=state['begun'], work=review_work.evidence(report, runtime))
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError, RecursionError):
+        pass
+
+
+def judgment(state, payload, command='curation-submit'):
+    """One attempt before validation. Replayed receipts bypass this boundary."""
+    import host_usage
+    record = state.get('usage_record')
+    if not isinstance(record, dict) or record.get('run') != state.get('run'):
+        return
+    try:
+        attempt = host_usage.submission(state, command)
+    except (AttributeError, IndexError, KeyError, OSError, OverflowError, TypeError, ValueError, RecursionError):
+        attempt = None
+    if attempt:
+        record['attempts'].append(attempt)
+        return
+    external(state)
+    offer = record.get('offer') or {}
+    known = state.get('begun') and offer.get('stamp') == state['begun']
+    row = dict(offer['work']) if known else dict(version=review_work.VERSION, missing=1)
+    if payload:
+        try:
+            row['output'] = review_work.text(payload)
+        except (TypeError, ValueError, RecursionError):
+            row['missing'] = 1
+    record.setdefault('unmetered', []).append(row)
+
+
+def helper(state, args):
+    from pathlib import Path
+    if state.get('status') != 'review':
+        return
+    if args.command == 'live-moments':
+        payload = args.suggest
+    else:
+        path = (args.args[1] if len(args.args) > 1 else None) if args.command == 'video-context' else (
+            getattr(args, 'analysis_batch', None) or getattr(args, 'batch', None))
+        try:
+            file = Path(path)
+            if not file.is_file() or file.is_symlink() or file.stat().st_size > 2 * 1024 * 1024:
+                raise ValueError
+            payload = json.loads(file.read_bytes())
+        except (ValueError, TypeError, OSError, RecursionError):
+            payload = None
+    judgment(state, payload, args.command)
+
+
 def external(state):
     record = state.get('usage_record')
     if isinstance(record, dict):
@@ -66,32 +124,66 @@ def empty():
                 usd=None, model=None, price_date=None)
 
 
-def summary(state, data):
+def summary(state, data, videos=(), events=()):
     """A stale, damaged or legacy receipt cannot borrow the current sign-in."""
     try:
-        return _summary(state, data)
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError):
+        return _summary(state, data, videos, events)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError, RecursionError):
         return empty()
 
 
-def _summary(state, data):
-    record = state['usage_record']
+def _summary(state, data, video_items, events):
+    import curation_control
+    ready = curation_control.verified(state)
+    if 'usage_record' not in state:
+        # Pre-accounting checkpoints retain an independent scanned-inventory binding.
+        import event_desk
+        import video_review
+        photos = [i for i in data.get('items', []) if i['kind'] == 'photo']
+        stamp = event_desk.digest([[i.get('id'), i.get('size'), i.get('mtime_ns')]
+                                   for i in (*photos, *video_review.mixed_sources(data))])
+        if not (ready and state.get('submitted') and state.get('timing_inventory') == stamp):
+            return empty()
+        record = dict(run=state['run'], attempts=[], external=True, photos=None,
+                      inventory=inventory(data))
+    else:
+        record = state['usage_record']
     if (not state['run'] or state['run'] != record['run']
             or record['inventory'] != inventory(data) or record.get('changed')):
         return empty()
-    import curation_control
-    ready = curation_control.verified(state)
     if state['status'] == 'ready' and not ready:
         return empty()
     result = empty()
     photos, videos, seconds = record['photos'], record.get('videos'), record.get('seconds')
-    if not count(photos) or (videos is not None and not count(videos)):
+    if ('usage_record' in state and not count(photos)) or (videos is not None and not count(videos)):
         return empty()
     if seconds is not None and not (type(seconds) in (int, float) and
                                     math.isfinite(seconds) and 0 <= seconds <= 2**53):
         return empty()
     attempts = record['attempts']
-    result.update(photos=photos, seconds=seconds, simulated=record.get('simulated') is True)
+    result.update(photos=photos, videos=videos, seconds=seconds, simulated=record.get('simulated') is True)
+    work = list(record.get('unmetered', []))
+    if ready and (record['external'] or attempts) and not work and not any(
+            a.get('work') or a.get('counts') for a in attempts):
+        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos)
+        if legacy:
+            work.append(legacy)
+    if ready and record['external'] and not work and attempts:
+        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos)
+        if legacy:
+            work.append(legacy)
+    missing_keys = set()
+    for attempt in attempts:
+        if not attempt.get('work') or valid(attempt.get('counts')):
+            continue
+        key = attempt.get('key')
+        if key and key in missing_keys:
+            continue
+        missing_keys.add(key)
+        work.append(attempt['work'])
+    estimate = review_work.estimate(work, photos, videos, seconds)
+    if estimate:
+        result.update(estimate=estimate, status='estimated')
     if not attempts:
         if ready and not record['external'] and (result['simulated'] or (
                 not state.get('claimed') and photos == videos == 0)):
@@ -103,17 +195,19 @@ def _summary(state, data):
     methods, models, seen = set(), set(), {}
     duplicates = 0
     price, covered = 0, 0
+    host_calls = 0
     gap = record['external'] or not ready or videos is None
     for attempt in attempts:
         method = attempt['method']
         methods.add(method if method in METHODS else 'unknown')
         model = attempt.get('model')
         models.add(model if model in RATES else None)
-        if attempt.get('incomplete') is not False or method not in ('chatgpt', 'api_key'):
+        host = attempt.get('source') == 'codex_host'
+        if attempt.get('incomplete') is not False or (not host and method not in ('chatgpt', 'api_key')):
             gap = True
         values = attempt.get('counts')
         key = attempt.get('key')
-        if not isinstance(key, str) or not key or not valid(values):
+        if not isinstance(key, str) or not key or not valid(values) or not (values[0] + values[2]):
             gap = True
             continue
         if key in seen:
@@ -122,6 +216,7 @@ def _summary(state, data):
             continue
         seen[key] = attempt
         covered += 1
+        host_calls += int(host)
         for i, value in enumerate(values):
             totals[i] = None if value is None or totals[i] is None else totals[i] + value
         if (attempt.get('source') == 'responses' and model in RATES
@@ -139,16 +234,14 @@ def _summary(state, data):
         return result
     i, c, o, _ = totals
     result.update(zip(METRICS, totals))
+    result.update(covered=covered, host_calls=host_calls)
     result.update(raw=i + o, status='partial' if gap else 'simulated' if result['simulated'] else 'measured')
-    if gap:
-        return result
-
     weighted = ((i - c) * 20 + c + 100 * o) / 20
-    result.update(weighted=weighted, value=weighted)
-    if photos and videos == 0:
-        result.update(unit='photos', value=round(weighted * 100 / photos, 4))
-    elif videos and not photos and seconds:
-        result.update(unit='video', value=round(weighted * 60 / seconds, 4))
+    unit, value = review_work.normalize(weighted, photos, videos, seconds)
+    if gap:
+        result.update(recorded_index=dict(unit=unit, value=round(value, 4)))
+        return result
+    result.update(weighted=weighted, unit=unit, value=round(value, 4))
     if result['method'] == 'api_key' and math.isfinite(price):
         result.update(usd=round(price / 1_000_000, 10), price_date=PRICE_DATE)
     return result
