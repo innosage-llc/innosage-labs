@@ -163,6 +163,21 @@ class UsageCoverage(unittest.TestCase):
         self.assertGreater(first['text'], last['text'])
         self.assertEqual(last['text'], review_work.text(tail))
 
+    def test_apply_review_returns_next_page_without_a_separate_listing(self):
+        import review_work
+        page = self.first_check_page()
+        path = self.root.parent / 'boundaries.json'
+        path.write_text(json.dumps(self.decisions(page)), encoding='utf-8')
+        tail = json.loads(self.helper('apply-review', str(path)))
+        self.assertEqual(tail['remaining_edges'], 1)
+        path.write_text(json.dumps(self.decisions(dict(begin=dict(pending_checks=tail)))), encoding='utf-8')
+        final = json.loads(self.helper('apply-review', str(path)))
+        self.assertEqual(final['remaining_edges'], 0)
+        first, last = self.curation.load()['usage_record']['unmetered']
+        self.assertGreater(first['text'], last['text'])
+        self.assertEqual((last['missing'], last['text']), (0, review_work.text(tail)))
+        self.assertEqual(self.http.return_value.request.call_count, 1)
+
     def test_finish_pages_are_separate_paid_checkpoints(self):
         page = self.first_check_page()
         next_page = self.submit(page, self.decisions(page))

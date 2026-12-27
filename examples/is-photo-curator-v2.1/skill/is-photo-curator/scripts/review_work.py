@@ -48,10 +48,9 @@ def pixels(header):
     raise ValueError
 
 
-def media(runtime, name):
+def media(runtime, path):
     # Only the generated review images supplied by begin. Never read originals
     # or follow a receipt's path when reopening a folder.
-    path = runtime / name
     parts = path.relative_to(runtime).parts
     if (len(parts) not in (2, 3) or '..' in parts or parts[0] not in
             ('grids', 'previews', 'video-grids', 'video-extra', 'video-context', 'video-retention', 'short-clip-grids')
@@ -75,9 +74,16 @@ def evidence(report, runtime):
     names.extend(r.get('preview') or r.get('still') for r in report.get('items', []))
     if video.get('context') or any(r.get('context') for r in report.get('items', [])):
         row['missing'] += 1
-    for name in dict.fromkeys(filter(None, names)):
+    seen = set()
+    for name in filter(None, names):
         try:
-            row['vision'] += media(runtime, name)
+            # Nearby and primary items can reference the same preview with
+            # absolute and relative names. Join first, without resolving links.
+            path = runtime / name
+            if path in seen:
+                continue
+            seen.add(path)
+            row['vision'] += media(runtime, path)
             row['images'] += 1
         except (ValueError, OSError, TypeError):
             row['missing'] += 1

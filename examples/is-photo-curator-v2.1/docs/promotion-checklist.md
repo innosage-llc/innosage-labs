@@ -15,7 +15,7 @@ Run from the `innosage-labs` repository root:
 # 2) Tier 2 Playwright browser checks (PC-10, PC-13 and PC-14)
 (cd examples/is-photo-curator-v2.1 && node tests/test_v2_ui_promises.cjs && node tests/test_v2_analysis_motion.cjs && node tests/test_v2_audio_pass.cjs)
 
-# 3) Unified promise health across Tier 1 + Tier 2 UI + Tier 3 0-token dry-run (17/17)
+# 3) Unified promise health across Tier 1 + Tier 2 UI + Tier 3 0-token dry-run (18/18)
 (cd examples/is-photo-curator-v2.1 && \
   python3 -B scripts/run_promise_health.py --include-ui --include-tier3-dryrun --out /tmp/v21-health.json && \
   python3 -B scripts/render_promise_health.py --health /tmp/v21-health.json \
@@ -45,7 +45,7 @@ To score a real assistant run against a clean disposable Hero Fixture (spends mo
 
 ---
 
-## 2. Honest Status Matrix Across All 16 Promises
+## 2. Status of all 18 promises
 
 | Promise IDs | Tier | macOS Local Status | Honest Residual Risk / Deferred Scope |
 | --- | --- | --- | --- |
@@ -54,6 +54,7 @@ To score a real assistant run against a clean disposable Hero Fixture (spends mo
 | `PC-02`, `PC-03`, `PC-04`, `PC-05`, `PC-06`, `PC-07`, `PC-09`, `PC-11` | `tier1-deterministic` | **Verified (macOS)** | Audio ASR accuracy (`Qwen3-ASR` / `whisper.cpp`) and single-file `.LIVP` ZIP containers remain outside deterministic Tier 1 stubs. |
 | `PC-08` | `tier1-deterministic` | **Verified (macOS)** | Native Windows Recycle Bin PowerShell path verified by code inspection & guards; deferred to Windows host pass. |
 | `PC-10`, `PC-13`, `PC-14` | `tier2-ui` | **Verified (macOS Chrome)** | Verified locally via Playwright headless Chrome (`--include-ui`); native Windows browser pass deferred. |
+| `PC-15` | `tier1-deterministic` | **Verified (macOS)** | The generated mixed summary and ordinary launcher checks cover local estimation and simulated host records. Exact host counters depend on compatible session metadata. |
 | `PC-12` | `tier3-live-eval` | **Opt-In Eval + Dry-Run Verified** | Deterministic `--score-golden` proves the scorer with 0 tokens; live vision-model runs remain opt-in outside PR/local CI. |
 
 ---

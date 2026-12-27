@@ -160,8 +160,9 @@ class OrdinaryUsage(unittest.TestCase):
             for file in (sheet, photo):
                 file.parent.mkdir()
                 file.write_bytes(b'\x89PNG\r\n\x1a\n' + bytes(8) + (320).to_bytes(4, 'big') * 2)
-            nearby = [dict(preview='previews/nearby.png')]
-            packet = dict(candidates=[dict(artifact=str(sheet), nearby=nearby)], items=nearby)
+            nearby = [dict(preview=str(photo))]
+            packet = dict(candidates=[dict(artifact=str(sheet), nearby=nearby)],
+                          items=[dict(preview='previews/nearby.png')])
             row = review_work.evidence(packet, root)
             self.assertEqual((row['images'], row['vision'], row['missing']), (2, 200, 0))
             sheet.unlink()

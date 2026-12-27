@@ -845,7 +845,8 @@ def main():
                 if external:
                     review_usage.helper(prior, args)
                 if renew:
-                    if args.command == 'review-checks' and prior.get('begun') and prior['claim'].get('requirement') == 'finish':
+                    if (hasattr(args, 'check_page') and prior.get('begun')
+                            and prior['claim'].get('requirement') == 'finish'):
                         review_usage.offer(prior, args.check_page, runtime)
                     # A real helper completed. Split quiet time before renewing.
                     import curation as activity
@@ -952,10 +953,10 @@ def dispatch(args, runtime, guarded=False):
         extra = [args.batch] if args.command == 'apply-review' else []
         if args.command == 'live-moments':
             extra = [str(args.number)] + (['--suggest', *args.suggest] if args.suggest else [])
-        if guarded and args.command == 'review-checks':
+        if guarded and args.command in ('review-checks', 'apply-review'):
             # Use the exact bounded page printed by this helper. The next apply-review
             # can still have the same batch number after the prior page was consumed.
-            page = subprocess.run([sys.executable, '-B', '-X', 'utf8', os.fspath(workflow), args.command],
+            page = subprocess.run([sys.executable, '-B', '-X', 'utf8', os.fspath(workflow), args.command, *extra],
                                   cwd=runtime, stdout=subprocess.PIPE, encoding='utf-8')
             sys.stdout.write(page.stdout)
             if not page.returncode:
