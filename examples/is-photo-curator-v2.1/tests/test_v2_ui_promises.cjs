@@ -151,6 +151,52 @@ async function withHero(check) {
 
 module.exports = { withHero, resolvePlaywright, launchBrowser, parseArgs };
 
+// Bound the clock and responses here. test_fresh_review.py exercises the
+// actual one-use service and independent launcher without a browser clock.
+async function checkFreshDrawer(page) {
+  const endpoint = /\/review-help$/;
+  let sequence = 0, phase = 'waiting';
+  const replacements = [];
+  await page.route(endpoint, async route => {
+    if (route.request().method() === 'GET') {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.fresh_handoff = { sequence, phase };
+      return route.fulfill({ response, json });
+    }
+    const payload = route.request().postDataJSON();
+    assert.equal(payload.action, 'fresh');
+    if (payload.op === 'preview') {
+      replacements.push(payload.replace);
+      return route.fulfill({ json: { token: 'fixture', folder: 'Album', revision: 'fixture' } });
+    }
+    assert.equal(payload.op, 'confirm');
+    sequence++;
+    phase = 'waiting';
+    return route.fulfill({ json: { phase, sequence, prompts: ['中文 ' + sequence, 'English ' + sequence] } });
+  });
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
+  await page.click('#rh-open');
+  await page.click('.rh-start button');
+  await page.click('.rh-confirm');
+  await page.getByText('复制新对话指令', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.copied), '中文 1');
+  phase = 'expired';
+  await page.getByText('指令已过期', { exact: true }).waitFor();
+  assert.equal(await page.getByText('已复制，请在新对话中发送').count(), 0);
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByText('Prompt expired', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Get new prompt' }).click();
+  await page.click('.rh-confirm');
+  await page.getByRole('button', { name: 'Copy prompt for new chat' }).click();
+  assert.equal(await page.evaluate(() => window.copied), 'English 2');
+  assert.deepEqual(replacements, [undefined, 1]);
+  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.unroute(endpoint);
+  await page.reload({ waitUntil: 'networkidle' });
+}
+
 async function checkRunUsage(page, captureDir) {
   // Exercise both real views without recording usage or contacting a provider.
   // Deliberately include prices and scores in cases that must suppress them.
@@ -475,6 +521,8 @@ if (require.main === module) {
     // Close help drawer
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('rh')?.open);
+
+    await checkFreshDrawer(page);
 
     // 4. Verify Hero video assessment visibility (`VID_0010.mp4`)
     await page.click('[data-media="videos"]');

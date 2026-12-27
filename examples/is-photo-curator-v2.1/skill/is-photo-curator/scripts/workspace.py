@@ -14,6 +14,10 @@ import urllib.error
 import urllib.request
 import webbrowser
 
+if __name__ == '__main__':
+    # A pasted invocation without -B must not add files to the managed install.
+    sys.dont_write_bytecode = True
+
 import curation_control as control
 import curation_diagnostics as diagnostics
 import journal
@@ -369,15 +373,37 @@ def ensure_inventory(runtime):
             raise RuntimeError('未能建立本地素材清单，请检查扫描提示。')
 
 
-def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
-    with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=not fresh):
-        version = revision()
-        if fresh:
-            # Retire the old URL even for a guides-only update. The grant lives
-            # only in the service that issued the prompt.
-            with fresh_review.writers(runtime):
+@contextlib.contextmanager
+def startup(runtime, fresh):
+    lock = fresh_review.safe(runtime / 'startup.lock')
+    if not fresh:
+        with file_lock(lock, wait=True):
+            yield
+        return
+    # A last verification or usage update can briefly hold a writer. Release
+    # every lock before retrying (helpers can take them in the other order).
+    # Never retry the one-use claim, even if the response is lost.
+    deadline = time.monotonic() + 2
+    while True:
+        with contextlib.ExitStack() as held, contextlib.ExitStack() as writers:
+            try:
+                held.enter_context(file_lock(lock))
+                writers.enter_context(fresh_review.writers(runtime))
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise ValueError('busy')
+            else:
                 fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
                 idle_upgrade(runtime)
+                writers.close()
+                yield
+                return
+        time.sleep(.05)
+
+
+def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
+    with startup(runtime, fresh):
+        version = revision()
         try:
             url = None if fresh else service_url(runtime, version)
             if url and actual_revision(runtime)!=version:
@@ -464,6 +490,8 @@ def curation(runtime, *args, begin_first=False, fresh=None):
     prepared = subprocess.run(cmd, cwd=runtime, stdout=subprocess.PIPE, encoding='utf-8', env=env)
     if prepared.returncode:
         print(prepared.stdout, end='')
+        if fresh:
+            print(fresh_review.RECOVERY, file=sys.stderr)
         return prepared.returncode
     if not prepared.stdout.strip():
         raise RuntimeError('未收到准备结果，请用 curation-next 核对当前进度。')
@@ -862,7 +890,12 @@ def main():
         return result
     except (OSError, ValueError, RuntimeError) as error:
         mismatch = str(error) == UPGRADE_WAIT
-        print(str(error), file=sys.stderr)
+        message = str(error)
+        if ticket:
+            message = fresh_review.REASONS.get(message, message)
+            print(message, fresh_review.RECOVERY, sep='\n', file=sys.stderr)
+        else:
+            print(message, file=sys.stderr)
         return 1
     finally:
         helpers.close()

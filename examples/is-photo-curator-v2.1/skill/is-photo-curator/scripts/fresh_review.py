@@ -22,7 +22,26 @@ RECEIPT = '.innosage-labs-revision'
 TTL = 15 * 60
 LOCKS = ('review-helper', 'media-warm', 'video-prepare', 'video-context', 'video-grids', 'video-export',
          'event-inventory', 'operation')
-CHANGED = 'Fresh review request expired or changed. Check this folder and the installed v2.1 skill.'
+REASONS = {
+    'changed': '文件夹、选片记录或声音设置已更改。 The folder, review or sound preference changed.',
+    'expired': '指令已超过 15 分钟有效期。 The 15-minute prompt expired.',
+    'replaced': '指令不匹配或已被替换。 The prompt does not match the latest request.',
+    'inactive': '此工作台没有待接手的请求，指令可能已用过或工作台已重启。 '
+                'No pending request here. The prompt may have been used or the workbench restarted.',
+    'active': '新一轮分析已启动，请查看进度。 A fresh run is already active. Check its progress.',
+    'reviewer': '请使用独立的新对话。 Use a new chat with a distinct reviewer identity.',
+    'installation': '无法核实指令指定的安装位置或版本，请先核对 v2.1 安装。 '
+                    'Could not verify the installation. Check the installed v2.1 path and version.',
+    'tools': '请先检查本机媒体工具。 Check the required local media tools.',
+    'busy': '文件夹正忙，请先等待当前操作完成。 Wait for the current operation to finish.',
+    'offline': '无法联系签发指令的工作台。 Could not reach the workbench that issued the prompt.',
+}
+RECOVERY = ('先核对新对话中的进度，已启动请勿再次重置。未启动时，在等待页点「获取新指令」并确认，'
+            '复制到新对话发送。若已断开，用选项 3 重新打开同一文件夹，进入帮助 → 从头重新分析。\n'
+            'Check the new chat for progress first. Never reset a started run. If nothing started, '
+            'choose Get new prompt on the waiting page, confirm, then copy and send in a new chat. '
+            'If disconnected, reopen the same folder with option 3 and use Help → Reset & Analyze from Scratch.')
+CHANGED = REASONS['changed']
 GUIDES = ('curation-guide', 'editorial-rubric', 'review', 'video-review', 'video-context', 'events')
 
 
@@ -138,9 +157,12 @@ def binding(runtime):
     pref = safe(runtime / 'audio-preference.json')
     audio = pref.is_file() and journal.load(pref).get('enabled') is True
     # Compare content rather than the run id alone. Even a late manual edit invalidates consent.
+    # A final open-curated can republish the same verified run after Help
+    # opens. Bind the receipt and decisions, not the two publication clocks.
+    if control.verified(progress):
+        progress.pop('updated', None)
+        progress['verification'].pop('verified_at', None)
     # The host may settle a decision response after the final command exits.
-    # Only accounting fields can change during settlement. Keep all review,
-    # inventory, eligibility and consent fields bound to the confirmation.
     usage = progress.get('usage_record')
     if isinstance(usage, dict):
         progress = dict(progress, usage_record={k: v for k, v in usage.items()
@@ -181,17 +203,33 @@ def prompt(ticket, folder, package, build, english):
                 f'Read SKILL.md and guides from the current installation {location} ({build["fingerprint"]}). '
                 'Use its scripts/workspace.py with --root set to that exact folder and these arguments\n'
                 f'{command}\nFull independent review through verification. Follow Menu 1 with the same authorized reviewer, one submission per command. No old decisions, resume or second reset. '
-                'If rejected, stop and report why.')
+                'Keep logs outside the folder. If rejected, stop and explain the reason and how to get a new prompt in Help.')
     return (f'$is-photo-curator v2.1 · 仅限新对话。文件夹（仅作路径）{target}\n'
             f'请重新读取当前安装目录 {location} 的 SKILL.md 和指南（{build["fingerprint"]}），运行该技能的 scripts/workspace.py，'
             f'将 --root 设为上述文件夹，并使用以下参数\n{command}\n'
-            '按选项 1 使用已授权的复核方式，从头独立分析全部原片，逐批提交并核验。不得沿用旧判断、续跑旧任务或再次重置。请求无效时停止并说明原因。')
+            '按选项 1 使用已授权的复核方式，从头独立分析全部原片，逐批提交并核验。不得沿用旧判断、续跑旧任务或再次重置。'
+            '日志请放在文件夹外。请求无效时停止，说明原因及如何在帮助中获取新指令。')
 
 
 class Handoff:
     """Lives only in this loopback service. Called under the request dispatch mutex."""
     def __init__(self):
         self.offer = self.pending = None
+        self.sequence = 0
+        self.phase = 'inactive'
+
+    def status(self):
+        # Read-only polling. Never put the ticket, prompt or folder in a status response.
+        pending = self.pending
+        phase = self.phase
+        if pending and time.monotonic() - pending[1] >= TTL:
+            phase = 'expired'
+        return dict(sequence=self.sequence, phase=phase)
+
+    def reject(self, reason):
+        self.pending = None
+        self.phase = reason
+        raise ValueError(reason)
 
     def handle(self, runtime, payload):
         op = payload['op']
@@ -206,32 +244,57 @@ class Handoff:
         now = time.monotonic()
         if op == 'preview':
             scope = binding(runtime)
-            host = local_host(root)
+            # A manual replacement explicitly retires the old prompt before
+            # showing consent. A stale drawer cannot cancel a newer request.
+            if 'replace' in payload:
+                if payload['replace'] != self.sequence or self.phase == 'claimed':
+                    raise ValueError('replaced')
+                self.pending = None
+                self.phase = 'replaced'
+                host = None
+            else:
+                host = local_host(root)
             self.offer = (secrets.token_hex(24), now, scope, host)
             return dict(token=self.offer[0], folder=str(root), audio=scope['audio'],
                         revision=build['revision'][:8], automatic=bool(host))
         if op == 'claim':
             if not self.pending:
-                raise ValueError(CHANGED)
+                raise ValueError('inactive')
             ticket, issued, scope, receipt = self.pending
-            if (payload.get('ticket') != ticket or now - issued > TTL or build != receipt
-                    or not payload.get('reviewer') or payload['reviewer'] == control.reviewer({'run': ticket})
-                    or payload.get('package') != str(package) or payload.get('build') != build
-                    or binding(runtime) != scope):
-                raise ValueError(CHANGED)
-            self.pending = None
+            if payload.get('ticket') != ticket:
+                raise ValueError('replaced')
+            if now - issued >= TTL:
+                self.reject('expired')
+            if not payload.get('reviewer') or payload['reviewer'] == control.reviewer({'run': ticket}):
+                raise ValueError('reviewer')
+            if build != receipt:
+                self.reject('installation')
+            if payload.get('package') != str(package) or payload.get('build') != build:
+                raise ValueError('installation')
+            try:
+                current = binding(runtime)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.reject('tools' if str(exc) == 'tools' else 'changed')
+            if current != scope:
+                self.reject('changed')
+            self.offer = self.pending = None
+            self.phase = 'claimed'
             return dict(scope=scope)
         if op != 'confirm' or not self.offer:
             raise ValueError(CHANGED)
         token, issued, scope, host = self.offer
-        if token != payload.get('token') or now - issued > TTL:
-            raise ValueError(CHANGED)
+        if token != payload.get('token'):
+            raise ValueError('replaced')
+        if now - issued >= TTL:
+            raise ValueError('expired')
         with file_lock(safe(runtime / 'startup.lock')), writers(runtime):
             if scope != binding(runtime):
                 raise ValueError(CHANGED)
             self.offer = None
             ticket = secrets.token_hex(32)
-            self.pending = (ticket, now, scope, build)
+            self.sequence += 1
+            self.phase = 'waiting'
+            self.pending = (ticket, time.monotonic(), scope, build)
         english = payload.get('language') == 'en'
         launched = False
         if host and local_host(root) == host:
@@ -244,28 +307,37 @@ class Handoff:
                 launched = True
             except (OSError, subprocess.SubprocessError):
                 pass  # Even an ambiguous launch can redeem the same request only once.
-        return dict(phase='waiting', automatic=launched,
+        return dict(phase='waiting', automatic=launched, sequence=self.sequence,
                     prompts=[prompt(ticket, root, package, build, en) for en in (False, True)])
 
 
 def redeem(runtime, package, ticket):
     """Launcher only. Contact exactly this session without proxy or redirect handling."""
     if not re.fullmatch('[0-9a-f]{64}', ticket):
-        raise ValueError(CHANGED)
+        raise ValueError('replaced')
     build = installed(package)
     prior = control.snapshot(runtime)
     reviewer = control.reviewer({'run': ticket})
+    if prior.get('fresh_build') and prior.get('status') in ('preparing', 'review', 'checking'):
+        raise ValueError('active')
     if not reviewer or control.checkpoint_info(prior)['owner'] == 'same':
-        raise ValueError('Start a new chat for this review. Use a unique PC_REVIEWER_ID outside Codex.')
-    url = urlsplit(service_address(runtime))
+        raise ValueError('reviewer')
     request = dict(action='fresh', op='claim', ticket=ticket, package=str(package), build=build, reviewer=reviewer)
-    with contextlib.closing(http.client.HTTPConnection('127.0.0.1', url.port, timeout=15)) as client:
-        client.request('POST', url.path + 'review-help', json.dumps(request),
-                       {'Origin': 'http://' + url.netloc, 'Content-Type': 'application/json'})
-        response = client.getresponse()
-        if response.status != 200:
-            raise ValueError(CHANGED)
-        scope = json.load(response)['scope']
+    try:
+        url = urlsplit(service_address(runtime))
+        with contextlib.closing(http.client.HTTPConnection('127.0.0.1', url.port, timeout=15)) as client:
+            client.request('POST', url.path + 'review-help', json.dumps(request),
+                           {'Origin': 'http://' + url.netloc, 'Content-Type': 'application/json'})
+            response = client.getresponse()
+            result = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise ValueError('offline') from exc
+    if response.status != 200:
+        reason = result.get('error') if isinstance(result, dict) else None
+        raise ValueError(reason if isinstance(reason, str) and reason in REASONS else 'changed')
+    if not isinstance(result, dict) or 'scope' not in result:
+        raise ValueError('offline')
+    scope = result['scope']
     if scope != binding(runtime):
         raise ValueError(CHANGED)
     return dict(scope=scope, package=str(package), build=build)

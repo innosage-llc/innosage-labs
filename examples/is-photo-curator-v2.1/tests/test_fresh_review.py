@@ -95,6 +95,75 @@ class FreshReview(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.request('claim', **args)
 
+    def test_expired_changed_replaced_and_replayed_are_distinct_and_recoverable(self):
+        args = self.confirm()
+        old = self.help.status()
+        self.assertEqual(old, dict(sequence=1, phase='waiting'))
+        with mock.patch.object(self.f, 'TTL', 0):
+            self.assertEqual(self.help.status()['phase'], 'expired')
+            with self.assertRaisesRegex(ValueError, '^expired$'):
+                self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'expired')
+        preview = self.request('preview', replace=old['sequence'])
+        self.assertFalse(preview['automatic'])
+        result = self.request('confirm', token=preview['token'])
+        with self.assertRaisesRegex(ValueError, '^replaced$'):
+            self.request('preview', replace=old['sequence'])
+        with self.assertRaisesRegex(ValueError, '^replaced$'):
+            self.request('claim', **args)
+        args['ticket'] = re.search(r'--fresh-request (\w+)', result['prompts'][1])[1]
+        self.before.write_text('{"late_edit": true}')
+        with self.assertRaisesRegex(ValueError, '^changed$'):
+            self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'changed')
+        self.assertEqual(json.loads(self.before.read_text()), {'late_edit': True})
+        args = self.confirm()
+        self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'claimed')
+        with self.assertRaisesRegex(ValueError, '^inactive$'):
+            self.request('claim', **args)
+
+    def test_replace_cancels_waiting_ticket_even_if_confirmation_is_cancelled(self):
+        args = self.confirm()
+        self.request('preview', replace=self.help.status()['sequence'])
+        with self.assertRaisesRegex(ValueError, '^inactive$'):
+            self.request('claim', **args)
+        self.assertEqual(self.help.status()['phase'], 'replaced')
+        self.assertTrue(self.before.exists())
+
+    def test_verification_clocks_can_settle_but_result_and_owner_stay_bound(self):
+        state = dict(status='ready', run='old', remaining={}, review_owner='issuer',
+                     verification=dict(run='old', pending_count=0, result='passed', verified_at=1))
+        self.progress.write_text(json.dumps(state))
+        args = self.confirm()
+        state['updated'] = state['verification']['verified_at'] = 2
+        self.progress.write_text(json.dumps(state))
+        self.request('claim', **args)
+        for change in (dict(run='other'), dict(review_owner='other'), dict(status='paused'),
+                       dict(verification=dict(state['verification'], pending_count=1))):
+            self.progress.write_text(json.dumps(state))
+            args = self.confirm()
+            self.progress.write_text(json.dumps(dict(state, **change)))
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                self.request('claim', **args)
+
+    def test_brief_writer_contention_releases_locks_before_single_claim(self):
+        args = self.confirm()
+        lock = self.f.file_lock(self.rt / 'curation.lock')
+        lock.__enter__()
+
+        def settle(_):
+            with self.f.file_lock(self.rt / 'startup.lock'), self.f.file_lock(self.rt / 'review-helper.lock'):
+                lock.__exit__(None, None, None)
+
+        with mock.patch.object(self.w.time, 'sleep', side_effect=settle) as wait, \
+                mock.patch.object(self.f, 'redeem', return_value={}) as redeem, \
+                mock.patch.object(self.w, 'idle_upgrade'):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                pass
+        wait.assert_called_once()
+        redeem.assert_called_once()
+
     def test_deferred_one_use_bound_to_install_folder_and_reviewer(self):
         before = [p.read_bytes() for p in (self.scan, self.before, self.progress)]
         args = self.confirm()
@@ -305,11 +374,15 @@ class FreshReview(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=10) as response:
                 return json.load(response)
 
-        def run(*args, reject=False):
+        def run(*args, reject=False, reason=None):
             job = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
                                   '--root', str(self.root), *args, '--no-open'], capture_output=True,
                                  encoding='utf-8', timeout=120)
             self.assertEqual(job.returncode == 0, not reject, job.stderr)
+            if reason:
+                self.assertIn(reason, job.stderr)
+                self.assertIn('获取新指令', job.stderr)
+                self.assertIn('Get new prompt', job.stderr)
             return None if reject else json.loads(job.stdout)
 
         preview = request('preview')
@@ -319,7 +392,7 @@ class FreshReview(unittest.TestCase):
         pending = request('confirm', token=preview['token'])
         ticket = re.search(r'--fresh-request ([a-f0-9]+)', pending['prompts'][0])[1]
         args = ('curate', '--menu', '1', '--begin-first', '--fresh-request', ticket)
-        run(*args, reject=True)  # same chat
+        run(*args, reject=True, reason='new chat with a distinct reviewer')  # same chat
         self.assertTrue(self.before.exists())
         os.environ['PC_REVIEWER_ID'] = 'new-chat'
         work = run(*args)
@@ -331,7 +404,7 @@ class FreshReview(unittest.TestCase):
         self.assertTrue(json.loads(self.progress.read_text())['audio'])
         self.assertFalse(self.before.exists())
         self.assertNotIn('OLD', self.scan.read_text(encoding='utf-8'))
-        run(*args, reject=True)
+        run(*args, reject=True, reason='already active')
         run_id = work['run']
         self.assertNotEqual(run_id, 'old')
         self.assertEqual(run('curation-step', '--run', 'old', '--begin')['status'], 'changed')
@@ -362,3 +435,22 @@ class FreshReview(unittest.TestCase):
         self.assertGreater(usage['estimate']['value'], 0)
         self.assertEqual(len(json.loads(self.progress.read_text())['usage_record']['unmetered']), 3)
         self.assertFalse(self.before.exists())
+
+        # Help can be used as soon as verification completes. The finishing
+        # chat is still instructed to run open-curated, which republishes it.
+        url = self.w.service_url(self.rt)
+        pending = request('confirm', token=request('preview')['token'])
+        copied = next(line for line in pending['prompts'][0].splitlines() if line.startswith('curate '))
+        before = self.scan.read_bytes()
+        previous = json.loads(self.progress.read_text())
+        run('open-curated')
+        self.assertNotEqual(previous['verification']['verified_at'],
+                            json.loads(self.progress.read_text())['verification']['verified_at'])
+        self.assertEqual(before, self.scan.read_bytes())
+        os.environ['PC_REVIEWER_ID'] = 'another-independent-chat'
+        fresh = run(*copied.split())
+        self.assertNotEqual(fresh['run'], run_id)
+        self.assertTrue(fresh['independent_review'])
+        self.assertEqual(fresh['task']['number'], 1)
+        self.assertNotIn('Blue study', self.scan.read_text())
+        run(*copied.split(), reject=True, reason='already active')

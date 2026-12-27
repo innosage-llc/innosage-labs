@@ -235,7 +235,7 @@ def status():
         v1_guard=v1_guard,
         desk='unified', scope=state.get('scope', 'all'), audio=state.get('audio', True),
         independent_review=state.get('independent_review') is True and phase != 'ready',
-        can_pause=phase in ACTIVE, can_fresh=can_fresh,
+        can_pause=phase in ACTIVE, can_fresh=can_fresh, fresh_handoff=HANDOFF.status(),
         recommended=bool(data.get('analysis_complete') and any(i['kind'] == 'photo' and not i.get('cleared') for i in data.get('items', []))),
         can_reset=editable(data) and phase in ('idle', 'paused', 'blocked', 'ready'),
         can_undo=not state.get('clearing') and context._safe(BEFORE).is_file(),
