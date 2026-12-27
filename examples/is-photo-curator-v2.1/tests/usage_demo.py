@@ -22,6 +22,17 @@ EVENT = dict(events=[dict(title='Sunny park', summary='A portrait on the lawn', 
 PRIVATE = 'fixture-private@example.invalid'
 
 
+@contextlib.contextmanager
+def without_codex():
+    """Keep system media tools, but isolate the fixture from Codex and user profiles."""
+    paths = [p for p in os.get_exec_path() if p and not shutil.which('codex', path=p)]
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(('CODEX_', 'OPENAI_'))}
+    with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, clean, clear=True):
+        os.environ.update(PATH=os.pathsep.join(paths), HOME=home, USERPROFILE=home)
+        assert not shutil.which('codex')
+        yield
+
+
 def stream(auth, reply, *, after=None, missing=False, reroute=False, sequence=1):
     """Codex app-server stdio fixture. Duplicated totals, unrelated turn and nested detail."""
     server = mock.MagicMock()
@@ -136,6 +147,22 @@ def deployed_review(runtime):
         sys.modules.update(saved)
 
 
+@contextlib.contextmanager
+def direct_fixture(client, payload, model='gpt-6-luna'):
+    """Run the production Responses client against one offline response, with no Codex fallback."""
+    import usage_loopback
+    sample = dict(input_tokens=5000, input_tokens_details=dict(cached_tokens=4000),
+                  output_tokens=250, output_tokens_details=dict(reasoning_tokens=100), total_tokens=5250)
+    with usage_loopback.provider([payload], [sample], direct=True, model=model, tier='default') as fixture:
+        def loopback(host, timeout):
+            assert host == 'api.openai.com'
+            return http.client.HTTPConnection(*fixture.server_address, timeout=timeout)
+        with mock.patch.object(client, 'HTTPSConnection', loopback), \
+                mock.patch.object(client, 'start_server', side_effect=AssertionError), \
+                mock.patch.dict(os.environ, OPENAI_API_KEY=usage_loopback._DUMMY):
+            yield fixture
+
+
 def offline(launch, runtime, method, provider=None, *, retry=False, switch=False):
     import usage_loopback
     first = launch('curate', '--menu', '1', '--begin-first')
@@ -152,20 +179,11 @@ def offline(launch, runtime, method, provider=None, *, retry=False, switch=False
             seq += 1
             api = (method == 'api_key') != (switch and payload == EVENT)
             direct = api and not provider
-            fake = stream('apiKey' if api else 'chatgpt', payload, sequence=seq)
             with contextlib.ExitStack() as stack:
-                stack.enter_context(mock.patch.dict(os.environ, OPENAI_API_KEY=usage_loopback._DUMMY))
+                if not direct:
+                    stack.enter_context(mock.patch.dict(os.environ, OPENAI_API_KEY=usage_loopback._DUMMY))
                 if direct:
-                    sample = dict(input_tokens=5000, input_tokens_details=dict(cached_tokens=4000),
-                                  output_tokens=250, output_tokens_details=dict(reasoning_tokens=100),
-                                  total_tokens=5250)
-                    fixture = stack.enter_context(usage_loopback.provider(
-                        [payload], [sample], direct=True, model='gpt-6-luna', tier='default'))
-                    def loopback(host, timeout):
-                        assert host == 'api.openai.com'
-                        return http.client.HTTPConnection(*fixture.server_address, timeout=timeout)
-                    stack.enter_context(mock.patch.object(client, 'HTTPSConnection', loopback))
-                    stack.enter_context(mock.patch.object(client, 'start_server', side_effect=AssertionError))
+                    fixture = stack.enter_context(direct_fixture(client, payload))
                 elif provider:
                     supported = client.supported_config
                     def isolated(config):
@@ -175,6 +193,7 @@ def offline(launch, runtime, method, provider=None, *, retry=False, switch=False
                     stack.enter_context(mock.patch.object(client, 'Popen', provider.popen))
                     stack.enter_context(mock.patch.object(client, 'supported_config', isolated))
                 else:
+                    fake = stream('apiKey' if api else 'chatgpt', payload, sequence=seq)
                     stack.enter_context(mock.patch.object(client, 'start_server', return_value=fake))
                 output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 mods['curation'].run('curation-submit', expected=first['run'], batch=task['task']['number'],
@@ -229,8 +248,9 @@ def main():
             assert result['raw'] == 4864 and result['cached'] == 2048 and result['reasoning'] == 256
             assert result['usd'] is None and result['model'] is None
         else:
-            offline(launch, runtime, args.method)
-            result = usage(url)
+            with without_codex() if args.method == 'api_key' else contextlib.nullcontext():
+                offline(launch, runtime, args.method)
+                result = usage(url)
             assert result['raw'] == 10500
             assert result['usd'] == (0.00053 if args.method == 'api_key' else None)
         assert result['method'] == args.method and result['simulated'] and result['status'] == 'simulated'

@@ -52,7 +52,7 @@ def host(root):
 
 
 class OrdinaryUsage(unittest.TestCase):
-    def test_verified_mixed_saved_evidence(self):
+    def test_verified_usage_sources_and_gaps(self):
         job = [sys.executable, '-B', str(Path(__file__).with_name('ordinary_usage.py'))]
         summary = json.loads(subprocess.check_output(job))
         self.assertEqual(summary, json.loads(subprocess.check_output(job)))
@@ -65,6 +65,25 @@ class OrdinaryUsage(unittest.TestCase):
         self.assertEqual((u['status'], u['method'], u['raw'], u['usd']), ('estimated', 'unknown', None, None))
         self.assertEqual(u['estimate'], dict(version='pc-payload-v1', legacy=True, partial=True,
                                             images=7, unit='total', raw=15000, value=25000))
+        cases = json.loads(subprocess.check_output([*job, '--cases']))
+        for name in ('absent', 'stale', 'insufficient'):
+            gap = cases[name]
+            self.assertEqual((gap['status'], gap['raw'], gap['value'], gap['usd']),
+                             ('unavailable', None, None, None), name)
+            self.assertNotIn('estimate', gap, name)
+        self.assertEqual(cases['estimate']['status'], 'estimated')
+        self.assertEqual(cases['estimate']['estimate']['value'], 20000)
+        self.assertIsNone(cases['estimate']['raw'])
+        for name, method, raw in [('host', 'unknown', 1200), ('direct', 'api_key', 5250)]:
+            measured = cases[name]
+            self.assertEqual((measured['status'], measured['method'], measured['raw'], measured['usd']),
+                             ('measured', method, raw, None))
+        self.assertEqual(cases['host']['host_calls'], 1)
+        self.assertEqual(cases['direct']['host_calls'], 0)
+        partial = cases['partial']
+        self.assertEqual((partial['status'], partial['raw'], partial['estimate']['value']),
+                         ('partial', 1200, 20000))
+        self.assertEqual((cases['local']['status'], cases['local']['raw']), ('no_calls', 0))
 
     def test_only_completed_command_in_current_session(self):
         with tempfile.TemporaryDirectory() as temp:

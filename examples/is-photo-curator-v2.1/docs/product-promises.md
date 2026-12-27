@@ -39,6 +39,10 @@ The [browser check](../tests/test_v2_analysis_motion.cjs) replays controlled pro
 
 The [efficiency summary](review-usage.md) appears on the completed workbench before expansion. Menu 1, resume and a confirmed fresh analysis use the same collection path. The mixed regression checks a verified saved result with 98 reviewed photos, 71 Live Photos, 29 sound checks, 17 grounded videos out of 18 and eight events. These are fixture observations. They never set eligibility or weaken verification. PC-10 checks the same summary in the desktop and narrow layouts, including Help and reload. PC-15 checks the read model independently of the browser. An increase in measured or estimated work is advisory.
 
+The review can pass even when usage is unavailable. PC-15 distinguishes absent, stale or insufficient records from zero calls, partial coverage, local estimates and measured responses. Ordinary agent counts require matching Codex decision records. A direct OpenAI API response can supply counts without Codex, even when pricing is unknown. Local estimates need enough matching evidence and work without Codex.
+
+PC-10 checks that the collapsed summary explains the Codex condition when neither measurement nor estimation is possible. The expanded card and Help explain the evidence gap and direct API exception in English and Simplified Chinese. A missing price or unknown payment method never triggers this warning.
+
 ## Additional audio analysis (PC-14)
 
 Open **声音能力** to check the device and opt in for this folder. **开始声音分析** keeps your existing picks. Once the local task starts, the same listening agent and reported count appear above **选片** and **精选素材库**. Browse, search, filter and play while changes, exports, movie creation and review wait. Other folders stay editable.

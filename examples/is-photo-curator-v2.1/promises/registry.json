@@ -240,8 +240,8 @@
     {
       "id": "PC-10",
       "category": "interactive-workbench-ui",
-      "promise": "Users can launch a zero-token pre-baked Hero Fixture workbench preview or inspect the interactive How-AI-Reviews drawer and verification summary directly in the browser without privacy leaks or protocol jargon. The collapsed summary shows measured and estimated work separately. Help and reload preserve coverage, simulation labels and gaps at phone width. API estimates require supported rates.",
-      "promise_zh": "用户可在零 Token 状态下直接预览预置示例工作台，并在浏览器内查看交互式选片机制抽屉与本轮核验摘要，无隐私路径泄露或内部协议术语。无需展开摘要即可区分实测与估算。窄屏、帮助和刷新后仍标明模拟数据与缺失范围，仅在有适用费率时估算 API 费用。",
+      "promise": "The zero-token preview, verification summary and Help preserve privacy and use plain language. The collapsed summary separates measured and estimated work. If neither is available, it explains that exact agent counts need matching Codex records. Details and Help explain the missing evidence and the direct OpenAI API exception in English and Chinese, even after reload at phone width. Simulation labels and coverage remain visible. API prices require supported rates.",
+      "promise_zh": "零 Token 示例、本轮核验摘要和帮助使用通俗语言，保护隐私。摘要无需展开即可区分实测与估算。两者都不可用时，摘要会说明普通助手分析需有匹配的 Codex 记录才能实测。详情和帮助会解释资料为何不足，以及直接调用 OpenAI API 时为何无需 Codex。中英文、窄屏和刷新后均保留说明、模拟标记和覆盖范围，仅在有适用费率时估算 API 费用。",
       "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/assets/workbench.js",
       "fixture": "hero-fixture",
       "tier": "tier2-ui",
@@ -252,6 +252,8 @@
         "private_path_or_token_leak_in_ui",
         "protocol_jargon_in_ui",
         "hidden_or_mislabeled_ordinary_efficiency",
+        "missing_or_untranslated_codex_condition_or_direct_api_exception",
+        "unavailable_warning_on_known_usage_or_no_calls",
         "estimated_and_measured_added_together"
       ],
       "doc_evidence": [
@@ -326,16 +328,18 @@
     {
       "id": "PC-15",
       "category": "guided-batches",
-      "promise": "Ordinary reviews automatically show attributable counters or a labeled local estimate. Reopening a verified mixed album can reconstruct saved work without another request or a change in decisions.",
-      "promise_zh": "普通复核自动展示可归属的实测用量或注明来源的本地估算。重新打开已核验的混合相册，可用已保存的材料重建工作量，无需再次请求或修改选片。",
+      "promise": "Ordinary reviews measure only matching Codex decision responses. Direct OpenAI API counts and local estimates work without Codex. A verified review can lack enough matching evidence for either a count or an estimate. Reopening uses only saved evidence and leaves decisions unchanged. Efficiency changes are advisory.",
+      "promise_zh": "普通助手分析仅实测能匹配本轮判断回复的 Codex 用量。直接调用 OpenAI API 返回的用量和本地估算都无需 Codex。即使复核通过，也可能缺少足以实测或估算的匹配记录。重新打开仅使用留存资料，不会再次请求或修改选片。效率变化仅供参考。",
       "owner_boundary": "examples/is-photo-curator-v2.1/skill/is-photo-curator/scripts/review_usage.py",
       "fixture": "tests/ordinary_usage.py",
       "tier": "tier1-deterministic",
       "platforms": ["macos", "windows"],
-      "positive_check": "tests.test_ordinary_usage.OrdinaryUsage.test_verified_mixed_saved_evidence",
+      "positive_check": "tests.test_ordinary_usage.OrdinaryUsage.test_verified_usage_sources_and_gaps",
       "negative_gates": [
         "missing_number_on_verified_mixed_summary",
         "legacy_estimate_reported_as_measured_or_priced",
+        "missing_stale_or_insufficient_evidence_reported_as_zero",
+        "direct_api_or_local_estimate_requires_codex",
         "changed_eligibility_or_review_results"
       ],
       "doc_evidence": ["docs/review-usage.md", "docs/product-promises.md", "tests/README.md"],

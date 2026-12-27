@@ -47,7 +47,7 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 ### 查看本轮 Token 用量
 
-普通复核结束后，**本轮核验摘要** 无需展开就能看到 Token 效率。展开摘要或打开帮助，可查看哪些判断有实测记录、哪些用本地材料估算，以及是否有适用的 API 费率。重新打开文件夹无需再次分析。[了解本轮用量](docs/review-usage.md#在工作台查看本轮用量)
+复核结束后，**本轮核验摘要** 直接显示 Token 效率或无法显示的原因。普通助手分析需匹配本轮 Codex 记录才能实测。直接调用 OpenAI API 时，可使用接口返回的用量。留存资料充足且与本轮匹配时，也可在本地估算，无需 Codex。展开摘要或打开帮助即可查看详情。重新打开文件夹无需再次分析。[了解本轮用量](docs/review-usage.md#在工作台查看本轮用量)
 
 ### 用示例素材一键体验（零 Token 预览或真实试跑）
 

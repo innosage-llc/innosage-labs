@@ -54,7 +54,7 @@ To score a real assistant run against a clean disposable Hero Fixture (spends mo
 | `PC-02`, `PC-03`, `PC-04`, `PC-05`, `PC-06`, `PC-07`, `PC-09`, `PC-11` | `tier1-deterministic` | **Verified (macOS)** | Audio ASR accuracy (`Qwen3-ASR` / `whisper.cpp`) and single-file `.LIVP` ZIP containers remain outside deterministic Tier 1 stubs. |
 | `PC-08` | `tier1-deterministic` | **Verified (macOS)** | Native Windows Recycle Bin PowerShell path verified by code inspection & guards; deferred to Windows host pass. |
 | `PC-10`, `PC-13`, `PC-14` | `tier2-ui` | **Verified (macOS Chrome)** | Verified locally via Playwright headless Chrome (`--include-ui`); native Windows browser pass deferred. |
-| `PC-15` | `tier1-deterministic` | **Verified (macOS)** | The generated mixed summary and ordinary launcher checks cover local estimation and simulated host records. Exact host counters depend on compatible session metadata. |
+| `PC-15` | `tier1-deterministic` | **Verified (macOS)** | Generated receipts cover missing or mismatched evidence, measured host records, local estimates, partial coverage and zero calls. A mock direct Responses review works without Codex. PC-10 checks both translations in the rendered workbench. |
 | `PC-12` | `tier3-live-eval` | **Opt-In Eval + Dry-Run Verified** | Deterministic `--score-golden` proves the scorer with 0 tokens; live vision-model runs remain opt-in outside PR/local CI. |
 
 ---
