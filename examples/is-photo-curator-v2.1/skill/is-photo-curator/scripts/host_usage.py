@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import re
 import time
+import subprocess
+import sys
 import uuid
 
 import curation_control
-from platform_io import is_link
+from platform_io import detached_options, file_lock, is_link
 
 
 def _current_file(thread):
@@ -33,64 +35,126 @@ def _current_file(thread):
             return path
 
 
-def _active_call(path):
-    # Only the outstanding tool call and its adjacent per-response receipt.
-    # Skip history, user messages, tool outputs, instructions and account data.
-    with path.open('rb') as stream:
-        stream.seek(max(0, os.fstat(stream.fileno()).st_size - 512 * 1024))
-        lines = stream.read(512 * 1024).splitlines()
-    usage = None
-    for line in reversed(lines):
-        if b'"type":"token_usage_record"' in line[:100]:
-            if usage:
-                return
-            usage = json.loads(line)
-        elif b'"type":"response_item"' in line[:100]:
-            if not usage or not re.search(rb'"payload":\{"type":"(?:custom_tool_call|function_call)"', line[:150]):
-                return
-            return json.loads(line)['payload'], usage
-        elif b'"type":"event_msg"' not in line[:100] or b'"type":"item_completed"' not in line[:160]:
-            return
+def binding(run, tool):
+    return hashlib.sha256(json.dumps([run, os.environ.get('CODEX_THREAD_ID'),
+                                      os.environ.get('CODEX_SESSION_ID'), tool]).encode()).hexdigest()
 
 
-def submission(state, command):
-    """Codex 0.177.4 local host. No input, thread ID or path from the album selects a log."""
+def ticket(state):
     thread = os.environ.get('CODEX_THREAD_ID')
-    session = os.environ.get('CODEX_SESSION_ID')
     tool = os.environ.get('CODEX_TOOL_CALL_ID')
-    if (not thread or not session or not tool or os.environ.get('PC_REVIEWER_ID')
+    if (not thread or not os.environ.get('CODEX_SESSION_ID') or not tool
+            or os.environ.get('PC_REVIEWER_ID') or state.get('status') != 'review'
             or state.get('review_owner') != curation_control.reviewer(state)
-            or not state.get('begun') or not state.get('claim')):
+            or not state.get('begun') or not state.get('claim') or not _current_file(thread)):
         return
-    path = _current_file(thread)
-    pair = path and _active_call(path)
-    if not pair:
-        return
-    call, event = pair
-    row = event['payload']
-    at = datetime.datetime.fromisoformat(event['timestamp'].replace('Z', '+00:00')).timestamp()
-    if (row['thread_id'] != thread or row['session_id'] != session or not row['turn_id']
-            or not row['response_id'] or at < state['claimed_at'] or not 0 <= time.time() - at <= 120):
-        return
-    # A nested shell can have a different ID than the outer host tool. Bind
-    # that wrapper to the literal run and batch in its still-outstanding call.
-    args = call.get('arguments') or call.get('input') or ''
-    if command not in args:
-        return
-    if call['call_id'] != tool:
-        if command == 'curation-submit':
-            if state['run'] not in args or not re.search(
-                    r'--batch[\s=\\\x22\x27,]+' + str(state['claimed']) + r'\b', args):
+    return binding(state['run'], tool)
+
+
+def response(path, tool, since):
+    """Match the host command completion to its issuing response. Never parse command/output text."""
+    thread = os.environ['CODEX_THREAD_ID']
+    session = os.environ['CODEX_SESSION_ID']
+    with path.open('rb') as stream:
+        # Only recent metadata within the active session. Oversized, rotated,
+        # incomplete, interleaved or unsupported records retain the estimate.
+        stream.seek(max(0, os.fstat(stream.fileno()).st_size - 2 * 1024 * 1024))
+        lines = stream.read(2 * 1024 * 1024).splitlines()
+    turn = None
+    for line in reversed(lines):
+        prefix = line[:512]
+        if turn is None:
+            if b'"type":"event_msg"' not in prefix[:100] or b'"type":"item_completed"' not in prefix[:160]:
+                continue
+            match = re.search(rb'"thread_id":"([^"]+)","turn_id":"([^"]+)","item":\{"type":"CommandExecution","id":"([^"]+)"', prefix)
+            if not match or match[3].decode() != tool:
+                continue
+            if match[1].decode() != thread:
                 return
-        elif 'workspace.py' not in args or '--root' not in args:
+            turn = match[2].decode()
+        elif b'"type":"token_usage_record"' in prefix[:100]:
+            event = json.loads(line)
+            row = event['payload']
+            at = datetime.datetime.fromisoformat(event['timestamp'].replace('Z', '+00:00')).timestamp()
+            if (row['thread_id'] != thread or row['session_id'] != session or row['turn_id'] != turn
+                    or not turn or not row['response_id'] or at < since or at > time.time()):
+                return
+            values = row['usage']
+            counts = [values.get(k) for k in ('input_tokens', 'cached_input_tokens',
+                                             'output_tokens', 'reasoning_output_tokens')]
+            import review_usage
+            if (not review_usage.valid(counts) or type(values.get('total_tokens')) is not int
+                    or values['total_tokens'] != counts[0] + counts[2] or not values['total_tokens']):
+                return
+            # Neither the thread creator nor ambient login proves this response's auth.
+            key = hashlib.sha256(json.dumps([thread, session, turn, row['response_id']]).encode()).hexdigest()
+            return dict(source='codex_host', key=key, counts=counts, method='unknown', incomplete=False)
+        elif b'"type":"item_completed"' not in prefix[:160]:
             return
-    values = row['usage']
-    counts = [values.get(k) for k in ('input_tokens', 'cached_input_tokens',
-                                     'output_tokens', 'reasoning_output_tokens')]
-    import review_usage
-    if (not review_usage.valid(counts) or type(values.get('total_tokens')) is not int
-            or values['total_tokens'] != counts[0] + counts[2] or not values['total_tokens']):
+
+
+def pending(state, tool):
+    record = state.get('usage_record') or {}
+    if record.get('run') != state.get('run'):
+        return []
+    key = binding(state['run'], tool)
+    return [r for r in record.get('unmetered', []) if r.get('ticket') == key]
+
+
+def finish(runtime, tool, attempt):
+    """Only finish this tool's pending usage under the existing writer lock."""
+    import journal
+    lock = runtime / 'curation.lock'
+    if is_link(lock):
         return
-    # Neither the thread creator nor ambient login proves this response's auth.
-    key = hashlib.sha256(json.dumps([thread, session, row['turn_id'], row['response_id']]).encode()).hexdigest()
-    return dict(source='codex_host', key=key, counts=counts, method='unknown', incomplete=False)
+    with file_lock(lock):
+        state = curation_control.snapshot(runtime)
+        rows = pending(state, tool)
+        if not rows:
+            return
+        record = state['usage_record']
+        if attempt:
+            record['attempts'].append(attempt)
+            record['unmetered'] = [r for r in record['unmetered'] if r not in rows]
+            record['external'] = bool(record['unmetered'] or record.get('prior_gap'))
+        else:
+            for row in rows:
+                row.pop('ticket', None)
+        journal.save(runtime / 'curation-progress.json', state)
+
+
+def watch(runtime):
+    # CommandExecution is emitted only after the shell returns. The bounded
+    # local observer outlives that command, never the entire review session.
+    tool = os.environ['CODEX_TOOL_CALL_ID']
+    path = _current_file(os.environ['CODEX_THREAD_ID'])
+    rows = pending(curation_control.snapshot(runtime), tool)
+    if not rows or not path:
+        return
+    size = None
+    attempt = None
+    for _ in range(50):
+        if size != path.stat().st_size:
+            size = path.stat().st_size
+            attempt = response(path, tool, max(r['since'] for r in rows))
+        if attempt:
+            break
+        time.sleep(.1)
+    for _ in range(20):
+        try:
+            finish(runtime, tool, attempt)
+            return
+        except BlockingIOError:
+            time.sleep(.1)
+
+
+def collect(runtime):
+    tool = os.environ.get('CODEX_TOOL_CALL_ID')
+    if tool and pending(curation_control.snapshot(runtime), tool):
+        subprocess.Popen([sys.executable, '-B', __file__, str(runtime)], cwd=Path(__file__).parent,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         **detached_options())
+
+
+if __name__ == '__main__':
+    watch(Path(sys.argv[1]))

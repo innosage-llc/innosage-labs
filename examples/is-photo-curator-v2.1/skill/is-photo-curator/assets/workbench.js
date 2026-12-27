@@ -1523,6 +1523,8 @@
   function refreshUsage() {
     const section = main.querySelector('.wb-verify-summary .pc-usage');
     if (section) window.renderReviewUsage?.(section, model.review_summary?.usage);
+    const glance = main.querySelector('.wb-verify-head .wb-efficiency');
+    if (glance) window.renderEfficiency?.(glance, model.review_summary?.usage);
   }
   document.addEventListener('review-language', refreshUsage);
 
@@ -1569,7 +1571,9 @@
         `照片 ${rs.photos?.reviewed ?? 0}/${rs.photos?.total ?? 0} · 视频 ${rs.videos?.grounded ?? 0}/${rs.videos?.total ?? 0} · 事件 ${rs.events?.total_events ?? 0}`
       );
       const toggle = el('span', 'wb-verify-toggle');
-      summaryRow.append(title, badge, quick, toggle);
+      const efficiency = el('span', 'wb-efficiency');
+      window.renderEfficiency?.(efficiency, rs.usage);
+      summaryRow.append(title, badge, efficiency, quick, toggle);
       details.append(summaryRow);
 
       const grid = el('div', 'wb-verify-grid');

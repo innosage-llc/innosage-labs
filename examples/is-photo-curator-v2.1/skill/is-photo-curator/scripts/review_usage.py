@@ -67,23 +67,24 @@ def offer(state, report, runtime):
         pass
 
 
-def judgment(state, payload, command='curation-submit'):
+def judgment(state, payload):
     """One attempt before validation. Replayed receipts bypass this boundary."""
     import host_usage
     record = state.get('usage_record')
     if not isinstance(record, dict) or record.get('run') != state.get('run'):
         return
     try:
-        attempt = host_usage.submission(state, command)
+        ticket = host_usage.ticket(state)
     except (AttributeError, IndexError, KeyError, OSError, OverflowError, TypeError, ValueError, RecursionError):
-        attempt = None
-    if attempt:
-        record['attempts'].append(attempt)
-        return
+        ticket = None
+    if record['external'] and not record.get('unmetered'):
+        record['prior_gap'] = True
     external(state)
     offer = record.get('offer') or {}
     known = state.get('begun') and offer.get('stamp') == state['begun']
     row = dict(offer['work']) if known else dict(version=review_work.VERSION, missing=1)
+    if ticket:
+        row.update(ticket=ticket, since=state.get('claimed_at', state.get('started')))
     if payload:
         try:
             row['output'] = review_work.text(payload)
@@ -108,7 +109,7 @@ def helper(state, args):
             payload = json.loads(file.read_bytes())
         except (ValueError, TypeError, OSError, RecursionError):
             payload = None
-    judgment(state, payload, args.command)
+    judgment(state, payload)
 
 
 def external(state):
@@ -163,12 +164,10 @@ def _summary(state, data, video_items, events):
     attempts = record['attempts']
     result.update(photos=photos, videos=videos, seconds=seconds, simulated=record.get('simulated') is True)
     work = list(record.get('unmetered', []))
-    if ready and (record['external'] or attempts) and not work and not any(
-            a.get('work') or a.get('counts') for a in attempts):
-        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos)
-        if legacy:
-            work.append(legacy)
-    if ready and record['external'] and not work and attempts:
+    if any(row.get('ticket') for row in work):
+        result['collecting'] = True
+    if ready and not work and (record['external'] or (attempts and not any(
+            a.get('work') or a.get('counts') for a in attempts))):
         legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos)
         if legacy:
             work.append(legacy)

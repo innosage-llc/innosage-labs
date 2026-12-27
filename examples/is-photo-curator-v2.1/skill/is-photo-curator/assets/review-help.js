@@ -74,17 +74,49 @@ addEventListener('DOMContentLoaded', () => {
 
   // Both surfaces use the run's reported counts, comparison and pricing. Never
   // derive missing values from the current folder or the user's sign-in.
+  const format = n => n.toLocaleString(en ? 'en-US' : 'zh-CN', { maximumFractionDigits: 4 });
+  const positive = n => Number.isFinite(n) && n > 0;
+  const unitLabel = unit => unit === 'photos' ? t('每 100 张符合条件的照片', 'per 100 eligible photos')
+    : unit === 'video' ? t('每分钟原视频', 'per minute of source video')
+    : unit === 'total' ? t('本轮合计', 'for this run') : '';
+  function index(row) {
+    if (!positive(row?.value) || !unitLabel(row.unit)) return '';
+    const value = format(row.value);
+    return t(`${unitLabel(row.unit)} ${value} 加权单位`, `${value} weighted units ${unitLabel(row.unit)}`);
+  }
+  function estimateLabel(u) {
+    if (u.estimate?.legacy) return t('留存记录估算', 'Saved evidence estimate');
+    if (u.status === 'partial') return t('未计量部分估算', 'Unmetered work estimate');
+    return u.estimate?.partial ? t('部分估算', 'Partial estimate') : t('估算', 'Estimated');
+  }
+  window.renderEfficiency = (node, u = {}) => {
+    node.lang = en ? 'en' : 'zh-CN';
+    const simulated = u.simulated || u.status === 'simulated';
+    const caption = simulated ? t('模拟数据', 'Simulation') : t('Token 效率', 'Token efficiency');
+    const lines = [];
+    if (u.status === 'no_calls') lines.push(t('未调用 AI', 'No AI calls'));
+    if ((u.status === 'measured' || u.status === 'simulated') && index(u)) {
+      lines.push((simulated ? '' : t('实测 ', 'Measured ')) + index(u));
+    }
+    if (u.status === 'partial' && positive(u.raw)) {
+      lines.push((simulated ? '' : t('部分实测 ', 'Measured part ')) +
+        (index(u.recorded_index) || format(u.raw) + ' tokens'));
+    }
+    if (index(u.estimate)) lines.push(estimateLabel(u) + ' ' + index(u.estimate));
+    node.textContent = lines.length ? [caption, ...lines].join(' · ') : '';
+  };
+
   function renderUsage(section, usage) {
     const u = usage || {};
     const known = n => Number.isFinite(n) && n >= 0;
-    const format = n => n.toLocaleString(en ? 'en-US' : 'zh-CN', { maximumFractionDigits: 4 });
     const simulated = u.simulated === true || u.status === 'simulated';
     const measured = u.status === 'measured' || u.status === 'simulated';
     const partial = u.status === 'partial';
     const noCalls = u.status === 'no_calls';
+    const estimated = index(u.estimate);
     const state = noCalls ? t('未调用 AI', 'No AI calls')
       : partial ? t('仅有部分记录', 'Partial records')
-      : measured ? t('实测', 'Measured') : t('用量不可用', 'Usage unavailable');
+      : measured ? t('实测', 'Measured') : estimated ? t('估算', 'Estimated') : t('用量不可用', 'Usage unavailable');
     const simulation = t('模拟数据', 'Simulation');
     const status = simulated ? (measured ? simulation : simulation + ' · ' + state) : state;
     const method = {
@@ -93,7 +125,10 @@ addEventListener('DOMContentLoaded', () => {
     };
     const source = [];
     if (!noCalls) {
-      if (Object.hasOwn(method, u.method)) source.push(method[u.method]);
+      if (positive(u.host_calls)) source.push('Codex');
+      if (Object.hasOwn(method, u.method) && !(u.method === 'unknown' && (u.host_calls || estimated))) {
+        source.push(method[u.method]);
+      }
       if (typeof u.model === 'string' && /^[\w.-]{1,100}$/.test(u.model)) source.push(u.model);
       // Unavailable records can carry a placeholder zero. Only no_calls confirms it.
       if (known(u.calls) && u.calls > 0) source.push(t(`调用 ${format(u.calls)} 次`, `${format(u.calls)} AI ${u.calls === 1 ? 'call' : 'calls'}`));
@@ -105,6 +140,34 @@ addEventListener('DOMContentLoaded', () => {
     if (source.length) head.append(el('span', source.join(' · ')));
     section.replaceChildren(head);
     if (noCalls) return;
+    if (positive(u.host_calls)) section.append(el('div', t(
+      'Codex 仅统计提交判断的回复，含该回复的上下文。其他对话与准备步骤不计入，登录方式未经确认。',
+      'Codex counts decision responses with their input context. Preparation and other chat turns are excluded. Sign-in is unconfirmed.'
+    ), 'pc-usage-note'));
+    if (positive(u.videos) && positive(u.photos)) section.append(el('div', t(
+      `混合素材 · 本轮符合条件的照片 ${format(u.photos)} 张，视频 ${format(u.videos)} 条`,
+      `Mixed review · ${format(u.photos)} eligible photos and ${format(u.videos)} videos`
+    )));
+    if (estimated) {
+      const e = u.estimate;
+      section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
+      if (positive(e.raw)) section.append(el('div', t(
+        `约 ${format(e.raw)} Token · 按材料中的文字、图像与判断估算`,
+        `About ${format(e.raw)} tokens from review text, images and decisions`
+      )));
+      if (e.legacy) section.append(el('div', t(
+        '根据已保存的复核结果重建，可能含沿用的判断。原始提示、重试和部分画面缺失，不能与实测相加。',
+        'Reconstructed from saved results, possibly including reused decisions. Original prompts, retries and some images are missing. Do not add to measured work.'
+      )));
+      else if (e.partial) section.append(el('div', t(
+        '部分材料缺失，仅估算可确认的部分。', 'Some evidence is missing. Only available material is estimated.'
+      )));
+      section.append(el('div', t(
+        'pc-payload-v1 按可见输入 + 5 × 输出估算工作量。不含隐藏上下文、缓存折扣或推理，不能推算费用。',
+        'pc-payload-v1 approximates visible input + 5 × output. It omits hidden context, cache discounts and reasoning. It cannot predict cost.'
+      ), 'pc-usage-note'));
+      if (!partial) return;
+    }
     if (!measured && !partial) {
       section.append(el('div', t(
         '外部应用可能未提供本轮的 Token 计数。',
@@ -112,14 +175,16 @@ addEventListener('DOMContentLoaded', () => {
       ), 'pc-usage-note'));
       return;
     }
-    if (partial) section.append(el('div', t(
-      '仅显示已记录的部分用量，无法比较或估算费用。',
-      'Only recorded counts are shown. Comparison and cost estimates are unavailable.'
-    )));
+    if (partial) {
+      if (index(u.recorded_index)) section.append(el('strong',
+        (simulated ? simulation : t('部分实测', 'Measured part')) + ' · ' + index(u.recorded_index), 'pc-usage-value'));
+      section.append(el('div', t(
+        '下列计数仅覆盖有记录的部分，不能推算整轮费用。',
+        'Only recorded counts appear below. They cannot establish the cost of the full review.'
+      )));
+    }
 
-    const unit = u.unit === 'photos' ? t('每 100 张符合条件的照片', 'per 100 eligible photos')
-      : u.unit === 'video' ? t('每分钟原视频', 'per minute of source video')
-      : u.unit === 'total' ? t('本轮合计', 'for this run') : '';
+    const unit = unitLabel(u.unit);
     const comparable = measured && unit && known(u.value);
     if (comparable) {
       const value = format(u.value);
@@ -156,7 +221,7 @@ addEventListener('DOMContentLoaded', () => {
       const usd = known(u.usd) ? u.usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 10 }) : '';
       const label = simulated ? t('模拟 API 费用估算', 'Simulated API cost estimate')
         : t('按 API 标准费率估算', 'Estimated standard API cost');
-      section.append(el('div', usd ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
+      section.append(el('div', usd && date ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
     }
   }
   window.renderReviewUsage = renderUsage;

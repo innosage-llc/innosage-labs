@@ -865,6 +865,12 @@ def main():
         helpers.close()
         if runtime is not None and not ticket:
             diagnostics.command(runtime, operation, started, result, mismatch, getattr(args, 'run', None))
+            if operation in ('curation-submit', 'apply-review', 'event-plan', 'video-review', 'video-context', 'live-moments'):
+                try:
+                    import host_usage
+                    host_usage.collect(runtime)
+                except Exception:
+                    pass  # An unsupported host keeps the estimate. Never interrupt the review.
 
 
 def dispatch(args, runtime, guarded=False):
