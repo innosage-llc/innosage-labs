@@ -11,7 +11,10 @@ import time
 import unittest
 from unittest import mock
 
-import usage_demo as demo
+if __package__:
+    from . import usage_demo as demo
+else:
+    import usage_demo as demo
 
 sys.path.insert(0, str(demo.SKILL / 'scripts'))
 import host_usage
