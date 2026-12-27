@@ -195,10 +195,10 @@ async function checkRunUsage(page, captureDir) {
   const details = page.locator('.wb-verify-summary');
   const captured = [];
   const gapWarning = /Usage unavailable|用量不可用|No verified token count|无法核实或估算|matching Codex records|匹配本轮 Codex|Direct OpenAI API|直接调用 OpenAI API/;
-  async function reloadUsage() {
-    // A navigation during a gallery refresh cancels in-flight cover requests.
-    await page.waitForFunction(() => [...document.images].every(img => img.loading === 'lazy' || img.complete));
+  async function reloadUsage(width, height) {
+    // Resize after navigation so a reload cannot cancel freshly exposed lazy thumbnails.
     await page.reload({ waitUntil: 'networkidle' });
+    await page.setViewportSize({ width, height });
   }
   async function checkSources(lang) {
     const en = lang === 'en';
@@ -210,10 +210,9 @@ async function checkRunUsage(page, captureDir) {
       local: [en ? /No AI calls/ : /未调用 AI/, en ? /No AI calls/ : /未调用 AI/],
     };
     for (const width of [1280, 320]) {
-      await page.setViewportSize({ width, height: width === 320 ? 960 : 844 });
       for (const [name, receipt] of Object.entries(cases)) {
         usage = receipt;
-        await reloadUsage();
+        await reloadUsage(width, width === 320 ? 960 : 844);
         await details.waitFor();
         assert.equal(await details.evaluate(el => el.open), false);
         assert.equal(await details.locator('.is-passed').isVisible(), true);
@@ -269,10 +268,9 @@ async function checkRunUsage(page, captureDir) {
     }
   }
   await checkSources('zh-CN');
-  await page.setViewportSize({ width: 1280, height: 900 });
-  async function checkDefault(expected, name) {
+  async function checkDefault(expected, name, width, height) {
     usage = mixed.usage;
-    await reloadUsage();
+    await reloadUsage(width, height);
     await glance.waitFor();
     assert.equal(await page.locator('.wb-verify-summary').evaluate(el => el.open), false);
     assert.match(await glance.innerText(), expected);
@@ -290,7 +288,7 @@ async function checkRunUsage(page, captureDir) {
     await fits(help);
     await page.keyboard.press('Escape');
   }
-  await checkDefault(/留存记录估算.+25,000 加权单位/, 'mixed-summary.png');
+  await checkDefault(/留存记录估算.+25,000 加权单位/, 'mixed-summary.png', 1280, 900);
 
   const simulated = { ...video, simulated: true, unit: 'total', value: 4900 };
   assert.match(await show(simulated), /模拟 API 费用估算 \$0\.000142 USD · 2026-10-01 费率/);
@@ -325,8 +323,7 @@ async function checkRunUsage(page, captureDir) {
   assert.doesNotMatch(en, /\$|USD|quota|2026-10-01/i);
   await page.keyboard.press('Escape');
 
-  await page.setViewportSize({ width: 320, height: 740 });
-  await checkDefault(/Saved evidence estimate.+25,000 weighted units for this run/, 'mixed-summary-en.png');
+  await checkDefault(/Saved evidence estimate.+25,000 weighted units for this run/, 'mixed-summary-en.png', 320, 740);
   const api = await show(video);
   assert.match(await glance.innerText(), /Measured 2,450 weighted units per minute/);
   assert.match(api, /2,450 weighted units per minute of source video/);
