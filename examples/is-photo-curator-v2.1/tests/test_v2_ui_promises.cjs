@@ -191,9 +191,86 @@ async function checkRunUsage(page, captureDir) {
   }
 
   const glance = page.locator('.wb-efficiency');
-  async function checkDefault(expected, name) {
+  const cases = JSON.parse(execFileSync('python3', ['-B', path.join(__dirname, 'ordinary_usage.py'), '--cases']));
+  const details = page.locator('.wb-verify-summary');
+  const captured = [];
+  const gapWarning = /Usage unavailable|用量不可用|No verified token count|无法核实或估算|matching Codex records|匹配本轮 Codex|Direct OpenAI API|直接调用 OpenAI API/;
+  async function reloadUsage(width, height) {
+    // Resize after navigation so a reload cannot cancel freshly exposed lazy thumbnails.
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.setViewportSize({ width, height });
+  }
+  async function checkSources(lang) {
+    const en = lang === 'en';
+    const controls = {
+      estimate: [en ? /Estimated .*20,000/ : /估算 .*20,000/, /pc-payload-v1/],
+      host: [en ? /Measured 162,000/ : /实测 .*162,000/, /Codex/, /1,200/],
+      direct: [en ? /Measured 245,000/ : /实测 .*245,000/, /5,250/, en ? /API cost estimate unavailable/ : /暂无 API 费用估算/],
+      partial: [en ? /Measured part 162,000.+Unmetered work estimate 20,000/ : /部分实测 .*162,000.+未计量部分估算 .*20,000/, /1,200/, /20,000/],
+      local: [en ? /No AI calls/ : /未调用 AI/, en ? /No AI calls/ : /未调用 AI/],
+    };
+    for (const width of [1280, 320]) {
+      for (const [name, receipt] of Object.entries(cases)) {
+        usage = receipt;
+        await reloadUsage(width, width === 320 ? 960 : 844);
+        await details.waitFor();
+        assert.equal(await details.evaluate(el => el.open), false);
+        assert.equal(await details.locator('.is-passed').isVisible(), true);
+        const short = await glance.innerText();
+        const gap = ['absent', 'stale', 'insufficient'].includes(name);
+        if (gap) {
+          assert.match(short, en
+            ? /No verified token count or estimate\. Agent reviews need matching Codex records for exact counts\./
+            : /Token 用量无法核实或估算。普通助手分析需匹配本轮 Codex 记录才能实测。/);
+        } else {
+          assert.match(short, controls[name][0]);
+          assert.doesNotMatch(short, gapWarning);
+        }
+        assert.equal(await glance.isVisible(), true);
+        assert.equal(await glance.getAttribute('lang'), lang);
+        await fits(glance);
+        async function capture(locator, view) {
+          if (!captureDir || (gap && name !== 'absent')) return;
+          const file = `usage-${gap ? 'unavailable' : name}-${lang}-${width}-${view}.png`;
+          await locator.evaluate(el => el.scrollIntoView({ block: 'center' }));
+          await locator.screenshot({ path: path.join(captureDir, file) });
+          captured.push(file);
+        }
+        await capture(details, 'summary');
+        await details.locator('summary').press('Enter');
+        await summary.waitFor();
+        const text = await summary.innerText();
+        assertCleanText(name, short + text);
+        if (gap) {
+          assert.match(text, en ? /Usage unavailable/ : /用量不可用/);
+          assert.match(text, en ? /doesn’t affect the review results/ : /不影响复核结果/);
+          assert.match(text, en ? /enough matching data for a local estimate/ : /匹配的留存信息也不足以在本地估算/);
+          assert.match(text, en ? /For agent reviews, exact counts require a matching Codex record for each response used to make a decision/ : /普通助手分析需要 Codex 提供与本轮选片回复匹配的用量记录才能实测/);
+          assert.match(text, en ? /Codex can use a ChatGPT login or an API key, but neither proves usage/ : /Codex.*ChatGPT.*API 密钥.*仅凭.*无法确认用量/);
+          assert.match(text, en ? /Direct OpenAI API reviews can use the counts the API returns/ : /直接调用 OpenAI API.*接口返回的用量/);
+          assert.match(text, en ? /Those counts and local estimates work without Codex/ : /直接调用和本地估算都无需 Codex/);
+          assert.doesNotMatch(short + text, /Unknown method|调用方式未知|No AI calls|未调用 AI|weighted units|加权单位|\$|USD|Codex (?:is )?required|must use Codex|必须使用 Codex|install Codex|安装 Codex|sign in|请登录/i);
+          assert.doesNotMatch(short + text, en ? /[\u4e00-\u9fff]/ : /agent reviews|local estimate|Usage unavailable/i);
+        } else {
+          for (const pattern of controls[name].slice(1)) assert.match(text, pattern);
+          assert.doesNotMatch(text, gapWarning);
+        }
+        await fits(summary);
+        await capture(summary, 'expanded');
+        await page.click('.wb-verify-link');
+        await help.waitFor();
+        assert.equal(await help.innerText(), text);
+        await fits(help);
+        if (gap) await capture(help, 'help');
+        await page.keyboard.press('Escape');
+        await help.waitFor({ state: 'hidden' });
+      }
+    }
+  }
+  await checkSources('zh-CN');
+  async function checkDefault(expected, name, width, height) {
     usage = mixed.usage;
-    await page.reload();
+    await reloadUsage(width, height);
     await glance.waitFor();
     assert.equal(await page.locator('.wb-verify-summary').evaluate(el => el.open), false);
     assert.match(await glance.innerText(), expected);
@@ -211,10 +288,13 @@ async function checkRunUsage(page, captureDir) {
     await fits(help);
     await page.keyboard.press('Escape');
   }
-  await checkDefault(/留存记录估算.+25,000 加权单位/, 'mixed-summary.png');
+  await checkDefault(/留存记录估算.+25,000 加权单位/, 'mixed-summary.png', 1280, 900);
 
   const simulated = { ...video, simulated: true, unit: 'total', value: 4900 };
   assert.match(await show(simulated), /模拟 API 费用估算 \$0\.000142 USD · 2026-10-01 费率/);
+  usage = { ...cases.absent, collecting: true };
+  await page.evaluate(() => window.eventReload());
+  assert.equal(await glance.innerText(), '');
   await show({ status: 'estimated', collecting: true, estimate: { value: 800, unit: 'photos' } });
   assert.match(await glance.innerText(), /估算.*800/);
   usage = photos;
@@ -243,8 +323,7 @@ async function checkRunUsage(page, captureDir) {
   assert.doesNotMatch(en, /\$|USD|quota|2026-10-01/i);
   await page.keyboard.press('Escape');
 
-  await page.setViewportSize({ width: 320, height: 740 });
-  await checkDefault(/Saved evidence estimate.+25,000 weighted units for this run/, 'mixed-summary-en.png');
+  await checkDefault(/Saved evidence estimate.+25,000 weighted units for this run/, 'mixed-summary-en.png', 320, 740);
   const api = await show(video);
   assert.match(await glance.innerText(), /Measured 2,450 weighted units per minute/);
   assert.match(api, /2,450 weighted units per minute of source video/);
@@ -281,13 +360,18 @@ async function checkRunUsage(page, captureDir) {
   }
   const missing = await show({ status: 'unavailable', method: 'ambiguous', calls: 2 });
   assert.match(missing, /Usage unavailable/);
-  assert.match(missing, /External hosts may not report token counts for each run/);
+  assert.match(missing, /Direct OpenAI API reviews can use the counts the API returns/);
   assert.match(missing, /Method unclear · 2 AI calls/);
   assert.doesNotMatch(missing, /No AI calls|Total tokens|weighted|\$/);
   assert.doesNotMatch(await show({ status: 'unavailable', calls: 0 }), /0 AI calls|No AI calls/);
+  assert.match(await show({ ...cases.absent, simulated: true }), /Simulation · Usage unavailable/);
+  assert.match(await glance.innerText(), /Simulation · No verified token count/);
   assert.match(await show({ status: 'no_calls', calls: 0 }), /No AI calls/);
   assert.match(await show(undefined), /Usage unavailable/);
+  assert.match(await glance.innerText(), /matching Codex records/);
+  await checkSources('en');
   await page.unroute(endpoints);
+  return captured;
 }
 
 if (require.main === module) {
@@ -403,7 +487,7 @@ if (require.main === module) {
     assertCleanText('Videos view text', bodyText);
 
     // 5. Exercise the usage states independently of the Hero's provider data.
-    await checkRunUsage(page, captureDir);
+    const usageCaptures = await checkRunUsage(page, captureDir);
 
     // 6. Verify zero runtime console/page/network errors
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
@@ -418,7 +502,7 @@ if (require.main === module) {
       video_view_verified: true,
       run_usage_verified: true,
       privacy_clean: true,
-      captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png', 'mixed-summary.png', 'mixed-summary-en.png'] : [],
+      captured: captureDir ? ['workbench-events.png', 'workbench-verify-summary.png', 'mixed-summary.png', 'mixed-summary-en.png', ...usageCaptures] : [],
     }, null, 2));
   }).catch(err => {
     console.error(err && err.stack ? err.stack : String(err));

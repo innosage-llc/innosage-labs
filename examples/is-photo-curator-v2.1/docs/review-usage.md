@@ -1,6 +1,12 @@
 # Token usage in a folder review
 
-After Menu 1 finishes, **本轮核验摘要** below the folder name shows efficiency without a click. Expand it or open **帮助 → AI 是如何给出这些建议的？** for detail. Choose **English** in Help to translate the usage views. No prompt, switch or setup is needed. A pause keeps the same receipt. A confirmed **Reset & Analyze from Scratch** starts a new one, including through the Orca handoff. Reopening reads local results only.
+After Menu 1 finishes, **本轮核验摘要** below the folder name shows efficiency or explains why it’s unavailable. Expand it or open **帮助 → AI 是如何给出这些建议的？** for detail. Choose **English** in Help to translate the usage views. No prompt, switch or setup is needed. A pause keeps the same receipt. A confirmed **Reset & Analyze from Scratch** starts a new one, including through the Orca handoff. Reopening reads local results only.
+
+## Does token counting require Codex?
+
+For an ordinary agent review, exact counts require supported Codex usage records matching the responses that submitted the decisions. Codex can use ChatGPT sign-in or an API key. Neither credential alone establishes usage. A direct OpenAI Responses review can use the usage returned by the API without Codex. Local workload estimates also work without Codex.
+
+**Usage unavailable** means the counts couldn’t be verified and too little saved material could be matched to this review to estimate its workload. The review can still pass verification. A missing price or unknown payment method alone never hides measured counts.
 
 ## What gets counted automatically
 
@@ -77,7 +83,9 @@ The index is advisory. Neither the score nor any increase changes review eligibi
 
 ## 在工作台查看本轮用量
 
-普通复核结束后，工作台的 **本轮核验摘要** 直接显示 Token 效率。展开摘要或打开 **帮助 → AI 是如何给出这些建议的？** 即可查看详情。无需额外指令。暂停和接续保留同一份记录，从头分析则另起一轮。重新打开文件夹只读取本地结果，不调用模型，也不以当前登录方式改写历史。
+普通复核结束后，工作台的 **本轮核验摘要** 直接显示 Token 效率或无法显示的原因。展开摘要或打开 **帮助 → AI 是如何给出这些建议的？** 即可查看详情。无需额外指令。暂停和接续保留同一份记录，从头分析则另起一轮。重新打开文件夹只读取本地结果，不调用模型，也不以当前登录方式改写历史。
+
+**用量不可用** 表示本轮缺少可核对的用量记录，匹配的留存资料也不足以估算。这不影响复核结果。普通助手分析需要能与本轮判断回复对应的 Codex 用量记录才能实测。Codex 可以使用 ChatGPT 账号或 API 密钥，仅凭登录或密钥无法确认用量。直接调用 OpenAI Responses API 时，可使用接口返回的用量。直接调用和本地估算都无需 Codex。即使调用方式或价格未知，已有实测数值仍会显示。
 
 **实测** 指可归属到本轮判断的回复用量。普通 Codex 提交会尝试只读当前会话中对应命令的用量记录，包含该回复的输入上下文，不含其他对话或准备步骤。无法据此确认登录方式和价格。只有部分回复可计量时，实测与未计量部分的估算分开展示。重复提交已接收的回执不会重复计数。
 

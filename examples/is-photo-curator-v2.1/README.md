@@ -47,7 +47,7 @@ Every suggestion is grounded in real local contact sheets, video frames, and opt
 
 ### Check token usage
 
-After a normal review, **本轮核验摘要** shows token efficiency even when collapsed. Open it or Help to see which decisions have measured counts, which use a local estimate and whether a dated API price applies. Reopening a folder needs no new analysis. [How to read the numbers](docs/review-usage.md)
+After a review, **本轮核验摘要** shows token efficiency or explains why it’s unavailable. Exact counts for ordinary agent reviews require matching Codex records. Direct OpenAI API reviews can use the counts returned by the API. Local estimates work without Codex when enough matching material is saved. Open the summary or Help for details. Reopening a folder needs no new analysis. [How to read the numbers](docs/review-usage.md)
 
 ### Try it with a disposable sample (0 tokens or live)
 

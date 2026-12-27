@@ -1522,9 +1522,9 @@
   // the open summary and the rest of the workbench in place when it changes.
   function refreshUsage() {
     const section = main.querySelector('.wb-verify-summary .pc-usage');
-    if (section) window.renderReviewUsage?.(section, model.review_summary?.usage);
+    if (section) window.renderReviewUsage?.(section, model.review_summary);
     const glance = main.querySelector('.wb-verify-head .wb-efficiency');
-    if (glance) window.renderEfficiency?.(glance, model.review_summary?.usage);
+    if (glance) window.renderEfficiency?.(glance, model.review_summary);
   }
   document.addEventListener('review-language', refreshUsage);
 
@@ -1572,7 +1572,7 @@
       );
       const toggle = el('span', 'wb-verify-toggle');
       const efficiency = el('span', 'wb-efficiency');
-      window.renderEfficiency?.(efficiency, rs.usage);
+      window.renderEfficiency?.(efficiency, rs);
       summaryRow.append(title, badge, efficiency, quick, toggle);
       details.append(summaryRow);
 
@@ -1608,7 +1608,7 @@
         `共整理 ${ev.total_events ?? 0} 个事件（含日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${scopeLabel} · 运行目录 ${rs.storage_slot || '.photo-curator/v2.1'}`
       );
       const usage = el('section', 'pc-usage');
-      window.renderReviewUsage?.(usage, rs.usage);
+      window.renderReviewUsage?.(usage, rs);
       details.append(grid, usage);
 
       const foot = el('div', 'wb-verify-foot');

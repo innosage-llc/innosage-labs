@@ -89,9 +89,16 @@ addEventListener('DOMContentLoaded', () => {
     if (u.status === 'partial') return t('未计量部分估算', 'Unmetered work estimate');
     return u.estimate?.partial ? t('部分估算', 'Partial estimate') : t('估算', 'Estimated');
   }
-  window.renderEfficiency = (node, usage) => {
-    const u = usage || {};
+  // An unfinished review or pending host record is not a final usage gap.
+  function usageFor(summary) {
+    const u = summary?.usage || { status: 'unavailable' };
+    if (u.status === 'unavailable' && (u.collecting || !summary?.verification?.passed)) return null;
+    return u;
+  }
+  window.renderEfficiency = (node, summary) => {
+    const u = usageFor(summary);
     node.lang = en ? 'en' : 'zh-CN';
+    if (!u) { node.replaceChildren(); return; }
     const simulated = u.simulated || u.status === 'simulated';
     const caption = simulated ? t('模拟数据', 'Simulation') : t('Token 效率', 'Token efficiency');
     const lines = [];
@@ -104,11 +111,19 @@ addEventListener('DOMContentLoaded', () => {
         (index(u.recorded_index) || format(u.raw) + ' tokens'));
     }
     if (index(u.estimate)) lines.push(estimateLabel(u) + ' ' + index(u.estimate));
+    if (u.status === 'unavailable' && !lines.length) {
+      node.textContent = (simulated ? caption + ' · ' : '') + t(
+        'Token 用量无法核实或估算。普通助手分析需匹配本轮 Codex 记录才能实测。',
+        'No verified token count or estimate. Agent reviews need matching Codex records for exact counts.'
+      );
+      return;
+    }
     node.textContent = lines.length ? [caption, ...lines].join(' · ') : '';
   };
 
-  function renderUsage(section, usage) {
-    const u = usage || {};
+  function renderUsage(section, summary) {
+    const u = usageFor(summary);
+    if (!u) { section.replaceChildren(); return; }
     const known = n => Number.isFinite(n) && n >= 0;
     const simulated = u.simulated === true || u.status === 'simulated';
     const measured = u.status === 'measured' || u.status === 'simulated';
@@ -127,7 +142,8 @@ addEventListener('DOMContentLoaded', () => {
     const source = [];
     if (!noCalls) {
       if (positive(u.host_calls)) source.push('Codex');
-      if (Object.hasOwn(method, u.method) && !(u.method === 'unknown' && (u.host_calls || estimated))) {
+      const omitUnknown = u.method === 'unknown' && (u.host_calls || estimated || u.status === 'unavailable');
+      if (Object.hasOwn(method, u.method) && !omitUnknown) {
         source.push(method[u.method]);
       }
       if (typeof u.model === 'string' && /^[\w.-]{1,100}$/.test(u.model)) source.push(u.model);
@@ -186,10 +202,20 @@ addEventListener('DOMContentLoaded', () => {
       if (!partial) return;
     }
     if (!measured && !partial) {
-      section.append(el('div', t(
-        '外部应用可能未提供本轮的 Token 计数。',
-        'External hosts may not report token counts for each run.'
-      ), 'pc-usage-note'));
+      section.append(
+        el('div', t(
+          '本轮用量无法核实，匹配的留存信息也不足以在本地估算。这不影响复核结果。',
+          'We couldn’t verify the counts or find enough matching data for a local estimate. This doesn’t affect the review results.'
+        )),
+        el('div', t(
+          '普通助手分析需要 Codex 提供与本轮选片回复匹配的用量记录才能实测。Codex 可用 ChatGPT 账号或 API 密钥，但仅凭登录或密钥无法确认用量。',
+          'For agent reviews, exact counts require a matching Codex record for each response used to make a decision. Codex can use a ChatGPT login or an API key, but neither proves usage.'
+        ), 'pc-usage-note'),
+        el('div', t(
+          '直接调用 OpenAI API 时，可使用接口返回的用量。直接调用和本地估算都无需 Codex。',
+          'Direct OpenAI API reviews can use the counts the API returns. Those counts and local estimates work without Codex.'
+        ), 'pc-usage-note')
+      );
       return;
     }
     if (partial) {
@@ -348,8 +374,8 @@ addEventListener('DOMContentLoaded', () => {
       }
       const changed = !current || ['run', 'phase', 'can_fresh', 'can_reset', 'can_undo'].some(k => current[k] !== next[k]);
       const usage = dialog.querySelector('.pc-usage');
-      if (!changed && usage && JSON.stringify(current.review_summary?.usage) !== JSON.stringify(next.review_summary?.usage)) {
-        renderUsage(usage, next.review_summary?.usage);
+      if (!changed && usage && JSON.stringify(usageFor(current.review_summary)) !== JSON.stringify(usageFor(next.review_summary))) {
+        renderUsage(usage, next.review_summary);
       }
       current = next;
       if (changed) render(); else statusLine();
@@ -633,7 +659,7 @@ addEventListener('DOMContentLoaded', () => {
     }
 
     const usage = el('section', '', 'pc-usage');
-    renderUsage(usage, rs?.usage);
+    renderUsage(usage, rs);
     verifyCard.append(usage);
     row('ai-how', 'AI 是如何给出这些建议的？', 'How does AI make these suggestions?',
       stagesList, verifyCard);
