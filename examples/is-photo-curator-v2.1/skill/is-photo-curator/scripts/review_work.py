@@ -54,7 +54,7 @@ def media(runtime, name):
     path = runtime / name
     parts = path.relative_to(runtime).parts
     if (len(parts) not in (2, 3) or '..' in parts or parts[0] not in
-            ('grids', 'previews', 'video-grids', 'video-extra', 'video-context', 'video-retention')
+            ('grids', 'previews', 'video-grids', 'video-extra', 'video-context', 'video-retention', 'short-clip-grids')
             or any(is_link(runtime.joinpath(*parts[:i])) for i in range(1, len(parts)+1))
             or not path.is_file() or path.stat().st_nlink != 1):
         raise ValueError
@@ -67,7 +67,11 @@ def evidence(report, runtime):
     video = report.get('video', {})
     names = [report.get('artifact')]
     names.extend(v for k, v in video.get('evidence', {}).items() if k.endswith('_image'))
-    names.extend(r.get('artifact') for r in report.get('candidates', []))
+    for clip in report.get('candidates', []):
+        names.append(clip.get('artifact'))
+        names.extend(r.get('preview') for r in clip.get('nearby', []))
+        if not clip.get('artifact'):
+            row['missing'] += 1
     names.extend(r.get('preview') or r.get('still') for r in report.get('items', []))
     if video.get('context') or any(r.get('context') for r in report.get('items', [])):
         row['missing'] += 1
@@ -94,7 +98,7 @@ def packet(inputs):
     return row
 
 
-def legacy(data, videos, events, audio, photos, eligible_videos):
+def legacy(data, videos, events, audio, photos, eligible_videos, live_notes):
     """Reconstruct the retained evidence sample. No paths or account access."""
     items = [p for p in data.get('items', []) if not p.get('cleared')]
     reviewed = set(data.get('visually_reviewed') or [])
@@ -109,12 +113,17 @@ def legacy(data, videos, events, audio, photos, eligible_videos):
     # platforms. Do not count reused album photos as a new full sheet run.
     sheets = math.ceil(len(stills) / 16) if photos == len(stills) else 0
     outputs = []
+    pairs = {m['id']: m.get('paired_id') for m in items if m.get('kind') == 'live_attachment'}
     for p in stills:
         decision = dict(keep=p.get('recommendation'), reason=p.get('reason', ''))
         if p.get('observations'):
             decision['observations'] = p['observations']
-        if audio and p.get('live_sound_advice'):
-            decision['advice'] = p['live_sound_advice']
+        if audio and p.get('paired_id') and pairs.get(p['paired_id']) == p.get('id'):
+            # Help reads the scan directly. The desk may already include this annotation.
+            note = live_notes.get(p['id'])
+            advice = note.get('reason') if isinstance(note, dict) else p.get('live_sound_advice')
+            if isinstance(advice, str) and advice:
+                decision['advice'] = advice[:90]
         outputs.append(decision)
     for v in clips:
         outputs.append({k: v[k] for k in ('visual_review', 'recommendation', 'reason') if k in v})

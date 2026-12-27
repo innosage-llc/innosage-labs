@@ -100,6 +100,16 @@ def response(path, tool, since):
             if (not review_usage.valid(counts) or type(values.get('total_tokens')) is not int
                     or values['total_tokens'] != counts[0] + counts[2] or not values['total_tokens']):
                 return
+            # A repeated response is trustworthy only when every copy agrees.
+            # Compare just the exact response records in this same bounded read.
+            marker = json.dumps(row['response_id']).encode()
+            for sibling in lines:
+                if sibling == line or b'"type":"token_usage_record"' not in sibling[:100] or marker not in sibling:
+                    continue
+                other = json.loads(sibling)['payload']
+                if all(row[k] == other.get(k) for k in ('thread_id', 'session_id', 'turn_id', 'response_id')):
+                    if json.dumps(values, sort_keys=True) != json.dumps(other.get('usage'), sort_keys=True):
+                        return
             # Neither the thread creator nor ambient login proves this response's auth.
             key = hashlib.sha256(json.dumps([thread, session, turn, row['response_id']]).encode()).hexdigest()
             return dict(source='codex_host', key=key, counts=counts, method='unknown', incomplete=False)
@@ -121,7 +131,9 @@ def finish(runtime, tool, attempt):
     lock = runtime / 'curation.lock'
     if is_link(lock):
         return
-    with file_lock(lock):
+    # Wait for the active writer, then re-read and re-bind under the lock.
+    # A slow verification must not drop a response or overwrite a fresh run.
+    with file_lock(lock, wait=True):
         state = curation_control.snapshot(runtime)
         rows = pending(state, tool)
         if not rows:
@@ -133,7 +145,8 @@ def finish(runtime, tool, attempt):
             record['external'] = bool(record['unmetered'] or record.get('prior_gap'))
         else:
             for row in rows:
-                row.pop('ticket', None)
+                for field in ('ticket', 'since', 'collecting_until'):
+                    row.pop(field, None)
         journal.save(runtime / 'curation-progress.json', state)
 
 
@@ -160,12 +173,7 @@ def watch(runtime):
         if attempt:
             break
         time.sleep(.1)
-    for _ in range(20):
-        try:
-            finish(runtime, tool, attempt)
-            return
-        except BlockingIOError:
-            time.sleep(.1)
+    finish(runtime, tool, attempt)
 
 
 def collect(runtime):

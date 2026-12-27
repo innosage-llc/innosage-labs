@@ -77,6 +77,14 @@ class OrdinaryUsage(unittest.TestCase):
                 self.assertEqual(result['counts'], [1000, 400, 200, 50])
                 self.assertEqual(result['method'], 'unknown')
                 self.assertNotIn('private', json.dumps(result))
+                lines = path.read_text().splitlines(keepends=True)
+                path.write_text(lines[0] + ''.join(lines))
+                self.assertEqual(host_usage.response(path, TOOL, 0), result)
+                conflict = json.loads(lines[0])
+                conflict['payload']['usage'].update(input_tokens=1500, total_tokens=1700)
+                path.write_text(json.dumps(conflict, separators=(',', ':')) + '\n' + ''.join(lines))
+                self.assertIsNone(host_usage.response(path, TOOL, 0))
+                write_events(path)
                 self.assertIsNone(host_usage.response(path, TOOL, time.time()+100))
                 self.assertIsNone(host_usage.response(path, 'different', 0))
                 for change in [dict(thread_id='foreign'), dict(session_id='foreign'),
@@ -90,6 +98,74 @@ class OrdinaryUsage(unittest.TestCase):
                 if sys.platform != 'win32':
                     path.symlink_to(root / 'foreign')
                     self.assertIsNone(host_usage._current_file(THREAD))
+
+    def test_slow_writer_does_not_drop_counters_or_overwrite_the_next_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path, env = host(root)
+            progress = root / 'curation-progress.json'
+            with mock.patch.dict(os.environ, env):
+                write_events(path)
+                stamp = host_usage.binding('first', TOOL)
+                row = dict(version='pc-payload-v1', output=7, ticket=stamp, since=0, collecting_until=time.time()-1)
+                state = dict(run='first', status='review')
+                review_usage.begin(state)
+                review_usage.scope(state, {}, dict(photos=['p']), [])
+                state['usage_record'].update(unmetered=[row], external=True)
+                self.assertFalse(review_usage.summary(state, {}).get('collecting'))
+                progress.write_text(json.dumps(state))
+                with host_usage.file_lock(root / 'curation.lock'):
+                    job = subprocess.Popen([sys.executable, '-B', host_usage.__file__, str(root)])
+                    time.sleep(2.5)
+                    state['submitted'] = 1
+                    progress.write_text(json.dumps(state))
+                self.assertEqual(job.wait(timeout=10), 0)
+                settled = json.loads(progress.read_text())
+                self.assertEqual(settled['submitted'], 1)
+                self.assertEqual(settled['usage_record']['unmetered'], [])
+                self.assertEqual(review_usage.summary(settled, {})['raw'], 1200)
+                state['run'] = state['usage_record']['run'] = 'next'
+                progress.write_text(json.dumps(state))
+                host_usage.finish(root, TOOL, host_usage.response(path, TOOL, 0))
+                self.assertEqual(json.loads(progress.read_text()), state)
+
+    def test_saved_sound_advice_has_same_estimate_in_help_and_desk(self):
+        import review_help
+        photo = dict(id='p', kind='photo', recommendation=True, reason='Portrait', paired_id='m')
+        data = dict(items=[photo, dict(id='m', kind='live_attachment', paired_id='p')])
+        reason = '笑声与招手的动作同步。' * 7
+        desk = copy.deepcopy(data)
+        desk['items'][0]['live_sound_advice'] = reason
+        state = dict(run='one', status='ready', remaining={}, audio=True,
+                     verification=dict(run='one', pending_count=0, result='passed'))
+        review_usage.begin(state)
+        review_usage.scope(state, data, {}, [])
+        review_usage.external(state)
+        def view(scan):
+            notes = dict(p=dict(cue='example', reason=reason))
+            with mock.patch.object(review_help.cur, 'load', return_value=state), \
+                    mock.patch.object(review_help, 'read', side_effect=[notes, {}]):
+                return review_help.build_review_summary(scan, dict(items=[]))['usage']
+        self.assertEqual(view(data), view(desk))
+        visible = view(data)['estimate']['value']
+        state['audio'] = False
+        self.assertGreater(visible, view(desk)['estimate']['value'])
+        self.assertNotIn('live_sound_advice', photo)
+
+    def test_event_candidate_sheet_and_nearby_photo(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sheet = root / 'short-clip-grids' / 'example.png'
+            photo = root / 'previews' / 'nearby.png'
+            for file in (sheet, photo):
+                file.parent.mkdir()
+                file.write_bytes(b'\x89PNG\r\n\x1a\n' + bytes(8) + (320).to_bytes(4, 'big') * 2)
+            nearby = [dict(preview='previews/nearby.png')]
+            packet = dict(candidates=[dict(artifact=str(sheet), nearby=nearby)], items=nearby)
+            row = review_work.evidence(packet, root)
+            self.assertEqual((row['images'], row['vision'], row['missing']), (2, 200, 0))
+            sheet.unlink()
+            self.assertEqual(review_work.evidence(packet, root)['missing'], 1)
 
     def test_scoped_estimate_replay_interruption_and_incremental(self):
         state = dict(run='one', status='review', begun='sheet-1', started=1, claim={'requirement': 'photos'})

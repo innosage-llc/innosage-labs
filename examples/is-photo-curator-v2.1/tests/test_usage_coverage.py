@@ -156,7 +156,12 @@ class UsageCoverage(unittest.TestCase):
         events = self.launch('curation-submit', *flags, '--begin-next')
         self.assertEqual(events['task']['requirement'], 'events')
         self.assertEqual(self.http.return_value.request.call_count, 1)
-        self.assertTrue(self.curation.load()['usage_record']['external'])
+        import review_work
+        record = self.curation.load()['usage_record']
+        self.assertTrue(record['external'])
+        first, last = record['unmetered']
+        self.assertGreater(first['text'], last['text'])
+        self.assertEqual(last['text'], review_work.text(tail))
 
     def test_finish_pages_are_separate_paid_checkpoints(self):
         page = self.first_check_page()

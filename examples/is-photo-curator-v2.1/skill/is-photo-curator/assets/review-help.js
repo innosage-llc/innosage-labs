@@ -149,6 +149,10 @@ addEventListener('DOMContentLoaded', () => {
       `混合素材 · 本轮符合条件的照片 ${format(u.photos)} 张，视频 ${format(u.videos)} 条`,
       `Mixed review · ${format(u.photos)} eligible photos and ${format(u.videos)} videos`
     )));
+    if (positive(u.covered) && u.calls > u.covered) section.append(el('div', t(
+      `有 Token 记录的调用 · ${format(u.covered)}/${format(u.calls)}`,
+      `Calls with token counts · ${format(u.covered)}/${format(u.calls)}`
+    )));
     if (positive(u.estimated_submissions)) section.append(el('div', t(
       `本地估算覆盖 ${format(u.estimated_submissions)} 次提交 · 仅计可见材料`,
       `Local estimate covers ${format(u.estimated_submissions)} submission${u.estimated_submissions === 1 ? '' : 's'} · visible material only`

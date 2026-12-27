@@ -78,6 +78,23 @@ class FreshReview(unittest.TestCase):
         return dict(ticket=tickets[0], reviewer='another', package=str(self.package),
                     build=self.f.installed(self.package))
 
+    def test_late_counter_settlement_preserves_reset_confirmation(self):
+        import host_usage
+        state = json.loads(self.progress.read_text())
+        state['usage_record'] = dict(run='old', external=True, attempts=[], photos=2,
+                                     unmetered=[dict(ticket=host_usage.binding('old', 'tool'))])
+        self.progress.write_text(json.dumps(state))
+        args = self.confirm()
+        host_usage.finish(self.rt, 'tool', dict(key='one', method='unknown', counts=[200, 0, 100, 0],
+                                                source='codex_host', incomplete=False))
+        self.assertFalse(json.loads(self.progress.read_text())['usage_record']['external'])
+        self.assertIn('scope', self.request('claim', **args))
+        args = self.confirm()
+        state['usage_record']['photos'] = 3
+        self.progress.write_text(json.dumps(state))
+        with self.assertRaises(ValueError):
+            self.request('claim', **args)
+
     def test_deferred_one_use_bound_to_install_folder_and_reviewer(self):
         before = [p.read_bytes() for p in (self.scan, self.before, self.progress)]
         args = self.confirm()

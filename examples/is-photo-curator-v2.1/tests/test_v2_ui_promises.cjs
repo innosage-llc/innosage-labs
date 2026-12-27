@@ -215,7 +215,13 @@ async function checkRunUsage(page, captureDir) {
 
   const simulated = { ...video, simulated: true, unit: 'total', value: 4900 };
   assert.match(await show(simulated), /模拟 API 费用估算 \$0\.000142 USD · 2026-10-01 费率/);
-  const zh = await show(photos);
+  await show({ status: 'estimated', collecting: true, estimate: { value: 800, unit: 'photos' } });
+  assert.match(await glance.innerText(), /估算.*800/);
+  usage = photos;
+  await page.waitForFunction(() => document.querySelector('.wb-efficiency')
+    ?.innerText.includes('24,500'), null, {timeout: 10000});
+  assert.equal(await page.locator('.wb-verify-summary').evaluate(el => el.open), true);
+  const zh = await summary.innerText();
   assert.match(zh, /本轮 Token 用量 · 实测/);
   assert.match(zh, /ChatGPT · example-model · 调用 3 次/);
   assert.match(zh, /参考指数 · 每 100 张符合条件的照片 24,500 加权单位/);
@@ -257,8 +263,9 @@ async function checkRunUsage(page, captureDir) {
   assert.match(partial, /Cached input\s*0/);
   assert.match(partial, /Recorded tokens\s*10,500/);
   assert.doesNotMatch(partial, /Reasoning output|weighted|pc-work-v1|2,450|4,900|\$|USD|2026-10-01/);
-  const combined = await show({ ...video, status: 'partial', recorded_index: { value: 2400, unit: 'video' },
+  const combined = await show({ ...video, status: 'partial', covered: 2, recorded_index: { value: 2400, unit: 'video' },
     estimate: { value: 1300, raw: 900, unit: 'video' } });
+  assert.match(combined, /Calls with token counts · 2\/3/);
   assert.match(combined, /Unmetered work estimate · 1,300 weighted units/);
   assert.match(combined, /Measured part · 2,400 weighted units/);
   assert.doesNotMatch(combined, /3,700|USD/);

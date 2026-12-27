@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import time
 
 import review_work
 
@@ -84,7 +85,7 @@ def judgment(state, payload):
     known = state.get('begun') and offer.get('stamp') == state['begun']
     row = dict(offer['work']) if known else dict(version=review_work.VERSION, missing=1)
     if ticket:
-        row.update(ticket=ticket, since=state.get('claimed_at', state.get('started')))
+        row.update(ticket=ticket, since=state.get('claimed_at', state.get('started')), collecting_until=time.time() + 60)
     if payload:
         try:
             row['output'] = review_work.text(payload)
@@ -110,6 +111,9 @@ def helper(state, args):
         except (ValueError, TypeError, OSError, RecursionError):
             payload = None
     judgment(state, payload)
+    if args.command == 'apply-review' and (state.get('claim') or {}).get('requirement') == 'finish':
+        # The accepted page is consumed. Only a later observed page may supply more inputs.
+        state['usage_record'].pop('offer', None)
 
 
 def external(state):
@@ -125,10 +129,10 @@ def empty():
                 usd=None, model=None, price_date=None)
 
 
-def summary(state, data, videos=(), events=()):
+def summary(state, data, videos=(), events=(), live_notes=None):
     """A stale, damaged or legacy receipt cannot borrow the current sign-in."""
     try:
-        return _summary(state, data, videos, events)
+        return _summary(state, data, videos, events, live_notes or {})
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError, RecursionError):
         return empty()
 
@@ -161,7 +165,7 @@ def counted(attempt):
     return valid(counts) and bool(counts[0] + counts[2])
 
 
-def _summary(state, data, video_items, events):
+def _summary(state, data, video_items, events, live_notes):
     import curation_control
     ready = curation_control.verified(state)
     if 'usage_record' not in state:
@@ -192,12 +196,13 @@ def _summary(state, data, video_items, events):
     attempts, conflict = unique_attempts(record['attempts'])
     result.update(photos=photos, videos=videos, seconds=seconds, simulated=record.get('simulated') is True)
     work = list(record.get('unmetered', []))
-    if any(isinstance(row, dict) and row.get('ticket') for row in work):
+    if any(isinstance(row, dict) and row.get('ticket') and
+           type(row.get('collecting_until')) in (float, int) and time.time() < row['collecting_until'] for row in work):
         result['collecting'] = True
     work.extend(a['work'] for a in attempts if a.get('work') and not counted(a))
     if ready and not work and (record['external'] or (not result['simulated'] and
             (attempts or state.get('submitted')) and not any(counted(a) for a in attempts))):
-        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos, videos)
+        legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos, videos, live_notes)
         if legacy:
             work.append(legacy)
     estimate = review_work.estimate(work, photos, videos, seconds)

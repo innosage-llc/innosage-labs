@@ -138,6 +138,13 @@ def binding(runtime):
     pref = safe(runtime / 'audio-preference.json')
     audio = pref.is_file() and journal.load(pref).get('enabled') is True
     # Compare content rather than the run id alone. Even a late manual edit invalidates consent.
+    # The host may settle a decision response after the final command exits.
+    # Only accounting fields can change during settlement. Keep all review,
+    # inventory, eligibility and consent fields bound to the confirmation.
+    usage = progress.get('usage_record')
+    if isinstance(usage, dict):
+        progress = dict(progress, usage_record={k: v for k, v in usage.items()
+                                              if k not in ('attempts', 'external', 'unmetered')})
     state = [str(root), root.stat().st_ino, metadata, entry, inventory, data, progress, audio]
     for name in ('review-before.json', 'event-map.json', 'event-progress.json', 'audio-preference.json'):
         path = safe(runtime / name)

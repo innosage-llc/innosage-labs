@@ -3207,7 +3207,7 @@
       if (run) return followCurating(run);
       // Codex publishes command completion after the final submit returns.
       // Only update the numbers, preserving focus, disclosure and edits.
-      if (!refreshing && model.review_summary?.usage?.collecting && usageRefreshes++ < 5) {
+      if (!refreshing && model.review_summary?.usage?.collecting && usageRefreshes++ < 35) {
         const active = model;
         const result = await fetch(base + 'review-help', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
         if (!result.ok) return;
