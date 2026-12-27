@@ -888,8 +888,9 @@ def main():
         mismatch = str(error) == UPGRADE_WAIT
         message = str(error)
         if ticket:
-            message = fresh_review.REASONS.get(message, message)
-            print(message, fresh_review.RECOVERY, sep='\n', file=sys.stderr)
+            print(fresh_review.REASONS.get(message, message), file=sys.stderr)
+            if message != 'reopen':
+                print(fresh_review.RECOVERY, file=sys.stderr)
         else:
             print(message, file=sys.stderr)
         return 1

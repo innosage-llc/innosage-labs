@@ -429,6 +429,46 @@ class FreshReview(unittest.TestCase):
         self.assertNotIn('clearing', saved)
 
     @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native media helpers')
+    def test_older_running_service_keeps_ticket_and_directs_updated_launcher_to_option_three(self):
+        # Simulate the old health response while retaining observable pending
+        # state to prove the launcher never sent a claim to the older service.
+        self.w.deploy(self.rt)
+        app = self.rt / 'app_v2.py'
+        app.write_bytes(app.read_bytes().replace(b"'fresh_handoff': fresh_review.HANDOFF_VERSION,", b''))
+        server = subprocess.Popen([sys.executable, '-B', 'app_v2.py', '--no-open'], cwd=self.rt,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                url = self.w.service_url(self.rt)
+                if url:
+                    break
+                time.sleep(.1)
+            self.assertTrue(url)
+            self.install('b')
+            def request(op, **fields):
+                req = urllib.request.Request(url + 'review-help',
+                    data=json.dumps(dict(action='fresh', op=op, **fields)).encode(),
+                    headers={'Origin': url.rsplit('/', 2)[0], 'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    return json.load(response)
+            pending = request('confirm', token=request('preview')['token'])
+            command = next(line for line in pending['prompts'][0].splitlines() if line.startswith('curate '))
+            job = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(self.package / 'scripts/workspace.py'),
+                                  '--root', str(self.root), *command.split(), '--no-open'],
+                                 env=dict(os.environ, PC_REVIEWER_ID='other'), capture_output=True,
+                                 encoding='utf-8', timeout=10)
+            self.assertEqual(job.returncode, 1)
+            self.assertIn('选项 3', job.stderr)
+            self.assertIn('Reopen the same folder with option 3', job.stderr)
+            self.assertNotIn('Get new prompt', job.stderr)
+            with urllib.request.urlopen(url + 'review-help', timeout=5) as response:
+                self.assertEqual(json.load(response)['fresh_handoff']['phase'], 'waiting')
+            self.assertTrue(self.before.exists())
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires native media helpers')
     def test_current_installed_build_restarts_review_and_verifies_a_skipped_photo(self):
         from test_v2_workbench import write_synthetic_jpeg
         self.scan.unlink()

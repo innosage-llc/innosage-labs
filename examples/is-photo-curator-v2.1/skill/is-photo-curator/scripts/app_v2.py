@@ -600,8 +600,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_error(404)
 
         if path == base + 'health':
+            import fresh_review
             return self.respond(200, {
                 'workspace': str(ROOT), 'protocol': APP_PROTOCOL, 'revision': LOADED_REVISION, 'upgrade_key': UPGRADE_KEY,
+                'fresh_handoff': fresh_review.HANDOFF_VERSION,
             })
 
         if path.startswith(base + 'burst-gif/'):

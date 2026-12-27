@@ -19,6 +19,7 @@ from platform_io import (
 )
 
 RECEIPT = '.innosage-labs-revision'
+HANDOFF_VERSION = 2  # Consent digest and writer-lock protocol, independent of the app protocol.
 TTL = 15 * 60
 WRITERS = ('media-warm', 'video-prepare', 'video-context', 'video-grids', 'video-export',
            'event-inventory', 'operation')
@@ -36,6 +37,9 @@ REASONS = {
     'tools': '请先检查本机媒体工具。 Check the required local media tools.',
     'busy': '文件夹正忙，请先等待当前操作完成。 Wait for the current operation to finish.',
     'offline': '无法联系签发指令的工作台。 Could not reach the workbench that issued the prompt.',
+    'reopen': '工作台版本与当前技能不兼容。请用选项 3 重新打开同一文件夹，在新页面的帮助 → 从头重新分析中重新确认并复制指令，在新对话中发送。 '
+              'The workbench and installed skill use different handoff versions. Reopen the same folder with option 3. '
+              'On the new page use Help → Reset & Analyze from Scratch, confirm, copy and send in a new chat.',
 }
 RECOVERY = ('先核对新对话中的进度，已启动请勿再次重置。未启动时，在等待页点「获取新指令」并确认，'
             '复制到新对话发送。若已断开，用选项 3 重新打开同一文件夹，进入帮助 → 从头重新分析。\n'
@@ -361,6 +365,19 @@ def redeem(runtime, package, ticket):
     request = dict(action='fresh', op='claim', ticket=ticket, package=str(package), build=build, reviewer=reviewer)
     try:
         url = urlsplit(service_address(runtime))
+        with contextlib.closing(http.client.HTTPConnection('127.0.0.1', url.port, timeout=15)) as client:
+            # An older process can read a new install receipt but still use
+            # different consent rules. Check before sending the ticket.
+            client.request('GET', url.path + 'health')
+            response = client.getresponse()
+            health = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise ValueError('offline') from exc
+    if response.status != 200 or not isinstance(health, dict) or health.get('workspace') != str(workspace_root(runtime)):
+        raise ValueError('offline')
+    if health.get('protocol') != APP_PROTOCOL or health.get('fresh_handoff') != HANDOFF_VERSION:
+        raise ValueError('reopen')
+    try:
         with contextlib.closing(http.client.HTTPConnection('127.0.0.1', url.port, timeout=15)) as client:
             client.request('POST', url.path + 'review-help', json.dumps(request),
                            {'Origin': 'http://' + url.netloc, 'Content-Type': 'application/json'})
