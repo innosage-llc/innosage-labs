@@ -160,9 +160,60 @@ class FreshReview(unittest.TestCase):
                 mock.patch.object(self.f, 'redeem', return_value={}) as redeem, \
                 mock.patch.object(self.w, 'idle_upgrade'):
             with self.w.startup(self.rt, dict(ticket=args['ticket'])):
-                pass
+                # A queued usage writer cannot slip in during deployment.
+                with self.assertRaises(BlockingIOError), self.f.file_lock(self.rt / 'curation.lock'):
+                    pass
         wait.assert_called_once()
         redeem.assert_called_once()
+
+    def test_queued_writers_after_deployment_settle_before_fresh_commit(self):
+        import curation
+        args = self.confirm()
+        grant = dict(self.request('claim', **args), build=args['build'], package=args['package'])
+        usage = self.f.file_lock(self.rt / 'curation.lock')
+        helper = self.f.file_lock(self.rt / 'review-helper.lock')
+        usage.__enter__()
+        helper.__enter__()
+        pending = [usage, helper]
+
+        def settle(_):
+            pending.pop(0).__exit__(None, None, None)
+
+        def prepare(*args, fresh):
+            self.f.begin(self.rt, fresh, dict(run='new', status='preparing'),
+                         lambda state: self.progress.write_text(json.dumps(state)))
+
+        with mock.patch.dict(os.environ, PC_FRESH_START=json.dumps(grant)), \
+                mock.patch.multiple(curation, HERE=self.rt, STATE=self.progress, locked_run=prepare), \
+                mock.patch.object(self.f.time, 'sleep', side_effect=settle), \
+                mock.patch.object(self.f, 'WINDOWS', False), \
+                mock.patch.object(self.f.shutil, 'which', return_value='/tools'), \
+                mock.patch.object(self.f, 'ready', return_value=True):
+            curation.run('curate')
+        self.assertFalse(pending)
+        self.assertEqual(json.loads(self.progress.read_text())['run'], 'new')
+        self.assertFalse(self.before.exists())
+
+    def test_claimed_but_service_could_not_retire_allows_new_confirmation(self):
+        args = self.confirm()
+        seq = self.help.status()['sequence']
+
+        def busy(_):
+            self.assertEqual(self.help.status(self.rt)['phase'], 'claimed')
+            with self.assertRaisesRegex(ValueError, 'replaced'):
+                self.request('preview', replace=seq)
+            raise RuntimeError(self.w.UPGRADE_WAIT)
+
+        with mock.patch.object(self.f, 'redeem', side_effect=lambda *_: self.request('claim', **args)), \
+                mock.patch.object(self.w, 'idle_upgrade', side_effect=busy), self.assertRaisesRegex(ValueError, 'busy'):
+            with self.w.startup(self.rt, dict(ticket=args['ticket'])):
+                self.fail('Service did not retire')
+        self.assertEqual(self.help.status(self.rt)['phase'], 'not_started')
+        self.assertTrue(self.before.exists())
+        with self.assertRaisesRegex(ValueError, 'inactive'):
+            self.request('claim', **args)
+        preview = self.request('preview', replace=seq)
+        self.assertEqual(self.request('confirm', token=preview['token'])['sequence'], seq + 1)
 
     def test_deferred_one_use_bound_to_install_folder_and_reviewer(self):
         before = [p.read_bytes() for p in (self.scan, self.before, self.progress)]

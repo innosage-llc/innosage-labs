@@ -498,6 +498,7 @@ addEventListener('DOMContentLoaded', () => {
       const renew = button(t('获取新指令', 'Get new prompt'), () =>
         act({ op: 'preview', action: 'fresh', replace: handoff.sequence }), 'rh-action rh-write');
       const issues = {
+        not_started: ['指令已使用，分析未启动。请先结束播放或其他操作。', 'Prompt used, analysis did not start. Stop playback or finish other operations first.'],
         expired: ['指令已过期', 'Prompt expired'],
         changed: ['文件夹、选片记录或声音设置已更改', 'The folder, review or sound preference changed'],
         installation: ['安装版本已更改，请先核对安装', 'The installed version changed. Check the installation first.'],

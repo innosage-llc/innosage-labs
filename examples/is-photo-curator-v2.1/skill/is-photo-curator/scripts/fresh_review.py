@@ -91,11 +91,24 @@ def safe(path):
 
 
 @contextlib.contextmanager
-def writers(runtime, *, curation=True):
-    with contextlib.ExitStack() as stack:
-        for key in (('curation',) if curation else ()) + LOCKS:
-            stack.enter_context(file_lock(safe(runtime / (key + '.lock'))))
-        yield
+def locks(runtime, keys, *, retry=False):
+    # Final verification and usage settlement can still be writing after
+    # completion. Retry acquisition only, never a claim or a partial clear.
+    deadline = time.monotonic() + 2
+    while True:
+        with contextlib.ExitStack() as stack:
+            try:
+                for key in keys:
+                    stack.enter_context(file_lock(safe(runtime / (key + '.lock'))))
+            except BlockingIOError as error:
+                if not retry:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise ValueError(REASONS['busy']) from error
+            else:
+                yield
+                return
+        time.sleep(.05)
 
 
 def authorize_helper(args, state):
@@ -218,12 +231,20 @@ class Handoff:
         self.sequence = 0
         self.phase = 'inactive'
 
-    def status(self):
+    def status(self, runtime=None):
         # Read-only polling. Never put the ticket, prompt or folder in a status response.
         pending = self.pending
         phase = self.phase
         if pending and time.monotonic() - pending[1] >= TTL:
             phase = 'expired'
+        if phase == 'claimed' and runtime:
+            # Success retires this service before releasing startup.lock.
+            # If we're still answering after release, startup was aborted.
+            try:
+                with file_lock(safe(runtime / 'startup.lock')):
+                    phase = 'not_started'
+            except BlockingIOError:
+                pass
         return dict(sequence=self.sequence, phase=phase)
 
     def reject(self, reason):
@@ -247,7 +268,7 @@ class Handoff:
             # A manual replacement explicitly retires the old prompt before
             # showing consent. A stale drawer cannot cancel a newer request.
             if 'replace' in payload:
-                if payload['replace'] != self.sequence or self.phase == 'claimed':
+                if payload['replace'] != self.sequence or self.status(runtime)['phase'] == 'claimed':
                     raise ValueError('replaced')
                 self.pending = None
                 self.phase = 'replaced'
@@ -287,7 +308,7 @@ class Handoff:
             raise ValueError('replaced')
         if now - issued >= TTL:
             raise ValueError('expired')
-        with file_lock(safe(runtime / 'startup.lock')), writers(runtime):
+        with locks(runtime, ('startup', 'curation', *LOCKS)):
             if scope != binding(runtime):
                 raise ValueError(CHANGED)
             self.offer = None
@@ -425,7 +446,7 @@ def begin(runtime, grant, state, publish):
     """
     import video_review
     root = workspace_root(runtime)
-    with writers(runtime, curation=False):
+    with locks(runtime, LOCKS, retry=bool(grant)):
         video_review.guard_parent(root.parent)
         root_id = hashlib.sha256(str(root).encode()).hexdigest()
         if grant:

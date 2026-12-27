@@ -375,30 +375,19 @@ def ensure_inventory(runtime):
 
 @contextlib.contextmanager
 def startup(runtime, fresh):
-    lock = fresh_review.safe(runtime / 'startup.lock')
     if not fresh:
-        with file_lock(lock, wait=True):
+        with file_lock(fresh_review.safe(runtime / 'startup.lock'), wait=True):
             yield
         return
-    # A last verification or usage update can briefly hold a writer. Release
-    # every lock before retrying (helpers can take them in the other order).
-    # Never retry the one-use claim, even if the response is lost.
-    deadline = time.monotonic() + 2
-    while True:
-        with contextlib.ExitStack() as held, contextlib.ExitStack() as writers:
-            try:
-                held.enter_context(file_lock(lock))
-                writers.enter_context(fresh_review.writers(runtime))
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise ValueError('busy')
-            else:
-                fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
-                idle_upgrade(runtime)
-                writers.close()
-                yield
-                return
-        time.sleep(.05)
+    # Hold all writers through deployment. A queued usage writer may settle
+    # after release, before the preparation process takes the lock again.
+    with fresh_review.locks(runtime, ('startup', 'curation', *fresh_review.LOCKS), retry=True):
+        fresh.update(fresh_review.redeem(runtime, PACKAGE, fresh.pop('ticket')))
+        try:
+            idle_upgrade(runtime)
+        except RuntimeError as error:
+            raise ValueError('busy') from error
+        yield
 
 
 def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet=False, fresh=None):
@@ -417,8 +406,8 @@ def start(runtime, open_browser, *, ensure_scan=True, query='?tab=curate', quiet
                 raise RuntimeError(UPGRADE_WAIT) from error
         if not url:
             try:
-                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'), file_lock(runtime/'curation.lock'), \
-                        file_lock(runtime/'media-warm.lock'), file_lock(runtime/'operation.lock'):
+                writers = () if fresh else ('curation', 'media-warm', 'operation')
+                with file_lock(runtime / f'server-v{APP_PROTOCOL}.lock'), fresh_review.locks(runtime, writers):
                     state = control.snapshot(runtime)
                     if state.get('review_schema',1)>2:
                         raise RuntimeError(UPGRADE_WAIT)

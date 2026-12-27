@@ -190,8 +190,17 @@ async function checkFreshDrawer(page) {
   await page.click('.rh-confirm');
   await page.getByRole('button', { name: 'Copy prompt for new chat' }).click();
   assert.equal(await page.evaluate(() => window.copied), 'English 2');
-  assert.deepEqual(replacements, [undefined, 1]);
+  phase = 'claimed';
+  await page.getByText('New chat connected', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Get new prompt' }).count(), 0);
+  phase = 'not_started';
+  await page.getByText(/Prompt used, analysis did not start/).waitFor();
   await page.getByRole('button', { name: '中文', exact: true }).click();
+  await page.getByRole('button', { name: '获取新指令' }).click();
+  await page.click('.rh-confirm');
+  await page.getByText('复制新对话指令', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.copied), '中文 3');
+  assert.deepEqual(replacements, [undefined, 1, 2]);
   await page.keyboard.press('Escape');
   await page.unroute(endpoint);
   await page.reload({ waitUntil: 'networkidle' });
