@@ -195,6 +195,11 @@ async function checkRunUsage(page, captureDir) {
   const details = page.locator('.wb-verify-summary');
   const captured = [];
   const gapWarning = /Usage unavailable|用量不可用|No verified token count|无法核实或估算|matching Codex records|匹配本轮 Codex|Direct OpenAI API|直接调用 OpenAI API/;
+  async function reloadUsage() {
+    // A navigation during a gallery refresh cancels in-flight cover requests.
+    await page.waitForFunction(() => [...document.images].every(img => img.loading === 'lazy' || img.complete));
+    await page.reload({ waitUntil: 'networkidle' });
+  }
   async function checkSources(lang) {
     const en = lang === 'en';
     const controls = {
@@ -205,10 +210,10 @@ async function checkRunUsage(page, captureDir) {
       local: [en ? /No AI calls/ : /未调用 AI/, en ? /No AI calls/ : /未调用 AI/],
     };
     for (const width of [1280, 320]) {
-      await page.setViewportSize({ width, height: 844 });
+      await page.setViewportSize({ width, height: width === 320 ? 960 : 844 });
       for (const [name, receipt] of Object.entries(cases)) {
         usage = receipt;
-        await page.reload();
+        await reloadUsage();
         await details.waitFor();
         assert.equal(await details.evaluate(el => el.open), false);
         assert.equal(await details.locator('.is-passed').isVisible(), true);
@@ -241,7 +246,7 @@ async function checkRunUsage(page, captureDir) {
           assert.match(text, en ? /Usage unavailable/ : /用量不可用/);
           assert.match(text, en ? /doesn’t affect the review results/ : /不影响复核结果/);
           assert.match(text, en ? /enough matching data for a local estimate/ : /匹配的留存信息也不足以在本地估算/);
-          assert.match(text, en ? /For agent reviews, exact counts require a matching Codex record for each response used/ : /普通助手分析需要 Codex 提供与本轮回复匹配的用量记录才能实测/);
+          assert.match(text, en ? /For agent reviews, exact counts require a matching Codex record for each response used to make a decision/ : /普通助手分析需要 Codex 提供与本轮选片回复匹配的用量记录才能实测/);
           assert.match(text, en ? /Codex can use a ChatGPT login or an API key, but neither proves usage/ : /Codex.*ChatGPT.*API 密钥.*仅凭.*无法确认用量/);
           assert.match(text, en ? /Direct OpenAI API reviews can use the counts the API returns/ : /直接调用 OpenAI API.*接口返回的用量/);
           assert.match(text, en ? /Those counts and local estimates work without Codex/ : /直接调用和本地估算都无需 Codex/);
@@ -259,6 +264,7 @@ async function checkRunUsage(page, captureDir) {
         await fits(help);
         if (gap) await capture(help, 'help');
         await page.keyboard.press('Escape');
+        await help.waitFor({ state: 'hidden' });
       }
     }
   }
@@ -266,7 +272,7 @@ async function checkRunUsage(page, captureDir) {
   await page.setViewportSize({ width: 1280, height: 900 });
   async function checkDefault(expected, name) {
     usage = mixed.usage;
-    await page.reload();
+    await reloadUsage();
     await glance.waitFor();
     assert.equal(await page.locator('.wb-verify-summary').evaluate(el => el.open), false);
     assert.match(await glance.innerText(), expected);

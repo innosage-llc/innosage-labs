@@ -208,8 +208,8 @@ addEventListener('DOMContentLoaded', () => {
           'We couldn’t verify the counts or find enough matching data for a local estimate. This doesn’t affect the review results.'
         )),
         el('div', t(
-          '普通助手分析需要 Codex 提供与本轮回复匹配的用量记录才能实测。Codex 可用 ChatGPT 账号或 API 密钥，但仅凭登录或密钥无法确认用量。',
-          'For agent reviews, exact counts require a matching Codex record for each response used. Codex can use a ChatGPT login or an API key, but neither proves usage.'
+          '普通助手分析需要 Codex 提供与本轮选片回复匹配的用量记录才能实测。Codex 可用 ChatGPT 账号或 API 密钥，但仅凭登录或密钥无法确认用量。',
+          'For agent reviews, exact counts require a matching Codex record for each response used to make a decision. Codex can use a ChatGPT login or an API key, but neither proves usage.'
         ), 'pc-usage-note'),
         el('div', t(
           '直接调用 OpenAI API 时，可使用接口返回的用量。直接调用和本地估算都无需 Codex。',
