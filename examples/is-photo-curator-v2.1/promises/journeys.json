@@ -24,7 +24,7 @@
       "label_zh": "2. 逐批领取证据",
       "summary": "Hands the assistant bounded, numbered batches (photos, Live Photo sound, videos, then events) bound to the exact current files so large folders checkpoint locally and resume safely.",
       "summary_zh": "将照片、实况原声、视频与事件拆分为带编号的小批次交给助手逐批核对，并绑定当前文件指纹，大文件夹随时可断点续跑。",
-      "promises": ["PC-03", "PC-G01", "PC-13"]
+      "promises": ["PC-03", "PC-G01", "PC-13", "PC-15"]
     },
     {
       "id": "editorial-rubric",

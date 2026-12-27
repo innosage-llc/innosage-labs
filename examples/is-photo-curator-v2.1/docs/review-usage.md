@@ -1,6 +1,35 @@
 # Token usage in a folder review
 
-Expand **本轮核验摘要** below the folder name. The same card appears in **帮助 → AI 是如何给出这些建议的？**. Choose **English** in Help to translate both cards. Reopening a folder reads the saved review. Changing your sign-in never relabels that review.
+After Menu 1 finishes, **本轮核验摘要** below the folder name shows efficiency without a click. Expand it or open **帮助 → AI 是如何给出这些建议的？** for detail. Choose **English** in Help to translate the usage views. No prompt, switch or setup is needed. A pause keeps the same receipt. A confirmed **Reset & Analyze from Scratch** starts a new one, including through the Orca handoff. Reopening reads local results only.
+
+## What gets counted automatically
+
+* **Measured** covers the reviewer responses that issued judgments. The ordinary installed launcher recognizes current Codex session metadata when available (tested with native Codex 0.177.4). It matches the active review owner, run, begun batch, request time, thread, session and exact tool call. A local observer waits up to five seconds for command completion and checks the adjacent per-response usage record in the tail of that exact session file. The observer waits for any active checkpoint writer and rechecks the run before saving. Late settlement leaves an already confirmed fresh review valid. The workbench refreshes pending counts for up to a minute. Thread totals, machine login, keys in the environment and unrelated chats are never sources. Only numeric workload and timing data, coverage flags and hashed identifiers go into the host usage receipt. The response includes its input context and may include other work in that same response. Earlier preparation, exploratory chat and later messages are outside this scope. Ordinary Codex records do not attest payment method, model rates or allowance.
+* **Estimated** uses the local workload below when a host supplies no attributable counts, including unsupported session formats, missing metadata, inaccessible or ephemeral logs and unsupported commands. The launcher never resends evidence, requests a second opinion, changes sign-in or authorizes a charge for accounting.
+* **Partial records** keeps the measured portion visible alongside a separate estimate where possible. A rejected review effort can count even though the batch still needs correction. Replaying an accepted receipt adds nothing. Missing or conflicting counters preclude full pricing. Do not add a saved-evidence estimate to measured tokens.
+* **Simulation** identifies fixture data. **No AI calls** requires a local-only receipt. A missing or stale receipt, or too little evidence to reconstruct, can still give **Usage unavailable**.
+
+## Local workload estimate
+
+`pc-payload-v1` estimates the review material made available to the reviewer, not a provider invoice. A batch stores only numeric summaries of the begun evidence and the submitted judgment, including retries. An authorized provider request with missing counters uses its text, schema, images and returned decision when available. Only the material provided can count. The model might examine just part of a packet.
+
+1. Serialize retained structured fields as compact sorted Unicode JSON, omitting protocol identifiers and image path fields. Count each run of up to six ASCII letters, three digits or three ASCII punctuation marks as one piece. Count each other non-space character as one. Include visible cue text only when supplied. Audio waveforms, hidden context, tool overhead, caching and internal reasoning cannot be reconstructed.
+2. Use the dimensions of supplied generated images. Scale the longest side down to at most 2,048 pixels. Multiply the two dimensions rounded up in 32-pixel patches, capped at 2,500 per image. A 1,440 × 1,200 sheet gives 45 × 38 = 1,710. The [vision guide](https://developers.openai.com/api/docs/guides/images-vision/) describes patch-based inputs for some models. This reference geometry and cap are fixed for comparability. Model-specific scaling, detail and multipliers can differ substantially.
+3. Estimated raw equivalents = input pieces + patches + output pieces. Use the same uncached and output weights as pc-work-v1 and report at most two significant digits. Missing images or outputs mark partial coverage. Use the original eligible scope for normalization, never the number of recommendations kept.
+4. For an older verified run, require matching run and inventory evidence. Reconstruct a sample from retained recommendations, reasons, authorized sound advice, video reviews and event scenes. Include the standard 16-slot numbered photo grids only when the recorded scope matches the reviewed photos. When incremental attribution is uncertain show the sample total. This read-only estimate may include reused decisions. Original prompts, retries and some images are missing. The generated PC-15 example has seven sheets, about 15,000 raw equivalents and 25,000 weighted units for the mixed run. These numbers apply only to that fixture.
+
+### Calibration
+
+Offline checks used `tiktoken 0.14.0` with `o200k_base` on five small examples, without a runtime dependency. They check scale on visible text only. They do not establish accuracy for a whole conversation or vision model.
+
+| Example | Reference pieces | pc-payload-v1 |
+| --- | ---: | ---: |
+| Clear smile in the park. | 6 | 6 |
+| 保留笑容自然、光线柔和的照片。 | 13 | 15 |
+| One numbered decision in JSON | 23 | 23 |
+| One Chinese sound decision in JSON | 35 | 36 |
+| Event and scene in JSON | 40 | 42 |
+
 
 ## Try both methods offline
 
@@ -19,9 +48,9 @@ With the native Codex CLI installed on macOS, try `python3 -B tests/usage_demo.p
 
 The [ChatGPT screenshot](evidence/usage/chatgpt-measured.png) shows a completed, measured two-turn run on generated media with 22,855 tokens. It predates the removal of the requested model label from Codex results. Compare [a direct API estimate](evidence/usage/api-estimate.png) with [an unavailable price through Codex](evidence/usage/api-loopback.png). Both API examples use simulated data. These examples exercise different inputs and cannot be used to rank methods.
 
-## Measure a real Menu 1 batch
+## When a separate provider reviewer is already authorized
 
-For a [measured review](../skill/is-photo-curator/references/curation-guide.md#measured-codex-review), use `--codex` with an existing ChatGPT sign-in, or authorize a single API batch using one of the two paths below.
+The [provider reviewer](../skill/is-photo-curator/references/curation-guide.md#measured-codex-review) replaces the ordinary judgment for that batch. Use `--codex` with an existing ChatGPT sign-in, or authorize a single API batch using one of the two paths below.
 
 | Reviewer flags | Credential used | Price coverage |
 | --- | --- | --- |
@@ -30,13 +59,11 @@ For a [measured review](../skill/is-photo-curator/references/curation-guide.md#m
 
 The direct client sends a single [authenticated request](https://developers.openai.com/api/reference/overview/) to OpenAI Responses with storage off. It accepts no redirects or custom endpoints and performs no retries. It binds the response ID, [usage, actual model and service tier](https://developers.openai.com/api/reference/python/resources/responses/methods/create) to that request. A key found in the environment alone never establishes usage. Never paste a key into a chat, browser or command line.
 
-Measured photo, event and Live Photo reviews use freshly rendered numbered sheets. The launcher verifies current source files and generated previews under the workspace lock and strips JPEG metadata. Removed, substituted or older unverified previews require a local review before a request can proceed. After an interrupted group check, use `curation-step --run "<RUN>" --begin` to recover the outstanding page. Each new paid batch requires separate consent.
+Provider photo, event and Live Photo reviews use freshly rendered numbered sheets. The launcher verifies current source files and generated previews under the workspace lock and strips JPEG metadata. Removed, substituted or older unverified previews require a local review before a request can proceed. After an interrupted group check, use `curation-step --run "<RUN>" --begin` to recover the outstanding page. Each new paid batch requires separate consent.
 
-Ordinary external assistants retain their normal submission workflow. If an assistant supplies decisions without trustworthy per-turn usage, the card says **Usage unavailable** or **Partial records**. The app never submits the same images again to measure them.
+With the provider reviewer’s `--codex` option, the launcher starts an ephemeral [Codex app-server](https://learn.chatgpt.com/docs/app-server) thread for each requested analysis. It checks the effective built-in OpenAI provider, returned model and `account/read` before the turn and checks the account again after it. Sign-in updates during a turn can make the method unclear. A switch **between** attributable turns gives **Mixed methods**. Custom gateways are unsupported. [Provider credentials can override a login](https://learn.chatgpt.com/docs/auth), and [non-interactive environment overrides](https://learn.chatgpt.com/docs/non-interactive-mode) depend on the client. The launcher strips key and endpoint overrides. It never reads global session totals or attaches to another chat.
 
-For Codex, the launcher starts an ephemeral [Codex app-server](https://learn.chatgpt.com/docs/app-server) thread for each requested analysis. It checks the effective built-in OpenAI provider, returned model and `account/read` before the turn and checks the account again after it. Sign-in updates during a turn can make the method unclear. A switch **between** attributable turns gives **Mixed methods**. Custom gateways are unsupported. [Provider credentials can override a login](https://learn.chatgpt.com/docs/auth), and [non-interactive environment overrides](https://learn.chatgpt.com/docs/non-interactive-mode) depend on the client. The launcher strips key and endpoint overrides. It never reads global session totals or attaches to another chat.
-
-For Codex, only `thread/tokenUsage/updated` for the returned thread and turn count. A fresh thread has one turn. Its cumulative total already includes the last update. Duplicate notifications and accepted batch replays add nothing. Separate attempts, including rejected judgments, consume work. Interrupted requests, inconsistent counters or unmeasured batches suppress comparisons and estimates. A legacy or stale receipt cannot imply zero usage. Counts cover reviewer turns only, excluding the coordinating chat, local preparation and unrelated work.
+In that single-turn provider thread, only `thread/tokenUsage/updated` for the returned thread and turn count. A fresh thread has one turn. Its cumulative total already includes the last update. Duplicate notifications and accepted batch replays add nothing. Separate attempts, including rejected judgments, consume work. Interrupted requests, inconsistent counters or unmeasured batches suppress whole-run pricing. A legacy or stale receipt cannot imply zero usage. Counts cover reviewer turns only, excluding the coordinating chat, local preparation and unrelated work.
 
 The runtime saves a run and inventory binding, eligible counts, method, supported model, coverage flags, token counters and hashed turn identifiers with the local checkpoint. The browser receives a summary. No provider credentials, account details, prompts, raw events or thread identifiers are added to usage records. Normal review decisions and user edits stay in their usual files.
 
@@ -50,7 +77,11 @@ The index is advisory. Neither the score nor any increase changes review eligibi
 
 ## 在工作台查看本轮用量
 
-展开文件夹名称下方的 **本轮核验摘要**，或打开 **帮助 → AI 是如何给出这些建议的？**。用量跟随本轮记录，切换登录方式不会更改历史结果。支持实测的 Codex 复核会自动识别 ChatGPT 或 API 密钥。外部助手未提供可归属到本轮的用量时，会提示不可用或仅有部分记录。不同批次可显示多种调用方式，同一批次身份冲突会提示无法确认。
+普通复核结束后，工作台的 **本轮核验摘要** 直接显示 Token 效率。展开摘要或打开 **帮助 → AI 是如何给出这些建议的？** 即可查看详情。无需额外指令。暂停和接续保留同一份记录，从头分析则另起一轮。重新打开文件夹只读取本地结果，不调用模型，也不以当前登录方式改写历史。
+
+**实测** 指可归属到本轮判断的回复用量。普通 Codex 提交会尝试只读当前会话中对应命令的用量记录，包含该回复的输入上下文，不含其他对话或准备步骤。无法据此确认登录方式和价格。只有部分回复可计量时，实测与未计量部分的估算分开展示。重复提交已接收的回执不会重复计数。
+
+**估算** 按可见文本、编号图、预览图和提交的判断计算。pc-payload-v1 按文字片段和 32 像素方块估算输入，输出按五倍加权，结果最多保留两位有效数字。不含隐藏上下文、缓存折扣、内部推理和音频波形。旧版已核验结果在本轮与素材记录匹配时，可用留存的选片、理由与事件重建部分工作量。可能包括沿用的判断，不能与实测相加。材料不足时保留未知，不视为零。
 
 照片、事件和实况照片复核会核对原文件和预览，只发送去除元数据的编号图。原文件或预览已变化、旧预览无法验证时，请在本机检查。相似组复核中断后，先恢复进度，再单独确认下一批费用。
 

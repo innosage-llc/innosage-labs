@@ -78,6 +78,23 @@ class FreshReview(unittest.TestCase):
         return dict(ticket=tickets[0], reviewer='another', package=str(self.package),
                     build=self.f.installed(self.package))
 
+    def test_late_counter_settlement_preserves_reset_confirmation(self):
+        import host_usage
+        state = json.loads(self.progress.read_text())
+        state['usage_record'] = dict(run='old', external=True, attempts=[], photos=2,
+                                     unmetered=[dict(ticket=host_usage.binding('old', 'tool'))])
+        self.progress.write_text(json.dumps(state))
+        args = self.confirm()
+        host_usage.finish(self.rt, 'tool', dict(key='one', method='unknown', counts=[200, 0, 100, 0],
+                                                source='codex_host', incomplete=False))
+        self.assertFalse(json.loads(self.progress.read_text())['usage_record']['external'])
+        self.assertIn('scope', self.request('claim', **args))
+        args = self.confirm()
+        state['usage_record']['photos'] = 3
+        self.progress.write_text(json.dumps(state))
+        with self.assertRaises(ValueError):
+            self.request('claim', **args)
+
     def test_deferred_one_use_bound_to_install_folder_and_reviewer(self):
         before = [p.read_bytes() for p in (self.scan, self.before, self.progress)]
         args = self.confirm()
@@ -175,6 +192,7 @@ class FreshReview(unittest.TestCase):
                                            '--worktree', 'path:' + str(self.root), '--agent', 'codex',
                                            '--surface', 'chat', '--focus', '--json', '--prompt'])
                 self.assertIn(re.search(r'--fresh-request [a-f0-9]+', cmd[-1])[0], response['prompts'][0])
+                self.assertTrue(all('--codex' not in p and '--allow-api-cost' not in p for p in response['prompts']))
                 with self.assertRaises(ValueError):
                     self.request('confirm', token=preview['token'])
         self.assertTrue(self.before.is_file())
@@ -338,4 +356,9 @@ class FreshReview(unittest.TestCase):
         self.assertTrue(work['completed'] and work['may_finish'])
         self.assertEqual(work['verification']['pending_count'], 0)
         self.assertEqual(work['verification']['run'], run_id)
+        with urllib.request.urlopen(self.w.service_url(self.rt) + 'review-help') as response:
+            usage = json.load(response)['review_summary']['usage']
+        self.assertEqual(usage['status'], 'estimated')
+        self.assertGreater(usage['estimate']['value'], 0)
+        self.assertEqual(len(json.loads(self.progress.read_text())['usage_record']['unmetered']), 3)
         self.assertFalse(self.before.exists())

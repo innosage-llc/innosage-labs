@@ -68,6 +68,7 @@ def album():
         root = directory / 'Sunny Park'
         root.mkdir()
         sys.path.insert(0, str(scripts))
+        saved = {name: sys.modules.pop(name) for name in ('workspace', 'hero_sample') if name in sys.modules}
         try:
             import hero_sample
             import workspace
@@ -77,7 +78,8 @@ def album():
             workspace.deploy(runtime)
             def launch(*args):
                 job = subprocess.run([sys.executable, '-B', str(scripts / 'workspace.py'), '--root', str(root),
-                                      *args, '--no-open'], capture_output=True, timeout=220)
+                                      *args, *([] if args[0] == 'curation-status' else ['--no-open'])],
+                                     capture_output=True, timeout=220)
                 if job.returncode:
                     raise RuntimeError('Review did not complete. Check the current batch.')
                 return json.loads(job.stdout)
@@ -96,6 +98,9 @@ def album():
                     server.terminate()
         finally:
             sys.path.remove(str(scripts))
+            for name in ('workspace', 'hero_sample'):
+                sys.modules.pop(name, None)
+            sys.modules.update(saved)
 
 
 def usage(url):

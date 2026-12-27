@@ -598,11 +598,13 @@ def read_submission(path):
     return payload
 
 
-def submit(state, number, path, inspect):
+def submit(state, number, path, inspect, *, observe=None):
     key = state.get('claim',{}).get('requirement')
     if not state.get('begun') or (key=='finish') != (path is None):
         raise ValueError('请先开始本批复核。仅 finish 无需提交文件。')
     payload = read_submission(path)
+    if observe and key != 'finish':
+        observe(payload)
     digest = events.digest(payload)
 
     # The command's run and batch flags alone cannot distinguish a prior decision file.

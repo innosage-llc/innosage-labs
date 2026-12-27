@@ -47,7 +47,7 @@ https://raw.githubusercontent.com/innosage-llc/innosage-labs/main/examples/is-ph
 
 ### 查看本轮 Token 用量
 
-在工作台展开 **本轮核验摘要** 或打开帮助，查看 ChatGPT、API 密钥、多种调用方式或缺失记录。支持实测的 Codex 复核会显示参考指数，API 费用按注明日期的模型费率估算。[离线体验两种方式与实测说明](docs/review-usage.md)
+普通复核结束后，**本轮核验摘要** 无需展开就能看到 Token 效率。展开摘要或打开帮助，可查看哪些判断有实测记录、哪些用本地材料估算，以及是否有适用的 API 费率。重新打开文件夹无需再次分析。[了解本轮用量](docs/review-usage.md#在工作台查看本轮用量)
 
 ### 用示例素材一键体验（零 Token 预览或真实试跑）
 

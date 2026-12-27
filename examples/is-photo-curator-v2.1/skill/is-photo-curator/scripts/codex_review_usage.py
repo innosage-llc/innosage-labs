@@ -10,6 +10,7 @@ import tempfile
 import threading
 
 import review_usage
+import review_work
 
 MODEL = 'gpt-6-luna'
 METHODS = {'apiKey': 'api_key', 'apikey': 'api_key',
@@ -140,6 +141,20 @@ def start_server(folder):
     return Popen(cmd, cwd=folder, env=env, stdin=PIPE, stdout=PIPE, stderr=DEVNULL)
 
 
+def fallback(attempt, inputs, payload=None):
+    """Retain a local packet estimate only where the provider supplied no counts."""
+    if attempt.get('counts') and any(attempt['counts']):
+        attempt.pop('work', None)
+        return
+    try:
+        row = review_work.packet(inputs)
+        if payload:
+            row['output'] = review_work.text(payload)
+        attempt['work'] = row
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, RecursionError):
+        pass
+
+
 class Session:
     """Exclusive stdio stream. Bind notifications to the returned IDs, never the latest turn."""
     def __init__(self, server):
@@ -204,6 +219,7 @@ class Session:
         # actual model/tier. Never price a Codex turn from request parameters.
         attempt = dict(method=method, incomplete=True, source='codex')
         record['attempts'].append(attempt)
+        fallback(attempt, inputs)
         publish()  # Persist even an interrupted request before starting the turn.
         try:
             result = self.call('turn/start', threadId=tid, serviceTierForTurn='default',
@@ -247,6 +263,7 @@ class Session:
             payload = json.loads(answer)
             if not isinstance(payload, dict) or not payload:
                 raise ValueError(FAILURE)
+            fallback(attempt, inputs, payload)
             return payload
         finally:
             if self.updates - {method}:
@@ -308,6 +325,7 @@ def responses(inputs, paid, record, publish):
                                         schema=inputs['outputSchema']))
     attempt = dict(method='unknown', incomplete=True)
     record['attempts'].append(attempt)
+    fallback(attempt, inputs)
     publish()
     connection = HTTPSConnection('api.openai.com', timeout=180)
     try:
@@ -325,6 +343,7 @@ def responses(inputs, paid, record, publish):
         payload = json.loads(answer)
         if not isinstance(payload, dict) or not payload:
             raise ValueError(FAILURE)
+        fallback(attempt, inputs, payload)
         return payload
     finally:
         connection.close()

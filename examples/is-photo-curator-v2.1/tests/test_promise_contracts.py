@@ -88,6 +88,9 @@ class PromiseContractsTest(unittest.TestCase):
         self.assertEqual((audio['tier'], audio['status'], audio['positive_check']),
                          ('tier2-ui', 'implemented', 'tests/test_v2_audio_pass.cjs'))
         self.assertIn('PC-14', next(node['promises'] for node in journeys['nodes'] if node['id'] == 'local-prep'))
+        usage = next(entry for entry in promises if entry['id'] == 'PC-15')
+        self.assertEqual((usage['tier'], usage['status']), ('tier1-deterministic', 'implemented'))
+        self.assertIn('PC-15', next(node['promises'] for node in journeys['nodes'] if node['id'] == 'guided-batches'))
         motion = next(entry for entry in promises if entry['id'] == 'PC-13')
         self.assertEqual((motion['tier'], motion['status'], motion['positive_check']),
                          ('tier2-ui', 'implemented', 'tests/test_v2_analysis_motion.cjs'))

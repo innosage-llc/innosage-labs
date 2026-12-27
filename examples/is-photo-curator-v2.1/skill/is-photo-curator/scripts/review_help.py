@@ -165,7 +165,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
     audio_on = bool(receipt.get('audio'))
     return {
         'storage_slot': RUNTIME,
-        'usage': review_usage.summary(receipt, data),
+        'usage': review_usage.summary(receipt, data, v_items, event_list, live_note_items),
         'scope': 'visual_and_sound' if audio_on else 'visual_only',
         'photos': {
             'total': len(photos),

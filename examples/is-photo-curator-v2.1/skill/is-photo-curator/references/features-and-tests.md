@@ -1,5 +1,9 @@
 # Photo Curator v2.1 · Features, Limits & Test Coverage
 
+## Automatic efficiency
+
+PC-15 covers the ordinary review and saved evidence. PC-10 checks that the completed summary shows a labeled number at a glance. The installed launcher can count Codex decision responses using matching local session metadata. Other hosts get a local estimate from the supplied evidence and judgments. Partial measurements remain separate. The numbers do not affect any decision, request or sound setting.
+
 ## How AI Reviews Your Folder (15-Second Overview)
 1. **Local Prep (0 AI tokens):** Scans your folder on your computer, fingerprints originals, extracts offline EXIF/QuickTime GPS, pairs Apple Live Photos + `.AAE` sidecars, and renders numbered 4×4 contact sheets and video keyframes inside `.photo-curator/v2.1/`.
 2. **Guided Batches:** Steps through bounded photo, Live Photo sound, video, and event batches with local checkpoints so large folders pause and resume safely.

@@ -170,7 +170,9 @@ class UsageTest(unittest.TestCase):
 
     def test_foreign_usage_missing_and_external(self):
         missing = self.send(missing=True)
-        self.assertEqual((missing['method'], missing['status'], missing['raw']), ('chatgpt', 'unavailable', None))
+        self.assertEqual((missing['method'], missing['status'], missing['raw']), ('chatgpt', 'estimated', None))
+        self.assertGreater(missing['estimate']['value'], 0)
+        self.assertIsNone(missing['usd'])
         partial = self.send(sequence=2)
         self.assertEqual((partial['status'], partial['raw'], partial['weighted']), ('partial', 5250, None))
         self.record['attempts'].clear()

@@ -951,6 +951,7 @@ def _begin_claimed(current, batch, review_step=None, focus=None, criterion=None)
         except Exception:
             pass  # Optional metrics cannot block a claim.
         checkpoint(current)
+    review_usage.offer(current, report, HERE)
     publish(current, contact=True)
     report.update(runtime_sha256=current.get('runtime_sha256'),checkpoint=control.checkpoint_info(current))
     return report
@@ -1127,10 +1128,10 @@ def run(command, scope='all', audio=True, no_open=False, pause=False, desk='unif
                     if measured:
                         digest = measured_submission(current, batch, allow_api_cost, openai_api)
                     else:
-                        if requirement != 'finish':
-                            review_usage.external(current)
+                        def observe(payload):
+                            review_usage.judgment(current, payload)
                             publish(current)
-                        digest = batches.submit(current,batch,decisions,inspect)
+                        digest = batches.submit(current, batch, decisions, inspect, observe=observe)
                     accepted = dict(run=current['run'], number=batch, requirement=requirement)
                     if measured:
                         accepted['measured'] = True

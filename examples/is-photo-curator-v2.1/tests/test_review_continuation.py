@@ -246,7 +246,13 @@ class ReviewContinuation(unittest.TestCase):
             self.assertEqual(done['verification']['pending_count'],0)
             import urllib.request
             with urllib.request.urlopen(w.service_url(self.runtime)+'workbench') as response:
-                self.assertFalse(json.load(response)['curating'])
+                payload = json.load(response)
+                self.assertFalse(payload['curating'])
+                usage = payload['review_summary']['usage']
+                self.assertEqual((usage['status'], usage['photos'], usage['videos']), ('estimated', 1, 1))
+                self.assertEqual(usage['estimate']['unit'], 'total')
+                self.assertGreaterEqual(usage['estimate']['images'], 2)
+                self.assertGreater(usage['estimate']['value'], 0)
 
     @contextlib.contextmanager
     def local_server(self):
