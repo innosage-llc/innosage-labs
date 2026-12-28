@@ -1,5 +1,5 @@
 # Real hosted-first private beta — staged qualification plan (M5)
- 
+
 The code and synthetic proofs are **not a deployment**, a real AI usage record
 or a TestFlight release. Do not activate the Internet-reachable staging
 endpoint, mount live provider keys, create secrets, invite testers to a live

@@ -1,5 +1,5 @@
 # Private hosted beta and optional AI funding (M5)
- 
+
 This extends the [review contract](README.md), not a different curation engine.
 The beta is invitation-only for three designated internal testers. It is not
 a public signup or a production hosting claim. Actual provisioning, credentials,
