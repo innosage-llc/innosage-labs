@@ -5,6 +5,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
+import java.io.RandomAccessFile
 
 // A ready file and one terminal marker. No keys, recording paths or content.
 // Never infer an unused transfer from absence of an attempted marker alone.
@@ -61,7 +62,7 @@ internal class SpeakerDispatch(private val directory: File) {
     } finally { Os.close(parent) }
   }
 
-  fun checkOrClaim(operationHash: String, action: String): Boolean {
+  fun checkOrClaim(operationHash: String, action: String): Boolean = synchronized(SpeakerDispatch::class.java) {
     require(Regex("[0-9a-f]{64}").matches(operationHash))
     check(OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode))
     val ready = File(directory, "speaker-ready-$operationHash").path
@@ -74,21 +75,35 @@ internal class SpeakerDispatch(private val directory: File) {
       "deny-authorization" to File(directory, "speaker-unauthorized-$operationHash").path
     )
     fun clearExcept(own: String? = null) = terminal.values.none { it != own && present(it) }
-    if (action == "denied-speaker" || action == "denied-authorization") {
-      val marker = terminal.getValue(action.replaceFirst("denied-", "deny-"))
-      if (!present(ready) || !present(marker)) return false
-      // A previous caller may have lost the result of either sync.
-      syncMarker(marker, create = false)
-      return clearExcept(marker)
+    if (action == "begin") {
+      if (!clearExcept()) return false
+      syncMarker(ready)
     }
-    if (!clearExcept()) return false
-    if (action == "begin") syncMarker(ready)
     if (!present(ready)) return false
-    if (action == "begin" || action == "check") return clearExcept()
-    val marker = terminal[action] ?: return false
-    syncMarker(marker)
-    // Only the exclusive creator may dispatch, after both syncs and after
-    // ruling out any racing, contradictory retirement.
-    return clearExcept(marker)
+    // Each bridge call creates a new instance. Serialize those in this JVM,
+    // then lock the same immutable, app-private ready inode across processes.
+    // Per-filename O_EXCL alone cannot arbitrate spent versus either refusal.
+    RandomAccessFile(ready, "rw").use { file ->
+      val lock = file.channel.tryLock() ?: return false
+      try {
+        if (!present(ready)) return false
+        if (action == "begin" || action == "check") return clearExcept()
+        if (action.startsWith("denied-") || action.startsWith("compatible-")) {
+          val marker = terminal["deny-" + action.substringAfter('-')] ?: return false
+          if (!clearExcept(marker)) return false
+          val exists = present(marker)
+          // Compatibility alone cannot establish refusal. The caller must
+          // have independently checked an encrypted, bound refusal.
+          if (action.startsWith("compatible-")) return true
+          if (!exists) return false
+          syncMarker(marker, create = false)
+          return clearExcept(marker)
+        }
+        val marker = terminal[action] ?: return false
+        if (!clearExcept()) return false
+        syncMarker(marker)
+        return clearExcept(marker)
+      } finally { lock.release() }
+    }
   }
 }

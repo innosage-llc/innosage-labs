@@ -87,7 +87,7 @@ test('a completed same-operation read returns its result without cancelling its 
 test('status reads retain authorization guidance and treat speaker denial as terminal', async () => {
   // Exercise the real component handlers without mounting native React views.
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function stopUnconfirmedHandoff() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
   const poll = component.slice(component.indexOf('async function poll() {'), component.indexOf('\n    void poll();'));
   const cases = [
     new ProServiceError('Pro authorization is unavailable or expired. Check your API key.', 'authorization'),
@@ -119,7 +119,7 @@ test('status reads retain authorization guidance and treat speaker denial as ter
 
 test('manual handoff feedback clears when automatic polling observes a different status', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function stopUnconfirmedHandoff() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
   const message = component.match(/const message = (!observedStatus[^;]+);/)[1];
   const visibleMessage = new Function('text', 'observedStatus', 'job', 'return ' + message);
   const handoff = { state: 'QUEUED', handoffUnconfirmed: true };
@@ -181,7 +181,7 @@ test('remote cleanup neither delays completion nor replaces a saved-revision war
 
 test('manual completion leaves any saved-revision or cleanup warning visible', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function stopUnconfirmedHandoff() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
   for (const warning of ['Could not recover the saved revision.', 'Service cleanup will retry when reopened.']) {
     let message;
     let checking;
@@ -489,7 +489,9 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       proClient: {
         workerURL: 'https://worker.test',
         profile: async () => stage === 'missing-profile' ? undefined : { key: 'synthetic', accountScope:'a'.repeat(64) },
-        savedRefusal: async () => stage.includes('recovered') ? stage.includes('auth') ? 'authorization' : 'speaker' : undefined,
+        prepareSpeakerOperation: async () => {},
+        savedRefusal: async () => stage.includes('recovered') || ['speaker-denied','speaker-first-authorization'].includes(stage)
+          ? stage.includes('auth') ? 'authorization' : 'speaker' : undefined,
         identity: async () => { if (stage === 'identity') throw denied; return 'a'.repeat(64); },
       },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
@@ -733,47 +735,33 @@ test('upgrade copies preserve the source and open either a local plain revision 
   }
 });
 
-test('Android saved recording stop handler keeps same operation on races and ambiguous replies', async () => {
-  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const from = component.indexOf('async function stopUnconfirmedHandoff() {');
-  const until = component.indexOf('\n  async function submit() {', from);
-  const source = stripTypeScriptTypes(component.slice(from, until));
-  const paid = {lane:'pro',id:'legacy',accountScope:'synthetic',workerURL:'https://worker.test',identifySpeakers:true};
-  for (const scenario of ['delayed','failed','local','changed','closed']) {
-    const lifetime = new AbortController(), stalePoll = new AbortController();
-    let finish, stops=0, observed, shown, unknown, busy, stopping;
-    const deps = {
-      restoreLifetime:{current:lifetime},android:true,service:'staging',publicStore:false,paidOperation:paid,
-      job:{state:'QUEUED',handoffUnconfirmed:true},submission:{current:null},manualStatusCheck:{current:false},
-      canAccessRecording:()=>true,assertRecordingAvailable:()=>{},statusRead:{current:{controller:stalePoll}},
-      setStopping:v=>stopping=v,setBusy:v=>busy=v,setMessage:()=>{},setStatusUnknown:v=>unknown=v,
-      runRecordingSubmit:async (_key,_id,action)=>{await action();return true;},assertSavedProBinding:async()=>{},
-      SecureStore:{getItemAsync:async()=>JSON.stringify(scenario==='changed'?{...paid,id:'other'}:paid)},
-      operationKey:'synthetic',recording:{name:'synthetic.m4a'},readOperationWithDeadline,
-      committedResult:async()=>scenario==='local'?{state:'COMPLETED'}:undefined,showCompletion:async r=>shown=r,
-      clientForOperation:()=>({stopUnconfirmedSpeakerHandoff:async(op,name,sig)=>{
-        stops++; assert.equal(op,paid);assert.equal(name,'synthetic.m4a');assert.equal(sig.aborted,false);
-        if(scenario==='failed') throw new Error('lost response');
-        return new Promise(resolve=>{finish=()=>resolve({state:'CANCELLED'})});
-      }}),
-      finishObservation:async r=>{observed=r;return r;},
-    };
-    if(scenario==='closed') lifetime.abort();
-    const press=new Function(...Object.keys(deps),'return ('+source+')')(...Object.values(deps));
-    const first=press(), second=press();
-    if(scenario==='delayed') {
-      for(let i=0;i<8 && !finish;i++) await Promise.resolve();
-      assert.equal(stops,1); assert.equal(busy,true);assert.equal(stopping,true);
-      assert.equal(observed,undefined);assert.equal(stalePoll.signal.aborted,true);
-      finish();
-    }
-    await Promise.all([first,second]);
-    assert.equal(stops,['delayed','failed'].includes(scenario)?1:0);
-    assert.equal(observed?.state,scenario==='delayed'?'CANCELLED':undefined);
-    assert.equal(shown?.state,scenario==='local'?'COMPLETED':undefined);
-    if(scenario==='failed') assert.equal(unknown,true);
-    if(scenario!=='closed') {assert.equal(busy,false);assert.equal(stopping,false);}
+test('unconfirmed handoff has no stop handler and ignores stale callback props', async () => {
+  const screen = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(screen, /onConfirmStop|stopUnconfirmedSpeakerHandoff/);
+  const source = await readFile(new URL('./ui/InnoSageTranscriptAction.tsx', import.meta.url), 'utf8');
+  const host = new Proxy({Platform:{OS:'android'}, useTheme:()=>({palette:{},typography:{},spacing:{}})},
+    {get:(obj,key)=>obj[key] ?? key});
+  const element = (type, props, ...children) => ({type, props, children});
+  const js = ts.transpileModule(source, {compilerOptions:{jsx:ts.JsxEmit.React, jsxFactory:'element',
+    jsxFragmentFactory:'Fragment', target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS}}).outputText;
+  const exported = {};
+  new Function('require','exports','element','Fragment',js)(()=>host,exported,element,'Fragment');
+  let checked = 0;
+  const view = exported.InnoSageTranscriptAction({
+    serviceReady:true, hasOperation:true, usePro:true, identifySpeakers:true, operationEnded:false,
+    jobState:'Queued', operationPending:true, supportsPro:true, handoffUnconfirmed:true, statusOnlyHandoff:true,
+    onCheckStatus:()=>checked++, onConfirmStop:()=>assert.fail('stop'), onTranscribe:()=>assert.fail('sent'),
+  });
+  const actions = new Map();
+  function visit(node) {
+    if (node?.props?.title && !node.props.disabled) actions.set(node.props.title,node.props.onPress);
+    node?.children?.forEach(visit);
   }
+  visit(view);
+  assert.deepEqual([...actions.keys()],['Check status']);
+  actions.get('Check status')();
+  assert.equal(checked,1);
+  assert.match(JSON.stringify(view),/Processing may already have started/);
 });
 
 test('retry recovery tolerates transient reads and recovers the original once', async () => {
