@@ -37,12 +37,14 @@ The [boot check](../../../scripts/ios_boot.py) allows 45 seconds from boot for
 delayed crash reports and checks that the device responds. Only a PosterBoard
 crash on that UUID during this boot permits a single replacement before
 installation. Both sizes share the allowance, as does Recorder under the same
-scratch lease. Failed boot commands still check available reports. An idle
+scratch lease. Failed boot commands poll for reports through the remainder
+of the same window, ending with a final scan at the deadline. An idle
 service is fine. A repeat crash or an inconclusive probe fails the run. Tests
 never retry. Each size reuses its own phone across the native, revocation and
 walkthrough suites. Health is checked before each suite and once after the last.
-Shutdown must succeed and the owned phone must report Shutdown in the inventory
-before continuing. The scratch helper retains responsibility for final deletion.
+The owned phone must report Shutdown in the inventory before continuing.
+If it is still running, shutdown must succeed and the gate verifies its state
+again. The scratch helper retains responsibility for final deletion.
 Inspect `boot-1.json` and any `boot-2.json` alongside the private result bundles.
 The original reports stay on the Mac. A missing or late report may escape the
 checks. From the example root, run `python -B -m unittest discover -s tests -p test_simulator.py`

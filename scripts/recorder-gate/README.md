@@ -198,13 +198,21 @@ in `startup-2/`, etc. A failure stops the sequence. Use separate jobs for fresh
 installs, different runtimes or controlled faults. The merge gate still takes
 one fresh startup sample.
 
+The gate builds once for the generic Simulator destination and the host
+architecture. It builds the locked React Native core and Expo modules from
+source for this job to avoid mixing precompiled Expo binaries with a source
+fallback. It checks for a missing dynamic React framework before installation.
+Only an admitted UUID is used for installation and tests. Build failures
+stop the run without a replacement or a second build.
+
 After bootstatus, the [shared probe](../ios_boot.py) allows 45 seconds from
 boot for delayed crash reports, including time spent building. It checks that
 launchd responds on the exact UUID. An idle PosterBoard is normal. A PosterBoard
 crash report matching both the device coalition and boot interval permits one
 replacement before installation, with verified teardown and a fresh space check.
 The scratch job shares this single allowance with Weekend. A boot command
-failure checks available reports even if launchd is unavailable. An unconfirmed
+failure polls for matching reports through the remainder of that same window
+even if launchd is unavailable, with a final scan at the deadline. An unconfirmed
 failure stops the gate. Retained simulators are never replaced. A second or
 late crash stops the gate, including at the final check after the last test.
 See `simulator.json` for each attempt, check and cleanup. Original reports stay

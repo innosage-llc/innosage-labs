@@ -46,6 +46,7 @@ class BootHealth(unittest.TestCase):
     def test_idle_is_healthy_wait_is_bounded_and_reuse_is_immediate(self):
         listing = "PID\tStatus\tLabel\n123\t0\tcom.apple.SpringBoard\n-\t0\tcom.apple.PosterBoard"
         with patch.object(ios_boot.time, "time", return_value=110), patch.object(ios_boot.time, "sleep") as wait, \
+                patch.object(ios_boot.time, "monotonic", return_value=83), \
                 patch.object(ios_boot, "crashes", return_value=[]), \
                 patch.object(ios_boot.subprocess, "run") as spawn:
             spawn.return_value = subprocess.CompletedProcess([], 0, listing)
@@ -58,12 +59,36 @@ class BootHealth(unittest.TestCase):
             spawn.return_value = subprocess.CompletedProcess([], 1, "")
             self.assertEqual(ios_boot.check(FIRST, 100)["status"], "unavailable")
 
-    def test_failed_boot_uses_only_existing_reports_even_without_launchd(self):
-        with patch.object(ios_boot.subprocess, "run") as spawn, patch.object(ios_boot, "crashes") as matches:
-            for reports, expected in (([], "unavailable"), ([dict(signal="SIGTRAP")], "crash")):
-                matches.return_value = reports
-                self.assertEqual(ios_boot.check(FIRST, 100, reports_only=True)["status"], expected)
-            spawn.assert_not_called()
+    def test_failed_boot_scans_until_deadline_without_launchd(self):
+        for elapsed, arrival, owner, expected, waits in (
+            (42, 0, FIRST, "crash", []),
+            (42, 1, FIRST, "crash", [1]),
+            (42.5, 2.5, FIRST, "crash", [1, 1, .5]),
+            (42, 1, SECOND, "unavailable", [1, 1, 1]),
+            (42, None, FIRST, "unavailable", [1, 1, 1]),
+            (55, None, FIRST, "unavailable", []),
+            (55, 0, FIRST, "crash", []),
+        ):
+            with self.subTest(elapsed=elapsed, arrival=arrival, owner=owner):
+                clock, sleeps = 0, []
+                def advance(seconds):
+                    nonlocal clock
+                    sleeps.append(seconds)
+                    clock += seconds
+                def reports(udid, since):
+                    if arrival is not None and clock >= arrival and udid == owner:
+                        return [dict(signal="SIGTRAP")]
+                    return []
+                with patch.object(ios_boot.time, "time", return_value=110), \
+                        patch.object(ios_boot.time, "monotonic", side_effect=lambda: clock), \
+                        patch.object(ios_boot.time, "sleep", side_effect=advance), \
+                        patch.object(ios_boot.subprocess, "run") as spawn, \
+                        patch.object(ios_boot, "crashes", side_effect=reports) as match:
+                    result = ios_boot.check(FIRST, 100, reports_only=True, elapsed=elapsed)
+                    self.assertEqual(result["status"], expected)
+                    self.assertEqual(sleeps, waits)
+                    self.assertEqual(match.call_count, len(waits) + 1)
+                    spawn.assert_not_called()
 
 
 class WeekendEntry(unittest.TestCase):
@@ -74,6 +99,8 @@ class WeekendEntry(unittest.TestCase):
         self.events = []
         self.states = {}
         self.fail_shutdown = self.stuck = self.fail_tests = self.fail_boot = False
+        self.already_stopped = self.missing = False
+        self.report = None
         self.health = {}
         (self.root / "build").mkdir()
         self.enterContext(patch.dict(verify.os.environ, {"BUILD_SCRATCH_ID": "job",
@@ -110,7 +137,13 @@ class WeekendEntry(unittest.TestCase):
             self.events.append(("create", args[-2]))
             return phone
         elif args[2] == verify.BOOT_CHECK:
+            self.assertEqual(args[5], "--elapsed")
+            self.assertGreaterEqual(float(args[6]), 0)
             self.events.append(("reports" if "--reports-only" in args else "check", args[3]))
+            if self.report and "--reports-only" in args:
+                fixture = verify.BOOT_CHECK.parent / "recorder-gate/boot-report-fixture.py"
+                return subprocess.check_output([sys.executable, "-IB", fixture, self.report, *args[2:]],
+                                               text=True, timeout=5)
             return json.dumps(dict(status=next(self.health.get(args[3], iter(())), "ready")))
         elif args[2:4] == ("list", "runtimes"):
             return json.dumps(dict(runtimes=[dict(identifier="test.iOS-27-2", version="27.2",
@@ -125,6 +158,10 @@ class WeekendEntry(unittest.TestCase):
             if action == "boot":
                 self.states[udid] = "Booted"
             if action == "bootstatus" and udid == FIRST and self.fail_boot:
+                if self.already_stopped:
+                    self.states[udid] = "Shutdown"
+                if self.missing:
+                    del self.states[udid]
                 raise verify.GateError("bootstatus failed (55)")
             if action == "get_app_container":
                 return str(self.root / udid)
@@ -134,9 +171,10 @@ class WeekendEntry(unittest.TestCase):
                 if not self.stuck:
                     self.states[udid] = "Shutdown"
 
-    def invoke(self, *args):
-        with patch.object(sys, "argv", ["verify.py", "--evidence-dir", str(self.root / "proof"),
-                                       "--private-results", str(self.root / "private"), *args]):
+    def invoke(self, *args, root=None):
+        root = root or self.root
+        with patch.object(sys, "argv", ["verify.py", "--evidence-dir", str(root / "proof"),
+                                       "--private-results", str(root / "private"), *args]):
             verify.main()
 
     def test_one_healthy_boot_per_size(self):
@@ -173,6 +211,38 @@ class WeekendEntry(unittest.TestCase):
             self.invoke()
         self.assertEqual(self.phones, [FIRST])
         self.assertNotIn(("install", FIRST), self.events)
+
+    def test_already_shutdown_after_failed_boot_needs_no_second_shutdown(self):
+        self.fail_boot = self.already_stopped = True
+        self.report = "delayed"
+        self.invoke("--device", "compact")
+        self.assertEqual(self.phones, [FIRST, SECOND])
+        self.assertNotIn(("shutdown", FIRST), self.events)
+        self.assertIn(("shutdown", SECOND), self.events)
+
+    def test_failed_boot_requires_current_matching_report_within_remaining_budget(self):
+        self.fail_boot = True
+        for mode in ("foreign", "missing", "expired", "stale"):
+            with self.subTest(mode=mode):
+                self.report = mode
+                self.phones.clear()
+                folder = self.root / mode
+                folder.mkdir()
+                with self.assertRaisesRegex(verify.GateError, "bootstatus failed"):
+                    self.invoke("--device", "compact", root=folder)
+                self.assertEqual(self.phones, [FIRST])
+                self.assertNotIn(("install", FIRST), self.events)
+                result = json.loads(next((folder / "private").glob("*/boot-1.json")).read_text())
+                self.assertEqual(result["checks"][0]["status"], "unavailable")
+                self.assertEqual(result["checks"][0]["elapsed"], 49 if mode == "expired" else 45)
+
+    def test_missing_owned_device_blocks_replacement(self):
+        self.fail_boot = self.missing = True
+        self.health[FIRST] = iter(["crash"])
+        with self.assertRaisesRegex(verify.GateError, "bootstatus failed.*state could not be verified"):
+            self.invoke()
+        self.assertEqual(self.phones, [FIRST])
+        self.assertNotIn(("shutdown", FIRST), self.events)
 
     def test_repeat_failure_never_installs(self):
         self.health = {FIRST: iter(["crash"]), SECOND: iter(["crash"])}

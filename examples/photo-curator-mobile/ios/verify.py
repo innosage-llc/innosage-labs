@@ -63,11 +63,17 @@ def provision(size, scratch):
 
 
 def retire(udid):
-    run(*SIM, "shutdown", udid, timeout=30)
-    inventory = json.loads(run(*SIM, "list", "devices", "-j", timeout=30))["devices"]
-    states = [row["state"] for group in inventory.values() for row in group if row["udid"].upper() == udid]
-    if states != ["Shutdown"]:
-        raise GateError("owned simulator shutdown could not be verified")
+    def state():
+        inventory = json.loads(run(*SIM, "list", "devices", "-j", timeout=30))["devices"]
+        states = [row["state"] for group in inventory.values() for row in group if row["udid"].upper() == udid]
+        if len(states) != 1 or not states[0]:
+            raise GateError("owned simulator state could not be verified")
+        return states[0]
+
+    if state() != "Shutdown":
+        run(*SIM, "shutdown", udid, timeout=30)
+        if state() != "Shutdown":
+            raise GateError("owned simulator shutdown could not be verified")
     if os.environ.get("BUILD_SCRATCH_ID"):
         return "shutdown verified, deletion by scratch lease"
     run(*SIM, "delete", udid, timeout=30)
@@ -84,12 +90,13 @@ def simulator(size, scratch, results, job):
     for attempt in (1, 2):
         udid = provision(size, scratch)
         record = results / f"boot-{attempt}.json"
+        started = time.monotonic()
         boot = dict(udid=udid, since=time.time(), checks=[], cleanup="pending")
         primary = None
 
         def check(step, *flags):
             health = json.loads(run(sys.executable, "-IB", BOOT_CHECK, udid, str(boot["since"]),
-                                    *flags, timeout=70))
+                                    "--elapsed", str(time.monotonic() - started), *flags, timeout=70))
             boot["checks"].append(dict(step=step, **health))
             record.write_text(json.dumps(boot, indent=2))
             if health["status"] == "crash":

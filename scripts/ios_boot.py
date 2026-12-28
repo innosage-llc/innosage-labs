@@ -37,16 +37,25 @@ def crashes(udid, since, reports=REPORTS):
             continue
 
 
-def check(udid, since, *, settle=False, reports_only=False):
+def check(udid, since, *, settle=False, reports_only=False, elapsed=None):
     udid = str(UUID(udid)).upper()
+    # The caller measures from just before boot on its own monotonic clock.
+    # Include probe startup, never extend the window if wall time moves back.
+    age = max(0, elapsed or 0, time.time() - since)
+    deadline = time.monotonic() + max(0, SETTLE_SECONDS - age)
     if reports_only:
-        # Even a crashed launchd cannot make an unsuccessful boot a pass.
-        reports = list(crashes(udid, since))
-        return dict(status="crash" if reports else "unavailable", reports=reports,
-                    elapsed=round(time.time() - since, 2))
+        # Failed bootstatus can precede the report reaching disk. Check now
+        # and once more at the deadline, without requiring a running launchd.
+        while True:
+            final = time.monotonic() >= deadline
+            reports = list(crashes(udid, since))
+            if reports or final:
+                return dict(status="crash" if reports else "unavailable", reports=reports,
+                            elapsed=round(time.time() - since, 2))
+            time.sleep(max(0, min(1, deadline - time.monotonic())))
     if settle:
         # Count bootstatus time toward the window. Never wait again on reuse.
-        time.sleep(max(0, min(SETTLE_SECONDS, SETTLE_SECONDS - (time.time() - since))))
+        time.sleep(max(0, deadline - time.monotonic()))
     # A successful bootstatus alone does not establish that launchd answers.
     # PosterBoard is demand-launched. A missing or idle PID is normal.
     try:
@@ -64,7 +73,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("udid", type=UUID)
     parser.add_argument("since", type=float)
+    parser.add_argument("--elapsed", type=float)
     parser.add_argument("--settle", action="store_true")
     parser.add_argument("--reports-only", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(check(str(args.udid), args.since, settle=args.settle, reports_only=args.reports_only)))
+    print(json.dumps(check(str(args.udid), args.since, settle=args.settle, reports_only=args.reports_only,
+                           elapsed=args.elapsed)))

@@ -50,7 +50,7 @@ export function simulatorJob({ command, output, runtime, keep = false, job = pro
   const record = { runtime, attempts: [] };
   const save = () => writeJSON(join(output, 'simulator.json'), record);
   const probe = fileURLToPath(new URL('../ios_boot.py', import.meta.url));
-  let current;
+  let current, started;
 
   function boot() {
     requireThat(!current && record.attempts.length < 2, 'Unexpected Simulator boot');
@@ -58,6 +58,7 @@ export function simulatorJob({ command, output, runtime, keep = false, job = pro
     const name = `labs85-${Date.now()}`;
     const uuid = simulatorUUID(command('xcrun', ['simctl', 'create', name,
       'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', runtime], { timeout: 10000 }));
+    started = performance.now();
     current = { uuid, since: Date.now() / 1000, checks: [], cleanup: 'pending' };
     record.attempts.push(current);
     Object.assign(record, { uuid, cleanup: 'pending' });
@@ -94,6 +95,7 @@ export function simulatorJob({ command, output, runtime, keep = false, job = pro
     let health;
     try {
       health = JSON.parse(command('python3', ['-IB', probe, current.uuid, String(current.since),
+        '--elapsed', String((performance.now() - started) / 1000),
         ...(mode ? [mode] : [])], { timeout: 70000 }));
     } catch (error) {
       throw new Error(`${original}Simulator probe failed at ${step}: ${error.message}`, { cause: error });

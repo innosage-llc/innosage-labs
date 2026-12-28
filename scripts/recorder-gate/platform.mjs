@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cpSync, existsSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { artifact, sha, requireThat, writeJSON } from './core.mjs';
@@ -9,6 +9,21 @@ import { iosStartups } from './ios.mjs';
 import { webObservation } from './web.mjs';
 import { keepSimulatorOption, simulatorJob } from './simulator.mjs';
 import { releaseXcodeCaches } from './workspace.mjs';
+
+function verifyReactLinkage(command, app) {
+  // Precompiled Expo modules can require dynamic React even when CocoaPods
+  // fell back to a static React build. Check the actual installed payload.
+  const frameworks = join(app, 'Frameworks');
+  const binaries = [join(app, 'AIRecorder')];
+  if (existsSync(frameworks)) {
+    for (const name of readdirSync(frameworks).filter(n => n.endsWith('.framework'))) {
+      binaries.push(join(frameworks, name, name.slice(0, -'.framework'.length)));
+    }
+  }
+  const links = command('xcrun', ['otool', '-L', ...binaries]);
+  requireThat(!links.includes('@rpath/React.framework/React') || existsSync(join(frameworks, 'React.framework/React')),
+    'Built Simulator app links React.framework but does not embed it');
+}
 
 export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault, deferSourceCleanup = () => {} },
   { execute = run, createSimulator = simulatorJob, start = iosStartups,
@@ -24,7 +39,10 @@ export async function platformGate({ platform, source, candidate, output, target
     const { outputFile, ...opts } = options;
     let result;
     let stderr = '';
-    try { result = execute(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
+    try { result = execute(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1',
+      // Keep the locked Expo modules and React Native core on the same source-build path.
+      ...(platform === 'ios' && { EXPO_USE_PRECOMPILED_MODULES: '0', RCT_USE_PREBUILT_RNCORE: '0' }),
+    }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
     catch (error) {
       if (error.signal || error.code === 'ETIMEDOUT') {
         deferSourceCleanup(`${platform} ${cmd} was interrupted.`);
@@ -86,17 +104,21 @@ export async function platformGate({ platform, source, candidate, output, target
       command('xcodebuild', ['-version']);
       simulator = createSimulator({ command, output, runtime: targets.iosRuntime, keep: targets.keepIosSimulator });
       receipt.simulator = simulator.record;
-      uuid = simulator.boot();
+      simulator.boot();
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
       command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift')]);
       // A shared parent job may already have Weekend test products here.
       derived = scratch && existsSync(scratch) ? mkdtempSync(`${scratch}-recorder-`) : scratch || join(output, 'derived');
-      // Let Xcode embed this app’s own simulated keychain identity for the preference test.
-      command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGN_IDENTITY=-']);
+      // Build once independently of the booting device. Only admission below
+      // selects the concrete UUID for install, observation and later suites.
+      command('xcodebuild', ['build-for-testing', '-quiet', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release',
+        '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', derived,
+        'ARCHS=$(NATIVE_ARCH_ACTUAL)', 'CODE_SIGN_IDENTITY=-']);
       built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
+      verifyReactLinkage(command, built);
       receipt.stage = 'simulator-health';
       uuid = simulator.beforeInstall();
       receipt.stage = 'launch-observe';

@@ -631,7 +631,8 @@ test('iOS runtime inputs select the normal startup matrix and block merge on a m
     'scripts/recorder-gate/simulator.mjs', 'scripts/recorder-gate/ios.mjs'];
   const other = ['examples/photo-curator-mobile/ios/verify.py', 'examples/photo-curator-mobile/ios/README.md',
     'examples/photo-curator-mobile/tests/test_simulator.py', 'scripts/recorder-gate/README.md',
-    'scripts/recorder-gate/gate.test.mjs', 'scripts/recorder-gate/local-ci.mjs', 'docs/sessions/check/task.md'];
+    'scripts/recorder-gate/gate.test.mjs', 'scripts/recorder-gate/boot-report-fixture.py',
+    'scripts/recorder-gate/local-ci.mjs', 'docs/sessions/check/task.md'];
   const swift = ['StartupGateTests', 'SettingsPreferenceTests', 'StabilityWindow']
     .map(name => 'scripts/recorder-gate/' + name + '.swift');
   const { source } = repository();
@@ -696,9 +697,15 @@ function iosJobFixture(statuses, keep = false, faults = {}) {
   const runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-2';
   const command = (cmd, args, options) => {
     if (cmd === 'python3') {
-      assert.ok(inventory.get(args[2]) === 'Booted');
+      assert.ok(inventory.has(args[2]));
       assert.equal(options.timeout, 70000);
-      if (args.includes('--reports-only')) events.push('reports');
+      assert.equal(args[4], '--elapsed');
+      assert.ok(Number(args[5]) >= 0);
+      if (args.includes('--reports-only')) {
+        events.push('reports');
+        if (faults.report) return run('python3', ['-IB', 'scripts/recorder-gate/boot-report-fixture.py',
+          faults.report, ...args.slice(1)], { timeout: 5000 });
+      } else assert.equal(inventory.get(args[2]), 'Booted');
       return JSON.stringify({ status: statuses.shift() });
     }
     assert.equal(cmd, 'xcrun');
@@ -715,7 +722,10 @@ function iosJobFixture(statuses, keep = false, faults = {}) {
       return id;
     }
     assert.ok(inventory.has(uuid));
-    if (action === 'bootstatus' && faults.boot && uuid === first) throw Error('bootstatus failed (55)');
+    if (action === 'bootstatus' && faults.boot && uuid === first) {
+      if (faults.stopped) inventory.set(uuid, 'Shutdown');
+      throw Error('bootstatus failed (55)');
+    }
     if (action === 'shutdown' && faults.shutdown) throw Error('shutdown failed (37)');
     if (action === 'boot') inventory.set(uuid, 'Booted');
     else if (action === 'shutdown') inventory.set(uuid, 'Shutdown');
@@ -787,6 +797,12 @@ test('Recorder platform entry preserves boot, final-check, XCTest and teardown f
   g('add', '.'); g('commit', '-m', 'app manifest fixture');
   const candidate = { ...c, tested: g('rev-parse', 'HEAD') };
   for (const [health, faults, error, boots, runs] of [
+    [['ready', 'ready', 'ready'], { duringBuild:true }, null, 2, 1],
+    [['crash'], { duringBuild:true }, /PosterBoard.*attempt 2/, 2, 0],
+    [[], { build:true }, /genuine compiler failure/, 1, 0],
+    [[], { linkage:true }, /does not embed/, 1, 0],
+    [['ready', 'ready', 'ready'], { boot:true, stopped:true, report:'delayed' }, null, 2, 1],
+    ...['expired', 'missing', 'foreign', 'stale'].map(report => [[], { boot:true, report }, /bootstatus failed/, 1, 0]),
     [['crash', 'ready', 'ready', 'ready'], { boot:true }, null, 2, 1],
     [['unavailable'], { boot:true }, /bootstatus failed/, 1, 0],
     [['ready'], { boot:true }, /bootstatus failed/, 1, 0],
@@ -796,20 +812,38 @@ test('Recorder platform entry preserves boot, final-check, XCTest and teardown f
     [['ready'], { test:true, shutdown:true }, /XCTest failed.*shutdown failed/, 1, 1],
     [['ready','ready','ready'], { shutdown:true }, /shutdown failed/, 1, 1],
   ]) {
-    const { job, output, events, runtime } = iosJobFixture(health, false, faults);
+    const { job, output, events, runtime, first, second } = iosJobFixture(health, false, faults);
+    const admitted = boots === 2 ? second : first;
     if (faults.spent) writeFileSync(join(output, '.ios-boot-replacement'), '');
     const action = platformGate({ source, candidate, output, platform: 'ios', targets: { iosRuntime: runtime } }, {
       scratch: null, createSimulator: () => job,
-      execute(cmd, args) {
+      execute(cmd, args, { env }) {
+        if (cmd === 'pod') {
+          assert.equal(env.EXPO_USE_PRECOMPILED_MODULES, '0');
+          assert.equal(env.RCT_USE_PREBUILT_RNCORE, '0');
+        }
+        if (args[0] === 'otool') {
+          events.push('linkage');
+          return faults.linkage ? '@rpath/React.framework/React' : '';
+        }
         if (cmd === 'xcrun') return JSON.stringify({ runtimes:[{ identifier: runtime, isAvailable: true }] });
         if (args[0] === 'build-for-testing') {
+          events.push('build');
+          if (faults.duringBuild) {
+            health.unshift('crash');
+            if (args.includes(`id=${first}`)) throw Error('destination failed during build');
+          }
+          assert.equal(args[args.indexOf('-destination') + 1], 'generic/platform=iOS Simulator');
+          if (faults.build) throw Error('genuine compiler failure');
           const built = join(output, 'derived/Build/Products/Release-iphonesimulator/AIRecorder.app');
           mkdirSync(built, { recursive: true });
           writeFileSync(join(built, 'main.jsbundle'), 'fixture');
         }
+        if (args[0] === 'test-without-building') assert.equal(args[args.indexOf('-destination') + 1], `id=${admitted}`);
         return 'testDefaultSurvivesRelaunch passed';
       },
-      async start() {
+      async start({ uuid }) {
+        assert.equal(uuid, admitted);
         events.push('startup');
         if (faults.test) throw Error('XCTest failed');
         writeFileSync(join(output, 'screen.png'), Buffer.from([137,80,78,71,13,10,26,10,1]));
@@ -820,8 +854,20 @@ test('Recorder platform entry preserves boot, final-check, XCTest and teardown f
     else assert.equal((await action).status, 'PASS');
     assert.equal(events.filter(e => e === 'boot').length, boots);
     assert.equal(events.filter(e => e === 'startup').length, runs);
+    if (faults.duringBuild || faults.build) {
+      assert.equal(events.filter(e => e === 'build').length, 1);
+      assert.ok(events.indexOf('bootstatus') < events.indexOf('build'));
+      if (faults.duringBuild) assert.ok(events.indexOf('build') < events.lastIndexOf('boot'));
+    }
+    if (runs) assert.ok(events.includes('linkage') && events.indexOf('linkage') < events.indexOf('startup'));
     if (faults.boot) assert.ok(events.includes('reports'));
+    if (faults.stopped) assert.equal(events.filter(e => e === 'shutdown').length, 1);
     const receipt = JSON.parse(readFileSync(join(output, 'result.json')));
+    if (faults.report) {
+      const [check] = receipt.simulator.attempts[0].checks;
+      assert.equal(check.status, faults.report === 'delayed' ? 'crash' : 'unavailable');
+      assert.equal(check.elapsed, faults.report === 'expired' ? 49 : 45);
+    }
     assert.equal(receipt.status, error ? 'FAIL' : 'PASS');
     if (faults.boot) assert.match(receipt.simulator.attempts[0].bootError, /bootstatus failed/);
   }
