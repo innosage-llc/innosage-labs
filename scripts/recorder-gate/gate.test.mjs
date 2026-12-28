@@ -478,7 +478,7 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   };
   const counts = {
     'agent-workbench': 2, 'ai-cmo-workbench': 1, 'is-clean-my-mac': 1, 'is-penpot-studio': 1, 'is-photo-curator': 1, 'is-photo-curator-v2': 1, 'is-photo-curator-v2.1': 2,
-    'photo-curator-mobile': 1, 'studio-workspace': 3, 'tibo-reset-post-generator': 1,
+    'photo-curator-mobile': 1, 'studio-workspace': 3, 'tibo-reset-post-generator': 1, 'x-monitor-budget': 1,
   };
   for (const [owner, count] of Object.entries(counts)) {
     const ci = check(['examples/README.md', `examples/${owner}/source`]);
@@ -519,6 +519,13 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   assert.equal(gateAndExample.recorder.affected, false);
   assert.deepEqual(gateAndExample.commands.map(entry => entry.cwd), ['.', '.', 'examples/is-clean-my-mac']);
   assert.ok(gateAndExample.commands[1].args.includes('scripts/recorder-gate/gate.test.mjs'));
+  const monitor = check(['scripts/recorder-gate/local-ci.mjs', 'examples/x-monitor-budget/monitor.py', 'examples/x-monitor-budget/test_monitor.py']);
+  assert.equal(monitor.recorder.affected, false);
+  assert.deepEqual(monitor.commands.map(entry => entry.cwd), ['.', '.', 'examples/x-monitor-budget']);
+  assert.deepEqual(monitor.commands[1].args, ['--test', 'scripts/recorder-gate/gate.test.mjs']);
+  assert.equal(monitor.commands[2].command, 'python3');
+  assert.deepEqual(monitor.commands[2].args, ['-B', '-m', 'unittest', '-v', 'test_monitor']);
+  assert.throws(() => check(['examples/x-monitor-budget/source', 'examples/unregistered/source']), /unknown example/);
   const recorderAndExample = check(['examples/ai-recorder/App.tsx', 'examples/is-clean-my-mac/disk_watch.py']);
   assert.equal(recorderAndExample.recorder.affected, true);
   assert.ok(recorderAndExample.commands.some(entry => entry.cwd === 'examples/ai-recorder'));
