@@ -65,6 +65,12 @@ The operator precreates state as mode 0700, owned by the dedicated worker
 identity; config and secret files are regular, private owner-only,
 no symlinks. Provision separate CSPRNG bootstrap and vault values for
 each worker; bootstrap is exactly 43 base64url characters (32 random bytes).
+For the two intentionally inactive synthetic spare slots only, set
+`trialKeyFile` to null and mount no provider key. Their immutable worker
+claim policy refuses every device registration, the private inventory remains
+readable, and the deployment gives them no provider relay or egress. They
+cannot become a real or funded slot by restarting the same worker state.
+
 No source file, shell argument, environment fallback, example credential or
 production secret creation is part of this code. Use existing reviewed
 secret management to mount credentials securely.

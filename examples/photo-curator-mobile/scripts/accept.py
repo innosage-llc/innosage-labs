@@ -99,7 +99,7 @@ def container():
             linux = run("docker", "run", "--rm", "--network", "none", "--read-only",
                         "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", "--cap-drop", "ALL",
                         "--security-opt", "no-new-privileges", hosted_test)
-            check(re.search(r"^Ran 7 tests? in ", linux, re.MULTILINE)
+            check(re.search(r"^Ran 10 tests? in ", linux, re.MULTILINE)
                   and re.search(r"^OK$", linux, re.MULTILINE), "Linux hosted SDK/confinement check incomplete")
         finally:
             for tag in (hosted_test, hosted):
@@ -110,7 +110,7 @@ def container():
         if cached:
             run("docker", "image", "rm", base)
     return {"network": "none", "base": image, "smoke": "passed",
-            "hostedRuntime": "non-root no tests packaged", "linuxSDKConfinement": 2, "linuxDeploymentPlan": 5}
+            "hostedRuntime": "non-root no tests packaged", "linuxSDKConfinement": 2, "linuxDeploymentPlan": 8}
 
 
 def review(out):
