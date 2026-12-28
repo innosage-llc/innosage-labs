@@ -19,6 +19,7 @@ IOS = Path(__file__).resolve().parent
 ROOT = IOS.parent
 BUNDLE = "org.example.curator.Weekend"
 HELPER = Path.home() / ".local/bin/with-build-scratch"
+BOOT_CHECK = ROOT.parents[1] / "scripts/ios_boot.py"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
 SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
@@ -60,6 +61,97 @@ def provision(size, scratch):
     phone = next(t for suffix in choices for t in types if t.endswith("." + suffix))
     create = [HELPER, "create-ios"] if os.environ.get("BUILD_SCRATCH_ID") else [*SIM, "create"]
     return str(UUID(run(*create, "Weekend-" + size, phone, runtime["identifier"]))).upper()
+
+
+def retire(udid):
+    def state():
+        inventory = json.loads(run(*SIM, "list", "devices", "-j", timeout=30))["devices"]
+        states = [row["state"] for group in inventory.values() for row in group if row["udid"].upper() == udid]
+        if len(states) != 1 or not states[0]:
+            raise GateError("owned simulator state could not be verified")
+        return states[0]
+
+    if state() != "Shutdown":
+        run(*SIM, "shutdown", udid, timeout=30)
+        if state() != "Shutdown":
+            raise GateError("owned simulator shutdown could not be verified")
+    if os.environ.get("BUILD_SCRATCH_ID"):
+        return "shutdown verified, deletion by scratch lease"
+    run(*SIM, "delete", udid, timeout=30)
+    return "deleted"
+
+
+def reason(error):
+    return str(error) if isinstance(error, GateError) else type(error).__name__
+
+
+@contextlib.contextmanager
+def simulator(size, scratch, results, job):
+    """A single replacement budget covers both sizes and all processes in the job."""
+    for attempt in (1, 2):
+        udid = provision(size, scratch)
+        record = results / f"boot-{attempt}.json"
+        started = time.monotonic()
+        boot = dict(udid=udid, since=time.time(), checks=[], cleanup="pending")
+        primary = None
+
+        def check(step, *flags):
+            health = json.loads(run(sys.executable, "-IB", BOOT_CHECK, udid, str(boot["since"]),
+                                    "--elapsed", str(time.monotonic() - started), *flags, timeout=70))
+            boot["checks"].append(dict(step=step, **health))
+            record.write_text(json.dumps(boot, indent=2))
+            if health["status"] == "crash":
+                return False
+            if health["status"] != "ready":
+                raise GateError(f"Gate {size} simulator unresponsive at {step}")
+            return True
+
+        def reuse(step):
+            if not check(step):
+                raise GateError(f"Gate {size} PosterBoard crash at {step}, stopping")
+
+        try:
+            record.write_text(json.dumps(boot, indent=2))
+            print(f"Gate {size} simulator boot {attempt}", flush=True)
+            try:
+                run(*SIM, "boot", udid, timeout=30)
+                run(*SIM, "bootstatus", udid, timeout=180)
+            except (GateError, OSError, subprocess.SubprocessError) as error:
+                boot["bootError"] = reason(error)
+                try:
+                    ready = check("boot", "--reports-only")
+                except Exception as probe:
+                    raise GateError(f"Gate {size} boot failed ({reason(error)}), probe: {reason(probe)}") from error
+                if ready:
+                    raise
+            else:
+                ready = check("boot", "--settle")
+            if not ready:
+                detail = f" after boot failure ({boot['bootError']})" if "bootError" in boot else ""
+                primary = GateError(f"Gate {size} PosterBoard crash on attempt {attempt}{detail}")
+                try:
+                    (job / ".ios-boot-replacement").touch(exist_ok=False, mode=0o600)
+                except FileExistsError:
+                    raise GateError(f"{primary}, job replacement already used") from primary
+                print(f"{primary}, replacing simulator once", flush=True)
+                continue
+            yield udid, reuse
+            reuse("complete")
+            return
+        except BaseException as error:
+            primary = error
+            raise
+        finally:
+            try:
+                boot["cleanup"] = retire(udid)
+            except Exception as error:
+                boot["cleanup"] = f"shutdown or deletion failed ({reason(error)})"
+                message = f"Gate {size} {boot['cleanup']}"
+                if primary:
+                    raise GateError(f"{reason(primary)}. {message}") from primary
+                raise GateError(message) from error
+            finally:
+                record.write_text(json.dumps(boot, indent=2))
 
 
 @contextlib.contextmanager
@@ -158,11 +250,10 @@ def tests(args, size, scratch, evidence, dd):
     scratch.mkdir()
     if not args.demo:
         evidence.mkdir()
-    udid = provision(size, scratch)
-    try:
-        print(f"Gate {size} simulator", flush=True)
-        run(*SIM, "boot", udid)
-        run(*SIM, "bootstatus", udid, "-b")
+    # Keep raw Xcode bundles and boot diagnostics separate from sanitized evidence.
+    results = Path(tempfile.mkdtemp(prefix=size + "-", dir=args.private_results))
+    job = Path(os.environ.get("BUILD_SCRATCH_DIR", args.evidence_dir))
+    with simulator(size, scratch, results, job) as (udid, check):
         run(*SIM, "install", udid, dd / "Build/Products/Debug-iphonesimulator/Weekend.app")
         def fixture():
             # Xcode may move the data container during a test installation.
@@ -185,10 +276,8 @@ def tests(args, size, scratch, evidence, dd):
             return
 
         run(*SIM, "privacy", udid, "grant", "photos", BUNDLE)
-        # Keep the result bundles on durable storage through extraction. Never publish raw Xcode logs.
-        results = Path(tempfile.mkdtemp(prefix=size + "-", dir=args.private_results))
-
         def suite(name, *selectors):
+            check(name)
             bundle = Path(results) / (name + ".xcresult")
             command = [*PROJECT, "-destination", f"platform=iOS Simulator,id={udid}",
                        "-derivedDataPath", dd, "-resultBundlePath", bundle, "-parallel-testing-enabled", "NO",
@@ -275,10 +364,6 @@ def tests(args, size, scratch, evidence, dd):
                 (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
                 print(f"Gate {receipt['items']} items and {receipt['postedBytes']} decoded bytes", flush=True)
         (evidence / "tests.json").write_text(json.dumps(counts, indent=2) + "\n")
-    finally:
-        subprocess.run([*SIM, "shutdown", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if not os.environ.get("BUILD_SCRATCH_ID"):
-            run(*SIM, "delete", udid)
 
 
 def main():
