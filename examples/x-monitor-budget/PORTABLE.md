@@ -11,7 +11,7 @@ On macOS/Linux with Python 3.10+ (no package install):
 
 ```sh
 python3 -B portable.py demo
-python3 -B -m unittest -v test_monitor
+python3 -B -m unittest discover -v
 ```
 
 The demo reopens the same private temporary ledger on separate calls. The second
@@ -19,6 +19,8 @@ slot verifies a synthetic author's reset statement, uses a mock one-kind
 structured response and produces a `rollout` outcome. Repeating that slot
 returns `already_committed` with the same receipt, no extra source or model
 call. All fixture sources, responses and token counts are synthetic.
+Discovery runs all four suites: `test_monitor`, `test_channel_receipt`,
+`test_luna_high` and `test_portable`.
 
 ## Private scope and a deliberate starting point
 
@@ -51,7 +53,9 @@ owner-controlled canonical absolute state path with an existing parent.
   The importer verifies byte identity, exact account scope, delivered last
   cursor, no pending claim, and preserves all existing counters, windows,
   handled IDs, deferred records, cooldown and meter state. It rejects an
-  unresolved or merely prepared legacy run. The current imported slot returns
+  unresolved or merely prepared legacy run. Imported verified window timestamps
+  use the same 90-second source-clock tolerance as the legacy scan; explicit
+  acknowledged seeds remain strict. The current imported slot returns
   `baseline_already_acknowledged`, not a new notification. Keep the old writer
   disabled before using the new one. Copying credentials or resetting a ledger
   is neither needed nor allowed. Actual live migration requires owner review.

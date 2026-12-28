@@ -16,8 +16,10 @@ python3 -B study.py compare
 python3 -B study.py replay --native
 python3 -B study.py replay --native --daily-input 16000
 python3 -B study.py replay --native --daily-input 300
-python3 -B -m unittest -q test_monitor
+python3 -B -m unittest discover -q
 ```
+
+自动发现测试一次运行四套测试：`test_monitor`、`test_channel_receipt`、`test_luna_high` 和 `test_portable`。
 
 第一条命令依次演示首次核查、没有新帖、新帖无关、发现更新，以及复核预算用完后的两种结果。你会看到「北京时间 03-04 00:15 · 无新动态」和两个最新链接。发现更新时，程序核对候选回复，至多为同一件事问一次是否采用。复核额度不足时，核验通过的安静轮次照常报告。遇到相关新帖会标明「待复核」，保留链接，等额度恢复再核对。来源核验失败则不发消息，保留上次送达的位置。
 

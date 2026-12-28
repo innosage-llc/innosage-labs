@@ -290,6 +290,69 @@ class Portable(unittest.TestCase):
         self.assertEqual(newer["outcome"]["evidence"][0]["url"], p.link)
         self.assertEqual(len(list((new/"outbox").glob("*.json"))), 1)
 
+    def test_import_accepts_acknowledged_windows_at_plus_30_and_90_seconds(self):
+        for skew in (30, 90):
+            with self.subTest(skew=skew):
+                self.api = Fixture()
+                future = post("demo_alpha", "Studio color study", skew)
+                self.api.posts["demo_alpha"].insert(0, future)
+                # Use the real bounded source scan and delivered legacy
+                # protocol, not a hand-constructed positive snapshot.
+                prior = self.make_legacy()
+                window = prior["windows"]["demo_alpha"]
+                self.assertEqual(window["at"], START)
+                self.assertEqual(window["latest"], future.id)
+                self.assertIn(future.id, window["seen"])
+                snapshot = self.root / f"prior-{skew}.json"
+                raw = compact(prior).encode(); snapshot.write_bytes(raw)
+                snapshot.chmod(0o600)
+                folder = self.root / f"imported-{skew}"
+                initialize(self.c, folder, START, snapshot=snapshot,
+                           snapshot_sha=hashlib.sha256(raw).hexdigest())
+                imported = json.loads((folder / "state.json").read_text())
+                self.assertEqual({key: imported[key] for key in prior}, prior)
+                reads = len(self.api.reads)
+                result = run(self.c, folder, START+1, api=self.api)
+                self.assertEqual(result["status"], "baseline_already_acknowledged")
+                self.assertEqual(len(self.api.reads), reads)
+                self.assertEqual(snapshot.read_bytes(), raw)
+                p = self.signal()
+                next_result = run(self.c, folder, START+900, api=self.api,
+                                  reviewer="callback", review_invoke=self.review)
+                self.assertEqual([e["url"] for e in next_result["outcome"]["evidence"]],
+                                 [p.link])
+
+    def test_import_rejects_window_at_plus_91_seconds(self):
+        prior = self.make_legacy()
+        future = post("demo_alpha", "Studio color study", 91)
+        self.api.posts["demo_alpha"].insert(0, future)
+        self.stop("future_post", self.make_legacy)
+        window = prior["windows"]["demo_alpha"]
+        window["latest"] = future.id
+        window["seen"].append(future.id)
+        raw = compact(prior).encode()
+        snapshot = self.root / "unaccepted.json"
+        snapshot.write_bytes(raw); snapshot.chmod(0o600)
+        folder = self.root / "unaccepted"
+        self.stop("bad_baseline_window", lambda: initialize(
+            self.c, folder, START, snapshot=snapshot,
+            snapshot_sha=hashlib.sha256(raw).hexdigest()))
+        self.assertFalse(folder.exists())
+        self.assertEqual(snapshot.read_bytes(), raw)
+
+    def test_explicit_seed_remains_strict_even_with_legacy_skew_tolerance(self):
+        prior = self.make_legacy()
+        latest = {h: f"https://x.com/{h}/status/{w['latest']}"
+                  for h, w in prior["windows"].items()}
+        latest["demo_alpha"] = post("demo_alpha", "Studio color study", 30).link
+        seed = {"latest": latest, "at": START, "handled": prior["asked"]}
+        path = self.root / "future-seed.json"
+        path.write_text(compact(seed))
+        folder = self.root / "future-seed"
+        self.stop("seed_date", lambda: initialize(
+            self.c, folder, START, acknowledged=path))
+        self.assertFalse(folder.exists())
+
     def test_import_digest_pending_scope_and_explicit_seed(self):
         prior = self.make_legacy()
         raw = compact(prior).encode(); sha = hashlib.sha256(raw).hexdigest()

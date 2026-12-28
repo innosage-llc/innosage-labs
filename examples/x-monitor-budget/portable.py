@@ -15,7 +15,7 @@ from decisions import compact
 from engine import (canonical, check_config, commit_portable_outcome, day, fingerprint,
                     initial, locked, prepare, slot, validate_ready)
 from native_review import Native, unique_object
-from sources import Stop, ident, posted, require
+from sources import FUTURE_POST_TOLERANCE_SECONDS, Stop, ident, posted, require
 
 PROTOCOL = "portable-v1"
 SCHEMA = "x-monitor-outcome/v1"
@@ -99,7 +99,8 @@ def baseline(c, now, raw, expected_sha):
         for sid in window["seen"]:
             author, checked = ident(f"https://x.com/{handle}/status/{sid}")
             require(author == handle and checked == sid and int(sid) <= int(latest)
-                    and posted(sid) <= window["at"], "bad_baseline_window")
+                    and posted(sid) <= window["at"] + FUTURE_POST_TOLERANCE_SECONDS,
+                    "bad_baseline_window")
     require(isinstance(s["asked"], list) and all(canonical(x) == x for x in s["asked"])
             and isinstance(s["covered_until"], dict) and isinstance(s["days"], dict)
             and type(s["retry_at"]) is int and type(s["frozen"]) is bool

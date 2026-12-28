@@ -16,8 +16,11 @@ python3 -B study.py compare
 python3 -B study.py replay --native
 python3 -B study.py replay --native --daily-input 300
 python3 -B study.py replay --native --review-model luna_high
-python3 -B -m unittest -v
+python3 -B -m unittest discover -v
 ```
+
+Discovery runs all four suites: `test_monitor`, `test_channel_receipt`,
+`test_luna_high` and `test_portable` (once each).
 
 The demo runs a first check, an unchanged check, an unrelated post, a reset with two verified synthetic replies and a check over budget. Its receiver exists only in a temporary directory. Each success prints a short Beijing-time line and both latest links. At the review cap a verified quiet report still goes through. The next signal produces a warning and stays queued. Demo URLs and all posts are invented.
 
