@@ -86,7 +86,7 @@ def replay(daily_input=None, native=False):
         try:
             adapter = Native(ledger, demo_review) if native else Adapter(ledger, Mock())
             report = prepare(c, state, ledger.save, now, api, adapter, native=native)
-            take(state, ledger.save, now)
+            take(state, ledger.save, now, c)
             settle(state, ledger.save, state["pending"]["key"], True)
             delivered += 1
             warnings += int(report["status"] == "deferred")

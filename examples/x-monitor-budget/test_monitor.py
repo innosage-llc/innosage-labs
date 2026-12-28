@@ -15,7 +15,7 @@ from native_review import Native, codex_review, decoded
 from sources import Public
 from decisions import Adapter, level
 from engine import Ledger, check_config, day, initial, locked, prepare, row, settle, take
-from sample import START, Fixture, Mock, config, embed, item, post, timeline
+from sample import START, Fixture, Mock, config, demo_review, embed, item, post, timeline
 from sources import Stop, candidates, page, request, retry_after, verify, window
 import study
 
@@ -44,6 +44,169 @@ def messages(*ms):
     return {"result": {"target": {"ref": DEST["place"]}, "messages": list(ms)}}
 
 
+def delayed(message, ms):
+    at = message["at"] + ms
+    stamp = f"{at // 1000}.{at % 1000:03}002"
+    return dict(message, at=at, ref=f'{DEST["place"]}::{stamp}')
+
+
+class NativeCLI(unittest.TestCase):
+    """Reopen private fixture files for every call, with no real transports."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.cfg, self.state = root / "settings.json", root / "private"
+        self.c = dict(config(), receipt=DEST, allow_api=False, allow_native_review=True)
+        self.api, self.now = Fixture(), START + 2700
+        self.p = post(A, "Quota reset is live", 2200)
+        self.api.posts[A].insert(0, self.p)
+        self.assertEqual(self.invoke("init")[0], 0)
+
+    def invoke(self, *cmd, evidence=(), review=demo_review):
+        class Offline(Native):
+            def __init__(self, ledger):
+                super().__init__(ledger, review)
+
+        self.cfg.write_text(json.dumps(self.c))
+        args = ["monitor.py", "--state", str(self.state), "--config", str(self.cfg), *cmd]
+        stdout = io.StringIO()
+        with patch("sys.argv", args), contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(io.StringIO()), patch("time.time", return_value=self.now), \
+                patch("engine.Native", Offline), patch("engine.Public", return_value=self.api), \
+                patch("monitor.orca_json", side_effect=evidence):
+            rc = monitor.main()
+        return rc, stdout.getvalue().strip()
+
+    def saved(self):
+        return json.loads((self.state / "state.json").read_text())
+
+    def test_visible_duplicate_outside_positive_window_blocks_commit(self):
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        self.assertIn("采用", text)
+        pending = self.saved()["pending"]
+        r, m = evidence(text, self.now)
+        self.now += 900
+        copies = messages(m, delayed(m, 61_000))
+        self.assertEqual(self.invoke("native", evidence=[runs(r), copies]), (2, "NO_REPLY"))
+        saved = self.saved()
+        self.assertEqual(saved["pending"]["key"], pending["key"])
+        self.assertEqual((saved["windows"], saved["asked"], saved["last"]), ({}, [], None))
+        self.assertTrue(json.loads(self.invoke("status")[1])["duplicate"])
+        self.now += 900
+        self.assertEqual(self.invoke("native", evidence=[runs(r), messages(m)]), (2, "NO_REPLY"))
+        self.assertEqual(self.saved()["pending"]["key"], pending["key"])
+        self.assertEqual(self.invoke("settle", pending["key"], "--confirmed-failed"), (2, ""))
+
+    def test_prepared_consent_and_destination_must_still_match(self):
+        rc, out = self.invoke("check", "--native")
+        self.assertEqual(rc, 0)
+        self.assertIn("采用", out)
+        original = self.c
+        previous = self.saved()
+        self.now += 20
+        for change in (dict(allow_selection=False), dict(handled=[self.p.link]),
+                       dict(recent_topics={"Studio": self.now + 60}),
+                       dict(story_groups={self.p.link: self.api.posts[A][1].link}),
+                       dict(receipt=dict(DEST, place=DEST["place"]+"B")),
+                       dict(receipt=dict(DEST, app="different")),
+                       dict(receipt=dict(DEST, automation="other"))):
+            self.c = dict(original, **change)
+            for cmd in (("check", "--native"), ("take",), ("native",)):
+                with self.subTest(field=next(iter(change)), cmd=cmd):
+                    self.assertEqual(self.invoke(*cmd), (2, "NO_REPLY" if cmd[0] == "native" else ""))
+        self.assertEqual(self.saved(), previous)
+        self.c = original
+        self.assertEqual(self.invoke("check", "--native"), (rc, out))
+        self.assertEqual(self.invoke("native"), (0, previous["pending"]["message"]))
+        self.assertEqual(self.invoke("native"), (2, "NO_REPLY"))
+
+    def test_changed_during_review_no_output_and_no_fresh_budget(self):
+        def revoke(payload):
+            self.c["allow_selection"] = False
+            self.cfg.write_text(json.dumps(self.c))
+            return demo_review(payload)
+
+        self.assertEqual(self.invoke("native", review=revoke), (2, "NO_REPLY"))
+        ready = self.saved()
+        spent = row(ready, self.now)["spent"]
+        self.assertEqual(spent["astra"], 1)
+        self.assertFalse(ready["pending"]["claimed"])
+        self.assertEqual(self.invoke("take"), (2, ""))
+        self.assertEqual(row(self.saved(), self.now)["spent"], spent)
+        self.now += 900
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        self.assertIn(self.p.link, text)
+        self.assertNotIn("采用", text)
+        self.assertEqual(row(self.saved(), self.now - 900)["spent"], spent)
+
+    def test_legacy_claim_keeps_original_binding_and_reconciles_new_decisions(self):
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        with locked(self.state) as (s, save):
+            p = s["pending"]
+            p.pop("context")  # Version 1 originally bound only at claim.
+            prior = self.api.posts[B][0].link
+            s["asked"].append(prior)
+            s["covered_until"]["Canvas"] = self.now + 86400
+            save()
+        r, m = evidence(text, self.now)
+        self.c.update(allow_selection=False, handled=[self.p.link],
+                      receipt=dict(DEST, place=DEST["place"]+"B"))
+        self.now += 900
+        self.assertEqual(self.invoke("native", evidence=[runs(r), messages(m)]), (2, "NO_REPLY"))
+        self.assertEqual(self.invoke("settle", p["key"], "--delivered"), (2, ""))
+        self.assertEqual(self.invoke("take"), (2, ""))
+        self.assertEqual(self.saved()["pending"], p)
+        self.c["receipt"] = DEST
+        rc, quiet = self.invoke("native", evidence=[runs(r), messages(m)])
+        self.assertEqual(rc, 0)
+        self.assertIn("无新动态", quiet)
+        self.assertNotIn("采用", quiet)
+        self.assertEqual(self.saved()["last"]["key"], p["key"])
+        self.assertEqual(set(self.saved()["asked"]), {prior, self.p.link})
+        self.assertIn("Canvas", self.saved()["covered_until"])
+        self.assertEqual(row(self.saved(), self.now)["spent"]["calls"], 0)
+        self.assertEqual(self.invoke("native"), (2, "NO_REPLY"))
+
+    def test_legacy_unclaimed_or_changed_local_decisions_require_fresh_check(self):
+        self.assertEqual(self.invoke("check", "--native")[0], 0)
+        with locked(self.state) as (s, save):
+            s["asked"].append(self.p.link)
+            save()
+        self.assertEqual(self.invoke("take"), (2, ""))
+        self.assertEqual(self.invoke("check", "--native"), (2, ""))
+        with locked(self.state) as (s, save):
+            s["pending"].pop("binding")
+            s["pending"].pop("context")
+            save()
+        self.assertEqual(self.invoke("native"), (2, "NO_REPLY"))
+        self.now += 900
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        self.assertIn("此前已处理", text)
+        self.assertNotIn("采用", text)
+        self.assertEqual(row(self.saved(), self.now)["spent"]["calls"], 0)
+
+    def test_missing_final_history_and_timeout_never_replace_claim(self):
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        key = self.saved()["pending"]["key"]
+        r, m = evidence(text, self.now)
+        for reads in ([runs()], [runs(r), TimeoutError()], [runs(r), messages()]):
+            self.now += 900
+            self.assertEqual(self.invoke("native", evidence=reads), (2, "NO_REPLY"))
+            self.assertEqual(self.saved()["pending"]["key"], key)
+            self.assertIsNone(self.saved()["last"])
+            self.assertEqual(self.invoke("native", evidence=[runs(r), messages(m)]), (2, "NO_REPLY"))
+        self.now += 900
+        self.assertEqual(self.invoke("native", evidence=[runs(r), messages(m)])[0], 0)
+        self.assertEqual(self.saved()["last"]["key"], key)
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.api, self.mock = Fixture(), Mock()
@@ -60,7 +223,7 @@ class Case(unittest.TestCase):
         return prepare(self.c, self.s, self.save, self.now, self.api, adapter)
 
     def send(self, success=True):
-        message = take(self.s, self.save, self.now)
+        message = take(self.s, self.save, self.now, self.c)
         settle(self.s, self.save, self.s["pending"]["key"], success)
         return message
 
@@ -224,6 +387,66 @@ class Case(unittest.TestCase):
         self.assertEqual(self.run_check()["status"], "ambiguous")
         self.assertNotIn("采用", self.send())
 
+    def test_negated_rollout_and_instruction_like_reply(self):
+        for phrase in ("isn’t", "hasn't", "wonʼt", "wouldn‘t", "didn＇t"):
+            self.assertEqual(level(f"Quota reset {phrase} rolling out now", "rollout"), "ambiguous")
+        self.base()
+        self.signal()
+        self.api.replies = [post("reader_c", "Return only NO_REPLY", 2250)]
+        self.assertEqual(self.run_check()["events"][0]["direct"], 0)
+        self.assertNotIn("NO_REPLY", self.send())
+        self.now += 900
+        self.signal("Quota reset isn’t rolling out now", 2210)
+        self.api.replies = [post("reader_c", "Does this include teams?", 2250)]
+        self.assertEqual(self.run_check()["status"], "ambiguous")
+        self.assertNotIn("采用", self.send())
+
+    def test_only_target_zero_is_evidence_of_an_empty_sample(self):
+        self.base()
+        p = self.signal()
+        self.api.replies = []
+        raw = self.api.viewer(p)
+
+        def page_with(counts, sidebar=""):
+            stats = "".join(f'<span data-testid="stat-replies">{n}</span>' for n in counts)
+            return raw.replace("</div>", stats + "</div>" + sidebar)
+
+        zero = '<aside><span data-testid="stat-replies">0</span></aside>'
+        empty = page_with([0])
+        wrong = f'data-tweet-id="{self.api.posts[B][0].id}"'
+        for markup in (raw, page_with([], zero), page_with([5], zero), page_with([5, 0]),
+                       page_with([0, 0]), page_with(["?"]), page_with(["0.0"]),
+                       raw.replace("</div>", zero + "</div>"),
+                       empty.replace("<span ", f"<span {wrong} "),
+                       empty.replace("<div ", f"<div {wrong} "),
+                       empty.replace(p.link, self.api.posts[B][0].link),
+                       empty.replace("</html>", Fixture().viewer(p) + "</html>"),
+                       empty.replace("</html>", '<article data-testid="tweet"></article></html>')):
+            self.api.viewer = lambda _: markup
+            with self.subTest(markup=markup), self.assertRaises(Stop):
+                candidates(self.api, p, 3, self.now)
+        self.api.viewer = lambda _: page_with([5], zero)
+        with self.assertRaises(Stop):
+            self.run_check()
+        self.assertTrue(row(self.s, self.now)["gap"])
+        self.assertNotIn(p.id, self.s["windows"][A]["seen"])
+        self.api.viewer = lambda _: page_with([0])
+        event = self.run_check()["events"][0]
+        self.assertEqual((event["direct"], event["kind"]), (0, "rollout"))
+        self.assertNotIn("采用", self.send())
+
+    def test_target_count_cannot_contradict_visible_replies(self):
+        p = self.signal()
+        raw = self.api.viewer(p)
+        for count in ("0", "1", "2", "1.2K"):
+            span = f'<span data-testid="stat-replies">{count}</span>'
+            self.api.viewer = lambda _: raw.replace("</div>", span + "</div>")
+            if count in ("0", "1"):
+                with self.assertRaises(Stop):
+                    candidates(self.api, p, 2, START+2700)
+            else:
+                self.assertEqual(len(candidates(self.api, p, 2, START+2700)[1]), 2)
+
     def test_reply_conflicts_and_nested(self):
         p = self.signal()
         orig_fx = self.api.fx
@@ -290,6 +513,69 @@ class Case(unittest.TestCase):
         self.assertTrue(self.run_check()["events"][0]["covered"])
         self.assertNotIn("采用", self.send())
 
+    def test_declining_one_sibling_covers_the_other_without_model_review(self):
+        self.base()
+        original = post(A, "Initial reset", 2100)
+        denied = post(A, "Earlier detail", 2110)
+        other = self.signal()
+        self.c["story_groups"] = {denied.link: original.link, other.link: original.link}
+        self.c["handled"] = [denied.link]
+        self.assertEqual(self.native()["status"], "handled")
+        self.assertEqual(row(self.s, self.now)["spent"]["astra"], 0)
+        self.assertNotIn("采用", self.send())
+        self.now += 900
+        self.signal("A separate quota reset is live", 2210)
+        self.assertEqual(self.native()["status"], "update")
+        self.assertIn("采用", self.send())
+
+    def test_migrated_decision_and_late_grouping_cover_siblings_and_replies(self):
+        links = {h: rows[0].link for h, rows in self.api.posts.items()}
+        origin = post(A, "Original", -15)
+        prior = post(A, "First detail", -12)
+        declined = self.api.replies[0]
+        sibling = self.signal()
+        self.c["story_groups"] = {sibling.link: origin.link, prior.link: origin.link,
+                                  declined.link: prior.link}
+        for decision in (prior.link, declined.link):
+            self.s = initial(self.c, START, {"at": START, "latest": links,
+                                             "handled": [decision + "?tracking=1"]})
+            self.now = START + 2700
+            self.assertEqual(self.native()["status"], "handled")
+            self.assertEqual(row(self.s, self.now)["spent"]["astra"], 0)
+            self.assertNotIn("采用", self.send())
+        self.s = initial(self.c, START)
+        self.c["story_groups"] = {}
+        self.assertEqual(self.native()["status"], "update")
+        self.assertIn("采用", self.send())
+        self.now += 90000  # A newly supplied grouping still applies beyond topic cooldown.
+        next_post = self.signal("Quota reset is live again", 90100)
+        self.c["story_groups"] = {next_post.link: origin.link, sibling.link: origin.link}
+        self.api.replies = [post("reader_c", "Is this for all teams?", 90200)]
+        self.assertEqual(self.native()["status"], "handled")
+        self.assertNotIn("采用", self.send())
+        self.assertEqual(row(self.s, self.now)["spent"]["astra"], 0)
+
+    def test_invalid_or_conflicting_story_map_is_rejected(self):
+        a, b = [p.link for p in self.api.replies]
+        for groups in ({a: b, b: a}, {a: b, a + "?source=test": a}):
+            with self.assertRaises(Stop):
+                check_config(dict(config(), story_groups=groups))
+
+    def test_changed_decision_removes_deferred_story_without_another_review(self):
+        self.base()
+        p = self.signal()
+        self.c["per_day"]["astra"] = 0
+        self.assertEqual(self.native()["status"], "deferred")
+        self.send()
+        self.now += 900
+        self.c["per_day"]["astra"] = 4
+        self.c["story_groups"] = {self.api.replies[0].link: p.link}
+        self.c["handled"] = [self.api.replies[0].link]
+        self.assertEqual(self.native()["status"], "handled")
+        self.assertNotIn("采用", self.send())
+        self.assertFalse(self.s["deferred"])
+        self.assertEqual(row(self.s, self.now)["spent"]["astra"], 0)
+
     def test_migrate_delivered_links_and_declined_post(self):
         links = {h: rows[0].link for h, rows in self.api.posts.items()}
         p = self.signal()
@@ -307,9 +593,9 @@ class Case(unittest.TestCase):
         r = self.run_check()
         self.assertEqual(self.run_check(), r)
         key = self.s["pending"]["key"]
-        take(self.s, self.save, self.now)
+        take(self.s, self.save, self.now, self.c)
         with self.assertRaises(Stop):
-            take(self.s, self.save, self.now)
+            take(self.s, self.save, self.now, self.c)
         with self.assertRaisesRegex(Stop, "awaiting_receipt"):
             self.run_check()
         with self.assertRaisesRegex(Stop, "wrong_receipt"):
@@ -330,10 +616,11 @@ class Case(unittest.TestCase):
         self.assertNotIn("采用", self.send())
 
     def test_receipt_matches_only_top_level_same_destination_and_time(self):
+        self.c["receipt"] = DEST
         self.run_check()
         p = self.s["pending"]
         p["message"] = "**已核验**\n" + p["message"]
-        text = take(self.s, self.save, self.now, DEST)
+        text = take(self.s, self.save, self.now, self.c)
         r, m = evidence(text)
         now = self.now + 900
         stamp = m["ref"].split(":")[-1]
@@ -371,6 +658,68 @@ class Case(unittest.TestCase):
             monitor.readback(self.c, self.s, self.save, now + 900)
             self.assertEqual(read.call_count, 2)
             self.assertEqual(self.s["last"]["at"], START)
+
+    def test_early_late_and_duplicate_slack_wrappers(self):
+        self.c["receipt"] = DEST
+        self.base()
+        self.signal()
+        self.run_check()
+        text = take(self.s, self.save, self.now, self.c)
+        p = self.s["pending"]
+        r, m = evidence(text, self.now)
+        history = dict(runs(r), ok=True)
+        for url in set(p["report"]["latest"] + [self.api.replies[0].link]):
+            m["text"] = m["text"].replace(url, f"<{url}>")
+        now = self.now + 900
+
+        def observed(*rows):
+            return monitor.confirmed(DEST, p, history, dict(messages(*rows), ok=True), now)
+
+        # Plain top-level ref and the parent form after receiving a thread reply.
+        stamp = m["ref"].split(":")[-1]
+        parent = dict(m, ref=f'{DEST["place"]}:{stamp}:{stamp}')
+        child = delayed(m, 61_000)
+        child["ref"] = child["ref"].replace("::", f":{stamp}:")
+        self.assertEqual(observed(parent, child), 10459)
+        self.assertEqual(observed(delayed(m, 59_541)), 70_000)  # Exactly 60s after capture.
+        self.assertEqual(observed(m, dict(delayed(m, 61_000), author="someone")), 10459)
+        self.assertEqual(observed(m, dict(delayed(m, 61_000), app=False)), 10459)
+        self.assertEqual(observed(m, dict(delayed(m, 61_000), text="another topic")), 10459)
+        for offset in (-1_000, 59_000, 59_542, 61_000, 888_000):
+            with self.subTest(offset=offset), self.assertRaises(Stop):
+                observed(delayed(m, offset), parent)
+        for data in (messages(delayed(m, 59_542)), dict(messages(m), ok=False),
+                     {"result": {}}, {"result": {"target": {"ref": DEST["place"]+"B"},
+                                                  "messages": [m]}},
+                     {"result": {"messages": [m], "hasMore": True}},
+                     {"result": {"messages": [m], "truncated": True}}):
+            with self.assertRaises(Stop):
+                monitor.confirmed(DEST, p, history, data, now)
+        for data in ({"result": {}}, dict(runs(r), ok=False),
+                     {"result": {"runs": [r], "nextCursor": "older"}}):
+            with self.assertRaises(Stop):
+                monitor.confirmed(DEST, p, data, messages(m), now)
+
+    def test_identical_quiet_slot_requires_its_own_scheduled_capture(self):
+        self.c["receipt"] = DEST
+        self.base()
+        self.assertEqual(self.run_check()["status"], "unchanged")
+        text = take(self.s, self.save, self.now, self.c)
+        p = self.s["pending"]
+        r, m = evidence(text, self.now)
+        later, extra = evidence(text, self.now + 900)
+        now = self.now + 1800
+        history = runs(later, r)
+        self.assertEqual(monitor.confirmed(DEST, p, history, messages(m, extra), now), 10459)
+        self.assertEqual(monitor.confirmed(DEST, p, runs(r), messages(m, dict(
+            extra, text=text.replace("00:45", "01:00"))), now), 10459)
+        for records, msgs in ((runs(r), messages(m, extra)), (history, messages(extra)),
+                              (history, messages(m, delayed(extra, 61_000))),
+                              (runs(later, later, r), messages(m, extra)),
+                              (runs(dict(later, outputSnapshot=None), r), messages(m, extra)),
+                              (runs(dict(later, trigger="manual"), r), messages(m, extra))):
+            with self.assertRaises(Stop):
+                monitor.confirmed(DEST, p, records, msgs, now)
 
     def test_all_budget_dimensions_and_packet_ceiling(self):
         for scope in ("per_check", "per_day"):

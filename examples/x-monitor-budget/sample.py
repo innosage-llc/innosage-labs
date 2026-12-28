@@ -149,7 +149,7 @@ def demo(native=False):
                         raise
                     print("budget_exhausted · 不发送，不移动检查点")
                     continue
-                message = take(state, save, now)
+                message = take(state, save, now, c)
                 print(result["status"], "· 模拟令牌预留", compact(row(state, now)["spent"]))
                 print(message)
                 # The mock receiver accepts this output. Real checks never auto-ack.

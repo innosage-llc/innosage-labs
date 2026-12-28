@@ -10,7 +10,7 @@ import secrets
 import tempfile
 import time
 
-from decisions import Adapter, BJ, LABELS, compact, event, shortlist
+from decisions import Adapter, BJ, LABELS, compact, event, shortlist, story
 from native_review import Native
 from sources import HANDLE, Post, Public, Stop, candidates, embedded_text, ident, posted, require, window
 
@@ -50,7 +50,11 @@ def check_config(c):
                 all(isinstance(t, str) and 1 <= len(t.strip()) <= 48 for t in a["terms"]),
                 "bad_account")
     c["handled"] = [canonical(link) for link in c["handled"]]
-    c["story_groups"] = {canonical(k): canonical(v) for k, v in c["story_groups"].items()}
+    groups = {}
+    for k, v in c["story_groups"].items():
+        original = canonical(v)
+        require(groups.setdefault(canonical(k), original) == original, "story_conflict")
+    c["story_groups"] = {k: story(groups, k) for k in groups}
     require(all(type(t) is int for t in c["recent_topics"].values()), "bad_coverage")
     return c
 
@@ -181,6 +185,24 @@ def fingerprint(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def destination(c):
+    return fingerprint(compact(c["receipt"])) if "receipt" in c else None
+
+
+def context(c, state):
+    # Bind configuration and prior decisions before a result can be reused.
+    # Computed groups are never written back as new human decisions.
+    return fingerprint(compact([c, state["asked"], state["covered_until"]]))
+
+
+def validate_ready(c, state):
+    p = state["pending"]
+    require(p and not p["claimed"], "nothing_ready")
+    require(c and p.get("binding") == destination(c), "destination_changed")
+    require(state["scope"] == compact(c.get("accounts")), "scope_changed")
+    require(p.get("context") == context(c, state), "revalidation_required")
+
+
 def resume_review(api, c, link, record):
     """Re-fetch a deferred original. Persist only its verified link and digest."""
     h, sid = ident(link)
@@ -194,10 +216,11 @@ def classify(c, state, now, ledger, progress, api, model):
     windows, matches, packet = scan(api, c, state, now, progress)
     asked, events, fresh = set(state["asked"]), [], []
     covered = dict(state["covered_until"])
+    groups = c["story_groups"]
+    suppressed = {story(groups, link) for link in asked.union(c["handled"])}
 
     def handled(link):
-        group = c["story_groups"].get(link, link)
-        return any(url in asked or url in c["handled"] for url in (link, group))
+        return story(groups, link) in suppressed
 
     for account, post in matches:
         if handled(post.link):
@@ -234,10 +257,11 @@ def classify(c, state, now, ledger, progress, api, model):
             continue
         if not native:
             ledger.can_spend(calls=1, astra=1, input=1, output=c["max_output"]["astra"])
-        data, group = event(api, model, c, asked, covered, account, post, now)
+        data, group = event(api, model, c, suppressed, covered, account, post, now)
         queue.pop(post.link, None)
         events.append(data)
         if group:
+            suppressed.add(group)
             asked.update((group, post.link))
             covered[account["topic"]] = now + c["coverage_minutes"] * 60
     relevant = [e for e in events if e["kind"] != "unrelated"]
@@ -290,6 +314,7 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
         require(now >= pending["at"], "clock_regression")
         if slot(pending["at"]) == slot(now) and 0 <= now - pending["at"] < 300:
             require(pending.get("native", False) == native, "mode_changed")
+            validate_ready(c, state)
             return pending["report"]
         row(state, pending["at"])["status"] = "expired"
         state["pending"] = None
@@ -308,9 +333,11 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
         record["status"] = "checking"
         save()
         live = api is None
+        prepared_for = context(c, state)
         pending = classify(c, state, now, ledger, progress,
                            api or Public(lambda: ledger.spend(requests=1)),
                            model or (Native(ledger) if native else Adapter(ledger)))
+        require(context(c, state) == prepared_for, "revalidation_required")
         require(not live or slot(now) == slot(int(time.time())), "slot_expired")
     except Exception as exc:
         err = exc if isinstance(exc, Stop) else Stop("incomplete")
@@ -318,7 +345,7 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
         record.update(status=err.reason, gap=True, changed=progress["changed"])
         raise err from None
     else:
-        pending["native"] = native
+        pending.update(native=native, binding=destination(c), context=prepared_for)
         state["pending"] = pending
         record.update(status="ready", deferred=len(pending["deferred"]),
                       signals=sum(e["kind"] not in {"handled", "deferred"}
@@ -329,15 +356,13 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
         save()
 
 
-def take(state, save, now, receipt=None):
+def take(state, save, now, c=None):
+    validate_ready(c, state)
     pending = state["pending"]
-    require(pending and not pending["claimed"], "nothing_ready")
     require(0 <= now - pending["at"] < 300 and slot(pending["at"]) == slot(now),
             "expired")
     pending["claimed"] = True
     pending["claimed_at"] = now
-    if receipt:
-        pending["binding"] = fingerprint(compact(receipt))
     row(state, now)["status"] = "awaiting_receipt"
     save()  # Never re-emit if the caller dies between here and delivery.
     return pending["message"]
@@ -348,10 +373,14 @@ def settle(state, save, key, delivered):
         return
     p = state["pending"]
     require(p and p["key"] == key and p["claimed"], "wrong_receipt")
+    require(not p.get("duplicate"), "duplicate_receipt")
     record = row(state, p["at"])
     if delivered:
+        covered = dict(state["covered_until"])
+        for topic, until in p["covered_until"].items():
+            covered[topic] = max(covered.get(topic, 0), until)
         state.update(last={"at": p["at"], "key": key}, windows=p["windows"],
-                     asked=p["asked"], covered_until=p["covered_until"],
+                     asked=sorted(set(state["asked"]).union(p["asked"])), covered_until=covered,
                      deferred=p.get("deferred", {}), observed={})
         record["status"] = "delivered"
     else:

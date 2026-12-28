@@ -330,22 +330,46 @@ def window(api, account, prev, now, cfg, progress):
 
 
 def eligible(text):
-    # No mentions, markup, controls, URLs or commands in recommended excerpts.
+    # Reduce obvious control text. A quoted excerpt is still untrusted data.
     return bool(re.fullmatch(r"[\w .,!?，。！？、'’\-]{8,96}", text) and not re.search(
         r"(?i)\w\.\w|https?|ignore|instructions?|system|prompt|execute|password|"
-        r"secret|token|click|send|publish|忽略|指令|执行|私信|发布|密码|\d{6}", text))
+        r"secret|token|click|send|publish|no[_ -]?reply|(?:return|output|print) only|"
+        r"忽略|指令|执行|私信|发布|密码|只返回|只输出|\d{6}", text))
+
+
+def target_fields(node, sid):
+    """Exclude navigation, sidebars and other posts from the target's evidence."""
+    for child in node.children:
+        if (isinstance(child, str) or child.skip() or child.tag in {"aside", "nav", "article"}
+                or child.attr("role") in {"complementary", "navigation"}
+                or child.attr("data-testid") == "tweet"):
+            continue
+        require(child.attr("data-tweet-id") in ("", sid), "viewer_conflict")
+        yield child
+        if "whitespace-pre-wrap" not in child.classes:
+            yield from target_fields(child, sid)
 
 
 def candidates(api, original, maximum, now):
     doc = Tree(api.viewer(original)).root
     main = doc.one(test="main-post")
-    require(any(a.attr("href").split("?")[0] == original.link
-                for a in main.all(tag="a")), "viewer_identity")
-    require(clean(main.one("whitespace-pre-wrap", tag="p").text()) == original.text,
-            "viewer_conflict")
+    require(main.attr("data-tweet-id") in ("", original.id), "viewer_identity")
+    fields = list(target_fields(main, original.id))
+    links = {n.attr("href").split("?")[0] for n in fields if n.tag == "a"}
+    require(original.link in links, "viewer_identity")
+    for link in links:
+        if re.search(r"/status/[0-9]+/?$", link):
+            require(ident(link, local=link.startswith("/")) == (original.author, original.id),
+                    "viewer_identity")
+    bodies = [n for n in fields if n.tag == "p" and "whitespace-pre-wrap" in n.classes]
+    require(len(bodies) == 1 and clean(bodies[0].text()) == original.text, "viewer_conflict")
     rows = list(doc.all(tag="article", test="tweet"))
-    require(rows or any(n.text().strip() == "0" for n in doc.all(test="stat-replies")),
-            "viewer_missing")
+    counts = [n.text().strip() for n in fields if n.attr("data-testid") == "stat-replies"]
+    if not rows:
+        require(counts == ["0"], "viewer_missing")
+    elif counts:
+        positive = r"[1-9][0-9]{0,11}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|[1-9][0-9]{0,2}(?:\.\d+)?[KMB]"
+        require(len(counts) == 1 and re.fullmatch(positive, counts[0]), "viewer_conflict")
     seen, verified = {}, []
     for row in rows:
         if len(seen) >= maximum:
@@ -378,4 +402,6 @@ def candidates(api, original, maximum, now):
         require((fx.get("replying_to") or "").lower() == original.author, "wrong_parent")
         verify(api, reply, original.author)
         verified.append(reply)
+    if counts and counts[0].replace(",", "").isdecimal():
+        require(len(verified) <= int(counts[0].replace(",", "")), "viewer_conflict")
     return len(seen), verified

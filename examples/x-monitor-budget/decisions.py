@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+import unicodedata
 
 from sources import Stop, candidates, posted, request, require
 
@@ -105,8 +106,8 @@ def level(text, result):
     require(result in LABELS and result not in {"handled", "deferred"}, "model_format")
     if result in {"ambiguous", "unrelated"}:
         return result
-    s = text.casefold()
-    if re.search(r"[?？]|\b(no|not|never|isn't|hasn't|rumou?r|wish|maybe|if)\b|未|没有|可能", s):
+    s = re.sub(r"[‘’ʼ]", "'", unicodedata.normalize("NFKC", text).casefold())
+    if re.search(r"\?|\b(no|not|never|\w+n't|rumou?r|wish|maybe|if)\b|未|没有|可能", s):
         return "ambiguous"
     if result == "rollout" and not re.search(
             r"\b(is live|now live|rolling out now|has started|have reset|has been reset|"
@@ -120,12 +121,21 @@ def level(text, result):
     return result
 
 
-def event(api, model, cfg, prior, until, account, post, now):
+def story(groups, link):
+    """Follow only explicit associations, including ones added after a decision."""
+    visited = set()
+    while link in groups and groups[link] != link:
+        require(link not in visited, "story_cycle")
+        visited.add(link)
+        link = groups[link]
+    return link
+
+
+def event(api, model, cfg, suppressed, until, account, post, now):
     topic = account["topic"]
     require(len(post.text.encode()) <= 1300, "packet_limit")
-    group = cfg["story_groups"].get(post.link, post.link)
-    covered = (group in prior or post.link in prior or post.link in cfg["handled"]
-               or group in cfg["handled"] or until.get(topic, 0) >= now
+    group = story(cfg["story_groups"], post.link)
+    covered = (group in suppressed or until.get(topic, 0) >= now
                or cfg["recent_topics"].get(topic, 0) >= now)
     count, replies = candidates(api, post, cfg["replies"], now)
     packet = {"topic": topic, "author": asdict(post), "covered": covered,
@@ -143,7 +153,7 @@ def event(api, model, cfg, prior, until, account, post, now):
     zh = decision["zh"]
     require(re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 ，。！？、]{1,60}", zh)
             and re.search(r"[\u3400-\u9fff]", zh)
-            and not re.search(r"忽略|指令|执行|私信|发布|密码|发送|系统|链接|[A-Za-z]{12}|\d{6}", zh),
+            and not re.search(r"忽略|指令|执行|私信|发布|密码|发送|系统|链接|只返回|只输出|[A-Za-z]{12}|\d{6}", zh),
             "unsafe_translation")
     reason = WHY[decision["why"]]
     stamp = datetime.fromtimestamp(posted(post.id), BJ).strftime("%m-%d %H:%M")
