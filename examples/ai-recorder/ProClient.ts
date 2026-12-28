@@ -2,6 +2,8 @@ import { localMatchPlan, type LocalMatchPlan } from './deviceMatchPlan.ts';
 import { completedSpeakerOutcome } from './transcriptCompletion.ts';
 import { formatServiceSpeakers } from './speakerTranscript.ts';
 import { diagnosticFromObservation, type HandoffDiagnostic } from './handoffDiagnostic.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 export type ProProfile = { key: string; accountScope: string };
 export type ProOperation = {
   id: string;
@@ -35,6 +37,10 @@ type Session = {
   uploadExpiresAt: number;
   controlExpiresAt: number;
   maxBytes: number;
+  allowedContentTypes?: string[];
+  diarization?: { enabled: boolean };
+  speakerResultContract?: string;
+  uploadKeyDigest?: string;
 };
 type Store = {
   getItemAsync(key: string): Promise<string | null>;
@@ -72,6 +78,14 @@ export class MissingSpeakerSession extends ProServiceError {
 }
 export const PRO_SOURCE_LIMIT = 512 * 1024 * 1024;
 
+function unavailable() {
+  return new ProServiceError("Check the original request again. No audio was sent again.", "recovery_unavailable");
+}
+
+function keyDigest(key: string) {
+  return bytesToHex(sha256(new TextEncoder().encode(key)));
+}
+
 function proSessionKey(recording: string, operationId: string) {
   return "pro.session." + recording + "." + operationId;
 }
@@ -94,6 +108,7 @@ export async function forgetLocalProSession(store: Pick<Store, "deleteItemAsync"
 }
 
 export class ProClient {
+  private static readonly speakerTransfers = new Set<string>();
   private readonly profileKey: string;
   private readonly recoveries = new Map<string, Promise<Session>>();
 
@@ -208,17 +223,20 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
     initialSetup = false,
+    expected?: { key: string; session?: Session },
   ): Promise<Session> {
     const profile = await this.profile();
     if (
       operation.workerURL !== this.workerURL ||
       !profile ||
+      (expected && profile.key !== expected.key) ||
       (this.androidStaging && profile.accountScope !== operation.accountScope) ||
       (await this.identity(profile.key, signal)) !== operation.accountScope
     )
       throw new Error(
         "Restore the Pro key for this recording’s original account and environment.",
       );
+    if (expected) await this.checkBinding(operation, recording, expected.key, signal, expected.session);
     const response = await this.request(
       this.workerURL + "/api/transcriptions/reserve",
       {
@@ -260,7 +278,12 @@ export class ProClient {
       ...value,
       operation: operation.id,
       scope: operation.accountScope,
+      ...(this.androidStaging && operation.identifySpeakers ? {uploadKeyDigest: keyDigest(profile.key)} : {}),
     };
+    if (expected?.session && (value.decision !== 'idempotent' || session.sessionId !== expected.session.sessionId))
+      throw unavailable();
+    if (expected) await this.checkBinding(operation, recording, expected.key, signal, expected.session);
+    signal?.throwIfAborted();
     await this.store.setItemAsync(
       this.sessionKey(recording, operation),
       JSON.stringify(session),
@@ -324,12 +347,16 @@ export class ProClient {
   }
 
   private async status(session: Session, signal?: AbortSignal) {
-    return (
+    const status = await (
       await this.request(this.path(session), {
         headers: { Authorization: `Bearer ${session.controlCapability}` },
         signal,
       })
     ).json();
+    if (this.androidStaging && (status?.sessionId !== undefined && status.sessionId !== session.sessionId ||
+        !['RESERVED','UPLOADING','STAGED','QUEUED','PROCESSING','COMPLETED','FAILED','CANCELLED','CLEANED','EXPIRED'].includes(status?.state)))
+      throw unavailable();
+    return status;
   }
 
   private async observed(
@@ -392,12 +419,45 @@ export class ProClient {
         await this.store.getItemAsync(key + ".confirmed-stop") !== null)
       throw new ProServiceError("Check the saved request before continuing.", "recovery_unavailable");
     signal.throwIfAborted();
-    // session() authenticates the original account and coalesces same-key reservations.
-    await this.session(operation, recording, signal);
+    const profile = await this.profile();
+    if (!profile) throw unavailable();
+    let setup = this.recoveries.get(key);
+    if (!setup) {
+      setup = this.reserve(operation, recording, signal, false, {key: profile.key})
+        .finally(() => { this.recoveries.delete(key); });
+      this.recoveries.set(key, setup);
+    }
+    await setup;
     return this.readExistingOperation(operation, recording, signal);
   }
 
   /** Recover only the saved Router session; never acquire upload authority. */
+  private async originalSession(operation: ProOperation, recording: string): Promise<Session> {
+    const raw = await this.store.getItemAsync(this.sessionKey(recording, operation));
+    if (raw === null && this.eligibleForSetup(operation)) throw new MissingSpeakerSession();
+    let session: Session | null;
+    try { session = raw ? JSON.parse(raw) : null; }
+    catch { throw unavailable(); }
+    if (!session || session.operation !== operation.id || session.scope !== operation.accountScope ||
+        session.routerBaseUrl !== this.routerURL || typeof session.sessionId !== 'string' ||
+        !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
+        typeof session.controlCapability !== "string" || session.controlCapability.length < 16)
+      throw new ProServiceError("The original session could not be verified. Your audio was not sent again.", "recovery_unavailable");
+    if (!Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now())
+      throw new ProServiceError("Permission to check the original transcription has expired. Your recording stays on this device.", "control_expired");
+    return session;
+  }
+
+  private requireUploadFields(session: Session, operation: ProOperation) {
+    if (!this.eligibleForSetup(operation) || session.state !== 'RESERVED' ||
+        typeof session.uploadCapability !== 'string' || session.uploadCapability.length < 16 ||
+        !Number.isSafeInteger(session.uploadExpiresAt) || session.uploadExpiresAt <= 0 ||
+        !Number.isSafeInteger(session.maxBytes) || session.maxBytes < operation.sourceBytes ||
+        !Array.isArray(session.allowedContentTypes) || !session.allowedContentTypes.includes('audio/mp4') ||
+        session.diarization?.enabled !== true || session.speakerResultContract !== 'draft-speaker-attribution/v1')
+      throw unavailable();
+  }
+
   async readExistingOperation(
     operation: ProOperation, recording: string, signal?: AbortSignal,
   ): Promise<TranscriptionResult> {
@@ -406,19 +466,13 @@ export class ProClient {
     const key = this.sessionKey(recording, operation);
     if (await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope)
       return { state: "CANCELLED" };
-    const raw = await this.store.getItemAsync(key);
-    if (raw === null && this.eligibleForSetup(operation)) throw new MissingSpeakerSession();
-    const session: Session | null = raw ? JSON.parse(raw) : null;
-    if (!session || session.operation !== operation.id || session.scope !== operation.accountScope ||
-        session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
-        typeof session.controlCapability !== "string" || session.controlCapability.length < 16)
-      throw new ProServiceError("The original session could not be verified. Your audio was not sent again.", "recovery_unavailable");
-    if (!Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now())
-      throw new ProServiceError("Permission to check the original transcription has expired. Your recording stays on this device.", "control_expired");
+    const session = await this.originalSession(operation, recording);
     signal?.throwIfAborted();
     try {
       const status = await this.status(session, signal);
       this.assertNotExpiredReceipt(status.state);
+      if (status.state === 'RESERVED' && this.androidStaging && operation.identifySpeakers)
+        this.requireUploadFields(session, operation);
       if (status.state === "CANCELLED" && (!this.androidStaging || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
     } catch (error) {
@@ -483,6 +537,81 @@ export class ProClient {
     return { state: "COMPLETED", transcript, speakerLabeling: completedSpeakerOutcome(operation.identifySpeakers, speakers) };
   }
 
+  private async checkBinding(operation: ProOperation, recording: string, key: string,
+    signal?: AbortSignal, session?: Session) {
+    signal?.throwIfAborted();
+    const name = this.sessionKey(recording, operation);
+    const saved = JSON.parse(await this.store.getItemAsync("transcription." + recording) ?? "null");
+    if (!this.eligibleForSetup(operation) || saved?.lane !== 'pro' || saved.id !== operation.id ||
+        saved.accountScope !== operation.accountScope || saved.workerURL !== operation.workerURL ||
+        saved.sourceBytes !== operation.sourceBytes || saved.identifySpeakers !== true ||
+        'speakerDeniedBeforeUpload' in saved || 'authorizationDeniedBeforeUpload' in saved ||
+        await this.store.getItemAsync(name + ".confirmed-stop") !== null)
+      throw unavailable();
+    if (session) {
+      const current = await this.originalSession(operation, recording);
+      if (JSON.stringify(current) !== JSON.stringify(session) ||
+          (session.uploadKeyDigest !== undefined && session.uploadKeyDigest !== keyDigest(key)))
+        throw unavailable();
+    } else if (await this.store.getItemAsync(name) !== null) throw unavailable();
+    const profile = await this.profile();
+    signal?.throwIfAborted();
+    if (!profile || !key || profile.key !== key || profile.accountScope !== operation.accountScope)
+      throw unavailable();
+  }
+
+  // Only the original confirmation can make the first reservation. Resume
+  // requires the durable receipt and cannot silently turn into setup.
+  private async sendSpeakerAudio(operation: ProOperation, recording: string, file: Blob,
+    hash: () => Promise<string>, signal?: AbortSignal, onTransfer?: () => void,
+    initial?: { key: string }) {
+    const profile = await this.profile();
+    const key = initial?.key ?? profile?.key;
+    if (initial) {
+      if (!key) throw unavailable();
+      await this.checkBinding(operation, recording, key, signal);
+      await this.reserve(operation, recording, signal, true, { key });
+    }
+    let session = await this.originalSession(operation, recording);
+    const first = await this.readExistingOperation(operation, recording, signal);
+    if (first.state !== "RESERVED") return first;
+    if (!key) throw unavailable();
+    this.requireUploadFields(session, operation);
+    await this.checkBinding(operation, recording, key, signal, session);
+    const digest = await hash();
+    await this.checkBinding(operation, recording, key, signal, session);
+    if (session.uploadExpiresAt * 1000 <= Date.now() + 5000) {
+      session = await this.reserve(operation, recording, signal, false, { key, session });
+      if (session.state !== "RESERVED") return this.readExistingOperation(operation, recording, signal);
+    }
+    if (this.deviceVoice) {
+      await this.store.setItemAsync(this.sessionKey(recording, operation) + ".voice-source",
+        [operation.accountScope, session.sessionId, digest].join("/")).catch(() => {});
+    }
+    // Hashing or renewing authority can take long enough for another
+    // submission to finish. Only the last authoritative read can permit POST.
+    await this.checkBinding(operation, recording, key, signal, session);
+    const scope = await this.identity(key, signal).catch(error => {
+      if (error instanceof ProServiceError && error.code === 'authorization') throw unavailable();
+      throw error;
+    });
+    if (scope !== operation.accountScope) throw unavailable();
+    const latest = await this.readExistingOperation(operation, recording, signal);
+    if (latest.state !== "RESERVED") return latest;
+    await this.checkBinding(operation, recording, key, signal, session);
+    this.requireUploadFields(session, operation);
+    if (session.uploadExpiresAt * 1000 <= Date.now() + 5000 ||
+        session.controlExpiresAt * 1000 <= Date.now() + 5000 || file.size !== operation.sourceBytes)
+      throw unavailable();
+    signal?.throwIfAborted();
+    onTransfer?.();
+    await this.uploadFile(this.path(session) + "/upload", file, {
+      Authorization: `Bearer ${session.uploadCapability}`, "Content-Type": "audio/mp4",
+      "Content-Length": String(file.size), "X-Content-SHA256": digest,
+    }, signal);
+    return this.readExistingOperation(operation, recording, signal);
+  }
+
   async upload(
     operation: ProOperation,
     recording: string,
@@ -490,9 +619,19 @@ export class ProClient {
     hash: () => Promise<string>,
     signal?: AbortSignal,
     onTransfer?: () => void,
+    initial?: { key: string },
   ) {
     if (file.size !== operation.sourceBytes || file.size > PRO_SOURCE_LIMIT)
       throw new Error("This source exceeds 512 MiB or has changed.");
+    if (this.androidStaging && operation.identifySpeakers) {
+      if (ProClient.speakerTransfers.has(recording)) throw unavailable();
+      ProClient.speakerTransfers.add(recording);
+      try {
+        return await this.sendSpeakerAudio(operation, recording, file, hash, signal, onTransfer, initial);
+      } finally {
+        ProClient.speakerTransfers.delete(recording);
+      }
+    }
     let observation;
     try {
       observation = await this.observed(operation, recording, signal);

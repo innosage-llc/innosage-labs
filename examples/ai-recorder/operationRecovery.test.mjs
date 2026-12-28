@@ -428,7 +428,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     { stage: 'before-transfer' },
     { stage: 'after-transfer' },
     { stage: 'before-transfer', previous: 'RESERVED' },
-    { stage: 'speaker-denied' }, { stage: 'speaker-after-transfer' }, { stage: 'speaker-resumed', previous: 'RESERVED' },
+    { stage: 'speaker-denied' }, { stage: 'speaker-write-failure' }, { stage: 'speaker-after-transfer' }, { stage: 'speaker-resumed', previous: 'RESERVED' },
+    { stage: 'speaker-stale', previous: 'RESERVED' },
   ];
   for (const { stage, previous } of cases) {
     const saved = [];
@@ -436,8 +437,9 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     let statusUnknown;
     let job = previous ? { state: previous } : undefined;
     let message;
-    const prior = previous ? { lane: 'pro', id: 'original-operation' } : undefined;
+    const prior = previous ? { lane: 'pro', id: 'original-operation', identifySpeakers:stage==='speaker-stale' } : undefined;
     const dependencies = {
+      android:true,service:'staging',
       connecting: false, publicStore: false, stagingInterviewBridge: false, supportsPro: true, usePro: true, serviceReady: true,
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
@@ -451,7 +453,10 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
         identity: async () => { if (stage === 'identity') throw denied; return 'a'.repeat(64); },
       },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
-      SecureStore: { setItemAsync: async (_key, value) => { saved.push(JSON.parse(value)); } },
+      SecureStore: { getItemAsync: async () => JSON.stringify(saved.at(-1)), setItemAsync: async (_key, value) => {
+        if (stage === 'speaker-write-failure' && saved.length) throw new Error('Storage full');
+        saved.push(JSON.parse(value));
+      } },
       request: async (_free, upload, _signal, paid, onTransfer) => {
         assert.equal(upload, dependencies.recording);
         assert.equal(paid.id, saved.at(-1).id);
@@ -466,7 +471,10 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       setMessage: value => { message = value; },
       KnownServiceFailure, ProServiceError, NoTranscribedSpeech, deniedSpeakerSetup, SpeakerReservationDenied, forgetProNoSpeech: async () => {},
       speakerUnavailable: e => e instanceof SpeakerReservationDenied,
-      assertSavedProBinding: async op => assert.equal(op.id, saved.at(-1).id),
+      assertSavedProBinding: async op => {
+        if (stage === 'speaker-stale') throw new ProServiceError('Stale request', 'recovery_unavailable');
+        assert.equal(op.id, saved.at(-1).id);
+      },
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + body + ')')(...Object.values(dependencies));
     await submit();
@@ -481,6 +489,10 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       new Function('committed','paid','setJob','setMessage',restore)(false,saved[1],dependencies.setJob,dependencies.setMessage);
       assert.equal(job.state,'FAILED');
       assert.match(message,/No audio was sent/);
+    } else if (stage === 'speaker-stale') {
+      assert.equal(saved.length,0);
+      assert.equal(statusUnknown,true);
+      assert.notEqual(job.state,'FAILED');
     } else if (stage.startsWith('speaker-')) {
       assert.equal(statusUnknown,true);
       assert.equal(saved.length,1);
@@ -668,6 +680,7 @@ test('Android saved recording stop handler keeps same operation on races and amb
       job:{state:'QUEUED',handoffUnconfirmed:true},submission:{current:null},manualStatusCheck:{current:false},
       canAccessRecording:()=>true,assertRecordingAvailable:()=>{},statusRead:{current:{controller:stalePoll}},
       setStopping:v=>stopping=v,setBusy:v=>busy=v,setMessage:()=>{},setStatusUnknown:v=>unknown=v,
+      runRecordingSubmit:async (_key,_id,action)=>{await action();return true;},assertSavedProBinding:async()=>{},
       SecureStore:{getItemAsync:async()=>JSON.stringify(scenario==='changed'?{...paid,id:'other'}:paid)},
       operationKey:'synthetic',recording:{name:'synthetic.m4a'},readOperationWithDeadline,
       committedResult:async()=>scenario==='local'?{state:'COMPLETED'}:undefined,showCompletion:async r=>shown=r,
@@ -764,14 +777,14 @@ test('Android setup confirmation rechecks storage, local size, lifetime and dupl
     const lifetime = new AbortController();
     const paid = {id:'saved', identifySpeakers:true, sourceBytes:60_000_000};
     const calls = [];
-    let confirm, unknown = true;
+    let confirm, unknown = true, missing = paid.id;
     const deps = {
       android:true, service:'staging', sameOperationRecovery:true, restoreLifetime:{current:lifetime},
       missingSetup:paid.id, paidOperation:paid, statusUnknown:true, busy:false, manualStatusCheck:{current:false},
       canAccessRecording:()=>true, submission:{current:null}, assertRecordingAvailable(){},
       recording:{name:'synthetic.m4a', size:condition === 'changed' ? 123 : paid.sourceBytes},
       confirmRecorderAction:(_title,body,_action,callback)=>{assert.match(body,/No audio/); confirm=callback;},
-      setCheckingStatus(){},setMessage(){}, setRetryBlocked(){},setMissingSetup(){},
+      setCheckingStatus(){},setMessage(){}, setRetryBlocked(){},setMissingSetup(value){missing=value;},
       setStatusUnknown:value=>{unknown=value;}, operationKey:'entry', readOperationWithDeadline,
       runRecordingSubmit:async (_key,id,action)=>{assert.equal(id,paid.id);await action();return true;},
       committedResult:async()=>undefined, assertSavedProBinding:async op=>{
@@ -794,7 +807,28 @@ test('Android setup confirmation rechecks storage, local size, lifetime and dupl
     assert.deepEqual(calls, condition === 'confirmed' ? ['setup','RESERVED']
       : ['unavailable','denied'].includes(condition) ? ['setup'] : []);
     assert.equal(unknown, condition !== 'confirmed');
+    if(condition === 'unavailable') assert.equal(missing,undefined,'return to check-only after interrupted setup');
   }
+});
+
+test('native remounts cannot overlap or submit stale operations', async () => {
+  const source = await readFile(new URL('./recordingSubmit.ts',import.meta.url),'utf8');
+  let saved = JSON.stringify({id:'first'});
+  const store = {getItemAsync:async()=>saved};
+  const run = new Function('SecureStore', stripTypeScriptTypes(source.replace(/^import .*$/gm,'')
+    .replace('export async function', 'async function'))+';return runRecordingSubmit;')(store);
+  let release, calls=0;
+  const hold = new Promise(resolve=>{release=resolve;});
+  const first = run('entry','first',async()=>{calls++;await hold;});
+  assert.equal(await run('entry','first',async()=>{calls++;}),false);
+  release();
+  assert.equal(await first,true);
+  saved=JSON.stringify({id:'next'});
+  assert.equal(await run('entry','first',async()=>{calls++;}),false);
+  assert.equal(await run('entry',undefined,async()=>{calls++;}),false);
+  assert.equal(calls,1);
+  await assert.rejects(run('entry','next',async()=>{throw Error('interrupted');}));
+  assert.equal(await run('entry','next',async()=>{}),true);
 });
 
 test('a stale saved operation binding is rejected before a staging read or commit', async () => {

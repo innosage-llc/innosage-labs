@@ -309,7 +309,11 @@ When the phone has the original speaker request but no session receipt,
 **Resume setup** can reconnect or reserve that same request within its
 original time limit. Use the original Staging Pro account. Confirming setup
 sends no audio. If the service reports **Ready to upload**, a separate
-**Resume upload** action sends the audio. If the service has accepted it,
+**Resume upload** confirmation authorizes sending audio. Keep the original
+Pro key configured. After hashing and any permission renewal the app checks
+the original account, saved request, receipt and current service status
+again. A missing or changed permission stops the transfer. If setup was
+interrupted, check status before trying anything else. If the service has accepted it,
 follow progress on the same entry. If the request remains unverifiable or
 expires, preserve it for support. Avoid creating a copy or starting over.
 

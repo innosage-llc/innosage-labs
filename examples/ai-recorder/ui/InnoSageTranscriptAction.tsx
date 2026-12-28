@@ -282,7 +282,10 @@ export function InnoSageTranscriptAction({
           'Start a new transcription?',
           'This starts a separate transcription and sends a new copy of this audio. Your original stays on this device.',
           'Send audio and transcribe', onTranscribe, 'Keep recording',
-        ) : nativeDetail ? () => confirmRecorderAction('Transcribe audio?', audioConsent, 'Send audio and transcribe', onTranscribe) : onTranscribe} />
+        ) : Platform.OS === 'android' && canResumeUpload && identifySpeakers && usePro && !isProduction && !publicMode
+          ? () => confirmRecorderAction('Resume upload?', 'Send this audio to Staging Pro using the original request and its original account. Your recording stays on this device.',
+            'Send audio', onTranscribe)
+          : nativeDetail ? () => confirmRecorderAction('Transcribe audio?', audioConsent, 'Send audio and transcribe', onTranscribe) : onTranscribe} />
       ) : null}
       {onConfirmStop && serviceReady && handoffUnconfirmed && !statusUnknown && !busy && !retryingRecovery ? <ActionButton
         title="Stop this transcription" variant="text" disabled={checkingStatus} onPress={() => confirmRecorderAction(
