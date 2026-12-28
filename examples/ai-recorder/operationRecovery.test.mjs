@@ -467,6 +467,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     { stage: 'speaker-stale', previous: 'RESERVED' },
     { stage: 'speaker-first-authorization' }, { stage: 'speaker-auth-write-failure' },
     { stage: 'speaker-renewal-authorization' }, { stage: 'speaker-auth-cache' }, { stage: 'speaker-cache' },
+    { stage: 'speaker-recovered-cache' }, { stage: 'speaker-auth-recovered-cache' },
   ];
   for (const { stage, previous } of cases) {
     const saved = [];
@@ -488,6 +489,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       proClient: {
         workerURL: 'https://worker.test',
         profile: async () => stage === 'missing-profile' ? undefined : { key: 'synthetic', accountScope:'a'.repeat(64) },
+        savedRefusal: async () => stage.includes('recovered') ? stage.includes('auth') ? 'authorization' : 'speaker' : undefined,
         identity: async () => { if (stage === 'identity') throw denied; return 'a'.repeat(64); },
       },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
@@ -500,7 +502,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
         assert.equal(upload, dependencies.recording);
         assert.equal(paid.id, saved.at(-1).id);
         if (stage.endsWith('after-transfer')) onTransfer();
-        if (stage === 'speaker-first-authorization' || stage === 'speaker-auth-write-failure' || stage === 'speaker-auth-cache')
+        if (stage === 'speaker-first-authorization' || stage === 'speaker-auth-write-failure' || stage === 'speaker-auth-cache' ||
+            stage === 'speaker-auth-recovered-cache')
           throw new ProServiceError('Denied', 'first_reservation_denied');
         if (stage === 'speaker-renewal-authorization')
           throw new ProServiceError('Check status', 'recovery_unavailable');
@@ -538,6 +541,11 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       assert.equal(statusUnknown, false);
       assert.equal(job.state, 'FAILED');
       assert.deepEqual(saved[1], {...saved[0], authorizationDeniedBeforeUpload:true});
+    } else if (stage.endsWith('-recovered-cache')) {
+      assert.equal(statusUnknown, false);
+      assert.equal(proDenied, stage.includes('auth'));
+      assert.equal(job.state, 'FAILED');
+      assert.equal(saved.length, 2);
     } else if (stage.endsWith('-cache')) {
       assert.equal(statusUnknown,true);
       assert.equal(proDenied,false);

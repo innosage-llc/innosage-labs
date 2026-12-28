@@ -194,7 +194,7 @@ test('Android requires durable operation and latest control before dispatch, inc
     const commits = [];
     f.store.confirmSpeakerState = async keys => {
       const phase = ['operation', 'reservation', 'rotation'][f.state.reservations];
-      assert.deepEqual(keys, phase === 'operation' ? [pointer, permit] : [pointer, receipt]);
+      assert.deepEqual(keys, phase === 'operation' ? [pointer, permit] : [pointer, permit, receipt]);
       assert.ok(keys.every(k => f.values.has(k)));
       if (phase === 'rotation' && fault === 'rotation threw') throw new Error('disk unavailable');
       if (phase === fault) return false;

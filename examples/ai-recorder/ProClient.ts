@@ -329,11 +329,18 @@ export class ProClient {
       JSON.stringify(session),
     );
     if (expected) {
-      await this.checkpoint(["transcription." + recording, this.sessionKey(recording, operation)]);
+      // Keep checking all three slots on an eligible dispatch. An absent
+      // transfer proof cannot prevent a control-only receipt from being saved.
+      const permit = speakerSendKey(recording, operation.id);
+      let proof: string | null = null;
+      try { proof = await this.store.getItemAsync(permit); } catch { /* Control-only recovery. */ }
+      await this.checkpoint(["transcription." + recording, ...(proof === this.sendProof(operation) ? [permit] : []),
+        this.sessionKey(recording, operation)]);
       if (await this.store.getItemAsync(this.sessionKey(recording, operation)) !== JSON.stringify(session))
         throw unavailable();
       this.rejectedControls.delete(this.sessionKey(recording, operation));
       signal?.throwIfAborted();
+      if (proof !== this.sendProof(operation)) throw unavailable();
     }
     return session;
   }
