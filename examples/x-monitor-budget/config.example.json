@@ -15,6 +15,7 @@
   "max_output": {"luna": 160, "astra": 512},
   "allow_api": false,
   "allow_native_review": false,
+  "native_review_model": "luna_high",
   "native_reserve": {"input": 16000, "output": 1024},
   "allow_selection": false,
   "handled": [],

@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from decisions import Adapter, BJ, LABELS, compact, event, shortlist, story
-from native_review import Native
+from native_review import Native, PROFILES
 from sources import HANDLE, Post, Public, Stop, candidates, embedded_text, ident, posted, require, window
 
 LIMITS = {"requests", "input", "output", "calls", "astra"}
@@ -22,6 +22,13 @@ MAX = {"first_minutes": 1440, "overlap_minutes": 1440, "pages": 6,
 def canonical(link):
     handle, sid = ident(link)
     return f"https://x.com/{handle}/status/{sid}"
+
+
+def channel_receipt(c):
+    receipt = c.get("receipt", {})
+    return (isinstance(receipt, dict) and isinstance(receipt.get("place"), str)
+            and re.fullmatch(r"slack:T[A-Z0-9]+:C[A-Z0-9]+", receipt["place"])
+            and receipt.get("approved_channel") == receipt["place"])
 
 
 def check_config(c):
@@ -36,11 +43,27 @@ def check_config(c):
             all(16 <= n <= 2048 for n in c["max_output"].values()), "bad_limits")
     require(type(c["allow_api"]) is bool and type(c["allow_selection"]) is bool, "bad_config")
     c.setdefault("allow_native_review", False)
+    c.setdefault("native_review_model", "astra_low")
+    require(isinstance(c["native_review_model"], str) and c["native_review_model"] in PROFILES, "bad_review_profile")
     reserve = c.setdefault("native_reserve", {"input": 16000, "output": 1024})
     require(type(c["allow_native_review"]) is bool and set(reserve) == {"input", "output"}
             and type(reserve["input"]) is int and 12000 <= reserve["input"] <= 100000
             and type(reserve["output"]) is int and 512 <= reserve["output"] <= 4096, "bad_limits")
     accounts = c["accounts"]
+    if "receipt" in c:
+        receipt = c["receipt"]
+        require(isinstance(receipt, dict) and isinstance(receipt.get("place"), str)
+                and isinstance(receipt.get("app"), str) and bool(receipt["app"])
+                and isinstance(receipt.get("automation"), str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", receipt["automation"]),
+                "bad_destination")
+        # A C-channel is never inferred from a destination alone. Bind exactly
+        # one explicit approved channel; legacy DM settings stay intact.
+        if ("approved_channel" in receipt or not re.fullmatch(
+                r"slack:T[A-Z0-9]+:D[A-Z0-9]+", receipt["place"])):
+            require(channel_receipt(c) and set(receipt) == {"automation","place","app","approved_channel"}
+                    and len(accounts) == 2 and c["native_review_model"] == "luna_high"
+                    and not c["allow_api"] and not c["allow_selection"], "bad_channel_binding")
     require(1 <= len(accounts) <= 4 and
             len({a["handle"] for a in accounts}) == len(accounts), "bad_config")
     for a in accounts:
@@ -289,15 +312,23 @@ def classify(c, state, now, ledger, progress, api, model):
     links = [f"https://x.com/{a['handle']}/status/{windows[a['handle']]['latest']}"
              for a in c["accounts"]]
     lines.extend(f"{a['topic']} {link}" for a, link in zip(c["accounts"], links))
+    key = secrets.token_hex(12)
     for e in relevant:
         if "question" in e:
             lines.append(e["question"])
+        elif channel_receipt(c):
+            _, sid = ident(e["url"])
+            authored = datetime.fromtimestamp(posted(sid), BJ).strftime("%m-%d %H:%M")
+            lines.append(f'{e["topic"]} · {LABELS[e["kind"]]} · {authored} {e["url"]}')
         elif e["url"] not in links:
             lines.append(LABELS[e["kind"]] + " " + e["url"])
+    if channel_receipt(c):
+        # Exact occurrence identity for channel readback; never a credential.
+        lines.append(f"[X-monitor slot={slot(now)} key={key}]")
     message = "\n".join(lines)
     require(len(message) < 2200, "report_limit")
     report = dict(packet, status=status, first=start, latest=links, events=relevant, deferred=len(queue))
-    return {"at": now, "key": secrets.token_hex(12), "claimed": False,
+    return {"at": now, "key": key, "claimed": False,
             "message": message, "report": report, "windows": windows,
             "asked": sorted(asked), "covered_until": covered, "deferred": queue}
 

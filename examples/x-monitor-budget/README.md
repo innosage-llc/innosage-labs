@@ -1,8 +1,8 @@
 # A one-shot X monitor with a token budget
 
-[中文实验教程](README.zh-CN.md) · [Installation, receipts and measurement](OPERATIONS.md)
+[中文实验教程](README.zh-CN.md) · [Installation, receipts and measurement](OPERATIONS.md) · [Luna High channel guide](CHANNEL-LUNA.md)
 
-Check a few public accounts every quarter hour without asking an agent to read their entire timelines. This example verifies the latest posts, remembers what the recipient actually received, and gives the models a small classification task. A separate scheduler and receiver decide when to run and where to send the result.
+Check a few public accounts every quarter hour without asking an agent to read their entire timelines. This example verifies the latest posts, remembers what the recipient actually received, and gives the models a small classification task. A separate scheduler and receiver decide when to run and where to send the result. No live channel or model-run acceptance is implied by the offline examples.
 
 ## Try it offline
 
@@ -13,6 +13,7 @@ python3 -B monitor.py demo --native
 python3 -B study.py compare
 python3 -B study.py replay --native
 python3 -B study.py replay --native --daily-input 300
+python3 -B study.py replay --native --review-model luna_high
 python3 -B -m unittest -v
 ```
 
@@ -22,9 +23,9 @@ The demo runs a first check, an unchanged check, an unrelated post, a reset with
 
 ## One command inside an existing agent
 
-With the [private configuration and checkpoint](OPERATIONS.md) in place, the existing scheduled GPT-6-Luna low agent calls `monitor_once native` once. It classifies the exit and returns the exact result or `NO_REPLY`. Only the host delivers a message. No API key is required. Routine checks make zero additional model calls.
+With the [private configuration and checkpoint](OPERATIONS.md), one scheduled GPT-6-Luna agent calls the helper exactly once and returns its exact result or NO_REPLY. The outer agent is a narrow delivery operator, not a source crawler. Quiet checks make zero nested model calls.
 
-For a new plausible signal, [native_review.py](native_review.py) can invoke the signed-in Codex CLI once with GPT-6.3-Astra low. Enable this explicitly. The script caps launches and packet bytes and reserves a review allowance before launch. Codex's own context, retries and generated token count cannot be hard-capped here. Measure the outer agent separately. [Operations](OPERATIONS.md#what-is-bounded) explains how failed, oversized or unmetered reviews stop further work.
+For verified new or deferred signals, explicitly enable the native structured reviewer with native_review_model: "luna_high" and allow_native_review: true. It invokes the signed-in Codex CLI once with GPT-6-Luna High on compact verified author text, returns a fixed classification, and cannot select a reply or publish. An explicitly selected legacy astra_low profile is available only for the original DM workflow; never fall back to Astra or a paid API. Disabled or exhausted reviews produce deferred evidence, not a quiet result. [Luna High channel guide](CHANNEL-LUNA.md) covers the new exact channel binding, limits, and verification prerequisites. Existing DM pending claims remain bound to their original destination.
 
 ## Follow one check
 
@@ -57,6 +58,6 @@ This bounded HTTPS probe emits counts only. It cannot call a model, send message
 
 ## Evidence and limits
 
-Offline unit and CLI tests cover parsing, pagination, late posts, failed delivery, restart, retry limits, model routing, reply conflicts and receipt matching. A limited public smoke check verified both latest posts in four GETs. A separate sample of three visible replies yielded one direct reply verified by both sources. One isolated signed-in synthetic Astra review completed with no tool events. The private readback and delivery tests use synthetic fixtures. No live scheduled integration or measured 24-hour result is claimed.
+Offline unit and CLI tests cover parsing, pagination, late posts, failed delivery, restart, retry limits, model routing, reply conflicts and receipt matching. A limited public smoke check verified both latest posts in four GETs. A separate sample of three visible replies yielded one direct reply verified by both sources. One isolated signed-in synthetic Astra review completed with no tool events. The private readback and delivery tests use synthetic fixtures. No live scheduled channel integration, actual Luna High classification, or measured 24-hour result is claimed.
 
 Public pages are incomplete snapshots. A fresh HTTP date cannot prove upstream completeness. A deleted anchor, a missing cursor, changing markup, a truncated long post, or different rendered links can stop a check. A post that appears later than the overlap, language outside your term list or a mistaken model decision can be missed. A capped sample may have no suitable replies. Review skipped slots and tune coverage against independent observations. Never bypass a block. See [operations](OPERATIONS.md) before relying on a schedule.
