@@ -15,7 +15,7 @@ from .credentials import CredentialManager
 from .hosted import Registry, SLOTS, Target, digest
 from .hosted_worker import Worker
 from .test_recovery import final
-from .test_server import job
+from .test_server import job, upload
 
 
 def child(state, bootstrap, result):
@@ -28,7 +28,76 @@ def child(state, bootstrap, result):
         worker.run_until_stopped()
 
 
+def interruptible_child(state, bootstrap, result, started, port=0):
+    def review(**params):
+        # Simulate successful entry into the provider-send permission guard
+        # without sending anything outside this process.
+        with params["guard"]():
+            pass
+        started.set()
+        time.sleep(60)
+        return final(**params)
+    with Worker(state, "127.0.0.1", port, "127.0.0.1", bootstrap, reviewer=review) as worker:
+        pem=x509.load_pem_x509_certificate((state/"identity.pem").read_bytes())
+        result.send((worker.server_address[1],worker.pin,pem.public_bytes(serialization.Encoding.PEM)))
+        result.close()
+        worker.run_until_stopped()
+
+
 class ProcessBoundary(unittest.TestCase):
+    def test_worker_killed_after_cancel_retains_private_dispatch_marker(self):
+        from .hosted import CONSENT
+        with ExitStack() as stack:
+            root=Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            token="a"*43
+            secret=root/"bootstrap"
+            secret.write_text(token)
+            secret.chmod(0o600)
+            context=multiprocessing.get_context("spawn")
+            def boot(port=0):
+                receiver,sender=context.Pipe(duplex=False)
+                started=context.Event()
+                p=context.Process(target=interruptible_child,args=(
+                    root/"state",digest(token),sender,started,port))
+                p.start()
+                sender.close()
+                def stop():
+                    if p.is_alive():
+                        p.kill()
+                    p.join(5)
+                    p.close()
+                stack.callback(stop)
+                self.assertTrue(receiver.poll(5))
+                actual_port,pin,cert=receiver.recv()
+                receiver.close()
+                return p,started,actual_port,pin,cert
+            p,started,port,pin,cert=boot()
+            pem=root/"public.pem"
+            pem.write_bytes(cert)
+            target=Target("127.0.0.1",port,pin,pem,secret)
+            owner=target.call("POST","/internal/claim",token,{})["token"]
+            body=job(count=1)
+            path="/v2/jobs/"+body["id"]
+            snapshot=target.call("POST","/v2/jobs",owner,body,CONSENT)
+            target.call("POST",path+"/evidence",owner,upload(snapshot["requests"][0]),CONSENT)
+            self.assertTrue(started.wait(3))
+            target.call("POST",path+"/action",owner,{"action":"cancel"})
+            state=target.call("GET","/internal/dispatch-state",token)
+            self.assertTrue(state["inFlight"])
+            self.assertFalse(state["meteringHold"])
+            p.kill()
+            p.join(5)
+            self.assertFalse(p.is_alive())
+            _,_,new_port,new_pin,_=boot(port)
+            self.assertEqual((new_port,new_pin),(port,pin))
+            state=target.call("GET","/internal/dispatch-state",token)
+            self.assertEqual(state,dict(totalCents=110,reservedOrSpentMicros=540000,
+                                        meteringHold=True,overCap=False,inFlight=True))
+            self.assertEqual(target.call("GET","/v2/budget",owner)["remainingCents"],0)
+            target.call("GET",path,owner)
+            target.call("DELETE",path,owner)
+            self.assertEqual(target.call("GET","/internal/dispatch-state",token),state)
+
     def test_three_dedicated_worker_processes(self):
         with ExitStack() as stack:
             root=Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()

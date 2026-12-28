@@ -18,7 +18,7 @@ import threading
 import time
 
 from .hosted_worker import LIMIT, secret_file
-from .protocol import MAX_BODY, Error, decode_body, fields, require
+from .protocol import MAX_BODY, Error, decode_body, fields, require, validate_action
 from .server import Handler, HOSTS
 from .storage import private_state
 
@@ -46,6 +46,29 @@ def allowed(method, path):
     match = re.fullmatch(r"/v[12]/jobs/[0-9a-fA-F-]{36}(?:/(action|evidence|export))?", path)
     return bool(match and method in {None: {"GET", "DELETE"}, "action": {"POST"},
                                     "evidence": {"POST"}, "export": {"GET"}}[match[1]])
+
+
+def paid_route(method, path, body):
+    """The worker's exact action validator decides which actions cannot dispatch.
+
+    Unknown/new work commands are never automatically classified as nonpaid.
+    Creation cannot immediately send, but admission to a new review is guarded.
+    """
+    if method != "POST":
+        return False
+    if path in ("/v1/jobs", "/v2/jobs") or path.endswith("/evidence"):
+        return True
+    if path.endswith("/action"):
+        name = validate_action(body)
+        return not (name in ("cancel", "finish", "lock", "unlock", "keep", "exclude", "replace")
+                    or name == "audio" and body["enabled"] is False)
+    # Only these explicit non-review settings routes are safe. A newly added
+    # POST route is guarded by default until its semantics are independently read.
+    return path not in ("/v3/credentials", "/v3/funding")
+
+
+class WorkerRejected(Error):
+    """Explicit worker HTTP rejection before work admission."""
 
 
 @dataclass(frozen=True)
@@ -85,7 +108,8 @@ class Target:
     def call(self, method, path, token, body=None, consent=None, settings=False):
         trust = ssl.create_default_context(cafile=str(self.certificate))
         trust.minimum_version = ssl.TLSVersion.TLSv1_2
-        link = http.client.HTTPSConnection(self.host, self.port, context=trust, timeout=10)
+        timeout = 2 if path == "/internal/dispatch-state" else 10
+        link = http.client.HTTPSConnection(self.host, self.port, context=trust, timeout=timeout)
         try:
             link.connect()
             require(hashlib.sha256(link.sock.getpeercert(True)).hexdigest() == self.pin, 503)
@@ -103,7 +127,9 @@ class Target:
             response = link.getresponse()
             if response.status != 200:
                 code = response.status
-                raise Error(code if code in (400,401,403,404,409,410,413,422,429,503) else 503)
+                if code in (400,401,403,404,409,410,413,422,429):
+                    raise WorkerRejected(code)
+                raise Error(503)
             require(response.headers.get_content_type() == "application/json", 503)
             data = response.read(MAX_REPLY + 1)
             require(len(data) <= MAX_REPLY, 503)
@@ -120,6 +146,7 @@ class Registry:
             raise ValueError("distinct worker trust required")
         self.state, self.targets, self.clock = state, targets, clock
         self.lock = threading.Lock()
+        self.dispatch_lock = threading.Lock()
         self.ownership = private_state(state)
         self.ownership.__enter__()
         try:
@@ -149,6 +176,10 @@ class Registry:
                         require(type(item["expires"]) is int and clock() < item["expires"] <= clock() + 86400)
                         self.db.execute("INSERT INTO slots VALUES(?,?,?,?,0,NULL)",
                                         (slot, targets[slot].binding(), item["digest"], item["expires"]))
+            with self.db:
+                self.db.execute("CREATE TABLE IF NOT EXISTS dispatch_pending "
+                                "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                                "slot TEXT NOT NULL, path TEXT NOT NULL, job TEXT, started INTEGER NOT NULL)")
             rows = self.db.execute("SELECT slot,binding FROM slots").fetchall()
             if dict(rows) != {slot: t.binding() for slot,t in targets.items()}:
                 raise ValueError("immutable slot bindings changed")
@@ -186,19 +217,78 @@ class Registry:
         require(row,401)
         return self.targets[row[0]]
 
-    def budget(self):
-        parts = {slot: self.targets[slot].call("GET", "/internal/budget", self.targets[slot].bootstrap())
+    def _budgets(self, dispatch=False):
+        path = "/internal/dispatch-state" if dispatch else "/internal/budget"
+        parts = {slot: self.targets[slot].call("GET", path, self.targets[slot].bootstrap())
                  for slot in SLOTS}
         for item in parts.values():
-            fields(item, "totalCents", "reservedOrSpentMicros", "meteringHold", "overCap")
+            fields(item, "totalCents", "reservedOrSpentMicros", "meteringHold", "overCap",
+                   *(("inFlight",) if dispatch else ()))
             require(type(item["totalCents"]) is int and item["totalCents"] == LIMIT
                     and type(item["reservedOrSpentMicros"]) is int and item["reservedOrSpentMicros"] >= 0
                     and type(item["meteringHold"]) is bool and type(item["overCap"]) is bool
-                    and item["overCap"] == (item["reservedOrSpentMicros"] > LIMIT * 10000), 503)
+                    and item["overCap"] == (item["reservedOrSpentMicros"] > LIMIT * 10000)
+                    and (not dispatch or type(item["inFlight"]) is bool), 503)
         total = sum(p["reservedOrSpentMicros"] for p in parts.values())
         over = total > 3 * LIMIT * 10000 or any(p["overCap"] for p in parts.values())
         return {"totalCents": 3 * LIMIT, "reservedOrSpentMicros": total, "overCap": over,
                 "meteringHold": over or any(p["meteringHold"] for p in parts.values()), "workers": parts}
+
+    def budget(self):
+        return self._budgets()
+
+    def dispatch_status(self):
+        """Stopped-gateway operator audit only; never clear an ambiguous latch."""
+        with self.dispatch_lock:
+            with self.lock:
+                pending = self.db.execute("SELECT slot,path,job,started FROM dispatch_pending").fetchone()
+            receipt = dict(zip(("slot", "path", "job", "started"), pending)) if pending else None
+            report = {"pendingDispatch": bool(pending), "pendingReceipt": receipt}
+            try:
+                return self._budgets(dispatch=True) | report | {"workerStateKnown": True}
+            except Exception:
+                return report | {"workerStateKnown": False}
+
+    def dispatch(self, target, method, path, token, body, consent, settings):
+        # No worker may start another paid turn before the preceding turn is
+        # settled, even if a cancellation has already removed the active job.
+        # Pending is durable BEFORE network IO; unknown admission never retries.
+        if not self.dispatch_lock.acquire(blocking=False):
+            raise Error(503)
+        try:
+            with self.lock:
+                require(not self.db.execute("SELECT 1 FROM dispatch_pending").fetchone(), 503)
+            started = time.monotonic()
+            try:
+                report = self._budgets(dispatch=True)
+            except Exception:
+                raise Error(503) from None
+            require(time.monotonic() - started < 6 and not report["meteringHold"] and not any(
+                    worker["inFlight"] for worker in report["workers"].values()), 503)
+            slot, = [name for name, worker in self.targets.items() if worker is target]
+            # Store an opaque job identifier and route only (no token, body,
+            # prompt, image or key) for explicit operator reconciliation.
+            match = re.fullmatch(r"/v[12]/jobs/([0-9a-fA-F-]{36})(?:/(?:action|evidence))?", path)
+            job = match[1] if match else body.get("id")
+            job = job if type(job) is str and re.fullmatch(r"[0-9a-fA-F-]{36}", job) else None
+            with self.lock, self.db:
+                self.db.execute("INSERT INTO dispatch_pending VALUES(1,?,?,?,?)",
+                                (slot, path, job, int(self.clock())))
+            try:
+                result = target.call(method, path, token, body, consent, settings)
+            except WorkerRejected:
+                # Auth/validation/limit rejection did not commit an admission.
+                with self.lock, self.db:
+                    self.db.execute("DELETE FROM dispatch_pending")
+                raise
+            except Exception:
+                # Request may have committed; preserve the latch across restart.
+                raise Error(503) from None
+            with self.lock, self.db:
+                self.db.execute("DELETE FROM dispatch_pending")
+            return result
+        finally:
+            self.dispatch_lock.release()
 
 
 def inventory(state, authority, targets):
@@ -257,8 +347,12 @@ class GatewayHandler(Handler):
         proofs = self.headers.get_all("X-Curator-Consent",[])
         audits = self.headers.get_all("X-Curator-Settings",[])
         require(proofs in ([],[CONSENT]) and audits in ([],["1"]),403)
-        return target.call(self.command,self.path,token,self._body(), proofs[0] if proofs else None,
-                           audits == ["1"])
+        body = self._body()
+        consent = proofs[0] if proofs else None
+        settings = audits == ["1"]
+        if paid_route(self.command, self.path, body):
+            return self.server.registry.dispatch(target, self.command, self.path, token, body, consent, settings)
+        return target.call(self.command, self.path, token, body, consent, settings)
 
 
 class Gateway(socketserver.ThreadingTCPServer):
@@ -296,7 +390,7 @@ class Gateway(socketserver.ThreadingTCPServer):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("initialize","serve","budget","inventory"))
+    parser.add_argument("command", choices=("initialize","serve","budget","inventory","dispatch-status"))
     parser.add_argument("--config",type=Path,required=True)
     parser.add_argument("--invites",type=Path)
     args=parser.parse_args()
@@ -321,6 +415,8 @@ def main():
                 gateway.serve_forever()
         elif args.command=="budget":
             print(json.dumps(registry.budget()))
+        elif args.command=="dispatch-status":
+            print(json.dumps(registry.dispatch_status()))
 
 
 if __name__=="__main__":

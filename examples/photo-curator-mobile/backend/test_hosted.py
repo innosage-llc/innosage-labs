@@ -13,7 +13,7 @@ from unittest.mock import patch
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-from .hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest, inventory
+from .hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest, inventory, paid_route
 from .hosted_worker import Worker
 from .test_recovery import final
 from .test_server import job, upload
@@ -145,7 +145,7 @@ class Hosted(unittest.TestCase):
 
     def test_route_boundary_rejects_unapproved_inputs(self):
         token=self.claim("a")
-        for path in ("/v1/pair","/internal/claim","/internal/budget","/health","/v3/service?tenant=b"):
+        for path in ("/v1/pair","/internal/claim","/internal/budget","/internal/dispatch-state","/health","/v3/service?tenant=b"):
             self.call("GET",path,token=token,status=400 if "?" in path else 404)
         self.call("GET","/v2/budget",token="z"*43,status=401)
         self.call("GET","/v2/budget",token=token,status=400,headers={"Host":"evil.test"})
@@ -153,7 +153,7 @@ class Hosted(unittest.TestCase):
                   headers={"X-Curator-Consent":"unexpected"})
         self.call("GET","/v2/budget",token=token,status=400,headers={"Origin":"https://evil.test"})
 
-    def test_actual_review_reservation_concurrent_three_workers(self):
+    def test_actual_review_reservation_three_workers(self):
         tokens = {slot:self.claim(slot) for slot in SLOTS}
         def unavailable(**_):
             raise RuntimeError("synthetic uncertain provider outcome")
@@ -172,10 +172,122 @@ class Hosted(unittest.TestCase):
                     time.sleep(.01)
                     state = self.call("GET",path,token=tokens[slot])
                 self.assertNotEqual(state["status"],"reviewing")
+                for _ in range(100):
+                    if not self.workers[slot].ledger.private_dispatch_state()["inFlight"]:
+                        break
+                    time.sleep(.01)
+                self.assertFalse(self.workers[slot].ledger.private_dispatch_state()["inFlight"])
             self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429)
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(review,SLOTS))
+        for slot in SLOTS:
+            review(slot)
         self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],3240000)
+
+    def test_cohort_blocks_concurrent_paid_and_cancelled_inflight_then_anomaly(self):
+        tokens = {slot:self.claim(slot) for slot in SLOTS}
+        jobs = {}
+        for slot in SLOTS:
+            body = job(count=1)
+            path = "/v2/jobs/"+body["id"]
+            state = self.call("POST", "/v2/jobs", body, tokens[slot])
+            jobs[slot] = (path, state)
+        started, release = threading.Event(), threading.Event()
+        calls = []
+        def anomalous(**params):
+            with params["guard"]():
+                calls.append("a")
+            started.set()
+            self.assertTrue(release.wait(5))
+            result = final(**params)
+            result["usage"]["usd"] = .65
+            return result
+        def blocked(**params):
+            calls.append("unexpected")
+            return final(**params)
+        self.workers["a"].ledger.review = anomalous
+        for slot in ("b", "c"):
+            self.workers[slot].ledger.review = blocked
+        path, state = jobs["a"]
+        try:
+            self.call("POST",path+"/evidence",upload(state["requests"][0]),tokens["a"])
+            self.assertTrue(started.wait(3))
+            def attempt(slot):
+                p, snapshot = jobs[slot]
+                self.call("POST",p+"/evidence",upload(snapshot["requests"][0]),tokens[slot],status=503)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(attempt, ("b", "c")))
+            self.call("POST",path+"/action",{"action":"cancel"},tokens["a"])
+            self.assertTrue(self.workers["a"].ledger.private_dispatch_state()["inFlight"])
+            attempt("b")
+        finally:
+            release.set()
+        for _ in range(100):
+            if not self.workers["a"].ledger.private_dispatch_state()["inFlight"]:
+                break
+            time.sleep(.01)
+        self.assertFalse(self.workers["a"].ledger.private_dispatch_state()["inFlight"])
+        self.assertTrue(self.registry.budget()["meteringHold"])
+        self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],650000)
+        self.assertEqual(calls, ["a"])
+        self.stop_gateway()
+        self.start_gateway()
+        attempt("b")
+        self.call("GET",jobs["b"][0],token=tokens["b"])
+        self.call("POST",jobs["b"][0]+"/action",{"action":"cancel"},tokens["b"])
+        self.call("DELETE",jobs["c"][0],token=tokens["c"])
+        self.call("DELETE","/v1/device",token=tokens["c"])
+
+    def test_unknown_state_prevents_dispatch_and_lost_response_latches(self):
+        a,b = self.claim("a"),self.claim("b")
+        original = Target.call
+        forwarded = []
+        def unknown(target, method, path, *args, **kwargs):
+            if path == "/internal/dispatch-state" and target is self.targets["c"]:
+                raise OSError("synthetic offline worker")
+            if path == "/v2/jobs":
+                forwarded.append(path)
+            return original(target,method,path,*args,**kwargs)
+        with patch.object(Target, "call", unknown):
+            self.call("POST","/v2/jobs",job(count=1),a,status=503)
+        self.assertEqual(forwarded, [])
+        self.assertFalse(self.registry.dispatch_status()["pendingDispatch"])
+        body = job(count=1)
+        path = "/v2/jobs/"+body["id"]
+        def lost(target, method, route, *args, **kwargs):
+            value = original(target,method,route,*args,**kwargs)
+            if route == "/v2/jobs":
+                raise OSError("synthetic lost response after worker committed")
+            return value
+        with patch.object(Target,"call",lost):
+            self.call("POST","/v2/jobs",body,a,status=503)
+        self.call("GET",path,token=a)
+        receipt = self.registry.dispatch_status()
+        self.assertTrue(receipt["pendingDispatch"])
+        self.assertEqual(receipt["pendingReceipt"], dict(slot="a",path="/v2/jobs",job=body["id"],started=self.now))
+        self.assertNotIn(a,json.dumps(receipt))
+        self.stop_gateway()
+        self.start_gateway()
+        self.call("POST","/v2/jobs",job(count=1),b,status=503)
+        self.call("DELETE",path,token=a)
+        self.assertEqual(self.registry.dispatch_status()["pendingReceipt"],receipt["pendingReceipt"])
+        self.assertTrue(self.registry.dispatch_status()["pendingDispatch"])
+
+    def test_known_worker_rejection_does_not_latch_and_actions_cannot_disguise_work(self):
+        a = self.claim("a")
+        self.call("POST","/v2/jobs",{},a,status=400)
+        self.assertFalse(self.registry.dispatch_status()["pendingDispatch"])
+        body=job(count=1)
+        path="/v2/jobs/"+body["id"]
+        self.call("POST","/v2/jobs",body,a)
+        self.assertTrue(paid_route("POST",path+"/action",{"action":"retry","revision":0}))
+        self.assertTrue(paid_route("POST",path+"/action",{"action":"audio","enabled":True}))
+        self.assertFalse(paid_route("POST",path+"/action",{"action":"audio","enabled":False}))
+        with self.workers["c"].ledger.lock,self.workers["c"].ledger.db:
+            self.workers["c"].ledger.db.execute("INSERT INTO metering_hold VALUES(1)")
+        self.call("POST",path+"/action",{"action":"cancel","instruction":"disguised"},a,status=400)
+        self.call("POST",path+"/action",{"action":"audio","enabled":1},a,status=400)
+        self.call("POST",path+"/action",{"action":"audio","enabled":True},a,status=503)
+        self.call("POST",path+"/action",{"action":"cancel"},a)
+        self.call("GET",path+"/export",token=a)
 
     def test_persistent_spend_partition_and_restart(self):
         tokens={slot:self.claim(slot) for slot in SLOTS}

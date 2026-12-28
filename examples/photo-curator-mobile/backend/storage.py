@@ -132,6 +132,8 @@ class Ledger:
                 raise
         self.queue = queue.SimpleQueue()
         self.closing = False
+        self.dispatching = False
+        self.hosted_dispatch = False
         self.sweep(restart=True)
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -164,14 +166,39 @@ class Ledger:
     def _raw_spent(self):
         return self.db.execute("SELECT micros FROM spend WHERE singleton=1").fetchone()[0]
 
+    def _private_budget(self):
+        if self.limits is None:
+            raise ValueError("No live budget")
+        raw = self._raw_spent()
+        return dict(totalCents=self.limits.total, reservedOrSpentMicros=raw,
+                    meteringHold=self._metering_hold(), overCap=raw > self.limits.total * CENT)
+
     def private_budget(self):
         """Internal only: report unclipped accounting, including anomalies."""
         with self.lock:
-            if self.limits is None:
-                raise ValueError("No live budget")
-            raw = self._raw_spent()
-            return dict(totalCents=self.limits.total, reservedOrSpentMicros=raw,
-                        meteringHold=self._metering_hold(), overCap=raw > self.limits.total * CENT)
+            return self._private_budget()
+
+    def enable_hosted_dispatch(self):
+        """Called by hosted Worker before serving; self-host behavior unchanged."""
+        with self.lock, self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS hosted_dispatch "
+                            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1))")
+            if self.db.execute("SELECT 1 FROM hosted_dispatch").fetchone():
+                # Previous process exited without a known local settlement.
+                # Keep the marker and require explicit operator reconciliation.
+                self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
+            self.hosted_dispatch = True
+
+    def private_dispatch_state(self):
+        """Atomically observe budget and unsettled queued/in-flight work."""
+        with self.lock:
+            # Cancel/delete removes the current job, not the already running
+            # provider call. Keep the explicit in-process flag until settlement.
+            busy = self.dispatching or (self.hosted_dispatch and bool(
+                self.db.execute("SELECT 1 FROM hosted_dispatch").fetchone())) or any(
+                    json.loads(row[0])["current"] is not None
+                    for row in self.db.execute("SELECT work FROM jobs"))
+            return self._private_budget() | {"inFlight": busy}
 
     def _remaining(self):
         if self._metering_hold():
@@ -471,12 +498,37 @@ class Ledger:
             item = self.queue.get()
             if item is None or self.closing:
                 return
+            with self.lock, self.db:
+                self.dispatching = True
+                if self.hosted_dispatch:
+                    if self._metering_hold():
+                        self.dispatching = False
+                        job = self._active(*item)
+                        if job:
+                            job.fail()
+                            self._save(item[0], job)
+                        continue
+                    # Commit this marker before any process/network work. A
+                    # crash cannot turn a pending provider attempt into an
+                    # apparently settled private budget.
+                    self.db.execute("INSERT INTO hosted_dispatch VALUES(1)")
+            settled = False
             try:
                 self._dispatch(*item)
+                settled = True
             except Exception:
                 # No exception details or request content in server logs.
                 with self.lock, self.db:
+                    if self.hosted_dispatch:
+                        self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
                     job = self._active(*item)
                     if job:
                         job.fail()
                         self._save(item[0], job)
+            finally:
+                with self.lock, self.db:
+                    if self.hosted_dispatch and settled:
+                        # _dispatch returned only after its transaction
+                        # committed actual usage or retained the reservation.
+                        self.db.execute("DELETE FROM hosted_dispatch")
+                    self.dispatching = False

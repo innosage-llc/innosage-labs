@@ -54,6 +54,9 @@ class WorkerHandler(Handler):
             if self.command == "GET" and self.path == "/internal/budget":
                 self._body()
                 return self.server.ledger.private_budget()
+            if self.command == "GET" and self.path == "/internal/dispatch-state":
+                self._body()
+                return self.server.ledger.private_dispatch_state()
             raise Error(404)
         # Hosted users cannot issue or redeem a self-host QR, even if a
         # worker address is accidentally discoverable.
@@ -79,6 +82,7 @@ class Worker(Service):
         super().__init__(state, host, port, "live", limits=Limits(LIMIT, LIMIT), **options, **kwargs)
         self.RequestHandlerClass = WorkerHandler
         try:
+            self.ledger.enable_hosted_dispatch()
             with self.ledger.lock, self.ledger.db:
                 self.ledger.db.execute("CREATE TABLE IF NOT EXISTS hosted_claim (slot INTEGER PRIMARY KEY CHECK(slot=1))")
         except BaseException:

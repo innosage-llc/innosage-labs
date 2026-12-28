@@ -113,6 +113,33 @@ The report sums all funding types conservatively. No public budget
 aggregation, additional workers, account creation, renewal or automatic
 fallback. Fail closed if local state or operator record is lost.
 
+## Cohort dispatch safety
+
+Admission to a new review, evidence upload, and all paid or newly introduced
+review actions are gated by fresh authenticated state from all three workers.
+The gateway serializes admission and refuses new work while a previous provider
+turn remains queued or in flight (including after the user cancels/deletes the
+job). Each hosted worker also persists an in-flight marker before its queued
+dispatch and removes it only after local settlement commits (including retaining
+the full reservation for unknown usage). A process crash leaves the marker;
+on restart, it creates a persistent metering hold and still reports in-flight
+as unresolved, not proof of a currently running provider request. This does
+not alter standalone self-host uncertainty behavior. A metering hold or
+overspend in any worker closes paid admission for the entire cohort. Missing/malformed worker state, concurrent admission or a busy
+worker returns a generic 503. No other tenant's state or identity is returned.
+Export/read/cancel/delete/revoke and validated human corrections remain
+available; funding and key settings do not reset holds or trigger a review.
+
+The gateway records a durable pending dispatch before forwarding a guarded
+request. A confirmed worker rejection or successful response clears the
+admission record; an uncertain response leaves it in place across restart.
+With the gateway stopped, the operator can read
+`python -m backend.hosted dispatch-status --config ...` for the pending
+slot/route/opaque job identifier/time and private fresh availability/state.
+Do not blindly retry, remove the record, recreate databases, or reset a
+worker's budget. Reconciliation requires a separately authorized operator
+decision after checking the exact job and spend ledger, not automatic recovery.
+
 ## Verification
 
 `python -B -m unittest backend.test_hosted -v` runs local, synthetic HTTPS
@@ -120,6 +147,6 @@ workers and gateway on ephemeral loopback, using separately generated
 test identities and injected reviewers. It does not contact a provider.
 Tests check one-use concurrent invite/expiry, ambiguous failure, restart,
 three same-ID jobs across tenant scopes, unauthorized routes and deletes,
-actual concurrent uncertain reservation limits, persisted budget/revocation.
+serialized uncertain reservations, cohort concurrency/cancel/overage and lost-response holds, persisted budget/revocation.
 Production process/container and TLS proxy policy, real device and paid
 provider verification remain separately required.
