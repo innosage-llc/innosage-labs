@@ -1,7 +1,8 @@
 import { existsSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { requireThat } from './core.mjs';
+import { fileURLToPath } from 'node:url';
+import { requireThat, writeJSON } from './core.mjs';
 
 const urgentBytes = 40_000_000_000n;
 const dataVolume = '/System/Volumes/Data';
@@ -40,6 +41,75 @@ export function simulatorUUID(value) {
 export function keepSimulatorOption(value) {
   requireThat(value === undefined || value === 'true', 'use --keep-ios-simulator true to retain the simulator');
   return value === 'true';
+}
+
+// The only source of a UUID is this invocation's create. Never search for a
+// reusable device by name, even under a shared scratch lease.
+export function simulatorJob({ command, output, runtime, keep = false }, checkSpace = assertSimulatorDiskSpace) {
+  const record = { runtime, attempts: [] };
+  const save = () => writeJSON(join(output, 'simulator.json'), record);
+  const probe = fileURLToPath(new URL('../ios_boot.py', import.meta.url));
+  let current;
+
+  function boot() {
+    requireThat(!current && record.attempts.length < 2, 'Unexpected Simulator boot');
+    checkSpace(command, output);
+    const name = `labs85-${Date.now()}`;
+    const uuid = simulatorUUID(command('xcrun', ['simctl', 'create', name,
+      'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', runtime], { timeout: 10000 }));
+    current = { uuid, since: Date.now() / 1000, checks: [], cleanup: 'pending' };
+    record.attempts.push(current);
+    Object.assign(record, { uuid, cleanup: 'pending' });
+    save();
+    command('xcrun', ['simctl', 'boot', uuid], { timeout: 30000 });
+    command('xcrun', ['simctl', 'bootstatus', uuid], { timeout: 180000 });
+    return uuid;
+  }
+
+  function close(testsStopped = true) {
+    if (!current) return;
+    try {
+      current.cleanup = retireSimulator(command, current.uuid, { keep, testsStopped });
+    } catch (error) {
+      current.cleanup = testsStopped ? 'failed' : 'deferred';
+      throw error;
+    } finally {
+      record.cleanup = current.cleanup;
+      current = undefined;
+      save();
+    }
+  }
+
+  function check(step, settle = false) {
+    const health = JSON.parse(command('python3', ['-IB', probe, current.uuid, String(current.since),
+      ...(settle ? ['--settle'] : [])], { timeout: 70000 }));
+    current.checks.push({ step, ...health });
+    save();
+    if (health.status === 'crash') {
+      if (settle && !keep && record.attempts.length === 1) return false;
+      throw new Error(`PosterBoard crash at ${step} on simulator attempt ${record.attempts.length}, stopping`);
+    }
+    requireThat(health.status === 'ready', `Simulator unresponsive at ${step}`);
+    return true;
+  }
+
+  return {
+    record, close,
+    boot() {
+      requireThat(!record.attempts.length, 'A fresh Simulator is required for another job');
+      return boot();
+    },
+    beforeInstall() {
+      requireThat(current.checks.length === 0, 'Simulator admission already attempted');
+      if (!check('before-install', true)) {
+        close();
+        boot();
+        check('before-install', true);
+      }
+      return current.uuid;
+    },
+    reuse: step => check(step),
+  };
 }
 
 export function retireSimulator(command, value, { keep = false, testsStopped = true } = {}) {

@@ -19,6 +19,7 @@ IOS = Path(__file__).resolve().parent
 ROOT = IOS.parent
 BUNDLE = "org.example.curator.Weekend"
 HELPER = Path.home() / ".local/bin/with-build-scratch"
+BOOT_CHECK = ROOT.parents[1] / "scripts/ios_boot.py"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
 SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
@@ -59,6 +60,48 @@ def provision(size, scratch):
     phone = next(t for suffix in choices for t in types if t.endswith("." + suffix))
     create = [HELPER, "create-ios"] if os.environ.get("BUILD_SCRATCH_ID") else [*SIM, "create"]
     return str(UUID(run(*create, "Weekend-" + size, phone, runtime["identifier"]))).upper()
+
+
+@contextlib.contextmanager
+def simulator(size, scratch, results):
+    """One fresh phone per size. Only a confirmed pre-install crash can replace it."""
+    for attempt in (1, 2):
+        udid = provision(size, scratch)
+        record = results / f"boot-{attempt}.json"
+        boot = dict(udid=udid, since=time.time(), checks=[], cleanup="pending")
+
+        def check(step):
+            health = json.loads(run(sys.executable, "-IB", BOOT_CHECK, udid, str(boot["since"]),
+                                    *(["--settle"] if step == "boot" else []), timeout=70))
+            boot["checks"].append(dict(step=step, **health))
+            record.write_text(json.dumps(boot, indent=2))
+            if health["status"] == "crash":
+                if step == "boot" and attempt == 1:
+                    print(f"Gate {size} PosterBoard crash before install, replacing simulator once", flush=True)
+                    return False
+                raise GateError(f"Gate {size} PosterBoard crash at {step} on attempt {attempt}, stopping")
+            if health["status"] != "ready":
+                raise GateError(f"Gate {size} simulator unresponsive at {step}")
+            return True
+
+        try:
+            record.write_text(json.dumps(boot, indent=2))
+            print(f"Gate {size} simulator boot {attempt}", flush=True)
+            run(*SIM, "boot", udid, timeout=30)
+            run(*SIM, "bootstatus", udid, timeout=180)
+            if not check("boot"):
+                continue
+            yield udid, check
+            return
+        finally:
+            subprocess.run([*SIM, "shutdown", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=30)
+            if os.environ.get("BUILD_SCRATCH_ID"):
+                boot["cleanup"] = "scratch lease"
+            else:
+                run(*SIM, "delete", udid, timeout=30)
+                boot["cleanup"] = "deleted"
+            record.write_text(json.dumps(boot, indent=2))
 
 
 @contextlib.contextmanager
@@ -154,11 +197,9 @@ def tests(args, size, scratch, evidence, dd):
     scratch.mkdir()
     if not args.demo:
         evidence.mkdir()
-    udid = provision(size, scratch)
-    try:
-        print(f"Gate {size} simulator", flush=True)
-        run(*SIM, "boot", udid)
-        run(*SIM, "bootstatus", udid, "-b")
+    # Keep raw Xcode bundles and boot diagnostics separate from sanitized evidence.
+    results = Path(tempfile.mkdtemp(prefix=size + "-", dir=args.private_results))
+    with simulator(size, scratch, results) as (udid, check):
         run(*SIM, "install", udid, dd / "Build/Products/Debug-iphonesimulator/Weekend.app")
         def fixture():
             # Xcode may move the data container during a test installation.
@@ -181,10 +222,8 @@ def tests(args, size, scratch, evidence, dd):
             return
 
         run(*SIM, "privacy", udid, "grant", "photos", BUNDLE)
-        # Keep the result bundles on durable storage through extraction. Never publish raw Xcode logs.
-        results = Path(tempfile.mkdtemp(prefix=size + "-", dir=args.private_results))
-
         def suite(name, *selectors):
+            check(name)
             bundle = Path(results) / (name + ".xcresult")
             command = [*PROJECT, "-destination", f"platform=iOS Simulator,id={udid}",
                        "-derivedDataPath", dd, "-resultBundlePath", bundle, "-parallel-testing-enabled", "NO",
@@ -237,10 +276,6 @@ def tests(args, size, scratch, evidence, dd):
                 (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
                 print(f"Gate {receipt['items']} items and {receipt['postedBytes']} decoded bytes", flush=True)
         (evidence / "tests.json").write_text(json.dumps(counts, indent=2) + "\n")
-    finally:
-        subprocess.run([*SIM, "shutdown", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if not os.environ.get("BUILD_SCRATCH_ID"):
-            run(*SIM, "delete", udid)
 
 
 def main():

@@ -180,6 +180,33 @@ It keeps the built app, test products, logs, and `.xcresult` bundles in the
 evidence directory. Check `result.json` for the cleanup outcomes. A hard
 interruption can leave the recorded device for a subsequent manual review.
 
+For repeated **positive cold app launches** of a single build, run one diagnostic
+from a clean prepared candidate with Recorder dependencies installed. In a
+managed scratch job DerivedData uses the lease and build products are copied
+to durable evidence before release.
+
+```sh
+node scripts/recorder-gate/platform.mjs --platform ios --source "$SOURCE" \
+  --candidate "$CANDIDATE" --output "$NEW_OUTPUT" \
+  --ios-runtime com.apple.CoreSimulator.SimRuntime.iOS-27-2 --ios-startup-samples 2
+```
+
+Each of the 1–10 requested launches must pass. The first has a fresh simulator
+and install. Later samples terminate and relaunch the same app before Settings
+or Import changes state. Each has its own monitor, screenshot and XCTest result
+in `startup-2/`, etc. A failure stops the sequence. Use separate jobs for fresh
+installs, different runtimes or controlled faults. The merge gate still takes
+one fresh startup sample.
+
+After bootstatus, the [shared probe](../ios_boot.py) allows 45 seconds from
+boot for delayed crash reports, including time spent building. It checks that
+launchd responds on the exact UUID. An idle PosterBoard is normal. A PosterBoard
+crash report matching both the device coalition and boot interval permits one
+replacement before installation, with a fresh space check. Retained simulators
+are never replaced. A second crash, failed probe or late crash stops the gate.
+See `simulator.json` for each attempt, check and cleanup. Original reports stay
+in DiagnosticReports. Missing or very late reports can escape detection.
+
 Below 40 GB available on the startup disk, the iOS launcher pauses before
 creating a device. An up-to-date is-clean-my-mac installation supplies a
 read-only report within one minute. Review `urgent-disk-triage.md` in the run

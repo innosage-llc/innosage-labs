@@ -20,7 +20,8 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     check('python3', ['-B', 'workflows/fold-and-light-reels/check.py']);
   }
   receipt.recorder = recorderImpact(paths);
-  const gateChanged = paths.some(path => path === 'scripts/auto-merge-ci.mjs' || path.startsWith('scripts/recorder-gate/'));
+  const sharedBoot = paths.includes('scripts/ios_boot.py');
+  const gateChanged = sharedBoot || paths.some(path => path === 'scripts/auto-merge-ci.mjs' || path.startsWith('scripts/recorder-gate/'));
   if (gateChanged || receipt.recorder.affected) {
     check(process.execPath, ['--test', 'scripts/recorder-gate/gate.test.mjs']);
   }
@@ -29,6 +30,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     check('npm', ['run', 'test:ios-device'], join(source, 'examples/ai-recorder'));
     if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
   }
+  if (sharedBoot) owners.add('photo-curator-mobile');
   for (const owner of owners) {
     if (owner === 'paper-street' || owner === 'double-exposure') {
       const cwd = join(source, 'examples', owner);

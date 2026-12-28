@@ -1,15 +1,30 @@
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { artifact, BUNDLE, requireThat } from './core.mjs';
 import { monitor } from './host.mjs';
 
+// Consecutive cold app launches can share the same empty Library. Do them
+// before Settings changes the defaults, with separate evidence and no retries.
+export async function iosStartups({ samples, simulator, ...options }, observe = iosObservation) {
+  const first = await observe(options);
+  for (let index = 2; index <= samples; index++) {
+    const folder = `startup-${index}`;
+    simulator.reuse(folder);
+    const output = join(options.output, folder);
+    mkdirSync(output);
+    const result = await observe({ ...options, output, installed: true });
+    (first.additionalStartups ??= []).push({ folder, observation: result.observation });
+  }
+  return first;
+}
+
 // XCTest provides genuine accessibility and responsiveness; simctl supplies
 // independent PID and crash/fatal monitoring from before the normal cold launch.
-export async function iosObservation({ command, output, uuid, app, workspace, derived, fault,
+export async function iosObservation({ command, output, uuid, app, workspace, derived, fault, installed = false,
   onFault = () => {}, onCleanupUnverified = () => {} }) {
   const sim = (...args) => command('xcrun', ['simctl', ...args], { timeout: 10000 });
-  sim('install', uuid, app);
+  if (!installed) sim('install', uuid, app);
   const log = monitor('xcrun', ['simctl', 'spawn', uuid, 'log', 'stream', '--style', 'compact', '--level', 'debug', '--predicate', 'process == "AIRecorder"'], join(output, 'runtime.log'));
   let child; let timer; let deadline; let fatal; let text = ''; let firstPid; const pidSamples = [];
   const now = () => performance.now();
@@ -33,7 +48,7 @@ def update(v):
 update(d);p.write_bytes(plistlib.dumps(d))
 print(p)`, derived, String(uptime)]);
     const testRun = command('python3', ['-c', 'import pathlib,sys;print(next(pathlib.Path(sys.argv[1]).glob("Build/Products/*.xctestrun")))', derived]).trim();
-    child = spawn('xcodebuild', ['test-without-building', '-xctestrun', testRun, '-destination', `id=${uuid}`,
+    child = spawn('xcodebuild', ['test-without-building', '-xctestrun', testRun, '-derivedDataPath', derived, '-destination', `id=${uuid}`,
       '-parallel-testing-enabled', 'NO', '-only-testing:StartupGateUITests/StartupGateTests/testRecordHome',
       '-resultBundlePath', join(output, 'startup.xcresult')],
     { cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NSUnbufferedIO: 'YES' } });
