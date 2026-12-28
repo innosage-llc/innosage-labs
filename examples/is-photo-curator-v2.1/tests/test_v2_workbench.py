@@ -84,18 +84,34 @@ def load_runtime_modules(runtime_dir):
 
 
 class TestReviewCoverage(unittest.TestCase):
-    def test_summary_excludes_screen_recordings_and_respects_separate_clips(self):
+    def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
-        runtime = root / '.photo-curator' / 'v2.1'
+        self.root = Path(tmp.name).resolve()
+        runtime = self.root / '.photo-curator' / 'v2.1'
         shutil.copytree(SCRIPTS_DIR, runtime, ignore=shutil.ignore_patterns('__pycache__'))
-        mods, restore = load_runtime_modules(runtime)
+        self.mods, restore = load_runtime_modules(runtime)
         self.addCleanup(restore)
+
+    def test_help_and_workbench_ignore_stale_reviews_after_cleanup(self):
         import review_help
-        ed = mods['event_desk']
-        journal = mods['journal']
-        path = root / 'clip.mp4'
+        vr = self.mods['event_desk'].vr
+        videos = [dict(id=name, kind='video', path=str(self.root / name)) for name in ('a.mp4', 'b.mp4')]
+        review = dict(items=[dict(v, recommendation='keep') for v in videos])
+        data = dict(status='adjusting', items=videos, video_review=review)
+        for cleared, total, grounded in ((False, 2, 2), (True, 1, 0)):
+            videos[0]['cleared'] = cleared
+            self.mods['journal'].save(vr.PHOTO_STATE, data)
+            expected = review_help.build_review_summary(data, vr.mixed_view(data))
+            self.assertEqual(expected['videos']['total'], total)
+            self.assertEqual(expected['videos']['grounded'], grounded)
+            self.assertEqual(review_help.status()['review_summary'], expected)
+
+    def test_summary_excludes_screen_recordings_and_respects_separate_clips(self):
+        import review_help
+        ed = self.mods['event_desk']
+        journal = self.mods['journal']
+        path = self.root / 'clip.mp4'
         path.write_bytes(b'synthetic clip')
         clip = dict(kind='video_unverified', id='clip', path=str(path), sha256=journal.digest(path),
                     video_metadata=dict(has_video_stream=True, duration=1))

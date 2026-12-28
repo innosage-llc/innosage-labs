@@ -682,9 +682,9 @@ addEventListener('DOMContentLoaded', () => {
       const vHead = el('div', '', 'rh-verify-head');
       const vPassed = !!rs.verification?.passed;
       const badge = el('span', vPassed
-        ? t(`已通过核验 · 待办 ${rs.verification?.pending_count ?? 0}`, `Verified · Pending ${rs.verification?.pending_count ?? 0}`)
-        : t('核验记录', 'Verification status'), 'rh-verify-badge');
-      vHead.append(el('span', t('当前文件夹核验记录', 'This folder verification')), badge);
+        ? t('本轮核验通过', 'Review run passed')
+        : t('本轮核验未完成', 'Review run incomplete'), 'rh-verify-badge');
+      vHead.append(el('span', t('当前文件夹核验范围', 'Current folder coverage')), badge);
       verifyCard.append(vHead);
       const ul = el('ul');
       const ph = rs.photos || {}, lp = rs.live_photos || {}, vd = rs.videos || {}, ev = rs.events || {};

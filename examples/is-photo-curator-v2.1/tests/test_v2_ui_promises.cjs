@@ -264,6 +264,12 @@ async function checkReviewOutcome(page, captureDir) {
       w.items[1].analysis_unavailable = true;
     } else if (state === 'clip' || state === 'separate') {
       w.coverage = { pending: 1, awaiting_confirmation: state === 'clip' ? 1 : 0 };
+      w.counts.other = 1;
+      w.items.push({ id: 'clip', kind: 'video_unverified', path: 'clip.mp4' });
+      w.extras = { video_unverified: ['clip'] };
+      w.can_assign = true;
+      w.assignable = { clip: w.events[0].day };
+      w.clip_reasons = w.clip_holds = { clip: state === 'clip' ? '检查归属' : '已选择保持独立' };
     } else if (state === 'screen') {
       w.extras = { screen: ['recording'] };
       w.video.items = [{ id: 'recording', preview_unavailable: true }];
@@ -346,11 +352,24 @@ async function checkReviewOutcome(page, captureDir) {
     const result = await host.innerText();
     assert.match(result, expected);
     assert.doesNotMatch(result, /核验通过|全部保留|无待办|无法核实或估算|undefined|NaN/);
+    if (state === 'clip') {
+      await page.click('[data-media="other"]');
+      assert.match(await page.locator('#wb-content').innerText(), /1 条待确认/);
+      await page.click('[data-media="all"]');
+    }
   }
   for (state of ['separate', 'screen']) {
     await page.evaluate(() => window.eventReload());
     assert.match(await host.innerText(), /核验通过\s*2 张照片全部保留\s*无待办/);
     assert.doesNotMatch(await host.innerText(), /短片待确认|预览或分析异常/);
+    if (state === 'separate') {
+      await page.click('[data-media="other"]');
+      const tray = await page.locator('#wb-content').innerText();
+      assert.match(tray, /已选择保持独立/);
+      assert.doesNotMatch(tray, /待确认/);
+      assert.ok(await page.getByLabel('设置事件归属').isEnabled());
+      await page.click('[data-media="all"]');
+    }
   }
   await page.unroute(endpoint);
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -697,7 +716,7 @@ if (require.main === module) {
     assert.match(helpText, /共用选片标准（curation-v3）/);
     assert.match(helpText, /本机硬门禁核验/);
     assert.equal(helpText.includes('1. 1.'), false, 'No duplicate stage numbering');
-    assert.match(helpText, /已通过核验\s*·\s*待办\s*0/);
+    assert.match(helpText, /当前文件夹核验范围[\s\S]*本轮核验通过/);
     assert.match(helpText, /8\/8/);
     assert.match(helpText, /3\/3/);
     assert.match(helpText, /3 个事件/);

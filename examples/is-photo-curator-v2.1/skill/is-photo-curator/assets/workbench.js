@@ -2735,7 +2735,8 @@
     if (unverifiedIds.length > 0) {
       any = true;
       const head = el('div', 'wb-day-head');
-      head.append(el('h2', '', `待确认短片 (${unverifiedIds.length})`),
+      const pending = model.coverage?.awaiting_confirmation ?? model.coverage?.pending;
+      head.append(el('h2', '', `短片 (${unverifiedIds.length})` + (pending ? ` · ${pending} 条待确认` : '')),
         el('span', 'wb-reassure', '默认保留在原位；你可以直接标为独立视频，或指定所属事件'));
       container.append(head);
 

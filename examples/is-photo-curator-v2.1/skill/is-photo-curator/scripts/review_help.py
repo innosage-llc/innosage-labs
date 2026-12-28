@@ -234,6 +234,10 @@ def status():
     stamp = state.get('operation_at') if phase == 'review' else None
     stamp = stamp or state.get('updated')
     revision = state.get('skill_revision') or ''
+    # A cleanup or rescan can invalidate the saved preview inventory. Match
+    # the desk's current coverage even when old recommendations still exist.
+    unified = data.get('status') in (*vr.EDITABLE, 'organized') and isinstance(data.get('items'), list)
+    video_view = vr.mixed_view(data) if unified else None
     return dict(
         run=state.get('run'), phase=phase, step=current, done=row.get('done'), total=row.get('total'),
         age=max(0, int(time.time() - stamp)) if stamp else None,
@@ -245,7 +249,7 @@ def status():
         can_reset=editable(data) and phase in ('idle', 'paused', 'blocked', 'ready'),
         can_undo=not state.get('clearing') and context._safe(BEFORE).is_file(),
         revision=revision[:8] if re.fullmatch('[0-9a-f]{40}', revision) else None,
-        review_summary=build_review_summary(state_data=data),
+        review_summary=build_review_summary(state_data=data, video_view=video_view),
     )
 
 
