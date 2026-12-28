@@ -311,15 +311,18 @@ can still recover progress or a result. A reserved session without proof
 remains status-only. Without a verifiable receipt, preserve the entry for
 support. Avoid creating a copy or starting over.
 
-New speaker requests on version 68 save a key fingerprint before reservation.
-Keep the original Staging Pro key configured. If the reservation reply is lost,
-**Resume setup** can reconnect or reserve that same request within its time
-limit. Confirming setup sends no audio. If the service reports **Ready to
+New Android speaker requests on version 68 save a key fingerprint before
+reservation. Keep the original Staging Pro key configured. If a reservation
+or renewal reply is lost, check status. When the app can verify that no
+upload was attempted, **Resume setup** can reconnect or reserve that same
+request within its time limit. Confirming setup sends no audio. If the service reports **Ready to
 upload**, confirm **Resume upload** separately to send the recording. The
 client verifies the key, account, operation and receipt again after hashing.
 Before the first transfer it requests current permission for that same session
 and records that the upload may have started. If the reply is lost, keep the
 entry and check status. A reserved job alone cannot authorize a second upload.
+If the app cannot verify its local record or the original permission after a
+possible transfer, keep the recording and app data for support.
 If access expires during renewal, check the original operation. A saved first
 authorization refusal can still offer **Use Free** for an eligible recording
 after removing the Pro key. Selecting Free sends nothing. A separate

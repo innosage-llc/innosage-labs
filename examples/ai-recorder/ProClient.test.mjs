@@ -11,7 +11,17 @@ import { confirmRecoveryCopyUpload } from './localAudioRecoveryPolicy.ts';
 
 function fixture(deviceVoice = false, allowHandoffStop = false) {
   const values = new Map();
+  const attempts = new Map();
   const store = { getItemAsync: async key => values.get(key) ?? null,
+    speakerAttempt: async (digest, action) => {
+      if (action === 'begin') {
+        if (attempts.has(digest)) return false;
+        attempts.set(digest, 'ready');
+      }
+      if (attempts.get(digest) !== 'ready') return false;
+      if (action === 'claim') attempts.set(digest, 'spent');
+      return true;
+    },
     setItemAsync: async (key, value) => { values.set(key, value); },
     deleteItemAsync: async key => { values.delete(key); } };
   const state = { scope: 'a'.repeat(64), authorized: true, reservations: 0, uploads: 0,
@@ -38,11 +48,15 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
       const decision = state.acceptedKey === state.requestKey ? 'idempotent' : 'created';
       if (decision === 'created') state.created = (state.created ?? 0) + 1;
       state.acceptedKey = state.requestKey;
+      if (state.rotate) {
+        state.control = ('control-' + state.reservations).padEnd(32, 'c');
+        state.grant = ('upload-' + state.reservations).padEnd(32, 'u');
+      }
       if (state.loseReserveResponse) throw new TypeError('Lost reserve reply');
       await state.onReserve?.();
       return Response.json({ decision, sessionId: state.sessionId ?? 'tx_synthetic', state: state.phase,
         routerBaseUrl: state.wrongRouter ? 'https://other.test' : router,
-        uploadCapability: 'u'.repeat(32), controlCapability: 'c'.repeat(32),
+        uploadCapability: state.grant ?? 'u'.repeat(32), controlCapability: state.control ?? 'c'.repeat(32),
         uploadExpiresAt: Math.floor(Date.now() / 1000) + 900,
         controlExpiresAt: Math.floor(Date.now() / 1000) + 86400, maxBytes: 4 * 1024 ** 3,
         allowedContentTypes: ['audio/mp4'],
@@ -52,13 +66,15 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
     assert.ok(url.startsWith(router));
     assert.notEqual(init.headers.Authorization, 'Bearer synthetic-pro-key');
     if (url.endsWith('/upload')) {
-      assert.equal(init.headers.Authorization, 'Bearer ' + 'u'.repeat(32));
+      assert.equal(init.headers.Authorization, 'Bearer ' + (state.grant ?? 'u'.repeat(32)));
       assert.equal(init.headers['X-Content-SHA256'], 'b'.repeat(64));
       state.uploads++; state.phase = 'PROCESSING';
       if (state.loseUploadResponse) throw new Error('Synthetic lost response');
       return Response.json({ state: state.phase });
     }
-    assert.equal(init.headers.Authorization, 'Bearer ' + 'c'.repeat(32));
+    if (state.rotate && init.headers.Authorization !== 'Bearer ' + state.control)
+      return Response.json({error:'invalid_capability'},{status:403});
+    assert.equal(init.headers.Authorization, 'Bearer ' + (state.control ?? 'c'.repeat(32)));
     if (url.endsWith('/cancel')) {
       assert.equal(init.method, 'POST');
       state.stops = (state.stops ?? 0) + 1;
@@ -103,7 +119,7 @@ async function readySpeaker() {
   const key = 'pro.session.' + entry + '.' + f.operation.id;
   const profile = [...f.values.keys()].find(k => k.startsWith('recorder.pro.'));
   const setup = () => f.client.resumeSetup(f.operation, entry, new AbortController().signal);
-  assert.equal((await setup()).state, 'RESERVED');
+  await assert.rejects(initialSpeaker(f, async () => { throw new Error('paused before transfer'); }), /paused/);
   const receipt = JSON.parse(f.values.get(key));
   const change = patch => f.values.set(key, JSON.stringify({...receipt, ...patch}));
   const status = () => f.client.readExistingOperation(f.operation, entry);
@@ -157,6 +173,138 @@ for (const phase of ['PROCESSING', 'COMPLETED']) {
   });
 }
 
+function restart(f) {
+  return new ProClient(f.client.workerURL, 'https://router.test', f.client.http,
+    f.store, f.client.uploadFile, false, true);
+}
+
+for (const path of ['new', 'resume', 'expired']) {
+  for (const loss of ['reply', 'unmount', 'write', 'cache rollback']) {
+    test('explicit reconnect after rotating both grants and losing ' + loss + ' on ' + path, async () => {
+      const f = path === 'new' ? fixture(false, true) : await readySpeaker();
+      const id = 'pro.session.' + entry + '.' + f.operation.id;
+      if (path === 'new') {
+        f.operation.identifySpeakers = true;
+        f.operation.uploadKeyDigest = originalDigest;
+        await f.client.configure('synthetic-pro-key');
+        f.values.set('transcription.' + entry, JSON.stringify(f.operation));
+      }
+      if (path === 'expired') f.change({uploadExpiresAt: 1});
+      const cancel = new AbortController();
+      const write = f.store.setItemAsync;
+      let old;
+      f.state.rotate = true;
+      f.state.control = 'c'.repeat(32);
+      f.state.onReserve = () => {
+        if (f.state.reservations !== 2) return;
+        old = f.values.get(id);
+        if (loss === 'reply') throw new TypeError('reply lost');
+        if (loss === 'unmount') cancel.abort();
+      };
+      f.store.setItemAsync = async (key, value) => {
+        if (key === id && f.state.reservations === 2) {
+          if (loss === 'write') throw new Error('write failed');
+          if (loss === 'cache rollback') {
+            await write(key, value);
+            cancel.abort();
+            return;
+          }
+        }
+        await write(key, value);
+      };
+      await assert.rejects(f.client.upload(f.operation, entry, f.file, async () => 'b'.repeat(64),
+        cancel.signal, undefined, path === 'new' ? {key:'synthetic-pro-key'} : undefined));
+      f.store.setItemAsync = write;
+      if (loss === 'cache rollback') f.values.set(id, old);
+      assert.equal(f.values.get(id), old);
+      const reopened = restart(f);
+      const setup = () => reopened.resumeSetup(f.operation, entry, new AbortController().signal);
+      const check = () => reopened.readExistingOperation(f.operation, entry);
+      await assert.rejects(setup());
+      for (let i=0; i<2; i++)
+        await assert.rejects(check(), e => e instanceof MissingSpeakerSession && e.code === 'recovery_authorization');
+      assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2,1,0]);
+      const reconnected = await Promise.all([setup(), setup()]);
+      assert(reconnected.every(r => r.state === 'RESERVED'));
+      assert.equal((await check()).state, 'RESERVED');
+      await assert.rejects(setup());
+      assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [3,1,0]);
+      assert.equal((await restartedUpload(restart(f), f)).state, 'PROCESSING');
+      assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [4,1,1]);
+    });
+  }
+}
+
+function restartedUpload(client, f) {
+  return client.upload(f.operation, entry, f.file, async () => 'b'.repeat(64));
+}
+
+test('reconnect binds the rejected receipt, refuses concurrent changes and preserves completed results', async () => {
+  for (const scenario of ['valid again', 'changed receipt', 'different session', 'completed', 'changed key']) {
+    const f = await readySpeaker();
+    f.state.rotate = true;
+    f.state.control = 'stale'.repeat(7);
+    await assert.rejects(f.status(), MissingSpeakerSession);
+    const before = f.values.get(f.key);
+    if (scenario === 'valid again') f.state.control = f.receipt.controlCapability;
+    if (scenario === 'different session') f.state.sessionId = 'tx_other';
+    const replacement = JSON.stringify({...f.receipt, controlCapability: 'newer'.repeat(7)});
+    f.state.onReserve = async () => {
+      if (scenario === 'changed receipt') f.values.set(f.key, replacement);
+      if (scenario === 'completed') f.state.phase = 'COMPLETED';
+      if (scenario === 'changed key') await f.client.remove();
+    };
+    if (scenario === 'completed') {
+      const result = await f.setup();
+      assert.match(result.transcript, /Synthetic original/);
+      await f.client.remove();
+      assert.equal((await restart(f).read(f.operation,entry)).state,'COMPLETED');
+      await restart(f).cleanup(f.operation,entry);
+      assert.equal(f.state.cleanup, 1);
+    } else {
+      await assert.rejects(f.setup());
+      assert.equal(f.values.get(f.key), scenario === 'changed receipt' ? replacement : before);
+    }
+    assert.equal(f.state.reservations, scenario === 'valid again' ? 1 : 2);
+    f.zero();
+  }
+});
+
+test('a native claim outlives cached marker loss and blocks setup, grant rotation and dispatch after restart', async () => {
+  for (const fault of ['volatile attempt', 'uncertain claim', 'missing native', 'missing proof']) {
+    const f = await readySpeaker();
+    const marker = 'pro.speaker-send.' + entry + '.' + f.operation.id;
+    const original = f.values.get(marker);
+    const native = f.store.speakerAttempt;
+    let calls = 0;
+    f.client.uploadFile = async () => { calls++; throw new Error('uncertain'); };
+    if (fault === 'uncertain claim') f.store.speakerAttempt = async (...args) => {
+      const result = await native(...args);
+      if (args[1] === 'claim') throw new Error('sync failed');
+      return result;
+    };
+    if (fault === 'missing native') delete f.store.speakerAttempt;
+    if (fault === 'missing proof') f.values.delete(marker);
+    await assert.rejects(f.upload());
+    if (fault === 'volatile attempt') f.values.set(marker,original);
+    const before = f.state.reservations;
+    for (let i=0; i<2; i++) {
+      const c = restart(f);
+      assert.deepEqual(await c.read(f.operation,entry),{state:'RESERVED',uploadBlocked:true});
+      await assert.rejects(restartedUpload(c,f));
+      await assert.rejects(c.resumeSetup(f.operation,entry,new AbortController().signal));
+    }
+    f.state.rotate = true;
+    f.state.control = 'changed'.repeat(5);
+    await assert.rejects(restart(f).read(f.operation,entry), e =>
+      e.code === 'recovery_authorization' && !(e instanceof MissingSpeakerSession));
+    await assert.rejects(restart(f).cleanup(f.operation,entry));
+    f.values.delete(f.key);
+    await assert.rejects(restart(f).resumeSetup(f.operation, entry, new AbortController().signal));
+    assert.deepEqual([calls,f.state.reservations],[fault === 'volatile attempt' ? 1 : 0,before]);
+  }
+});
+
 test('a lost upload reply stays status-only even while RESERVED across restart and expiry', async () => {
   const f = await readySpeaker();
   let transfers = 0;
@@ -175,14 +323,14 @@ test('a lost upload reply stays status-only even while RESERVED across restart a
   assert.match((await reopened.read(f.operation,entry)).transcript,/Synthetic original/);
 });
 
-test('only the first speaker reserve can classify an authorization refusal before upload', async () => {
+test('first setup identity or reserve may classify an authorization refusal before upload', async () => {
   for (const endpoint of ['identity', 'reserve']) for (const code of [401, 403]) {
     const f = fixture(false, true);
     f.operation.identifySpeakers = true;
     await f.client.configure('synthetic-pro-key');
     f.state.reject = {endpoint, code};
     await assert.rejects(initialSpeaker(f, async () => assert.fail('hash')),
-      {code: endpoint === 'reserve' ? 'first_reservation_denied' : 'authorization'});
+      {code: 'first_reservation_denied'});
     assert.equal(f.state.uploads, 0);
     assert.equal(f.values.has('pro.session.' + entry + '.' + f.operation.id), false);
   }
@@ -206,7 +354,7 @@ test('missing, unreadable or uncommitted first-send proof cannot dispatch a spea
     };
     await assert.rejects(f.upload());
     f.zero();
-    if (fault !== 'lost write') assert.equal((await f.status()).uploadBlocked, true);
+    assert.equal((await f.status()).uploadBlocked, true);
     f.state.phase = 'COMPLETED';
     assert.equal((await f.status()).state, 'COMPLETED');
   }
@@ -492,7 +640,7 @@ test('missing speaker receipt needs separate confirmed setup with the same key, 
   assert.deepEqual([f.state.reservations,f.state.created,f.state.uploads], [3,1,1]);
 });
 
-test('an older missing receipt follows an already accepted request without uploading again', async () => {
+test('a missing receipt after possible dispatch never rotates permissions, even on explicit setup', async () => {
   for (const phase of ['PROCESSING', 'COMPLETED']) {
     const f = fixture(false, true), name = 'synthetic.m4a';
     await f.client.configure('synthetic-pro-key');
@@ -501,12 +649,12 @@ test('an older missing receipt follows an already accepted request without uploa
     f.values.delete('pro.session.' + name + '.' + f.operation.id);
     f.state.phase = phase;
     const setup = () => f.client.resumeSetup(f.operation, name, new AbortController().signal);
-    const [first, second] = await Promise.all([setup(), setup()]);
-    for (const result of [first, second]) {
-      assert.equal(result.state, phase);
-      if (phase === 'COMPLETED') assert.match(result.transcript, /Synthetic original/);
-    }
-    assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [3, 1, 1]);
+    const before = f.calls.length;
+    await Promise.all([assert.rejects(setup()), assert.rejects(setup())]);
+    await assert.rejects(f.client.readExistingOperation(f.operation, name), error =>
+      error.code === 'recovery_unavailable' && !(error instanceof MissingSpeakerSession));
+    assert.equal(f.calls.length, before);
+    assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2, 1, 1]);
     assert.equal(f.state.requestKey, f.operation.id);
   }
 });

@@ -46,6 +46,7 @@ type Session = {
   uploadKeyDigest?: string;
 };
 type Store = {
+  speakerAttempt?(digest: string, action: 'begin' | 'check' | 'claim'): Promise<boolean>;
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
@@ -75,8 +76,11 @@ export function deniedSpeakerSetup(fresh: ProOperation | undefined, transferStar
     return { ...fresh, speakerDeniedBeforeUpload: true as const };
 }
 export class MissingSpeakerSession extends ProServiceError {
-  constructor() {
-    super("There’s no saved session for this request. The upload status is unknown.", "recovery_unavailable");
+  constructor(staleControl = false) {
+    super(staleControl
+      ? "This session’s status permission was declined. Resume setup to reconnect without sending audio."
+      : "There’s no saved session for this request. The upload status is unknown.",
+      staleControl ? "recovery_authorization" : "recovery_unavailable");
   }
 }
 export const PRO_SOURCE_LIMIT = 512 * 1024 * 1024;
@@ -119,6 +123,7 @@ export class ProClient {
   private static readonly speakerTransfers = new Set<string>();
   private readonly profileKey: string;
   private readonly recoveries = new Map<string, Promise<Session>>();
+  private readonly rejectedControls = new Map<string, string>();
 
   constructor(
     readonly workerURL: string,
@@ -245,12 +250,22 @@ export class ProClient {
       !profile ||
       (expected && profile.key !== expected.key) ||
       (this.androidStaging && profile.accountScope !== operation.accountScope) ||
-      (await this.identity(profile.key, signal)) !== operation.accountScope
+      (await this.identity(profile.key, signal).catch(error => {
+        // This identity check precedes the first reserve POST. An identical
+        // failure while reconnecting or rotating cannot settle the request.
+        if (this.androidStaging && initialSetup && expected && !expected.session &&
+            operation.identifySpeakers && error instanceof ProServiceError && error.code === "authorization")
+          throw new ProServiceError(error.message, "first_reservation_denied");
+        throw error;
+      })) !== operation.accountScope
     )
       throw new Error(
         "Restore the Pro key for this recording’s original account and environment.",
       );
-    if (expected) await this.checkBinding(operation, recording, expected.key, signal, expected.session);
+    if (expected) {
+      if (!await this.canSendOnce(operation, recording)) throw unavailable();
+      await this.checkBinding(operation, recording, expected.key, signal, expected.session);
+    }
     const response = await this.request(
       this.workerURL + "/api/transcriptions/reserve",
       {
@@ -296,19 +311,22 @@ export class ProClient {
     };
     if (expected?.session && (value.decision !== 'idempotent' || session.sessionId !== expected.session.sessionId))
       throw unavailable();
-    if (expected) await this.checkBinding(operation, recording, expected.key, signal, expected.session);
-    if (expected && !expected.session && value.decision === 'created' && session.state === 'RESERVED') {
-      // A separately confirmed setup can create a reservation if the first
-      // request never arrived. An idempotent reply cannot prove non-dispatch.
-      const permit = speakerSendKey(recording, operation.id);
-      if (await this.store.getItemAsync(permit) === null)
-        await this.store.setItemAsync(permit, this.sendProof(operation));
+    if (expected) {
+      if (!await this.canSendOnce(operation, recording)) throw unavailable();
+      await this.checkBinding(operation, recording, expected.key, signal, expected.session);
+      const saved = await this.store.getItemAsync(this.sessionKey(recording, operation));
+      if (saved !== (expected.session ? JSON.stringify(expected.session) : null)) throw unavailable();
     }
     signal?.throwIfAborted();
     await this.store.setItemAsync(
       this.sessionKey(recording, operation),
       JSON.stringify(session),
     );
+    if (expected) {
+      if (await this.store.getItemAsync(this.sessionKey(recording, operation)) !== JSON.stringify(session))
+        throw unavailable();
+      this.rejectedControls.delete(this.sessionKey(recording, operation));
+    }
     return session;
   }
 
@@ -444,7 +462,8 @@ export class ProClient {
 
   private async canSendOnce(operation: ProOperation, recording: string) {
     const key = speakerSendKey(recording, operation.id);
-    return await this.store.getItemAsync(key).catch(() => null) === this.sendProof(operation);
+    return await this.store.getItemAsync(key).catch(() => null) === this.sendProof(operation) &&
+      await this.store.speakerAttempt?.(keyDigest(operation.id), 'check').catch(() => false) === true;
   }
 
   /** Only an explicit setup confirmation may create or reconnect the original reservation.
@@ -452,7 +471,7 @@ export class ProClient {
   async resumeSetup(operation: ProOperation, recording: string, signal: AbortSignal) {
     signal.throwIfAborted();
     const key = this.sessionKey(recording, operation);
-    if (!this.eligibleForSetup(operation) || await this.store.getItemAsync(key) !== null ||
+    if (!this.eligibleForSetup(operation) || !await this.canSendOnce(operation, recording) ||
         await this.store.getItemAsync(key + ".confirmed-stop") !== null)
       throw new ProServiceError("Check the saved request before continuing.", "recovery_unavailable");
     signal.throwIfAborted();
@@ -460,21 +479,52 @@ export class ProClient {
     if (!profile?.key || profile.accountScope !== operation.accountScope ||
         operation.uploadKeyDigest !== keyDigest(profile.key)) throw unavailable();
     signal.throwIfAborted();
+    const raw = await this.store.getItemAsync(key);
+    const rejected = this.rejectedControls.get(key);
+    if (raw === null ? rejected !== undefined : rejected !== keyDigest(raw)) throw unavailable();
+    const session = raw === null ? undefined : await this.originalSession(operation, recording);
+    if (session) {
+      if (JSON.stringify(session) !== raw) throw unavailable();
+      this.requireUploadFields(session, operation);
+    }
     let setup = this.recoveries.get(key);
     if (!setup) {
-      setup = this.reserve(operation, recording, signal, false, {key: profile.key})
-        .finally(() => { this.recoveries.delete(key); });
+      if (ProClient.speakerTransfers.has(recording)) throw unavailable();
+      ProClient.speakerTransfers.add(recording);
+      setup = this.reconnect(operation, recording, signal, profile.key, session)
+        .finally(() => {
+          this.recoveries.delete(key);
+          ProClient.speakerTransfers.delete(recording);
+        });
       this.recoveries.set(key, setup);
     }
     await setup;
     return this.readExistingOperation(operation, recording, signal);
   }
 
+  private async reconnect(operation: ProOperation, recording: string, signal: AbortSignal,
+    key: string, session?: Session) {
+    if (!session) return this.reserve(operation, recording, signal, false, {key});
+    // A denial belongs to one control capability. A healthy receipt, a
+    // changed binding or an uncertain check must never rotate credentials.
+    await this.checkBinding(operation, recording, key, signal, session);
+    try {
+      await this.status(session, signal);
+    } catch (error) {
+      if (error instanceof ProServiceError && error.code === "authorization" &&
+          this.rejectedControls.get(this.sessionKey(recording, operation)) === keyDigest(JSON.stringify(session)))
+        return this.renewSpeaker(operation, recording, key, session, signal);
+      throw error;
+    }
+    throw unavailable();
+  }
+
   /** Recover only the saved Router session; never acquire upload authority. */
   private async originalSession(operation: ProOperation, recording: string): Promise<Session> {
     const raw = await this.store.getItemAsync(this.sessionKey(recording, operation));
     if (raw === null && this.androidStaging && operation.identifySpeakers) {
-      if (this.eligibleForSetup(operation) && await this.originalKeyMatches(operation))
+      if (this.eligibleForSetup(operation) && await this.canSendOnce(operation, recording) &&
+          await this.originalKeyMatches(operation))
         throw new MissingSpeakerSession();
       throw new ProServiceError(
         "The original upload permission cannot be verified. Keep this recording and app data for support. No audio was sent again.",
@@ -516,7 +566,19 @@ export class ProClient {
     const session = await this.originalSession(operation, recording);
     signal?.throwIfAborted();
     try {
-      const status = await this.status(session, signal);
+      const status = await this.status(session, signal).catch(async error => {
+        if (error instanceof ProServiceError && error.code === "authorization" &&
+            this.eligibleForSetup(operation) && session.state === 'RESERVED' &&
+            session.uploadKeyDigest === operation.uploadKeyDigest &&
+            await this.canSendOnce(operation, recording) && await this.originalKeyMatches(operation)) {
+          this.requireUploadFields(session, operation);
+          signal?.throwIfAborted();
+          this.rejectedControls.set(key, keyDigest(JSON.stringify(session)));
+          throw new MissingSpeakerSession(true);
+        }
+        throw error;
+      });
+      this.rejectedControls.delete(key);
       this.assertNotExpiredReceipt(status.state);
       if (status.state === 'RESERVED' && this.androidStaging && operation.identifySpeakers) {
         // Control permission is sufficient for observation, never for transfer.
@@ -647,6 +709,7 @@ export class ProClient {
       if (!key) throw unavailable();
       await this.checkBinding(operation, recording, key, signal);
       if (await this.store.getItemAsync(permit) !== null) throw unavailable();
+      if (await this.store.speakerAttempt?.(keyDigest(operation.id), "begin") !== true) throw unavailable();
       // Persist before the first reserve so a lost *reservation* reply can
       // still be distinguished from a lost *upload* reply across restarts.
       await this.store.setItemAsync(permit, this.sendProof(operation));
@@ -686,6 +749,9 @@ export class ProClient {
     if (!await this.canSendOnce(operation, recording)) throw unavailable();
     // Burn the proof before the native call. A crash or timeout from here
     // on must leave only control access, even if the Router still says RESERVED.
+    // SecureStore can read a cached value after a failed disk commit.
+    // The Android exclusive file claim and both fsyncs must succeed first.
+    if (await this.store.speakerAttempt?.(keyDigest(operation.id), "claim") !== true) throw unavailable();
     await this.store.setItemAsync(permit, "attempted");
     if (await this.store.getItemAsync(permit) !== "attempted") throw unavailable();
     await this.checkBinding(operation, recording, key, signal, session);
@@ -797,6 +863,9 @@ export class ProClient {
   }
 
   async cleanup(operation: ProOperation, recording: string, existingOnly = false) {
+    // Cleanup cannot justify minting another upload capability, even when
+    // the caller only knows that a transcript was saved locally.
+    existingOnly ||= this.androidStaging && operation.identifySpeakers;
     const key = this.sessionKey(recording, operation);
     const saved = await this.store.getItemAsync(key);
     if (!saved) return;

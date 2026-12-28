@@ -913,8 +913,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         } catch (error) {
           // A refusal now cannot settle what happened to an earlier request.
           if (!lifetime.aborted) {
-            // Reservation may have saved its receipt before the first status
-            // read timed out. Only a new missing-receipt read can offer setup.
+            // The receipt may have changed before the status read timed out.
+            // Recheck the original session before offering setup again.
             setMissingSetup(undefined);
             setMessage(statusRecoveryMessage(error));
           }
