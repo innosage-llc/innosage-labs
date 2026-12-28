@@ -138,7 +138,7 @@ async function withHero(check) {
     serverPid = info.pid || null;
 
     browser = await launchBrowser(playwright);
-    await check({ browser, info, captureDir });
+    await check({ browser, info, captureDir, sampleDir });
   } finally {
     process.removeListener('SIGINT', onSigInt);
     process.removeListener('SIGTERM', onSigTerm);
@@ -231,9 +231,12 @@ async function checkFreshDrawer(page) {
 
 // Keep the real controls, timing report and two generated event covers. Vary
 // the read-only receipt independently from selection and usage evidence.
-async function checkReviewOutcome(page, captureDir) {
+async function checkReviewOutcome(page, captureDir, sampleDir) {
   let state = 'complete';
   const endpoint = /\/workbench$/;
+  // The synthetic unassigned clip needs a playable preview in the Other tray.
+  const clipPreview = '**/event-preview/clip';
+  await page.route(clipPreview, route => route.fulfill({ path: path.join(sampleDir, 'VID_0010.mp4') }));
   await page.route(endpoint, async route => {
     const response = await route.fetch();
     const w = await response.json();
@@ -265,11 +268,13 @@ async function checkReviewOutcome(page, captureDir) {
     } else if (state === 'clip' || state === 'separate') {
       w.coverage = { pending: 1, awaiting_confirmation: state === 'clip' ? 1 : 0 };
       w.counts.other = 1;
-      w.items.push({ id: 'clip', kind: 'video_unverified', path: 'clip.mp4' });
+      w.items.push({ id: 'clip', kind: 'video_unverified', path: 'clip.mp4', video_metadata: { has_video_stream: true } });
       w.extras = { video_unverified: ['clip'] };
       w.can_assign = true;
       w.assignable = { clip: w.events[0].day };
       w.clip_reasons = w.clip_holds = { clip: state === 'clip' ? '检查归属' : '已选择保持独立' };
+    } else if (state === 'unplayable') {
+      w.coverage = { pending: 1, awaiting_confirmation: 0, unplayable: 1 };
     } else if (state === 'screen') {
       w.extras = { screen: ['recording'] };
       w.video.items = [{ id: 'recording', preview_unavailable: true }];
@@ -312,7 +317,7 @@ async function checkReviewOutcome(page, captureDir) {
   await review.press('Enter');
   assert.equal(await review.getAttribute('aria-expanded'), 'true');
   assert.equal(await usage.getAttribute('aria-expanded'), 'false');
-  assert.match(await host.innerText(), /照片核验\s*2\/2\s*相邻分界\s*1\s*事件\s*2\s*日常随拍\s*1/);
+  assert.match(await host.innerText(), /照片核验\s*2\/2\s*相邻分界\s*1\s*已记录事件\s*2\s*日常随拍\s*1/);
   assert.match(await host.innerText(), /仅画面[\s\S]*原件始终留在原位/);
   assert.doesNotMatch(await host.innerText(), /实况|视频|同组复核|质量观察|pc-work|1,050/);
   await checkCover('two-photos-evidence.png');
@@ -344,6 +349,7 @@ async function checkReviewOutcome(page, captureDir) {
   assert.ok(await host.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
   for (const [name, expected] of Object.entries({
     hold: /1 项待复核[\s\S]*已保留 1 项/, error: /预览或分析异常/, clip: /1 条短片待确认/,
+    unplayable: /1 条短片无法播放/,
     video: /1 项待复核[\s\S]*视频仅核验 0\/1[\s\S]*已保留 0 项/,
     pending: /核验未完成[\s\S]*1\/2/, in_progress: /2 项待办[\s\S]*核验进行中[\s\S]*0\/2/,
   })) {
@@ -351,6 +357,7 @@ async function checkReviewOutcome(page, captureDir) {
     await page.evaluate(() => window.eventReload());
     const result = await host.innerText();
     assert.match(result, expected);
+    if (state === 'unplayable') assert.doesNotMatch(result, /待确认/);
     assert.doesNotMatch(result, /核验通过|全部保留|无待办|无法核实或估算|undefined|NaN/);
     if (state === 'clip') {
       await page.click('[data-media="other"]');
@@ -371,6 +378,7 @@ async function checkReviewOutcome(page, captureDir) {
       await page.click('[data-media="all"]');
     }
   }
+  await page.unroute(clipPreview);
   await page.unroute(endpoint);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.reload({ waitUntil: 'networkidle' });
@@ -627,7 +635,7 @@ async function checkRunUsage(page, captureDir) {
 }
 
 if (require.main === module) {
-  withHero(async ({ browser, info, captureDir }) => {
+  withHero(async ({ browser, info, captureDir, sampleDir }) => {
     const context = await browser.newContext({
       viewport: { width: 1280, height: 900 },
       deviceScaleFactor: 1,
@@ -716,10 +724,10 @@ if (require.main === module) {
     assert.match(helpText, /共用选片标准（curation-v3）/);
     assert.match(helpText, /本机硬门禁核验/);
     assert.equal(helpText.includes('1. 1.'), false, 'No duplicate stage numbering');
-    assert.match(helpText, /当前文件夹核验范围[\s\S]*本轮核验通过/);
+    assert.match(helpText, /文件夹核验记录[\s\S]*本轮核验通过/);
     assert.match(helpText, /8\/8/);
     assert.match(helpText, /3\/3/);
-    assert.match(helpText, /3 个事件/);
+    assert.match(helpText, /本轮记录：共 3 个事件/);
     assertCleanText('帮助抽屉 AI 机制与核验区块', helpText);
 
     if (captureDir) {
@@ -731,7 +739,7 @@ if (require.main === module) {
     await page.waitForFunction(() => !document.getElementById('rh')?.open);
 
     await page.waitForFunction(() => document.activeElement.matches('.wb-verify-link'));
-    await checkReviewOutcome(page, captureDir);
+    await checkReviewOutcome(page, captureDir, sampleDir);
     await checkFreshDrawer(page);
 
     // 4. Verify Hero video assessment visibility (`VID_0010.mp4`)

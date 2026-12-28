@@ -128,7 +128,10 @@ class TestReviewCoverage(unittest.TestCase):
             self.assertEqual(result['videos']['total'], 0)
             self.assertEqual(result['videos']['grounded'], 0)
 
-        ed.save_plan(data, media, dict(inventory=ed.digest(media), events=[],
+        photo = dict(kind='photo', id='photo', path='photo.jpg', sha256='a' * 64)
+        data['items'].append(photo)
+        media, _ = ed.catalog(data)
+        ed.save_plan(data, media, dict(inventory=ed.digest(media), events=ed.default_events(data, media),
                                       unmatched=[dict(id='clip', sha=clip['sha256'], reason='检查归属')]))
         before = ed.build(data, ed.vr.mixed_view(data))
         self.assertEqual(before['coverage']['awaiting_confirmation'], 1)
@@ -136,6 +139,17 @@ class TestReviewCoverage(unittest.TestCase):
         after = ed.build(data, ed.vr.mixed_view(data))
         self.assertEqual(after['coverage']['pending'], 1)
         self.assertEqual(after['coverage']['awaiting_confirmation'], 0)
+
+        photo['cleared'] = True
+        data['items'].append(dict(kind='video_unverified', id='broken', path='broken.mp4'))
+        stale = ed.build(data, ed.vr.mixed_view(data))
+        self.assertFalse(stale['can_assign'])
+        self.assertEqual(stale['clip_reasons']['clip'], ed.KEPT_SEPARATE)
+        self.assertEqual(stale['coverage']['unplayable'], 1)
+        self.assertEqual(stale['coverage']['awaiting_confirmation'], 0)
+        clip['sha256'] = 'b' * 64
+        changed = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(changed['coverage']['awaiting_confirmation'], 1)
 
 
 class TestPhotoCuratorV2Workbench(unittest.TestCase):

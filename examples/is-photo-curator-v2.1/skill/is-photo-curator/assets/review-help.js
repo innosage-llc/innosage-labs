@@ -684,7 +684,7 @@ addEventListener('DOMContentLoaded', () => {
       const badge = el('span', vPassed
         ? t('本轮核验通过', 'Review run passed')
         : t('本轮核验未完成', 'Review run incomplete'), 'rh-verify-badge');
-      vHead.append(el('span', t('当前文件夹核验范围', 'Current folder coverage')), badge);
+      vHead.append(el('span', t('文件夹核验记录', 'Folder review record')), badge);
       verifyCard.append(vHead);
       const ul = el('ul');
       const ph = rs.photos || {}, lp = rs.live_photos || {}, vd = rs.videos || {}, ev = rs.events || {};
@@ -702,8 +702,8 @@ addEventListener('DOMContentLoaded', () => {
           `Videos: ${vd.grounded ?? 0}/${vd.total ?? 0} grounded (${vd.highlights ?? 0} highlights, ${vd.excerpts ?? 0} excerpts, ${vd.silent_kept ?? 0} silent kept)`
         ),
         t(
-          `事件与范围：共 ${ev.total_events ?? 0} 个事件（日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面'} · ${rs.storage_slot || '.photo-curator/v2.1'}`,
-          `Events & scope: ${ev.total_events ?? 0} events (${ev.daily_snapshots ?? 0} daily) · ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
+          `本轮记录：共 ${ev.total_events ?? 0} 个事件（日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面'} · ${rs.storage_slot || '.photo-curator/v2.1'}`,
+          `Saved review: ${ev.total_events ?? 0} events (${ev.daily_snapshots ?? 0} daily) · ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
         ),
       ];
       for (const line of lines) ul.append(el('li', line));

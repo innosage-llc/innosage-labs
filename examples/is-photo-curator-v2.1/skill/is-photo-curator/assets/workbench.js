@@ -1533,6 +1533,8 @@
     if (holds) alerts.push(t(`${holds} 项待复核`, `${holds} on hold`));
     const clips = model.coverage?.awaiting_confirmation ?? model.coverage?.pending;
     if (clips) alerts.push(t(`${clips} 条短片待确认`, `${clips} unconfirmed clip${clips === 1 ? '' : 's'}`));
+    const unplayable = model.coverage?.unplayable;
+    if (unplayable) alerts.push(t(`${unplayable} 条短片无法播放`, `${unplayable} unplayable clip${unplayable === 1 ? '' : 's'}`));
     const screens = new Set(model.extras?.screen);
     if (model.errors?.length || model.items.some(i => i.kind === 'photo' && (i.analysis_unavailable || i.error)) ||
         model.video?.items?.some(i => i.preview_unavailable && !i.screen_recording && !screens.has(i.id))) {
@@ -1596,7 +1598,7 @@
       [t('无声静景保留', 'Silent videos kept'), vd.silent_kept]
     );
     if (ev.total_events) group(
-      [t('事件', 'Events'), ev.total_events],
+      [t('已记录事件', 'Recorded events'), ev.total_events],
       [t('日常随拍', 'Daily snapshots'), ev.daily_snapshots]
     );
     group(

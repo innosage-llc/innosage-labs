@@ -563,17 +563,30 @@ def build(data, view):
     linked_ids = {s['short_id'] for e in results for s in e['scenes'] if 'short_id' in s}
     independent = sum(e['videos'] for e in results)
     unresolved = set(extras.get('video_unverified', [])) - linked_ids
+    # A photo cleanup can invalidate grouping without changing the clip.
+    # Recover only this display choice by ID and content, never stale links
+    # or permissions to edit the plan.
+    saved = plan.get('unmatched')
+    separate = {
+        row['id'] for row in (saved if isinstance(saved, list) else [])
+        if isinstance(row, dict) and row.get('reason') == KEPT_SEPARATE
+        and isinstance(row.get('id'), str) and row['id'] in eligible
+        and row.get('sha') == eligible[row['id']]['sha']
+    }
     reasons = {}
+    unplayable = 0
     for item in data.get('items', []):
         key = item['id']
         if key in unresolved:
-            reasons[key] = ((holds or {}).get(key) or
-                            ('等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'))
+            if not (item.get('video_metadata') or {}).get('has_video_stream'):
+                unplayable += 1
+            fallback = '等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'
+            reasons[key] = KEPT_SEPARATE if key in separate else (holds or {}).get(key) or fallback
     grouped = independent + len(linked_ids)
     # Pending counts unlinked clips, including those deliberately kept separate.
-    awaiting = sum((holds or {}).get(key) != KEPT_SEPARATE for key in unresolved)
+    awaiting = len(unresolved.intersection(eligible) - separate) if data.get('status') in vr.EDITABLE else 0
     coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved),
-                    awaiting_confirmation=awaiting)
+                    awaiting_confirmation=awaiting, unplayable=unplayable)
     dupes = duplicate_groups(data, view, results)
     gps_info = gps_clusters(media)
     editable = curated and holds is not None and data.get('status') in vr.EDITABLE
