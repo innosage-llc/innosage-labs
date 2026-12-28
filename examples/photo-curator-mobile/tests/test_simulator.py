@@ -103,6 +103,9 @@ class WeekendEntry(unittest.TestCase):
         self.build_origins = []
         self.malformed_origin = False
         self.welcome_count = 1
+        self.contract_details = None
+        self.contract_aggregate = 12
+        self.contract_queries = []
         self.states = {}
         self.fail_shutdown = self.stuck = self.fail_tests = self.fail_boot = False
         self.already_stopped = self.missing = False
@@ -138,7 +141,36 @@ class WeekendEntry(unittest.TestCase):
             (args[3] / "receipt.json").write_text(json.dumps(dict(destination="127.0.0.1", originals=0,
                 pinFailures=0, receivedBytes=1, postedBytes=1, reviewed=11, items=11, audioBytes=0)))
         elif args[:2] == ("xcrun", "xcresulttool"):
-            return json.dumps(dict(passedTests=self.welcome_count if Path(args[-1]).stem == "HostedWelcome" else 1, failedTests=0, skippedTests=0))
+            suite_name = Path(args[-1]).stem
+            if args[4] == "tests":
+                self.assertEqual(suite_name, "WeekendTests")
+                self.contract_queries.append(suite_name)
+                names = (
+                    "testHostedRedirectCannotForwardSecretOrMedia",
+                    "testHostedInviteAndServiceContract",
+                    "testSyntheticHostedClaimStatusBudgetAndConsent",
+                    "testHosted503RetainsReviewAndReconcilesBeforeRetry",
+                    "testHosted503PreservesUnconfirmedEvidenceAndManualCancel",
+                    "testHostedDisconnectedAfterEvidencePostRequiresReconciliationAndFreshConsent",
+                )
+                cases = [dict(nodeType="Test Case", nodeIdentifier=f"ContractTests/{name}()", result="Passed")
+                         for name in names]
+                if self.contract_details == "missing":
+                    cases.pop()
+                elif self.contract_details == "failed":
+                    cases[-1]["result"] = "Failed"
+                elif self.contract_details == "skipped":
+                    cases[-1]["result"] = "Skipped"
+                elif self.contract_details == "duplicate":
+                    cases.append(dict(cases[-1]))
+                elif self.contract_details == "wrongSuite":
+                    cases[-1]["nodeIdentifier"] = cases[-1]["nodeIdentifier"].replace("ContractTests/", "OtherTests/")
+                return json.dumps(dict(testNodes=[dict(nodeType="Test Plan", children=[
+                    dict(nodeType="Test Suite", children=cases)])]))
+            self.assertEqual(args[4], "summary")
+            count = self.welcome_count if suite_name == "HostedWelcome" else (
+                self.contract_aggregate if suite_name == "WeekendTests" else 1)
+            return json.dumps(dict(passedTests=count, failedTests=0, skippedTests=0))
         elif args[0] == "xcodebuild":
             settings = [arg for arg in args if str(arg).startswith("PHOTO_CURATOR_HOSTED_ORIGIN=")]
             self.assertEqual(len(settings), 1, "ambient origin must not control the build")
@@ -149,7 +181,7 @@ class WeekendEntry(unittest.TestCase):
                 self.suites.append(Path(args[args.index("-resultBundlePath") + 1]).stem)
                 self.selectors.extend(arg for arg in args if str(arg).startswith("-only-testing:"))
                 if self.suites[-1] == "HostedWelcome":
-                    self.assertFalse((self.root / self.phones[-1] / "Documents/WeekendFixture").exists())
+                    self.assertFalse((self.container_root / self.phones[-1] / "Documents/WeekendFixture").exists())
                     self.assertEqual(self.selectors[-1], "-only-testing:WeekendJourney/JourneyTests/" +
                         ("testHostedWelcomeConfigured" if origin else "testHostedWelcomeUnconfigured"))
                 if self.fail_tests:
@@ -196,7 +228,7 @@ class WeekendEntry(unittest.TestCase):
                     del self.states[udid]
                 raise verify.GateError("bootstatus failed (55)")
             if action == "get_app_container":
-                return str(self.root / udid)
+                return str(self.container_root / udid)
             if action == "shutdown":
                 if self.fail_shutdown:
                     raise verify.GateError("xcrun failed (37)")
@@ -205,6 +237,7 @@ class WeekendEntry(unittest.TestCase):
 
     def invoke(self, *args, root=None):
         root = root or self.root
+        self.container_root = root
         with patch.object(sys, "argv", ["verify.py", "--evidence-dir", str(root / "proof"),
                                        "--private-results", str(root / "private"), *args]):
             verify.main()
@@ -229,6 +262,8 @@ class WeekendEntry(unittest.TestCase):
             self.assertIs(counts["hostedConfigured"], True)
             self.assertEqual(counts["welcomeTests"], 1)
             self.assertEqual(counts["journeyTests"], 5)
+            self.assertEqual(counts["hostedContractTests"], 6)
+        self.assertEqual(self.contract_queries, ["WeekendTests", "WeekendTests"])
         self.assertEqual(self.selectors.count("-only-testing:WeekendJourney/JourneyTests/testHostedWelcomeConfigured"), 2)
 
     def test_unconfigured_welcome_only_never_starts_fixtures(self):
@@ -237,8 +272,28 @@ class WeekendEntry(unittest.TestCase):
         self.assertEqual(self.suites, ["HostedWelcome"])
         self.assertEqual(self.selectors, ["-only-testing:WeekendJourney/JourneyTests/testHostedWelcomeUnconfigured"])
         counts = json.loads((self.root / "proof/compact/tests.json").read_text())
-        self.assertEqual(counts, {"unitTests": 0, "journeyTests": 0, "hostedConfigured": False, "welcomeTests": 1})
+        self.assertEqual(counts, {"unitTests": 0, "journeyTests": 0, "hostedConfigured": False, "welcomeTests": 1, "hostedContractTests": 0})
+        self.assertFalse(self.contract_queries)
         self.assertFalse((self.root / "proof/compact/receipt.json").exists())
+
+    def test_named_contract_inventory_fails_closed_despite_green_aggregate(self):
+        for defect in ("missing", "failed", "skipped", "duplicate", "wrongSuite"):
+            with self.subTest(defect=defect):
+                self.contract_details = defect
+                self.phones.clear()
+                self.suites.clear()
+                folder = self.root / defect
+                folder.mkdir()
+                with self.assertRaisesRegex(verify.GateError, "named hosted contract test"):
+                    self.invoke("--device", "compact", "--hosted-configured", root=folder)
+                self.assertFalse((folder / "proof/compact/tests.json").exists())
+                self.assertEqual(self.suites, ["HostedWelcome", "WeekendTests"])
+
+    def test_named_contract_inventory_rejects_inconsistent_aggregate(self):
+        self.contract_aggregate = 5
+        with self.assertRaisesRegex(verify.GateError, "Inconsistent hosted contract"):
+            self.invoke("--device", "compact", "--hosted-configured")
+        self.assertFalse((self.root / "proof/compact/tests.json").exists())
 
     def test_wrong_plist_origin_stops_before_simulator_creation(self):
         self.malformed_origin = True

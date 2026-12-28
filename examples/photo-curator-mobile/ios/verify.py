@@ -24,6 +24,16 @@ BOOT_CHECK = ROOT.parents[1] / "scripts/ios_boot.py"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
 HOSTED_ORIGIN = "https://photo-curator-staging.innosage.co"
+HOSTED_CONTRACT_TESTS = frozenset(
+    f"ContractTests/{name}()" for name in (
+        "testHostedRedirectCannotForwardSecretOrMedia",
+        "testHostedInviteAndServiceContract",
+        "testSyntheticHostedClaimStatusBudgetAndConsent",
+        "testHosted503RetainsReviewAndReconcilesBeforeRetry",
+        "testHosted503PreservesUnconfirmedEvidenceAndManualCancel",
+        "testHostedDisconnectedAfterEvidencePostRequiresReconciliationAndFreshConsent",
+    )
+)
 
 
 def hosted_setting(configured):
@@ -40,6 +50,31 @@ def check_hosted_plist(dd, configuration, configured):
         raise GateError(f"{configuration} built app has no verified hosted configuration") from error
     if value != (HOSTED_ORIGIN if configured else ""):
         raise GateError(f"{configuration} built app hosted origin mismatch")
+
+
+def hosted_contract_count(bundle):
+    report = json.loads(run("xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle))
+    pending = report.get("testNodes") if isinstance(report, dict) else None
+    if not isinstance(pending, list):
+        raise GateError("Missing hosted contract test inventory")
+    pending = list(pending)
+    results = {}
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, dict):
+            raise GateError("Malformed hosted contract test inventory")
+        children = node.get("children", [])
+        if not isinstance(children, list):
+            raise GateError("Malformed hosted contract test inventory")
+        pending.extend(children)
+        identifier = node.get("nodeIdentifier")
+        if node.get("nodeType") == "Test Case" and isinstance(identifier, str) and identifier in HOSTED_CONTRACT_TESTS:
+            if identifier in results or node.get("result") != "Passed":
+                raise GateError("Duplicate or non-passing named hosted contract test")
+            results[identifier] = node["result"]
+    if set(results) != HOSTED_CONTRACT_TESTS or len(results) != 6:
+        raise GateError("Missing named hosted contract tests")
+    return len(results)
 
 SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
            "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library",
@@ -313,7 +348,7 @@ def tests(args, size, scratch, evidence, dd):
                 raise GateError("Expected exactly one hosted welcome UI test")
         if args.welcome_only:
             counts = {"unitTests": 0, "journeyTests": 0, "hostedConfigured": args.hosted_configured,
-                      "welcomeTests": welcome}
+                      "welcomeTests": welcome, "hostedContractTests": 0}
             (evidence / "tests.json").write_text(json.dumps(counts, indent=2) + "\n")
             return
 
@@ -348,9 +383,12 @@ def tests(args, size, scratch, evidence, dd):
                 stage_code(focus / name, fixture(), name, scripted=True)
             for image in (focus / "prints").glob("*/*.jpg"):
                 shutil.copyfile(image, fixture() / f"moon-{image.parent.name}-{image.name}")
-            _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests",
+            unit_bundle, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests",
                              "-skip-testing:WeekendTests/ConsentPairingTests",
                              "-skip-testing:WeekendTests/InterruptedPairingTests")
+            hosted_contracts = hosted_contract_count(unit_bundle) if args.hosted_configured else 0
+            if units < hosted_contracts:
+                raise GateError("Inconsistent hosted contract test aggregate")
         run(*SIM, "privacy", udid, "revoke", "photos", BUNDLE)
         consent = scratch / "consent"
         consent.mkdir()
@@ -359,7 +397,7 @@ def tests(args, size, scratch, evidence, dd):
             _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests",
                                "-only-testing:WeekendTests/ConsentPairingTests")
             counts = {"unitTests": units + revoked, "journeyTests": 0, "hostedConfigured": args.hosted_configured,
-                      "welcomeTests": welcome}
+                      "welcomeTests": welcome, "hostedContractTests": hosted_contracts}
             if not args.unit_only:
                 large = scratch / "accessibility"
                 large.mkdir()

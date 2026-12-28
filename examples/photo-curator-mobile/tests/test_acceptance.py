@@ -62,7 +62,7 @@ class Acceptance(unittest.TestCase):
                 compare_phone(broken, 11)
 
     def test_native_acceptance_requires_exact_welcome_and_legacy_counts(self):
-        for defect in (None, "missingBlank", "wrongBlank", "missingWelcome", "wrongHost", "wrongJourney", "extraWelcome"):
+        for defect in (None, "missingBlank", "wrongBlank", "missingWelcome", "wrongHost", "wrongJourney", "extraWelcome", "missingContracts", "wrongContracts", "blankContracts"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 calls = []
@@ -74,15 +74,18 @@ class Acceptance(unittest.TestCase):
                     blank = "--welcome-only" in args
                     self.assertEqual("--hosted-configured" in args, not blank)
                     counts = {"unitTests": 0 if blank else 16, "journeyTests": 0 if blank else 5,
-                              "hostedConfigured": not blank, "welcomeTests": 1}
+                              "hostedConfigured": not blank, "welcomeTests": 1, "hostedContractTests": 0 if blank else 6}
                     if blank:
                         if defect == "missingBlank": counts.pop("welcomeTests")
                         if defect == "wrongBlank": counts["hostedConfigured"] = True
+                        if defect == "blankContracts": counts["hostedContractTests"] = 6
                     else:
                         if defect == "missingWelcome": counts.pop("welcomeTests")
                         if defect == "wrongHost": counts["hostedConfigured"] = False
                         if defect == "wrongJourney": counts["journeyTests"] = 4
                         if defect == "extraWelcome": counts["welcomeTests"] = 2
+                        if defect == "missingContracts": counts.pop("hostedContractTests")
+                        if defect == "wrongContracts": counts["hostedContractTests"] = 5
                     (out / "tests.json").write_text(json.dumps(counts))
                     if not blank:
                         (out / "receipt.json").write_text("{}")
@@ -96,3 +99,6 @@ class Acceptance(unittest.TestCase):
                         self.assertFalse(result["unconfiguredWelcome"]["hostedConfigured"])
                         self.assertEqual(result["compact"]["welcomeTests"], 1)
                         self.assertEqual(result["large"]["journeyTests"], 5)
+                        self.assertEqual(result["compact"]["hostedContractTests"], 6)
+                        self.assertEqual(result["large"]["hostedContractTests"], 6)
+                        self.assertEqual(result["unconfiguredWelcome"]["hostedContractTests"], 0)

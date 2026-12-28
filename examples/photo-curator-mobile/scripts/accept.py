@@ -190,7 +190,7 @@ def native(out):
         timeout=1550)
     blank = json.loads((out / "ios-unconfigured/compact/tests.json").read_text())
     check(blank.get("hostedConfigured") is False
-          and blank == {"unitTests": 0, "journeyTests": 0, "hostedConfigured": False, "welcomeTests": 1},
+          and blank == {"unitTests": 0, "journeyTests": 0, "hostedConfigured": False, "welcomeTests": 1, "hostedContractTests": 0},
           "unconfigured iOS welcome proof incomplete")
     results["unconfiguredWelcome"] = blank
     for device, case, expected in (("compact", "small", 11), ("large", "scale", 110)):
@@ -202,7 +202,8 @@ def native(out):
         counts = json.loads((folder / "tests.json").read_text())
         receipt = json.loads((folder / "receipt.json").read_text())
         check(counts.get("unitTests", 0) > 0 and counts.get("journeyTests") == 5
-              and counts.get("hostedConfigured") is True and counts.get("welcomeTests") == 1,
+              and counts.get("hostedConfigured") is True and counts.get("welcomeTests") == 1
+              and counts.get("hostedContractTests") == 6,
               "configured iOS suite incomplete")
         results[device] = dict(counts, transfer=receipt, comparison=compare_phone(receipt, expected))
     return results
