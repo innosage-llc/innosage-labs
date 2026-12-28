@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 class RecorderUploadModule : Module() {
+  private val archive by lazy { SpeakerArchive(requireNotNull(appContext.reactContext).noBackupFilesDir) }
   private val destroyed = AtomicBoolean(false)
   private val connections = ConcurrentHashMap<String, HttpURLConnection>()
   private val cancelled = ConcurrentHashMap.newKeySet<String>()
@@ -30,10 +31,22 @@ class RecorderUploadModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderUpload")
 
-    AsyncFunction("confirmSpeakerState") Coroutine { keys: List<String> ->
+    AsyncFunction("confirmSpeakerState") Coroutine { keys: List<String>, purpose: String ->
       withContext(Dispatchers.IO) {
         val context = requireNotNull(appContext.reactContext)
-        SpeakerDispatch.checkpoint(context.getSharedPreferences("SecureStore", android.content.Context.MODE_PRIVATE), keys)
+        val prefs = context.getSharedPreferences("SecureStore", android.content.Context.MODE_PRIVATE)
+        SpeakerDispatch.checkpoint(prefs, keys) { expected ->
+          syncSpeakerPreferences(File(context.applicationInfo.dataDir, "shared_prefs"), expected) &&
+            archive.checkpoint(keys, expected, purpose)
+        }
+      }
+    }
+
+    AsyncFunction("speakerArchive") Coroutine { pointer: String, receipt: String, forget: Boolean ->
+      withContext(Dispatchers.IO) {
+        val context = requireNotNull(appContext.reactContext)
+        archive.access(context.getSharedPreferences("SecureStore", android.content.Context.MODE_PRIVATE),
+          pointer, receipt, forget)
       }
     }
 

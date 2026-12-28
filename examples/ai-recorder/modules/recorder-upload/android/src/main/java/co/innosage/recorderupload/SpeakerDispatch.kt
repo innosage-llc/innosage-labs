@@ -17,15 +17,21 @@ internal class SpeakerDispatch(private val directory: File) {
     // even if the preceding Expo write reached only the in-memory cache.
     // No plaintext operation, receipt or key is copied into the checkpoint.
     @Synchronized
-    fun checkpoint(prefs: SharedPreferences, keys: List<String>): Boolean {
+    fun checkpoint(prefs: SharedPreferences, keys: List<String>, sync: (Map<String, String>) -> Boolean): Boolean {
       require(keys.size in 1..3 && keys.all {
         it.startsWith("transcription.") || it.startsWith("pro.session.") || it.startsWith("pro.speaker-send.")
       })
-      val slots = keys.map { "key_v1-$it" }.associateWith { prefs.getString(it, null) }
-      if (slots.values.any { it.isNullOrEmpty() }) return false
+      val slots = keys.map { "key_v1-$it" }.associateWith {
+        prefs.getString(it, null)?.takeIf(String::isNotEmpty) ?: return false
+      }
       val generation = java.util.UUID.randomUUID().toString()
-      return prefs.edit().putString("__recorder_speaker_checkpoint", generation).commit() &&
-        slots.all { (slot, value) -> prefs.getString(slot, null) == value }
+      val stamp = "__recorder_speaker_checkpoint"
+      val expected = slots + (stamp to generation)
+      fun unchanged() = expected.all { (slot, value) -> prefs.getString(slot, null) == value }
+      // Android can report commit success after a failed sync. Verify the
+      // actual app-owned encrypted file and sync its directory as well.
+      return prefs.edit().putString(stamp, generation).commit() && unchanged() &&
+        sync(expected) && unchanged()
     }
   }
 
@@ -66,6 +72,8 @@ internal class SpeakerDispatch(private val directory: File) {
     require(Regex("[0-9a-f]{64}").matches(operationHash))
     check(OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode))
     val ready = File(directory, "speaker-ready-$operationHash").path
+    val deciding = File(directory, "speaker-deciding-$operationHash").path
+    val continued = File(directory, "speaker-continue-$operationHash").path
     // A definitive refusal retires setup in the very same durable write
     // that records its reason. An empty spent marker still means a possible
     // transfer. Conflicting terminal markers must never authorize either path.
@@ -87,19 +95,42 @@ internal class SpeakerDispatch(private val directory: File) {
       val lock = file.channel.tryLock() ?: return false
       try {
         if (!present(ready)) return false
-        if (action == "begin" || action == "check") return clearExcept()
+        // Lock setup and claim *before* asking for the first decision.
+        // If the process dies before it can record a refusal, an unused
+        // encrypted permit (even in a different process) cannot reopen it.
+        val pending = present(deciding)
+        val released = present(continued)
+        if (released && !pending) return false
+        val decidingFirst = pending && !released
+        if (action == "begin" || action == "check") return !decidingFirst && clearExcept()
+        if (action == "decide") {
+          if (pending || !clearExcept()) return false
+          syncMarker(deciding)
+          return true
+        }
+        if (action == "deciding") return decidingFirst && clearExcept()
+        if (action == "continue") {
+          if (!decidingFirst || !clearExcept()) return false
+          syncMarker(continued)
+          return true
+        }
         if (action.startsWith("denied-") || action.startsWith("compatible-")) {
           val marker = terminal["deny-" + action.substringAfter('-')] ?: return false
           if (!clearExcept(marker)) return false
           val exists = present(marker)
-          // Compatibility alone cannot establish refusal. The caller must
-          // have independently checked an encrypted, bound refusal.
-          if (action.startsWith("compatible-")) return true
+          if (action.startsWith("compatible-")) {
+            // Called only after checking an encrypted refusal. A pending
+            // decision already blocks every competing claim. Seal a legacy
+            // ready-only record before returning it as a refusal.
+            if (!exists && !decidingFirst) syncMarker(marker)
+            return clearExcept(marker)
+          }
           if (!exists) return false
           syncMarker(marker, create = false)
           return clearExcept(marker)
         }
         val marker = terminal[action] ?: return false
+        if (action == "claim" && decidingFirst) return false
         if (!clearExcept()) return false
         syncMarker(marker)
         return clearExcept(marker)

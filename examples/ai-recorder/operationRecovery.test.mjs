@@ -98,7 +98,7 @@ test('status reads retain authorization guidance and treat speaker denial as ter
     const dependencies = {
       freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
       busy: false, submission: { current: null }, manualStatusCheck: { current: false }, active: true,
-      readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(), recoveryInProgress: { current: false },
+      owner: undefined, restoreLifetime: { current: undefined }, job: undefined, readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(), recoveryInProgress: { current: false },
       setCheckingStatus: value => { state.busy = value; },
       setMessage: value => { state.message = value; },
       setStatusUnknown: value => { state.unknown = value; },
@@ -117,6 +117,20 @@ test('status reads retain authorization guidance and treat speaker denial as ter
   }
 });
 
+test('a fired timer and a captured manual check cannot start reads after Back', async () => {
+  const source = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const poll = source.slice(source.indexOf('async function poll() {'),source.indexOf('\n    void poll();'));
+  const manual = source.slice(source.indexOf('async function checkOperationStatus() {'),source.indexOf('\n  async function submit() {'));
+  const owner = new AbortController();
+  const deps = {active:true, owner, restoreLifetime:{current:owner}, recoveryInProgress:{current:false},
+    freeOperation:undefined, paidOperation:{id:'synthetic'}, busy:false, submission:{current:null},
+    manualStatusCheck:{current:false}, readStatus:()=>assert.fail('late read'), setCheckingStatus:()=>assert.fail('late setter')};
+  const callbacks = new Function(...Object.keys(deps), stripTypeScriptTypes(poll + '\n' + manual) +
+    ';return [poll,checkOperationStatus]')(...Object.values(deps));
+  owner.abort();
+  for (const invoke of callbacks) await invoke();
+});
+
 test('manual handoff feedback clears when automatic polling observes a different status', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function submit() {'));
@@ -127,7 +141,7 @@ test('manual handoff feedback clears when automatic polling observes a different
   const deps = {
     freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
     submission: { current: null }, manualStatusCheck: { current: false },
-    readStatus: () => ({ controller: new AbortController(), result: Promise.resolve(handoff) }),
+    owner: undefined, restoreLifetime: { current: undefined }, job: undefined, readStatus: () => ({ controller: new AbortController(), result: Promise.resolve(handoff) }),
     setCheckingStatus() {}, setStatusUnknown() {},
     setMessage: (text, _tone, observation) => { feedback = [text, observation]; },
   };
@@ -189,7 +203,7 @@ test('manual completion leaves any saved-revision or cleanup warning visible', a
     const deps = {
       freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
       submission: { current: null }, manualStatusCheck: { current: false },
-      readStatus: () => ({
+      owner: undefined, restoreLifetime: { current: undefined }, job: undefined, readStatus: () => ({
         controller: new AbortController(),
         result: Promise.resolve().then(() => {
           message = warning;
@@ -220,7 +234,7 @@ test('opening Transcript reads local state and does not activate a guest', async
     const restored = {};
     let hasProProfile;
     const dependencies = {
-      active: true, android: false, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
+      active: true, lifetime: new AbortController(), android: false, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation, readNoSpeech: async () => undefined,
@@ -289,7 +303,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
     const owner = { pageId: 'selected-recording' };
     const recording = { name: 'selected-recording.m4a' };
     const dependencies = {
-      active: true, canAccessRecording: () => true, committedResult: readOriginal,
+      active: true, lifetime: new AbortController(), canAccessRecording: () => true, committedResult: readOriginal,
       recording,
       readSavedTranscriptEdit: async selected => {
         assert.equal(selected, recording);
@@ -608,7 +622,7 @@ test('public mobile opens saved results offline and offers a fresh local copy fo
   ]) {
     const events = [];
     const dependencies = {
-      active: true, canAccessRecording: () => true, publicStore: true, stagingInterviewBridge: false, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
+      active: true, lifetime: new AbortController(), canAccessRecording: () => true, publicStore: true, stagingInterviewBridge: false, recording: { name: 'sample.m4a' }, readSavedTranscriptEdit: async () => ({}),
       committedResult: async () => committed,
       showCompletion: async result => { assert.equal(result, committed); events.push('result'); },
       setServiceReady: () => events.push('ready'),
@@ -912,7 +926,7 @@ test('Stage bridge restores only owned Staging audio and never provisions on ope
   ]) {
     const events = [];
     const dependencies = {
-      active: true, canAccessRecording: () => true, committedResult: async () => undefined,
+      active: true, lifetime: new AbortController(), canAccessRecording: () => true, committedResult: async () => undefined,
       recording: { name: 'synthetic-interview.m4a' }, readSavedTranscriptEdit: async () => ({}),
       android: false, publicStore: false, stagingInterviewBridge: true, supportsPro: false, operationKey: 'synthetic-audio',
       SecureStore: { getItemAsync: async () => saved === null ? null : JSON.stringify(saved) }, readFreeOperation,

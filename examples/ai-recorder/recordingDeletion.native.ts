@@ -1,6 +1,6 @@
 import { clearMeetingShares } from './meetingTransfer';
 import { Directory, File, Paths } from 'expo-file-system';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from './credentialStore';
 import { interviewAudioFilename } from './ui/interviewLibraryModel';
 import { inCompletionLane } from './transcriptCompletion';
 import { savedSummaryFiles } from './savedRecordingDocuments';
@@ -28,6 +28,7 @@ export function recordingDeletionPending(recording: File) {
 
 async function removeOperation(recording: File) {
   const key = 'transcription.' + recording.name;
+  await SecureStore.forgetSpeakerState(key);
   const saved = await SecureStore.getItemAsync(key);
   if (saved?.startsWith('{')) {
     let operation: { lane?: string; id?: string } | undefined;
