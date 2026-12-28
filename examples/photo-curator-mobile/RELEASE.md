@@ -104,3 +104,18 @@ Only use this route when the owner explicitly approved both the target app's exa
 4. After manual assignment, run `available` with fresh proof, both `--prior-proof "$UPLOAD_PROOF" --prior-proof "$ASSIGNMENT_PROOF"` and the same original receipt and upload record. Record the actual manual assignment start; neither upload nor assignment may start more than 15 minutes after its pre-action inventory. Check that exact processed build is eligible and available only to the authorized group and that every expected tester can access it. All private proof files must be restricted (e.g. 0600), in chronological order, referencing preceding files' exact SHA-256s. See [invented test data](tests/test_first_build.py) for field names and fail-closed cases. Availability is not installation; confirm separately on a real iPhone.
 
 - For rollback, stop further invites and obtain authority to expire the affected build in TestFlight. Removal from a group alone can leave existing installations usable. If needed, revoke server access and restore the prior compatible agent. Verify the selected earlier build and backend before resuming. Preserve evidence and report actual distribution, availability and device results separately.
+
+### Exact network-control provenance (both supported host modes)
+
+Hosted synthetic authorization and tester deployment now include an explicit
+networkControl object. Select native-host-nsenter-v1 with null policy image
+or the independently reviewed compose-netns-controller-v1 with a distinct
+immutable policy image. Record exact plan SHA256, actual independently
+verified ingress mode/publication/source receipt SHA256, full per-namespace
+prepare and per-relay refresh receipt digests, and the required independent
+readback/fresh guard/expiry/source/loopback verification assertions. The
+connector mode requires its own additional namespace receipt. Synthetic and
+testers use the same reviewed control/ingress mode and helper image, but
+distinct plan/namespace/refresh/ingress receipts. The required controller
+and ip egress/worker namespace checks are not downgraded. See
+[Docker-native hosted deployment](backend/HOSTED_DOCKER_NATIVE.md).

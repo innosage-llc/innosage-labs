@@ -4,6 +4,7 @@ import json
 import unittest
 
 from fixtures.hosted_live_probe import qualification_context
+from tests.test_hosted_probe import network_fixture
 from scripts.first_build import Hold
 from scripts.hosted_release import ORIGIN, app_origin, fields, sha, verify, action_timing
 
@@ -25,10 +26,11 @@ def candidate(roster=None, now=None):
                slotAccountIDs=dict(zip("abc",roster)), active=True, reviewedMain=True, tenantIsolationVerified=True,
                tlsVerified=True, proxyPrivacyVerified=True, linuxConfinementVerified=True,
                workerNamespacePolicyVerified=True, ipEgressVerified=True,
-               providerStandardPricingVerified=True, recoveryAndLimitsVerified=True, noSyntheticStateReused=True)
+               providerStandardPricingVerified=True, recoveryAndLimitsVerified=True, noSyntheticStateReused=True,
+               networkControl=network_fixture("testers"))
     started = int(now.timestamp())-240
     conditions = dict(linuxConfinementVerified=True,workerNamespacePolicyVerified=True,ipEgressVerified=True,
-                      fundedSlots=["a"],inertSlots=["b","c"])
+                      fundedSlots=["a"],inertSlots=["b","c"],networkControl=network_fixture())
     synthetic_inventory = dict(authority="photo-curator-staging.innosage.co",workerBindingSHA256="e"*64,observedAt=started-30,
                          slots={slot:dict(inviteSHA256=dig*64,consumed=False,expires=started+3600,
                                           hasRecordedRouteToken=False) for slot,dig in zip("abc","ef0")})
@@ -81,7 +83,9 @@ class HostedRelease(unittest.TestCase):
         p,d,i,s,originals = candidate()
         verify(p,"upload",raw(d),raw(i),raw(s),raw(i),*map(raw, originals))
         for delta in (dict(active=False), dict(origin="https://other.invalid"), dict(revision="z"*40),
-                      dict(proxyPrivacyVerified=False), dict(workerBindingSHA256=s["workerBindingSHA256"]),
+                      dict(proxyPrivacyVerified=False), dict(networkControl=network_fixture()),
+                      dict(networkControl=network_fixture("testers", "native-host-nsenter-v1")),
+                      dict(workerBindingSHA256=s["workerBindingSHA256"]),
                       dict(slotAccountIDs=dict(a="tester-a",b="tester-b",c="other"))):
             altered=d|delta
             p["approved"]["hostedDeploymentSHA256"]=sha(raw(altered))
@@ -146,7 +150,7 @@ class HostedRelease(unittest.TestCase):
     def test_receipt_binding_uses_authorized_exact_alias_label(self):
         deployment = dict(syntheticSlot="synthetic-good-label",syntheticSlotAlias="b",
                           gatewayInstance="synthetic-instance",workerBindingSHA256="a"*64,
-                          gatewayConfigSHA256="b"*64,syntheticInviteSHA256="e"*64)
+                          gatewayConfigSHA256="b"*64,syntheticInviteSHA256="e"*64,networkControl=network_fixture())
         readback=dict(imageDigest="sha256:"+"c"*64,syntheticSlotLabels=dict(a="synthetic-wrong-label",b="synthetic-good-label"))
         report = qualification_context(b"a",raw(deployment),b"i",raw(readback),"d"*40)
         self.assertEqual(report["syntheticSlot"],"synthetic-good-label")

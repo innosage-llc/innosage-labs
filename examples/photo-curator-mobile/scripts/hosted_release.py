@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from scripts.first_build import exact_list, instant, require
-from fixtures.hosted_live_probe import authorize, qualification_context
+from fixtures.hosted_live_probe import network_control, authorize, qualification_context
 
 ORIGIN = "https://photo-curator-staging.innosage.co"
 HOST = "photo-curator-staging.innosage.co"
@@ -92,6 +92,21 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
                 "ipEgressVerified", "providerStandardPricingVerified", "recoveryAndLimitsVerified",
                 "noSyntheticStateReused"):
         require(d[key] is True, "incomplete hosted deployment gate")
+    try:
+        tester_policy = network_control(d["networkControl"], "testers")
+        synthetic_policy = network_control(s["networkControl"], "synthetic")
+    except (TypeError, ValueError, KeyError, AttributeError) as error:
+        from scripts.first_build import Hold
+        raise Hold("original reviewed network control receipts") from error
+    require(tester_policy["mode"] == synthetic_policy["mode"]
+            and tester_policy["ingressMode"] == synthetic_policy["ingressMode"]
+            and tester_policy["ingressReadbackSHA256"] != synthetic_policy["ingressReadbackSHA256"]
+            and tester_policy["policyImageDigest"] == synthetic_policy["policyImageDigest"]
+            and tester_policy["policyImageDigest"] != d["imageDigest"]
+            and tester_policy["planSHA256"] != synthetic_policy["planSHA256"]
+            and not (set(tester_policy["namespaceReceipts"].values()) | set(tester_policy["relayRefreshReceipts"].values())).intersection(
+                set(synthetic_policy["namespaceReceipts"].values()) | set(synthetic_policy["relayRefreshReceipts"].values())),
+            "same reviewed network control mode with separate real cohort receipts")
     original = inventory_slots(i, d["workerBindingSHA256"])
     live = inventory_slots(current, d["workerBindingSHA256"])
     require(original == live and i["observedAt"] <= current["observedAt"]

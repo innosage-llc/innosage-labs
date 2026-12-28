@@ -296,3 +296,11 @@ keys, cloud or host modification. Local Compose cached config ID verified
 with pull_policy never and network_mode none, read-only UID10001 and exact
 container .Image readback; ephemeral probe only, no registry activity. This is not validated actual firewall,
 actual Compose deployment, external TLS, real-device or actual beta proof.
+
+## Docker Desktop and future Docker-native packaging
+
+The explicit Docker-native alternative is documented in
+[HOSTED_DOCKER_NATIVE.md](HOSTED_DOCKER_NATIVE.md). It preserves this native
+Linux host path and all independent policy gates. Do not use the original
+internal-only host publication blindly on Docker Desktop, or replace the
+exact kernel firewall with only Compose bridge isolation.
