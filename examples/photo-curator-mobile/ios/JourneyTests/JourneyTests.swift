@@ -63,7 +63,7 @@ final class JourneyTests: XCTestCase {
             field.tap()
             field.typeText("short")
             XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
-            field.typeText("_synthetic_code_123456789")
+            field.typeText(String(repeating: "a", count: 38))
             XCTAssertTrue(app.buttons["claimInvite"].isEnabled)
             // Never transmit an invite in this UI-only configuration test.
             app.buttons["Close"].tap()

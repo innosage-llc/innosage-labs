@@ -14,7 +14,7 @@ import AVKit
     private(set) var serviceChecked = false
     var serviceBlocked: Bool {
         guard let endpoint = connection?.endpoint, endpoint.mode == .live else { return false }
-        return ((endpoint.hosted || serviceStatus != nil) && !serviceChecked) || serviceStatus?.ready == false
+        return !serviceChecked || connection?.budget == nil || serviceStatus?.ready == false
     }
     var fundingLabel: String { serviceStatus?.funding.label ?? "Server-managed OpenAI project" }
     private(set) var reviews = [Review]()
@@ -40,6 +40,11 @@ import AVKit
     typealias CreateRequest = @MainActor (API, Create) async throws -> Job
     private let createJob: CreateRequest
     private let requestJob: JobRequest
+    private let requestClaim: @MainActor (String) async throws -> Connection
+    private let persistConnection: @MainActor (Connection) throws -> Void
+    private let revokeClaim: @MainActor (Connection) async throws -> Void
+    private let requestService: @MainActor (API) async throws -> ServiceStatus?
+    private let requestBudget: @MainActor (API) async throws -> Budget
     private let readConnection: () throws -> Connection?
     private var operation = UUID()
     var path = [String]()
@@ -63,11 +68,21 @@ import AVKit
     var selected: Review? { reviews.first { $0.id == path.first } }
 
     init(readConnection: @escaping () throws -> Connection? = Keychain.read,
+         requestClaim: @escaping @MainActor (String) async throws -> Connection = Connection.claim,
+         persistConnection: @escaping @MainActor (Connection) throws -> Void = Keychain.save,
+         revokeClaim: @escaping @MainActor (Connection) async throws -> Void = { try await $0.api.remove() },
+         requestService: @escaping @MainActor (API) async throws -> ServiceStatus? = { try await $0.service() },
+         requestBudget: @escaping @MainActor (API) async throws -> Budget = { try await $0.budget() },
          createJob: @escaping CreateRequest = { api, body in try await api.job(body.id, body: body) },
          requestJob: @escaping JobRequest = { api, id, action in
              if let action { return try await api.job(id, route: "/action", body: action) }
              return try await api.job(id)
          }) {
+        self.requestClaim = requestClaim
+        self.persistConnection = persistConnection
+        self.revokeClaim = revokeClaim
+        self.requestService = requestService
+        self.requestBudget = requestBudget
         self.readConnection = readConnection
         self.requestJob = requestJob
         self.createJob = createJob
@@ -78,7 +93,10 @@ import AVKit
     func restore() {
         do {
             grants.removeAll()
+            serviceChecked = false
+            serviceStatus = nil
             connection = try readConnection()
+            connection?.budget = nil
             if let connection {
                 let disk = try LibraryStore(scope: connection.scope)
                 reviews = try disk.load()
@@ -95,7 +113,7 @@ import AVKit
         sceneActive = true
         access = Access.photos()
         if !loaded { restore() }
-        if connection?.endpoint.hosted == true { refreshService() }
+        if connection?.endpoint.mode == .live { refreshService() }
     }
 
     func pause() {
@@ -108,6 +126,8 @@ import AVKit
 
     func background() {
         sceneActive = false
+        serviceChecked = false
+        connection?.budget = nil
         grants.removeAll()
         pause()
         offer = nil
@@ -176,13 +196,14 @@ import AVKit
             try Task.checkCancellation()
             do {
                 let disk = try LibraryStore(scope: paired.scope)
-                try Keychain.save(paired)
+                try self.persistConnection(paired)
                 self.connection = paired
                 self.store = disk
             } catch {
                 try? await paired.api.remove()
                 throw Failure.storage
             }
+            if paired.endpoint.mode == .live { _ = try await self.currentBudget(paired) }
         }
     }
 
@@ -191,12 +212,20 @@ import AVKit
         sheet = nil
         perform {
             // A failed or interrupted claim is never automatically repeated.
-            let paired = try await Connection.claim(code)
-            try Task.checkCancellation()
-            let disk = try LibraryStore(scope: paired.scope)
-            try Keychain.save(paired)
-            self.connection = paired
-            self.store = disk
+            let paired = try await self.requestClaim(Endpoint.inviteCode(code))
+            do {
+                try Task.checkCancellation()
+                let disk = try LibraryStore(scope: paired.scope)
+                try self.persistConnection(paired)
+                self.connection = paired
+                self.store = disk
+            } catch {
+                // A claim may have committed even when the phone cannot save it.
+                // Unstructured cleanup survives cancellation of this view's operation.
+                let revoke = self.revokeClaim
+                Task { @MainActor in try? await revoke(paired) }
+                throw Failure.lostInvite
+            }
             self.serviceChecked = false
             _ = try await self.currentBudget(paired)
         }
@@ -215,7 +244,7 @@ import AVKit
         perform {
             let result: ServiceStatus?
             if let key {
-                guard self.reviews.isEmpty, !key.isEmpty, key.utf8.count <= 512 else { throw Failure.unsafe }
+                guard self.reviews.isEmpty, Wire.ownKey(key) else { throw Failure.unsafe }
                 result = try await phone.api.service("/v3/credentials", method: "POST", body: Credential(key: key))
             } else if remove {
                 result = try await phone.api.service("/v3/credentials", method: "DELETE")
@@ -226,7 +255,6 @@ import AVKit
             try Task.checkCancellation()
             guard self.connection?.scope == phone.scope, let result else { throw Failure.unsafe }
             self.serviceStatus = result
-            self.serviceChecked = true
             _ = try await self.currentBudget(phone)
         }
     }
@@ -308,20 +336,31 @@ import AVKit
     }
 
     private func currentBudget(_ phone: Connection) async throws -> Budget {
-        let status = try await phone.api.service()
-        try Task.checkCancellation()
-        guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
-        if serviceStatus != status {
+        serviceChecked = false
+        connection?.budget = nil
+        do {
+            let status = try await requestService(phone.api)
+            try Task.checkCancellation()
+            guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
+            if let status {
+                try status.validate(hosted: phone.endpoint.hosted)
+            } else if phone.endpoint.hosted { throw Failure.unsafe }
+            if serviceStatus != status {
+                grants.removeAll()
+                offerRevision = UUID()
+            }
+            serviceStatus = status
+            let terms = try await requestBudget(phone.api)
+            try terms.validate()
+            try Task.checkCancellation()
+            guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
+            connection?.budget = terms
+            serviceChecked = true
+            return terms
+        } catch {
             grants.removeAll()
-            offerRevision = UUID()
+            throw error
         }
-        serviceStatus = status
-        serviceChecked = true
-        let terms = try await phone.api.budget()
-        try Task.checkCancellation()
-        guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
-        connection?.budget = terms
-        return terms
     }
 
     private func authorized(_ review: Review, _ phone: Connection) async throws -> Bool {

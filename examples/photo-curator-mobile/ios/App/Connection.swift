@@ -33,7 +33,7 @@ struct Connection: Codable {
         let endpoint = Endpoint(origin: origin, pin: "", mode: .live)
         let response = try Wire.decode(Paired.self, await API(endpoint: endpoint).send(
             "/v3/invite/claim", method: "POST", body: Invite(code: try Endpoint.inviteCode(input))))
-        guard response.mode == .live, response.provider == "OpenAI", Wire.opaque(response.token, limit: 256)
+        guard response.mode == .live, response.provider == "OpenAI", Wire.base64URL43(response.token)
         else { throw Failure.unsafe }
         return Connection(endpoint: endpoint, token: response.token, scope: UUID())
     }

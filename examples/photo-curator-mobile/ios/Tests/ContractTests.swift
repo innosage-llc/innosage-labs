@@ -25,10 +25,10 @@ final class ContractTests: XCTestCase {
     }
 
     func testHostedInviteAndServiceContract() throws {
-        let code = "sample_invite_code_123456"
+        let code = String(repeating: "a", count: 43)
         XCTAssertEqual(try Endpoint.inviteCode(code), code)
         XCTAssertEqual(try Endpoint.inviteCode("https://photo-curator-staging.innosage.co/invite?code=" + code), code)
-        for invalid in ["short", "https://evil.example/invite?code=" + code,
+        for invalid in ["short", String(repeating: "a", count: 42), code + "a", "." + code.dropFirst(), "https://evil.example/invite?code=" + code,
                         "https://photo-curator-staging.innosage.co/invite?code=" + code + "&code=" + code,
                         "https://photo-curator-staging.innosage.co:443/invite?code=" + code,
                         "https://photo-curator-staging.innosage.co/invite?code=" + code + "#x"] {
@@ -42,8 +42,131 @@ final class ContractTests: XCTestCase {
         let status = try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":true,"provider":"OpenAI"}"#.utf8))
         XCTAssertNoThrow(try status.validate(hosted: true))
         XCTAssertThrowsError(try status.validate(hosted: false))
+        XCTAssertThrowsError(try ServiceStatus(funding: .trial, ready: true, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+        XCTAssertThrowsError(try ServiceStatus(funding: .disabled, ready: false, supportsBYOK: false, provider: "OpenAI").validate(hosted: true))
+        XCTAssertTrue(Wire.ownKey("sk-" + String(repeating: "_", count: 512)))
+        XCTAssertTrue(Wire.ownKey("sk-Az0-_123"))
+        for invalid in ["sk-1234567", "sk-1234567.", "sk-" + String(repeating: "a", count: 513), "sk-１２３４５６７８", "abcd1234"] {
+            XCTAssertFalse(Wire.ownKey(invalid))
+        }
         XCTAssertThrowsError(try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":true,"provider":"OpenAI","key":"unexpected"}"#.utf8)))
         XCTAssertThrowsError(try ServiceStatus(funding: .disabled, ready: true, supportsBYOK: true, provider: "OpenAI").validate(hosted: true))
+    }
+
+
+    @MainActor func testSyntheticHostedClaimStatusBudgetAndConsent() async throws {
+        let token = String(repeating: "z", count: 43)
+        let code = String(repeating: "a", count: 43)
+        let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
+        let phone = Connection(endpoint: endpoint, token: token, scope: UUID())
+        defer { try? LibraryStore(scope: phone.scope).clear() }
+        var claims = 0, saves = 0, revokes = 0, creates = 0
+        var enabled = false, budgetAvailable = true
+        let app = Curator(readConnection: { nil }, requestClaim: { received in
+            XCTAssertEqual(received, code)
+            claims += 1
+            return phone
+        }, persistConnection: { saved in
+            XCTAssertEqual(saved.scope, phone.scope)
+            XCTAssertEqual(saved.token, token)
+            saves += 1
+        }, revokeClaim: { _ in revokes += 1 }, requestService: { api in
+            XCTAssertEqual(api.endpoint, endpoint)
+            XCTAssertEqual(api.token, token)
+            return ServiceStatus(funding: enabled ? .trial : .disabled, ready: enabled,
+                                 supportsBYOK: true, provider: "OpenAI")
+        }, requestBudget: { _ in
+            if !budgetAvailable { throw Failure.disconnected }
+            return Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54)
+        }, createJob: { _, _ in
+            creates += 1
+            throw Failure.unsafe
+        })
+        app.sheet = .invite
+        app.claimInvite(code)
+        await app.task?.value
+        XCTAssertEqual(app.connection?.scope, phone.scope)
+        XCTAssertEqual(claims, 1)
+        XCTAssertEqual(saves, 1)
+        XCTAssertEqual(revokes, 0)
+        XCTAssertTrue(app.serviceChecked)
+        XCTAssertTrue(app.serviceBlocked)
+        let catalog = Catalog(items: [LocalItem(asset: Asset(id: "a001", kind: .photo, durationMs: 0,
+                                                              day: 0, minute: 80, available: true))], title: "Sample")
+        XCTAssertThrowsError(try app.present(catalog))
+        enabled = true
+        app.refreshService()
+        await app.task?.value
+        XCTAssertFalse(app.serviceBlocked)
+        XCTAssertEqual(app.fundingLabel, "InnoSage trial credits")
+        try app.present(catalog)
+        XCTAssertEqual(app.sheet, .approve)
+        app.start(audio: false, allowAI: false)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(creates, 0)
+        budgetAvailable = false
+        app.refreshService()
+        await app.task?.value
+        XCTAssertTrue(app.serviceBlocked)
+        XCTAssertFalse(app.serviceChecked)
+        XCTAssertNil(app.connection?.budget)
+        app.start(audio: false, allowAI: true)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(creates, 0)
+        XCTAssertEqual(claims, 1)
+    }
+
+    @MainActor func testLostClaimNeverRepeatedAndRevokesExactToken() async throws {
+        let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
+        let phone = Connection(endpoint: endpoint, token: String(repeating: "z", count: 43), scope: UUID())
+        defer { try? LibraryStore(scope: phone.scope).clear() }
+        var requests = 0
+        let revoked = expectation(description: "exact lost token revoked")
+        let app = Curator(readConnection: { nil }, requestClaim: { _ in
+            requests += 1
+            return phone
+        }, persistConnection: { _ in throw Failure.storage }, revokeClaim: { received in
+            XCTAssertEqual(received.scope, phone.scope)
+            XCTAssertEqual(received.token, phone.token)
+            revoked.fulfill()
+        }, requestService: { _ in XCTFail("lost connection sent status request"); return nil })
+        app.sheet = .invite
+        app.claimInvite(String(repeating: "a", count: 43))
+        await app.task?.value
+        await fulfillment(of: [revoked], timeout: 1)
+        XCTAssertNil(app.connection)
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(app.notice, Failure.lostInvite.localizedDescription)
+    }
+
+
+    @MainActor func testSelfHostForegroundDiscoverAndLegacyCompatibility() async throws {
+        let endpoint = Endpoint(origin: "https://10.0.0.1:8743", pin: String(repeating: "a", count: 64), mode: .live)
+        let phone = Connection(endpoint: endpoint, token: "synthetic", scope: UUID())
+        defer { try? LibraryStore(scope: phone.scope).clear() }
+        var legacy = false
+        var checks = 0
+        let app = Curator(readConnection: { phone }, requestService: { _ in
+            checks += 1
+            return legacy ? nil : ServiceStatus(funding: .disabled, ready: false, supportsBYOK: true, provider: "OpenAI")
+        }, requestBudget: { _ in Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54) })
+        XCTAssertTrue(app.serviceBlocked)
+        XCTAssertFalse(app.serviceChecked)
+        app.foreground()
+        await app.task?.value
+        XCTAssertEqual(checks, 1)
+        XCTAssertTrue(app.serviceBlocked)
+        XCTAssertTrue(app.serviceChecked)
+        XCTAssertEqual(app.serviceStatus?.funding, .disabled)
+        app.background()
+        XCTAssertFalse(app.serviceChecked)
+        legacy = true
+        app.foreground()
+        await app.task?.value
+        XCTAssertEqual(checks, 2)
+        XCTAssertFalse(app.serviceBlocked)
+        XCTAssertTrue(app.serviceChecked)
+        XCTAssertNil(app.serviceStatus)
     }
 
     private func sample(_ key: String) throws -> Data {

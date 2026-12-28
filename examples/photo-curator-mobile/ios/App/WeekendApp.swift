@@ -14,7 +14,7 @@ struct WeekendApp: App {
                     ContentUnavailableView {
                         Label("Library locked", systemImage: "lock")
                     } description: { Text("Unlock the phone to read your reviews.") }
-                    actions: { Button("Try again") { app.restore() } }
+                    actions: { Button("Try again") { app.foreground() } }
                 } else if app.connection == nil {
                     PairingHome()
                 } else {
@@ -65,7 +65,7 @@ struct WeekendApp: App {
             } message: { Text(app.notice ?? "") }
             .environment(app)
             .tint(.curator)
-            .onChange(of: phase) { _, phase in
+            .onChange(of: phase, initial: true) { _, phase in
                 if phase == .active { app.foreground() }
                 if phase == .background { app.background() }
             }
@@ -554,7 +554,7 @@ struct InviteSheet: View {
                 code = ""
                 app.claimInvite(submitted)
             }.disabled(app.busy || Endpoint.hostedOrigin == nil || (try? Endpoint.inviteCode(code)) == nil)
-            Text("If a connection is interrupted during acceptance, request a new invite. It is never retried automatically.")
+            Text("If acceptance is interrupted, ask the beta operator to revoke any lost connection and issue a new invite. It is never retried automatically.")
                 .font(.footnote)
         }
         .navigationTitle("Private invitation")
@@ -573,7 +573,7 @@ struct AIServiceSheet: View {
                     Destination(endpoint: endpoint)
                     if let status = app.serviceStatus {
                         Text(status.funding.label).font(.headline)
-                        Text(status.ready ? "Configured. Provider access is checked only during an approved review." : "AI is disabled or not configured.")
+                        Text(!app.serviceChecked ? "AI limits or service status are not confirmed. Refresh before starting a review." : status.ready ? "Configured. Provider access is checked only during an approved review." : "AI is disabled or not configured.")
                         if status.supportsBYOK {
                             if app.reviews.isEmpty {
                                 SecureField("Your OpenAI API key", text: $key)
@@ -585,7 +585,7 @@ struct AIServiceSheet: View {
                                     let submitted = key
                                     key = ""
                                     app.changeService(key: submitted)
-                                }.disabled(app.busy || key.isEmpty || key.utf8.count > 512)
+                                }.disabled(app.busy || !Wire.ownKey(key))
                                 Button(endpoint.hosted ? "Use trial credits" : "Use server owner’s key") {
                                     key = ""
                                     app.changeService(funding: endpoint.hosted ? .trial : .owner)

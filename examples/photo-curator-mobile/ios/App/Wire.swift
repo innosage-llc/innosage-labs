@@ -1,11 +1,12 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
-    case insufficientFrames, missingBudget, clock
+    case insufficientFrames, missingBudget, clock, lostInvite
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
     var errorDescription: String? {
         switch self {
+        case .lostInvite: "Couldn’t safely save the accepted invite. Ask the beta operator to revoke the lost connection and issue a new invite. No automatic retry."
         case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
         case .clock: "The code time doesn’t match this iPhone. Check Date & Time on both devices, then try again."
         case .missingBudget: "Update Photo Curator on your Mac to confirm permissions and limits. You can still share saved choices or cancel."
@@ -54,6 +55,16 @@ enum Wire {
         return true
     }
 
+    static func base64URL43(_ value: String) -> Bool {
+        value.utf8.count == 43 && opaque(value, limit: 43) && !value.contains(".")
+    }
+
+    static func ownKey(_ value: String) -> Bool {
+        guard value.hasPrefix("sk-") else { return false }
+        let body = String(value.dropFirst(3))
+        return body.utf8.count >= 8 && opaque(body, limit: 512) && !body.contains(".")
+    }
+
     static func opaque(_ s: String, limit: Int = 128) -> Bool {
         !s.isEmpty && s.utf8.count <= limit &&
             s.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
@@ -90,7 +101,7 @@ struct Endpoint: Codable, Equatable {
             else { throw Failure.unsafe }
             code = found
         } else { code = value }
-        guard code.count >= 16, Wire.opaque(code, limit: 256) else { throw Failure.unsafe }
+        guard Wire.base64URL43(code) else { throw Failure.unsafe }
         return code
     }
 
@@ -159,7 +170,7 @@ struct ServiceStatus: Codable, Equatable {
     func validate(hosted: Bool) throws {
         guard provider == "OpenAI", !(funding == .disabled && ready),
               !(funding == .byok && !supportsBYOK),
-              !(hosted && funding == .owner), !(!hosted && funding == .trial)
+              !(hosted && (funding == .owner || !supportsBYOK)), !(!hosted && funding == .trial)
         else { throw Failure.unsafe }
     }
 }
