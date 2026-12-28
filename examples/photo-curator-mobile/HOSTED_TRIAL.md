@@ -123,7 +123,10 @@ the same conservative local limit, and never falls back to company credits.
    and a distinct fresh synthetic-only slot. The paid probe records start/end
    epochs, the exact authorized slot alias and label, and all original
    evidence digests; authorization is verified again immediately before
-   claim and paid requests stop at decision/slot expiry. Preserve the
+   claim; require at least ten minutes of decision and slot validity, and
+   recheck after TLS connect before admitting any time-sensitive request.
+   No new paid admission after expiry; an already-admitted turn may settle
+   afterwards and its durable budget/cleanup still applies. Preserve the
    original four files so TestFlight can re-check historical authorization.
    Do not use an actual tester's
    invite or a prior/lost claim; no blind retry. Only six generated local

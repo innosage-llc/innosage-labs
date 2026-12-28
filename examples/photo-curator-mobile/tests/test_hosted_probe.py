@@ -22,7 +22,7 @@ class HostedProbe(unittest.TestCase):
     def test_requires_separate_current_approval_and_verified_synthetic_deployment(self):
         revision = "a" * 40
         inventory = dict(authority=probe.HOST, workerBindingSHA256="f"*64,observedAt=8,
-                         slots={slot: dict(inviteSHA256=dig*64, consumed=False, expires=25,
+                         slots={slot: dict(inviteSHA256=dig*64, consumed=False, expires=1225,
                                            hasRecordedRouteToken=False)
                                 for slot,dig in zip("abc","cde")})
         readback = dict(gatewayConfigSHA256="e"*64, gatewayInstance="synthetic-instance",
@@ -46,7 +46,7 @@ class HostedProbe(unittest.TestCase):
             raw = json.dumps(d).encode()
             approval = dict(approvedPaidSynthetic=True, ownerDecision="fixture only",
                             deploymentSHA256=probe.digest(raw), origin=probe.ORIGIN, revision=revision,
-                            maxCents=110, funding="trial", syntheticOnly=True, expires=20,
+                            maxCents=110, funding="trial", syntheticOnly=True, expires=1210,
                             syntheticSlot=d["syntheticSlot"], syntheticInviteSHA256=d["syntheticInviteSHA256"],
                             syntheticSlotAlias=d["syntheticSlotAlias"], gatewayConfigSHA256=d["gatewayConfigSHA256"],
                             gatewayInstance=d["gatewayInstance"])
@@ -76,7 +76,7 @@ class HostedProbe(unittest.TestCase):
         with self.assertRaises(ValueError):
             attempt(deployment, inv=inventory|{"observedAt":-1000})
         with self.assertRaises(ValueError):
-            attempt(deployment, now=21)
+            attempt(deployment, now=1211)
         with self.assertRaises(ValueError):
             attempt(deployment, invite="f"*64)  # a different valid-shaped invite's digest
         with self.assertRaises(ValueError):
@@ -107,3 +107,13 @@ class HostedProbe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.claim("a"*43)
             net.assert_not_called()
+
+
+    def test_expiry_during_tls_handshake_no_paid_http_request(self):
+        client = probe.HostedClient(100)
+        with patch.object(probe.time,"time",side_effect=[99,101]), patch.object(probe.http.client,"HTTPSConnection") as net:
+            with self.assertRaises(ValueError):
+                client.call("POST","/v2/jobs",{},paid=True)
+            net.return_value.connect.assert_called_once()
+            net.return_value.request.assert_not_called()
+            net.return_value.close.assert_called_once()

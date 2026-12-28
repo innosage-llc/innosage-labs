@@ -88,7 +88,7 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
             and a["syntheticInviteSHA256"] == d["syntheticInviteSHA256"] == invite_digest
             and d["syntheticInventorySHA256"] == digest(inventory)
             and d["gatewayReadbackSHA256"] == digest(gateway_readback)
-            and type(a["expires"]) is int and now < a["expires"] <= now + 86400,
+            and type(a["expires"]) is int and now + 600 <= a["expires"] <= now + 86400,
             "missing or wrong paid-synthetic decision")
     require(all(d[k] is True for k in ("reviewedMain", "tenantIsolationVerified", "tlsVerified",
                                       "proxyPrivacyVerified", "providerStandardPricingVerified",
@@ -120,7 +120,7 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
     for row in i["slots"].values():
         require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRecordedRouteToken"}
                 and row["consumed"] is False and row["hasRecordedRouteToken"] is False
-                and type(row["expires"]) is int and now < row["expires"] <= now + 86400
+                and type(row["expires"]) is int and now + 600 <= row["expires"] <= now + 86400
                 and re.fullmatch(r"[0-9a-f]{64}", row["inviteSHA256"]), "synthetic slot not fresh")
         invite_digests.add(row["inviteSHA256"])
     require(len(invite_digests) == 3 and i["slots"][alias]["inviteSHA256"] == invite_digest,
@@ -145,10 +145,12 @@ class HostedClient:
         headers = {"Content-Type": "application/json", "X-Curator-Settings": "1"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        if paid:
-            require(method == "POST" and path.startswith("/v2/jobs"), "unexpected paid request")
+        time_sensitive = paid or (method,path)==("POST","/v3/invite/claim")
+        if time_sensitive:
             require(type(self.paid_until) is int and time.time() < self.paid_until,
                     "paid synthetic decision or invitation expired")
+        if paid:
+            require(method == "POST" and path.startswith("/v2/jobs"), "unexpected paid request")
             headers["X-Curator-Consent"] = f"openai-luna-medium-1/{CAP}/{CAP}/{HOLD}"
         ctx = ssl.create_default_context()
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -156,6 +158,11 @@ class HostedClient:
         try:
             payload = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
             require(payload is None or len(payload) <= 5 * 1024 * 1024, "oversized request")
+            if time_sensitive:
+                # DNS/TLS establishment may consume the remaining window.
+                # Recheck directly before admission, never send a late body.
+                connection.connect()
+                require(time.time() < self.paid_until, "paid synthetic decision expired before admission")
             connection.request(method, path, payload, headers)
             reply = connection.getresponse()
             require(reply.status == status and reply.headers.get_content_type() == "application/json",
