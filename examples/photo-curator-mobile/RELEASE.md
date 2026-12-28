@@ -71,16 +71,19 @@ useful for development, but cannot pass the TestFlight gate.
   stages supply `--prior-hosted-current-inventory` once per original preceding
   stage alongside each `--prior-proof`, in the same order. The checker
   reopens the original bytes at their historical observation times; each
-  stage must contain a new inventory. The current inventory must contain precisely the three distinct original
-  unclaimed and unexpired invitations before upload and assignment; after
-  assignment only an unambiguous claimed device or unused invitation is
-  accepted. If an invite expires before assignment, a claim is uncertain,
-  a deployment changes, or a synthetic probe fails: STOP and obtain a
+  stage must contain a new inventory. Every current inventory must contain
+  precisely the three distinct original unclaimed invitations, each with
+  more than 15 minutes of validity remaining, through verified availability.
+  Deliver invites only afterwards to the exact approved recipients under
+  separate delivery authorization. `hasRecordedRouteToken` is historical
+  route issuance, not proof of live worker registration. If an invite lacks
+  sufficient validity, a claim is uncertain, a deployment changes, or a
+  synthetic probe fails: STOP and obtain a
   separately reviewed recovery decision. Apple may process longer than the
   invitations' 24-hour TTL; if this happens after upload, preserve the
   already accepted build/receipts/state and hold assignment. Review a narrowly
   authorized expiry-only invitation-recovery chain without resetting worker
-  spend or blindly uploading again. Never reuse a synthetic slot for a
+  spend or blindly uploading again. Never reuse any synthetic invitation or slot for a
   real tester, or count a simulator run as physical validation.
 - The upload and assignment action times must fall within 15 minutes of
   both fresh Apple and hosted inventory readbacks. Record original proofs
