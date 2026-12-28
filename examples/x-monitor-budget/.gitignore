@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.json
+!config.example.json
+*.jsonl
+*.csv
+*.lock
+*.log
+.env*
+private/

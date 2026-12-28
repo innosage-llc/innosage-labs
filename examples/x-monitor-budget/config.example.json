@@ -1,0 +1,23 @@
+{
+  "accounts": [
+    {"handle": "demo_alpha", "topic": "Studio", "terms": ["reset", "rate limit", "quota", "rolling out", "usage limit"]},
+    {"handle": "demo_beta", "topic": "Canvas", "terms": ["reset", "quota", "usage", "capacity", "limit"]}
+  ],
+  "first_minutes": 120,
+  "overlap_minutes": 120,
+  "pages": 3,
+  "new_posts": 8,
+  "replies": 3,
+  "coverage_minutes": 1440,
+  "seconds": 60,
+  "per_check": {"requests": 24, "calls": 3, "astra": 2, "input": 16000, "output": 1200},
+  "per_day": {"requests": 800, "calls": 112, "astra": 4, "input": 64000, "output": 20000},
+  "max_output": {"luna": 160, "astra": 512},
+  "allow_api": false,
+  "allow_native_review": false,
+  "native_reserve": {"input": 16000, "output": 1024},
+  "allow_selection": false,
+  "handled": [],
+  "recent_topics": {},
+  "story_groups": {}
+}
