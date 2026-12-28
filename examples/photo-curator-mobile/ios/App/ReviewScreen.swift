@@ -412,7 +412,9 @@ struct ReviewScreen: View {
                         }
                     }
                 }
-                Text("Up to 512 KiB each to your paired server and OpenAI. No originals. Another review may cost more.")
+                Text(job.mode == .live
+                     ? "Up to 512 KiB each to your paired server and OpenAI. No originals. Another review may cost more."
+                     : "Up to 512 KiB each to your Mac for offline replay. No originals.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Primary("Send requested details", "magnifyingglass", "approveDetails") { app.sendDetails() }
                 Button("Decline and stop", role: .destructive) { app.act(Action(action: "cancel")) }

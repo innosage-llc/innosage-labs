@@ -16,6 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from backend.server import Service
+from backend.storage import Limits
 from fixtures.weekend import manifest
 
 
@@ -60,7 +61,8 @@ class HTTPS(unittest.TestCase):
 
     def start(self):
         self.service = Service(self.state, "127.0.0.1", self.port, self.mode,
-                               clock=lambda: self.now, reviewer=self.review)
+                               clock=lambda: self.now, reviewer=self.review,
+                               limits=Limits(1000, 5000) if self.mode == "live" else None)
         self.port = self.service.server_address[1]
         self.qr = self.service.pairing()
         self.thread = threading.Thread(target=self.service.serve_forever, args=(0.02,))

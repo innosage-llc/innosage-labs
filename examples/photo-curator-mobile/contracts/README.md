@@ -6,6 +6,7 @@ See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this fil
 | --- | --- | --- |
 | GET /health | none | status, mode and provider |
 | POST /v1/pair | pair | paired, verify exact mode and provider from QR |
+| GET /v1/budget | none | authorized live connection only. Integer jobCents, totalCents, remainingCents and holdCents at pairing. Amounts are USD cents, rounded down for remaining credit. |
 | DELETE /v1/device | none | revoked, including phone credentials |
 | POST /v1/jobs | create | job, idempotent for identical body |
 | GET /v1/jobs/{id} | none | job, poll for latest revision |
@@ -13,6 +14,12 @@ See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this fil
 | POST /v1/jobs/{id}/action | action | job |
 | GET /v1/jobs/{id}/export | none | job plus evidenceMap, keyed by cited request ID with the observed times and no media bytes |
 | DELETE /v1/jobs/{id} | none | deleted |
+
+The trial client requires canonical private IPv4 on a physical phone and a
+remaining code lifetime of at most five minutes. Simulator also allows
+the loopback fixture. Live pairing checks the server budget before saving
+the connection. An older host without this endpoint must be upgraded.
+A job never starts on pairing, foregrounding or dismissing consent.
 
 All /v1 routes except pairing require Authorization Bearer token. Success is 2xx. Failure uses a short error code (400 invalid, 401 unpaired, 404 outside scope, 409 stale, 410 expired, 413 too large, 422 invalid media, 429 limit, 5xx unavailable). On ambiguous failures fetch current state before retrying. A phone must explicitly authorize the named origin, provider and optional audio before creating a job. Modes are fixture (Offline replay) or live (OpenAI).
 

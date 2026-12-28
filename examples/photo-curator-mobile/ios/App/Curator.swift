@@ -25,7 +25,12 @@ import AVKit
     private let readConnection: () throws -> Connection?
     private var operation = UUID()
     var path = [String]()
-    var sheet: Sheet?
+    var sheet: Sheet? {
+        didSet {
+            if oldValue == .pairing && sheet != .pairing { scan = nil }
+            if oldValue == .approve && sheet != .approve { offer = nil }
+        }
+    }
     var notice: String?
     var shared: SharedFiles?
     var exportIDs: Set<String>?
@@ -132,7 +137,7 @@ import AVKit
     }
 
     func pair() {
-        guard let scan, connection == nil else { return }
+        guard sheet == .pairing, sceneActive, let scan, connection == nil else { return }
         sheet = nil
         self.scan = nil
         perform {
@@ -197,8 +202,7 @@ import AVKit
                 catalog = try await self.media.discover(dates)
             }
             try Task.checkCancellation()
-            self.offer = catalog
-            self.sheet = .approve
+            try self.present(catalog)
         }
     }
 
@@ -221,8 +225,18 @@ import AVKit
         try save(next)
     }
 
-    func start(audio: Bool) {
-        guard let catalog = offer, let connection, !busy else { return }
+    func present(_ catalog: Catalog) throws {
+        guard !catalog.items.isEmpty else { throw Failure.empty }
+        guard catalog.items.contains(where: { $0.asset.available }) else { throw Failure.unavailable }
+        guard sceneActive, let connection else { throw Failure.disconnected }
+        if connection.endpoint.mode == .live && connection.budget == nil { throw Failure.unsafe }
+        offer = catalog
+        sheet = .approve
+    }
+
+    func start(audio: Bool, allowAI: Bool) {
+        guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy,
+              connection.endpoint.mode == .fixture || (allowAI && connection.budget != nil) else { return }
         sheet = nil
         offer = nil
         let review = Review(catalog: catalog, audio: audio)

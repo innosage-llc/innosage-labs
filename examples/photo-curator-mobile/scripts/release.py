@@ -1,0 +1,164 @@
+"""Offline evidence checks. This command cannot register, sign or upload anything."""
+import argparse
+from datetime import date, datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+
+from PIL import Image
+
+
+class Hold(Exception):
+    pass
+
+
+def require(condition, step):
+    if not condition:
+        raise Hold(step)
+
+
+def _identity(values, listing=False):
+    patterns = {
+        "team": "[A-Z0-9]{10}", "bundle": r"(?:[A-Za-z0-9-]+\.){2,}[A-Za-z0-9-]+",
+        "locale": "[a-z]{2}-[A-Z]{2}", "sku": "[A-Za-z0-9][A-Za-z0-9_.-]{0,99}",
+        "version": r"0\.1(?:\.0)?", "build": "[1-9][0-9]{0,3}", "app": "[1-9][0-9]*",
+        "revision": "[a-f0-9]{40}", "artwork": "[a-f0-9]{64}",
+    }
+    if listing:
+        patterns = {k: patterns[k] for k in ("team", "bundle", "locale", "sku")}
+    for field, pattern in patterns.items():
+        require(type(values[field]) is str and re.fullmatch(pattern, values[field]), field)
+    for field in (("name", "display") if listing else ("name", "display", "tester", "group")):
+        s = values[field]
+        require(type(s) is str and s.isprintable() and s.strip() == s
+                and 0 < len(s) <= (30 if field in ("name", "display") else 128), field)
+
+
+def check(proof, phase):
+    """Manual evidence must come from the current team, source and Apple UI."""
+    try:
+        require(phase in ("preflight", "upload", "available"), "phase")
+        if phase == "preflight":
+            proposal = proof["proposal"]
+            _identity(proposal, listing=True)
+            require(proof["access"] is True and proof["team"] == proposal["team"], "team access")
+            require(proof["nameConflict"] is False and proof["conflict"] is False
+                    and proof["skuConflict"] is False, "listing conflict")
+            require(proof["agreementsClear"] is True, "agreement")
+            return
+        expected = proof["approved"]
+        _identity(expected)
+        require(expected == proof["observed"], "identity mismatch")
+        for field in ("access", "restricted", "identityApproved", "artworkApproved",
+                      "signed", "exportCleared", "agreementsClear", "mainVerified",
+                      "reviewed", "checks", "backend"):
+            require(proof[field] is True, field)
+        for field in ("conflict", "nameConflict", "publicLink"):
+            require(proof[field] is False, field)
+        require(date.fromisoformat(proof["expires"]) > datetime.now(timezone.utc).date(), "expiration")
+        require(proof["distribution"] == "app-store-connect", "method")
+        group, owner = expected["group"], expected["tester"]
+        require(proof["individual"] == [] and type(proof["groups"]) is list, "tester inventory")
+        seen = set()
+        for item in proof["groups"]:
+            key = item["id"]
+            require(type(key) is str and key and key not in seen and item["internal"] is True, "group scope")
+            seen.add(key)
+            require(type(item["automatic"]) is bool and type(item["members"]) is list, "group settings")
+            if key == group:
+                require(not item["automatic"] and item["members"] == [owner], "owner group")
+            else:
+                # Include the built-in App Store Connect Users group even if it is empty.
+                require(not item["members"], "inherited access")
+        require(group in seen and proof["defaultGroup"] in seen and proof["defaultGroup"] != group,
+                "missing default group inventory")
+        if phase == "upload":
+            require(proof["state"] == "ready" and proof["duplicate"] is False, "build already used")
+        else:
+            require(proof["state"] == "testing" and proof["eligible"] is True
+                    and proof["availableTo"] == [owner] and proof["assignedGroups"] == [group]
+                    and proof["duplicate"] is True, "processing or audience")
+    except (TypeError, KeyError, ValueError, AttributeError):
+        raise Hold("incomplete evidence") from None
+
+
+def run(*args):
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL)
+
+
+def inspect_app(app, values, artwork):
+    """Check actual distribution product, including embedded profile and effective entitlements."""
+    run("codesign", "--verify", "--strict", "--deep", app)
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    signed = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", app))
+    profile = plistlib.loads(run("security", "cms", "-D", "-i", app / "embedded.mobileprovision"))
+    team, identifier = values["team"], values["bundle"]
+    require(profile["ExpirationDate"] > datetime.now(timezone.utc).replace(tzinfo=None)
+            and profile["TeamIdentifier"] == [team] and not profile.get("ProvisionedDevices")
+            and not profile.get("ProvisionsAllDevices"), "distribution profile")
+    allowed = {"application-identifier", "com.apple.developer.team-identifier",
+               "keychain-access-groups", "beta-reports-active", "get-task-allow"}
+    require(set(signed) <= allowed, "unexpected capability")
+    for source in (signed, profile["Entitlements"]):
+        require(source["application-identifier"] == team + "." + identifier
+                and source["com.apple.developer.team-identifier"] == team
+                and source.get("get-task-allow", False) is False
+                and source.get("beta-reports-active") is True, "signing scope")
+    require(set(signed.get("keychain-access-groups", [])) <= {team + "." + identifier}, "keychain scope")
+    for key, field in [("CFBundleIdentifier", "bundle"), ("CFBundleDisplayName", "display"),
+                       ("CFBundleShortVersionString", "version"), ("CFBundleVersion", "build")]:
+        require(info[key] == values[field], field)
+    require(info["UIDeviceFamily"] == [1] and info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
+            and not info.get("NSAppTransportSecurity") and not (app / "PlugIns").exists(), "target")
+    for key in ("NSPhotoLibraryUsageDescription", "NSCameraUsageDescription", "NSLocalNetworkUsageDescription"):
+        require(info[key].strip(), key)
+    privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
+    require(privacy["NSPrivacyTracking"] is False and not privacy["NSPrivacyTrackingDomains"]
+            and len(privacy["NSPrivacyCollectedDataTypes"]) >= 3, "privacy manifest")
+    binary = (app / info["CFBundleExecutable"]).read_bytes()
+    require(not any(x in binary for x in (b"-weekend-fixture", b"Use simulator code", b"OPENAI_API_KEY",
+                                           b"BEGIN PRIVATE KEY", b"sk-proj-")), "release isolation")
+    require(not any(p.suffix.lower() in (".pem", ".p8", ".p12", ".env", ".sqlite", ".key")
+                    or p.name in ("pair.json", ".env", "service.json") for p in app.rglob("*")), "resources")
+    require(hashlib.sha256(artwork.read_bytes()).hexdigest() == values["artwork"], "artwork digest")
+    with Image.open(artwork) as source:
+        require(source.size == (1024, 1024) and source.mode == "RGB", "opaque artwork")
+    icon = info["CFBundleIcons"]["CFBundlePrimaryIcon"]
+    catalog = json.loads(run("xcrun", "assetutil", "--info", app / "Assets.car"))
+    require(icon["CFBundleIconName"] and any(
+        row.get("Name") == icon["CFBundleIconName"] or row.get("AssetType") == "Icon Image"
+        for row in catalog), "compiled icon")
+    require(icon["CFBundleIconFiles"] and list(app.glob("AppIcon*.png")), "device icon")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=("preflight", "upload", "available"))
+    parser.add_argument("--proof", type=Path, required=True)
+    parser.add_argument("--app", type=Path)
+    parser.add_argument("--artwork", type=Path)
+    args = parser.parse_args()
+    try:
+        require(not args.proof.is_symlink() and args.proof.is_file()
+                and args.proof.stat().st_mode & 0o077 == 0, "private evidence")
+        proof = json.loads(args.proof.read_bytes())
+        check(proof, args.phase)
+        if args.phase == "preflight":
+            print("Read-only inventory consistent. No approval, registration or global availability implied.")
+            return
+        require(args.app and args.artwork, "signed product and approved artwork")
+        inspect_app(args.app, proof["approved"], args.artwork)
+        print("Offline checks passed. Verify current Apple access and group membership in person.")
+    except Hold as error:
+        sys.exit(f"Hold release. Check {error}.")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError,
+            plistlib.InvalidFileException):
+        sys.exit("Hold release. Could not verify inventory or signed product.")
+
+
+if __name__ == "__main__":
+    main()

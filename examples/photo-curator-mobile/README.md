@@ -20,6 +20,13 @@ relay or hosting is required.
 *Compact iPhone Simulator, synthetic replay. The second portrait stays
 locked after the app relaunches.*
 
+## Private trial
+
+For the self-hosted Mac login agent, read [Installation and recovery](TRIAL.md).
+For the iPhone journey, use the [first-run guide](TRIAL.md#on-the-iphone).
+The [release checklist](RELEASE.md) separates offline checks from actual signing,
+upload, processing and tester availability.
+
 ## Try the free demo
 
 Use a Mac with Xcode, an installed iOS 18+ Simulator runtime, Python 3.14,
@@ -86,7 +93,8 @@ only. Start a separate service, then pair explicitly with **OpenAI**.
 
 ```sh
 python -m backend.server --state .state/live-phone --host "${PRIVATE_IPV4:?choose a private LAN address}" \
-  --port 8743 --mode live
+  --port 8743 --mode live --job-cents "${JOB_CENTS:?set an authorized limit}" \
+  --total-cents "${TOTAL_CENTS:?set an authorized limit}"
 ```
 
 Live review uses **GPT-6 Luna** with medium reasoning. For a choice that
@@ -99,7 +107,7 @@ reassessment still allows a decision based on previews alone.
 Use the same [v1 contract](contracts/README.md) for each deployment. Keep
 identities, tokens, databases, secrets and network boundaries independent.
 There is no consumer account login, automatic failover, hosted signup,
-production operation or App Store distribution in this example.
+public App Store listing or external testing in this example.
 
 ## What moves and what stays
 

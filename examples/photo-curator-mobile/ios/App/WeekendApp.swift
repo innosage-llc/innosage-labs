@@ -49,6 +49,7 @@ struct WeekendApp: App {
                     }
                     .navigationBarTitleDisplayMode(.inline)
                 }
+                .presentationBackground(Color(uiColor: .systemBackground))
                 .presentationDetents(sheet == .pairing || sheet == .dates ? [.medium, .large] : [.large])
             }
             .sheet(item: $app.shared) { files in
@@ -120,15 +121,15 @@ struct PairingHome: View {
                         .font(.system(size: 85)).symbolRenderingMode(.palette)
                         .foregroundStyle(Color.curator, Color.orange).rotationEffect(.degrees(-7))
                 }
-                .aspectRatio(1.55, contentMode: .fit)
+                .frame(height: 156)
                 .accessibilityHidden(true)
                 Text("Photo Curator").font(.system(.largeTitle, design: .serif).bold())
-                Text("Find the moments worth keeping from your weekend.")
-                    .font(.title3)
-                Text("Start with the code on your own server. You’ll see where previews go before you share anything.")
+                Text("Connect your Mac").font(.title2.bold())
+                Text("On the same Wi-Fi, open Show Pairing Code on your Mac. Scan within five minutes. You’ll choose what to send before each review.")
                     .foregroundStyle(.secondary)
                 if app.busy { ProgressView("Pairing securely…") }
                 else if Fixture.active {
+                    #if DEBUG && targetEnvironment(simulator)
                     Primary("Use simulator code", "qrcode", "scanFixture") {
                         let url = Fixture.root.appending(path: "pair.json")
                         guard let bytes = try? Data(contentsOf: url) else {
@@ -138,8 +139,9 @@ struct PairingHome: View {
                         try? FileManager.default.removeItem(at: url)
                         app.scanCode(bytes)
                     }
+                    #endif
                 } else if denied {
-                    Text("Camera access is off. Allow it in Settings to scan a code.")
+                    Text("Camera access is off. Use Paste or allow Camera in Settings.")
                     SettingsLink()
                 } else {
                     Primary("Scan pairing code", "qrcode.viewfinder", "scan") {
@@ -148,6 +150,17 @@ struct PairingHome: View {
                             denied = !camera
                             if camera { app.sheet = .camera }
                         }
+                    }
+                }
+                if !app.busy && !Fixture.active {
+                    HStack {
+                        PasteButton(payloadType: String.self) { values in
+                            if let code = values.first { app.scanCode(Data(code.utf8)) }
+                        }
+                        .accessibilityIdentifier("pastePairing")
+                        .accessibilityLabel("Paste pairing code")
+                        Text("No camera? Copy the code from your Mac, then paste it here.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -222,7 +235,7 @@ struct Destination: View {
     let endpoint: Endpoint
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(endpoint.origin, systemImage: "lock.shield").font(.headline)
+            Label(Fixture.active ? "Demo Mac" : endpoint.origin, systemImage: "lock.shield").font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             Text(endpoint.mode == .fixture ? "Offline replay · Scripted choices" : "OpenAI · Live review may incur charges")
                 .foregroundStyle(.secondary)
@@ -237,7 +250,7 @@ struct PairOffer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Destination(endpoint: scan.endpoint)
-                    Text("Pair only if you recognize this server and scanned its code directly.")
+                    Text("Check the address on your Mac. Allow Local Network to connect. Pairing sends no photos or videos.")
                     Primary("Pair with server", "link", "approveHost") { app.pair() }
                 }.padding()
             }
@@ -259,7 +272,7 @@ struct LibraryHome: View {
                 } else {
                     if !Fixture.active && app.access == .limited {
                         Text("Only the items you’ve allowed are visible.")
-                        Button("Manage selected photos") { choosing = true }
+                        Button("Manage selected photos") { choosing = true }.frame(minHeight: 44)
                     }
                     Primary("Curate Last Weekend", "calendar", "lastWeekend") { app.prepare(.last()) }
                     if !Fixture.active {
@@ -278,8 +291,8 @@ struct LibraryHome: View {
                     Button { app.open(review.id) } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 3) {
-                                ForEach(Array((review.job?.picks.compactMap { review.catalog[$0.id] }
-                                               ?? review.catalog.items).prefix(3))) { item in
+                                let picks = review.job?.picks.compactMap { review.catalog[$0.id] } ?? []
+                                ForEach(Array((picks.isEmpty ? review.catalog.items : picks).prefix(3))) { item in
                                     Thumbnail(item: item)
                                 }
                             }.clipShape(RoundedRectangle(cornerRadius: 14))
@@ -334,6 +347,12 @@ struct DateSelection: View {
 struct Consent: View {
     @Environment(Curator.self) private var app
     @State private var audio = false
+    @State private var allowAI = false
+
+    private func price(_ cents: Int) -> String {
+        (Double(cents) / 100).formatted(.currency(code: "USD"))
+    }
+
     var body: some View {
         if let offer = app.offer, let endpoint = app.connection?.endpoint {
             ScrollView {
@@ -342,10 +361,25 @@ struct Consent: View {
                     Text("\(offer.title) · \(offer.items.count) items").font(.headline)
                     let missing = offer.items.filter { !$0.asset.available }.count
                     if missing > 0 { Text("\(missing) unavailable locally. These will show as gaps.") }
-                    Text("Send relative capture times, small previews, timed frames and requested details to this server\(endpoint.mode == .live ? " and OpenAI" : ""). Originals stay here.")
+                    Text("Send relative times, media types, durations, small previews and sampled frames to your Mac. Originals stay in Photos.")
+                    if !offer.isFixture { Text("You approve closer photo details separately. Temporary samples expire within 30 minutes.") }
+                    if endpoint.mode == .live, let budget = app.connection?.budget {
+                        Text("OpenAI · GPT-6 Luna Medium").font(.headline)
+                        Text("Your Mac forwards this evidence and your instructions. Faces and text may be visible. Sound is sent to OpenAI as levels only.")
+                        Text("Estimated limits in USD · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this server. Each turn reserves \(price(budget.holdCents)) until usage is known.")
+                            .font(.subheadline)
+                        Toggle("Allow OpenAI to review this selection", isOn: $allowAI)
+                            .accessibilityIdentifier("allowAI")
+                    }
                     Toggle("Allow audio up to 6 seconds per request", isOn: $audio)
                         .accessibilityIdentifier("audioOptIn")
-                    Primary("Allow & start", "sparkle.magnifyingglass", "startReview") { app.start(audio: audio) }
+                    Primary("Allow & start", "sparkle.magnifyingglass", "startReview") {
+                        app.start(audio: audio, allowAI: allowAI)
+                    }
+                    .disabled(endpoint.mode == .live && !allowAI)
+                    Button("Cancel") { app.sheet = nil }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("declineReview")
                 }.padding()
             }
             .navigationTitle("Review permission")

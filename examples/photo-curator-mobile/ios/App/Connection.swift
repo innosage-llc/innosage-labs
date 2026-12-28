@@ -6,6 +6,7 @@ struct Connection: Codable {
     let endpoint: Endpoint
     let token: String
     let scope: UUID
+    var budget: Budget?
 
     static func pair(_ scan: Scan) async throws -> Connection {
         try scan.check()
@@ -15,7 +16,18 @@ struct Connection: Codable {
         let response = try Wire.decode(Paired.self, data)
         guard response.mode == scan.mode, response.provider == scan.provider,
               Wire.opaque(response.token, limit: 256) else { throw Failure.unsafe }
-        return Connection(endpoint: scan.endpoint, token: response.token, scope: UUID())
+        var paired = Connection(endpoint: scan.endpoint, token: response.token, scope: UUID())
+        if scan.mode == .live {
+            do {
+                let limits = try Wire.decode(Budget.self, await paired.api.send("/v1/budget"))
+                try limits.validate()
+                paired.budget = limits
+            } catch {
+                try? await paired.api.remove()
+                throw error
+            }
+        }
+        return paired
     }
 
     var api: API { API(endpoint: endpoint, token: token) }
@@ -130,7 +142,7 @@ struct API {
 enum Keychain {
     private static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "org.example.curator.Weekend.pair",
+        kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Weekend") + ".pair",
         kSecAttrAccount as String: "review",
         kSecAttrSynchronizable as String: false
     ]

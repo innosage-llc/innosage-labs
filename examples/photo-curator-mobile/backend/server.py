@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .protocol import MAX_BODY, Error, decode_body, fields, require
-from .storage import Ledger, database, digest, private_state
+from .storage import Ledger, Limits, database, digest, private_state
 
 PROVIDERS = {"fixture": "Offline replay", "live": "OpenAI"}
 HOSTS = [ipaddress.ip_network(n) for n in
@@ -102,11 +102,18 @@ class Service(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = False
 
-    def __init__(self, state, host, port, mode="fixture", *, clock=time.time, reviewer=None):
+    def __init__(self, state, host, port, mode="fixture", *, clock=time.time, reviewer=None,
+                 limits=None, network=None):
         address = ipaddress.IPv4Address(host)
         if not any(address in net for net in HOSTS) or mode not in PROVIDERS:
             raise ValueError("a local unicast address and supported mode are required")
+        self.network = ipaddress.IPv4Network(network) if network else None
+        if self.network and (address not in self.network or not any(
+                self.network.subnet_of(net) for net in HOSTS)):
+            raise ValueError("invalid private subnet")
         if mode == "live" and reviewer is None:
+            if not isinstance(limits, Limits):
+                raise ValueError("live mode requires explicit limits")
             if not os.environ.get("OPENAI_API_KEY"):
                 raise ValueError("live mode requires a server key")
             from .reviewer import review
@@ -127,7 +134,7 @@ class Service(socketserver.ThreadingTCPServer):
             super().__init__((str(address), port), Handler)
             self.authority = f"{address}:{self.server_address[1]}"
             self.origin = "https://" + self.authority
-            self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer)
+            self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer, limits)
             self.resources.callback(self.ledger.close)
         except BaseException:
             if hasattr(self, "socket"):
@@ -171,6 +178,9 @@ class Service(socketserver.ThreadingTCPServer):
                     and hmac.compare_digest(digest(nonce), self.challenge), 401)
             self._clear_code()
             return self.ledger.register()
+
+    def verify_request(self, request, client_address):
+        return self.network is None or ipaddress.ip_address(client_address[0]) in self.network
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):
@@ -269,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         owner = digest(auth[0][7:])
         ledger = self.server.ledger
         ledger.check(owner)
+        if self.command == "GET" and self.path == "/v1/budget":
+            return ledger.request(owner, "budget", None, self._body())
         if self.command == "DELETE" and self.path == "/v1/device":
             return ledger.request(owner, "revoke", None, self._body())
         if self.command == "POST" and self.path == "/v1/jobs":
@@ -305,6 +317,8 @@ def main():
     parser.add_argument("--port", type=int, default=8743)
     parser.add_argument("--mode", choices=PROVIDERS, default="fixture")
     parser.add_argument("--qr-file", type=Path)
+    parser.add_argument("--job-cents", type=int)
+    parser.add_argument("--total-cents", type=int)
     parser.add_argument("--revoke-all", action="store_true", help="offline reset, erases all jobs")
     args = parser.parse_args()
     if args.revoke_all:
@@ -315,7 +329,8 @@ def main():
         parser.error("Use a private terminal or pass --qr-file.")
     if args.mode == "live" and not os.environ.get("OPENAI_API_KEY"):
         parser.error("Live mode needs a server-owned API key.")
-    with Service(args.state, args.host, args.port, args.mode) as server:
+    limits = Limits(args.job_cents, args.total_cents) if args.mode == "live" else None
+    with Service(args.state, args.host, args.port, args.mode, limits=limits) as server:
         code = server.pairing(args.qr_file)
         if not args.qr_file:
             import qrcode

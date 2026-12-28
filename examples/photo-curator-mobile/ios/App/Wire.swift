@@ -16,12 +16,12 @@ enum Failure: Error, LocalizedError {
         case .empty: "No visible photos or videos on those dates. Check access or choose other dates."
         case .storage: "Couldn’t read or save the private library. Unlock the phone and try again."
         case .pin: "Couldn’t verify the server certificate. Check your server and pairing code."
-        case .disconnected: "Connection interrupted. Check your server and refresh before retrying."
+        case .disconnected: "Check that your Mac is awake and on the same Wi-Fi. Allow Local Network in Settings, then refresh. Saved picks stay on this phone."
         case .http(401), .http(410): "Access was revoked or the code expired. Pair again with a new code."
         case .http(404): "The server can’t find this review. Check the server or remove the local record."
         case .http(409): "This review changed. Refresh to see the latest choices."
         case .http(413), .http(422): "The server couldn’t use this preview. Check the source in Photos."
-        case .http(429): "The server reached its review limit. Check the limit before retrying."
+        case .http(429): "The server reached its review or budget limit. Check usage on the Mac before trying again."
         case .http: "The server couldn’t finish the request. Refresh before retrying."
         }
     }
@@ -66,12 +66,22 @@ struct Endpoint: Codable, Equatable {
     let origin, pin: String
     let mode: Mode
 
+    private static func privateAddress(_ host: String) -> Bool {
+        #if targetEnvironment(simulator)
+        if host == "127.0.0.1" { return true }
+        #endif
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+        guard octets.count == 4, octets.map(String.init).joined(separator: ".") == host else { return false }
+        return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
+            (octets[0] == 192 && octets[1] == 168)
+    }
+
     func checkedURL() throws -> URL {
         guard origin.utf8.count <= 275,
               let url = URL(string: origin, encodingInvalidCharacters: false),
               url.scheme == "https", let host = url.host, let port = url.port, (1...65535).contains(port),
               origin == "https://\(host):\(port)", !host.isEmpty,
-              host.range(of: #"^(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])$"#, options: .regularExpression) != nil,
+              Self.privateAddress(host),
               pin.utf8.count == 64, pin.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
             throw Failure.unsafe
         }
@@ -89,7 +99,7 @@ struct Scan: Codable {
     var endpoint: Endpoint { Endpoint(origin: origin, pin: pin, mode: mode) }
 
     func check(now: Int = Int(Date().timeIntervalSince1970)) throws {
-        guard expires > now else { throw Failure.expired }
+        guard expires > now, expires <= now + 300 else { throw Failure.expired }
         guard v == 1, provider == mode.provider, Wire.opaque(challenge, limit: 256),
               challenge.count >= 16 else { throw Failure.unsafe }
         _ = try endpoint.checkedURL()
@@ -98,6 +108,16 @@ struct Scan: Codable {
 
 struct Pair: Encodable { let origin, challenge: String }
 struct Paired: Codable { let token: String; let mode: Mode; let provider: String }
+
+struct Budget: Codable {
+    let jobCents, totalCents, remainingCents, holdCents: Int
+
+    func validate() throws {
+        guard holdCents == 54, (holdCents...1_000_000).contains(jobCents),
+              (jobCents...1_000_000).contains(totalCents),
+              (0...totalCents).contains(remainingCents) else { throw Failure.unsafe }
+    }
+}
 
 struct Create: Codable {
     let id: String

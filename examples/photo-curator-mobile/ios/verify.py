@@ -22,7 +22,8 @@ HELPER = Path.home() / ".local/bin/with-build-scratch"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
 SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
-           "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library")
+           "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library",
+           "13-setup", "14-host", "15-consent", "16-return")
 
 
 class GateError(Exception):

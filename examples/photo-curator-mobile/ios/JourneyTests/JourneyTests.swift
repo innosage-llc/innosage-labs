@@ -28,10 +28,24 @@ final class JourneyTests: XCTestCase {
 
     func testWeekend() throws {
         continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["scan"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["pastePairing"].exists)
+        XCTAssertFalse(app.buttons["scanFixture"].exists)
+        capture("13-setup")
+        app.terminate()
         app.launchArguments = ["-weekend-fixture", "-interrupt-window", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         tap("scanFixture")
+        capture("14-host")
         tap("approveHost")
+        tap("lastWeekend")
+        XCTAssertTrue(app.buttons["startReview"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.switches["audioOptIn"].firstMatch.value as? String, "0")
+        capture("15-consent")
+        tap("declineReview")
+        XCTAssertFalse(app.buttons["openLatest"].exists)
         tap("lastWeekend")
         tap("startReview")
         XCTAssertTrue(app.staticTexts["waiting"].waitForExistence(timeout: 10))
@@ -39,6 +53,8 @@ final class JourneyTests: XCTestCase {
         tap("pauseReview")
         app.terminate()
         app.launch()
+        XCTAssertTrue(app.buttons["openLatest"].waitForExistence(timeout: 8))
+        capture("16-return")
         tap("openLatest")
         tap("resumeReview")
         XCTAssertTrue(app.staticTexts["complete"].waitForExistence(timeout: 120))
