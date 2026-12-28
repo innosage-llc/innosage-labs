@@ -94,10 +94,12 @@ class HostedRelease(unittest.TestCase):
             with self.assertRaises(Hold):
                 verify(p,stage,raw(d),raw(i),raw(s),raw(used),*map(raw, originals))
         p,d,i,s,originals=candidate()
-        i["slots"]["a"]["expires"]=int(datetime.now(timezone.utc).timestamp())-1
-        p["approved"]["hostedInventorySHA256"]=p["hostedCurrentInventorySHA256"]=sha(raw(i))
-        with self.assertRaises(Hold):
-            verify(p,"available",raw(d),raw(i),raw(s),raw(i),*map(raw,originals))
+        for remaining in (-1,1,300):
+            i["slots"]["a"]["expires"]=int(datetime.now(timezone.utc).timestamp())+remaining
+            p["approved"]["hostedInventorySHA256"]=p["hostedCurrentInventorySHA256"]=sha(raw(i))
+            for stage in ("upload","assignment","available"):
+                with self.assertRaises(Hold):
+                    verify(p,stage,raw(d),raw(i),raw(s),raw(i),*map(raw,originals))
 
     def test_reject_replay_missing_cleanup_and_unverified_usage_even_with_matching_hash(self):
         for delta in (dict(mode="fixture"), dict(testPairRevoked=False), dict(actualUsage={"input":0,"output":0,"usd":0}),

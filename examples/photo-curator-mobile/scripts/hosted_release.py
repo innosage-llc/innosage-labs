@@ -96,8 +96,10 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
     live = inventory_slots(current, d["workerBindingSHA256"])
     require(original == live and i["observedAt"] <= current["observedAt"]
             == instant(proof["hostedObservedAt"]).timestamp(), "changed hosted invitations or stale inventory bytes")
-    require(all(expires > now.timestamp() for _, expires in live.values()),
-            "hosted invitation expired before verified availability")
+    # The approved Apple action may begin up to 900 seconds after
+    # observation. Do not treat a nearly expired invite as deliverable.
+    require(all(expires > now.timestamp() + 900 for _, expires in live.values()),
+            "hosted invitation lacks a safe 15-minute delivery/action window")
     started, finished = s["probeStartedAt"], s["probeFinishedAt"]
     require(type(started) is type(finished) is int
             and 0 < started <= finished <= i["observedAt"] <= instant(proof["hostedObservedAt"]).timestamp()
