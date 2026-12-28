@@ -47,6 +47,7 @@ type Session = {
   uploadKeyDigest?: string;
 };
 type Store = {
+  speakerTurn?(digest: string, acquire: boolean): Promise<boolean>;
   confirmSpeakerState?(keys: string[], purpose?: "verify" | "rotation" | "publish"): Promise<boolean>;
   forgetSpeakerState?(pointer: string, receipt?: string): Promise<void>;
   speakerAttempt?(digest: string, action: 'begin' | 'check' | 'claim' | 'decide' | 'deciding' | 'continue' |
@@ -251,7 +252,7 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
     initialSetup = false,
-    expected?: { key: string; session?: Session },
+    expected?: { key: string; session?: Session; beginDecision?: () => Promise<void> },
   ): Promise<Session> {
     if (expected && !expected.session) await this.checkpointTransfer(operation, recording);
     const profile = await this.profile();
@@ -276,8 +277,11 @@ export class ProClient {
       // Rotation invalidates the previous control immediately. Never risk
       // it when even the existing receipt cannot be written to disk.
       if (expected.session) await this.checkpointTransfer(operation, recording, expected.session, "rotation");
-      if (!await this.canSendOnce(operation, recording, initialSetup)) throw unavailable();
+      if (!await this.canSendOnce(operation, recording)) throw unavailable();
       await this.checkBinding(operation, recording, expected.key, signal, expected.session);
+      // Identity and local validation cannot create a reservation. Cross
+      // the durable uncertainty boundary only at the first POST.
+      if (expected.beginDecision) await expected.beginDecision();
     }
     const response = await this.request(
       this.workerURL + "/api/transcriptions/reserve",
@@ -491,6 +495,34 @@ export class ProClient {
     }
   }
 
+  // The process-local set only serializes this JS runtime. Keep an OS lock
+  // across the full read / rotate / persist / claim sequence. Process death
+  // releases the lock, but leaves durable decision and spent markers intact.
+  private async withSpeakerTurn<T>(operation: ProOperation, work: () => Promise<T>) {
+    const digest = keyDigest(operation.id);
+    if (!this.store.speakerTurn || await this.store.speakerTurn(digest, true) !== true) throw unavailable();
+    try {
+      return await work();
+    } finally {
+      await this.store.speakerTurn(digest, false);
+    }
+  }
+
+  // A prior process can die after saving a successful first reply but
+  // before releasing the decision barrier. Require a live RESERVED read,
+  // the original permit, a checked matching receipt and no competing owner.
+  private async releaseAcceptedDecision(operation: ProOperation, recording: string, session: Session,
+    signal?: AbortSignal) {
+    if (!await this.canSendOnce(operation, recording, true)) return false;
+    return this.withSpeakerTurn(operation, async () => {
+      this.requireUploadFields(session, operation);
+      await this.checkpointTransfer(operation, recording, session);
+      if (!await this.canSendOnce(operation, recording, true)) return false;
+      signal?.throwIfAborted();
+      return await this.store.speakerAttempt?.(keyDigest(operation.id), "continue") === true;
+    });
+  }
+
   private async checkpoint(keys: string[], purpose: "verify" | "rotation" | "publish" = "verify") {
     try {
       if (await this.store.confirmSpeakerState?.(keys, purpose) === true) return;
@@ -601,7 +633,10 @@ export class ProClient {
     if (!setup) {
       if (ProClient.speakerTransfers.has(recording)) throw unavailable();
       ProClient.speakerTransfers.add(recording);
-      setup = this.reconnect(operation, recording, signal, profile.key, session)
+      setup = this.withSpeakerTurn(operation, async () => {
+        if (!await this.canSendOnce(operation, recording)) throw unavailable();
+        return this.reconnect(operation, recording, signal, profile.key, session);
+      })
         .finally(() => {
           this.recoveries.delete(key);
           ProClient.speakerTransfers.delete(recording);
@@ -706,10 +741,12 @@ export class ProClient {
       if (status.state === 'RESERVED' && this.androidStaging && operation.identifySpeakers) {
         // Control permission is sufficient for observation, never for transfer.
         if (!operation.uploadKeyDigest || session.uploadKeyDigest !== operation.uploadKeyDigest ||
-            !await this.canSendOnce(operation, recording) ||
             !await this.originalKeyMatches(operation))
           return { state: 'RESERVED', uploadBlocked: true };
         try {
+          if (!await this.canSendOnce(operation, recording) &&
+              !await this.releaseAcceptedDecision(operation, recording, session, signal))
+            return { state: 'RESERVED', uploadBlocked: true };
           this.requireUploadFields(session, operation);
           await this.checkpointTransfer(operation, recording, session);
         } catch {
@@ -868,14 +905,21 @@ export class ProClient {
       await this.checkBinding(operation, recording, key, signal);
       if (!this.prepared.delete(operation)) await this.initializeSpeaker(operation, recording);
       const digest = keyDigest(operation.id);
-      if (await this.store.speakerAttempt?.(digest, "decide") !== true) throw unavailable();
+      let deciding = false;
+      const beginDecision = async () => {
+        if (await this.store.speakerAttempt?.(digest, "decide") !== true) throw unavailable();
+        deciding = true;
+      };
       let refused = false;
       try {
-        await this.reserve(operation, recording, signal, true, { key });
+        await this.reserve(operation, recording, signal, true, { key, beginDecision });
       } catch (error) {
         if (error instanceof SpeakerReservationDenied ||
             (error instanceof ProServiceError && error.code === "first_reservation_denied")) {
           refused = true;
+          // A refused identity GET also needs a durable refusal barrier
+          // before attempting either local copy of the reason.
+          if (!deciding) await beginDecision();
           const reason = error instanceof SpeakerReservationDenied ? "speaker" : "authorization";
           await this.retireRefusal(operation, recording, reason);
         }
@@ -884,7 +928,7 @@ export class ProClient {
         // Only the caller that acquired the decision can release it. An
         // observed transport interruption still permits explicit setup.
         // A dead process or definitive refusal leaves a durable barrier.
-        if (!refused && await this.store.speakerAttempt?.(digest, "continue") !== true) throw unavailable();
+        if (deciding && !refused && await this.store.speakerAttempt?.(digest, "continue") !== true) throw unavailable();
       }
     }
     let session = await this.originalSession(operation, recording);
@@ -958,7 +1002,8 @@ export class ProClient {
       if (ProClient.speakerTransfers.has(recording)) throw unavailable();
       ProClient.speakerTransfers.add(recording);
       try {
-        return await this.sendSpeakerAudio(operation, recording, file, hash, signal, onTransfer, initial);
+        return await this.withSpeakerTurn(operation, () =>
+          this.sendSpeakerAudio(operation, recording, file, hash, signal, onTransfer, initial));
       } finally {
         ProClient.speakerTransfers.delete(recording);
       }
@@ -1125,12 +1170,13 @@ export class ProClient {
       throw new Error("Invalid cleanup binding.");
     if (session.controlExpiresAt * 1000 <= Date.now() + 5000) {
       if (existingOnly) throw new ProServiceError("Verified original remains saved; remote cleanup could not be confirmed.", "control_expired");
-      session = await this.session(operation, recording, undefined, true);
+      signal?.throwIfAborted();
+      session = await this.session(operation, recording, signal, true);
     }
     if (session.state !== "CLEANED") {
       try {
         await this.request(this.path(session) + "/cleanup", {
-          method: "POST",
+          method: "POST", signal,
           headers: { Authorization: `Bearer ${session.controlCapability}` },
         });
       } catch (error) {
@@ -1139,15 +1185,18 @@ export class ProClient {
           error.code !== "authorization"
         )
           throw error;
-        session = await this.session(operation, recording, undefined, true);
+        signal?.throwIfAborted();
+        session = await this.session(operation, recording, signal, true);
         if (session.state !== "CLEANED")
           await this.request(this.path(session) + "/cleanup", {
-            method: "POST",
+            method: "POST", signal,
             headers: { Authorization: `Bearer ${session.controlCapability}` },
           });
       }
     }
+    signal?.throwIfAborted();
     if (this.deviceVoice) await this.store.deleteItemAsync(key + ".voice-source");
+    signal?.throwIfAborted();
     await this.store.deleteItemAsync(key);
   }
 }

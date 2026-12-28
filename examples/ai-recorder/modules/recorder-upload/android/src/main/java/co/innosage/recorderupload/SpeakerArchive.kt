@@ -38,9 +38,17 @@ internal class SpeakerArchive(private val root: File) {
     val spent = Os.lstat(File(root, "speaker-spent-" + digest(id)).path)
     check(OsConstants.S_ISREG(spent.st_mode) && spent.st_nlink == 1L && spent.st_size == 0L)
     return locked(keys[0]) { target, parent ->
-      // The same recording cannot displace another live publication.
-      if (exists(target)) return@locked false
-      val temp = File.createTempFile("speaker-", ".pending", root)
+      // The durable successor pointer may have survived a crash before
+      // retirement of the prior archive. Only a different session AND a
+      // different, already checked primary can supersede it. Preserve the
+      // prior file until atomic rename. Never overwrite the same session.
+      if (exists(target)) DataInputStream(target.inputStream()).use { data ->
+        if (data.readUTF() == address) return@locked false
+        data.readUTF()
+        if (data.readUTF() == expected.getValue("key_v1-" + keys[0])) return@locked false
+      }
+      val temp = File(target.path + ".pending")
+      check(temp.createNewFile())
       try {
         FileOutputStream(temp).use { out ->
           val data = DataOutputStream(out)
@@ -73,7 +81,24 @@ internal class SpeakerArchive(private val root: File) {
       RandomAccessFile(File(root, "speaker-archive.lock"), "rw").use { lock ->
         lock.channel.lock().use {
           val parent = Os.open(root.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
-          try { action(File(root, "speaker-control-" + digest(pointer)), parent) }
+          try {
+            val target = File(root, "speaker-control-" + digest(pointer))
+            // A process may have died before rename. The archive lock
+            // excludes a live writer. Discard only this recording's temp.
+            val temp = File(target.path + ".pending")
+            val found = try {
+              Os.lstat(temp.path)
+              true
+            } catch (e: ErrnoException) {
+              if (e.errno != OsConstants.ENOENT) throw e
+              false
+            }
+            if (found) {
+              check(temp.delete())
+              Os.fsync(parent)
+            }
+            action(target, parent)
+          }
           finally { Os.close(parent) }
         }
       }

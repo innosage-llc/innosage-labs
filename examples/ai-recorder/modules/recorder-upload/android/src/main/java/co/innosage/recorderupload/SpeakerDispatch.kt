@@ -7,6 +7,46 @@ import android.system.OsConstants
 import java.io.File
 import java.io.RandomAccessFile
 
+// Keep a separate inode from the short-lived marker lock. Closing a second
+// descriptor for the same inode can release POSIX locks held by this JVM.
+// One module owns its channels until the request ends or the module dies.
+internal class SpeakerTurns : AutoCloseable {
+  companion object {
+    private val active = mutableSetOf<String>()
+  }
+  private val owned = mutableMapOf<String, RandomAccessFile>()
+  private var closed = false
+
+  fun change(directory: File, digest: String, acquire: Boolean): Boolean = synchronized(active) {
+    require(Regex("[0-9a-f]{64}").matches(digest))
+    if (!acquire) return release(digest)
+    if (closed || !active.add(digest)) return false
+    var file: RandomAccessFile? = null
+    try {
+      file = RandomAccessFile(File(directory, "speaker-turn-$digest"), "rw")
+      if (file.channel.tryLock() == null) return false
+      owned[digest] = file
+      return true
+    } finally {
+      if (digest !in owned) {
+        active.remove(digest)
+        file?.close()
+      }
+    }
+  }
+
+  private fun release(digest: String): Boolean {
+    val file = owned.remove(digest) ?: return false
+    try { file.close() } finally { active.remove(digest) }
+    return true
+  }
+
+  override fun close() = synchronized(active) {
+    closed = true
+    owned.keys.toList().forEach { release(it) }
+  }
+}
+
 // A ready file and one terminal marker. No keys, recording paths or content.
 // Never infer an unused transfer from absence of an attempted marker alone.
 internal class SpeakerDispatch(private val directory: File) {

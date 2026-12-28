@@ -42,3 +42,9 @@ export async function speakerAttempt(digest: string, action: string) {
     speakerAttempt(digest: string, action: string): Promise<boolean>;
   }>('RecorderUpload').speakerAttempt(digest, action);
 }
+
+export async function speakerTurn(digest: string, acquire: boolean) {
+  return requireNativeModule<{
+    speakerTurn(digest: string, acquire: boolean): Promise<boolean>;
+  }>('RecorderUpload').speakerTurn(digest, acquire);
+}

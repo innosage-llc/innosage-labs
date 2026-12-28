@@ -848,6 +848,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         if (bindUpload && (proUploadBinding?.uploadKeyDigest !== keyDigest(profile.key) ||
             proUploadBinding.accountScope !== profile.accountScope))
           throw new KnownServiceFailure('Pro access changed. Reopen this recording before confirming a transcription.');
+        if (!await restartStillAllowed()) return;
+        controller.signal.throwIfAborted();
         const accountScope = await proClient.identity(profile.key, controller.signal);
         controller.signal.throwIfAborted();
         if (bindUpload) {
@@ -870,7 +872,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         const existing = terminalJob ? undefined : freeOperation;
         controller.signal.throwIfAborted();
         assertRecordingAvailable();
-        const guest = existing ? await restoreGateway(existing) : await connectGateway(service);
+        if (!await restartStillAllowed()) return;
+        controller.signal.throwIfAborted();
+        const guest = existing ? await restoreGateway(existing) : await connectGateway(service, controller.signal, restartStillAllowed);
         controller.signal.throwIfAborted();
         free = { lane: 'free', id: existing?.id ?? randomUUID(), identifySpeakers: existing?.identifySpeakers ?? identifySpeakers,
           service: guest.service, accountScope: guest.accountScope };
@@ -900,10 +904,16 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         controller.signal.throwIfAborted();
         assertRecordingAvailable();
         await SecureStore.setItemAsync(operationKey, JSON.stringify(next));
-        if (terminalJob && android && service === 'staging' && paidOperation?.uploadKeyDigest) {
+        // A v67 terminal speaker request has no key digest. Its replacement
+        // must still be durable before Free or ordinary Pro can send.
+        if (terminalJob && android && service === 'staging' && paidOperation?.identifySpeakers) {
           if (await SecureStore.confirmSpeakerState([operationKey]) !== true ||
               await SecureStore.getItemAsync(operationKey) !== JSON.stringify(next)) throw new Error();
+          controller.signal.throwIfAborted();
           await SecureStore.forgetSpeakerState?.(operationKey, 'pro.session.' + recording.name + '.' + paidOperation.id);
+          controller.signal.throwIfAborted();
+          if (await SecureStore.getItemAsync(operationKey) !== JSON.stringify(next)) throw new Error();
+          controller.signal.throwIfAborted();
         }
       }
       if (job?.state === 'NO_SPEECH' && paidOperation && paidOperation.id !== next.id) {
@@ -926,7 +936,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         clearTimeout(timeout);
       }
     } catch (error) {
-      if (controller.signal.aborted && usePro) return;
+      if (controller.signal.aborted && (usePro || !serviceRequestStarted || restoreLifetime.current?.signal.aborted)) return;
       const failure = error instanceof Error ? error.message : undefined;
       const openAIDefinitiveFailure = error instanceof NoTranscribedSpeech || !!failure && /^(OpenAI rejected this API key\.|Check that your OpenAI project key|Check your OpenAI project quota|OpenAI rejected the recording size\.|Choose a non-empty M4A recording|Enter an OpenAI Platform API key\.)/.test(failure);
       const knownServiceFailure = error instanceof NoTranscribedSpeech || error instanceof KnownServiceFailure || error instanceof ProServiceError || !!failure && /^(This recording exceeds the supported file size\.|This recording or speaker identification is unavailable\.|This source exceeds 512 MiB or has changed\.|This source exceeds the service limit\.)/.test(failure);

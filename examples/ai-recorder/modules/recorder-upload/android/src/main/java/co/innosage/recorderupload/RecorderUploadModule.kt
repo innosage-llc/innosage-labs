@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class RecorderUploadModule : Module() {
   private val archive by lazy { SpeakerArchive(requireNotNull(appContext.reactContext).noBackupFilesDir) }
+  private val turns = SpeakerTurns()
   private val destroyed = AtomicBoolean(false)
   private val connections = ConcurrentHashMap<String, HttpURLConnection>()
   private val cancelled = ConcurrentHashMap.newKeySet<String>()
@@ -50,6 +51,12 @@ class RecorderUploadModule : Module() {
       }
     }
 
+    AsyncFunction("speakerTurn") Coroutine { operationHash: String, acquire: Boolean ->
+      withContext(Dispatchers.IO) {
+        turns.change(requireNotNull(appContext.reactContext).noBackupFilesDir, operationHash, acquire)
+      }
+    }
+
     AsyncFunction("speakerAttempt") Coroutine { operationHash: String, action: String ->
       withContext(Dispatchers.IO) {
         val root = requireNotNull(appContext.reactContext).noBackupFilesDir
@@ -66,6 +73,7 @@ class RecorderUploadModule : Module() {
     }
     OnDestroy {
       destroyed.set(true)
+      turns.close()
       connections.values.forEach { it.disconnect() }
       connections.clear()
       cancelled.clear()

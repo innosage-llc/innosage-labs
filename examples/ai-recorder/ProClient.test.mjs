@@ -12,7 +12,14 @@ import { confirmRecoveryCopyUpload } from './localAudioRecoveryPolicy.ts';
 function fixture(deviceVoice = false, androidStaging = false) {
   const values = new Map();
   const attempts = new Map();
+  const turns = new Set();
   const store = { getItemAsync: async key => values.get(key) ?? null,
+    speakerTurn: async (digest, acquire) => {
+      if (!acquire) return turns.delete(digest);
+      if (turns.has(digest)) return false;
+      turns.add(digest);
+      return true;
+    },
     confirmSpeakerState: async keys => keys.every(key => values.has(key)),
     speakerAttempt: async (digest, action) => {
       if (action === 'begin') {
@@ -187,6 +194,109 @@ function restart(f) {
   return new ProClient(f.client.workerURL, 'https://router.test', f.client.http,
     f.store, f.client.uploadFile, false, true);
 }
+
+test('cold first decision distinguishes preparation, uncertain POST, accepted reply and spent permit', async () => {
+  for (const stop of ['checkpoint', 'identity', 'before intent', 'after intent', 'request', 'reply', 'claimed']) {
+    const f = fixture(false, true);
+    await f.client.configure('synthetic-pro-key');
+    f.operation.identifySpeakers = true;
+    const digest = keyDigest(f.operation.id);
+    const { speakerAttempt, confirmSpeakerState, setItemAsync } = f.store;
+    let snapshot;
+    function interrupt(at) {
+      if (at !== stop || snapshot) return;
+      // Restore the bytes present at interruption, excluding all finally work.
+      snapshot = {values:new Map(f.values), marker:f.attempts.get(digest)};
+      throw Error('synthetic process death');
+    }
+    f.store.speakerAttempt = async (id, action) => {
+      if (action === 'decide') interrupt('before intent');
+      const ok = await speakerAttempt(id,action);
+      if (action === 'decide') interrupt('after intent');
+      if (action === 'claim') interrupt('claimed');
+      return ok;
+    };
+    f.store.confirmSpeakerState = async keys => {
+      if (keys.length === 2) interrupt('checkpoint');
+      return confirmSpeakerState(keys);
+    };
+    f.store.setItemAsync = async (key, value) => {
+      await setItemAsync(key, value);
+      if (key.startsWith('pro.session.')) interrupt('reply');
+    };
+    f.state.onIdentity = () => interrupt('identity');
+    f.state.onReserve = () => interrupt('request');
+    await assert.rejects(initialSpeaker(f, async () => 'b'.repeat(64)));
+    assert.ok(snapshot, stop);
+    f.values.clear();
+    snapshot.values.forEach((v,k) => f.values.set(k,v));
+    f.attempts.set(digest,snapshot.marker);
+    const client = restart(f), prior = f.state.reservations;
+    const read = await client.readExistingOperation(f.operation,entry).catch(e => e);
+    assert.equal(f.state.reservations,prior);
+    if (['checkpoint','identity','before intent'].includes(stop)) {
+      assert.ok(read instanceof MissingSpeakerSession);
+      const setup = await client.resumeSetup(f.operation,entry,new AbortController().signal);
+      assert.equal(setup.state,'RESERVED');
+      assert.equal(f.state.reservations,1);
+    } else if (stop === 'reply') {
+      assert.deepEqual(read,{state:'RESERVED'});
+      assert.equal(f.state.reservations,1);
+    } else {
+      if (stop === 'claimed') assert.deepEqual(read,{state:'RESERVED',uploadBlocked:true});
+      else assert.equal(read.code,'recovery_unavailable');
+      await assert.rejects(client.resumeSetup(f.operation,entry,new AbortController().signal));
+      assert.equal(f.state.reservations,prior);
+    }
+    assert.deepEqual([f.state.uploads,f.state.cleanup],[0,0]);
+  }
+});
+
+test('a competing runtime cannot rotate past an active turn or a spent claim', async () => {
+  const other = await import('./ProClient.ts?separateRuntime');
+  const f = await readySpeaker();
+  f.state.rotate = true;
+  f.state.control = f.receipt.controlCapability;
+  const stale = new Map(f.values);
+  const worker = new other.ProClient(f.client.workerURL,'https://router.test',f.client.http,
+    {...f.store, getItemAsync:async k=>stale.get(k) ?? null, setItemAsync:async(k,v)=>{stale.set(k,v);}},
+    f.client.uploadFile, false, true);
+  const compete = () => worker.upload(f.operation,entry,f.file,async ()=>'b'.repeat(64));
+  const pause=Promise.withResolvers(), resume=Promise.withResolvers();
+  f.state.onReserve=()=>{pause.resolve();return resume.promise;};
+  const sending=f.upload();
+  await pause.promise;
+  try {
+    await assert.rejects(compete(),{code:'recovery_unavailable'});
+  } finally { resume.resolve(); }
+  await sending;
+  f.state.loseReserveResponse=true;
+  await assert.rejects(compete());
+  assert.deepEqual([f.state.uploads,f.state.reservations],[1,2]);
+});
+
+test('leaving while ordinary Pro cleanup reads a receipt prevents renewal, POST and deletion', async () => {
+  for (const expired of [true,false]) for (const close of [true,false]) {
+    const f=fixture();
+    await f.client.configure('synthetic-pro-key');
+    await f.client.upload(f.operation,entry,f.file,async ()=>'b'.repeat(64));
+    const receipt='pro.session.'+entry+'.'+f.operation.id;
+    if (expired) f.values.set(receipt, JSON.stringify({...JSON.parse(f.values.get(receipt)),controlExpiresAt:1}));
+    const owner=new AbortController(), get=f.store.getItemAsync, calls=f.calls.length;
+    f.store.getItemAsync=async k=>{
+      const value=await get(k);
+      if (k===receipt && close) owner.abort();
+      return value;
+    };
+    const result=f.client.cleanup(f.operation,entry,false,owner.signal);
+    if (close) {
+      await assert.rejects(result);
+      assert.equal(f.calls.length,calls);
+    } else await result;
+    assert.equal(f.values.has(receipt),close);
+    assert.equal(f.state.cleanup,Number(!close));
+  }
+});
 
 test('Android requires durable operation and latest control before dispatch, including a cold reopen', async () => {
   for (const fault of ['bridge missing', 'operation', 'reservation', 'rotation', 'rotation threw', 'success']) {
@@ -1722,12 +1832,67 @@ test('closing confirmed setup cancels the last pre-reservation wait before React
   }
 });
 
-test('a held restart rechecks the old refusal on both sides of suspended Pro and Free preparation', async () => {
+function submitHandler() {
   const source = readFileSync(new URL('./Transcript.tsx', import.meta.url),'utf8');
   const submit = source.slice(source.indexOf('async function submit() {'), source.indexOf('function confirmSetup() {'));
   const lock = readFileSync(new URL('./recordingSubmit.ts', import.meta.url),'utf8')
     .replace(/^import .*$/gm,'').replace('export async function','async function');
-  const handler = stripTypeScriptTypes(lock + '\n' + submit) + ';return submit;';
+  return stripTypeScriptTypes(lock + '\n' + submit) + ';return submit;';
+}
+
+test('v67 cancellation and cleaned no-speech require a checked successor before ordinary Pro or Free', async () => {
+  const handler = submitHandler();
+  for (const state of ['CANCELLED','NO_SPEECH']) for (const usePro of [true,false]) {
+    for (const durable of [true,false]) {
+      const f=fixture(false,true);
+      await f.client.configure('synthetic-pro-key');
+      const paid={...f.operation,identifySpeakers:true, sourceBytes:1_000_000};
+      const pointer='transcription.'+entry;
+      const proof='pro.session.'+entry+'.'+paid.id+(state==='CANCELLED'?'.confirmed-stop':'.no-speech-cleaned');
+      f.values.set(pointer,JSON.stringify(paid));
+      f.values.set(proof,state==='CANCELLED'?paid.accountScope:'1');
+      let disk=new Map(f.values), transfers=0;
+      f.store.confirmSpeakerState=async keys=>{
+        if (keys.length===1 && keys[0]===pointer && !durable) return false;
+        if (!keys.every(k=>f.values.has(k))) return false;
+        disk=new Map(f.values);
+        return true;
+      };
+      const deps={
+        service:'staging',android:true,usePro,supportsPro:true,publicStore:false,stagingInterviewBridge:false,
+        serviceReady:true,connecting:false,busy:false,isOpenAI:false,operationEnded:true,unsavedOpenAI:undefined,
+        canAccessRecording:()=>true,assertRecordingAvailable(){},workspace:undefined,recordingSummary:undefined,
+        recording:{name:entry,size:paid.sourceBytes,exists:true}, recordingDurationMillis:async()=>60_000,
+        operationKey:pointer,operation:paid.id,paidOperation:paid,freeOperation:undefined,identifySpeakers:false,
+        audioSubmissionBlocked:false,job:{state},statusUnknown:false,cleanupRetryNeeded:false,restoreLifetime:{current:new AbortController()},
+        submission:{current:null},manualStatusCheck:{current:false},confirmRecoveryCopyUpload,
+        SecureStore:f.store,deniedSpeakerSetup,NoTranscribedSpeech,KnownServiceFailure,ProServiceError,
+        SpeakerReservationDenied,PRO_SOURCE_LIMIT,randomUUID,terminal:new Set([state]),committedResult:async()=>{},
+        proClient:f.client,keyDigest,proUploadBinding:{accountScope:paid.accountScope,uploadKeyDigest:originalDigest},
+        gatewayAvailable:()=>true,freeRecordingLimit:()=>undefined,
+        connectGateway:async()=>({service:'staging',accountScope:paid.accountScope}),
+        request:async(free,_,signal,pro)=>{
+          assert.deepEqual(JSON.parse(disk.get(pointer)),free??pro);
+          transfers++;
+        },
+        forgetProNoSpeech:async()=>{assert.ok(durable);},
+        setServiceReady(){},setMessage(){},setJob(){},setBusy(){},setRestoreAttempt(){},setStatusUnknown(){},
+        setOperation(){},setPaidOperation(){},setFreeOperation(){},setProDenied(){},speakerUnavailable:()=>false,
+      };
+      await new Function(...Object.keys(deps),handler)(...Object.values(deps))();
+      assert.equal(transfers,Number(durable),[state,usePro,durable].join(' '));
+      f.values.clear();
+      disk.forEach((v,k)=>f.values.set(k,v));
+      const recovered=JSON.parse(f.values.get(pointer));
+      assert.equal(recovered.id!==paid.id,durable);
+      if (!durable) await restart(f).assertSpeakerRestart(paid,entry,state,undefined,new AbortController().signal);
+      else assert.equal(recovered.lane,usePro?'pro':'free');
+    }
+  }
+});
+
+test('a held restart rechecks the old refusal on both sides of suspended Pro and Free preparation', async () => {
+  const handler=submitHandler();
   for (const usePro of [false,true]) for (const identifySpeakers of [false,true]) {
     for (const conflict of ['spent','opposite','scope','size','worker','digest','receipt','read','Back','after lock','during preparation','none']) {
       const f = fixture(false,true);
@@ -1790,7 +1955,7 @@ test('a held restart rechecks the old refusal on both sides of suspended Pro and
       const valid = conflict === 'none';
       assert.equal(transfers,Number(valid),[usePro, identifySpeakers, conflict, warning].join(' '));
       assert.equal(f.values.get(operationKey) === before,!valid);
-      if (!valid && conflict !== 'during preparation') assert.deepEqual([guests,f.calls.length], [0,calls]);
+      if (!valid) assert.deepEqual([guests,f.calls.length], [0,calls]);
       if (!valid) {
         const cold = restart(f);
         if (conflict === 'read') await assert.rejects(cold.savedRefusal(paid,entry));
