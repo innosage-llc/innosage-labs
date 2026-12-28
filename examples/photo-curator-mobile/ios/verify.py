@@ -23,7 +23,8 @@ BOOT_CHECK = ROOT.parents[1] / "scripts/ios_boot.py"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
 SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
-           "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library")
+           "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library",
+           "13-setup", "14-host", "15-consent", "16-return")
 
 
 class GateError(Exception):
@@ -154,7 +155,7 @@ def simulator(size, scratch, results, job):
 
 
 @contextlib.contextmanager
-def service(provided, scratch, *, focus=False):
+def service(provided, scratch, *, focus=False, controls=False):
     if provided:
         yield provided
         return
@@ -166,6 +167,8 @@ def service(provided, scratch, *, focus=False):
                "--host", "127.0.0.1", "--port", str(port), "--mode", "fixture", "--qr-file", qr]
     if focus:
         command = [sys.executable, "-m", "fixtures.focus_server", scratch]
+        if controls:
+            command.append("--controls")
     if os.environ.get("BUILD_SCRATCH_ID"):
         command = [HELPER, "join", os.environ["BUILD_SCRATCH_ID"], "--", *command]
     process = subprocess.Popen(
@@ -190,12 +193,13 @@ def service(provided, scratch, *, focus=False):
             process.wait()
 
 
-def stage_code(qr, folder, name="pair.json"):
+def stage_code(qr, folder, name="pair.json", *, scripted=False):
     if qr.is_symlink() or not qr.is_file() or qr.stat().st_mode & 0o077 or qr.stat().st_size > 4096:
         raise GateError("Use a private, regular pairing file")
     payload = qr.read_bytes()
     scan = json.loads(payload)
-    if scan["mode"] != "fixture" or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
+    expected = "live" if scripted else "fixture"
+    if scan["mode"] != expected or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
         raise GateError("Only an offline fixture on loopback can run in automation")
     (folder / name).write_bytes(payload)
 
@@ -223,13 +227,13 @@ def clean_screenshot(source, target):
     raise GateError("Invalid PNG boundaries")
 
 
-def screenshots(bundle, scratch, evidence):
+def screenshots(bundle, scratch, evidence, screens=SCREENS):
     target = scratch / "attachments"
     run("xcrun", "xcresulttool", "export", "attachments", "--path", bundle, "--output-path", target)
     saved = set()
     for test in json.loads((target / "manifest.json").read_bytes()):
         for item in test["attachments"]:
-            for screen in SCREENS:
+            for screen in screens:
                 if "Weekend-" + screen in item["suggestedHumanReadableName"]:
                     image = target / item["exportedFileName"]
                     if image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".heic"):
@@ -238,7 +242,7 @@ def screenshots(bundle, scratch, evidence):
                     clean_screenshot(image, clean)
                     shutil.copyfile(clean, evidence / clean.name)
                     saved.add(screen)
-    if saved != set(SCREENS):
+    if saved != set(screens):
         raise GateError("Incomplete walkthrough screenshots")
 
 
@@ -299,24 +303,58 @@ def tests(args, size, scratch, evidence, dd):
         native.mkdir()
         focus = scratch / "focus"
         focus.mkdir()
-        with service(None, native) as qr, service(None, focus, focus=True) as internal:
+        with service(None, native) as qr, service(None, focus, focus=True, controls=True) as internal:
             stage_code(qr, fixture(), "native-pair.json")
             # Only this internally started stub may exercise the live protocol.
             # Never accept an external live QR for the journey.
-            scan = json.loads(internal.read_bytes())
-            if scan["mode"] != "live" or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
-                raise GateError("Expected a local comparison control")
+            stage_code(internal, fixture(), "focus-pair.json", scripted=True)
+            for name in ("hold.json", "legacy.json", "legacy-fresh.json"):
+                stage_code(focus / name, fixture(), name, scripted=True)
             for image in (focus / "prints").glob("*/*.jpg"):
                 shutil.copyfile(image, fixture() / f"moon-{image.parent.name}-{image.name}")
-            shutil.copyfile(internal, fixture() / "focus-pair.json")
-            _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests")
+            _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests",
+                             "-skip-testing:WeekendTests/ConsentPairingTests",
+                             "-skip-testing:WeekendTests/InterruptedPairingTests")
         run(*SIM, "privacy", udid, "revoke", "photos", BUNDLE)
-        _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests")
-        counts = {"unitTests": units + revoked, "journeyTests": 0}
+        consent = scratch / "consent"
+        consent.mkdir()
+        with service(None, consent, focus=True) as internal:
+            stage_code(internal, fixture(), "consent-control.json", scripted=True)
+            _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests",
+                               "-only-testing:WeekendTests/ConsentPairingTests")
+            counts = {"unitTests": units + revoked, "journeyTests": 0}
+            if not args.unit_only:
+                large = scratch / "accessibility"
+                large.mkdir()
+                run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
+                bundle, accessible = suite("Accessibility", "-only-testing:WeekendJourney/JourneyTests/testAccessibleConsent")
+                screenshots(bundle, large, evidence, ("19-large-ai", "20-large-samples", "21-large-audio", "22-large-cancel"))
+                run(*SIM, "ui", udid, "content_size", "large")
+                bundle, declined = suite("Consent", "-only-testing:WeekendJourney/JourneyTests/testDeclineScriptedAI")
+                screenshots(bundle, consent, evidence, ("17-recipient", "18-limit"))
         if not args.unit_only:
+            recovery = scratch / "recovery"
+            recovery.mkdir()
+            with service(None, recovery, focus=True, controls=True):
+                stage_code(recovery / "interrupted.json", fixture(), "interrupted.json", scripted=True)
+                _, prepared = suite("Interrupted", "-only-testing:WeekendTests/InterruptedPairingTests")
+                counts["unitTests"] += prepared
+                bundle, recovered = suite("Recovery", "-only-testing:WeekendJourney/JourneyTests/testRecovery")
+                screenshots(bundle, recovery, evidence, ("25-interrupted", "26-opt-out", "27-balance"))
+            setup = scratch / "setup"
+            setup.mkdir()
+            run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
+            run(*SIM, "ui", udid, "appearance", "dark")
+            run(*SIM, "ui", udid, "increase_contrast", "enabled")
+            bundle, pairing = suite("Pairing", "-only-testing:WeekendJourney/JourneyTests/testAccessibleSetup")
+            screenshots(bundle, setup, evidence, ("23-large-scan", "24-large-paste"))
+            run(*SIM, "ui", udid, "content_size", "large")
+            run(*SIM, "ui", udid, "appearance", "light")
+            run(*SIM, "ui", udid, "increase_contrast", "disabled")
             with service(args.qr_file, scratch) as qr:
                 stage_code(qr, fixture())
-                bundle, counts["journeyTests"] = suite("WeekendJourney", "-only-testing:WeekendJourney")
+                bundle, weekend = suite("WeekendJourney", "-only-testing:WeekendJourney/JourneyTests/testWeekend")
+                counts["journeyTests"] = accessible + declined + recovered + pairing + weekend
                 screenshots(bundle, scratch, evidence)
                 receipt = json.loads((fixture() / "receipt.json").read_bytes())
                 if (receipt["destination"] != "127.0.0.1" or receipt["originals"] or receipt["pinFailures"]

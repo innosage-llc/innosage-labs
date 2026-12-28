@@ -75,7 +75,7 @@ def _payload(job, request):
     parts = [{"type": "input_text", "text": job["text"]}]
     parts.extend({"type": "input_image", "image_url": url} for url in images)
     return {
-        "model": MODEL, "store": False, "stream": True,
+        "model": MODEL, "store": False, "stream": True, "service_tier": "default",
         "instructions": job["instructions"],
         "input": [{"role": "user", "content": parts}],
         "text": {"format": {"type": "json_schema", "name": "curation",

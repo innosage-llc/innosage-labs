@@ -291,6 +291,7 @@ class AppServerTests(unittest.TestCase):
             self.assertEqual(payload["model"], "gpt-6-luna")
             self.assertEqual(payload["reasoning"], {"effort": "medium"})
             self.assertFalse(payload["store"])
+            self.assertEqual(payload["service_tier"], "default")
             self.assertFalse(payload.get("tools"))
             self.assertLessEqual(payload["max_output_tokens"], 8192)
             self.assertIn("curation-v3", payload["instructions"])

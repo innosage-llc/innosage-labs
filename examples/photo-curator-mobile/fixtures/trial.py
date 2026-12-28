@@ -129,7 +129,9 @@ class Evidence:
 def serve(state, port=0, *, test_reviewer=None):
     from backend.server import Service
     mode = "fixture" if test_reviewer is None else "live"
-    server = Service(state, "127.0.0.1", port, mode, reviewer=test_reviewer)
+    from backend.storage import Limits
+    server = Service(state, "127.0.0.1", port, mode, reviewer=test_reviewer,
+                     limits=Limits(1000, 5000) if mode == "live" else None)
     thread = threading.Thread(target=server.serve_forever, args=(0.05,))
     thread.start()
     try:
@@ -163,6 +165,9 @@ class Client:
             require(hashlib.sha256(connection.sock.getpeercert(True)).hexdigest() == self.pin,
                     "unexpected certificate")
             headers = {"Content-Type": "application/json"}
+            if self.mode == "live" and method == "POST" and path.startswith("/v1/jobs"):
+                path = path.replace("/v1/", "/v2/", 1)
+                headers["X-Curator-Consent"] = "openai-luna-medium-1/1000/5000/54"
             if self.token:
                 headers["Authorization"] = "Bearer " + self.token
             data = json.dumps(body).encode() if body is not None else None

@@ -85,8 +85,12 @@ enum Fixture {
         #endif
     }
     static var active: Bool {
+        #if DEBUG && targetEnvironment(simulator)
         isProvisioned && (ProcessInfo.processInfo.arguments.contains("-weekend-fixture") ||
             FileManager.default.fileExists(atPath: root.appending(path: "interactive").path))
+        #else
+        false
+        #endif
     }
 
     static func url(_ name: String) -> URL? {

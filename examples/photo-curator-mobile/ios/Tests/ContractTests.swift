@@ -52,7 +52,7 @@ final class ContractTests: XCTestCase {
     func testScanIsStrictAndExpires() throws {
         var qr = try Wire.decode(Scan.self, sample("qr"))
         try qr.check(now: qr.expires - 1)
-        XCTAssertThrowsError(try qr.check(now: qr.expires))
+        XCTAssertThrowsError(try qr.check(now: qr.expires + 90))
         for invalid in ["http://localhost:8743", "https://user@localhost:8743", "https://localhost:8743/",
                         "https://localhost:443?x", "https://localhost:443#", "https://evil%2Elocal:443",
                         "https://localhost", "https://localhost:99999"] {

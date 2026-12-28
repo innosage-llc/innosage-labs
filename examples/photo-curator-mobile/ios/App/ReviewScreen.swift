@@ -18,7 +18,7 @@ struct Thumbnail: View {
                         .accessibilityHidden(true)
                 } else if missing || !item.asset.available {
                     Label("Missing", systemImage: "icloud.slash")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Color.curatorSupportingText)
                 } else { ProgressView() }
             }
             .clipped()
@@ -72,7 +72,7 @@ private struct ReviewProgress: View {
                 Image(systemName: "viewfinder.circle.fill")
                     .font(.system(size: 46))
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.curator)
+                    .foregroundStyle(Color.curatorLabel, Color.curator)
                     .symbolEffect(.pulse, options: .repeating, isActive: moving)
                 connector(moving)
                 ZStack {
@@ -187,6 +187,7 @@ struct ReviewScreen: View {
     @State private var retryRevision: Int?
     @State private var finishRevision: Int?
     @State private var enabling = false
+    @State private var enableAfterDismissal = false
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var size
 
@@ -221,22 +222,35 @@ struct ReviewScreen: View {
                             .font(.subheadline)
                             if !source.available && review.canStartWork {
                                 Text("Open this item in Photos or restore access, then check again.")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                             }
                         }
                     }
 
-                } else if app.busy {
-                    ProgressView("Connecting to your server…").padding()
                 } else {
-                    Text("The review was interrupted before the server replied. Check for the existing review first.")
-                    Primary("Check & continue", "arrow.clockwise", "retryCreate") {
-                        app.refresh(continueWork: true, recreate: true)
+                    if app.busy {
+                        ProgressView("Connecting to your server…").padding()
+                    } else {
+                        Text("The review was interrupted before the server replied. Check for the existing review first.")
+                    }
+                    if review.approvedAudio {
+                        Button("Turn off audio before continuing") { app.withdrawBeforeCreation() }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("withdrawUnconfirmed")
+                    } else if review.withdrawalPending {
+                        Label("Audio off on this phone", systemImage: "speaker.slash")
+                    }
+                    if app.busy {
+                        Button("Pause transfer", systemImage: "pause") { app.pause() }.frame(minHeight: 44)
+                    } else {
+                        Primary("Check & continue", "arrow.clockwise", "retryCreate") {
+                            app.refresh(continueWork: true, recreate: true)
+                        }
                     }
                 }
                 Button("Refresh from server", systemImage: "arrow.clockwise") { app.refresh() }
                     .disabled(app.busy).frame(minHeight: 44).accessibilityIdentifier("refresh")
-                Button("Delete review", role: .destructive) { deleting = true }.frame(minHeight: 44)
+                DestructiveAction("Delete review") { deleting = true }.frame(minHeight: 44)
                     .accessibilityIdentifier("deleteReview")
             }
             .padding(12)
@@ -269,18 +283,28 @@ struct ReviewScreen: View {
                     if library {
                         Button(selection.isEmpty ? "Export all \(job.picks.count)" : "Export \(selection.count) selected") {
                             output()
-                        }.buttonStyle(.borderedProminent).disabled(app.busy)
+                        }.buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
+                            .disabled(app.busy)
                             .accessibilityIdentifier("exportSelection")
                     } else {
                         Button("Curated library · \(job.picks.count)") { library = true }
-                            .buttonStyle(.borderedProminent).accessibilityIdentifier("curated")
+                            .buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
+                            .accessibilityIdentifier("curated")
                     }
                 }
                 .font(.subheadline.weight(.semibold)).controlSize(.large)
                 .padding(.horizontal, 14).padding(.vertical, 5).background(.regularMaterial)
             }
         }
-        .sheet(isPresented: $showAudit) {
+        .sheet(isPresented: $showAudit, onDismiss: {
+            // Live opt-in may need the current AI disclosure. Let the audit
+            // sheet close before presenting that separate decision.
+            guard enableAfterDismissal else { return }
+            enableAfterDismissal = false
+            if app.sceneActive && app.selected?.id == review.id {
+                app.act(Action(action: "audio", enabled: true))
+            }
+        }) {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -292,10 +316,16 @@ struct ReviewScreen: View {
                 .toolbar {
                     Button("Done") { showAudit = false }.accessibilityIdentifier("closeSound")
                 }
-                .confirmationDialog("Share requested audio up to six seconds at a time?", isPresented: $enabling,
+                .confirmationDialog("Send up to six seconds of audio per request to your Mac?", isPresented: $enabling,
                                     titleVisibility: .visible) {
-                    Button("Allow audio") { app.act(Action(action: "audio", enabled: true)) }
-                        .accessibilityIdentifier("allowAudio")
+                    Button("Allow audio") {
+                        if review.job?.mode == .live {
+                            enableAfterDismissal = true
+                            showAudit = false
+                        } else {
+                            app.act(Action(action: "audio", enabled: true))
+                        }
+                    }.accessibilityIdentifier("allowAudio")
                 }
             }
         }
@@ -355,9 +385,9 @@ struct ReviewScreen: View {
                         .font(.subheadline.weight(.medium)).foregroundStyle(Color.curator)
                 }.frame(minHeight: 44).accessibilityIdentifier("verification")
             }
-            Text(job.message).font(.footnote).foregroundStyle(.secondary)
+            Text(job.message).font(.footnote).foregroundStyle(Color.curatorSupportingText)
             if job.mode == .live && !review.canCorrect && job.running {
-                Text("Expected for new turns · GPT-6 Luna Medium").font(.caption).foregroundStyle(.secondary)
+                Text("Expected for new turns · GPT-6 Luna Medium").font(.caption).foregroundStyle(Color.curatorSupportingText)
             }
             if review.canCorrect && !job.newWorkAllowed && !job.decisions.isEmpty {
                 Text("You can still lock or replace reviewed choices.").font(.subheadline)
@@ -412,10 +442,12 @@ struct ReviewScreen: View {
                         }
                     }
                 }
-                Text("Up to 512 KiB each to your paired server and OpenAI. No originals. Another review may cost more.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text(job.mode == .live
+                     ? "Up to 512 KiB each to your paired server and OpenAI. No originals. Another review may cost more."
+                     : "Up to 512 KiB each to your Mac for offline replay. No originals.")
+                    .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                 Primary("Send requested details", "magnifyingglass", "approveDetails") { app.sendDetails() }
-                Button("Decline and stop", role: .destructive) { app.act(Action(action: "cancel")) }
+                DestructiveAction("Decline and stop") { app.act(Action(action: "cancel")) }
                     .frame(minHeight: 44).accessibilityIdentifier("declineDetails")
             }.deskPanel()
         } else if review.canContinue {
@@ -439,7 +471,7 @@ struct ReviewScreen: View {
                 }
                 Spacer()
                 if canCancel {
-                    Button("Cancel review", role: .destructive) { cancelling = true }
+                    DestructiveAction("Cancel review") { cancelling = true }
                         .accessibilityIdentifier("cancelReview")
                 }
             }
@@ -450,8 +482,8 @@ struct ReviewScreen: View {
     @ViewBuilder private func audit(_ job: Job) -> some View {
         Label(review.approvedAudio ? "Sound enabled" : "Sound off",
               systemImage: review.approvedAudio ? "speaker.wave.2" : "speaker.slash").font(.headline)
-        Text("Playback uses local sound. With permission, the server measures short audio samples. Only levels reach the reviewer. No transcript is created.")
-            .font(.subheadline).foregroundStyle(.secondary)
+        Text("Playback uses local sound. No transcript is created.")
+            .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
         Text("Transfer & cost").font(.headline)
         if let endpoint = app.connection?.endpoint, !review.catalog.isFixture { Destination(endpoint: endpoint) }
         if job.mode == .live { Text(job.auditProvider).font(.subheadline) }
@@ -460,14 +492,13 @@ struct ReviewScreen: View {
         Text("\(job.usage.input) input and \(job.usage.output) output tokens · \(job.usage.elapsedMs) ms")
             .font(.subheadline).monospacedDigit()
         Text("Estimated cost · \(job.usage.usd.formatted(.currency(code: "USD").precision(.fractionLength(2...6))))")
-        Toggle("Allow requested audio", isOn: Binding(get: { review.approvedAudio }, set: { enabled in
+        AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
             if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
-        }))
+        }), identifier: "audioConsent")
         .disabled(review.withdrawalPending || (!review.approvedAudio && (app.busy || job.status == .reviewing)))
-        .accessibilityIdentifier("audioConsent")
         Text(review.withdrawalPending ? "Waiting for the server to confirm audio is off." :
                 "Turning audio off stops new requests. It can’t recall previously processed sound.")
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundStyle(Color.curatorSupportingText)
         DisclosureGroup("Evidence sent · \(review.receipts.count)", isExpanded: $expanded) {
             ForEach(review.receipts.values.sorted(by: { $0.request.asset < $1.request.asset }),
                     id: \.request.id) { receipt in
@@ -535,7 +566,7 @@ struct DetailScreen: View {
                                 }.disabled(app.busy).frame(minHeight: 44).accessibilityIdentifier("changeChoice")
                             } else if !pick.pick {
                                 Text("All nine photo slots are in use. Open a pick to replace it.")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                             }
                         }
                     }

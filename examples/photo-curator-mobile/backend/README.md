@@ -67,7 +67,7 @@ curl --noproxy '*' --fail --silent --show-error --cacert .state/demo/identity.pe
 
 ## Review and recovery
 
-The [v1 contract](../contracts/README.md) defines the phone API. The service
+The [phone contract and live permissions](../contracts/README.md) defines the phone API. The service
 requests previews and timed frames before any closer evidence, in batches of
 up to eight available items. A Live Photo needs both its still and motion
 frames. Missing items remain visible in a partial job. After local access
@@ -95,7 +95,8 @@ incur charges. No client field can switch provider or select a Codex process,
 model, command, URL or file.
 
 ```sh
-python -m backend.server --state .state/live --host 127.0.0.1 --port 8743 --mode live
+python -m backend.server --state .state/live --host 127.0.0.1 --port 8743 --mode live \
+  --job-cents "${JOB_CENTS:?authorized limit}" --total-cents "${TOTAL_CENTS:?authorized limit}"
 ```
 
 Check the latest job revision after an interruption. A repeated create with
@@ -122,8 +123,7 @@ within its range. Both endpoints check the [timed upload rules](../contracts/REA
 - Up to 16 paired devices, 16 jobs per pairing, 128 ordered assets per job,
   12 concurrent HTTPS connections and one active live reviewer. Each job has
   at most 64 live attempts, three per step and two rounds of follow-up requests
-  per batch. Reservations are persisted before dispatch. These are attempt
-  limits. Use provider controls to bound spending across jobs.
+  per batch. Reservations are persisted before dispatch. [Cost reservations](../TRIAL.md#cost-controls) also apply across jobs.
 - The server accepts up to 5 MiB of JSON per request, 192 KiB per preview or
   frame and 512 KiB per detail. Oversize samples leave their requests open
   for a smaller encoding. The worst-case batch stays within the SDK budget.

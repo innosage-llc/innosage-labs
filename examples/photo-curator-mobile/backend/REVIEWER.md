@@ -137,7 +137,8 @@ private QR destination. The loopback example serves local clients only.
 
 ```sh
 python -m backend.server --state .state/live --host 127.0.0.1 --port 8743 \
-  --mode live --qr-file .state/live/pair.json
+  --mode live --job-cents "${JOB_CENTS:?authorized limit}" \
+  --total-cents "${TOTAL_CENTS:?authorized limit}" --qr-file .state/live/pair.json
 ```
 
 Starting the service selects a provider. Authorizing a live job, retry or
@@ -219,8 +220,8 @@ before adopting a highlight.
 - Each turn accepts at most 28 MiB of decoded evidence and 160 images. The
   SDK process deadline is 90 seconds, with at most one provider POST and
   8,192 output tokens. [Job limits](jobs.py) allow two follow-up rounds,
-  three attempts per step and 64 persisted attempts per job. These limits
-  do not guarantee a dollar ceiling across jobs.
+  three attempts per step and 64 persisted attempts per job. The service also enforces
+  [per-review and lifetime reservations](../TRIAL.md#cost-controls).
 - [GPT-6 Luna standard rates](https://developers.openai.com/api/docs/models/gpt-6-luna)
   as checked on 2026-12-26 are USD 0.10 per million ordinary input tokens,
   0.01 per million cached reads and 0.50 per million output tokens, including
