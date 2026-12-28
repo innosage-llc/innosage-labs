@@ -15,7 +15,7 @@ START = int(datetime(2031, 3, 4, 0, 0, tzinfo=BJ).timestamp())
 
 def config():
     cfg = json.loads(Path(__file__).with_name("config.example.json").read_text())
-    return check_config(dict(cfg, allow_api=True, allow_selection=True))
+    return check_config(dict(cfg, allow_api=True, allow_selection=True, native_review_model="astra_low"))
 
 
 def post(author, text, seconds):

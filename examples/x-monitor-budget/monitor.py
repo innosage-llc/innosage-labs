@@ -145,10 +145,146 @@ def confirmed(receipt, pending, history, output, now, save=None):
     return slots[start] - scheduled
 
 
-def orca_json(args):
+CHANNEL_LIMIT = 30
+CHANNEL_PAGES = 3
+MARKER = re.compile(r"\[X-monitor slot=([0-9]+) key=([0-9a-f]{24})\]")
+
+
+def channel_binding(receipt):
+    """Only a single explicitly approved private channel; DMs retain old binding."""
+    place = receipt.get("place")
+    require(isinstance(place, str) and
+            isinstance(receipt.get("app"), str) and receipt["app"] and
+            isinstance(receipt.get("automation"), str) and
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", receipt["automation"]),
+            "bad_destination")
+    if re.fullmatch(r"slack:T[A-Z0-9]+:D[A-Z0-9]+", place):
+        require("approved_channel" not in receipt, "bad_destination")
+        return False
+    require(re.fullmatch(r"slack:T[A-Z0-9]+:C[A-Z0-9]+", place) and
+            receipt.get("approved_channel") == place, "bad_destination")
+    return True
+
+
+def channel_row(m, receipt, now):
+    require(isinstance(m, dict) and type(m.get("at")) is int and
+            isinstance(m.get("ref"), str) and isinstance(m.get("text"), str) and
+            (m.get("app") is None or type(m["app"]) is bool)
+            and (m.get("author") is None or isinstance(m["author"], str)),
+            "bad_message")
+    ref = m["ref"].split(":")
+    require(len(ref) == 5 and ":".join(ref[:3]) == receipt["place"] and
+            (not ref[3] or re.fullmatch(r"[0-9]{10}\.[0-9]{6}", ref[3])) and
+            re.fullmatch(r"[0-9]{10}\.[0-9]{6}", ref[4]), "bad_message_ref")
+    stamp = int(ref[4].replace(".", "")) // 1000
+    require(abs(stamp - m["at"]) <= 1 and m["at"] <= now * 1000 + 999,
+            "bad_message_time")
+    top = ref[3] in ("", ref[4]) and all(
+        m.get(field) in (None, "", ref[4]) for field in ("threadTs", "thread_ts"))
+    return ref[4], top
+
+
+def channel_confirmed(receipt, pending, history, read_page, now, save):
+    """Read bounded pages; persist positives before judging coverage or fetching next."""
+    require(channel_binding(receipt), "bad_destination")
+    text, captured_at, scheduled = captured(receipt, pending, history)
+    start_slot = slot(pending["at"])
+    start = start_slot * 900_000
+    key = pending["key"]
+    require(isinstance(key, str) and re.fullmatch(r"[0-9a-f]{24}", key),
+            "bad_marker")
+    marker = f"[X-monitor slot={start_slot} key={key}]"
+    require(text.endswith("\n" + marker) and text.count("[X-monitor") == 1,
+            "bad_marker")
+    known = dict(pending.get("receipt_ids", {}))
+    visible, seen = set(), set()
+    before = previous = None
+    covered = conflict = duplicate = False
+    require(not pending.get("duplicate"), "duplicate_receipt")
+    require(not pending.get("receipt_conflict"), "receipt_conflict")
+
+    def remember():
+        pending["receipt_ids"] = dict(list(known.items())[:2])
+        pending["receipt_conflict"] = conflict
+        pending["duplicate"] = duplicate
+        save()
+
+    expected = (text, re.sub(r"\*\*([^*\n]+)\*\*", r"*\1*", text))
+    for _ in range(CHANNEL_PAGES):
+        envelope = read_page(before)
+        result = envelope.get("result") if isinstance(envelope, dict) else None
+        rows = result.get("messages") if isinstance(result, dict) else None
+        require(isinstance(rows, list), "missing_history")
+        target = result.get("target")
+        require(0 < len(rows) <= CHANNEL_LIMIT, "receipt_page_incomplete")
+        page_refs, error = [], None
+        for m in rows:
+            try:
+                stamp, top = channel_row(m, receipt, now)
+                page_refs.append((stamp, m["ref"], m["at"]))
+                if stamp in seen:
+                    error = "receipt_page_incomplete"
+                seen.add(stamp)
+                if m["at"] < start:
+                    continue
+                message = re.sub(r"<(https://x\.com/\w+/status/\d+)>", r"\1", m["text"])
+                if "[X-monitor" not in m["text"]:
+                    if (m.get("app") is True and m.get("author") == receipt["app"] and
+                            any(message == body.rsplit("\n", 1)[0] for body in expected)):
+                        conflict = True  # Exact report body stripped of its binding.
+                    continue
+                match = MARKER.fullmatch(m["text"].splitlines()[-1])
+                if match is None or m["text"].count("[X-monitor") != 1:
+                    if m.get("app") is True and m.get("author") == receipt["app"] or key in m["text"]:
+                        conflict = True
+                    continue
+                if match[1] != str(start_slot) and match[2] != key:
+                    continue  # An independent report from another slot.
+                if (match[0] != marker or message not in expected or not top or
+                        m.get("app") is not True or m.get("author") != receipt["app"]):
+                    conflict = True
+                    continue
+                if known.setdefault(stamp, m["at"]) != m["at"]:
+                    conflict = True
+                visible.add(stamp)
+                if not captured_at <= m["at"] <= captured_at + 60_000:
+                    conflict = True
+            except Stop as exc:
+                error = exc.reason
+                # A malformed row cannot erase an otherwise attributable copy.
+                if (isinstance(m, dict) and m.get("app") is True
+                        and m.get("author") == receipt["app"] and
+                        isinstance(m.get("text"), str) and key in m["text"]):
+                    conflict = True
+        duplicate = len(known) > 1
+        if conflict or duplicate or known != pending.get("receipt_ids", {}):
+            remember()
+        require(not duplicate, "duplicate_receipt")
+        require(not conflict, "receipt_conflict")
+        # Retain independently attributable exact row IDs even when envelope
+        # metadata is untrusted; never settle an incorrect destination page.
+        require(isinstance(target, dict) and target.get("ref") == receipt["place"],
+                "wrong_destination")
+        require(envelope.get("ok", True) is True and not result.get("truncated")
+                and not result.get("error"), "bad_history")
+        if error:
+            raise Stop(error)
+        stamps = [x[0] for x in page_refs]
+        require(stamps == sorted(stamps) and len(set(stamps)) == len(stamps)
+                and (previous is None or stamps[-1] < previous), "receipt_page_incomplete")
+        previous, before, oldest = page_refs[0]
+        if oldest < start:
+            covered = True
+            break
+    require(covered and visible == known.keys(), "receipt_page_incomplete")
+    require(len(known) == 1, "awaiting_receipt")
+    return next(iter(known.values())) - scheduled
+
+
+def orca_json(args, limit=6):
     binary = os.getenv("ORCA_CLI_COMMAND") or (
         "orca-dev" if os.getenv("ORCA_DEV_REPO_ROOT") else "orca")
-    cmd = [binary, *args, "--limit", "6", "--json"]
+    cmd = [binary, *args, "--limit", str(limit), "--json"]
     env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_API_KEY", "CODEX_API_KEY"}}
     result = subprocess.run(cmd, timeout=8, env=env, check=True, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -158,9 +294,7 @@ def orca_json(args):
 
 def readback(c, state, save, now):
     receipt = c["receipt"]
-    require(receipt["app"] and re.fullmatch(r"slack:T[A-Z0-9]+:D[A-Z0-9]+", receipt["place"])
-            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", receipt["automation"]),
-            "bad_destination")
+    channel = channel_binding(receipt)
     pending = state["pending"]
     if not pending or not pending["claimed"]:
         return
@@ -172,8 +306,16 @@ def readback(c, state, save, now):
     save()
     history = orca_json(["automations", "runs", "--id", receipt["automation"]])
     captured(receipt, pending, history)  # Never read the DM for a missing or failed run.
-    output = orca_json(["slack", "read", receipt["place"]])
-    elapsed = confirmed(receipt, pending, history, output, now, save)
+    if channel:
+        def page(before):
+            args = ["slack", "read", receipt["place"]]
+            if before is not None:
+                args += ["--before", before]
+            return orca_json(args, limit=CHANNEL_LIMIT)
+        elapsed = channel_confirmed(receipt, pending, history, page, now, save)
+    else:
+        output = orca_json(["slack", "read", receipt["place"]])
+        elapsed = confirmed(receipt, pending, history, output, now, save)
     settle(state, save, pending["key"], True, delivery_ms=elapsed)
 
 
@@ -257,8 +399,11 @@ def main():
                 print(take(state, save, now, settings()))
             elif args.cmd == "settle":
                 p = state["pending"]
+                current = settings()
                 if p:
-                    require(p.get("binding") == destination(settings()), "destination_changed")
+                    require(p.get("binding") == destination(current), "destination_changed")
+                if "receipt" in current:
+                    require(not channel_binding(current["receipt"]), "channel_manual_settle_disabled")
                 settle(state, save, args.key, args.delivered)
                 print(compact({"status": "delivered" if args.delivered else "failed"}))
             else:

@@ -13,8 +13,9 @@ from native_review import Native
 from sample import START, Fixture, Mock, config, demo_review, estimate, post
 from sources import Stop, require
 
-HEADER = ["slot", "input", "cached", "output", "astra", "latency_ms", "delivery_failures",
-          "missed_signals"]
+LEGACY_HEADER = ["slot", "input", "cached", "output", "astra", "latency_ms", "delivery_failures",
+                 "missed_signals"]
+HEADER = LEGACY_HEADER + ["false_alerts", "duplicate_deliveries"]
 BASELINE = [(643075, 566095, 3602, 113916), (464489, 392001, 1979, 60392),
             (602645, 529462, 2727, 95591)]
 
@@ -61,16 +62,17 @@ def compare():
     print("仅比较脚本可见载荷，不含宿主、工具、封装或推理开销。")
 
 
-def replay(daily_input=None, native=False):
+def replay(daily_input=None, native=False, review_model="astra_low"):
     """Finite offline experiment. No host turn or real delivery."""
     c, api = config(), Fixture()
+    require(review_model in ("astra_low","luna_high") and (native or review_model == "astra_low"), "bad_review_profile")
     if daily_input is not None:
         require(daily_input >= 0)
         c["per_day"]["input"] = daily_input
     state = initial(c, START)
-    delivered = escalations = inputs = outputs = stopped = 0
+    delivered = escalations = luna_attempts = inputs = outputs = stopped = 0
     if native:
-        c.update(allow_native_review=True, allow_api=False)
+        c.update(allow_native_review=True, allow_api=False, native_review_model=review_model)
     signals, reviewed, flagged = set(), set(), set()
     warnings = 0
     for i in range(96):
@@ -84,7 +86,8 @@ def replay(daily_input=None, native=False):
             api.replies = [post(r.author, r.text, t + 30 + j) for j, r in enumerate(api.replies)]
         ledger = Ledger(c, state, lambda: None, now)
         try:
-            adapter = Native(ledger, demo_review) if native else Adapter(ledger, Mock())
+            mock_review = demo_review if review_model == "astra_low" else lambda payload: ('{"kind":"rollout"}', (10187,0,27))
+            adapter = Native(ledger, mock_review) if native else Adapter(ledger, Mock())
             report = prepare(c, state, ledger.save, now, api, adapter, native=native)
             take(state, ledger.save, now, c)
             settle(state, ledger.save, state["pending"]["key"], True)
@@ -99,10 +102,13 @@ def replay(daily_input=None, native=False):
                 raise
             stopped += 1
         escalations += ledger.row["spent"]["astra"]
+        if ledger.row.get("native_review_model") == "luna_high":
+            luna_attempts += ledger.row["spent"]["calls"]
         inputs += ledger.row["usage"][0]
         outputs += ledger.row["usage"][2]
-    return {"simulation": True, "cycles": 96, "estimated_input": inputs,
-            "estimated_output": outputs, "astra_attempts": escalations,
+    return {"simulation": True, "metering": "synthetic_fixture_only", "cycles": 96, "estimated_input": inputs,
+            "estimated_output": outputs, "astra_attempts": escalations, "luna_high_attempts": luna_attempts,
+            "review_model": review_model if native else "api_mock",
             "delivered": delivered, "budget_exhausted": stopped,
             "mode": "native" if native else "api", "signals": len(signals),
             "reviewed": len(reviewed), "warning_slots": warnings,
@@ -118,7 +124,8 @@ def template():
 def aggregate(rows, records=None):
     by_slot = {}
     for row in rows:
-        require(set(row) == set(HEADER), "columns")
+        require(set(row) in (set(HEADER),set(LEGACY_HEADER)), "columns")
+        row = {k: row.get(k) for k in HEADER}
         slot_id = int(row["slot"])
         require(0 <= slot_id < 96 and slot_id not in by_slot, "duplicate_or_bad_slot")
         values = {k: int(v) if v else None for k, v in row.items()}
@@ -140,7 +147,8 @@ def aggregate(rows, records=None):
     report = {"slots_expected": 96, "variant": "model-only" if records is None else "combined",
               "host_slots_metered": len(measured), "host_observed": usage(host) if measured else None,
               "host_astra": total("astra"), "delivery_failures": total("delivery_failures"),
-              "missed_signals": total("missed_signals"), "latency_slots": len(latency),
+              "missed_signals": total("missed_signals"), "false_alerts": total("false_alerts"),
+              "duplicate_deliveries": total("duplicate_deliveries"), "latency_slots": len(latency),
               "latency_mean_ms": round(sum(latency) / len(latency)) if latency else None,
               "latency_p95_ms": latency[math.ceil(.95 * len(latency))-1] if latency else None}
     script, complete = [0] * 3, len(measured) == 96
@@ -157,6 +165,8 @@ def aggregate(rows, records=None):
                       script_warning_slots=sum(bool(r.get("deferred")) for r in rs),
                       script_unmetered_attempts=unmetered,
                       script_astra_attempts=sum(r["spent"]["astra"] for r in rs),
+                      script_luna_high_attempts=sum(r["spent"]["calls"] for r in rs
+                                                    if r.get("native_review_model")=="luna_high"),
                       script_delivered=sum(r["status"] == "delivered" for r in rs),
                       script_delivery_failures=sum(r["failures"] for r in rs),
                       script_gaps=sum(bool(r.get("gap")) for r in rs))
@@ -172,6 +182,8 @@ def main():
     sim = sub.add_parser("replay")
     sim.add_argument("--daily-input", type=int)
     sim.add_argument("--native", action="store_true", help="four signals, mocked Codex usage")
+    sim.add_argument("--review-model", choices=("astra_low","luna_high"), default="astra_low",
+                     help="synthetic native reviewer profile; no provider call")
     r = sub.add_parser("report")
     r.add_argument("--host", type=Path, required=True)
     r.add_argument("--day", required=True)
@@ -180,7 +192,7 @@ def main():
     if args.cmd == "compare":
         return compare()
     if args.cmd == "replay":
-        return print(compact(replay(args.daily_input, args.native)))
+        return print(compact(replay(args.daily_input, args.native, args.review_model)))
     if args.cmd == "template":
         return template()
     start = slot(int(datetime.strptime(args.day, "%Y-%m-%d").replace(tzinfo=BJ).timestamp()))
