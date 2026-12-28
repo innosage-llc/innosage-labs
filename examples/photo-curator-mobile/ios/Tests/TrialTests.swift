@@ -1,9 +1,35 @@
 import XCTest
+import SwiftUI
+import UIKit
 import Photos
 import AVFoundation
 @testable import Weekend
 
 final class TrialTests: XCTestCase {
+    func testReadingAndDestructiveActionContrastOnEveryReviewSurface() {
+        func luminance(_ color: UIColor, _ traits: UITraitCollection) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            let resolved = color.resolvedColor(with: traits)
+            XCTAssertTrue(resolved.getRed(&r, green: &g, blue: &b, alpha: &a))
+            XCTAssertEqual(a, 1, accuracy: 0.001)
+            func linear(_ c: CGFloat) -> CGFloat {
+                c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for surface in [UIColor.systemBackground, .secondarySystemGroupedBackground, UIColor(Color.deskBackground)] {
+                for textColor in [Color.curatorSupportingText, .curatorDestructiveText] {
+                    let text = luminance(UIColor(textColor), traits)
+                    let bg = luminance(surface, traits)
+                    XCTAssertGreaterThanOrEqual((max(text, bg) + 0.05) / (min(text, bg) + 0.05), 4.5,
+                                                "Body text must remain readable on review and permission surfaces.")
+                }
+            }
+        }
+    }
+
     func testOnlyShortLivedLocalCodes() throws {
         let now = Int(Date().timeIntervalSince1970)
         func code(_ host: String, ttl: Int = 250) -> Scan {

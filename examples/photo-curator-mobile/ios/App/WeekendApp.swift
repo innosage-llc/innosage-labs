@@ -78,6 +78,16 @@ extension Color {
             UIColor(red: 0.08, green: 0.36, blue: 0.22, alpha: 1)
     })
 
+    // Opaque semantic text avoids the system secondary/red colors dropping below
+    // 4.5:1 on the card and tinted desk. Use light variants on dark surfaces.
+    static let curatorSupportingText = Color(uiColor: UIColor { traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.76 : 0.34, alpha: 1)
+    })
+    static let curatorDestructiveText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.54, blue: 0.52, alpha: 1) :
+            UIColor(red: 0.66, green: 0.11, blue: 0.17, alpha: 1)
+    })
+
     // The accent is dark on light screens and mint on dark screens.
     static let curatorLabel = Color(uiColor: .systemBackground)
 
@@ -85,6 +95,23 @@ extension Color {
         traits.userInterfaceStyle == .dark ? .systemGroupedBackground :
             UIColor(red: 0.96, green: 0.974, blue: 0.965, alpha: 1)
     })
+}
+
+// Keep the destructive role; only specify the foreground for the action label.
+struct DestructiveAction: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    init(_ title: LocalizedStringKey, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Text(title).foregroundStyle(Color.curatorDestructiveText)
+        }
+    }
 }
 
 struct Primary: View {
@@ -299,7 +326,7 @@ struct LibraryHome: View {
                 if app.reviews.isEmpty {
                     Text(Fixture.active ? "The Sunny Park sample is ready for a test run." :
                             "Reviews saved here keep your choices and link back to the originals in Photos.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.curatorSupportingText)
                 }
                 ForEach(app.reviews) { review in
                     Button { app.open(review.id) } label: {
@@ -312,7 +339,7 @@ struct LibraryHome: View {
                             }.clipShape(RoundedRectangle(cornerRadius: 14))
                             Text(review.catalog.title).font(.headline)
                             Text("\(review.job?.reviewed ?? 0) of \(review.catalog.items.count) reviewed · \(review.job?.status.rawValue ?? "interrupted")")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                                .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
                             if review.canContinue || review.job == nil {
                                 Label("Open to continue", systemImage: "arrow.right").font(.subheadline.weight(.medium))
                             }
@@ -465,15 +492,15 @@ struct ConnectionSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Destination(endpoint: endpoint)
                     Text("Revoking deletes all this phone’s reviews from the server and clears the local library. Export decisions first.")
-                    Button("Revoke connection", role: .destructive) { confirm = true }.frame(minHeight: 44)
+                    DestructiveAction("Revoke connection") { confirm = true }.frame(minHeight: 44)
                         .accessibilityIdentifier("revoke")
                         .confirmationDialog("Revoke and delete all reviews on this device and server?", isPresented: $confirm, titleVisibility: .visible) {
                             Button("Revoke and clear", role: .destructive) { app.revoke() }
                                 .accessibilityIdentifier("confirmRevoke")
                         }
                     Text("Server unreachable or certificate changed? You can forget the connection locally. The server will still hold your pairing and reviews.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button("Forget on this phone only", role: .destructive) { forgetting = true }.frame(minHeight: 44)
+                        .font(.footnote).foregroundStyle(Color.curatorSupportingText)
+                    DestructiveAction("Forget on this phone only") { forgetting = true }.frame(minHeight: 44)
                         .confirmationDialog("Clear this phone’s library and pairing without revoking server access?",
                                             isPresented: $forgetting, titleVisibility: .visible) {
                             Button("Forget locally", role: .destructive) { app.forget() }

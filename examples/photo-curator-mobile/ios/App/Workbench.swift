@@ -65,7 +65,7 @@ struct Workbench: View {
             }
             tools
             if matches.isEmpty || (!library && lens == .similar && pairs.isEmpty) {
-                Text("No matches. Try another filter or browse by time.").foregroundStyle(.secondary)
+                Text("No matches. Try another filter or browse by time.").foregroundStyle(Color.curatorSupportingText)
             } else if library {
                 ForEach(events, id: \.self) { label in
                     let group = matches.filter { $0.event == label }
@@ -128,7 +128,7 @@ struct Workbench: View {
                             .multilineTextAlignment(.leading)
                     }.accessibilityIdentifier("decisionFilter")
                 } else {
-                    Text("\(events.count) \(events.count == 1 ? "event" : "events") · \(matches.count) \(matches.count == 1 ? "item" : "items")").foregroundStyle(.secondary)
+                    Text("\(events.count) \(events.count == 1 ? "event" : "events") · \(matches.count) \(matches.count == 1 ? "item" : "items")").foregroundStyle(Color.curatorSupportingText)
                 }
                 Spacer()
                 Button { searching.toggle() } label: {
@@ -158,10 +158,10 @@ struct Workbench: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(label).font(.headline)
                         if let first = group.first, let asset = review.catalog[first.id]?.asset {
-                            Text("Day \(asset.day + 1) · \(asset.time)").foregroundStyle(.secondary)
+                            Text("Day \(asset.day + 1) · \(asset.time)").foregroundStyle(Color.curatorSupportingText)
                         }
                         Text("\(group.count) \(group.count == 1 ? "item" : "items") · \(group.filter(\.pick).count) kept")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.curatorSupportingText)
                         Label("Open event", systemImage: "arrow.right.circle.fill")
                             .foregroundStyle(Color.curator).fontWeight(.semibold)
                     }.font(.subheadline).multilineTextAlignment(.leading)
@@ -190,7 +190,7 @@ struct Workbench: View {
                 section(title, group.filter { $0.scene == title })
             }
         } else {
-            Text("No matches in this event.").foregroundStyle(.secondary)
+            Text("No matches in this event.").foregroundStyle(Color.curatorSupportingText)
         }
     }
 
@@ -239,7 +239,7 @@ struct Workbench: View {
     private func decisionState(_ pick: Decision) -> some View {
         let status = pick.pick ? "Keep" : "Alternative"
         return Text(pick.locked ? "\(status) · Locked" : status)
-            .font(.caption.bold()).foregroundStyle(pick.pick ? Color.curator : Color.secondary)
+            .font(.caption.bold()).foregroundStyle(pick.pick ? Color.curator : Color.curatorSupportingText)
             .accessibilityIdentifier("decision-\(pick.id)")
     }
 
@@ -272,7 +272,7 @@ struct Workbench: View {
                     .accessibilityIdentifier("toggle-\(pick.id)")
             } else {
                 decisionState(pick)
-                Text(pick.reason).font(.caption).lineLimit(3).foregroundStyle(.secondary)
+                Text(pick.reason).font(.caption).lineLimit(3).foregroundStyle(Color.curatorSupportingText)
             }
         }
     }
