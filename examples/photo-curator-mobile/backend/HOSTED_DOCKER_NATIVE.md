@@ -59,7 +59,14 @@ Init/provision with a separate approved one-shot, network-none operator
 helper into **only** this project's fresh app-specific volumes. Verify
 actual Unix UID/GID/modes and no-copy mounts before the first application
 start; root-owned setgid directories, role GID read/execute but not write,
-role-readable file modes, and distinct state owned by that role. In particular
+and distinct state owned by that role. Provision role config.json and every
+bootstrap, vault or trial input as a role-owned regular file, using its exact
+manifest uid/gid and mode 0400. Check the file itself (not only the volume
+directory) from the nonroot runtime. A root-owned or group-readable 0440
+file cannot pass the unchanged private-file reader. Apply file ownership
+before its final mode and keep each role's input mount read-only. Public leaf
+certificates and guard markers keep their separately specified modes.
+In particular
 the controller alone may publish a relay's target file into its root-owned
 2750 setgid directory, with the relay GID and 0640 file; relay mounts RO.
 Control input/output and canonical plan volumes are controller-only. App

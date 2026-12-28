@@ -122,8 +122,13 @@ def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingr
                     raise ValueError("unexpected baseline mount")
                 volume["source"] = root + volume["source"][len(default_root):]
             continue
-        uid = int(service["user"].split(":")[0])
+        uid, gid = map(int, service["user"].split(":"))
         updated = []
+        # Runtime secret_file() rejects group/other access and checks the
+        # effective UID. The containing directory remains operator-owned.
+        def private_input(source):
+            return {"source": source, "uid": uid, "gid": gid, "mode": "0400"}
+
         secret_files, trust_files = {}, {}
         for volume in service["volumes"]:
             src, target, ro = volume["source"], volume["target"], volume["read_only"]
@@ -136,7 +141,7 @@ def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingr
                                      0, uid, "2750"))
             elif target == "/run/config.json":
                 updated.append(named(label + "-config", "/run/role-config", True,
-                                     {"config.json": {"source": relative, "mode": "0440"}},
+                                     {"config.json": private_input(relative)},
                                      0, uid, "2750"))
                 service["command"] = ["/run/role-config/config.json" if x == target else x for x in service["command"]]
             elif target == "/state":
@@ -144,7 +149,7 @@ def build_plan(base, policy_image, mount_root=None, storage_mode="bind-v1", ingr
             elif target == "/run/provider-target":
                 updated.append(named(label + "-target", target, True, {}, 0, uid, "2750"))
             elif target.startswith("/run/secrets/"):
-                secret_files[target.rsplit("/", 1)[-1]] = {"source": relative, "mode": "0440"}
+                secret_files[target.rsplit("/", 1)[-1]] = private_input(relative)
             elif target.startswith("/run/trust/"):
                 trust_files[target.rsplit("/", 1)[-1]] = {"source": relative, "mode": "0440"}
             else:

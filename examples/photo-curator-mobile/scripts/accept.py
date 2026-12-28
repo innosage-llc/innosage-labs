@@ -94,6 +94,9 @@ def container():
                           "assert os.getuid()!=0 and not list(pathlib.Path('/app/backend').glob('test_*.py')); "
                           "print('HOSTED_RUNTIME_OK')")
             check("HOSTED_RUNTIME_OK" in runtime, "hosted package isolation")
+            runtime_id = run("docker", "image", "inspect", "--format", "{{.Id}}", hosted).strip()
+            check(re.fullmatch(r"sha256:[0-9a-f]{64}", runtime_id), "unverified role-test runtime")
+            run(*PYTHON, "scripts/verify_docker_role_files.py", "--runtime-image", runtime_id)
             run("docker", "build", "--quiet", *options, "--target", "verification", "-t", hosted_test,
                 "-f", "backend/Dockerfile.hosted", ".", quiet=True)
             linux = run("docker", "run", "--rm", "--network", "none", "--read-only",
@@ -110,7 +113,8 @@ def container():
         if cached:
             run("docker", "image", "rm", base)
     return {"network": "none", "base": image, "smoke": "passed",
-            "hostedRuntime": "non-root no tests packaged", "linuxSDKConfinement": 2, "linuxDeploymentPlan": 8}
+            "hostedRuntime": "non-root no tests packaged", "namedVolumeRoleStartup": "passed",
+            "linuxSDKConfinement": 2, "linuxDeploymentPlan": 8}
 
 
 def review(out):

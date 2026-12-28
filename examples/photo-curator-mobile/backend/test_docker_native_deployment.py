@@ -131,6 +131,29 @@ class NativePlan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mode.validate(changed)
 
+    def test_role_private_inputs_match_strict_runtime_reader(self):
+        for cohort in ("synthetic", "testers"):
+            candidate = mode.build_plan(base(cohort), "sha256:" + "2"*64,
+                                        storage_mode="named-volumes-v1")
+            layout, services = candidate["volumeLayout"], candidate["compose"]["services"]
+            for role in ("gateway", "worker-a", "worker-b", "worker-c"):
+                uid, gid = map(int, services[role]["user"].split(":"))
+                for suffix in ("config", "secrets"):
+                    name = role + "-" + suffix
+                    volume = layout[name]
+                    with self.subTest(cohort=cohort, volume=name):
+                        self.assertEqual((volume["uid"], volume["gid"], volume["mode"]), (0, gid, "2750"))
+                        mount, = (v for v in services[role]["volumes"] if v["source"] == name)
+                        self.assertTrue(mount["read_only"])
+                        for entry in volume["files"].values():
+                            self.assertEqual((entry.get("uid"), entry.get("gid"), entry["mode"]),
+                                             (uid, gid, "0400"))
+            for field, value in (("uid", 0), ("gid", 0), ("mode", "0440")):
+                bad = copy.deepcopy(candidate)
+                bad["volumeLayout"]["gateway-config"]["files"]["config.json"][field] = value
+                with self.assertRaises(ValueError):
+                    mode.validate(bad)
+
     def test_dedicated_loopback_connector_only_has_published_port(self):
         for environment, octet in (("synthetic", 29), ("testers", 30)):
             original = base(environment)
