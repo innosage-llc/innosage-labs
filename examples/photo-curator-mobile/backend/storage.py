@@ -130,6 +130,18 @@ class Ledger:
         return self.limits is None or min(self._remaining(), self.limits.job * CENT
                                           - job.work.get("micros", 0)) >= HOLD
 
+    def _exhausted(self, key, job):
+        if self._funded(job):
+            return False
+        # Another job's in-flight reservation may be refunded. Never erase this
+        # review's plan until that debit is final. Exclude our own previous
+        # snapshot while committing the result of the current turn.
+        if self.limits.job * CENT - job.work.get("micros", 0) < HOLD:
+            return True
+        return not self.db.execute(
+            """SELECT 1 FROM jobs WHERE (owner,id) != (?,?)
+               AND json_extract(snapshot,'$.status') = 'reviewing' LIMIT 1""", key).fetchone()
+
     def _reserve(self, job):
         if self.limits is not None:
             require(self._funded(job), 429)
@@ -152,13 +164,13 @@ class Ledger:
         row = self.db.execute("SELECT snapshot, work FROM jobs WHERE owner=? AND id=?", key).fetchone()
         if row:
             job = Job(json.loads(row[0]), json.loads(row[1]))
-            if job.view["status"] != "reviewing" and not self._funded(job):
+            if job.view["status"] != "reviewing" and self._exhausted(key, job):
                 job.view.update(retryAllowed=False, resumeAllowed=False, newWorkAllowed=False)
             return job
         return None
 
     def _save(self, key, job):
-        if job.view["status"] != "reviewing" and not self._funded(job):
+        if job.view["status"] != "reviewing" and self._exhausted(key, job):
             if job.view["status"] in ("waiting", "failed", "cancelled"):
                 job.discard_media()
                 job.work.update(plan=[], todo=[], instruction="", targets=None, strict=False, reassessment=None)
@@ -260,6 +272,7 @@ class Ledger:
                 return job.report()
             if operation == "get":
                 if job.view["status"] == "waiting" and not self._funded(job):
+                    require(self._exhausted(key, job), 429)
                     return self._save(key, job)
                 return job.view
             if operation == "delete":

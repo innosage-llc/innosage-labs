@@ -39,7 +39,7 @@ bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)"
   other than `local automation passed`. A partial `--core-only` run is for
   development. It omits the native app and v2.1 regression gate.
 - Read `summary.json`, the five comparison JSON files, `desktop-health.json`
-  and each `ios/<size>/` receipt, test count and sixteen walkthrough captures.
+  and each `ios/<size>/` receipt, test count and eighteen walkthrough captures. Check both the replay journey and the separate scripted AI decline, including disabled start, cancellation and revocation.
   Compare the revision with `git rev-parse HEAD`. Private Xcode result
   bundles stay in a separate sibling directory ending in `-private`. Keep
   them local. Review captures before sharing any evidence.

@@ -34,6 +34,38 @@ class Installation(unittest.TestCase):
             self.assertEqual(start.call_args_list, [call("new"), call("old")])
             self.assertEqual(stop.call_count, 2)
 
+    def test_failed_first_activation_retries_without_resetting_existing_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            release = root / "releases" / ("a" * 40)
+            release.mkdir(parents=True)
+            (release / "ready").write_text(release.name)
+            file = root / "fixture" / "service.json"
+            record = file.parent / "curator.sqlite"
+            def activate(port):
+                args = ["host", "activate", "--revision", release.name,
+                        "--address", "10.0.0.2/24", "--port", str(port)]
+                with patch.object(sys, "argv", args):
+                    host.main()
+
+            original = os.umask(0o077)
+            self.addCleanup(os.umask, original)
+            with patch.object(host, "ROOT", root), patch.object(host, "AGENT", root / "agent"), \
+                    patch.object(host, "loaded", return_value=False), patch.object(sys, "platform", "darwin"), \
+                    patch.object(host, "load", side_effect=[RuntimeError(), None, RuntimeError()]):
+                with self.assertRaises(RuntimeError):
+                    activate(8743)
+                self.assertFalse(file.exists())
+                activate(8744)
+                self.assertEqual(json.loads(file.read_bytes())["port"], 8744)
+                record.write_bytes(b"existing usage")
+                with self.assertRaises(RuntimeError):
+                    activate(8744)
+                with self.assertRaises(ValueError):
+                    activate(8743)
+                self.assertEqual(json.loads(file.read_bytes())["port"], 8744)
+                self.assertEqual(record.read_bytes(), b"existing usage")
+
     def test_runtime_survives_without_checkout(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()

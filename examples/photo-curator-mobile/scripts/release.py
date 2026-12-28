@@ -2,12 +2,15 @@
 import argparse
 from datetime import date, datetime, timezone
 import hashlib
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 
 from PIL import Image
 
@@ -90,6 +93,47 @@ def run(*args):
     return subprocess.check_output(args, stderr=subprocess.DEVNULL)
 
 
+def _catalog_icon(directory):
+    rows = json.loads(run("xcrun", "assetutil", "--info", directory / "Assets.car"))
+    icons = [row for row in rows if row.get("AssetType") == "Icon Image"]
+    require(len(icons) == 1 and icons[0].get("Name") == "AppIcon", "primary icon")
+    icon = icons[0]
+    require(icon["PixelWidth"] == icon["PixelHeight"] == 1024 and icon["Scale"] == 1
+            and icon["RenditionName"] == "AppIcon.png"
+            and re.fullmatch(r"[a-fA-F0-9]{64}", icon["SHA1Digest"]), "catalog rendition")
+    return icon["SHA1Digest"]
+
+
+def verify_icons(app, info, approved):
+    # Independently compile the exact approved bytes. A signed bundle, a lone
+    # PNG digest and a matching asset name cannot bind the rendered artwork.
+    require(re.fullmatch(r"[0-9]+(?:[.][0-9]+){0,2}", info["MinimumOSVersion"]), "iOS version")
+    with tempfile.TemporaryDirectory(dir=os.getenv("BUILD_SCRATCH_DIR")) as tmp:
+        root = Path(tmp)
+        assets = root / "Assets.xcassets"
+        source = assets / "AppIcon.appiconset"
+        source.mkdir(parents=True)
+        metadata = dict(info=dict(author="xcode", version=1))
+        (assets / "Contents.json").write_text(json.dumps(metadata))
+        entry = dict(filename="AppIcon.png", idiom="universal", platform="ios", size="1024x1024")
+        (source / "Contents.json").write_text(json.dumps(dict(metadata, images=[entry])))
+        (source / "AppIcon.png").write_bytes(approved)
+        reference, partial = root / "reference", root / "partial.plist"
+        reference.mkdir()
+        run("xcrun", "actool", assets, "--compile", reference, "--platform", "iphoneos",
+            "--target-device", "iphone", "--minimum-deployment-target", info["MinimumOSVersion"],
+            "--output-partial-info-plist", partial, "--app-icon", "AppIcon", "--compress-pngs")
+        primary = plistlib.loads(partial.read_bytes())["CFBundleIcons"]
+        require(info["CFBundleIcons"] == primary and primary["CFBundlePrimaryIcon"]["CFBundleIconName"]
+                == "AppIcon" and "CFBundleAlternateIcons" not in primary, "icon declaration")
+        require(_catalog_icon(reference) == _catalog_icon(app), "compiled artwork")
+        expected = {p.name: p.read_bytes() for p in reference.glob("AppIcon*.png")}
+        actual = {p.name: p.read_bytes() for p in app.glob("AppIcon*.png")}
+        require(expected and expected == actual and all(
+            any(name.startswith(stem + "@") for name in expected)
+            for stem in primary["CFBundlePrimaryIcon"]["CFBundleIconFiles"]), "device icons")
+
+
 def inspect_app(app, values, artwork):
     """Check actual distribution product, including embedded profile and effective entitlements."""
     run("codesign", "--verify", "--strict", "--deep", app)
@@ -124,15 +168,13 @@ def inspect_app(app, values, artwork):
                                            b"BEGIN PRIVATE KEY", b"sk-proj-")), "release isolation")
     require(not any(p.suffix.lower() in (".pem", ".p8", ".p12", ".env", ".sqlite", ".key")
                     or p.name in ("pair.json", ".env", "service.json") for p in app.rglob("*")), "resources")
-    require(hashlib.sha256(artwork.read_bytes()).hexdigest() == values["artwork"], "artwork digest")
-    with Image.open(artwork) as source:
-        require(source.size == (1024, 1024) and source.mode == "RGB", "opaque artwork")
-    icon = info["CFBundleIcons"]["CFBundlePrimaryIcon"]
-    catalog = json.loads(run("xcrun", "assetutil", "--info", app / "Assets.car"))
-    require(icon["CFBundleIconName"] and any(
-        row.get("Name") == icon["CFBundleIconName"] or row.get("AssetType") == "Icon Image"
-        for row in catalog), "compiled icon")
-    require(icon["CFBundleIconFiles"] and list(app.glob("AppIcon*.png")), "device icon")
+    approved = artwork.read_bytes()
+    require(hashlib.sha256(approved).hexdigest() == values["artwork"], "artwork digest")
+    with Image.open(BytesIO(approved)) as source:
+        require(source.format == "PNG" and source.size == (1024, 1024)
+                and source.mode == "RGB" and "transparency" not in source.info, "opaque artwork")
+        source.verify()
+    verify_icons(app, info, approved)
 
 
 def main():

@@ -1,7 +1,16 @@
 """All values here are invented, never copied from a release."""
+import hashlib
+import json
+import plistlib
+import tempfile
 import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
 
-from scripts.release import check, Hold
+from PIL import Image
+
+from scripts.release import check, Hold, inspect_app
 
 
 def candidate():
@@ -49,6 +58,62 @@ class Distribution(unittest.TestCase):
                       dict(distribution="enterprise"), dict(groups=[]), dict(individual=["other"])]:
             with self.assertRaises(Hold):
                 check(candidate() | delta, "upload")
+
+    def test_approved_source_cannot_clear_unrelated_compiled_artwork(self):
+        values = candidate()["approved"]
+        team = values["team"]
+        entitlements = {"application-identifier": team + "." + values["bundle"],
+                        "com.apple.developer.team-identifier": team, "beta-reports-active": True}
+        profile = dict(TeamIdentifier=[team], ExpirationDate=datetime(2099, 1, 1), Entitlements=entitlements)
+        info = dict(CFBundleIdentifier=values["bundle"], CFBundleDisplayName=values["display"],
+                    CFBundleShortVersionString=values["version"], CFBundleVersion=values["build"],
+                    CFBundleSupportedPlatforms=["iPhoneOS"], UIDeviceFamily=[1], MinimumOSVersion="18.0",
+                    NSCameraUsageDescription="test", NSPhotoLibraryUsageDescription="test",
+                    NSLocalNetworkUsageDescription="test", CFBundleExecutable="synthetic",
+                    CFBundleIcons=dict(CFBundlePrimaryIcon=dict(
+                        CFBundleIconName="AppIcon", CFBundleIconFiles=["AppIcon60x60"])))
+        privacy = dict(NSPrivacyTracking=False, NSPrivacyTrackingDomains=[],
+                       NSPrivacyCollectedDataTypes=[{}, {}, {}])
+        expected = dict(AssetType="Icon Image", Name="AppIcon", PixelWidth=1024, PixelHeight=1024,
+                        Scale=1, RenditionName="AppIcon.png", SHA1Digest="A" * 64)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            art = Path(tmp) / "sample.png"
+            Image.new("RGB", (1024, 1024), "green").save(art)
+            values["artwork"] = hashlib.sha256(art.read_bytes()).hexdigest()
+            app = Path(tmp) / "sample.app"
+            app.mkdir()
+            (app / "synthetic").touch()
+            (app / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(privacy))
+            (app / "Info.plist").write_bytes(plistlib.dumps(info))
+            loose = "AppIcon60x60@2x.png"
+
+            def synthetic(*args):
+                if args[:2] == ("codesign", "--verify"):
+                    return b""
+                if args[:2] == ("codesign", "-d"):
+                    return plistlib.dumps(entitlements)
+                if args[:2] == ("security", "cms"):
+                    return plistlib.dumps(profile)
+                if args[:2] == ("xcrun", "actool"):
+                    output = Path(args[args.index("--compile") + 1])
+                    (output / loose).write_bytes(b"approved")
+                    partial = Path(args[args.index("--output-partial-info-plist") + 1])
+                    partial.write_bytes(plistlib.dumps({"CFBundleIcons": info["CFBundleIcons"]}))
+                    return b""
+                self.assertEqual(args[:2], ("xcrun", "assetutil"))
+                return json.dumps([row if Path(args[-1]).parent == app else expected]).encode()
+
+            with patch("scripts.release.run", side_effect=synthetic):
+                row = expected
+                (app / loose).write_bytes(b"approved")
+                inspect_app(app, values, art)
+                for row, data in [(dict(expected, Name="OtherIcon"), b"approved"),
+                                  (dict(expected, SHA1Digest="B" * 64), b"approved"),
+                                  (expected, b"wrong artwork")]:
+                    (app / loose).write_bytes(data)
+                    with self.subTest(icon=row["Name"], data=data), self.assertRaises(Hold):
+                        inspect_app(app, values, art)
 
     def test_no_inherited_access_or_unexpected_groups(self):
         for i, delta in [(0, dict(id="another")), (0, dict(internal=False)), (0, dict(automatic=True)),

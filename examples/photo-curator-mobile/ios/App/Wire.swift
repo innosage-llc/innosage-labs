@@ -21,7 +21,7 @@ enum Failure: Error, LocalizedError {
         case .http(404): "The server can’t find this review. Check the server or remove the local record."
         case .http(409): "This review changed. Refresh to see the latest choices."
         case .http(413), .http(422): "The server couldn’t use this preview. Check the source in Photos."
-        case .http(429): "The server reached its review or budget limit. Check usage on the Mac before trying again."
+        case .http(429): "The Mac reached a review or budget limit. If another review is running, refresh when it finishes. Otherwise check usage on the Mac."
         case .http: "The server couldn’t finish the request. Refresh before retrying."
         }
     }

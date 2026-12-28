@@ -99,12 +99,13 @@ def service(provided, scratch, *, focus=False):
             process.wait()
 
 
-def stage_code(qr, folder, name="pair.json"):
+def stage_code(qr, folder, name="pair.json", *, scripted=False):
     if qr.is_symlink() or not qr.is_file() or qr.stat().st_mode & 0o077 or qr.stat().st_size > 4096:
         raise GateError("Use a private, regular pairing file")
     payload = qr.read_bytes()
     scan = json.loads(payload)
-    if scan["mode"] != "fixture" or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
+    expected = "live" if scripted else "fixture"
+    if scan["mode"] != expected or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
         raise GateError("Only an offline fixture on loopback can run in automation")
     (folder / name).write_bytes(payload)
 
@@ -132,13 +133,13 @@ def clean_screenshot(source, target):
     raise GateError("Invalid PNG boundaries")
 
 
-def screenshots(bundle, scratch, evidence):
+def screenshots(bundle, scratch, evidence, screens=SCREENS):
     target = scratch / "attachments"
     run("xcrun", "xcresulttool", "export", "attachments", "--path", bundle, "--output-path", target)
     saved = set()
     for test in json.loads((target / "manifest.json").read_bytes()):
         for item in test["attachments"]:
-            for screen in SCREENS:
+            for screen in screens:
                 if "Weekend-" + screen in item["suggestedHumanReadableName"]:
                     image = target / item["exportedFileName"]
                     if image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".heic"):
@@ -147,7 +148,7 @@ def screenshots(bundle, scratch, evidence):
                     clean_screenshot(image, clean)
                     shutil.copyfile(clean, evidence / clean.name)
                     saved.add(screen)
-    if saved != set(SCREENS):
+    if saved != set(screens):
         raise GateError("Incomplete walkthrough screenshots")
 
 
@@ -215,20 +216,27 @@ def tests(args, size, scratch, evidence, dd):
             stage_code(qr, fixture(), "native-pair.json")
             # Only this internally started stub may exercise the live protocol.
             # Never accept an external live QR for the journey.
-            scan = json.loads(internal.read_bytes())
-            if scan["mode"] != "live" or not re.fullmatch(r"https://127\.0\.0\.1:\d{1,5}", scan["origin"]):
-                raise GateError("Expected a local comparison control")
+            stage_code(internal, fixture(), "focus-pair.json", scripted=True)
             for image in (focus / "prints").glob("*/*.jpg"):
                 shutil.copyfile(image, fixture() / f"moon-{image.parent.name}-{image.name}")
-            shutil.copyfile(internal, fixture() / "focus-pair.json")
-            _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests")
+            _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests",
+                             "-skip-testing:WeekendTests/ConsentPairingTests")
         run(*SIM, "privacy", udid, "revoke", "photos", BUNDLE)
-        _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests")
-        counts = {"unitTests": units + revoked, "journeyTests": 0}
+        consent = scratch / "consent"
+        consent.mkdir()
+        with service(None, consent, focus=True) as internal:
+            stage_code(internal, fixture(), "consent-control.json", scripted=True)
+            _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests",
+                               "-only-testing:WeekendTests/ConsentPairingTests")
+            counts = {"unitTests": units + revoked, "journeyTests": 0}
+            if not args.unit_only:
+                bundle, declined = suite("Consent", "-only-testing:WeekendJourney/JourneyTests/testDeclineScriptedAI")
+                screenshots(bundle, consent, evidence, ("17-recipient", "18-limit"))
         if not args.unit_only:
             with service(args.qr_file, scratch) as qr:
                 stage_code(qr, fixture())
-                bundle, counts["journeyTests"] = suite("WeekendJourney", "-only-testing:WeekendJourney")
+                bundle, weekend = suite("WeekendJourney", "-only-testing:WeekendJourney/JourneyTests/testWeekend")
+                counts["journeyTests"] = declined + weekend
                 screenshots(bundle, scratch, evidence)
                 receipt = json.loads((fixture() / "receipt.json").read_bytes())
                 if (receipt["destination"] != "127.0.0.1" or receipt["originals"] or receipt["pinFailures"]

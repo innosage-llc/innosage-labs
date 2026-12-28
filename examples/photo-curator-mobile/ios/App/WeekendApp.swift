@@ -110,6 +110,7 @@ struct Primary: View {
 struct PairingHome: View {
     @Environment(Curator.self) private var app
     @State private var denied = Access.camera() == .blocked
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -126,7 +127,7 @@ struct PairingHome: View {
                 Text("Photo Curator").font(.system(.largeTitle, design: .serif).bold())
                 Text("Connect your Mac").font(.title2.bold())
                 Text("On the same Wi-Fi, open Show Pairing Code on your Mac. Scan within five minutes. You’ll choose what to send before each review.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.78))
                 if app.busy { ProgressView("Pairing securely…") }
                 else if Fixture.active {
                     #if DEBUG && targetEnvironment(simulator)
@@ -153,14 +154,16 @@ struct PairingHome: View {
                     }
                 }
                 if !app.busy && !Fixture.active {
-                    HStack {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    layout {
                         PasteButton(payloadType: String.self) { values in
                             if let code = values.first { app.scanCode(Data(code.utf8)) }
                         }
                         .accessibilityIdentifier("pastePairing")
                         .accessibilityLabel("Paste pairing code")
-                        Text("No camera? Copy the code from your Mac, then paste it here.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        Text("No camera? Copy the code on your Mac. Paste turns on when the code reaches this iPhone.")
+                            .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
                     }
                 }
             }
@@ -238,7 +241,7 @@ struct Destination: View {
             Label(Fixture.active ? "Demo Mac" : endpoint.origin, systemImage: "lock.shield").font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             Text(endpoint.mode == .fixture ? "Offline replay · Scripted choices" : "OpenAI · Live review may incur charges")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.78))
         }
     }
 }

@@ -26,6 +26,36 @@ final class JourneyTests: XCTestCase {
         button.tap()
     }
 
+    func testDeclineScriptedAI() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-weekend-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        tap("lastWeekend")
+        let start = app.buttons["startReview"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        XCTAssertFalse(start.isEnabled)
+        let consent = app.switches["allowAI"].firstMatch
+        XCTAssertEqual(consent.value as? String, "0")
+        XCTAssertEqual(app.switches["audioOptIn"].firstMatch.value as? String, "0")
+        capture("17-recipient")
+        app.swipeUp()
+        capture("18-limit")
+        consent.tap()
+        XCTAssertTrue(start.isEnabled)
+        tap("declineReview")
+        XCTAssertFalse(app.buttons["openLatest"].exists)
+        tap("lastWeekend")
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertEqual(consent.value as? String, "0")
+        tap("declineReview")
+        tap("connection")
+        tap("revoke")
+        tap("confirmRevoke")
+        XCTAssertTrue(app.buttons["scanFixture"].waitForExistence(timeout: 10))
+        app.terminate()
+    }
+
     func testWeekend() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

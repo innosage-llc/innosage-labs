@@ -130,8 +130,9 @@ class Service(socketserver.ThreadingTCPServer):
         self.state = state.resolve()
         try:
             self.resources.enter_context(private_state(state))
-            self.context, self.pin = identity(state, address)
+            # A bad first bind must not pin state to an unusable address.
             super().__init__((str(address), port), Handler)
+            self.context, self.pin = identity(state, address)
             self.authority = f"{address}:{self.server_address[1]}"
             self.origin = "https://" + self.authority
             self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer, limits)

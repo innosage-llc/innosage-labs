@@ -81,5 +81,26 @@ final class TrialTests: XCTestCase {
         XCTAssertTrue(Failure.unavailable.localizedDescription.contains("Photos"))
         XCTAssertTrue(Failure.empty.localizedDescription.contains("dates"))
         XCTAssertTrue(Failure.http(401).localizedDescription.contains("Pair"))
+        XCTAssertTrue(Failure.http(429).localizedDescription.contains("refresh"))
     }
 }
+
+#if targetEnvironment(simulator)
+final class ConsentPairingTests: XCTestCase {
+    // Pair only to the harness-owned stub. The app's sample scanner must
+    // continue to reject every live-mode QR, even in a debug build.
+    func testReturnToScriptedConsent() async throws {
+        guard Fixture.isProvisioned, try Keychain.read() == nil else { throw Failure.unsafe }
+        let file = Fixture.root.appending(path: "consent-control.json")
+        let scan = try Wire.decode(Scan.self, Data(contentsOf: file))
+        try FileManager.default.removeItem(at: file)
+        guard scan.mode == .live, try scan.endpoint.checkedURL().host == "127.0.0.1" else {
+            throw Failure.unsafe
+        }
+        let phone = try await Connection.pair(scan)
+        XCTAssertEqual(phone.budget?.holdCents, 54)
+        try Keychain.save(phone)
+        XCTAssertEqual(try Keychain.read()?.scope, phone.scope)
+    }
+}
+#endif

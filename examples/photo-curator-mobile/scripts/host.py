@@ -216,12 +216,25 @@ def main():
             spec = config(args.address, args.port, json.loads(policy.read_bytes()) if policy else None)
             item = descriptor(args.revision, spec["mode"])
             file = directory(ROOT / spec["mode"]) / "service.json"
+            AGENT.parent.mkdir(exist_ok=True)
+            require(not file.is_symlink())
+            created = None
             if file.exists():
-                require(not file.is_symlink() and json.loads(file.read_bytes()) == spec)
+                require(json.loads(file.read_bytes()) == spec)
             else:
                 atomic(file, json.dumps(spec).encode())
-            AGENT.parent.mkdir(exist_ok=True)
-            activate(item, previous)
+                created = file.lstat().st_ino
+            try:
+                activate(item, previous)
+            except BaseException:
+                # Roll back only this attempt's new configuration after a
+                # confirmed stop or restoration of the other mode. Leave
+                # existing identities, configuration and spend untouched.
+                if created is not None and (not loaded() or (
+                        previous and current() == previous and previous != item)):
+                    if file.exists() and file.lstat().st_ino == created:
+                        file.unlink()
+                raise
         elif args.command == "restart":
             require(previous)
             activate(previous, previous)

@@ -1,5 +1,6 @@
 """Private trial controls. No platform credentials or provider calls."""
 import os
+import socket
 from pathlib import Path
 import tempfile
 import threading
@@ -38,6 +39,17 @@ class PrivateService(HTTPS):
                 self.assertFalse(server.verify_request(None, (host, 99)))
         with self.assertRaises(ValueError):
             Service(self.state.parent / "other", "127.0.0.1", 0, network="0.0.0.0/0")
+
+    def test_bind_failure_does_not_create_a_stale_host_identity(self):
+        with tempfile.TemporaryDirectory() as folder, socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            root = Path(folder).resolve()
+            with self.assertRaises(OSError):
+                Service(root, "127.0.0.1", busy.getsockname()[1], "fixture")
+            self.assertFalse((root / "identity.pem").exists())
+            with Service(root, "127.0.0.1", 0, "fixture"):
+                self.assertTrue((root / "identity.pem").exists())
 
     def test_missing_key_cannot_fall_back_to_shell(self):
         with patch.dict(os.environ, {"OPENAI_API_KEY": "ambient"}), \
@@ -97,9 +109,7 @@ class PrivateService(HTTPS):
             self.assertTrue(started.wait(3))
             self.path = second
             self.submit(two["requests"][0], code=429)
-            paused = self.call("GET", second)
-            self.assertFalse(paused["requests"])
-            self.assertFalse(paused["newWorkAllowed"])
+            self.call("GET", second, code=429)
             self.path = first
             self.call("DELETE", first)
         finally:
@@ -108,6 +118,47 @@ class PrivateService(HTTPS):
         self.service.ledger.limits = Limits(54, 54)
         self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 0)
         self.call("GET", first, code=404)
+        exhausted = self.call("GET", second)
+        self.assertEqual(exhausted["status"], "partial")
+        self.assertFalse(exhausted["requests"])
+        self.assertFalse(exhausted["newWorkAllowed"])
+
+    def test_reserved_credit_does_not_erase_another_reviews_plan(self):
+        started, release = threading.Event(), threading.Event()
+        calls = []
+        def delayed(**params):
+            calls.append(True)
+            started.set()
+            release.wait(5)
+            return final(**params)
+
+        self.live(delayed, total=55)
+        one = self.create(job(count=1))
+        first = self.path
+        two = self.create(job(count=2))
+        second = self.path
+        waiting = self.submit(two["requests"][0])
+        self.path = first
+        try:
+            active = self.submit(one["requests"][0])
+            self.assertTrue(started.wait(3))
+            self.path = second
+            self.submit(waiting["requests"][0], code=429)
+            self.call("GET", second, code=429)
+        finally:
+            release.set()
+        self.path = first
+        self.assertEqual(self.finish(active)[0]["status"], "complete")
+        self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 54)
+        self.path = second
+        self.assertEqual(self.call("GET", second), waiting)
+        self.submit(two["requests"][0], code=409)
+        done, sent = self.finish(waiting)
+        self.assertEqual((done["status"], done["reviewed"]), ("complete", 2))
+        self.assertEqual(sent, waiting["requests"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 53)
+        self.call("POST", "/v1/jobs", job(count=1), code=429)
 
     def test_limits_are_positive_and_bounded(self):
         for args in ((0, 54), (-1, 54), (54, 53), (True, 100), (100, 1.2)):
