@@ -13,7 +13,8 @@ mkdir -p "$home/versions"
 if [[ ! -d "$release" ]]; then
   stage=$(mktemp -d "$home/versions/install.XXXXXXXX")
   git -C "$(git rev-parse --show-toplevel)" archive "$revision:examples/x-monitor-budget" | tar -xf - -C "$stage"
-  (cd "$stage" && python3 -B -m unittest -q test_monitor && python3 -B monitor.py demo >/dev/null)
+  (cd "$stage" && python3 -B -m unittest -q test_monitor &&
+    python3 -B monitor.py demo >/dev/null && python3 -B monitor.py demo --native >/dev/null)
   mv "$stage" "$release"
 fi
 python3 -B -c '

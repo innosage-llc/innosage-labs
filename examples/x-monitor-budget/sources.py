@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import http.client
 import json
 import re
+import ssl
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -74,10 +75,22 @@ def request(host, path, timeout, body=None, key=None):
 class Public:
     def __init__(self, tick):
         self.tick = tick
+        self.retried = False
 
     def get(self, host, path):
         self.tick()
-        return request(host, path, 8)
+        try:
+            return request(host, path, 8)
+        except ssl.SSLCertVerificationError:
+            raise Stop("certificate_error") from None
+        except (ssl.SSLEOFError, ssl.SSLZeroReturnError, TimeoutError, ConnectionError,
+                http.client.IncompleteRead):
+            # One fresh connection per check, still under the same deadline and limits.
+            if self.retried:
+                raise Stop("transport_error") from None
+            self.retried = True
+            self.tick()
+            return request(host, path, 8)
 
     def timeline(self, handle, cursor):
         path = f"/{handle}/with_replies"
@@ -244,7 +257,7 @@ def without_addressee(text, parent):
     return re.sub(r"^@" + re.escape(parent) + r" +", "", text, count=1, flags=re.I)
 
 
-def verify(api, post, parent=None):
+def embedded_text(api, post, parent=None):
     e = api.embed(post)
     key = post.author, post.id
     require(ident(e["url"]) == key and
@@ -259,25 +272,41 @@ def verify(api, post, parent=None):
     text = without_addressee(clean(para.text()), parent)
     if post.media:
         text = re.sub(r"\s*pic\.twitter\.com/[A-Za-z0-9]+$", "", text)
-    require(text and text == post.text and not text.endswith("…"), "text_mismatch")
+    require(text and not text.endswith("…"), "text_mismatch")
+    return text
+
+
+def verify(api, post, parent=None):
+    require(embedded_text(api, post, parent) == post.text, "text_mismatch")
 
 
 def window(api, account, prev, now, cfg, progress):
     """Scan through the prior anchor AND overlap. IDs stay decimal strings."""
     h = account["handle"]
     start = (prev["at"] - cfg["overlap_minutes"] * 60 if prev
-             else now - cfg["first_minutes"] * 60)
+             else progress.get("first_at", now) - cfg["first_minutes"] * 60)
     known = set(prev["seen"]) if prev else set()
     found, cursors, cursor = {}, set(), None
+    observed = progress.setdefault("observed", {}).setdefault(h, [])
     anchor = prev["latest"] if prev else None
+    if prev:
+        require(prev["at"] <= now and anchor in known and
+                all(re.fullmatch(ID, s) and int(s) <= int(anchor) for s in known),
+                "checkpoint_regression")
     for _ in range(cfg["pages"]):
         items, ordinary, cursor = page(api.timeline(h, cursor), h)
         for post in items:
             require(posted(post.id) <= now + 90, "future_post")
             require(found.setdefault(post.id, post) == post, "conflicting_post")
-            if post.id not in known and posted(post.id) >= start:
+            if post.id not in known and (posted(post.id) >= start or
+                                         (anchor and int(post.id) > int(anchor))):
                 progress["changed"] = True
-        if (anchor is None or anchor in found) and (
+                if post.id not in observed:
+                    observed.append(post.id)
+        if anchor and found and not cursor and int(max(found, key=int)) < int(anchor):
+            raise Stop("stale_timeline")
+        require(cursor or all(sid in found for sid in observed), "unresolved_gap")
+        if (anchor is None or anchor in found) and all(sid in found for sid in observed) and (
                 not cursor or (ordinary and posted(ordinary[-1]) < start)):
             break
         require(cursor and cursor not in cursors, "missing_anchor_or_loop")
@@ -287,7 +316,10 @@ def window(api, account, prev, now, cfg, progress):
     require(found, "empty_timeline")
     latest = max(found, key=int)
     require(not anchor or int(latest) >= int(anchor), "stale_timeline")
-    selected = {sid for sid in found if posted(sid) >= start} | {latest}
+    selected = {sid for sid in found if posted(sid) >= start} | {latest} | set(observed)
+    if latest not in known and latest not in observed:
+        observed.append(latest)
+        progress["changed"] = True
     new = sorted(selected - known, key=int)
     require(len(new) <= cfg["new_posts"], "post_limit")
     for sid in sorted(set(new) | {latest}, key=int, reverse=True):

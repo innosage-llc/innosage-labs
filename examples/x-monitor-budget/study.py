@@ -9,7 +9,8 @@ import sys
 
 from decisions import Adapter, BJ, compact
 from engine import Ledger, initial, prepare, settle, slot, take
-from sample import START, Fixture, Mock, config, estimate, post
+from native_review import Native
+from sample import START, Fixture, Mock, config, demo_review, estimate, post
 from sources import Stop, require
 
 HEADER = ["slot", "input", "cached", "output", "astra", "latency_ms", "delivery_failures",
@@ -60,26 +61,39 @@ def compare():
     print("仅比较脚本可见载荷，不含宿主、工具、封装或推理开销。")
 
 
-def replay(daily_input=None):
-    """One finite offline experiment, with one known event and a fake receiver."""
+def replay(daily_input=None, native=False):
+    """Finite offline experiment. No host turn or real delivery."""
     c, api = config(), Fixture()
     if daily_input is not None:
         require(daily_input >= 0)
         c["per_day"]["input"] = daily_input
     state = initial(c, START)
     delivered = escalations = inputs = outputs = stopped = 0
-    signal_seen = False
+    if native:
+        c.update(allow_native_review=True, allow_api=False)
+    signals, reviewed, flagged = set(), set(), set()
+    warnings = 0
     for i in range(96):
         now = START + i * 900
-        if i == 3:
-            api.posts["demo_alpha"].insert(0, post("demo_alpha", "Quota reset is live", 2200))
+        if i == 3 or (native and i in (27, 51, 75)):
+            author = "demo_alpha"
+            t = i * 900 - 500
+            signal = post(author, "Quota reset is live", t)
+            signals.add(signal.link)
+            api.posts[author].insert(0, signal)
+            api.replies = [post(r.author, r.text, t + 30 + j) for j, r in enumerate(api.replies)]
         ledger = Ledger(c, state, lambda: None, now)
         try:
-            report = prepare(c, state, ledger.save, now, api, Adapter(ledger, Mock()))
+            adapter = Native(ledger, demo_review) if native else Adapter(ledger, Mock())
+            report = prepare(c, state, ledger.save, now, api, adapter, native=native)
             take(state, ledger.save, now)
             settle(state, ledger.save, state["pending"]["key"], True)
             delivered += 1
-            signal_seen |= report["status"] == "update"
+            warnings += int(report["status"] == "deferred")
+            for e in report["events"]:
+                flagged.add(e["url"])
+                if e["kind"] == "rollout":
+                    reviewed.add(e["url"])
         except Stop as exc:
             if exc.reason != "budget_exhausted":
                 raise
@@ -90,7 +104,9 @@ def replay(daily_input=None):
     return {"simulation": True, "cycles": 96, "estimated_input": inputs,
             "estimated_output": outputs, "astra_attempts": escalations,
             "delivered": delivered, "budget_exhausted": stopped,
-            "missed_signals": int(not signal_seen)}
+            "mode": "native" if native else "api", "signals": len(signals),
+            "reviewed": len(reviewed), "warning_slots": warnings,
+            "queued": len(state.get("deferred", {})), "missed_signals": len(signals - flagged)}
 
 
 def template():
@@ -133,7 +149,12 @@ def aggregate(rows, records=None):
         script = [sum(r["usage"][i] for r in rs) for i in range(3)]
         unmetered = sum(r["spent"]["calls"] - r["metered"] for r in rs)
         complete &= len(rs) == 96 and unmetered == 0
+        receipts = [r["delivery_ms"] for r in rs if "delivery_ms" in r]
         report.update(script_observed=usage(script), script_slots=len(rs),
+                      scheduled_receipts=len(receipts),
+                      receipt_mean_ms=round(sum(receipts)/len(receipts)) if receipts else None,
+                      script_review_stops=sum(bool(r.get("review_blocked")) for r in rs),
+                      script_warning_slots=sum(bool(r.get("deferred")) for r in rs),
                       script_unmetered_attempts=unmetered,
                       script_astra_attempts=sum(r["spent"]["astra"] for r in rs),
                       script_delivered=sum(r["status"] == "delivered" for r in rs),
@@ -148,7 +169,9 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("compare")
     sub.add_parser("template")
-    sub.add_parser("replay").add_argument("--daily-input", type=int)
+    sim = sub.add_parser("replay")
+    sim.add_argument("--daily-input", type=int)
+    sim.add_argument("--native", action="store_true", help="four signals, mocked Codex usage")
     r = sub.add_parser("report")
     r.add_argument("--host", type=Path, required=True)
     r.add_argument("--day", required=True)
@@ -157,7 +180,7 @@ def main():
     if args.cmd == "compare":
         return compare()
     if args.cmd == "replay":
-        return print(compact(replay(args.daily_input)))
+        return print(compact(replay(args.daily_input, args.native)))
     if args.cmd == "template":
         return template()
     start = slot(int(datetime.strptime(args.day, "%Y-%m-%d").replace(tzinfo=BJ).timestamp()))

@@ -7,6 +7,7 @@ import tempfile
 
 from decisions import Adapter, BJ, compact, route
 from engine import Ledger, check_config, initial, locked, prepare, row, settle, take
+from native_review import Native
 from sources import Post, Stop
 
 START = int(datetime(2031, 3, 4, 0, 0, tzinfo=BJ).timestamp())
@@ -64,6 +65,8 @@ class Fixture:
 
     def embed(self, p):
         self.reads.append(("x", p.id))
+        if not p.text:
+            p = next(r for r in self.posts[p.author] if r.id == p.id)
         return embed(p)
 
     def viewer(self, p):
@@ -107,26 +110,40 @@ class Mock:
                 "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}]}
 
 
-def demo():
+def demo_review(payload):
+    packet = json.loads(payload.split(b"\n", 1)[1])
+    answer = {"kind": "rollout", "pick": 0 if packet["direct"] else -1,
+              "zh": "也包括团队吗？", "why": "question"}
+    # Illustrative usage held constant, based on one synthetic CLI test.
+    return compact(answer), (10187, 0, 27)
+
+
+def demo(native=False):
     c, api = config(), Fixture()
+    if native:
+        c.update(allow_api=False, allow_native_review=True)
     print("离线演示 · 全部为合成数据和模拟调用 · 不发送消息")
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         with locked(folder, True) as (state, save):
             state.update(initial(c, START))
             save()
-        for i in range(5):
+        for i in range(6 if native else 5):
             if i == 2:
                 api.posts["demo_alpha"].insert(0, post("demo_alpha", "New theme", 1500))
             if i == 3:
                 api.posts["demo_alpha"].insert(0, post("demo_alpha", "Quota reset is live", 2200))
             if i == 4:
                 c["per_check"]["input"] = 1
+            if i == 5:
+                api.posts["demo_beta"].insert(0, post("demo_beta", "Quota reset soon?", 4200))
+                api.replies = [post("reader_c", "Any details yet?", 4300)]
             now = START + i * 900
             with locked(folder) as (state, save):
                 ledger = Ledger(c, state, save, now)
                 try:
-                    result = prepare(c, state, save, now, api, Adapter(ledger, Mock()))
+                    model = Native(ledger, demo_review) if native else Adapter(ledger, Mock())
+                    result = prepare(c, state, save, now, api, model, native=native)
                 except Stop as err:
                     if i != 4 or err.reason != "budget_exhausted":
                         raise

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -10,7 +11,8 @@ import tempfile
 import time
 
 from decisions import Adapter, BJ, LABELS, compact, event, shortlist
-from sources import HANDLE, Public, Stop, candidates, ident, posted, require, window
+from native_review import Native
+from sources import HANDLE, Post, Public, Stop, candidates, embedded_text, ident, posted, require, window
 
 LIMITS = {"requests", "input", "output", "calls", "astra"}
 MAX = {"first_minutes": 1440, "overlap_minutes": 1440, "pages": 6,
@@ -33,6 +35,11 @@ def check_config(c):
     require(c["per_check"]["requests"] <= 100 and c["per_check"]["calls"] <= 16 and
             all(16 <= n <= 2048 for n in c["max_output"].values()), "bad_limits")
     require(type(c["allow_api"]) is bool and type(c["allow_selection"]) is bool, "bad_config")
+    c.setdefault("allow_native_review", False)
+    reserve = c.setdefault("native_reserve", {"input": 16000, "output": 1024})
+    require(type(c["allow_native_review"]) is bool and set(reserve) == {"input", "output"}
+            and type(reserve["input"]) is int and 12000 <= reserve["input"] <= 100000
+            and type(reserve["output"]) is int and 512 <= reserve["output"] <= 4096, "bad_limits")
     accounts = c["accounts"]
     require(1 <= len(accounts) <= 4 and
             len({a["handle"] for a in accounts}) == len(accounts), "bad_config")
@@ -57,7 +64,13 @@ def initial(c, now, seed=None):
         for h, link in seed["latest"].items():
             author, sid = ident(link)
             require(author == h and posted(sid) <= seed["at"] <= now, "seed_date")
-            state["windows"][h] = {"latest": sid, "at": seed["at"], "seen": [sid]}
+            seen = {sid}
+            for prior in seed.get("seen", {}).get(h, []):
+                who, earlier = ident(prior)
+                require(who == h and int(earlier) <= int(sid), "seed_scope")
+                seen.add(earlier)
+            state["windows"][h] = {"latest": sid, "at": seed["at"], "seen": sorted(seen)}
+        state["last"] = {"at": seed["at"], "key": None}
         state["asked"] = [canonical(url) for url in seed["handled"]]
     return state
 
@@ -164,19 +177,65 @@ def probe(c, now):
     return dict(packet, verified_replies=sum(replies), requests=requests, status="probe_only")
 
 
+def fingerprint(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def resume_review(api, c, link, record):
+    """Re-fetch a deferred original. Persist only its verified link and digest."""
+    h, sid = ident(link)
+    stub = Post(h, sid, "", record["media"])
+    text = embedded_text(api, stub)
+    require(fingerprint(text) == record["digest"], "deferred_conflict")
+    return next(a for a in c["accounts"] if a["handle"] == h), Post(h, sid, text, stub.media)
+
+
 def classify(c, state, now, ledger, progress, api, model):
     windows, matches, packet = scan(api, c, state, now, progress)
     asked, events, fresh = set(state["asked"]), [], []
     covered = dict(state["covered_until"])
+
+    def handled(link):
+        group = c["story_groups"].get(link, link)
+        return any(url in asked or url in c["handled"] for url in (link, group))
+
     for account, post in matches:
-        if post.link in asked or post.link in c["handled"]:
+        if handled(post.link):
             events.append({"kind": "handled", "url": post.link, "covered": True,
                            "topic": account["topic"]})
         else:
             fresh.append((account, post))
-    for account, post in shortlist(model, dict(packet, matches=len(fresh)), fresh):
-        ledger.can_spend(calls=1, astra=1, input=1, output=c["max_output"]["astra"])
+    native = isinstance(model, Native)
+    queue = {k: v for k, v in state.get("deferred", {}).items() if not handled(k)}
+    if native:
+        # The existing outer turn handles routine formatting. No nested Luna call.
+        work = list(fresh)
+        if model.available():
+            for link, record in sorted(queue.items(), key=lambda it: it[1]["at"]):
+                if not record["oversize"]:
+                    work.insert(0, resume_review(api, c, link, record))
+                    break
+    else:
+        require(not queue, "native_review_pending")
+        work = shortlist(model, dict(packet, matches=len(fresh)), fresh)
+    for account, post in work:
+        if handled(post.link):
+            events.append({"kind": "handled", "url": post.link, "covered": True,
+                           "topic": account["topic"]})
+            continue
+        if native and (not model.available() or len(post.text.encode()) > 1300):
+            # Primary evidence and reply checks still have to pass. A later
+            # review cannot turn an incomplete scan into a quiet success.
+            candidates(api, post, c["replies"], now)
+            queue[post.link] = {"digest": fingerprint(post.text), "media": post.media,
+                                "oversize": len(post.text.encode()) > 1300, "at": now}
+            require(len(queue) <= 32, "backlog_full")
+            events.append({"kind": "deferred", "url": post.link, "topic": account["topic"]})
+            continue
+        if not native:
+            ledger.can_spend(calls=1, astra=1, input=1, output=c["max_output"]["astra"])
         data, group = event(api, model, c, asked, covered, account, post, now)
+        queue.pop(post.link, None)
         events.append(data)
         if group:
             asked.update((group, post.link))
@@ -189,10 +248,17 @@ def classify(c, state, now, ledger, progress, api, model):
         if kinds == {"handled"}:
             status = "handled"
         summary = "、".join(e["topic"] + " " + LABELS[e["kind"]] for e in relevant)
+    elif native and state.get("deferred") and not queue:
+        status, summary = "handled", "此前待复核事项已处理"
     elif packet["new"]:
         status, summary = "unrelated", f'新增 {packet["new"]} 条，无相关更新'
     else:
         status, summary = "unchanged", "无新动态"
+    if queue:
+        status = "deferred"
+        summary = (summary + " · " if relevant else "本轮核验完成 · ") + f"待办共 {len(queue)} 条"
+        if not relevant:
+            summary = f"本轮核验完成 · 仍有 {len(queue)} 条待复核"
     if start:
         summary = f'首次核查（近 {c["first_minutes"]} 分钟及各最新帖）· ' + summary
     stamp = datetime.fromtimestamp(now, BJ).strftime("%m-%d %H:%M")
@@ -207,15 +273,15 @@ def classify(c, state, now, ledger, progress, api, model):
             lines.append(LABELS[e["kind"]] + " " + e["url"])
     message = "\n".join(lines)
     require(len(message) < 2200, "report_limit")
-    report = dict(packet, status=status, first=start, latest=links, events=relevant)
+    report = dict(packet, status=status, first=start, latest=links, events=relevant, deferred=len(queue))
     return {"at": now, "key": secrets.token_hex(12), "claimed": False,
             "message": message, "report": report, "windows": windows,
-            "asked": sorted(asked), "covered_until": covered}
+            "asked": sorted(asked), "covered_until": covered, "deferred": queue}
 
 
-def prepare(c, state, save, now, api=None, model=None):
+def prepare(c, state, save, now, api=None, model=None, native=False):
     require(state["scope"] == compact(c["accounts"]), "scope_changed")
-    require(not state["frozen"], "meter_frozen")
+    require(native or not state["frozen"], "meter_frozen")
     pending, last = state["pending"], state["last"]
     if last:
         require(slot(last["at"]) < slot(now), "already_delivered")
@@ -223,13 +289,17 @@ def prepare(c, state, save, now, api=None, model=None):
         require(not pending["claimed"], "awaiting_receipt")
         require(now >= pending["at"], "clock_regression")
         if slot(pending["at"]) == slot(now) and 0 <= now - pending["at"] < 300:
+            require(pending.get("native", False) == native, "mode_changed")
             return pending["report"]
         row(state, pending["at"])["status"] = "expired"
         state["pending"] = None
     for date in sorted(state["days"])[:-7]:
         del state["days"][date]
     ledger = Ledger(c, state, save, now, live=api is None)
-    record, progress = ledger.row, {"changed": False}
+    observed = state.setdefault("observed", {})
+    progress = {"changed": any(observed.values()), "observed": observed,
+                "first_at": state.setdefault("first_at", now)}
+    record = ledger.row
     started = time.monotonic()
     try:
         require(now >= state["retry_at"], "cooldown")
@@ -239,42 +309,50 @@ def prepare(c, state, save, now, api=None, model=None):
         save()
         live = api is None
         pending = classify(c, state, now, ledger, progress,
-                           api or Public(lambda: ledger.spend(requests=1)), model or Adapter(ledger))
+                           api or Public(lambda: ledger.spend(requests=1)),
+                           model or (Native(ledger) if native else Adapter(ledger)))
         require(not live or slot(now) == slot(int(time.time())), "slot_expired")
     except Exception as exc:
         err = exc if isinstance(exc, Stop) else Stop("incomplete")
         state["retry_at"] = max(state["retry_at"], err.retry_at)
-        record.update(status=err.reason, gap=record.get("gap", False) or progress["changed"])
+        record.update(status=err.reason, gap=True, changed=progress["changed"])
         raise err from None
     else:
+        pending["native"] = native
         state["pending"] = pending
-        record.update(status="ready", signals=sum(e["kind"] != "handled" for e in pending["report"]["events"]))
+        record.update(status="ready", deferred=len(pending["deferred"]),
+                      signals=sum(e["kind"] not in {"handled", "deferred"}
+                                  for e in pending["report"]["events"]))
         return pending["report"]
     finally:
         record["ms"] += round((time.monotonic() - started) * 1000)
         save()
 
 
-def take(state, save, now):
+def take(state, save, now, receipt=None):
     pending = state["pending"]
     require(pending and not pending["claimed"], "nothing_ready")
     require(0 <= now - pending["at"] < 300 and slot(pending["at"]) == slot(now),
             "expired")
     pending["claimed"] = True
+    pending["claimed_at"] = now
+    if receipt:
+        pending["binding"] = fingerprint(compact(receipt))
     row(state, now)["status"] = "awaiting_receipt"
     save()  # Never re-emit if the caller dies between here and delivery.
     return pending["message"]
 
 
 def settle(state, save, key, delivered):
-    if delivered and state["last"] and state["last"]["key"] == key:
+    if delivered and key and state["last"] and state["last"]["key"] == key:
         return
     p = state["pending"]
     require(p and p["key"] == key and p["claimed"], "wrong_receipt")
     record = row(state, p["at"])
     if delivered:
         state.update(last={"at": p["at"], "key": key}, windows=p["windows"],
-                     asked=p["asked"], covered_until=p["covered_until"])
+                     asked=p["asked"], covered_until=p["covered_until"],
+                     deferred=p.get("deferred", {}), observed={})
         record["status"] = "delivered"
     else:
         record["failures"] += 1

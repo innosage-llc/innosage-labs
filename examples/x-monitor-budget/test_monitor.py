@@ -4,12 +4,15 @@ from email.utils import formatdate
 import io
 import json
 from pathlib import Path
+import ssl
 import tempfile
 import unittest
 from unittest.mock import Mock as Stub, patch
 from urllib.parse import parse_qs, urlsplit
 
 import monitor
+from native_review import Native, codex_review, decoded
+from sources import Public
 from decisions import Adapter, level
 from engine import Ledger, check_config, day, initial, locked, prepare, row, settle, take
 from sample import START, Fixture, Mock, config, embed, item, post, timeline
@@ -17,6 +20,28 @@ from sources import Stop, candidates, page, request, retry_after, verify, window
 import study
 
 A, B = "demo_alpha", "demo_beta"
+
+
+DEST = {"place": ":".join(("slack", "TTEST", "DTEST")), "app": "fixture", "automation": "demo"}
+
+
+def evidence(text, at=START):
+    capture = (at + 10) * 1000
+    run = {"automationId": DEST["automation"], "scheduledFor": at * 1000,
+           "status": "completed", "trigger": "scheduled",
+           "outputSnapshot": {"content": text, "capturedAt": capture, "truncated": False}}
+    stamp = f"{at+10}.459002"
+    msg = {"ref": f'{DEST["place"]}::{stamp}', "app": True, "author": DEST["app"],
+           "at": capture + 459, "text": text}
+    return run, msg
+
+
+def runs(*rs):
+    return {"result": {"runs": list(rs)}}
+
+
+def messages(*ms):
+    return {"result": {"target": {"ref": DEST["place"]}, "messages": list(ms)}}
 
 
 class Case(unittest.TestCase):
@@ -307,18 +332,45 @@ class Case(unittest.TestCase):
     def test_receipt_matches_only_top_level_same_destination_and_time(self):
         self.run_check()
         p = self.s["pending"]
-        text = take(self.s, self.save, self.now)
-        place = ":".join(("slack", "TTEST", "DTEST"))
-        receipt = {"place": place, "app": "fixture"}
-        m = {"ref": f"{place}:{self.now+10}.000001", "app": True, "author": "fixture", "text": text}
-        def result(*ms):
-            return {"result": {"target": {"ref": place}, "messages": list(ms)}}
-        monitor.confirmed(receipt, p, result(m))
-        for ms in [[], [m, m], [dict(m, app=False)], [dict(m, text="not sent")],
-                   [dict(m, ref=f'{m["ref"]}:{self.now+20}.000001')],
-                   [dict(m, ref=f"{place}:{self.now-100}.000001")]]:
-            with self.assertRaisesRegex(Stop, "awaiting_receipt"):
-                monitor.confirmed(receipt, p, result(*ms))
+        p["message"] = "**已核验**\n" + p["message"]
+        text = take(self.s, self.save, self.now, DEST)
+        r, m = evidence(text)
+        now = self.now + 900
+        stamp = m["ref"].split(":")[-1]
+        parent = dict(m, ref=f'{DEST["place"]}:{stamp}:{stamp}', text=text.replace("**", "*"))
+        thread = dict(m, ref=f'{DEST["place"]}:{START}.000001:{stamp}')
+        self.assertEqual(monitor.confirmed(DEST, p, runs(r), messages(m), now), 10459)
+        self.assertEqual(monitor.confirmed(DEST, p, runs(r), messages(parent, thread), now), 10459)
+        for ms in [[], [m, m], [m, parent], [m]+[thread]*5, [thread], [dict(m, app=False)], [dict(m, author="other")],
+                   [dict(m, text="not sent")], [dict(m, text=text.replace("status/", "status/1"))],
+                   [dict(m, ref=m["ref"].replace("DTEST", "DOTHER"))],
+                   [dict(m, thread_ts=f"{START}.000001")], [dict(m, at=m["at"]+10)],
+                   [dict(m, at=m["at"]-460)], [dict(m, at=m["at"]+60001)]]:
+            with self.assertRaises(Stop):
+                monitor.confirmed(DEST, p, runs(r), messages(*ms), now)
+        snap = r["outputSnapshot"]
+        for rs in [[], [r, r], [dict(r, status="failed")], [dict(r, trigger="manual")],
+                   [dict(r, scheduledFor=r["scheduledFor"]-900000)], [dict(r, occurrenceCount=2)],
+                   [dict(r, automationId="other")], [dict(r, outputSnapshot=None)],
+                   [dict(r, outputSnapshot=dict(snap, content="NO_REPLY"))],
+                   [dict(r, outputSnapshot=dict(snap, truncated=True))],
+                   [dict(r, outputSnapshot=dict(snap, capturedAt=snap["capturedAt"]+200000))]]:
+            with self.assertRaises(Stop):
+                monitor.confirmed(DEST, p, runs(*rs), messages(m), now)
+        with self.assertRaisesRegex(Stop, "destination_changed"):
+            monitor.confirmed(dict(DEST, app="other"), p, runs(r), messages(m), now)
+        self.c["receipt"] = DEST
+        with patch("monitor.orca_json", return_value=runs(dict(r, outputSnapshot=None))) as read:
+            for _ in range(2):
+                with self.assertRaises(Stop):
+                    monitor.readback(self.c, self.s, self.save, now)
+            self.assertEqual(read.call_count, 1)
+            self.assertIsNone(self.s["last"])
+        with patch("monitor.orca_json", side_effect=[runs(r), messages(m)]) as read:
+            monitor.readback(self.c, self.s, self.save, now + 900)
+            monitor.readback(self.c, self.s, self.save, now + 900)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(self.s["last"]["at"], START)
 
     def test_all_budget_dimensions_and_packet_ceiling(self):
         for scope in ("per_check", "per_day"):
@@ -460,8 +512,7 @@ class Case(unittest.TestCase):
             check_config(dict(c, accounts=[c["accounts"][0]] * 2))
 
     def test_real_cli_reopens_ledger_precheck_claim_and_readback(self):
-        place = ":".join(("slack", "TTEST", "DTEST"))
-        self.c["receipt"] = {"place": place, "app": "fixture"}
+        self.c["receipt"] = DEST
         def fake(host, path, timeout, *args):
             if host == "nitter.gq":
                 return self.api.timeline(path.split("/")[1], None)
@@ -492,11 +543,11 @@ class Case(unittest.TestCase):
             rc, text, err = invoke("take")
             self.assertEqual((rc, err), (0, ""))
             self.assertEqual(invoke("take")[0], 2)
-            message = {"app": True, "author": "fixture", "text": text, "ref": f"{place}:{START+10}.000004"}
-            receipt = {"result": {"messages": [message], "target": {"ref": place}}}
+            r, message = evidence(text)
             self.now += 900
             with patch("monitor.subprocess.run") as readback:
-                readback.return_value.stdout = json.dumps(receipt).encode()
+                readback.side_effect = [Stub(stdout=json.dumps(x).encode())
+                                        for x in (runs(r), messages(message))]
                 rc, text, err = invoke("relay")
                 self.assertEqual((rc, err), (0, ""))
                 self.assertIn("无新动态", text)
@@ -507,6 +558,219 @@ class Case(unittest.TestCase):
                 self.assertEqual(s["last"]["at"], START)
                 self.assertTrue(s["pending"]["claimed"])
                 self.assertEqual(row(s, self.now)["spent"]["requests"], 6)
+            r, message = evidence(text, self.now)
+            self.now += 900
+            self.c["allow_api"] = False
+            cfg.write_text(json.dumps(self.c))
+            with patch("monitor.orca_json", side_effect=[runs(r), messages(message)]):
+                rc, quiet, err = invoke("native")
+                self.assertEqual((rc, err), (0, ""))
+                self.assertIn("无新动态", quiet)
+                self.assertEqual(invoke("native"), (2, "NO_REPLY", ""))
+            self.assertEqual(len(self.mock.packets), 2)
+            with locked(state) as (s, _):
+                self.assertEqual(row(s, self.now)["spent"]["requests"], 4)
+                self.assertEqual(row(s, self.now)["spent"]["calls"], 0)
+                self.assertEqual(row(s, self.now - 900)["delivery_ms"], 10459)
+            self.now += 900
+            with patch("monitor.orca_json", return_value=runs(r)):
+                self.assertEqual(invoke("native"), (2, "NO_REPLY", ""))
+            with locked(state) as (s, _):
+                self.assertEqual(s["last"]["at"], self.now - 1800)
+                self.assertTrue(s["pending"]["claimed"])
+                self.assertTrue(row(s, self.now)["gap"])
+
+    def native(self, run=None):
+        self.c.update(allow_api=False, allow_native_review=True)
+        adapter = Native(Ledger(self.c, self.s, self.save, self.now), run or self.review)
+        return prepare(self.c, self.s, self.save, self.now, self.api, adapter, native=True)
+
+    def review(self, payload):
+        self.assertLessEqual(len(payload), 3600)
+        item = json.loads(payload.split(b"\n", 1)[1])
+        self.assertEqual(set(item), {"topic", "author", "covered", "direct"})
+        self.assertNotIn("html", str(item))
+        self.assertTrue(self.saved[-1]["days"][day(self.now)][str(self.now//900)]["review_blocked"])
+        answer = {"kind": "rollout", "pick": 0 if item["direct"] else -1,
+                  "zh": "也包括团队吗？", "why": "question"}
+        return json.dumps(answer), (10187, 0, 27)
+
+    def test_native_no_api_quiet_even_at_limit_and_signal_waits(self):
+        self.c["per_day"].update(calls=0, astra=0, input=0, output=0)
+        run = Stub(side_effect=self.review)
+        self.native(run)
+        self.send()
+        self.now += 900
+        self.assertEqual(self.native(run)["status"], "unchanged")
+        self.assertIn("无新动态", self.send())
+        self.now += 900
+        self.signal("A different theme", 1600)
+        self.assertEqual(self.native(run)["status"], "unrelated")
+        self.send()
+        self.now += 900
+        p = self.signal()
+        self.assertEqual(self.native(run)["status"], "deferred")
+        self.assertFalse(self.s.get("deferred"))
+        self.assertIn("待复核", self.send())
+        self.assertIn(p.link, self.s["deferred"])
+        self.now += 900
+        self.assertEqual(self.native(run)["status"], "deferred")
+        self.assertNotIn("无新动态", self.send())
+        self.assertFalse(run.called)
+        self.c["per_day"] = config()["per_day"]
+        self.now = START + 86400
+        self.s = json.loads(json.dumps(self.s))
+        with patch.object(self.api, "fx", wraps=self.api.fx) as fx:
+            self.assertEqual(self.native(run)["status"], "update")
+            self.assertEqual(fx.call_count, 2)
+        self.assertIn("采用", self.send())
+        self.assertFalse(self.s["deferred"])
+        self.now += 900
+        self.assertEqual(self.native(run)["status"], "unchanged")
+        self.assertNotIn("采用", self.send())
+        self.assertEqual(run.call_count, 1)
+
+    def test_native_one_review_per_slot_recheck_before_retry_and_oversize(self):
+        self.base()
+        self.signal("Quota " + "x"*1400, 2000)
+        p = self.signal(seconds=2100)
+        q = self.signal()
+        run = Stub(side_effect=self.review)
+        self.assertEqual(self.native(run)["deferred"], 2)
+        self.assertIn("采用", self.send())
+        self.assertIn(p.link, self.s["asked"])
+        self.assertNotIn(q.link, self.s["asked"])
+        self.now += 900
+        self.api.posts[A][0] = post(A, "Altered reset", 2200)
+        with self.assertRaisesRegex(Stop, "deferred_conflict"):
+            self.native(run)
+        self.assertEqual(run.call_count, 1)
+        self.api.posts[A][0] = q
+        self.assertEqual(self.native(run)["deferred"], 1)
+        self.assertNotIn("采用", self.send())
+        self.assertEqual(run.call_count, 2)
+
+    def test_native_overrun_or_uncertain_usage_pauses_reviews_only(self):
+        for lost in (True, False):
+            self.setUp()
+            self.base()
+            self.signal()
+
+            def overrun(payload):
+                if lost:
+                    raise TimeoutError()
+                return self.review(payload)[0], (20000, 0, 300)
+
+            run = Stub(side_effect=overrun)
+            if lost:
+                with self.assertRaisesRegex(Stop, "incomplete"):
+                    self.native(run)
+                self.assertIsNone(self.s["pending"])
+                self.s = self.saved[-1]
+                self.assertEqual(self.native(run)["status"], "deferred")
+            else:
+                self.assertEqual(self.native(run)["status"], "update")
+            record = row(self.s, self.now)
+            self.assertEqual(record["spent"]["input"], 16000)
+            self.assertTrue(record["review_blocked"])
+            self.send()
+            self.now += 900
+            self.signal(seconds=3100)
+            self.assertEqual(self.native(run)["status"], "deferred")
+            self.assertEqual(run.call_count, 1)
+
+    def test_codex_subscription_boundary_and_unknown_events(self):
+        events = [{"type": "thread.started"}, {"type": "turn.started"},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": "{}"}},
+                  {"type": "turn.completed", "usage": {"input_tokens": 20,
+                   "cached_input_tokens": 1, "output_tokens": 3}}]
+        self.assertEqual(decoded(events), ("{}", (20, 1, 3)))
+        for extra in ({"type": "error"}, {"type": "turn.started"}, {"type": "item.started"},
+                      {"type": "item.completed", "item": {"type": "command_execution"}}):
+            with self.assertRaises(Stop):
+                decoded(events[:2]+[extra]+events[2:])
+        with self.assertRaises(Stop):
+            decoded(events[:-1])
+
+        def fake(cmd, cwd, env, prompt, timeout):
+            self.assertEqual(cmd[2:4], ["--model", "gpt-6.3-astra"])
+            for flag in ("--ignore-user-config", "--ephemeral", "read-only", "web_search=disabled",
+                         "model_reasoning_effort=low", "memories", "apps", "shell_tool", "plugins"):
+                self.assertIn(flag, cmd)
+            self.assertFalse(set(env) - {"HOME", "PATH", "CODEX_HOME", "LANG"})
+            self.assertEqual(prompt, b"synthetic")
+            self.assertEqual(len(list(Path(cwd).iterdir())), 1)
+            yield from events
+
+        with patch("native_review.subprocess.run") as login, patch("native_review.exchange", fake):
+            login.return_value = Stub(returncode=0, stdout=b"other")
+            with self.assertRaisesRegex(Stop, "subscription_unavailable"):
+                codex_review(b"synthetic")
+            login.return_value.stdout = b"Logged in using ChatGPT"
+            self.assertEqual(codex_review(b"synthetic")[1], (20, 1, 3))
+
+    def test_one_transient_https_retry_no_tls_downgrade(self):
+        tick = Stub()
+        api = Public(tick)
+        with patch("sources.request", side_effect=[ssl.SSLEOFError(), "ok", TimeoutError()]) as get:
+            self.assertEqual(api.timeline(A, None), "ok")
+            with self.assertRaisesRegex(Stop, "transport_error"):
+                api.timeline(B, None)
+            self.assertEqual((get.call_count, tick.call_count), (3, 3))
+            self.assertEqual(get.call_args_list[0], get.call_args_list[1])
+        for failure in (ssl.SSLCertVerificationError(), Stop("rate_limited", START+900)):
+            with patch("sources.request", side_effect=failure) as get, self.assertRaises(Stop):
+                try:
+                    Public(tick).timeline(A, None)
+                finally:
+                    self.assertEqual(get.call_count, 1)
+
+    def test_regression_and_transport_gap_keep_entire_missed_window(self):
+        self.base()
+        anchor = self.api.posts[A][0]
+        self.api.posts[A] = [post(A, "old", -30000)]
+        with self.assertRaisesRegex(Stop, "stale_timeline"):
+            self.native()
+        self.assertEqual(self.s["last"]["at"], START)
+        self.api.posts[A] = [anchor]
+        p = self.signal()
+        self.now += 900
+        saved = self.api.timeline
+        def broken(h, cursor):
+            if h == B:
+                raise ssl.SSLEOFError()
+            return saved(h, cursor)
+        with patch.object(self.api, "timeline", broken), self.assertRaisesRegex(Stop, "incomplete"):
+            self.native()
+        self.assertTrue(row(self.s, self.now)["gap"])
+        self.assertIn(p.id, self.saved[-1]["observed"][A])
+        self.s = self.saved[-1]
+        self.now += 20000
+        self.api.posts[A].remove(p)
+        with self.assertRaisesRegex(Stop, "unresolved_gap"):
+            self.native()
+        self.assertEqual(self.s["last"]["at"], START)
+        self.api.posts[A].insert(0, p)
+        self.signal("One more post", 4200)
+        self.assertEqual(self.native()["new"], 2)
+        self.assertIn(p.link, self.send())
+        self.assertEqual(self.s["observed"], {})
+
+    def test_acknowledged_seed_seen_is_scoped_and_missing_ids_still_surface(self):
+        p = post(A, "Quota reset is live", -150)
+        self.api.posts[A].append(p)
+        latest = {h: ps[0].link for h, ps in self.api.posts.items()}
+        seed = {"latest": latest, "at": START, "seen": {A: [p.link]}, "handled": []}
+        self.s = initial(self.c, START, seed)
+        with self.assertRaisesRegex(Stop, "already_delivered"):
+            self.native()
+        self.now += 900
+        self.assertEqual(self.native()["status"], "unchanged")
+        with self.assertRaises(Stop):
+            initial(self.c, START, dict(seed, seen={B: [p.link]}))
+        self.s = initial(self.c, START, dict(seed, seen={}))
+        self.now += 1800
+        self.assertEqual(self.native()["new"], 1)
 
     def test_full_and_capped_replays(self):
         full, short = study.replay(), study.replay(300)
@@ -514,6 +778,14 @@ class Case(unittest.TestCase):
                          (96, 1, 0))
         self.assertLessEqual(short["estimated_input"], 300)
         self.assertEqual((short["budget_exhausted"], short["missed_signals"]), (93, 1))
+
+    def test_native_practical_and_tiny_budget_same_four_events(self):
+        for budget, expected in ((64000, 4), (16000, 1), (300, 0)):
+            sim = study.replay(budget, native=True)
+            self.assertEqual((sim["delivered"], sim["missed_signals"]), (96, 0))
+            self.assertEqual((sim["astra_attempts"], sim["reviewed"]), (expected, expected))
+            self.assertEqual(sim["queued"], 4 - expected)
+            self.assertEqual(bool(sim["warning_slots"]), expected < 4)
 
     def test_host_measurement_and_unmeasured_slots(self):
         rows = [dict(zip(study.HEADER, map(str, (i, 200, 100, 10, 0, 700, 0, 0)))) for i in range(96)]
