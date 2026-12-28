@@ -270,7 +270,7 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
       w.counts.other = 1;
       w.items.push({ id: 'clip', kind: 'video_unverified', path: 'clip.mp4', video_metadata: { has_video_stream: true } });
       w.extras = { video_unverified: ['clip'] };
-      w.can_assign = true;
+      w.can_assign = state === 'separate';
       w.assignable = { clip: w.events[0].day };
       w.clip_reasons = w.clip_holds = { clip: state === 'clip' ? '检查归属' : '已选择保持独立' };
     } else if (state === 'unplayable') {

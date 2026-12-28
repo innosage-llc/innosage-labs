@@ -557,13 +557,14 @@ def build(data, view):
         ))
     results.sort(key=lambda r: (r['day'], r['daily'], r['start']))
     holds = verified_holds(plan, eligible, media) if curated else None
+    rechecked = holds is not None and plan.get('rechecked') is True
     linked_ids = {s['short_id'] for e in results for s in e['scenes'] if 'short_id' in s}
     independent = sum(e['videos'] for e in results)
     unresolved = set(extras.get('video_unverified', [])) - linked_ids
     # A photo cleanup can invalidate grouping without changing the clip.
     # Recover only this display choice by ID and content, never stale links
     # or permissions to edit the plan.
-    saved = plan.get('unmatched')
+    saved = plan.get('unmatched') if plan.get('rechecked') is True else None
     separate = {
         row['id'] for row in (saved if isinstance(saved, list) else [])
         if isinstance(row, dict) and row.get('reason') == KEPT_SEPARATE
@@ -585,8 +586,9 @@ def build(data, view):
             else:
                 reasons[key] = choice or fallback
     grouped = independent + len(linked_ids)
-    # Pending counts unlinked clips, including those deliberately kept separate.
-    awaiting = unresolved.intersection(eligible) - separate - playback_unknown
+    # Pending counts unlinked clips. A validated second pass can deliberately
+    # leave a clip unlinked for any reviewed reason.
+    awaiting = set() if rechecked else unresolved.intersection(eligible) - separate - playback_unknown
     coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved),
                     awaiting_confirmation=len(awaiting) if data.get('status') in vr.EDITABLE else 0,
                     playback_unknown=len(playback_unknown))
@@ -601,7 +603,7 @@ def build(data, view):
     return dict(
         grouping=dict(editable=editable, curated=curated, undo=bool(editable and plan.get('undo')),
                       corrections=correction_counts(plan) if curated else {}),
-        can_assign=holds is not None and plan.get('rechecked') is True,
+        can_assign=rechecked,
         events=results, media=media, extras=extras, inventory=inventory, curated=curated,
         clip_holds=holds or {}, clip_reasons=reasons, coverage=coverage,
         duplicates=dupes, gps=gps_info,
