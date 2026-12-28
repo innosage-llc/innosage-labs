@@ -15,6 +15,8 @@ import zipfile
 
 from PIL import Image
 
+from scripts import hosted_release
+
 
 from scripts.first_build import Hold, first_build_audience, instant, require, verify_approval, verify_upload_record
 
@@ -61,6 +63,8 @@ def check(proof, phase, history=(), *, now=None):
             require(proof[field] is False, field)
         require(date.fromisoformat(proof["expires"]) > datetime.now(timezone.utc).date(), "expiration")
         require(proof["distribution"] == "app-store-connect", "method")
+        if "hostedOrigin" in expected:
+            hosted_release.fields(proof, now)
         if "testerAccounts" in expected:
             first_build_audience(proof, phase, history, now)
             return
@@ -187,6 +191,7 @@ def inspect_app(app, values, artwork):
     require(public_signer_digest(app) == values["cloudDistributionCert"],
             "approved existing cloud distribution certificate")
     info = plistlib.loads((app / "Info.plist").read_bytes())
+    hosted_release.app_origin(info, values)
     signed = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", app))
     profile = plistlib.loads(run("security", "cms", "-D", "-i", app / "embedded.mobileprovision"))
     team, identifier = values["team"], values["bundle"]
@@ -244,10 +249,14 @@ def main():
     parser.add_argument("--upload-receipt", type=Path)
     parser.add_argument("--upload-record", type=Path)
     parser.add_argument("--prior-proof", action="append", type=Path, default=[])
+    for hosted in ("deployment", "inventory", "live-proof", "current-inventory"):
+        parser.add_argument("--hosted-" + hosted, type=Path)
     args = parser.parse_args()
     try:
         proof = json.loads(private_bytes(args.proof))
         require(len(args.prior_proof) <= 2, "unexpected prior proofs")
+        if args.phase != "preflight":
+            require("hostedOrigin" in proof["approved"], "hosted-first trial evidence required")
         if args.phase != "preflight" and "testerAccounts" in proof["approved"]:
             approval = private_bytes(args.audience_approval)
             require(hashlib.sha256(approval).hexdigest() == proof["approved"]["audienceApprovalSHA256"],
@@ -268,14 +277,21 @@ def main():
         require(proof.get("priorProofSHA256", []) == hashes, "proof chain")
         # Historical phases must pass their own full release checks at the time observed.
         for i, prior in enumerate(history):
-            check(prior, ("upload", "assignment")[i], history[:i],
-                  now=instant(prior["inventory"]["observedAt"]))
+            now = max(instant(prior["inventory"]["observedAt"]), instant(prior["hostedObservedAt"]))
+            check(prior, ("upload", "assignment")[i], history[:i], now=now)
         check(proof, args.phase, history)
+        hosted_paths = (args.hosted_deployment, args.hosted_inventory, args.hosted_live_proof, args.hosted_current_inventory)
+        if args.phase != "preflight":
+            hosted_release.verify(proof, args.phase, *(private_bytes(path) for path in hosted_paths))
+        else:
+            require(not any(hosted_paths), "unexpected hosted release evidence")
         if history:
             receipt, record = private_bytes(args.upload_receipt), private_bytes(args.upload_record)
             require(receipt.strip() and hashlib.sha256(record).hexdigest() == proof["uploadRecordSHA256"],
                     "nonempty private Apple receipt and original upload record")
-            verify_upload_record(json.loads(record), proof, history, hashlib.sha256(receipt).hexdigest())
+            upload_record = json.loads(record)
+            verify_upload_record(upload_record, proof, history, hashlib.sha256(receipt).hexdigest())
+            hosted_release.action_timing(upload_record, proof, history)
         if args.phase == "preflight":
             print("Read-only inventory consistent. No approval, registration or global availability implied.")
             return

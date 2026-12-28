@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from scripts.release import Hold, check, main
 from test_distribution import candidate
+from test_hosted_release import candidate as hosted_candidate
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 ROSTER = ["acct-owner", "acct-a", "acct-b"]
@@ -156,17 +157,34 @@ class FirstBuild(unittest.TestCase):
                           receiptAppleBuildId=None)
             upload_record = save("upload-result", result)
             opts = root/"options"; opts.write_bytes(plistlib.dumps({}))
+            _, hosted_deployment, hosted_inventory, hosted_live = hosted_candidate(ROSTER)
+            hosted_files = [save("hosted-deployment", hosted_deployment),
+                            save("hosted-inventory", hosted_inventory),
+                            save("hosted-live", hosted_live)]
+            hosted_fields = dict(hostedOrigin=hosted_deployment["origin"],
+                                 hostedDeploymentSHA256=sha(hosted_files[0]),
+                                 hostedInventorySHA256=sha(hosted_files[1]),
+                                 hostedSyntheticProofSHA256=sha(hosted_files[2]))
             trail = []
             def invoke(i, file):
                 args = ["release", STAGES[i], "--proof", str(file), "--audience-approval", str(consent),
                         "--app","synthetic.app","--ipa","synthetic.ipa","--artwork","icon","--export-options",str(opts)]
+                for option, path in zip(("deployment", "inventory", "live-proof", "current-inventory"),
+                                        hosted_files + [hosted_files[1]]):
+                    args.extend(["--hosted-" + option, str(path)])
                 if i:
                     args.extend(["--upload-receipt", str(receipt), "--upload-record", str(upload_record)])
                 for prior in trail[:i]:
                     args.extend(["--prior-proof", str(prior)])
                 with patch.object(sys,"argv",args), patch("scripts.release.inspect_app"), patch("scripts.release.verify_export"):
                     main()
+            with self.assertRaises(SystemExit):
+                invoke(0, save("unconfigured", rows[0]))
             for i, row in enumerate(rows):
+                row["approved"].update(hosted_fields)
+                row["observed"].update(hosted_fields)
+                row.update(hostedCurrentVerified=True, hostedCurrentInventorySHA256=sha(hosted_files[1]),
+                           hostedObservedAt=row["inventory"]["observedAt"])
                 row["observed"]["audienceApprovalSHA256"] = row["approved"]["audienceApprovalSHA256"] = sha(consent)
                 if i:
                     row["uploadReceiptSHA256"] = sha(receipt)
@@ -174,7 +192,7 @@ class FirstBuild(unittest.TestCase):
                 row["priorProofSHA256"] = list(map(sha, trail))
                 proof = save(str(i), row)
                 invoke(i, proof); trail.append(proof)
-            for path in (consent, receipt, upload_record, trail[0]):
+            for path in (consent, receipt, upload_record, trail[0], *hosted_files):
                 raw = path.read_bytes()
                 path.write_bytes(raw + b" ")
                 with self.assertRaises(SystemExit):

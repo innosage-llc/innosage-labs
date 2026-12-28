@@ -265,7 +265,8 @@ def main():
     require(TOKEN.fullmatch(code), "invalid synthetic invite")
     revision = source_revision()
     approval, deployment = private_bytes(a.approval), private_bytes(a.deployment)
-    authorize(approval, deployment, private_bytes(a.inventory), private_bytes(a.gateway_readback),
+    inventory, gateway_readback = private_bytes(a.inventory), private_bytes(a.gateway_readback)
+    authorize(approval, deployment, inventory, gateway_readback,
               revision, digest(code.encode("ascii")))
     verify_current_main(revision)
     # Exclusive durable receipt records the attempted claim so a lost result
@@ -283,7 +284,9 @@ def main():
             with tempfile.TemporaryDirectory() as tmp:
                 report = run_probe(client, Path(tmp)/"synthetic")
                 d = json.loads(deployment)
+                g = json.loads(gateway_readback)
                 report.update(origin=ORIGIN, revision=revision, gatewayInstance=d["gatewayInstance"],
+                              imageDigest=g["imageDigest"], workerBindingSHA256=d["workerBindingSHA256"],
                               syntheticSlot=d["syntheticSlot"], deploymentSHA256=digest(deployment),
                               ownerApprovalSHA256=digest(approval))
         finally:
