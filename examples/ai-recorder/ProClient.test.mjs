@@ -19,8 +19,9 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
         if (attempts.has(digest)) return false;
         attempts.set(digest, 'ready');
       }
+      if (action.startsWith('denied-')) return attempts.get(digest) === action.replace('denied-', 'deny-');
       if (attempts.get(digest) !== 'ready') return false;
-      if (action === 'claim') attempts.set(digest, 'spent');
+      if (action === 'claim' || action.startsWith('deny-')) attempts.set(digest, action);
       return true;
     },
     setItemAsync: async (key, value) => { values.set(key, value); },
@@ -193,7 +194,7 @@ test('Android requires durable operation and latest control before dispatch, inc
     const commits = [];
     f.store.confirmSpeakerState = async keys => {
       const phase = ['operation', 'reservation', 'rotation'][f.state.reservations];
-      assert.deepEqual(keys, phase === 'operation' ? [pointer, permit] : [pointer, permit, receipt]);
+      assert.deepEqual(keys, phase === 'operation' ? [pointer, permit] : [pointer, receipt]);
       assert.ok(keys.every(k => f.values.has(k)));
       if (phase === 'rotation' && fault === 'rotation threw') throw new Error('disk unavailable');
       if (phase === fault) return false;
@@ -248,6 +249,65 @@ test('no-speech cleanup stays pending on missing control and finishes once the o
   assert.equal(await screen().readNoSpeech(f.operation), 'cleaned');
   assert.deepEqual([f.state.cleanup, f.state.reservations, f.state.uploads], [1, 1, 0]);
 });
+
+for (const version of [67, 68]) {
+  test('v' + version + ' requires durable no-speech before cleanup and a checked cancellation before unlock', async () => {
+    const f = await readySpeaker();
+    const operationKey = 'transcription.' + entry;
+    if (version === 67) {
+      delete f.operation.uploadKeyDigest;
+      f.values.set(operationKey, JSON.stringify(f.operation));
+      f.change({uploadKeyDigest:undefined});
+    }
+    const src = readFileSync(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+    const handlers = src.slice(src.indexOf('async function readNoSpeech('), src.indexOf('async function request('));
+    let cleaned = 0, published = 0;
+    const deps = {android:true, operationKey, recording:{name:entry, exists:true}, SecureStore:f.store,
+      assertRecordingAvailable(){}, canAccessRecording:()=>true, requireOriginalProSession:()=>true, proNoSpeechKey,
+      restoreLifetime:{current:new AbortController()}, assertSavedProBinding:async()=>{}, service:'staging',
+      setHandoffSnapshot(){}, snapshotHandoff(){}, setMessage(){}, NoTranscribedSpeech,
+      persistResult:async job=>{ published++; return job; }, setCleanupRetryNeeded(){},
+      clientForOperation:()=>({cleanup:async()=>{cleaned++;}})};
+    const screen = () => new Function(...Object.keys(deps), stripTypeScriptTypes(handlers) +
+      ';return {readNoSpeech,finishObservation};')(...Object.values(deps));
+    const pending = proNoSpeechKey(entry, f.operation.id, 'pending');
+    const proof = f.key + '.confirmed-stop';
+    const disk = new Map(f.values);
+    let allow = false;
+    f.store.confirmSpeakerState = async keys => {
+      if (!allow || !keys.every(k => f.values.has(k))) return false;
+      for (const key of keys) disk.set(key, f.values.get(key));
+      return true;
+    };
+    const observe = () => screen().finishObservation({state:'NO_SPEECH'}, undefined, f.operation);
+    await assert.rejects(observe());
+    await assert.rejects(screen().readNoSpeech(f.operation));
+    assert.deepEqual([cleaned,published,disk.has(pending)], [0,0,false]);
+    f.values.delete(pending);
+    assert.equal(await screen().readNoSpeech(f.operation), undefined);
+    allow = true;
+    await observe();
+    assert.deepEqual([cleaned,published,disk.get(pending)], [1,1,'1']);
+    // Discard anything saved after the pending outcome, including a cleanup acknowledgment.
+    f.values.delete(proNoSpeechKey(entry, f.operation.id, 'cleaned'));
+    assert.equal(await screen().readNoSpeech(f.operation), 'pending');
+
+    allow = false;
+    f.state.phase = 'QUEUED';
+    f.state.failureCode = 'edge_submit_uncertain';
+    await assert.rejects(f.client.stopUnconfirmedSpeakerHandoff(f.operation, entry, new AbortController().signal));
+    await assert.rejects(f.status());
+    assert.equal(disk.has(proof), false);
+    f.values.delete(proof);
+    allow = true;
+    assert.deepEqual(await restart(f).read(f.operation, entry), {state:'CANCELLED'});
+    assert.equal(disk.get(proof), f.operation.accountScope);
+    f.change({controlExpiresAt:1});
+    const before = f.calls.length;
+    assert.deepEqual(await restart(f).read(f.operation, entry), {state:'CANCELLED'});
+    assert.deepEqual([f.calls.length,f.state.stops,f.state.uploads], [before,1,0]);
+  });
+}
 
 test('speaker cleanup needs CLEANED or a bound checked receipt and never renews permission', async () => {
   for (const fault of ['missing', 'foreign proof', 'wrong worker', 'expired', 'forbidden', 'pending',
@@ -329,11 +389,17 @@ for (const path of ['new', 'resume', 'expired']) {
         cancel.signal, undefined, path === 'new' ? {key:'synthetic-pro-key'} : undefined));
       f.store.setItemAsync = write;
       if (loss === 'cache rollback') f.values.set(id, old);
-      assert.equal(f.values.get(id), old);
       const reopened = restart(f);
       const setup = () => reopened.resumeSetup(f.operation, entry, new AbortController().signal);
       const check = () => reopened.readExistingOperation(f.operation, entry);
       await assert.rejects(setup());
+      if (loss === 'unmount') {
+        assert.equal(JSON.parse(f.values.get(id)).controlCapability, f.state.control);
+        assert.equal((await check()).state, 'RESERVED');
+        assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2,1,0]);
+        return;
+      }
+      assert.equal(f.values.get(id), old);
       for (let i=0; i<2; i++)
         await assert.rejects(check(), e => e instanceof MissingSpeakerSession && e.code === 'recovery_authorization');
       assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2,1,0]);
@@ -374,11 +440,88 @@ test('reconnect binds the rejected receipt, refuses concurrent changes and prese
       assert.equal((await restart(f).read(f.operation,entry)).state,'COMPLETED');
       await restart(f).cleanup(f.operation,entry);
       assert.equal(f.state.cleanup, 1);
+    } else if (scenario === 'changed key') {
+      assert.deepEqual(await f.setup(), { state:'RESERVED', uploadBlocked:true });
+      assert.equal(JSON.parse(f.values.get(f.key)).controlCapability, f.state.control);
     } else {
       await assert.rejects(f.setup());
       assert.equal(f.values.get(f.key), scenario === 'changed receipt' ? replacement : before);
     }
     assert.equal(f.state.reservations, scenario === 'valid again' ? 1 : 2);
+    f.zero();
+  }
+});
+
+test('a parsed rotation survives Back or key replacement without authorizing audio', async () => {
+  for (const change of ['Back', 'removed', 'same account', 'other account', 'spent', 'changed operation',
+    'confirmed-stop', 'confirmed-cleanup', 'no-speech-pending', 'no-speech-cleaned']) {
+    const f = await readySpeaker();
+    const lifetime = new AbortController();
+    f.state.rotate = true;
+    f.state.control = 'rejected'.repeat(4);
+    await assert.rejects(f.status(), MissingSpeakerSession);
+    const read = f.store.getItemAsync;
+    const pointer = 'transcription.' + entry;
+    let parsed = false;
+    const http = f.client.http;
+    f.client.http = async (...args) => {
+      const response = await http(...args);
+      if (args[0].endsWith('/reserve')) {
+        const json = response.json.bind(response);
+        response.json = async () => { const value = await json(); parsed = true; return value; };
+      }
+      return response;
+    };
+    let interrupted = false;
+    f.store.getItemAsync = async key => {
+      if (parsed && !interrupted) {
+        interrupted = true;
+        if (change === 'Back') lifetime.abort();
+        if (change === 'removed') f.values.delete(f.profile);
+        if (change.endsWith('account')) f.values.set(f.profile, JSON.stringify({
+          key:'replacement', accountScope:change === 'other account' ? 'd'.repeat(64) : f.state.scope,
+        }));
+        if (change === 'spent') await f.store.speakerAttempt(keyDigest(f.operation.id), 'claim');
+        if (change.startsWith('confirmed-') || change.startsWith('no-speech-')) f.values.set(f.key + '.' + change, '1');
+        if (change === 'changed operation') f.values.set(pointer, JSON.stringify({...f.operation, id:'newer'}));
+      }
+      return read(key);
+    };
+    const reconnect = f.client.resumeSetup(f.operation, entry, lifetime.signal);
+    const superseded = change === 'changed operation' || change.startsWith('confirmed-') || change.startsWith('no-speech-');
+    if (change === 'Back' || superseded) await assert.rejects(reconnect);
+    else assert.deepEqual(await reconnect, {state:'RESERVED', uploadBlocked:true});
+    assert.ok(interrupted);
+    assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2, 1, 0]);
+    if (superseded) {
+      assert.deepEqual(JSON.parse(f.values.get(f.key)), f.receipt);
+      continue;
+    }
+    assert.equal(JSON.parse(f.values.get(f.key)).controlCapability, f.state.control);
+    const reopened = restart(f);
+    assert.equal((await reopened.read(f.operation, entry)).state, 'RESERVED');
+    f.state.phase = 'COMPLETED';
+    assert.match((await reopened.read(f.operation, entry)).transcript, /Synthetic original/);
+    await reopened.cleanup(f.operation, entry);
+    assert.deepEqual([f.state.reservations, f.state.cleanup, f.state.uploads], [2, 1, 0]);
+  }
+});
+
+test('missing and synchronous Android bridge failures leave verified status visible', async () => {
+  const source = readFileSync(new URL('./credentialStore.android.ts', import.meta.url), 'utf8');
+  const body = stripTypeScriptTypes(source.slice(source.indexOf('export async function')).replaceAll('export ', ''));
+  for (const resolve of [() => { throw new Error('missing module'); }, () => ({}),
+    () => ({ speakerAttempt() { throw new Error('invoke'); }, confirmSpeakerState() { throw new Error('invoke'); } })]) {
+    const bridge = new Function('requireNativeModule', body + ';return {speakerAttempt,confirmSpeakerState};')(resolve);
+    await assert.rejects(bridge.speakerAttempt('a'.repeat(64), 'check'));
+    await assert.rejects(bridge.confirmSpeakerState(['transcription.' + entry]));
+    const f = await readySpeaker();
+    Object.assign(f.store, bridge);
+    assert.deepEqual(await f.status(), { state:'RESERVED', uploadBlocked:true });
+    await assert.rejects(f.upload());
+    f.store.speakerAttempt = () => { throw new Error('synchronous failure'); };
+    assert.deepEqual(await f.status(), { state:'RESERVED', uploadBlocked:true });
+    assert.equal(f.state.reservations, 1);
     f.zero();
   }
 });
@@ -451,6 +594,57 @@ test('first setup identity or reserve may classify an authorization refusal befo
     await assert.rejects(restart(f).resumeSetup(f.operation, entry, new AbortController().signal));
     assert.equal(f.state.uploads, 0);
     assert.equal(f.values.has('pro.session.' + entry + '.' + f.operation.id), false);
+  }
+});
+
+test('a typed retirement survives loss of the native reply and screen marker before reopen', async () => {
+  const source = readFileSync(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('async function restore() {'), source.indexOf('\n    void restore().catch'));
+  for (const reason of ['speaker', 'authorization']) for (const loss of ['reply', 'write', 'checkpoint']) {
+    const f = fixture(false, true);
+    f.operation.identifySpeakers = true;
+    f.file.size = f.operation.sourceBytes = 1_000_000;
+    await f.client.configure('synthetic-pro-key');
+    if (reason === 'speaker') f.state.denySpeakers = true;
+    else f.state.reject = {endpoint:'reserve', code:403};
+    const attempt = f.store.speakerAttempt;
+    f.store.speakerAttempt = async (digest, action) => {
+      const result = await attempt(digest, action);
+      if (loss === 'reply' && action === 'deny-' + reason) throw new Error('Lost native response');
+      return result;
+    };
+    await assert.rejects(initialSpeaker(f, async () => assert.fail('hash')),
+      {code:reason === 'speaker' ? 'speaker_unavailable' : 'first_reservation_denied'});
+    const operationKey = 'transcription.' + entry;
+    const durable = f.values.get(operationKey);
+    const calls = f.calls.length;
+    for (const key of f.values.keys()) if (key.startsWith('recorder.pro.')) f.values.set(key, '{');
+    f.store.confirmSpeakerState = async () => false;
+    for (const cold of [false, true]) {
+      const marker = reason === 'speaker' ? 'speakerDeniedBeforeUpload' : 'authorizationDeniedBeforeUpload';
+      f.values.set(operationKey, !cold && loss === 'checkpoint'
+        ? JSON.stringify({...f.operation, [marker]:true}) : durable);
+      const client = cold ? restart(f) : f.client;
+      const restored = {};
+      const deps = {
+        active:true, android:true, canAccessRecording:()=>true, committedResult:async()=>undefined,
+        readSavedTranscriptEdit:async()=>({}), operationKey, recording:{name:entry}, SecureStore:f.store,
+        publicStore:false, stagingInterviewBridge:false, supportsPro:true, serviceForWorker:()=>'staging',
+        clientForService:()=>client, readNoSpeech:async()=>undefined, assertServiceAllowed(){},
+        setIdentifySpeakers(){}, setOperation(){}, setPaidOperation(){}, setFreeOperation(){}, setUsePro(){},
+        setService(){}, setMessage(){}, setProUploadBinding(){}, setProAvailable(){},
+        setStatusUnknown(value){restored.unknown=value;}, setJob(job){restored.state=job.state;},
+        setProDenied(value){restored.free=value;}, setServiceReady(value){restored.ready=value;},
+      };
+      await new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(body) + ')()')(...Object.values(deps));
+      assert.equal(restored.state, 'FAILED');
+      assert.equal(restored.unknown, false);
+      assert.equal(!!restored.free && restored.ready, reason === 'authorization');
+      assert.equal(await client.savedRefusal({...f.operation,sourceBytes:1}, entry), undefined);
+      await assert.rejects(client.resumeSetup(f.operation, entry, new AbortController().signal));
+    }
+    assert.equal(f.calls.length, calls);
+    assert.equal(f.state.uploads, 0);
   }
 });
 
@@ -590,7 +784,8 @@ for (const failure of ['read failure', 'malformed JSON', 'invalid profile']) {
         readNoSpeech: async () => ['pending', 'cleaned'].includes(marker) ? marker : undefined,
         cleanupNoSpeech(paid, signal) { assert.equal(paid.id, f.operation.id); assert.ok(!signal.aborted); restored.cleanups++; },
         setIdentifySpeakers() {}, setOperation() {}, setPaidOperation() {}, setFreeOperation() {}, setUsePro() {},
-        setService() {}, setProDenied(value) { restored.denied = value; }, setMessage(value) { restored.message = value; },
+        setService() {}, setStatusUnknown(value) { assert.equal(value, false); },
+        setProDenied(value) { restored.denied = value; }, setMessage(value) { restored.message = value; },
         setServiceReady(value) { restored.ready = value; }, setJob(job) { restored.job = job.state; },
         setProAvailable(value) { assert.equal(value, false); }, setProUploadBinding(value) { assert.equal(value, undefined); },
       };

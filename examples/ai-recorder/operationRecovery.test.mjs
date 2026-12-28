@@ -230,7 +230,7 @@ test('opening Transcript reads local state and does not activate a guest', async
       clientForService: () => ({ profile: async () => undefined }), publicStore: false, stagingInterviewBridge: false, supportsPro: true,
       setService: service => services.push(service),
       setIdentifySpeakers() {}, setOperation() {}, setPaidOperation() {}, setFreeOperation() {},
-      setUsePro() {}, setProAvailable: value => { hasProProfile = value; }, setServiceReady() {},
+      setUsePro() {}, setProAvailable: value => { hasProProfile = value; }, setServiceReady() {}, setStatusUnknown() {},
       setJob: job => { restored.job = job; },
       setProDenied: value => { restored.proDenied = value; },
       setMessage() {},
@@ -507,7 +507,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
         if (stage.startsWith('speaker-')) throw new SpeakerReservationDenied();
         throw denied;
       },
-      setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {},
+      setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {}, setServiceReady() {},
       setJob: value => { job = value; },
       setProDenied: value => { proDenied = value; },
       setStatusUnknown: value => { statusUnknown = value; },
@@ -529,7 +529,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       const restore = component.slice(component.indexOf('if (!committed && paid?.speakerDeniedBeforeUpload'),
         component.indexOf('if (!committed && paid?.authorizationDeniedBeforeUpload'));
       job = undefined;
-      new Function('committed','paid','setJob','setMessage',restore)(false,saved[1],dependencies.setJob,dependencies.setMessage);
+      new Function('committed','paid','setJob','setMessage','setStatusUnknown',restore)(
+        false,saved[1],dependencies.setJob,dependencies.setMessage, dependencies.setStatusUnknown);
       assert.equal(job.state,'FAILED');
       assert.match(message,/No audio was sent/);
     } else if (stage === 'speaker-first-authorization') {

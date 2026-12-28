@@ -297,7 +297,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       const savedOperation = await SecureStore.getItemAsync(operationKey);
       // Persisted jobs take precedence over the new-job preference, including old Free UUIDs.
       const saved = savedOperation?.startsWith('{') ? JSON.parse(savedOperation) : savedOperation;
-      const paid: StoredProOperation | undefined = saved?.lane === 'pro' ? saved : undefined;
+      let paid: StoredProOperation | undefined = saved?.lane === 'pro' ? saved : undefined;
       const free = saved && saved.lane !== 'openai' && !paid ? readFreeOperation(saved) : undefined;
       if (stagingInterviewBridge && saved && (free?.service !== 'staging' || free.identifySpeakers)) {
         if (active) setMessage('This older transcription belongs to another service. No audio was sent.');
@@ -318,17 +318,21 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       }
       assertServiceAllowed(restoredService);
       setService(restoredService);
-      setPaidOperation(paid);
       setFreeOperation(free);
       setUsePro(!!paid);
       const noSpeech = !committed && paid ? await readNoSpeech(paid) : undefined;
-      if (!committed && !noSpeech && android && restoredService === 'staging' && paid?.uploadKeyDigest &&
-          (paid.speakerDeniedBeforeUpload || paid.authorizationDeniedBeforeUpload)) {
-        // A previous write may have reached only the Android preference cache.
-        if (await SecureStore.confirmSpeakerState([operationKey]) !== true ||
-            await SecureStore.getItemAsync(operationKey) !== savedOperation) throw new Error();
+      if (!committed && !noSpeech && android && restoredService === 'staging' && paid?.uploadKeyDigest) {
+        const refusal = await clientForService(restoredService).savedRefusal(paid, recording.name);
+        if (refusal) {
+          // The native retirement survives a lost or cache-only screen write.
+          paid = refusal === 'speaker' ? { ...paid, speakerDeniedBeforeUpload: true }
+            : { ...paid, authorizationDeniedBeforeUpload: true };
+        } else if ((paid.speakerDeniedBeforeUpload || paid.authorizationDeniedBeforeUpload) &&
+            await SecureStore.confirmSpeakerState([operationKey]) !== true) throw new Error();
+        if (await SecureStore.getItemAsync(operationKey) !== savedOperation) throw new Error();
       }
       if (!active || !canAccessRecording()) return;
+      setPaidOperation(paid);
       // These outcomes and their cleanup belong to the saved operation.
       // A failure reading settings cannot replace them with a network error.
       if (paid && noSpeech) {
@@ -338,10 +342,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         if (noSpeech === 'pending') void cleanupNoSpeech(paid, lifetime.signal);
       } else {
         if (!committed && paid?.speakerDeniedBeforeUpload === true && paid.identifySpeakers) {
+          setStatusUnknown(false);
           setJob({ state: 'FAILED' });
           setMessage('Speaker identification was unavailable. No audio was sent. Start again when the service is ready.');
         }
         if (!committed && paid?.authorizationDeniedBeforeUpload === true) {
+          setStatusUnknown(false);
           setJob({ state: 'FAILED' });
           setProDenied(true);
           setMessage('Pro authorization is unavailable or expired. Check your API key.');
@@ -438,9 +444,11 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     const cleaned = proNoSpeechKey(recording.name, paid.id, 'cleaned');
     const stage = await SecureStore.getItemAsync(cleaned) === '1' ? 'cleaned'
       : await SecureStore.getItemAsync(pending) === '1' ? 'pending' : undefined;
-    if (stage && android && paid.uploadKeyDigest && requireOriginalProSession(paid) &&
-        await SecureStore.confirmSpeakerState([operationKey, stage === 'cleaned' ? cleaned : pending]) !== true)
-      throw new Error();
+    if (stage && android && paid.identifySpeakers && requireOriginalProSession(paid)) {
+      const key = stage === 'cleaned' ? cleaned : pending;
+      if (await SecureStore.confirmSpeakerState([operationKey, key]) !== true ||
+          await SecureStore.getItemAsync(key) !== '1') throw new Error();
+    }
     return stage;
   }
 
@@ -450,7 +458,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     // The primary operation slot is never written from a status callback. A
     // completed cleanup marker takes precedence over any concurrent pending write.
     await SecureStore.setItemAsync(key, '1');
-    if (android && paid.uploadKeyDigest && requireOriginalProSession(paid) &&
+    if (android && paid.identifySpeakers && requireOriginalProSession(paid) &&
         (await SecureStore.confirmSpeakerState([operationKey, key]) !== true ||
          await SecureStore.getItemAsync(key) !== '1')) throw new Error();
     const raw = await SecureStore.getItemAsync(operationKey);
@@ -721,6 +729,24 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     let freshPaid: ProOperation | undefined;
     let initial: { key: string } | undefined;
     let paidTransferStarted = false;
+    async function saveRefusal(paid: ProOperation, reason: 'speaker' | 'authorization') {
+      await assertSavedProBinding(paid, controller.signal);
+      const marker = JSON.stringify(reason === 'speaker' ? { ...paid, speakerDeniedBeforeUpload: true }
+        : { ...paid, authorizationDeniedBeforeUpload: true });
+      try {
+        await SecureStore.setItemAsync(operationKey, marker);
+        if (paid.uploadKeyDigest && await SecureStore.confirmSpeakerState([operationKey]) !== true) throw new Error();
+        if (await SecureStore.getItemAsync(operationKey) !== marker) throw new Error();
+      } catch {
+        // Re-confirm the independently synced refusal on this screen too.
+        // A stale screen may not unlock a changed operation.
+        if (!paid.uploadKeyDigest || await proClient?.savedRefusal(paid, recording.name) !== reason)
+          throw new Error();
+        const current = await SecureStore.getItemAsync(operationKey);
+        if (current !== marker && current !== JSON.stringify(paid)) throw new Error();
+      }
+      controller.signal.throwIfAborted();
+    }
     try {
       const alreadySaved = await committedResult();
       controller.signal.throwIfAborted();
@@ -863,35 +889,28 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             : 'Connection interrupted. Status is unknown. Check this same operation before retrying; your original audio remains on this device.');
         } else setMessage(failure ?? 'Could not submit the recording.');
       }
-      if (deniedSetup) {
+      if (deniedSetup && freshPaid) {
         // A new reservation was refused before transfer. Keep the operation
         // but don't poll a session that was never issued after reopening.
         try {
-          await assertSavedProBinding(deniedSetup, controller.signal);
-          const marker = JSON.stringify(deniedSetup);
-          await SecureStore.setItemAsync(operationKey, marker);
-          if (deniedSetup.uploadKeyDigest && await SecureStore.confirmSpeakerState([operationKey]) !== true) throw new Error();
-          if (await SecureStore.getItemAsync(operationKey) !== marker) throw new Error();
+          await saveRefusal(freshPaid, 'speaker');
           setJob({ state: 'FAILED' });
           setMessage('Speaker identification was unavailable. No audio was sent. Start again when the service is ready.');
         } catch {
           setStatusUnknown(true);
+          if (deniedSetup.uploadKeyDigest) setServiceReady(false);
           setMessage('The request was declined before upload. Its saved status is unknown. Check this same request again.');
         }
       } else if (!needsSpeakerCheck && speakerUnavailable(error)) setJob({ state: 'FAILED' });
       if (mayOfferFreeAfterDenial) {
         if (freshPaid) {
           try {
-            const denied: StoredProOperation = { ...freshPaid, authorizationDeniedBeforeUpload: true };
-            await assertSavedProBinding(freshPaid, controller.signal);
-            const marker = JSON.stringify(denied);
-            await SecureStore.setItemAsync(operationKey, marker);
-            if (denied.uploadKeyDigest && await SecureStore.confirmSpeakerState([operationKey]) !== true) throw new Error();
-            if (await SecureStore.getItemAsync(operationKey) !== marker) throw new Error();
+            await saveRefusal(freshPaid, 'authorization');
             setJob({ state: 'FAILED' });
             setProDenied(true);
           } catch {
             setStatusUnknown(true);
+            if (freshPaid.uploadKeyDigest) setServiceReady(false);
             setMessage('Could not save the authorization result. Check the same operation when access is available.');
           }
         } else setProDenied(true);

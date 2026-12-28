@@ -47,7 +47,8 @@ type Session = {
 };
 type Store = {
   confirmSpeakerState?(keys: string[]): Promise<boolean>;
-  speakerAttempt?(digest: string, action: 'begin' | 'check' | 'claim'): Promise<boolean>;
+  speakerAttempt?(digest: string, action: 'begin' | 'check' | 'claim' |
+    'deny-speaker' | 'deny-authorization' | 'denied-speaker' | 'denied-authorization'): Promise<boolean>;
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
@@ -318,23 +319,21 @@ export class ProClient {
     };
     if (expected?.session && (value.decision !== 'idempotent' || session.sessionId !== expected.session.sessionId))
       throw unavailable();
-    if (expected) {
-      if (!await this.canSendOnce(operation, recording)) throw unavailable();
-      await this.checkBinding(operation, recording, expected.key, signal, expected.session);
-      const saved = await this.store.getItemAsync(this.sessionKey(recording, operation));
-      if (saved !== (expected.session ? JSON.stringify(expected.session) : null)) throw unavailable();
-    }
-    signal?.throwIfAborted();
+    // Once the Router rotates a receipt, the previous control is invalid.
+    // Keep the reply even if Back or a key change now prohibits dispatch.
+    // Never overwrite a newer operation, receipt or confirmed stop.
+    if (expected) await this.checkControlBinding(operation, recording, expected.session);
+    else signal?.throwIfAborted();
     await this.store.setItemAsync(
       this.sessionKey(recording, operation),
       JSON.stringify(session),
     );
     if (expected) {
-      await this.checkpoint(["transcription." + recording, speakerSendKey(recording, operation.id),
-        this.sessionKey(recording, operation)]);
+      await this.checkpoint(["transcription." + recording, this.sessionKey(recording, operation)]);
       if (await this.store.getItemAsync(this.sessionKey(recording, operation)) !== JSON.stringify(session))
         throw unavailable();
       this.rejectedControls.delete(this.sessionKey(recording, operation));
+      signal?.throwIfAborted();
     }
     return session;
   }
@@ -471,12 +470,33 @@ export class ProClient {
 
   private async canSendOnce(operation: ProOperation, recording: string) {
     const key = speakerSendKey(recording, operation.id);
-    return await this.store.getItemAsync(key).catch(() => null) === this.sendProof(operation) &&
-      await this.store.speakerAttempt?.(keyDigest(operation.id), 'check').catch(() => false) === true;
+    try {
+      return await this.store.getItemAsync(key) === this.sendProof(operation) &&
+        await this.store.speakerAttempt?.(keyDigest(operation.id), 'check') === true;
+    } catch {
+      return false;
+    }
   }
 
   private async checkpoint(keys: string[]) {
-    if (await this.store.confirmSpeakerState?.(keys).catch(() => false) !== true) throw unavailable();
+    try {
+      if (await this.store.confirmSpeakerState?.(keys) === true) return;
+    } catch { /* A missing or failing native bridge cannot prove persistence. */ }
+    throw unavailable();
+  }
+
+  /** Recover the first refusal even if the process died before the screen
+   * saved its copy. An attempted upload has a different native marker. */
+  async savedRefusal(operation: ProOperation, recording: string) {
+    if (!this.androidStaging || !operation.identifySpeakers || !operation.uploadKeyDigest ||
+        operation.workerURL !== this.workerURL) return;
+    const receipt = this.sessionKey(recording, operation);
+    if (await this.store.getItemAsync(receipt) !== null ||
+        await this.store.getItemAsync(receipt + ".confirmed-stop") !== null ||
+        await this.store.getItemAsync(speakerSendKey(recording, operation.id)) !== this.sendProof(operation)) return;
+    const digest = keyDigest(operation.id);
+    if (await this.store.speakerAttempt?.(digest, "denied-speaker") === true) return "speaker";
+    if (await this.store.speakerAttempt?.(digest, "denied-authorization") === true) return "authorization";
   }
 
   /** Only an explicit setup confirmation may create or reconnect the original reservation.
@@ -574,8 +594,10 @@ export class ProClient {
     if (operation.workerURL !== this.workerURL)
       throw new ProServiceError("This transcription is not available for recovery here.", "recovery_unavailable");
     const key = this.sessionKey(recording, operation);
-    if (await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope)
+    if (await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope) {
+      await this.confirmStopped(operation, recording);
       return { state: "CANCELLED" };
+    }
     const session = await this.originalSession(operation, recording);
     signal?.throwIfAborted();
     try {
@@ -669,24 +691,33 @@ export class ProClient {
     return { state: "COMPLETED", transcript, speakerLabeling: completedSpeakerOutcome(operation.identifySpeakers, speakers) };
   }
 
+  private async checkSavedOperation(operation: ProOperation, recording: string) {
+    const saved = JSON.parse(await this.store.getItemAsync("transcription." + recording) ?? "null");
+    if (saved?.lane !== 'pro' || saved.id !== operation.id ||
+        saved.accountScope !== operation.accountScope || saved.workerURL !== operation.workerURL ||
+        saved.uploadKeyDigest !== operation.uploadKeyDigest ||
+        saved.sourceBytes !== operation.sourceBytes || saved.identifySpeakers !== true ||
+        'speakerDeniedBeforeUpload' in saved || 'authorizationDeniedBeforeUpload' in saved) throw unavailable();
+  }
+
+  private async checkControlBinding(operation: ProOperation, recording: string, session?: Session) {
+    const name = this.sessionKey(recording, operation);
+    await this.checkSavedOperation(operation, recording);
+    if (await this.store.getItemAsync(name + ".confirmed-stop") !== null ||
+        await this.store.getItemAsync(name + ".confirmed-cleanup") !== null ||
+        await this.store.getItemAsync(proNoSpeechKey(recording, operation.id, 'pending')) !== null ||
+        await this.store.getItemAsync(proNoSpeechKey(recording, operation.id, 'cleaned')) !== null ||
+        (session && session.uploadKeyDigest !== operation.uploadKeyDigest) ||
+        await this.store.getItemAsync(name) !== (session ? JSON.stringify(session) : null))
+      throw unavailable();
+  }
+
   private async checkBinding(operation: ProOperation, recording: string, key: string,
     signal?: AbortSignal, session?: Session) {
     signal?.throwIfAborted();
-    const name = this.sessionKey(recording, operation);
-    const saved = JSON.parse(await this.store.getItemAsync("transcription." + recording) ?? "null");
-    if (!this.eligibleForSetup(operation) || saved?.lane !== 'pro' || saved.id !== operation.id ||
-        saved.accountScope !== operation.accountScope || saved.workerURL !== operation.workerURL ||
-        saved.uploadKeyDigest !== operation.uploadKeyDigest || operation.uploadKeyDigest !== keyDigest(key) ||
-        saved.sourceBytes !== operation.sourceBytes || saved.identifySpeakers !== true ||
-        'speakerDeniedBeforeUpload' in saved || 'authorizationDeniedBeforeUpload' in saved ||
-        await this.store.getItemAsync(name + ".confirmed-stop") !== null)
-      throw unavailable();
-    if (session) {
-      const current = await this.originalSession(operation, recording);
-      if (JSON.stringify(current) !== JSON.stringify(session) ||
-          session.uploadKeyDigest !== operation.uploadKeyDigest)
-        throw unavailable();
-    } else if (await this.store.getItemAsync(name) !== null) throw unavailable();
+    if (!this.eligibleForSetup(operation) || operation.uploadKeyDigest !== keyDigest(key) ||
+        (session && session.controlExpiresAt * 1000 <= Date.now())) throw unavailable();
+    await this.checkControlBinding(operation, recording, session);
     const profile = await this.profile();
     signal?.throwIfAborted();
     if (!profile || !key || profile.key !== key || profile.accountScope !== operation.accountScope)
@@ -735,9 +766,14 @@ export class ProClient {
       } catch (error) {
         if (error instanceof SpeakerReservationDenied ||
             (error instanceof ProServiceError && error.code === "first_reservation_denied")) {
-          // A cache-only denial marker could disappear on restart. Retire
-          // setup independently before reporting a definitive first refusal.
-          if (await this.store.speakerAttempt?.(keyDigest(operation.id), "claim") !== true) throw unavailable();
+          const reason = error instanceof SpeakerReservationDenied ? "speaker" : "authorization";
+          try {
+            if (await this.store.speakerAttempt?.(keyDigest(operation.id), `deny-${reason}`) !== true)
+              throw unavailable();
+          } catch {
+            // The native write may have completed just before a lost reply.
+            if (await this.savedRefusal(operation, recording) !== reason) throw unavailable();
+          }
         }
         throw error;
       }
@@ -862,6 +898,15 @@ export class ProClient {
   private async rememberStopped(operation: ProOperation, recording: string) {
     // A server-confirmed terminal state remains usable once the original capability expires.
     await this.store.setItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop", operation.accountScope);
+    await this.confirmStopped(operation, recording);
+  }
+
+  private async confirmStopped(operation: ProOperation, recording: string) {
+    if (!this.androidStaging || !operation.identifySpeakers) return;
+    const key = this.sessionKey(recording, operation) + ".confirmed-stop";
+    await this.checkpoint(["transcription." + recording, key]);
+    await this.checkSavedOperation(operation, recording);
+    if (await this.store.getItemAsync(key) !== operation.accountScope) throw unavailable();
   }
 
   /** User-confirmed abandonment, not a retry. Never reserve, upload or replay here. */

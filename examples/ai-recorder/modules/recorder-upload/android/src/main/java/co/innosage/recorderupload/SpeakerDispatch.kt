@@ -6,7 +6,7 @@ import android.system.Os
 import android.system.OsConstants
 import java.io.File
 
-// Two empty, app-private files per request. No keys, recording paths or content.
+// A ready file and one terminal marker. No keys, recording paths or content.
 // Never infer an unused transfer from absence of an attempted marker alone.
 internal class SpeakerDispatch(private val directory: File) {
   companion object {
@@ -39,20 +39,22 @@ internal class SpeakerDispatch(private val directory: File) {
     }
   }
 
-  private fun createOnce(path: String) {
+  private fun syncMarker(path: String, create: Boolean = true) {
     val parent = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or
       OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
     try {
       val dir = Os.fstat(parent)
       check(OsConstants.S_ISDIR(dir.st_mode))
-      val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or
-        OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 384) // 0600
+      val flags = if (create) OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL
+        else OsConstants.O_RDONLY
+      val fd = Os.open(path, flags or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 384) // 0600
       try {
+        val created = Os.fstat(fd)
+        check(OsConstants.S_ISREG(created.st_mode) && created.st_nlink == 1L && created.st_size == 0L)
         Os.fsync(fd)
         Os.fsync(parent)
         val current = Os.lstat(directory.path)
         check(current.st_dev == dir.st_dev && current.st_ino == dir.st_ino)
-        val created = Os.fstat(fd)
         val saved = Os.lstat(path)
         check(saved.st_dev == created.st_dev && saved.st_ino == created.st_ino)
       } finally { Os.close(fd) }
@@ -63,18 +65,30 @@ internal class SpeakerDispatch(private val directory: File) {
     require(Regex("[0-9a-f]{64}").matches(operationHash))
     check(OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode))
     val ready = File(directory, "speaker-ready-$operationHash").path
-    val spent = File(directory, "speaker-spent-$operationHash").path
-    if (present(spent)) return false
-    if (action == "begin") createOnce(ready)
-    if (!present(ready)) return false
-    return when (action) {
-      "begin", "check" -> !present(spent)
-      "claim" -> {
-        // Only the exclusive creator may dispatch, and only after both syncs.
-        createOnce(spent)
-        true
-      }
-      else -> false
+    // A definitive refusal retires setup in the very same durable write
+    // that records its reason. An empty spent marker still means a possible
+    // transfer. Conflicting terminal markers must never authorize either path.
+    val terminal = mapOf(
+      "claim" to File(directory, "speaker-spent-$operationHash").path,
+      "deny-speaker" to File(directory, "speaker-denied-$operationHash").path,
+      "deny-authorization" to File(directory, "speaker-unauthorized-$operationHash").path
+    )
+    fun clearExcept(own: String? = null) = terminal.values.none { it != own && present(it) }
+    if (action == "denied-speaker" || action == "denied-authorization") {
+      val marker = terminal.getValue(action.replaceFirst("denied-", "deny-"))
+      if (!present(ready) || !present(marker)) return false
+      // A previous caller may have lost the result of either sync.
+      syncMarker(marker, create = false)
+      return clearExcept(marker)
     }
+    if (!clearExcept()) return false
+    if (action == "begin") syncMarker(ready)
+    if (!present(ready)) return false
+    if (action == "begin" || action == "check") return clearExcept()
+    val marker = terminal[action] ?: return false
+    syncMarker(marker)
+    // Only the exclusive creator may dispatch, after both syncs and after
+    // ruling out any racing, contradictory retirement.
+    return clearExcept(marker)
   }
 }
