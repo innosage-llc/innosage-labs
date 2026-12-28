@@ -6,7 +6,7 @@ import time
 
 from .review_support import answer
 from .review_support.evidence import prepare
-from .review_support.transport import OUTPUT_LIMIT, ModelUnavailable, RejectedResponse, run_turn
+from .review_support.transport import OUTPUT_LIMIT, InvalidMetering, ModelUnavailable, RejectedResponse, run_turn
 
 SKILL = Path(__file__).with_name("review_support") / "SKILL.md"
 # GPT-6 Luna, Standard service USD per million tokens. See REVIEWER.md.
@@ -16,7 +16,7 @@ RATES = {"input": .10, "cached": .01, "write": .125, "write12h": .25, "output": 
 def _usage(received, cached, generated, writes=0, long_writes=0, *, started):
     if (any(type(x) is not int for x in (received, cached, generated, writes, long_writes))
             or not 0 <= long_writes <= writes or not 0 <= cached <= received - writes
-            or received < 1 or not 1 <= generated <= OUTPUT_LIMIT):
+            or received < 1 or generated < 0):
         raise ValueError("Invalid usage")
     inputs = ((received - cached - writes) * RATES["input"] + cached * RATES["cached"]
               + (writes - long_writes) * RATES["write"] + long_writes * RATES["write12h"])
@@ -29,9 +29,10 @@ def _usage(received, cached, generated, writes=0, long_writes=0, *, started):
 class ReviewError(RuntimeError):
     """An invalid verdict may still have measured usage."""
 
-    def __init__(self, message, usage=None):
+    def __init__(self, message, usage=None, *, metering_hold=False):
         super().__init__(message)
         self.usage = usage
+        self.metering_hold = metering_hold
 
 
 def review(*, assets, evidence, instruction, previous, remaining, targets=None, guard=nullcontext):
@@ -54,15 +55,25 @@ def review_with_key(key, *, assets, evidence, instruction, previous, remaining, 
         raise ReviewError("Invalid or incomplete review evidence") from None
     try:
         raw, *counts = run_turn(spec, key, guard=guard)
-        usage = _usage(*counts, started=started)
+        try:
+            usage = _usage(*counts, started=started)
+        except (TypeError, ValueError, OverflowError):
+            raise ReviewError("Inconsistent provider metering", metering_hold=True) from None
+        if usage["input"] > 1_050_000 or usage["output"] > OUTPUT_LIMIT or usage["usd"] > .54:
+            raise ReviewError("Provider metering exceeded reservation", usage, metering_hold=True)
+    except ReviewError:
+        raise
+    except InvalidMetering:
+        raise ReviewError("Inconsistent provider metering", metering_hold=True) from None
     except ModelUnavailable:
         raise
     except RejectedResponse as rejected:
         try:
             usage = _usage(*rejected.counts, started=started)
-        except (TypeError, ValueError):
-            usage = None
-        raise ReviewError("Rejected provider response", usage) from None
+        except (TypeError, ValueError, OverflowError):
+            raise ReviewError("Inconsistent provider metering", metering_hold=True) from None
+        raise ReviewError("Rejected provider response", usage, metering_hold=(
+            usage["input"] > 1_050_000 or usage["output"] > OUTPUT_LIMIT or usage["usd"] > .54)) from None
     except Exception:
         raise ReviewError("Codex unavailable or incomplete. Usage may be unknown.") from None
     try:

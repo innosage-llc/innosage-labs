@@ -158,11 +158,20 @@ class ReviewerTests(unittest.TestCase):
         text = json.dumps(dict(decisions=[decision("r1")], requests=[]))
         with patch.dict("os.environ", {"OPENAI_API_KEY": "synthetic"}, clear=True), \
              patch.object(reviewer, "run_turn") as turn:
-            for usage in ((-1, 1, 20), (10, 11, 20), (2, 0, True), (100, 20, 10000)):
+            for usage in ((-1, 1, 20), (10, 11, 20), (2, 0, True)):
                 turn.return_value = (text, *usage)
                 with self.assertRaises(reviewer.ReviewError) as caught:
                     reviewer.review(**batch())
                 self.assertIsNone(caught.exception.usage)
+                self.assertTrue(caught.exception.metering_hold)
+            for counts in ((100, 20, 10000), (1050001, 0, 20)):
+                turn.return_value = (text, *counts)
+                with self.assertRaises(reviewer.ReviewError) as caught:
+                    reviewer.review(**batch())
+                self.assertTrue(caught.exception.metering_hold)
+                self.assertEqual(caught.exception.usage["input"], counts[0])
+                self.assertEqual(caught.exception.usage["output"], counts[2])
+                self.assertGreater(caught.exception.usage["usd"], 0)
             for malformed in ("not a verdict", '{"decisions":[],"decisions":[],"requests":[]}'):
                 turn.return_value = (malformed, 100, 40, 20)
                 with self.assertRaises(reviewer.ReviewError) as caught:

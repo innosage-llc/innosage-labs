@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS spend (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), micros INTEGER NOT NULL CHECK(micros>=0)
 );
 INSERT OR IGNORE INTO spend VALUES(1, 0);
+CREATE TABLE IF NOT EXISTS metering_hold (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1)
+);
+
 CREATE TABLE IF NOT EXISTS devices (
     owner TEXT PRIMARY KEY, scope TEXT NOT NULL
 );
@@ -154,9 +158,25 @@ class Ledger:
         with self.lock:
             self.authorize(owner)
 
+    def _metering_hold(self):
+        return bool(self.db.execute("SELECT 1 FROM metering_hold").fetchone())
+
+    def _raw_spent(self):
+        return self.db.execute("SELECT micros FROM spend WHERE singleton=1").fetchone()[0]
+
+    def private_budget(self):
+        """Internal only: report unclipped accounting, including anomalies."""
+        with self.lock:
+            if self.limits is None:
+                raise ValueError("No live budget")
+            raw = self._raw_spent()
+            return dict(totalCents=self.limits.total, reservedOrSpentMicros=raw,
+                        meteringHold=self._metering_hold(), overCap=raw > self.limits.total * CENT)
+
     def _remaining(self):
-        spent, = self.db.execute("SELECT micros FROM spend WHERE singleton=1").fetchone()
-        return max(0, self.limits.total * CENT - spent)
+        if self._metering_hold():
+            return 0
+        return max(0, self.limits.total * CENT - self._raw_spent())
 
     def _funded(self, job):
         return self.limits is None or min(self._remaining(), self.limits.job * CENT
@@ -165,6 +185,8 @@ class Ledger:
     def _exhausted(self, key, job):
         if self._funded(job):
             return False
+        if self._metering_hold():
+            return True
         # Another job's in-flight reservation may be refunded. Never erase this
         # review's plan until that debit is final. Exclude our own previous
         # snapshot while committing the result of the current turn.
@@ -180,17 +202,28 @@ class Ledger:
             self.db.execute("UPDATE spend SET micros=micros+?", (HOLD,))
             job.work["micros"] = job.work.get("micros", 0) + HOLD
 
-    def _settle(self, job, result):
-        # Never refund an expired, interrupted, deleted or ambiguous attempt.
-        if self.limits is None or result is None:
-            return
-        try:
-            usd = check_usage(result)["usd"]
-            charge = int((Decimal(str(usd)) * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
-        except (Error, KeyError, ValueError, TypeError, OverflowError):
-            return
-        self.db.execute("UPDATE spend SET micros=micros+?", (charge - HOLD,))
-        job.work["micros"] += charge - HOLD
+    def _settle(self, job, result, anomaly=False):
+        # Late/invalidated attempts retain the reservation, but any known excess
+        # and safety anomaly must still be persisted to the tenant ledger.
+        if self.limits is None:
+            return False
+        charge = None
+        if result is not None:
+            try:
+                usage = check_usage(dict(usage=result["usage"], decisions=[], requests=[]))
+                charge = int((Decimal(str(usage["usd"])) * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
+                anomaly |= charge > HOLD or usage["input"] > 1_050_000 or usage["output"] > 8192
+            except (Error, KeyError, ValueError, TypeError, OverflowError):
+                # Explicit malformed metering is distinct from absent metering.
+                anomaly = True
+        if charge is not None:
+            delta = charge - HOLD if job is not None else max(0, charge - HOLD)
+            self.db.execute("UPDATE spend SET micros=micros+?", (delta,))
+            if job is not None:
+                job.work["micros"] += delta
+        if anomaly:
+            self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
+        return anomaly
 
     def _get(self, key):
         row = self.db.execute("SELECT snapshot, work FROM jobs WHERE owner=? AND id=?", key).fetchone()
@@ -375,7 +408,8 @@ class Ledger:
             self.authorize(key[0])
             current = self._active(key, correlation)
             require(current and not self.closing and current.view["status"] == "reviewing"
-                    and current.view["audio"] == audio and current.work["due"] > self.clock(), 409)
+                    and current.view["audio"] == audio and current.work["due"] > self.clock()
+                    and not self._metering_hold(), 409)
             yield
 
     def _dispatch(self, key, correlation):
@@ -384,8 +418,14 @@ class Ledger:
             job = self._active(key, correlation)
             if not job or self.closing:
                 return
+            if self._metering_hold():
+                with self.db:
+                    job.fail()
+                    self._save(key, job)
+                return
             params = self._params(key, job)
         unavailable = False
+        anomaly = False
         try:
             guard = partial(self._permission, key, correlation, job.view["audio"])
             result = self.review(**params, guard=guard)
@@ -395,6 +435,7 @@ class Ledger:
             # A rejected answer may still have consumed a measured provider turn.
             # Route its usage through the same validator as a successful answer.
             usage = getattr(exc, "usage", None)
+            anomaly = getattr(exc, "metering_hold", False) is True
             result = None if usage is None else dict(usage=usage, decisions=[], requests=[])
         del params
         self.sweep()
@@ -403,15 +444,26 @@ class Ledger:
             # consent changes and expiry invalidate an outstanding result.
             job = self._active(key, correlation)
             if not job:
+                self._settle(None, result, anomaly)
                 return
             if unavailable:
                 job.work["current"] = None
                 job.gap("OpenAI rejected GPT-6 Luna Medium or its settings. Check server access.")
-            elif result is None:
-                job.fail()
             else:
-                self._settle(job, result)
-                job.finish(result, self._params(key, job))
+                anomalous = self._settle(job, result, anomaly)
+                if result is None or anomalous:
+                    measured = False
+                    if result is not None:
+                        try:
+                            usage = check_usage(dict(usage=result["usage"], decisions=[], requests=[]))
+                            for k, v in usage.items():
+                                job.view["usage"][k] += v
+                            measured = True
+                        except (Error, KeyError, ValueError, TypeError, OverflowError):
+                            pass
+                    job.fail(measured)
+                else:
+                    job.finish(result, self._params(key, job))
             self._save(key, job)
 
     def _work(self):

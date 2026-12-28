@@ -47,6 +47,17 @@ class CredentialManager:
             from .reviewer import review_with_key
             reviewer = review_with_key
         self.reviewer = reviewer
+        self.reload()
+
+    def reload(self):
+        """Service repeats this only after acquiring the exclusive private-state lock."""
+        with self.lock:
+            self.funding, self.user_key = "disabled", None
+            self.epoch += 1
+            self._reload()
+
+    def _reload(self):
+        default_funding, operator_key = self.default_funding, self.operator_key
         try:
             record = json.loads(self.cipher.decrypt(read_private_file(self.path)).decode())
             if (record.keys() != {"default", "funding", "key"}

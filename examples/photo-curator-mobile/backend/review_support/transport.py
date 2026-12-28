@@ -130,6 +130,10 @@ class RejectedResponse(RuntimeError):
         self.counts = counts
 
 
+class InvalidMetering(ValueError):
+    """Provider supplied explicitly inconsistent metering counts."""
+
+
 def _completed_counts(raw):
     # An explicit refusal has no valid verdict, but may include final usage.
     # Never relay its text or accept conflicting / partial totals.
@@ -145,8 +149,9 @@ def _completed_counts(raw):
     long_writes = 0
     if periods is not None:
         short, long_writes = periods["ttl_30m_tokens"], periods["ttl_12h_tokens"]
-        if type(short) is not int or short < 0 or short + long_writes != writes:
-            raise ValueError("Inconsistent cache accounting")
+        if (type(short) is not int or type(long_writes) is not int or type(writes) is not int
+                or short < 0 or long_writes < 0 or short + long_writes != writes):
+            raise InvalidMetering("Inconsistent cache accounting")
     return usage["input_tokens"], details["cached_tokens"], usage["output_tokens"], writes, long_writes
 
 
@@ -161,6 +166,7 @@ class _Gate(ThreadingHTTPServer):
         self.key = key
         self.guard = guard
         self.rejected_counts = None
+        self.metering_hold = False
         self.used = False
         self.lock = threading.Lock()
         self.expired = threading.Event()
@@ -212,6 +218,10 @@ class _Responses(BaseHTTPRequestHandler):
             except Exception:
                 gate.rejected_counts = _completed_counts(raw)
                 raise
+        except InvalidMetering:
+            gate.metering_hold = True
+            self.send_error(400)
+            return
         except ModelUnavailable:
             gate.unavailable = True
             self.send_error(400)
@@ -260,6 +270,8 @@ def run_turn(spec, key, *, guard=nullcontext):
                 except BaseException:
                     os.killpg(process.pid, signal.SIGKILL)
                     raise
+                if gate.metering_hold:
+                    raise InvalidMetering("Inconsistent provider metering")
                 if gate.unavailable:
                     raise ModelUnavailable()
                 if gate.rejected_counts is not None:

@@ -136,6 +136,8 @@ class Service(socketserver.ThreadingTCPServer):
         self.state = state.resolve()
         try:
             self.resources.enter_context(private_state(state))
+            if credentials is not None:
+                credentials.reload()
             # A bad first bind must not pin state to an unusable address.
             super().__init__((str(address), port), Handler)
             self.context, self.pin = identity(state, address)

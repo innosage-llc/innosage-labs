@@ -10,7 +10,8 @@ from cryptography.fernet import Fernet
 from backend.credentials import CredentialManager, read_private_file
 from backend.protocol import Error
 from backend.server import Service
-from backend.storage import Limits
+from backend.storage import Limits, digest
+from backend.reviewer import ReviewError
 from backend.test_server import HTTPS, job
 from backend.test_recovery import final
 
@@ -62,6 +63,25 @@ class VaultTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Service(path, "127.0.0.1", 0, "fixture")
 
+    def test_stale_manager_reloads_under_service_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            master = Fernet.generate_key()
+            def manager():
+                return CredentialManager(path, master, default_funding="owner",
+                                         reviewer=lambda *args, **kw: self.fail("Unexpected provider call"))
+            first = manager()
+            with Service(path, "127.0.0.1", 0, "live", limits=Limits(110, 110), credentials=first) as host:
+                token = digest(host.ledger.register()["token"])
+                host.ledger.request(token, "set_key", None, {"key": USER})
+                second = manager()
+                self.assertEqual(second.status()["funding"], "byok")
+                host.ledger.request(token, "delete_key", None, None)
+            with Service(path, "127.0.0.1", 0, "live", limits=Limits(110, 110), credentials=second):
+                self.assertEqual(second.status()["funding"], "disabled")
+                with self.assertRaises(Error):
+                    second.review()
+
     def test_stale_prepared_turn_cannot_send_after_revoke(self):
         with tempfile.TemporaryDirectory() as folder:
             def stub(key, *, guard, **_):
@@ -95,6 +115,8 @@ class ManagedHTTPS(HTTPS):
     def setUp(self):
         self.master = Fernet.generate_key()
         self.sends = []
+        self.usage_override = None
+        self.impossible = False
         super().setUp()
 
     def start(self):
@@ -102,7 +124,12 @@ class ManagedHTTPS(HTTPS):
         def reviewer(key, *, guard, **params):
             with guard():
                 self.sends.append(key)
-            return final(**params)
+            if self.impossible:
+                raise ReviewError("synthetic anomaly", metering_hold=True)
+            result = final(**params)
+            if self.usage_override is not None:
+                result["usage"].update(self.usage_override)
+            return result
         manager = CredentialManager(self.state, self.master, default_funding="trial",
                                     operator_key=lambda: OWNER, reviewer=reviewer)
         self.service = Service(self.state, "127.0.0.1", self.port, self.mode,
@@ -150,3 +177,39 @@ class ManagedHTTPS(HTTPS):
         self.qr = self.service.pairing()
         self.pair()
         self.assertEqual(self.call("GET", "/v3/service")["funding"], "disabled")
+
+
+    def check_hold(self, override, measured, over=False):
+        self.usage_override = override
+        self.pair()
+        state, _ = self.finish(self.create(job(count=1)))
+        self.assertEqual(state["status"], "partial")
+        self.assertFalse(state["retryAllowed"])
+        self.assertEqual(self.service.ledger.private_budget(), dict(
+            totalCents=110, reservedOrSpentMicros=measured, meteringHold=True, overCap=over))
+        self.assertEqual(self.call("GET", "/v2/budget")["remainingCents"], 0)
+        self.call("POST", "/v1/jobs", job(count=1), code=429)
+        self.restart()
+        self.assertEqual(self.service.ledger.private_budget()["reservedOrSpentMicros"], measured)
+        self.assertTrue(self.service.ledger.private_budget()["meteringHold"])
+        self.call("GET", self.path)
+        self.call("DELETE", self.path)
+        self.call("POST", "/v3/credentials", {"key": USER})
+        self.call("POST", "/v1/jobs", job(count=1), code=429)
+        self.assertEqual(len(self.sends), 1)
+
+    def test_measured_over_hold_under_cap(self):
+        self.check_hold({"usd": .65}, 650000)
+
+    def test_measured_over_cap_remains_unclipped(self):
+        self.check_hold({"usd": 1.25}, 1250000, True)
+
+    def test_oversized_input_holds_even_with_low_charge(self):
+        self.check_hold({"input": 1050001}, 10000)
+
+    def test_oversized_output_holds_even_with_low_charge(self):
+        self.check_hold({"output": 8193}, 10000)
+
+    def test_impossible_usage_retains_full_reservation(self):
+        self.impossible = True
+        self.check_hold(None, 540000)
