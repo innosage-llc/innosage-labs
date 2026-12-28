@@ -56,14 +56,19 @@ def source_revision():
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.DEVNULL).decode().strip()
     revision = git("rev-parse", "HEAD")
-    remote = git("ls-remote", "origin", "refs/heads/main").split()
     require(re.fullmatch(r"[0-9a-f]{40}", revision) and not git("status", "--porcelain")
-            and git("rev-parse", "origin/main") == revision and bool(remote) and remote[0] == revision,
-            "reviewed clean current main required")
+            and git("rev-parse", "origin/main") == revision, "reviewed clean main required")
     return revision
 
 
-def authorize(approval, deployment, revision, *, now=None):
+def verify_current_main(revision):
+    root = Path(__file__).resolve().parents[3]
+    remote = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/main"],
+                                     cwd=root, stderr=subprocess.DEVNULL).decode().split()
+    require(bool(remote) and remote[0] == revision, "current reviewed main required")
+
+
+def authorize(approval, deployment, revision, invite_digest, *, now=None):
     """Only validates recorded owner/operator evidence; cannot authenticate authorship."""
     a, d = json.loads(approval), json.loads(deployment)
     now = time.time() if now is None else now
@@ -73,11 +78,19 @@ def authorize(approval, deployment, revision, *, now=None):
             and type(a["maxCents"]) is type(d["syntheticSlotCents"]) is int
             and a["maxCents"] == d["syntheticSlotCents"] == CAP
             and a["funding"] == "trial" and a["syntheticOnly"] is d["syntheticOnly"] is True
+            and type(d["syntheticSlot"]) is str and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", d["syntheticSlot"])
+            and a["syntheticSlot"] == d["syntheticSlot"]
+            and type(d["gatewayConfigSHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", d["gatewayConfigSHA256"])
+            and a["gatewayConfigSHA256"] == d["gatewayConfigSHA256"]
+            and type(invite_digest) is str and re.fullmatch(r"[0-9a-f]{64}", invite_digest)
+            and a["syntheticInviteSHA256"] == d["syntheticInviteSHA256"] == invite_digest
+            and type(d["syntheticInventorySHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", d["syntheticInventorySHA256"])
             and type(a["expires"]) is int and now < a["expires"] <= now + 86400,
             "missing or wrong paid-synthetic decision")
     require(all(d[k] is True for k in ("reviewedMain", "tenantIsolationVerified", "tlsVerified",
                                       "proxyPrivacyVerified", "providerStandardPricingVerified",
-                                      "separateFromTesterSlots", "recoveryAndLimitsVerified")),
+                                      "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
+                                      "recoveryAndLimitsVerified")),
             "deployment or pricing gate incomplete")
 
 
@@ -220,9 +233,12 @@ def main():
         return
     require(a.allow_paid_synthetic and all(getattr(a, k) for k in ("approval", "deployment", "invite", "receipt")),
             "explicit paid action and private evidence required")
-    authorize(private_bytes(a.approval), private_bytes(a.deployment), source_revision())
     code = private_bytes(a.invite).decode("ascii").strip()
     require(TOKEN.fullmatch(code), "invalid synthetic invite")
+    revision = source_revision()
+    authorize(private_bytes(a.approval), private_bytes(a.deployment), revision,
+              digest(code.encode("ascii")))
+    verify_current_main(revision)
     # Exclusive durable receipt records the attempted claim so a lost result
     # cannot be worked around by running the same file again.
     receipt_dir = a.receipt.parent
