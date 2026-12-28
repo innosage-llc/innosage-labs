@@ -23,9 +23,12 @@ internal class SpeakerDispatch(private val directory: File) {
     val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or
       OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 384) // 0600
     try { Os.fsync(fd) } finally { Os.close(fd) }
-    val parent = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or
+    val parent = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or
       OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
-    try { Os.fsync(parent) } finally { Os.close(parent) }
+    try {
+      check(OsConstants.S_ISDIR(Os.fstat(parent).st_mode))
+      Os.fsync(parent)
+    } finally { Os.close(parent) }
   }
 
   fun checkOrClaim(operationHash: String, action: String): Boolean {

@@ -58,3 +58,8 @@ store, 20 store tests, concurrent starts, key and account changes, both lost
 grants, cache-only attempts and two relaunches. The same server session
 accepted one first transfer in the synthetic admission fixture. The native
 and upgrade checks are recorded on the exact PR candidate.
+
+The Android SDK did not expose the initial directory open flag. The corrected
+native claim opens the parent without following symlinks, verifies the open
+descriptor is a directory and syncs it. The focused Kotlin compile passed
+against Android SDK 36 and 37.0. Full candidate checks remain separate.
