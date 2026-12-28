@@ -46,7 +46,7 @@ def interruptible_child(state, bootstrap, result, started, port=0):
 
 class ProcessBoundary(unittest.TestCase):
     def test_worker_killed_after_cancel_retains_private_dispatch_marker(self):
-        from .hosted import CONSENT
+        from backend.hosted import CONSENT
         with ExitStack() as stack:
             root=Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
             token="a"*43
@@ -138,9 +138,9 @@ class ProcessBoundary(unittest.TestCase):
             for slot in SLOTS:
                 self.assertEqual(registry.target(tokens[slot]).call("GET","/v2/budget",tokens[slot])["totalCents"],110)
             body=job(count=1)
-            from .hosted import CONSENT
+            from backend.hosted import CONSENT
             targets["a"].call("POST","/v2/jobs",tokens["a"],body,CONSENT)
-            from .protocol import Error
+            from backend.protocol import Error
             with self.assertRaises(Error) as denied:
                 targets["b"].call("GET","/v2/jobs/"+body["id"],tokens["a"])
             self.assertEqual(denied.exception.code,401)

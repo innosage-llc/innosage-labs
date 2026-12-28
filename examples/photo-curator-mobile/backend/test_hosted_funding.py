@@ -62,7 +62,7 @@ class Funding(test_hosted.Hosted):
         before=self.call("GET","/v2/budget",token=tokens["a"])
         self.assertEqual(self.call("DELETE","/v3/credentials",token=tokens["a"])["funding"],"disabled")
         a=self.targets["a"]
-        from .hosted import digest
+        from backend.hosted import digest
         self.stop_worker("a")
         self.worker("a",digest(a.bootstrap()),a.port)
         self.assertEqual(self.call("GET","/v3/service",token=tokens["a"])["funding"],"disabled")
