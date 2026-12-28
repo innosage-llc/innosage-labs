@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 PLAN = HERE / 'event-map.json'
 PROGRESS = HERE / 'event-progress.json'
 UNKNOWN = '时间待确认'
+KEPT_SEPARATE = '已选择保持独立'
 GPS_EVENT_SPLIT_KM = 1.0
 GPS_CLUSTER_RADIUS_KM = 1.5
 
@@ -82,6 +83,11 @@ def gps_clusters(media):
     }
 
 
+def is_screen_video(item):
+    return capture_marker(Path(item.get('path') or '').name,
+                          (item.get('video_metadata') or {}).get('tags') or {})
+
+
 def catalog(data):
     media, extras = {}, defaultdict(list)
     for item in data.get('items', []):
@@ -93,8 +99,7 @@ def catalog(data):
             continue
         if k not in ('photo', 'video') or (k == 'video' and item.get('paired_id')):
             continue
-        if k == 'video' and capture_marker(Path(item['path']).name,
-                                           (item.get('video_metadata') or {}).get('tags') or {}):
+        if k == 'video' and is_screen_video(item):
             extras['screen'].append(key)
             continue
         moment, label = highlights.recorded(item)
@@ -565,7 +570,10 @@ def build(data, view):
             reasons[key] = ((holds or {}).get(key) or
                             ('等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'))
     grouped = independent + len(linked_ids)
-    coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved))
+    # Pending counts unlinked clips, including those deliberately kept separate.
+    awaiting = sum((holds or {}).get(key) != KEPT_SEPARATE for key in unresolved)
+    coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved),
+                    awaiting_confirmation=awaiting)
     dupes = duplicate_groups(data, view, results)
     gps_info = gps_clusters(media)
     editable = curated and holds is not None and data.get('status') in vr.EDITABLE
@@ -783,7 +791,7 @@ def assign_clip(data, payload):
     plan = local(PLAN)
     hold = next(r for r in plan['unmatched'] if r['id'] == key)
     if payload.get('action') == 'keep':
-        hold['reason'] = '已选择保持独立'
+        hold['reason'] = KEPT_SEPARATE
     else:
         day = view['assignable'].get(key)
         if not day:

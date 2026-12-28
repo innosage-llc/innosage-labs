@@ -1531,10 +1531,11 @@
 
     const holds = counts.hold ?? ph.held;
     if (holds) alerts.push(t(`${holds} 项待复核`, `${holds} on hold`));
-    const clips = model.coverage?.pending;
+    const clips = model.coverage?.awaiting_confirmation ?? model.coverage?.pending;
     if (clips) alerts.push(t(`${clips} 条短片待确认`, `${clips} unconfirmed clip${clips === 1 ? '' : 's'}`));
+    const screens = new Set(model.extras?.screen);
     if (model.errors?.length || model.items.some(i => i.kind === 'photo' && (i.analysis_unavailable || i.error)) ||
-        model.video?.items?.some(i => !i.screen_recording && i.preview_unavailable)) {
+        model.video?.items?.some(i => i.preview_unavailable && !i.screen_recording && !screens.has(i.id))) {
       alerts.push(t('预览或分析异常', 'Preview or analysis issue'));
     }
 

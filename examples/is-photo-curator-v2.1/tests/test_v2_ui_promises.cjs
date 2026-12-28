@@ -262,8 +262,11 @@ async function checkReviewOutcome(page, captureDir) {
       w.items[1].user_hold = true;
     } else if (state === 'error') {
       w.items[1].analysis_unavailable = true;
-    } else if (state === 'clip') {
-      w.coverage.pending = 1;
+    } else if (state === 'clip' || state === 'separate') {
+      w.coverage = { pending: 1, awaiting_confirmation: state === 'clip' ? 1 : 0 };
+    } else if (state === 'screen') {
+      w.extras = { screen: ['recording'] };
+      w.video.items = [{ id: 'recording', preview_unavailable: true }];
     } else if (state === 'video') {
       rs.photos = { total: 0, reviewed: 0, kept: 0 };
       rs.videos = { total: 1, grounded: 0 };
@@ -343,6 +346,11 @@ async function checkReviewOutcome(page, captureDir) {
     const result = await host.innerText();
     assert.match(result, expected);
     assert.doesNotMatch(result, /核验通过|全部保留|无待办|无法核实或估算|undefined|NaN/);
+  }
+  for (state of ['separate', 'screen']) {
+    await page.evaluate(() => window.eventReload());
+    assert.match(await host.innerText(), /核验通过\s*2 张照片全部保留\s*无待办/);
+    assert.doesNotMatch(await host.innerText(), /短片待确认|预览或分析异常/);
   }
   await page.unroute(endpoint);
   await page.setViewportSize({ width: 1280, height: 900 });

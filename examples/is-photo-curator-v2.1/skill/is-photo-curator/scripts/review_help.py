@@ -97,9 +97,14 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
             v_state = read(vr.STATE)
             v_items = v_state.get('items', []) if isinstance(v_state.get('items'), list) else []
     videos_by_id = {v['id']: v for v in v_items if isinstance(v, dict) and 'id' in v}
+    # Help may run without a desk or prepared videos. Use the same source
+    # classification as the workbench, even before a preview is available.
+    screens = set(desk['extras'].get('screen', [])) if desk and 'extras' in desk else {
+        i.get('id') for i in active_items if i.get('kind') == 'video' and cur.events.is_screen_video(i)
+    }
     non_screen_videos = []
     for item in active_items:
-        if item.get('kind') != 'video' or item.get('paired_id'):
+        if item.get('kind') != 'video' or item.get('paired_id') or item['id'] in screens:
             continue
         v = videos_by_id.get(item['id'])
         if v is None:

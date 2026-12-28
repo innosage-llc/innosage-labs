@@ -83,6 +83,45 @@ def load_runtime_modules(runtime_dir):
     return loaded, restore
 
 
+class TestReviewCoverage(unittest.TestCase):
+    def test_summary_excludes_screen_recordings_and_respects_separate_clips(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        runtime = root / '.photo-curator' / 'v2.1'
+        shutil.copytree(SCRIPTS_DIR, runtime, ignore=shutil.ignore_patterns('__pycache__'))
+        mods, restore = load_runtime_modules(runtime)
+        self.addCleanup(restore)
+        import review_help
+        ed = mods['event_desk']
+        journal = mods['journal']
+        path = root / 'clip.mp4'
+        path.write_bytes(b'synthetic clip')
+        clip = dict(kind='video_unverified', id='clip', path=str(path), sha256=journal.digest(path),
+                    video_metadata=dict(has_video_stream=True, duration=1))
+        recordings = [dict(kind='video', id='name', path='Screen Recording.mov'),
+                      dict(kind='video', id='tag', path='capture.mp4',
+                           video_metadata=dict(tags=dict(encoder='ReplayKit')))]
+        data = dict(status='awaiting_visual_review', items=[clip, *recordings])
+        media, extras = ed.catalog(data)
+        self.assertEqual(extras['screen'], ['name', 'tag'])
+        # The preview row alone has no screen flag. The other capture has no preview.
+        view = dict(items=[dict(id='name', recommendation='keep')])
+        for desk in (None, dict(extras=extras)):
+            result = review_help.build_review_summary(data, view, desk)
+            self.assertEqual(result['videos']['total'], 0)
+            self.assertEqual(result['videos']['grounded'], 0)
+
+        ed.save_plan(data, media, dict(inventory=ed.digest(media), events=[],
+                                      unmatched=[dict(id='clip', sha=clip['sha256'], reason='检查归属')]))
+        before = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(before['coverage']['awaiting_confirmation'], 1)
+        ed.assign_clip(data, dict(id='clip', token=before['token'], action='keep'))
+        after = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(after['coverage']['pending'], 1)
+        self.assertEqual(after['coverage']['awaiting_confirmation'], 0)
+
+
 class TestPhotoCuratorV2Workbench(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='pc-v2-wb-')
