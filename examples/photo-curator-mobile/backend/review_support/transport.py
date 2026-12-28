@@ -236,7 +236,7 @@ class _Responses(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def _command(port):
+def _command(port, root):
     script = Path(__file__).with_name("turn.py").resolve()
     argv = [sys.executable, "-I", "-B", str(script)]
     if sys.platform == "darwin":
@@ -244,7 +244,10 @@ def _command(port):
         policy = ('(version 1)(allow default)(deny network*)'
                   f'(allow network-outbound (remote ip "localhost:{port}"))')
         return ["/usr/bin/sandbox-exec", "-p", policy, *argv]
-    return argv
+    if sys.platform == "linux":
+        helper = script.with_name("linux_sandbox.py")
+        return [sys.executable, "-I", "-B", str(helper), root, str(port), str(script)]
+    raise RuntimeError("Unsupported SDK confinement platform")
 
 
 def run_turn(spec, key, *, guard=nullcontext):
@@ -261,7 +264,7 @@ def run_turn(spec, key, *, guard=nullcontext):
         server.start()
         try:
             with subprocess.Popen(
-                _command(gate.server_port), start_new_session=True,
+                _command(gate.server_port, root), start_new_session=True,
                 cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
             ) as process:
