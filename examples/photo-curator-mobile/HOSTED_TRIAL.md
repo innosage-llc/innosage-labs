@@ -137,10 +137,9 @@ the same conservative local limit, and never falls back to company credits.
    owner permission, preserve synthetic state and deactivate that scoped
    deployment, then install the exact reviewed distinct real-tester registry
    and worker state; re-check isolation and no credential/state carryover,
-   approved separate funding, exact invite roster and budget. Deliver one
-   confidential expiring invite per approved participant by an authorized
-   channel only (TestFlight group enrollment alone does not authorize outreach
-   or hosted access). Verify service origin/readback immediately before use.
+   approved separate funding, exact invite roster and budget. Keep all real
+   invitations private and unclaimed until exact TestFlight availability.
+   Verify service origin/readback immediately before use.
 6. **Native delivery:** build the reviewed iOS client with the explicit
    approved staging HTTPS origin in its Info.plist and approved artwork,
    app identity/version and existing cloud signing. Use standard App Store
@@ -150,8 +149,10 @@ the same conservative local limit, and never falls back to company credits.
    distribution, public review, new certificate/roles or legal declaration
    without corresponding authority. Real provider and physical device each
    require independent observation; never report availability from upload.
-7. **Test real value:** each designated tester installs from that group,
-   claims only their invite, selects a handful of consented media, completes
+7. **Test real value:** only after the full availability gate, deliver one
+   confidential expiring invite per approved participant by an authorized
+   channel (TestFlight enrollment alone does not authorize outreach or hosted
+   access). Each designated tester installs from that group, claims only their invite, selects a handful of consented media, completes
    an actual AI review or clearly reports its blocker, compares/replaces one
    pick and shares locally, reopens, deletes/revokes and reports usefulness.
    Record sanitized timings, actual usage/limits, privacy and feedback with

@@ -19,7 +19,7 @@ def candidate(roster=None, now=None):
     roster = roster or ["tester-a","tester-b","tester-c"]
     inv = dict(authority="photo-curator-staging.innosage.co",workerBindingSHA256="d"*64,observedAt=observed,
                slots={slot: dict(inviteSHA256=ch*64, consumed=False, expires=expires,
-                                 hasRegisteredDevice=False) for slot,ch in zip("abc","abc")})
+                                 hasRecordedRouteToken=False) for slot,ch in zip("abc","abc")})
     dep = dict(origin=ORIGIN, revision="a"*40, imageDigest="sha256:"+"b"*64,
                workerBindingSHA256="d"*64, cohort="approved-internal-testers", gatewayInstance="testers-fixture",
                slotAccountIDs=dict(zip("abc",roster)), active=True, reviewedMain=True, tenantIsolationVerified=True,
@@ -31,7 +31,7 @@ def candidate(roster=None, now=None):
                       fundedSlots=["a"],inertSlots=["b","c"])
     synthetic_inventory = dict(authority="photo-curator-staging.innosage.co",workerBindingSHA256="e"*64,observedAt=started-30,
                          slots={slot:dict(inviteSHA256=dig*64,consumed=False,expires=started+3600,
-                                          hasRegisteredDevice=False) for slot,dig in zip("abc","ef0")})
+                                          hasRecordedRouteToken=False) for slot,dig in zip("abc","ef0")})
     gateway_readback = dict(imageDigest=dep["imageDigest"],gatewayInstance="synthetic-fixture",
                          workerBindingSHA256="e"*64, gatewayConfigSHA256="f"*64,active=True,revision=dep["revision"],
                          origin=ORIGIN,cohort="synthetic-only",realTesterCount=0,observedAt=started-30,
@@ -88,11 +88,16 @@ class HostedRelease(unittest.TestCase):
             with self.assertRaises(Hold):
                 verify(p,"upload",raw(altered),raw(i),raw(s),raw(i),*map(raw, originals))
         p,d,i,s,originals = candidate()
-        used = i | {"slots":i["slots"]|{"a":i["slots"]["a"]|{"consumed":True,"hasRegisteredDevice":True}}}
+        used = i | {"slots":i["slots"]|{"a":i["slots"]["a"]|{"consumed":True,"hasRecordedRouteToken":True}}}
         p["hostedCurrentInventorySHA256"]=sha(raw(used))
-        verify(p,"available",raw(d),raw(i),raw(s),raw(used),*map(raw, originals))
+        for stage in ("upload","assignment","available"):
+            with self.assertRaises(Hold):
+                verify(p,stage,raw(d),raw(i),raw(s),raw(used),*map(raw, originals))
+        p,d,i,s,originals=candidate()
+        i["slots"]["a"]["expires"]=int(datetime.now(timezone.utc).timestamp())-1
+        p["approved"]["hostedInventorySHA256"]=p["hostedCurrentInventorySHA256"]=sha(raw(i))
         with self.assertRaises(Hold):
-            verify(p,"assignment",raw(d),raw(i),raw(s),raw(used),*map(raw, originals))
+            verify(p,"available",raw(d),raw(i),raw(s),raw(i),*map(raw,originals))
 
     def test_reject_replay_missing_cleanup_and_unverified_usage_even_with_matching_hash(self):
         for delta in (dict(mode="fixture"), dict(testPairRevoked=False), dict(actualUsage={"input":0,"output":0,"usd":0}),

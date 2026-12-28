@@ -94,6 +94,8 @@ membership is not proof of server account ownership.
 A read-only `python -m backend.hosted inventory --config ...` receipt
 contains the actual UTC epoch-second `observedAt`, exact gateway worker
 binding digest and the three invitation digests/expiration/claim states.
+`hasRecordedRouteToken` indicates historical route issuance even after the
+worker has revoked its device; it must never stand in for live authentication.
 Preserve original private bytes for every release gate. A re-labeled prior
 inventory is not a new observation; verify the deployed gateway identity
 separately.

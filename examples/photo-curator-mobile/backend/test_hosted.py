@@ -311,7 +311,7 @@ class Hosted(unittest.TestCase):
     def test_inventory_readonly_and_raw_overcap(self):
         first = inventory(self.root/"gateway", "beta.example.test", self.targets)
         self.assertEqual(set(first["slots"]),set(SLOTS))
-        self.assertFalse(first["slots"]["a"]["hasRegisteredDevice"])
+        self.assertFalse(first["slots"]["a"]["hasRecordedRouteToken"])
         token=self.claim("a")
         second=inventory(self.root/"gateway","beta.example.test",self.targets)
         self.assertEqual(first["workerBindingSHA256"],second["workerBindingSHA256"])
@@ -319,7 +319,7 @@ class Hosted(unittest.TestCase):
         self.assertLessEqual(first["observedAt"],second["observedAt"])
         self.assertLessEqual(abs(time.time()-second["observedAt"]),3)
         self.assertEqual(second["slots"]["a"],{"inviteSHA256":digest(self.codes["a"]),
-            "consumed":True,"expires":self.now+90,"hasRegisteredDevice":True})
+            "consumed":True,"expires":self.now+90,"hasRecordedRouteToken":True})
         self.assertNotIn(token,json.dumps(second))
         self.assertNotIn(digest(token),json.dumps(second))
         worker=self.workers["a"]
@@ -331,6 +331,13 @@ class Hosted(unittest.TestCase):
         self.assertTrue(report["meteringHold"])
         self.assertTrue(report["workers"]["a"]["overCap"])
         self.assertFalse(report["workers"]["b"]["overCap"])
+        self.call("DELETE","/v1/device",token=token)
+        self.call("GET","/v2/budget",token=token,status=401)
+        historical=inventory(self.root/"gateway","beta.example.test",self.targets)
+        # This flag records a historically issued route token only. The
+        # revoked device is no longer authenticated by its worker.
+        self.assertTrue(historical["slots"]["a"]["hasRecordedRouteToken"])
+
 
 
 if __name__=="__main__":

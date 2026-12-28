@@ -292,7 +292,7 @@ class Registry:
 
 
 def inventory(state, authority, targets):
-    """Consistent read-only operator receipt. No token hash or secret is returned."""
+    """Consistent read-only route issuance receipt, not current worker authentication."""
     require(HOST.fullmatch(authority) and set(targets) == set(SLOTS))
     file = state / "routes.sqlite"
     for path, mode in ((state, stat.S_ISDIR), (file, stat.S_ISREG)):
@@ -312,7 +312,7 @@ def inventory(state, authority, targets):
                     and type(expires) is int and consumed in (0, 1) and registered in (0, 1)
                     and (not registered or consumed))
             slots[slot] = {"inviteSHA256": invitation, "consumed": bool(consumed), "expires": expires,
-                           "hasRegisteredDevice": bool(registered)}
+                           "hasRecordedRouteToken": bool(registered)}
     binding = digest(json.dumps({"authority":authority,"workers":expected}, sort_keys=True,
                                 separators=(",", ":")))
     return {"authority":authority, "workerBindingSHA256":binding, "slots":slots,

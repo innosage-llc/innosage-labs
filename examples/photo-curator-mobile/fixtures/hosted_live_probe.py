@@ -118,8 +118,8 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
             "wrong funded synthetic slot or unverified inert spares")
     invite_digests = set()
     for row in i["slots"].values():
-        require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRegisteredDevice"}
-                and row["consumed"] is False and row["hasRegisteredDevice"] is False
+        require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRecordedRouteToken"}
+                and row["consumed"] is False and row["hasRecordedRouteToken"] is False
                 and type(row["expires"]) is int and now < row["expires"] <= now + 86400
                 and re.fullmatch(r"[0-9a-f]{64}", row["inviteSHA256"]), "synthetic slot not fresh")
         invite_digests.add(row["inviteSHA256"])

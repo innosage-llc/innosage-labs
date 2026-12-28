@@ -23,7 +23,7 @@ class HostedProbe(unittest.TestCase):
         revision = "a" * 40
         inventory = dict(authority=probe.HOST, workerBindingSHA256="f"*64,observedAt=8,
                          slots={slot: dict(inviteSHA256=dig*64, consumed=False, expires=25,
-                                           hasRegisteredDevice=False)
+                                           hasRecordedRouteToken=False)
                                 for slot,dig in zip("abc","cde")})
         readback = dict(gatewayConfigSHA256="e"*64, gatewayInstance="synthetic-instance",
                         workerBindingSHA256="f"*64, revision=revision, origin=probe.ORIGIN, active=True,

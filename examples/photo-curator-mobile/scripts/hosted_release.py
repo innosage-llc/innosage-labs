@@ -40,17 +40,16 @@ def app_origin(info, approved):
             or (actual == approved.get("hostedOrigin") == ORIGIN), "hosted app origin")
 
 
-def inventory_slots(observed, binding, *, unassigned):
+def inventory_slots(observed, binding):
     require(observed["authority"] == HOST and observed["workerBindingSHA256"] == binding
             and type(observed["observedAt"]) is int and type(observed["slots"]) is dict and observed["slots"].keys() == SLOTS,
             "hosted gateway slot inventory")
     invite_ids = {}
     for slot, row in observed["slots"].items():
-        require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRegisteredDevice"}
+        require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRecordedRouteToken"}
                 and type(row["expires"]) is int and re.fullmatch(r"[a-f0-9]{64}", row["inviteSHA256"])
-                and type(row["consumed"]) is type(row["hasRegisteredDevice"]) is bool
-                and row["consumed"] == row["hasRegisteredDevice"]
-                and (not unassigned or not row["consumed"]), "hosted invite or unresolved claim")
+                and type(row["consumed"]) is type(row["hasRecordedRouteToken"]) is bool
+                and row["consumed"] is row["hasRecordedRouteToken"] is False, "hosted invite already or ambiguously issued")
         invite_ids[slot] = (row["inviteSHA256"], row["expires"])
     require(len({row[0] for row in invite_ids.values()}) == 3, "duplicate hosted invite")
     return invite_ids
@@ -93,12 +92,12 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
                 "ipEgressVerified", "providerStandardPricingVerified", "recoveryAndLimitsVerified",
                 "noSyntheticStateReused"):
         require(d[key] is True, "incomplete hosted deployment gate")
-    original = inventory_slots(i, d["workerBindingSHA256"], unassigned=True)
-    live = inventory_slots(current, d["workerBindingSHA256"], unassigned=phase != "available")
+    original = inventory_slots(i, d["workerBindingSHA256"])
+    live = inventory_slots(current, d["workerBindingSHA256"])
     require(original == live and i["observedAt"] <= current["observedAt"]
             == instant(proof["hostedObservedAt"]).timestamp(), "changed hosted invitations or stale inventory bytes")
-    require(all(expires > now.timestamp() for _, expires in live.values())
-            or phase == "available", "hosted invitation expired before assignment")
+    require(all(expires > now.timestamp() for _, expires in live.values()),
+            "hosted invitation expired before verified availability")
     started, finished = s["probeStartedAt"], s["probeFinishedAt"]
     require(type(started) is type(finished) is int
             and 0 < started <= finished <= i["observedAt"] <= instant(proof["hostedObservedAt"]).timestamp()
