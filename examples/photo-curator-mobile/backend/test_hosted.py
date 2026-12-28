@@ -13,7 +13,7 @@ from unittest.mock import patch
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-from .hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest
+from .hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest, inventory
 from .hosted_worker import Worker
 from .test_recovery import final
 from .test_server import job, upload
@@ -175,7 +175,7 @@ class Hosted(unittest.TestCase):
             self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429)
         with ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(review,SLOTS))
-        self.assertEqual(self.registry.budget(),{"totalCents":330,"reservedOrSpentMicros":3240000})
+        self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],3240000)
 
     def test_persistent_spend_partition_and_restart(self):
         tokens={slot:self.claim(slot) for slot in SLOTS}
@@ -186,7 +186,7 @@ class Hosted(unittest.TestCase):
                 worker.ledger.db.execute("UPDATE spend SET micros=1080000")
             self.assertEqual(self.call("GET","/v2/budget",token=tokens[slot])["remainingCents"],2)
             self.call("POST","/v2/jobs",job(count=1),tokens[slot],status=429)
-        self.assertEqual(self.registry.budget(),{"totalCents":330,"reservedOrSpentMicros":3240000})
+        self.assertEqual(self.registry.budget()["reservedOrSpentMicros"],3240000)
         a=self.targets["a"]
         self.stop_worker("a")
         self.worker("a",digest(a.bootstrap()),a.port)
@@ -196,5 +196,28 @@ class Hosted(unittest.TestCase):
         self.call("POST","/v3/invite/claim",{"code":self.codes["a"]},status=401)
 
 
+    def test_inventory_readonly_and_raw_overcap(self):
+        first = inventory(self.root/"gateway", "beta.example.test", self.targets)
+        self.assertEqual(set(first["slots"]),set(SLOTS))
+        self.assertFalse(first["slots"]["a"]["hasRegisteredDevice"])
+        token=self.claim("a")
+        second=inventory(self.root/"gateway","beta.example.test",self.targets)
+        self.assertEqual(first["workerBindingSHA256"],second["workerBindingSHA256"])
+        self.assertEqual(second["slots"]["a"],{"inviteSHA256":digest(self.codes["a"]),
+            "consumed":True,"expires":self.now+90,"hasRegisteredDevice":True})
+        self.assertNotIn(token,json.dumps(second))
+        self.assertNotIn(digest(token),json.dumps(second))
+        worker=self.workers["a"]
+        with worker.ledger.lock,worker.ledger.db:
+            worker.ledger.db.execute("UPDATE spend SET micros=1200000")
+        report=self.registry.budget()
+        self.assertEqual(report["reservedOrSpentMicros"],1200000)
+        self.assertTrue(report["overCap"])
+        self.assertTrue(report["meteringHold"])
+        self.assertTrue(report["workers"]["a"]["overCap"])
+        self.assertFalse(report["workers"]["b"]["overCap"])
+
+
 if __name__=="__main__":
     unittest.main()
+

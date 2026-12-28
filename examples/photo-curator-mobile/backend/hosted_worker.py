@@ -13,7 +13,7 @@ import threading
 
 from .protocol import Error, fields, require
 from .server import HOSTS, Handler, Service
-from .storage import CENT, Limits
+from .storage import Limits
 
 LIMIT = 110
 
@@ -53,9 +53,7 @@ class WorkerHandler(Handler):
                 return self.server.claim()
             if self.command == "GET" and self.path == "/internal/budget":
                 self._body()
-                with self.server.ledger.lock:
-                    remaining = self.server.ledger._remaining()
-                return {"totalCents": LIMIT, "reservedOrSpentMicros": LIMIT * CENT - remaining}
+                return self.server.ledger.private_budget()
             raise Error(404)
         # Hosted users cannot issue or redeem a self-host QR, even if a
         # worker address is accidentally discoverable.

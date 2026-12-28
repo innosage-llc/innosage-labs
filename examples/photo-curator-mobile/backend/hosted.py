@@ -187,12 +187,45 @@ class Registry:
         return self.targets[row[0]]
 
     def budget(self):
-        parts = [t.call("GET","/internal/budget",t.bootstrap()) for t in self.targets.values()]
-        for item in parts:
-            fields(item,"totalCents","reservedOrSpentMicros")
-            require(item["totalCents"] == LIMIT and type(item["reservedOrSpentMicros"]) is int and
-                    0 <= item["reservedOrSpentMicros"] <= LIMIT * 10000,503)
-        return {"totalCents":3*LIMIT,"reservedOrSpentMicros":sum(p["reservedOrSpentMicros"] for p in parts)}
+        parts = {slot: self.targets[slot].call("GET", "/internal/budget", self.targets[slot].bootstrap())
+                 for slot in SLOTS}
+        for item in parts.values():
+            fields(item, "totalCents", "reservedOrSpentMicros", "meteringHold", "overCap")
+            require(type(item["totalCents"]) is int and item["totalCents"] == LIMIT
+                    and type(item["reservedOrSpentMicros"]) is int and item["reservedOrSpentMicros"] >= 0
+                    and type(item["meteringHold"]) is bool and type(item["overCap"]) is bool
+                    and item["overCap"] == (item["reservedOrSpentMicros"] > LIMIT * 10000), 503)
+        total = sum(p["reservedOrSpentMicros"] for p in parts.values())
+        over = total > 3 * LIMIT * 10000 or any(p["overCap"] for p in parts.values())
+        return {"totalCents": 3 * LIMIT, "reservedOrSpentMicros": total, "overCap": over,
+                "meteringHold": over or any(p["meteringHold"] for p in parts.values()), "workers": parts}
+
+
+def inventory(state, authority, targets):
+    """Consistent read-only operator receipt. No token hash or secret is returned."""
+    require(HOST.fullmatch(authority) and set(targets) == set(SLOTS))
+    file = state / "routes.sqlite"
+    for path, mode in ((state, stat.S_ISDIR), (file, stat.S_ISREG)):
+        information = path.lstat()
+        require(mode(information.st_mode) and information.st_uid == os.geteuid()
+                and information.st_mode & 0o077 == 0)
+    require(state.resolve() == state.absolute() and file.stat().st_nlink == 1)
+    expected = {slot: targets[slot].binding() for slot in SLOTS}
+    with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        rows = db.execute("SELECT slot,binding,invitation,expires,consumed,token IS NOT NULL FROM slots ORDER BY slot").fetchall()
+        require(len(rows) == 3 and {r[0]:r[1] for r in rows} == expected)
+        slots = {}
+        for slot, _, invitation, expires, consumed, registered in rows:
+            require(type(invitation) is str and DIGEST.fullmatch(invitation)
+                    and type(expires) is int and consumed in (0, 1) and registered in (0, 1)
+                    and (not registered or consumed))
+            slots[slot] = {"inviteSHA256": invitation, "consumed": bool(consumed), "expires": expires,
+                           "hasRegisteredDevice": bool(registered)}
+    binding = digest(json.dumps({"authority":authority,"workers":expected}, sort_keys=True,
+                                separators=(",", ":")))
+    return {"authority":authority, "workerBindingSHA256":binding, "slots":slots}
 
 
 class GatewayHandler(Handler):
@@ -238,6 +271,10 @@ class Gateway(socketserver.ThreadingTCPServer):
         self.connections = threading.BoundedSemaphore(12)
         super().__init__(("127.0.0.1",port),GatewayHandler)
 
+    def handle_error(self, request, client_address):
+        # Request bodies, credentials and exception details never reach logs.
+        pass
+
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):
             self.shutdown_request(request)
@@ -258,7 +295,7 @@ class Gateway(socketserver.ThreadingTCPServer):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("initialize","serve","budget"))
+    parser.add_argument("command", choices=("initialize","serve","budget","inventory"))
     parser.add_argument("--config",type=Path,required=True)
     parser.add_argument("--invites",type=Path)
     args=parser.parse_args()
@@ -272,6 +309,9 @@ def main():
     if (args.command=="initialize") != (args.invites is not None):
         raise ValueError("first initialization requires exact invite digest file")
     invites=json.loads(secret_file(args.invites)) if args.invites else None
+    if args.command == "inventory":
+        print(json.dumps(inventory(Path(cfg["state"]), cfg["authority"], targets), sort_keys=True))
+        return
     with closing(Registry(Path(cfg["state"]),targets,invites)) as registry:
         if args.command=="serve":
             if not cfg["port"]:
