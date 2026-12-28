@@ -1,4 +1,4 @@
-import { existsSync, statfsSync } from 'node:fs';
+import { existsSync, statfsSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,7 +45,8 @@ export function keepSimulatorOption(value) {
 
 // The only source of a UUID is this invocation's create. Never search for a
 // reusable device by name, even under a shared scratch lease.
-export function simulatorJob({ command, output, runtime, keep = false }, checkSpace = assertSimulatorDiskSpace) {
+export function simulatorJob({ command, output, runtime, keep = false, job = process.env.BUILD_SCRATCH_DIR || output },
+  checkSpace = assertSimulatorDiskSpace) {
   const record = { runtime, attempts: [] };
   const save = () => writeJSON(join(output, 'simulator.json'), record);
   const probe = fileURLToPath(new URL('../ios_boot.py', import.meta.url));
@@ -61,8 +62,15 @@ export function simulatorJob({ command, output, runtime, keep = false }, checkSp
     record.attempts.push(current);
     Object.assign(record, { uuid, cleanup: 'pending' });
     save();
-    command('xcrun', ['simctl', 'boot', uuid], { timeout: 30000 });
-    command('xcrun', ['simctl', 'bootstatus', uuid], { timeout: 180000 });
+    try {
+      command('xcrun', ['simctl', 'boot', uuid], { timeout: 30000 });
+      command('xcrun', ['simctl', 'bootstatus', uuid], { timeout: 180000 });
+    } catch (error) {
+      current.bootError = error.message;
+      save();
+      if (retiredAfterCrash('boot', '--reports-only')) return boot();
+      throw error;
+    }
     return uuid;
   }
 
@@ -70,6 +78,7 @@ export function simulatorJob({ command, output, runtime, keep = false }, checkSp
     if (!current) return;
     try {
       current.cleanup = retireSimulator(command, current.uuid, { keep, testsStopped });
+      requireThat(current.cleanup !== 'already-absent', 'Owned Simulator missing before teardown');
     } catch (error) {
       current.cleanup = testsStopped ? 'failed' : 'deferred';
       throw error;
@@ -80,16 +89,30 @@ export function simulatorJob({ command, output, runtime, keep = false }, checkSp
     }
   }
 
-  function check(step, settle = false) {
-    const health = JSON.parse(command('python3', ['-IB', probe, current.uuid, String(current.since),
-      ...(settle ? ['--settle'] : [])], { timeout: 70000 }));
+  function retiredAfterCrash(step, mode) {
+    const original = current.bootError ? `Simulator boot failed (${current.bootError}). ` : '';
+    let health;
+    try {
+      health = JSON.parse(command('python3', ['-IB', probe, current.uuid, String(current.since),
+        ...(mode ? [mode] : [])], { timeout: 70000 }));
+    } catch (error) {
+      throw new Error(`${original}Simulator probe failed at ${step}: ${error.message}`, { cause: error });
+    }
     current.checks.push({ step, ...health });
     save();
-    if (health.status === 'crash') {
-      if (settle && !keep && record.attempts.length === 1) return false;
-      throw new Error(`PosterBoard crash at ${step} on simulator attempt ${record.attempts.length}, stopping`);
+    if (health.status !== 'crash') {
+      requireThat(health.status === 'ready' && !original, `${original}Simulator not ready at ${step}`);
+      return false;
     }
-    requireThat(health.status === 'ready', `Simulator unresponsive at ${step}`);
+    const reason = `${original}PosterBoard crash at ${step} on simulator attempt ${record.attempts.length}`;
+    requireThat(mode && !keep && record.attempts.length === 1, `${reason}, stopping`);
+    try {
+      // Weekend may already have spent this lease's only replacement.
+      writeFileSync(join(job, '.ios-boot-replacement'), '', { flag: 'wx', mode: 0o600 });
+      close();
+    } catch (error) {
+      throw new Error(`${reason}. Replacement blocked: ${error.code === 'EEXIST' ? 'job budget used' : error.message}`, { cause: error });
+    }
     return true;
   }
 
@@ -101,14 +124,13 @@ export function simulatorJob({ command, output, runtime, keep = false }, checkSp
     },
     beforeInstall() {
       requireThat(current.checks.length === 0, 'Simulator admission already attempted');
-      if (!check('before-install', true)) {
-        close();
+      if (retiredAfterCrash('before-install', '--settle')) {
         boot();
-        check('before-install', true);
+        retiredAfterCrash('before-install', '--settle');
       }
       return current.uuid;
     },
-    reuse: step => check(step),
+    reuse(step) { retiredAfterCrash(step); },
   };
 }
 

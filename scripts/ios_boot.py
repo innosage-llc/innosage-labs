@@ -37,8 +37,13 @@ def crashes(udid, since, reports=REPORTS):
             continue
 
 
-def check(udid, since, *, settle=False):
+def check(udid, since, *, settle=False, reports_only=False):
     udid = str(UUID(udid)).upper()
+    if reports_only:
+        # Even a crashed launchd cannot make an unsuccessful boot a pass.
+        reports = list(crashes(udid, since))
+        return dict(status="crash" if reports else "unavailable", reports=reports,
+                    elapsed=round(time.time() - since, 2))
     if settle:
         # Count bootstatus time toward the window. Never wait again on reuse.
         time.sleep(max(0, min(SETTLE_SECONDS, SETTLE_SECONDS - (time.time() - since))))
@@ -60,5 +65,6 @@ if __name__ == "__main__":
     parser.add_argument("udid", type=UUID)
     parser.add_argument("since", type=float)
     parser.add_argument("--settle", action="store_true")
+    parser.add_argument("--reports-only", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(check(str(args.udid), args.since, settle=args.settle)))
+    print(json.dumps(check(str(args.udid), args.since, settle=args.settle, reports_only=args.reports_only)))

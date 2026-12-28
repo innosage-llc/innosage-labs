@@ -686,7 +686,7 @@ test('merge controller refuses absent, stale, partial and wrong-byte Import resu
   assert.ifError(docs.error);
 });
 
-function iosJobFixture(statuses, keep = false) {
+function iosJobFixture(statuses, keep = false, faults = {}) {
   const output = fixtureDirectory('ios-boot-');
   const first = 'AAAAAAAA-AAAA-4AAA-9AAA-AAAAAAAAAAAA';
   const second = 'BBBBBBBB-BBBB-4BBB-9BBB-BBBBBBBBBBBB';
@@ -698,6 +698,7 @@ function iosJobFixture(statuses, keep = false) {
     if (cmd === 'python3') {
       assert.ok(inventory.get(args[2]) === 'Booted');
       assert.equal(options.timeout, 70000);
+      if (args.includes('--reports-only')) events.push('reports');
       return JSON.stringify({ status: statuses.shift() });
     }
     assert.equal(cmd, 'xcrun');
@@ -714,13 +715,15 @@ function iosJobFixture(statuses, keep = false) {
       return id;
     }
     assert.ok(inventory.has(uuid));
+    if (action === 'bootstatus' && faults.boot && uuid === first) throw Error('bootstatus failed (55)');
+    if (action === 'shutdown' && faults.shutdown) throw Error('shutdown failed (37)');
     if (action === 'boot') inventory.set(uuid, 'Booted');
     else if (action === 'shutdown') inventory.set(uuid, 'Shutdown');
     else if (action === 'delete') inventory.delete(uuid);
     else assert.equal(action, 'bootstatus');
   };
-  const job = simulatorJob({ command, output, runtime, keep }, () => events.push('disk'));
-  return { job, output, events, first, second, inventory };
+  const job = simulatorJob({ command, output, runtime, keep, job: output }, () => events.push('disk'));
+  return { job, output, events, first, second, inventory, runtime };
 }
 
 test('Recorder runs independent startup samples and Settings on one healthy job-owned boot', async () => {
@@ -758,7 +761,7 @@ test('Recorder only replaces a confirmed unhealthy disposable before install and
 test('Recorder never retries an app failure, late crash, inconclusive probe or retained target', async () => {
   for (const [health, keep, error] of [
     [['ready', 'ready'], false, /XCTest failed/], [['ready', 'crash'], false, /PosterBoard/],
-    [['unavailable'], false, /unresponsive/], [['crash'], true, /PosterBoard/],
+    [['unavailable'], false, /not ready/], [['crash'], true, /PosterBoard/],
   ]) {
     const { job, output, events, inventory } = iosJobFixture(health, keep);
     let runs = 0;
@@ -773,5 +776,53 @@ test('Recorder never retries an app failure, late crash, inconclusive probe or r
     }, error);
     assert.equal(events.filter(e => e === 'boot').length, 1);
     assert.deepEqual([...inventory.values()], keep ? ['Shutdown'] : []);
+  }
+});
+
+test('Recorder platform entry preserves boot, final-check, XCTest and teardown failures', async () => {
+  const { source, g } = repository();
+  const app = join(source, 'examples/ai-recorder');
+  mkdirSync(app, { recursive: true });
+  for (const name of ['app.json', 'package.json', 'package-lock.json']) writeFileSync(join(app, name), '{}');
+  g('add', '.'); g('commit', '-m', 'app manifest fixture');
+  const candidate = { ...c, tested: g('rev-parse', 'HEAD') };
+  for (const [health, faults, error, boots, runs] of [
+    [['crash', 'ready', 'ready', 'ready'], { boot:true }, null, 2, 1],
+    [['unavailable'], { boot:true }, /bootstatus failed/, 1, 0],
+    [['ready'], { boot:true }, /bootstatus failed/, 1, 0],
+    [['crash'], { boot:true, shutdown:true }, /bootstatus failed.*PosterBoard.*shutdown failed/, 1, 0],
+    [['crash'], { spent:true }, /job budget used/, 1, 0],
+    [['ready', 'ready', 'crash'], {}, /PosterBoard crash at complete/, 1, 1],
+    [['ready'], { test:true, shutdown:true }, /XCTest failed.*shutdown failed/, 1, 1],
+    [['ready','ready','ready'], { shutdown:true }, /shutdown failed/, 1, 1],
+  ]) {
+    const { job, output, events, runtime } = iosJobFixture(health, false, faults);
+    if (faults.spent) writeFileSync(join(output, '.ios-boot-replacement'), '');
+    const action = platformGate({ source, candidate, output, platform: 'ios', targets: { iosRuntime: runtime } }, {
+      scratch: null, createSimulator: () => job,
+      execute(cmd, args) {
+        if (cmd === 'xcrun') return JSON.stringify({ runtimes:[{ identifier: runtime, isAvailable: true }] });
+        if (args[0] === 'build-for-testing') {
+          const built = join(output, 'derived/Build/Products/Release-iphonesimulator/AIRecorder.app');
+          mkdirSync(built, { recursive: true });
+          writeFileSync(join(built, 'main.jsbundle'), 'fixture');
+        }
+        return 'testDefaultSurvivesRelaunch passed';
+      },
+      async start() {
+        events.push('startup');
+        if (faults.test) throw Error('XCTest failed');
+        writeFileSync(join(output, 'screen.png'), Buffer.from([137,80,78,71,13,10,26,10,1]));
+        return {};
+      },
+    });
+    if (error) await assert.rejects(action, error);
+    else assert.equal((await action).status, 'PASS');
+    assert.equal(events.filter(e => e === 'boot').length, boots);
+    assert.equal(events.filter(e => e === 'startup').length, runs);
+    if (faults.boot) assert.ok(events.includes('reports'));
+    const receipt = JSON.parse(readFileSync(join(output, 'result.json')));
+    assert.equal(receipt.status, error ? 'FAIL' : 'PASS');
+    if (faults.boot) assert.match(receipt.simulator.attempts[0].bootError, /bootstatus failed/);
   }
 });

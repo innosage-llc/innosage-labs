@@ -1,4 +1,5 @@
 """Synthetic diagnostics and the real Weekend admission/teardown path, no devices."""
+import contextlib
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -6,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ios import verify
 
@@ -57,46 +58,163 @@ class BootHealth(unittest.TestCase):
             spawn.return_value = subprocess.CompletedProcess([], 1, "")
             self.assertEqual(ios_boot.check(FIRST, 100)["status"], "unavailable")
 
-    def gate(self, statuses, *, managed=True):
-        self.create = self.enterContext(patch.object(verify, "provision", side_effect=[FIRST, SECOND]))
-        self.shutdown = self.enterContext(patch.object(verify.subprocess, "run"))
-        self.enterContext(patch.dict(verify.os.environ, {"BUILD_SCRATCH_ID": "job" if managed else ""}))
-        replies = iter(statuses)
+    def test_failed_boot_uses_only_existing_reports_even_without_launchd(self):
+        with patch.object(ios_boot.subprocess, "run") as spawn, patch.object(ios_boot, "crashes") as matches:
+            for reports, expected in (([], "unavailable"), ([dict(signal="SIGTRAP")], "crash")):
+                matches.return_value = reports
+                self.assertEqual(ios_boot.check(FIRST, 100, reports_only=True)["status"], expected)
+            spawn.assert_not_called()
 
-        def run(*args, timeout):
-            if args[0] == sys.executable:
-                return json.dumps(dict(status=next(replies)))
-            self.assertIn(args[2], ("boot", "bootstatus", "delete"))
-            self.assertIn(args[3], (FIRST, SECOND))
-            self.assertLessEqual(timeout, 180)
 
-        self.command = self.enterContext(patch.object(verify, "run", side_effect=run))
-        return verify.simulator("compact", self.results, self.results)
+class WeekendEntry(unittest.TestCase):
+    """Run verify.main with fake simctl, Xcode and loopback fixtures."""
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.phones = []
+        self.events = []
+        self.states = {}
+        self.fail_shutdown = self.stuck = self.fail_tests = self.fail_boot = False
+        self.health = {}
+        (self.root / "build").mkdir()
+        self.enterContext(patch.dict(verify.os.environ, {"BUILD_SCRATCH_ID": "job",
+            "BUILD_SCRATCH_XCODE": str(self.root / "build/xcode"), "BUILD_SCRATCH_DIR": str(self.root / "build")}))
+        self.enterContext(patch.object(verify.os, "umask"))
+        self.enterContext(patch.object(verify.shutil, "disk_usage", return_value=Mock(free=80 * 1024**3)))
+        self.enterContext(patch.object(verify, "run", self.run_command))
+        self.enterContext(patch.object(verify, "service", self.service))
+        self.enterContext(patch.object(verify, "screenshots"))
 
-    def test_one_replacement_shared_across_suites_and_scratch_cleanup(self):
-        with self.gate(["crash", "ready", "ready", "ready"]) as (udid, check):
-            self.assertEqual(udid, SECOND)
-            check("WeekendTests")
-            check("RevocationTests")
-        self.assertEqual(self.create.call_count, 2)
-        self.assertEqual([c.args[0][-1] for c in self.shutdown.call_args_list], [FIRST, SECOND])
-        self.assertFalse(any("delete" in c.args for c in self.command.call_args_list))
-        self.assertEqual(json.loads((self.results / "boot-1.json").read_text())["checks"][0]["status"], "crash")
+    @contextlib.contextmanager
+    def service(self, provided, directory, *, focus=False):
+        qr = directory / "code.json"
+        qr.write_text(json.dumps(dict(mode="live" if focus else "fixture", origin="https://127.0.0.1:4567")))
+        qr.chmod(0o600)
+        yield qr
+
+    def run_command(self, *args, **kwargs):
+        if "fixtures.weekend" in args:
+            args[3].mkdir()
+            (args[3] / "receipt.json").write_text(json.dumps(dict(destination="127.0.0.1", originals=0,
+                pinFailures=0, receivedBytes=1, postedBytes=1, reviewed=11, items=11, audioBytes=0)))
+        elif args[:2] == ("xcrun", "xcresulttool"):
+            return json.dumps(dict(passedTests=1, failedTests=0, skippedTests=0))
+        elif args[0] == "xcodebuild":
+            if args[-1] == "test-without-building":
+                self.events.append(("test", self.phones[-1]))
+                if self.fail_tests:
+                    raise verify.GateError("XCTest failed")
+        elif args[0] == verify.HELPER or args[2] == "create":
+            self.assertLess(len(self.phones), 3, "unexpected fourth simulator")
+            phone = [FIRST, SECOND, "CCCCCCCC-CCCC-4CCC-9CCC-CCCCCCCCCCCC"][len(self.phones)]
+            self.phones.append(phone)
+            self.events.append(("create", args[-2]))
+            return phone
+        elif args[2] == verify.BOOT_CHECK:
+            self.events.append(("reports" if "--reports-only" in args else "check", args[3]))
+            return json.dumps(dict(status=next(self.health.get(args[3], iter(())), "ready")))
+        elif args[2:4] == ("list", "runtimes"):
+            return json.dumps(dict(runtimes=[dict(identifier="test.iOS-27-2", version="27.2",
+                isAvailable=True, supportedDeviceTypes=[dict(identifier="test.iPhone-SE-3rd-generation"),
+                                                       dict(identifier="test.iPhone-16-Pro-Max")])]))
+        elif args[2:4] == ("list", "devices"):
+            return json.dumps(dict(devices={"test": [dict(udid=k, state=v) for k, v in self.states.items()]}))
+        else:
+            action, udid = args[2:4]
+            self.assertIn(udid, self.phones)
+            self.events.append((action, udid))
+            if action == "boot":
+                self.states[udid] = "Booted"
+            if action == "bootstatus" and udid == FIRST and self.fail_boot:
+                raise verify.GateError("bootstatus failed (55)")
+            if action == "get_app_container":
+                return str(self.root / udid)
+            if action == "shutdown":
+                if self.fail_shutdown:
+                    raise verify.GateError("xcrun failed (37)")
+                if not self.stuck:
+                    self.states[udid] = "Shutdown"
+
+    def invoke(self, *args):
+        with patch.object(sys, "argv", ["verify.py", "--evidence-dir", str(self.root / "proof"),
+                                       "--private-results", str(self.root / "private"), *args]):
+            verify.main()
+
+    def test_one_healthy_boot_per_size(self):
+        self.invoke()
+        self.assertEqual(self.phones, [FIRST, SECOND])
+        self.assertEqual([value for event, value in self.events if event == "create"],
+                         ["test.iPhone-SE-3rd-generation", "test.iPhone-16-Pro-Max"])
+        self.assertEqual([u for event, u in self.events if event == "test"], [FIRST]*3 + [SECOND]*3)
+        self.assertEqual(self.states, {FIRST: "Shutdown", SECOND: "Shutdown"})
+        self.assertFalse(any(event == "delete" for event, _ in self.events))
+
+    def test_one_total_recovery_even_for_both_sizes(self):
+        self.health = {FIRST: iter(["crash"]), "CCCCCCCC-CCCC-4CCC-9CCC-CCCCCCCCCCCC": iter(["crash"])}
+        with self.assertRaisesRegex(verify.GateError, "PosterBoard.*already used"):
+            self.invoke()
+        self.assertEqual(len(self.phones), 3)
+        self.assertEqual([u for event, u in self.events if event == "install"], [SECOND])
+        self.assertTrue(all(state == "Shutdown" for state in self.states.values()))
+
+    def test_matching_report_after_failed_bootstatus(self):
+        self.fail_boot = True
+        self.health[FIRST] = iter(["crash"])
+        self.invoke("--device", "compact")
+        self.assertIn(("reports", FIRST), self.events)
+        self.assertNotIn(("install", FIRST), self.events)
+        self.assertIn(("install", SECOND), self.events)
+        record = json.loads(next((self.root / "private").glob("*/boot-1.json")).read_text())
+        self.assertIn("bootstatus failed", record["bootError"])
+
+    def test_failed_bootstatus_without_confirmation_never_installs(self):
+        self.fail_boot = True
+        self.health[FIRST] = iter(["unavailable"])
+        with self.assertRaisesRegex(verify.GateError, "bootstatus failed"):
+            self.invoke()
+        self.assertEqual(self.phones, [FIRST])
+        self.assertNotIn(("install", FIRST), self.events)
 
     def test_repeat_failure_never_installs(self):
-        with self.assertRaisesRegex(verify.GateError, "PosterBoard.*attempt 2"), self.gate(["crash", "crash"]):
-            self.fail("admitted unhealthy device")
-        self.assertEqual(self.shutdown.call_count, 2)
+        self.health = {FIRST: iter(["crash"]), SECOND: iter(["crash"])}
+        with self.assertRaisesRegex(verify.GateError, "PosterBoard.*attempt 2"):
+            self.invoke()
+        self.assertEqual(self.phones, [FIRST, SECOND])
+        self.assertFalse(any(event == "install" for event, _ in self.events))
 
-    def test_unconfirmed_or_late_failure_does_not_replace(self):
-        for statuses in (["unavailable"], ["ready", "crash"]):
-            with self.assertRaises(verify.GateError), self.gate(statuses) as (_, check):
-                check("WeekendJourney")
-            self.assertEqual(self.create.call_count, 1)
-            self.assertEqual(self.shutdown.call_count, 1)
+    def test_late_report_during_last_suite_fails_without_retry(self):
+        self.health[FIRST] = iter(["ready"]*4 + ["crash"])
+        with self.assertRaisesRegex(verify.GateError, "PosterBoard.*complete"):
+            self.invoke()
+        self.assertEqual(self.events.count(("test", FIRST)), 3)
+        self.assertEqual(self.phones, [FIRST])
 
-    def test_suite_failure_propagates_and_only_the_unmanaged_device_is_deleted(self):
-        with self.assertRaisesRegex(verify.GateError, "XCTest failed"), self.gate(["ready"], managed=False):
-            raise verify.GateError("XCTest failed")
-        self.assertEqual(self.create.call_count, 1)
-        self.command.assert_called_with(*verify.SIM, "delete", FIRST, timeout=30)
+    def test_shutdown_failure_prevents_replacement(self):
+        self.fail_shutdown = True
+        self.health[FIRST] = iter(["crash"])
+        with self.assertRaisesRegex(verify.GateError, "PosterBoard.*shutdown.*37"):
+            self.invoke()
+        self.assertEqual(self.phones, [FIRST])
+
+    def test_shutdown_failure_after_success_prevents_next_size(self):
+        self.fail_shutdown = True
+        with self.assertRaisesRegex(verify.GateError, "shutdown.*37"):
+            self.invoke()
+        self.assertEqual(self.phones, [FIRST])
+
+    def test_unverified_shutdown_blocks_progress(self):
+        self.stuck = True
+        with self.assertRaisesRegex(verify.GateError, "shutdown could not be verified"):
+            self.invoke()
+        self.assertEqual(self.phones, [FIRST])
+
+    def test_xctest_failure_primary_even_when_teardown_fails(self):
+        self.fail_tests = self.fail_shutdown = True
+        with self.assertRaisesRegex(verify.GateError, "XCTest failed.*shutdown.*37"):
+            self.invoke()
+        self.assertEqual(self.events.count(("test", FIRST)), 1)
+        self.assertEqual(self.phones, [FIRST])
+
+    def test_local_teardown_deletes_only_the_owned_device(self):
+        with patch.dict(verify.os.environ, {"BUILD_SCRATCH_ID": ""}), patch.object(verify, "HELPER", self.root / "absent"):
+            self.invoke("--device", "compact")
+        self.assertEqual([u for event, u in self.events if event == "delete"], [FIRST])

@@ -9,3 +9,5 @@ The standard gates already use one device per configuration. Repeated Recorder c
 The offline gate suite and six simulator fixtures passed. Native results and outstanding review belong on the PR. No release is part of this change.
 
 Review reproduced a missing Recorder route for iOS tooling-only changes. The shared impact decision now selects the normal Android, iOS and Web startup gates for iOS runtime drivers and the shared probe. The new test exercises individual driver changes, a mixed diff, unrelated controls and refusal to merge with a missing iOS receipt. All 76 gate tests passed locally.
+
+Further review covered the entire two-size job, including failed bootstatus, a late report in the final suite, unverified shutdown and concurrent primary/cleanup failures. One exclusive replacement marker spans all processes in the managed lease. Local fixtures passed 77 Recorder gate and 14 Weekend checks. Native results are tracked separately from these synthetic faults.

@@ -10,12 +10,13 @@ import { webObservation } from './web.mjs';
 import { keepSimulatorOption, simulatorJob } from './simulator.mjs';
 import { releaseXcodeCaches } from './workspace.mjs';
 
-export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault, deferSourceCleanup = () => {} }) {
+export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault, deferSourceCleanup = () => {} },
+  { execute = run, createSimulator = simulatorJob, start = iosStartups,
+    scratch = process.env.BUILD_SCRATCH_ID && process.env.BUILD_SCRATCH_XCODE } = {}) {
   const receipt = { platform, candidate, status: 'FAIL', stage: 'preflight', commands: [], fault: { requested: fault ?? null, applied: false } };
   const onFault = () => { receipt.fault.applied = true; };
   const app = join(source, appPath);
   let uuid, built, derived, simulator;
-  const scratch = process.env.BUILD_SCRATCH_ID && process.env.BUILD_SCRATCH_XCODE;
   let testsStopped = true;
   function command(cmd, args, options = {}) {
     const entry = { command: cmd, args: args.map(a => String(a).replaceAll(source, '<candidate>').replaceAll(output, '<evidence>')), stage: receipt.stage };
@@ -23,7 +24,7 @@ export async function platformGate({ platform, source, candidate, output, target
     const { outputFile, ...opts } = options;
     let result;
     let stderr = '';
-    try { result = run(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
+    try { result = execute(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
     catch (error) {
       if (error.signal || error.code === 'ETIMEDOUT') {
         deferSourceCleanup(`${platform} ${cmd} was interrupted.`);
@@ -83,7 +84,7 @@ export async function platformGate({ platform, source, candidate, output, target
       const ruby = process.env.LABS85_RUBY ?? 'ruby';
       command(ruby, ['-e', 'require "xcodeproj"; puts Xcodeproj::VERSION']);
       command('xcodebuild', ['-version']);
-      simulator = simulatorJob({ command, output, runtime: targets.iosRuntime, keep: targets.keepIosSimulator });
+      simulator = createSimulator({ command, output, runtime: targets.iosRuntime, keep: targets.keepIosSimulator });
       receipt.simulator = simulator.record;
       uuid = simulator.boot();
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
@@ -99,7 +100,7 @@ export async function platformGate({ platform, source, candidate, output, target
       receipt.stage = 'simulator-health';
       uuid = simulator.beforeInstall();
       receipt.stage = 'launch-observe';
-      Object.assign(receipt, await iosStartups({ command, output, uuid, app: built, workspace: app,
+      Object.assign(receipt, await start({ command, output, uuid, app: built, workspace: app,
         simulator, samples: Number(targets.iosStartupSamples ?? 1),
         derived, fault, onFault, onCleanupUnverified: () => {
           testsStopped = false;
@@ -134,6 +135,7 @@ export async function platformGate({ platform, source, candidate, output, target
       requireThat(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])), 'screenshot is not a PNG');
       return { path:name,bytes:bytes.length,sha256:sha(bytes) };
     });
+    simulator?.reuse('complete');
     clean(source); receipt.stage = 'complete'; receipt.status = 'PASS'; return receipt;
   } catch (error) { receipt.error = error.message; throw error; }
   finally {

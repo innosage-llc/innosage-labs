@@ -202,8 +202,11 @@ After bootstatus, the [shared probe](../ios_boot.py) allows 45 seconds from
 boot for delayed crash reports, including time spent building. It checks that
 launchd responds on the exact UUID. An idle PosterBoard is normal. A PosterBoard
 crash report matching both the device coalition and boot interval permits one
-replacement before installation, with a fresh space check. Retained simulators
-are never replaced. A second crash, failed probe or late crash stops the gate.
+replacement before installation, with verified teardown and a fresh space check.
+The scratch job shares this single allowance with Weekend. A boot command
+failure checks available reports even if launchd is unavailable. An unconfirmed
+failure stops the gate. Retained simulators are never replaced. A second or
+late crash stops the gate, including at the final check after the last test.
 See `simulator.json` for each attempt, check and cleanup. Original reports stay
 in DiagnosticReports. Missing or very late reports can escape detection.
 
