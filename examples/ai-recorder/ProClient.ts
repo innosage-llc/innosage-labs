@@ -12,6 +12,8 @@ export type ProOperation = {
   workerURL: string;
   accountScope: string;
   sourceBytes: number;
+  // Absent on v67. Account ownership alone cannot grant a new transfer.
+  uploadKeyDigest?: string;
 };
 export type SpeakerResult = {
   requested: boolean;
@@ -21,6 +23,7 @@ export type SpeakerResult = {
 };
 export type TranscriptionResult = {
   state: string;
+  uploadBlocked?: true;
   handoffUnconfirmed?: true;
   localHandoffDiagnostic?: HandoffDiagnostic;
   transcript?: string;
@@ -82,7 +85,7 @@ function unavailable() {
   return new ProServiceError("Check the original request again. No audio was sent again.", "recovery_unavailable");
 }
 
-function keyDigest(key: string) {
+export function keyDigest(key: string) {
   return bytesToHex(sha256(new TextEncoder().encode(key)));
 }
 
@@ -278,7 +281,7 @@ export class ProClient {
       ...value,
       operation: operation.id,
       scope: operation.accountScope,
-      ...(this.androidStaging && operation.identifySpeakers ? {uploadKeyDigest: keyDigest(profile.key)} : {}),
+      ...(this.androidStaging && operation.identifySpeakers ? {uploadKeyDigest: operation.uploadKeyDigest} : {}),
     };
     if (expected?.session && (value.decision !== 'idempotent' || session.sessionId !== expected.session.sessionId))
       throw unavailable();
@@ -382,10 +385,8 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
   ): Promise<TranscriptionResult> {
-    if (this.androidStaging && operation.identifySpeakers && operation.workerURL === this.workerURL) {
-      const confirmed = await this.store.getItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop");
-      if (confirmed === operation.accountScope) return { state: "CANCELLED" };
-    }
+    if (this.androidStaging && operation.identifySpeakers)
+      return this.readExistingOperation(operation, recording, signal);
     let observation;
     try {
       observation = await this.observed(operation, recording, signal);
@@ -407,7 +408,14 @@ export class ProClient {
       !("speakerDeniedBeforeUpload" in operation) && !("authorizationDeniedBeforeUpload" in operation) &&
       operation.workerURL === this.workerURL && /^[a-f0-9]{64}$/.test(operation.accountScope) &&
       Number.isSafeInteger(operation.sourceBytes) && operation.sourceBytes > 0 && operation.sourceBytes <= PRO_SOURCE_LIMIT &&
+      typeof operation.uploadKeyDigest === 'string' && /^[a-f0-9]{64}$/.test(operation.uploadKeyDigest) &&
       remaining > 0 && remaining <= 86_400_000 + 300_000;
+  }
+
+  private async originalKeyMatches(operation: ProOperation) {
+    const profile = await this.profile();
+    return !!profile?.key && profile.accountScope === operation.accountScope &&
+      operation.uploadKeyDigest === keyDigest(profile.key);
   }
 
   /** Only an explicit setup confirmation may create or reconnect the original reservation.
@@ -420,7 +428,9 @@ export class ProClient {
       throw new ProServiceError("Check the saved request before continuing.", "recovery_unavailable");
     signal.throwIfAborted();
     const profile = await this.profile();
-    if (!profile) throw unavailable();
+    if (!profile?.key || profile.accountScope !== operation.accountScope ||
+        operation.uploadKeyDigest !== keyDigest(profile.key)) throw unavailable();
+    signal.throwIfAborted();
     let setup = this.recoveries.get(key);
     if (!setup) {
       setup = this.reserve(operation, recording, signal, false, {key: profile.key})
@@ -434,7 +444,14 @@ export class ProClient {
   /** Recover only the saved Router session; never acquire upload authority. */
   private async originalSession(operation: ProOperation, recording: string): Promise<Session> {
     const raw = await this.store.getItemAsync(this.sessionKey(recording, operation));
-    if (raw === null && this.eligibleForSetup(operation)) throw new MissingSpeakerSession();
+    if (raw === null && this.androidStaging && operation.identifySpeakers) {
+      if (this.eligibleForSetup(operation) && await this.originalKeyMatches(operation))
+        throw new MissingSpeakerSession();
+      throw new ProServiceError(
+        "The original upload permission cannot be verified. Keep this recording and app data for support. No audio was sent again.",
+        "recovery_unavailable",
+      );
+    }
     let session: Session | null;
     try { session = raw ? JSON.parse(raw) : null; }
     catch { throw unavailable(); }
@@ -449,7 +466,8 @@ export class ProClient {
   }
 
   private requireUploadFields(session: Session, operation: ProOperation) {
-    if (!this.eligibleForSetup(operation) || session.state !== 'RESERVED' ||
+    if (!this.eligibleForSetup(operation) || session.uploadKeyDigest !== operation.uploadKeyDigest ||
+        session.state !== 'RESERVED' ||
         typeof session.uploadCapability !== 'string' || session.uploadCapability.length < 16 ||
         !Number.isSafeInteger(session.uploadExpiresAt) || session.uploadExpiresAt <= 0 ||
         !Number.isSafeInteger(session.maxBytes) || session.maxBytes < operation.sourceBytes ||
@@ -471,8 +489,13 @@ export class ProClient {
     try {
       const status = await this.status(session, signal);
       this.assertNotExpiredReceipt(status.state);
-      if (status.state === 'RESERVED' && this.androidStaging && operation.identifySpeakers)
+      if (status.state === 'RESERVED' && this.androidStaging && operation.identifySpeakers) {
+        // Control permission is sufficient for observation, never for transfer.
+        if (!operation.uploadKeyDigest || session.uploadKeyDigest !== operation.uploadKeyDigest ||
+            !await this.originalKeyMatches(operation))
+          return { state: 'RESERVED', uploadBlocked: true };
         this.requireUploadFields(session, operation);
+      }
       if (status.state === "CANCELLED" && (!this.androidStaging || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
     } catch (error) {
@@ -544,6 +567,7 @@ export class ProClient {
     const saved = JSON.parse(await this.store.getItemAsync("transcription." + recording) ?? "null");
     if (!this.eligibleForSetup(operation) || saved?.lane !== 'pro' || saved.id !== operation.id ||
         saved.accountScope !== operation.accountScope || saved.workerURL !== operation.workerURL ||
+        saved.uploadKeyDigest !== operation.uploadKeyDigest || operation.uploadKeyDigest !== keyDigest(key) ||
         saved.sourceBytes !== operation.sourceBytes || saved.identifySpeakers !== true ||
         'speakerDeniedBeforeUpload' in saved || 'authorizationDeniedBeforeUpload' in saved ||
         await this.store.getItemAsync(name + ".confirmed-stop") !== null)
@@ -551,7 +575,7 @@ export class ProClient {
     if (session) {
       const current = await this.originalSession(operation, recording);
       if (JSON.stringify(current) !== JSON.stringify(session) ||
-          (session.uploadKeyDigest !== undefined && session.uploadKeyDigest !== keyDigest(key)))
+          session.uploadKeyDigest !== operation.uploadKeyDigest)
         throw unavailable();
     } else if (await this.store.getItemAsync(name) !== null) throw unavailable();
     const profile = await this.profile();
@@ -575,7 +599,7 @@ export class ProClient {
     let session = await this.originalSession(operation, recording);
     const first = await this.readExistingOperation(operation, recording, signal);
     if (first.state !== "RESERVED") return first;
-    if (!key) throw unavailable();
+    if (!key || first.uploadBlocked) throw unavailable();
     this.requireUploadFields(session, operation);
     await this.checkBinding(operation, recording, key, signal, session);
     const digest = await hash();
@@ -598,6 +622,7 @@ export class ProClient {
     if (scope !== operation.accountScope) throw unavailable();
     const latest = await this.readExistingOperation(operation, recording, signal);
     if (latest.state !== "RESERVED") return latest;
+    if (latest.uploadBlocked) throw unavailable();
     await this.checkBinding(operation, recording, key, signal, session);
     this.requireUploadFields(session, operation);
     if (session.uploadExpiresAt * 1000 <= Date.now() + 5000 ||

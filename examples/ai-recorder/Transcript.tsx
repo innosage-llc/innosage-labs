@@ -31,7 +31,7 @@ import { initialService, clientForService, clientForOperation, selectedService, 
 import { openAIAccess } from './OpenAIAccess';
 import { openAIMaxBytes } from './OpenAIClient';
 import { permitsSavedProRecovery, serviceForWorker, type ServiceId } from './ServiceConfig';
-import { deniedSpeakerSetup, forgetProNoSpeech, MissingSpeakerSession, SpeakerReservationDenied, proNoSpeechKey, PRO_SOURCE_LIMIT, ProServiceError, type ProOperation } from './ProClient';
+import { keyDigest, deniedSpeakerSetup, forgetProNoSpeech, MissingSpeakerSession, SpeakerReservationDenied, proNoSpeechKey, PRO_SOURCE_LIMIT, ProServiceError, type ProOperation } from './ProClient';
 import { readableSpeakerTranscript } from './speakerTranscript';
 import { NoTranscribedSpeech, completedSpeakerOutcome, identificationNotice, persistTranscriptCompletion, readCommittedTranscript, parseSpeakerResult, type CompletedTranscript, type SpeakerResult } from './transcriptCompletion';
 import { connectGateway, gatewayAvailable, GuestSpeakerUnavailable, requestGuestJob, restoreGateway } from './GatewayConnection';
@@ -62,7 +62,7 @@ function allowSavedProRecovery(service: ServiceId) {
 function requireOriginalProSession(operation: ProOperation) {
   return allowSavedProRecovery(serviceForWorker(operation.workerURL));
 }
-type Job = { state: string; handoffUnconfirmed?: true; localHandoffDiagnostic?: HandoffDiagnostic; transcript?: string; speakerLabeling?: SpeakerResult };
+type Job = { state: string; uploadBlocked?: true; handoffUnconfirmed?: true; localHandoffDiagnostic?: HandoffDiagnostic; transcript?: string; speakerLabeling?: SpeakerResult };
 type ObservedStatus = Pick<Job, 'state' | 'handoffUnconfirmed'>;
 type StoredProOperation = ProOperation & { authorizationDeniedBeforeUpload?: true; speakerDeniedBeforeUpload?: true };
 const stateLabels: Record<string, string> = {
@@ -137,6 +137,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const [openAIConfigured, setOpenAIConfigured] = useState(false);
   const [usePro, setUsePro] = useState(false);
   const [proAvailable, setProAvailable] = useState(false);
+  const [proUploadBinding, setProUploadBinding] = useState<{ accountScope: string; uploadKeyDigest: string }>();
   const [proDenied, setProDenied] = useState(false);
   const submission = useRef<AbortController | null>(null);
   const [identifySpeakers, setIdentifySpeakers] = useState(false);
@@ -322,6 +323,13 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       setUsePro(!!paid);
       const noSpeech = !committed && paid ? await readNoSpeech(paid) : undefined;
       if (!active || !canAccessRecording()) return;
+      const profile = !committed && restoredService !== 'openai' && supportsPro
+        ? await clientForService(restoredService).profile() : undefined;
+      if (!active || !canAccessRecording()) return;
+      // Bind confirmation to the profile shown before lock acquisition.
+      if (android && restoredService === 'staging') setProUploadBinding(profile?.key
+        ? { accountScope: profile.accountScope, uploadKeyDigest: keyDigest(profile.key) }
+        : undefined);
       if (paid && noSpeech) {
         const result = { state: 'NO_SPEECH' };
         setJob(result);
@@ -348,12 +356,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         const configured = await openAIAccess.profile();
         if (active) { setOpenAIConfigured(configured); setServiceReady(true); }
       } else {
-        const profile = supportsPro ? await clientForService(restoredService).profile() : undefined;
-        if (active) {
-          setProAvailable(!!profile);
-          setUsePro(!!paid || (!saved && !!profile));
-          setServiceReady(true);
-        }
+        setProAvailable(!!profile);
+        setUsePro(!!paid || (!saved && !!profile));
+        setServiceReady(true);
       }
     }
     void restore().catch(error => {
@@ -377,7 +382,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     if (saved?.lane !== 'pro' || saved.authorizationDeniedBeforeUpload || saved.speakerDeniedBeforeUpload ||
         saved.id !== paid.id || saved.workerURL !== paid.workerURL ||
         saved.accountScope !== paid.accountScope || saved.identifySpeakers !== paid.identifySpeakers ||
-        saved.sourceBytes !== paid.sourceBytes)
+        saved.sourceBytes !== paid.sourceBytes || saved.uploadKeyDigest !== paid.uploadKeyDigest)
       throw new ProServiceError('Reopen this recording to check its latest saved transcription. Your audio wasn’t sent again.', 'recovery_unavailable');
   }
 
@@ -570,6 +575,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           ? 'Still queued. You can return to the recording and check again later.'
           : 'Still in progress. You can return to the recording and check again later.';
         setMessage(message, 'info', observation);
+      } else if (observation.uploadBlocked) {
+        setMessage('Reserved. The original Pro key cannot be verified. Keep this recording and check status only.', 'info', observation);
       } else if (observation.state === 'RESERVED') {
         setMessage(workspace?.web?.audioNeedsProof
           ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
@@ -638,14 +645,32 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       await cleanupNoSpeech(paidOperation, restoreLifetime.current?.signal);
       return;
     }
+    const lifetime = restoreLifetime.current;
     async function submitWithLock() {
+      if (!lifetime || lifetime.signal.aborted || lifetime !== restoreLifetime.current ||
+          submission.current || busy || manualStatusCheck.current) return;
+      // Lock acquisition itself can suspend. Back and unmount must see and
+      // cancel this attempt before any storage read or callback can run.
+      const controller = new AbortController();
+      submission.current = controller;
+      setBusy(true);
+      const active = () => submission.current === controller && !controller.signal.aborted &&
+        lifetime === restoreLifetime.current && !lifetime.signal.aborted;
       try {
-        if (!await runRecordingSubmit(operationKey, operation, submitCurrent)) {
-          setMessage('This recording already has a transcription in another tab. Checking its saved status.', 'info');
+        const held = await runRecordingSubmit(operationKey, operation, async () => {
+          if (active()) await submitCurrent(controller);
+        });
+        if (!held && active()) {
+          setMessage('Reopen this recording to check its latest saved transcription.', 'info');
           setRestoreAttempt(value => value + 1);
         }
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : 'Could not open the saved transcription.');
+        if (active()) setMessage(error instanceof Error ? error.message : 'Could not open the saved transcription.');
+      } finally {
+        if (submission.current === controller) {
+          submission.current = null;
+          if (lifetime === restoreLifetime.current && !lifetime.signal.aborted) setBusy(false);
+        }
       }
     }
     if (!unsavedOpenAI && confirmRecoveryCopyUpload(!!recordingSummary?.recoveryAudioCopy, operation, operationEnded, isOpenAI)) {
@@ -656,20 +681,17 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     }
     await submitWithLock();
   }
-  async function submitCurrent() {
-    if (connecting || !serviceReady || submission.current || busy || workspace?.disabled) return;
+  async function submitCurrent(controller: AbortController) {
+    if (controller.signal.aborted || connecting || !serviceReady || workspace?.disabled) return;
     if (!canAccessRecording()) return;
     if (publicStore && (service !== 'production' || usePro || identifySpeakers)) return;
     if (stagingInterviewBridge && (service !== 'staging' || usePro || identifySpeakers)) return;
     if (!supportsPro && (usePro || (service === 'production' && !gatewayAvailable('production')))) return;
     const terminalJob = !!job && terminal.has(job.state);
     if (isOpenAI ? !openAIConfigured && !unsavedOpenAI
-      : statusUnknown || (!!operation && job?.state !== 'RESERVED' && !terminalJob)) return;
+      : statusUnknown || job?.uploadBlocked || (!!operation && job?.state !== 'RESERVED' && !terminalJob)) return;
     const startingPro = !isOpenAI && usePro && (!operation || terminalJob);
-    setBusy(true);
     setMessage('');
-    const controller = new AbortController();
-    submission.current = controller;
     let openAIRequestStarted = false;
     let serviceRequestStarted = false;
     let freshPaid: ProOperation | undefined;
@@ -733,10 +755,21 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         if (!profile) throw new Error('Configure your InnoSage Pro API key first.');
         controller.signal.throwIfAborted();
         assertRecordingAvailable();
+        const bindUpload = android && service === 'staging' && identifySpeakers;
+        if (bindUpload && (proUploadBinding?.uploadKeyDigest !== keyDigest(profile.key) ||
+            proUploadBinding.accountScope !== profile.accountScope))
+          throw new KnownServiceFailure('Pro access changed. Reopen this recording before confirming a transcription.');
         const accountScope = await proClient.identity(profile.key, controller.signal);
         controller.signal.throwIfAborted();
+        if (bindUpload) {
+          const current = await proClient.profile();
+          controller.signal.throwIfAborted();
+          if (current?.key !== profile.key || current.accountScope !== accountScope || profile.accountScope !== accountScope)
+            throw new KnownServiceFailure('Pro access changed. Reopen this recording before confirming a transcription.');
+        }
         paid = { lane: 'pro', id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`,
-          identifySpeakers, workerURL: proClient.workerURL, accountScope, sourceBytes: audio.size };
+          identifySpeakers, workerURL: proClient.workerURL, accountScope, sourceBytes: audio.size,
+          ...(bindUpload ? { uploadKeyDigest: proUploadBinding?.uploadKeyDigest } : {}) };
         freshPaid = paid;
         initial = { key: profile.key };
       } else if (!paid) {
@@ -831,9 +864,6 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           }
         } else setProDenied(true);
       }
-    } finally {
-      if (submission.current === controller) submission.current = null;
-      setBusy(false);
     }
   }
 
@@ -1161,7 +1191,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     && !canExportSubtitles && recording.exists && (recording.size > 0 || !!workspace?.web?.prepareAudio);
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
   const reservedAudioBlocked = job?.state === 'RESERVED' && !!workspace?.web?.audioNeedsProof;
-  const checkedMessage = reservedAudioBlocked
+  const checkedMessage = job?.uploadBlocked && !statusUnknown
+    ? 'The original Pro key cannot be verified. Keep this recording and check status only.'
+    : reservedAudioBlocked
     ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
     : observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
   let readerControls: ReaderControls | undefined;
@@ -1397,7 +1429,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             proDenied={proDenied}
             isProduction={service === 'production'}
             hasOperation={!!operation}
-            jobState={reservedAudioBlocked ? 'Original upload reserved' : job && (stateLabels[job.state] ?? job.state)}
+            jobState={job?.uploadBlocked ? 'Reserved · status only' :
+              reservedAudioBlocked ? 'Original upload reserved' : job && (stateLabels[job.state] ?? job.state)}
             operationEnded={operationEnded}
             operationPending={!!operation && (!job || pending.has(job.state))}
             statusUnknown={statusUnknown}

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
-import { ProClient, deniedSpeakerSetup, SpeakerReservationDenied, MissingSpeakerSession } from './ProClient.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { ProClient, deniedSpeakerSetup, SpeakerReservationDenied, MissingSpeakerSession, ProServiceError, PRO_SOURCE_LIMIT } from './ProClient.ts';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { NoTranscribedSpeech } from './transcriptCompletion.ts';
+import { KnownServiceFailure } from './operationRecovery.ts';
+import { canLeaveTranscript } from './ui/navigation.ts';
+import { confirmRecoveryCopyUpload } from './localAudioRecoveryPolicy.ts';
 
 function fixture(deviceVoice = false, allowHandoffStop = false) {
   const values = new Map();
@@ -16,7 +22,7 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
   async function http(url, init = {}) {
     calls.push({ url, auth: init.headers?.Authorization });
     if (url.startsWith(worker)) {
-      assert.equal(init.headers.Authorization, 'Bearer synthetic-pro-key');
+      assert.equal(init.headers.Authorization, 'Bearer ' + (state.currentKey ?? 'synthetic-pro-key'));
       if (!state.authorized) return Response.json({ error: 'unauthorized' }, { status: 401 });
       if (url.endsWith('/identity')) return Response.json({ success: true, accountScope: state.scope });
       state.reservations++;
@@ -77,7 +83,9 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
 }
 
 const entry = 'synthetic.m4a';
+const originalDigest = createHash('sha256').update('synthetic-pro-key').digest('hex');
 function initialSpeaker(f, hash) {
+  f.operation.uploadKeyDigest = originalDigest;
   f.values.set('transcription.'+entry, JSON.stringify(f.operation));
   return f.client.upload(f.operation,entry,f.file,hash,undefined,undefined,{key:'synthetic-pro-key'});
 }
@@ -85,6 +93,7 @@ async function readySpeaker() {
   const f = fixture(false, true);
   f.operation.identifySpeakers = true;
   await f.client.configure('synthetic-pro-key');
+  f.operation.uploadKeyDigest = originalDigest;
   f.values.set('transcription.' + entry, JSON.stringify(f.operation));
   const key = 'pro.session.' + entry + '.' + f.operation.id;
   const profile = [...f.values.keys()].find(k => k.startsWith('recorder.pro.'));
@@ -678,4 +687,170 @@ test('a cleaned or expired status does not license replacement of the saved orig
     await assert.rejects(client.readExistingOperation(f.operation,'synthetic.m4a'),{code:'recovery_unavailable'});
   }
   assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+});
+
+for (const receipt of ['current', 'expired', 'missing']) {
+  for (const version of [67, 68]) {
+    test('v' + version + ' speaker request with ' + receipt + ' receipt rejects a second valid key for the same account', async () => {
+      const f = await readySpeaker();
+      if (version === 67) {
+        delete f.operation.uploadKeyDigest;
+        f.values.set('transcription.' + entry, JSON.stringify(f.operation));
+      }
+      if (receipt === 'missing') f.values.delete(f.key);
+      else f.change({
+        uploadKeyDigest: version === 67 ? undefined : originalDigest,
+        uploadExpiresAt: receipt === 'expired' ? 1 : f.receipt.uploadExpiresAt,
+      });
+      const saved = new Map(f.values);
+      f.state.currentKey = 'synthetic-second-key';
+      await f.client.configure(f.state.currentKey);
+      if (receipt === 'missing') await f.setup().catch(() => {});
+      await f.upload().catch(() => {});
+      f.zero();
+      assert.equal(f.state.reservations, 1);
+      assert.equal(f.values.get(f.key), saved.get(f.key));
+      assert.equal(f.values.get('transcription.' + entry), saved.get('transcription.' + entry));
+      if (receipt === 'missing') {
+        const error = await f.status().catch(e => e);
+        assert.equal(error instanceof MissingSpeakerSession, false);
+      } else {
+        assert.deepEqual(await f.status(), { state: 'RESERVED', uploadBlocked: true });
+        f.state.phase = 'COMPLETED';
+        assert.match((await f.status()).transcript, /Synthetic original/);
+      }
+    });
+  }
+}
+
+test('a missing key binding cannot be reconstructed from the profile, request or receipt', async () => {
+  for (const source of ['request', 'receipt', 'both', 'unbound request without receipt']) {
+    const f = await readySpeaker();
+    if (source !== 'receipt') {
+      delete f.operation.uploadKeyDigest;
+      f.values.set('transcription.' + entry, JSON.stringify(f.operation));
+    }
+    if (source !== 'request') f.change({ uploadKeyDigest: undefined });
+    if (source === 'unbound request without receipt') {
+      f.values.delete(f.key);
+      await f.client.read(f.operation, entry).catch(() => {});
+      await f.setup().catch(() => {});
+      assert.equal(f.values.has(f.key), false);
+    }
+    await f.upload().catch(() => {});
+    f.zero();
+    assert.equal(f.state.reservations, 1);
+  }
+});
+
+test('a changed saved key binding during setup or renewal cannot be overwritten', async () => {
+  for (const kind of ['setup', 'renewal']) {
+    const f = await readySpeaker();
+    if (kind === 'setup') f.values.delete(f.key);
+    else f.change({uploadExpiresAt: 1});
+    const receipt = f.values.get(f.key);
+    const wait = Promise.withResolvers(), started = Promise.withResolvers();
+    f.state.onReserve = () => { started.resolve(); return wait.promise; };
+    const result = kind === 'setup' ? f.setup() : f.upload();
+    await started.promise;
+    f.values.set('transcription.' + entry, JSON.stringify({...f.operation, uploadKeyDigest: 'c'.repeat(64)}));
+    wait.resolve();
+    await result.catch(() => {});
+    f.zero();
+    assert.equal(f.values.get(f.key), receipt);
+  }
+});
+
+test('native Back, remount and credential changes while awaiting the submission lock', async t => {
+  const src = readFileSync(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  function section(start, end) {
+    const i = src.indexOf(start), j = src.indexOf(end, i+1);
+    assert.ok(i >= 0 && j > i, start);
+    return stripTypeScriptTypes(src.slice(i,j));
+  }
+  const handlers = [
+    section('async function assertSavedProBinding(', 'function cleanupCompleted('),
+    section('async function request(free:', 'async function persistResult('),
+    section('async function submit() {', 'function confirmSetup() {'),
+    section('const canGoBack =', '// Web can switch an inspector'),
+    'let active = true; function unmount() {',
+    section('active = false;\n      lifetime.abort();', '};\n  }, [operationKey, restoreAttempt]'),
+    '} return {submit,requestClose,unmount};',
+  ].join('\n');
+  const lock = readFileSync(new URL('./recordingSubmit.ts', import.meta.url),'utf8').replace(/^import .*$/gm,'').replace('export async function','async function');
+  for (const fresh of [true,false]) for (const action of ['dismiss', 'dismiss and switch', 'change account', 'change key', 'stale operation', 'remount', 'late dismissal', 'intended']) {
+    await t.test((fresh ? 'new ' : 'resume ') + action, async () => {
+      const f = fresh ? fixture(false,true) : await readySpeaker();
+      if (fresh) await f.client.configure('synthetic-pro-key');
+      const runRecordingSubmit = new Function('SecureStore',stripTypeScriptTypes(lock)+';return runRecordingSubmit;')(f.store);
+      const operationKey = 'transcription.' + entry;
+      const before = f.values.get(operationKey);
+      const wait = Promise.withResolvers(), entered = Promise.withResolvers();
+      const read = f.store.getItemAsync;
+      f.store.getItemAsync = async key => {
+        if (key === operationKey) { entered.resolve(); await wait.promise; }
+        return read(key);
+      };
+      const lifetime = new AbortController(), submission = {current:null};
+      let closed = false;
+      const deps = {
+        service:'staging', android:true, usePro:true, supportsPro:true, publicStore:false, stagingInterviewBridge:false,
+        serviceReady:true, connecting:false, busy:false, isOpenAI:false, operationEnded:false, unsavedOpenAI:undefined,
+        canAccessRecording:()=>true, assertRecordingAvailable(){}, workspace:undefined, recordingSummary:undefined,
+        recording:{name:entry,...f.file,exists:true}, recordingDurationMillis:async()=>2_685_000,
+        operationKey, operation:fresh ? undefined : f.operation.id, paidOperation:fresh ? undefined : f.operation,
+        identifySpeakers:true, audioSubmissionBlocked:false, job:fresh ? undefined : {state:'RESERVED'},
+        statusUnknown:false, restoreLifetime:{current:lifetime}, lifetime, submission, statusRead:{current:null},
+        manualStatusCheck:{current:false}, copying:{current:false}, exportPending:{current:false},
+        preparingCopy:false, summaryLocked:false, showInfo:false, showSummaryTools:false, showOriginal:false,
+        editingReader:false, dirty:false, onClose:()=>{closed=true;}, canLeaveTranscript, confirmRecoveryCopyUpload,
+        runRecordingSubmit, SecureStore:f.store, deniedSpeakerSetup, NoTranscribedSpeech, KnownServiceFailure,
+        ProServiceError, SpeakerReservationDenied, MissingSpeakerSession, PRO_SOURCE_LIMIT, randomUUID,
+        terminal:new Set(['FAILED','CANCELLED','CLEANED','EXPIRED']), committedResult:async()=>undefined,
+        proClient:f.client, clientForOperation:()=>f.client, hashRecording:async()=>'b'.repeat(64),
+        proUploadBinding:{accountScope:f.state.scope,uploadKeyDigest:originalDigest},
+        keyDigest:key=>createHash('sha256').update(key).digest('hex'),
+        finishObservation:async obs=>obs, setMessage(){}, setJob(){}, setBusy(){}, setRestoreAttempt(){},
+        setStatusUnknown(){}, setOperation(){}, setPaidOperation(){}, setFreeOperation(){}, setProDenied(){},
+      };
+      const screen = new Function(...Object.keys(deps),handlers)(...Object.values(deps));
+      const observed = Promise.withResolvers(), releaseStatus = Promise.withResolvers();
+      if (action === 'late dismissal') {
+        f.state.onStatus = () => { observed.resolve(); return releaseStatus.promise; };
+      }
+      const pending = screen.submit();
+      const guarded = !!submission.current;
+      await entered.promise;
+      screen.requestClose();
+      if (action.startsWith('dismiss')) screen.unmount();
+      if (action === 'remount') deps.restoreLifetime.current = new AbortController();
+      if (action === 'change account' || action === 'change key' || action === 'dismiss and switch') {
+        if (action !== 'change key') f.state.scope = 'c'.repeat(64);
+        f.state.currentKey = 'synthetic-second-key';
+        await f.client.configure(f.state.currentKey);
+      }
+      if (action === 'stale operation') f.values.set(operationKey, JSON.stringify({id:'replacement'}));
+      if (action === 'intended') await screen.submit();
+      wait.resolve();
+      if (action === 'late dismissal') {
+        await observed.promise;
+        screen.unmount();
+        releaseStatus.resolve();
+      }
+      await pending;
+      const intended = action === 'intended';
+      assert.equal(f.state.uploads, intended ? 1 : 0);
+      assert.equal(f.state.reservations, fresh && !intended && action !== 'late dismissal' ? 0 : 1);
+      assert.ok(guarded);
+      assert.equal(closed,false);
+      assert.equal(submission.current,null);
+      if (intended) {
+        assert.equal(JSON.parse(f.values.get(operationKey)).uploadKeyDigest,originalDigest);
+        assert.equal(f.values.get(operationKey).includes('synthetic-pro-key'),false);
+      } else if (action === 'late dismissal') assert.ok(f.values.has(operationKey));
+      else if (action !== 'stale operation') assert.equal(f.values.get(operationKey),before);
+      const shown = JSON.parse(f.values.get(operationKey) ?? 'null')?.id;
+      assert.equal(await runRecordingSubmit(operationKey,shown,async()=>{}),true);
+    });
+  }
 });

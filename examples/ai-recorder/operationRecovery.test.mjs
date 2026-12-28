@@ -219,7 +219,7 @@ test('opening Transcript reads local state and does not activate a guest', async
     const restored = {};
     let hasProProfile;
     const dependencies = {
-      active: true, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
+      active: true, android: false, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation, readNoSpeech: async () => undefined,
@@ -275,7 +275,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 
 test('explicit submission checks known tier limits before access or upload, not on local import', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  function confirmSetup() {'));
+  const body = component.slice(component.indexOf('async function submitCurrent(controller: AbortController) {'), component.indexOf('\n  function confirmSetup() {'));
   const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true,
     publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false,
     rejectBoundAudio = false, nativeVideo = false, sourceAvailable = true }) => {
@@ -319,7 +319,7 @@ test('explicit submission checks known tier limits before access or upload, not 
       KnownServiceFailure, ProServiceError, NoTranscribedSpeech, deniedSpeakerSetup, SpeakerReservationDenied, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
-    await submit();
+    await submit(new AbortController());
     return { events, prior, guest };
   };
   for (const service of ['staging', 'production']) {
@@ -419,7 +419,7 @@ test('verified offline recovery copy is idempotent and never changes the reserve
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  function confirmSetup() {')));
+  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent(controller: AbortController) {'), component.indexOf('\n  function confirmSetup() {')));
   const denied = new ProServiceError('Pro authorization is unavailable.', 'authorization');
   const cases = [
     { stage: 'identity' },
@@ -440,6 +440,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     const prior = previous ? { lane: 'pro', id: 'original-operation', identifySpeakers:stage==='speaker-stale' } : undefined;
     const dependencies = {
       android:true,service:'staging',
+      keyDigest: () => 'b'.repeat(64), proUploadBinding: {accountScope:'a'.repeat(64),uploadKeyDigest:'b'.repeat(64)},
       connecting: false, publicStore: false, stagingInterviewBridge: false, supportsPro: true, usePro: true, serviceReady: true,
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
@@ -449,7 +450,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       proClient: {
         workerURL: 'https://worker.test',
-        profile: async () => stage === 'missing-profile' ? undefined : { key: 'synthetic' },
+        profile: async () => stage === 'missing-profile' ? undefined : { key: 'synthetic', accountScope:'a'.repeat(64) },
         identity: async () => { if (stage === 'identity') throw denied; return 'a'.repeat(64); },
       },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
@@ -477,7 +478,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       },
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + body + ')')(...Object.values(dependencies));
-    await submit();
+    await submit(new AbortController());
     if (stage === 'speaker-denied') {
       assert.equal(proDenied, false);
       assert.equal(statusUnknown, false);
@@ -580,7 +581,7 @@ test('pending deletion leaves transcript restore and submission in local recover
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const guard = component.slice(component.indexOf('function canAccessRecording()'), component.indexOf('  function assertRecordingAvailable()'));
   const restore = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
-  const submit = component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function submitCurrent()'));
+  const submit = component.slice(component.indexOf('async function submit() {'), component.indexOf('\n  async function submitCurrent(controller: AbortController)'));
   let recoveries = 0;
   const dependencies = {
     recording: { name: 'pending.m4a' },
@@ -859,7 +860,7 @@ test('Stage bridge restores only owned Staging audio and never provisions on ope
     const dependencies = {
       active: true, canAccessRecording: () => true, committedResult: async () => undefined,
       recording: { name: 'synthetic-interview.m4a' }, readSavedTranscriptEdit: async () => ({}),
-      publicStore: false, stagingInterviewBridge: true, supportsPro: false, operationKey: 'synthetic-audio',
+      android: false, publicStore: false, stagingInterviewBridge: true, supportsPro: false, operationKey: 'synthetic-audio',
       SecureStore: { getItemAsync: async () => saved === null ? null : JSON.stringify(saved) }, readFreeOperation,
       selectedService: () => assert.fail('must not select a different service'),
       clientForService: () => assert.fail('must not look up Pro'),

@@ -305,17 +305,20 @@ only if you intend to send the recording.
 
 For an older entry with **Status unknown**, keep the app and recording in
 place. **Check status** and **Retry recovery** only read the saved session.
-When the phone has the original speaker request but no session receipt,
-**Resume setup** can reconnect or reserve that same request within its
-original time limit. Use the original Staging Pro account. Confirming setup
-sends no audio. If the service reports **Ready to upload**, a separate
-**Resume upload** confirmation authorizes sending audio. Keep the original
-Pro key configured. After hashing and any permission renewal the app checks
-the original account, saved request, receipt and current service status
-again. A missing or changed permission stops the transfer. If setup was
-interrupted, check status before trying anything else. If the service has accepted it,
-follow progress on the same entry. If the request remains unverifiable or
-expires, preserve it for support. Avoid creating a copy or starting over.
+Version 67 did not record which Pro key started a request. Even a valid key
+for the same account cannot prove continuity. An existing control receipt
+can still recover progress or a result. A reserved session without proof
+remains status-only. Without a verifiable receipt, preserve the entry for
+support. Avoid creating a copy or starting over.
+
+New speaker requests on version 68 save a key fingerprint before reservation.
+Keep the original Staging Pro key configured. If the reservation reply is lost,
+**Resume setup** can reconnect or reserve that same request within its time
+limit. Confirming setup sends no audio. If the service reports **Ready to
+upload**, confirm **Resume upload** separately to send the recording. The
+client checks the original key, account, saved request, receipt and service
+status again after hashing or renewal. If setup was interrupted, check status
+first. Follow any accepted work on the same entry.
 
 Attributed editable text uses Speaker 1 / Speaker 2 and Unknown speaker labels.
 These labels distinguish voices within the recording. The plain original,
