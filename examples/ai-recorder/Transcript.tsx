@@ -583,7 +583,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           : 'Still in progress. You can return to the recording and check again later.';
         setMessage(message, 'info', observation);
       } else if (observation.uploadBlocked) {
-        setMessage('Reserved. The original Pro key cannot be verified. Keep this recording and check status only.', 'info', observation);
+        setMessage('Reserved. Upload permission cannot be verified. Keep this recording and check status only.', 'info', observation);
       } else if (observation.state === 'RESERVED') {
         setMessage(workspace?.web?.audioNeedsProof
           ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
@@ -824,8 +824,10 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       const failure = error instanceof Error ? error.message : undefined;
       const openAIDefinitiveFailure = error instanceof NoTranscribedSpeech || !!failure && /^(OpenAI rejected this API key\.|Check that your OpenAI project key|Check your OpenAI project quota|OpenAI rejected the recording size\.|Choose a non-empty M4A recording|Enter an OpenAI Platform API key\.)/.test(failure);
       const knownServiceFailure = error instanceof NoTranscribedSpeech || error instanceof KnownServiceFailure || error instanceof ProServiceError || !!failure && /^(This recording exceeds the supported file size\.|This recording or speaker identification is unavailable\.|This source exceeds 512 MiB or has changed\.|This source exceeds the service limit\.)/.test(failure);
-      const proAuthorizationDenied = usePro && error instanceof ProServiceError && error.code === 'authorization';
-      const mayOfferFreeAfterDenial = proAuthorizationDenied && startingPro && !paidTransferStarted;
+      const firstRefusal = error instanceof ProServiceError && error.code === 'first_reservation_denied';
+      const proAuthorizationDenied = usePro && (firstRefusal || error instanceof ProServiceError && error.code === 'authorization');
+      const mayOfferFreeAfterDenial = proAuthorizationDenied && startingPro && !paidTransferStarted &&
+        (!freshPaid?.uploadKeyDigest || firstRefusal);
       const deniedSetup = deniedSpeakerSetup(freshPaid, paidTransferStarted, error);
       const needsSpeakerCheck = usePro && error instanceof ProServiceError &&
         (['recovery_unavailable','recovery_authorization','control_expired'].includes(error.code) ||
@@ -864,11 +866,15 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         if (freshPaid) {
           try {
             const denied: StoredProOperation = { ...freshPaid, authorizationDeniedBeforeUpload: true };
-            await SecureStore.setItemAsync(operationKey, JSON.stringify(denied));
+            await assertSavedProBinding(freshPaid, controller.signal);
+            const marker = JSON.stringify(denied);
+            await SecureStore.setItemAsync(operationKey, marker);
+            if (await SecureStore.getItemAsync(operationKey) !== marker) throw new Error();
             setJob({ state: 'FAILED' });
             setProDenied(true);
           } catch {
-            setMessage('Could not save the authorization result. Retry this operation when access is available.');
+            setStatusUnknown(true);
+            setMessage('Could not save the authorization result. Check the same operation when access is available.');
           }
         } else setProDenied(true);
       }
@@ -1202,7 +1208,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const missingProBinding = usePro && paidOperation?.identifySpeakers && android && service === 'staging' && !proUploadBinding;
   const statusOnly = job?.uploadBlocked || (job?.state === 'RESERVED' && missingProBinding);
   const checkedMessage = statusOnly && !statusUnknown
-    ? 'The original Pro key cannot be verified. Keep this recording and check status only.'
+    ? 'Upload permission cannot be verified. Keep this recording and check status only.'
     : reservedAudioBlocked
     ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
     : observedStatus && tone === 'info' && operation && !isOpenAI && !complete ? message : undefined;
@@ -1425,7 +1431,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         ) : (
           <InnoSageTranscriptAction
             loading={connecting}
-            serviceReady={serviceReady && !(operationEnded && missingProBinding)}
+            serviceReady={serviceReady}
+            proTransferBlocked={!!(operationEnded && missingProBinding)}
             canUseFree={canUseFree}
             supportsPro={supportsPro}
             publicMode={publicStore}

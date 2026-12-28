@@ -5,6 +5,7 @@ import { NoTranscribedSpeech } from './transcriptCompletion.ts';
 import { freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
+import ts from 'typescript';
 import { KnownServiceFailure, readOperationWithDeadline, statusRecoveryMessage } from './operationRecovery.ts';
 import { confirmRecoveryCopyUpload, localAudioRecoveryPolicy } from './localAudioRecoveryPolicy.ts';
 
@@ -246,6 +247,40 @@ test('opening Transcript reads local state and does not activate a guest', async
   }
 });
 
+test('a removed Pro key blocks paid restart without hiding eligible Use Free or moving uncertain work', async () => {
+  const screen = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const source = await readFile(new URL('./ui/InnoSageTranscriptAction.tsx', import.meta.url), 'utf8');
+  const host = new Proxy({Platform:{OS:'android'}, useTheme:()=>({palette:{}, typography:{}, spacing:{}})},
+    {get:(obj,key)=>obj[key] ?? key});
+  const element = (type, props, ...children) => ({type, props, children});
+  const js = ts.transpileModule(source, {compilerOptions:{jsx:ts.JsxEmit.React, jsxFactory:'element',
+    jsxFragmentFactory:'Fragment', target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS}}).outputText;
+  const exported = {};
+  new Function('require','exports','element','Fragment',js)(()=>host,exported,element,'Fragment');
+  const props = screen.slice(screen.indexOf('<InnoSageTranscriptAction\n'));
+  const binding = name => new Function('serviceReady','operationEnded','missingProBinding',
+    'return ' + props.match(new RegExp(name + '=[{]([^}]+)[}]'))[1]);
+  for (const ended of [true, false]) {
+    let plan = true;
+    const controls = exported.InnoSageTranscriptAction({
+      serviceReady:binding('serviceReady')(true,ended,true),
+      proTransferBlocked:binding('proTransferBlocked')(true,ended,true),
+      hasOperation:true, usePro:true, identifySpeakers:true, operationEnded:ended,
+      supportsPro:true, canUseFree:true, canChoosePro:ended, proDenied:ended,
+      statusUnknown:!ended, onUsePro:value=>{plan=value;}, onTranscribe:()=>assert.fail('sent'),
+    });
+    const buttons = new Map();
+    function visit(node) {
+      if (node?.props?.title && !node.props.disabled) buttons.set(node.props.title,node.props.onPress);
+      node?.children?.forEach(visit);
+    }
+    visit(controls);
+    assert.deepEqual([...buttons.keys()], ended ? ['Use Free'] : ['Check status']);
+    buttons.get('Use Free')?.();
+    assert.equal(plan, !ended);
+  }
+});
+
 test('a surviving saved edit opens locally without starting or restoring a provider job', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
   const body = component.slice(component.indexOf('async function restore() {'), component.indexOf('\n    void restore().catch'));
@@ -430,6 +465,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     { stage: 'before-transfer', previous: 'RESERVED' },
     { stage: 'speaker-denied' }, { stage: 'speaker-write-failure' }, { stage: 'speaker-after-transfer' }, { stage: 'speaker-resumed', previous: 'RESERVED' },
     { stage: 'speaker-stale', previous: 'RESERVED' },
+    { stage: 'speaker-first-authorization' }, { stage: 'speaker-auth-write-failure' },
+    { stage: 'speaker-renewal-authorization' },
   ];
   for (const { stage, previous } of cases) {
     const saved = [];
@@ -455,13 +492,17 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
       SecureStore: { getItemAsync: async () => JSON.stringify(saved.at(-1)), setItemAsync: async (_key, value) => {
-        if (stage === 'speaker-write-failure' && saved.length) throw new Error('Storage full');
+        if (stage.endsWith('write-failure') && saved.length) throw new Error('Storage full');
         saved.push(JSON.parse(value));
       } },
       request: async (_free, upload, _signal, paid, onTransfer) => {
         assert.equal(upload, dependencies.recording);
         assert.equal(paid.id, saved.at(-1).id);
         if (stage.endsWith('after-transfer')) onTransfer();
+        if (stage === 'speaker-first-authorization' || stage === 'speaker-auth-write-failure')
+          throw new ProServiceError('Denied', 'first_reservation_denied');
+        if (stage === 'speaker-renewal-authorization')
+          throw new ProServiceError('Check status', 'recovery_unavailable');
         if (stage.startsWith('speaker-')) throw new SpeakerReservationDenied();
         throw denied;
       },
@@ -490,6 +531,16 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       new Function('committed','paid','setJob','setMessage',restore)(false,saved[1],dependencies.setJob,dependencies.setMessage);
       assert.equal(job.state,'FAILED');
       assert.match(message,/No audio was sent/);
+    } else if (stage === 'speaker-first-authorization') {
+      assert.equal(proDenied, true);
+      assert.equal(statusUnknown, false);
+      assert.equal(job.state, 'FAILED');
+      assert.deepEqual(saved[1], {...saved[0], authorizationDeniedBeforeUpload:true});
+    } else if (stage === 'speaker-auth-write-failure') {
+      assert.equal(statusUnknown,true);
+      assert.equal(proDenied,false);
+      assert.equal(saved.length,1);
+      assert.notEqual(job.state,'FAILED');
     } else if (stage === 'speaker-stale') {
       assert.equal(saved.length,0);
       assert.equal(statusUnknown,true);

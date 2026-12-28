@@ -103,6 +103,7 @@ type Props = {
   usePro: boolean;
   canChoosePro: boolean;
   proDenied: boolean;
+  proTransferBlocked?: boolean;
   isProduction: boolean;
   hasOperation: boolean;
   jobState?: string;
@@ -132,7 +133,7 @@ type Props = {
 export function InnoSageTranscriptAction({
   loading, serviceReady, canUseFree, supportsPro, publicMode = false, stagingAudioOnly = false,
   showEmptyState, webLibrary, nativeDetail, importedVideo, usePro,
-  canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
+  canChoosePro, proDenied, proTransferBlocked, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
   retryingRecovery, onRetryRecovery, onResumeSetup, confirmRestart,
   handoffUnconfirmed, checkedMessage, handoffDiagnostic, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
@@ -159,7 +160,7 @@ export function InnoSageTranscriptAction({
   const proUnavailable = !supportsPro && (usePro || (isProduction && !canUseFree));
   const freeUnavailable = !usePro && !canUseFree;
   const offerRecovery = !!onRetryRecovery && lockedJob && (handoffUnconfirmed || statusUnknown);
-  const canUpload = serviceReady && !checkOnly && !proUnavailable && !freeUnavailable;
+  const canUpload = serviceReady && !checkOnly && !proUnavailable && !freeUnavailable && !(usePro && proTransferBlocked);
   const canChangeOptions = !lockedJob && !checkOnly && !busy;
   const showProSwitch = !publicMode && supportsPro && !proDenied && (canChoosePro || usePro);
   const showUseFree = !publicMode && proDenied && canChoosePro && canChangeOptions && serviceReady;
@@ -233,6 +234,8 @@ export function InnoSageTranscriptAction({
 
       {!serviceReady ? (
         <Text accessibilityLiveRegion="polite" selectable style={body}>Could not read transcription settings.</Text>
+      ) : usePro && proTransferBlocked ? (
+        <Text accessibilityLiveRegion="polite" selectable style={body}>Add your Pro key in Settings to start a new Pro transcription.</Text>
       ) : null}
       {serviceReady && !checkOnly && (freeUnavailable || proUnavailable) ? (
         <View style={{ gap: spacing.xs }}>

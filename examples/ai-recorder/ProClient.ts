@@ -93,6 +93,10 @@ function proSessionKey(recording: string, operationId: string) {
   return "pro.session." + recording + "." + operationId;
 }
 
+function speakerSendKey(recording: string, operationId: string) {
+  return "pro.speaker-send." + recording + "." + operationId;
+}
+
 export function proNoSpeechKey(recording: string, operationId: string, stage: 'pending' | 'cleaned') {
   return proSessionKey(recording, operationId) + '.no-speech-' + stage;
 }
@@ -107,6 +111,7 @@ export async function forgetLocalProSession(store: Pick<Store, "deleteItemAsync"
   await forgetProNoSpeech(store, recording, operationId);
   await store.deleteItemAsync(key + ".confirmed-stop");
   await store.deleteItemAsync(key + ".voice-source");
+  await store.deleteItemAsync(speakerSendKey(recording, operationId));
   await store.deleteItemAsync(key);
 }
 
@@ -155,7 +160,7 @@ export class ProClient {
       if (response.status === 401 || response.status === 403)
         throw new ProServiceError(
           "Pro authorization is unavailable or expired. Check your API key.",
-          "authorization",
+          this.androidStaging && initialSpeakerSetup ? "first_reservation_denied" : "authorization",
         );
       if (response.status === 413)
         throw new Error("This recording exceeds the supported file size.");
@@ -292,6 +297,13 @@ export class ProClient {
     if (expected?.session && (value.decision !== 'idempotent' || session.sessionId !== expected.session.sessionId))
       throw unavailable();
     if (expected) await this.checkBinding(operation, recording, expected.key, signal, expected.session);
+    if (expected && !expected.session && value.decision === 'created' && session.state === 'RESERVED') {
+      // A separately confirmed setup can create a reservation if the first
+      // request never arrived. An idempotent reply cannot prove non-dispatch.
+      const permit = speakerSendKey(recording, operation.id);
+      if (await this.store.getItemAsync(permit) === null)
+        await this.store.setItemAsync(permit, this.sendProof(operation));
+    }
     signal?.throwIfAborted();
     await this.store.setItemAsync(
       this.sessionKey(recording, operation),
@@ -425,6 +437,16 @@ export class ProClient {
       operation.uploadKeyDigest === keyDigest(profile.key);
   }
 
+  private sendProof(operation: ProOperation) {
+    return JSON.stringify([operation.id, operation.workerURL, operation.accountScope,
+      operation.uploadKeyDigest, operation.sourceBytes]);
+  }
+
+  private async canSendOnce(operation: ProOperation, recording: string) {
+    const key = speakerSendKey(recording, operation.id);
+    return await this.store.getItemAsync(key).catch(() => null) === this.sendProof(operation);
+  }
+
   /** Only an explicit setup confirmation may create or reconnect the original reservation.
    * Never call this from a poll, Retry recovery, or an upload. */
   async resumeSetup(operation: ProOperation, recording: string, signal: AbortSignal) {
@@ -499,6 +521,7 @@ export class ProClient {
       if (status.state === 'RESERVED' && this.androidStaging && operation.identifySpeakers) {
         // Control permission is sufficient for observation, never for transfer.
         if (!operation.uploadKeyDigest || session.uploadKeyDigest !== operation.uploadKeyDigest ||
+            !await this.canSendOnce(operation, recording) ||
             !await this.originalKeyMatches(operation))
           return { state: 'RESERVED', uploadBlocked: true };
         this.requireUploadFields(session, operation);
@@ -601,6 +624,17 @@ export class ProClient {
     if (scope !== operation.accountScope) throw unavailable();
   }
 
+  private async renewSpeaker(operation: ProOperation, recording: string, key: string,
+    session: Session, signal?: AbortSignal) {
+    try {
+      return await this.reserve(operation, recording, signal, false, {key, session});
+    } catch {
+      signal?.throwIfAborted();
+      // Neither an identity failure nor a refused renewal undoes a reservation.
+      throw unavailable();
+    }
+  }
+
   // Only the original confirmation can make the first reservation. Resume
   // requires the durable receipt and cannot silently turn into setup.
   private async sendSpeakerAudio(operation: ProOperation, recording: string, file: Blob,
@@ -608,9 +642,14 @@ export class ProClient {
     initial?: { key: string }) {
     const profile = await this.profile();
     const key = initial?.key ?? profile?.key;
+    const permit = speakerSendKey(recording, operation.id);
     if (initial) {
       if (!key) throw unavailable();
       await this.checkBinding(operation, recording, key, signal);
+      if (await this.store.getItemAsync(permit) !== null) throw unavailable();
+      // Persist before the first reserve so a lost *reservation* reply can
+      // still be distinguished from a lost *upload* reply across restarts.
+      await this.store.setItemAsync(permit, this.sendProof(operation));
       await this.reserve(operation, recording, signal, true, { key });
     }
     let session = await this.originalSession(operation, recording);
@@ -622,23 +661,33 @@ export class ProClient {
     const digest = await hash();
     await this.checkBinding(operation, recording, key, signal, session);
     if (session.uploadExpiresAt * 1000 <= Date.now() + 5000) {
-      session = await this.reserve(operation, recording, signal, false, { key, session });
+      session = await this.renewSpeaker(operation, recording, key, session, signal);
       if (session.state !== "RESERVED") return this.readExistingOperation(operation, recording, signal);
     }
     if (this.deviceVoice) {
       await this.store.setItemAsync(this.sessionKey(recording, operation) + ".voice-source",
         [operation.accountScope, session.sessionId, digest].join("/")).catch(() => {});
     }
-    // Hashing or renewing authority can take long enough for another
-    // submission to finish. Only the last authoritative read can permit POST.
+    // Hashing or refreshing an expiring receipt can outlast the reservation.
+    // Observe progress before requesting a grant for the first transfer.
     await this.checkBinding(operation, recording, key, signal, session);
     await this.verifyUploadPermission(operation, key, signal);
     const latest = await this.readExistingOperation(operation, recording, signal);
     if (latest.state !== "RESERVED") return latest;
     if (latest.uploadBlocked) throw unavailable();
-    // Router status can outlive the Worker's authorization. Recheck both the
-    // remote grant and the local binding before handing bytes to the uploader.
-    await this.verifyUploadPermission(operation, key, signal);
+    // A status + identity pair is not a transfer grant. The Worker checks
+    // entitlement and the Router rotates the *same* session's capability
+    // together with its state under one transaction. Never do this to retry
+    // a possible upload. Only a proven first dispatch may obtain this grant.
+    if (!await this.canSendOnce(operation, recording)) throw unavailable();
+    session = await this.renewSpeaker(operation, recording, key, session, signal);
+    if (session.state !== "RESERVED") return this.readExistingOperation(operation, recording, signal);
+    await this.checkBinding(operation, recording, key, signal, session);
+    if (!await this.canSendOnce(operation, recording)) throw unavailable();
+    // Burn the proof before the native call. A crash or timeout from here
+    // on must leave only control access, even if the Router still says RESERVED.
+    await this.store.setItemAsync(permit, "attempted");
+    if (await this.store.getItemAsync(permit) !== "attempted") throw unavailable();
     await this.checkBinding(operation, recording, key, signal, session);
     this.requireUploadFields(session, operation);
     if (session.uploadExpiresAt * 1000 <= Date.now() + 5000 ||

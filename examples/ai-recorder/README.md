@@ -316,9 +316,14 @@ Keep the original Staging Pro key configured. If the reservation reply is lost,
 **Resume setup** can reconnect or reserve that same request within its time
 limit. Confirming setup sends no audio. If the service reports **Ready to
 upload**, confirm **Resume upload** separately to send the recording. The
-client checks the original key, account, saved request, receipt and service
-status again after hashing or renewal. If setup was interrupted, check status
-first. Follow any accepted work on the same entry.
+client verifies the key, account, operation and receipt again after hashing.
+Before the first transfer it requests current permission for that same session
+and records that the upload may have started. If the reply is lost, keep the
+entry and check status. A reserved job alone cannot authorize a second upload.
+If access expires during renewal, check the original operation. A saved first
+authorization refusal can still offer **Use Free** for an eligible recording
+after removing the Pro key. Selecting Free sends nothing. A separate
+transcription requires confirmation.
 
 Attributed editable text uses Speaker 1 / Speaker 2 and Unknown speaker labels.
 These labels distinguish voices within the recording. The plain original,

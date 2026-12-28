@@ -23,6 +23,8 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
     calls.push({ url, auth: init.headers?.Authorization });
     if (url.startsWith(worker)) {
       assert.equal(init.headers.Authorization, 'Bearer ' + (state.currentKey ?? 'synthetic-pro-key'));
+      if (state.reject && url.endsWith('/' + state.reject.endpoint))
+        return Response.json({error: 'unauthorized'}, {status: state.reject.code});
       if (!state.authorized) return Response.json({ error: 'unauthorized' }, { status: 401 });
       if (url.endsWith('/identity')) {
         await state.onIdentity?.();
@@ -130,6 +132,98 @@ for (const phase of ['PROCESSING', 'COMPLETED']) {
       assert.equal(f.state.created, 1);
     });
   }
+}
+
+for (const phase of ['PROCESSING', 'COMPLETED']) {
+  test('the Router advances to ' + phase + ' during the last Worker identity check', async () => {
+    for (const renewal of [false, true]) {
+      const f = await readySpeaker();
+      if (renewal) f.change({uploadExpiresAt: 1});
+      let reads = 0;
+      const held = Promise.withResolvers(), release = Promise.withResolvers();
+      f.state.onStatus = () => {
+        if (++reads === 2) f.state.onIdentity = () => { held.resolve(); return release.promise; };
+      };
+      const pending = f.upload();
+      await held.promise;
+      f.zero();
+      f.state.phase = phase;
+      release.resolve();
+      const result = await pending;
+      f.zero();
+      assert.equal(result.state, phase);
+      assert.equal(f.state.created, 1);
+    }
+  });
+}
+
+test('a lost upload reply stays status-only even while RESERVED across restart and expiry', async () => {
+  const f = await readySpeaker();
+  let transfers = 0;
+  const lost = async () => { transfers++; throw new TypeError('lost upload reply'); };
+  f.client.uploadFile = lost;
+  await assert.rejects(f.upload(), /lost upload reply/);
+  const before = f.state.reservations;
+  const reopened = new ProClient(f.client.workerURL,'https://router.test',f.client.http,f.store,lost,false,true);
+  for (const expired of [false, true]) {
+    if (expired) f.values.set(f.key, JSON.stringify({...JSON.parse(f.values.get(f.key)),uploadExpiresAt:1}));
+    assert.deepEqual(await reopened.read(f.operation,entry), {state:'RESERVED',uploadBlocked:true});
+    await reopened.upload(f.operation,entry,f.file,async()=>assert.fail('hash')).catch(()=>{});
+    assert.deepEqual([transfers,f.state.created,f.state.reservations],[1,1,before]);
+  }
+  f.state.phase = 'COMPLETED';
+  assert.match((await reopened.read(f.operation,entry)).transcript,/Synthetic original/);
+});
+
+test('only the first speaker reserve can classify an authorization refusal before upload', async () => {
+  for (const endpoint of ['identity', 'reserve']) for (const code of [401, 403]) {
+    const f = fixture(false, true);
+    f.operation.identifySpeakers = true;
+    await f.client.configure('synthetic-pro-key');
+    f.state.reject = {endpoint, code};
+    await assert.rejects(initialSpeaker(f, async () => assert.fail('hash')),
+      {code: endpoint === 'reserve' ? 'first_reservation_denied' : 'authorization'});
+    assert.equal(f.state.uploads, 0);
+    assert.equal(f.values.has('pro.session.' + entry + '.' + f.operation.id), false);
+  }
+});
+
+test('missing, unreadable or uncommitted first-send proof cannot dispatch a speaker upload', async () => {
+  for (const fault of ['missing', 'malformed', 'unreadable', 'lost write', 'after write']) {
+    const f = await readySpeaker();
+    const proof = 'pro.speaker-send.' + entry + '.' + f.operation.id;
+    const read = f.store.getItemAsync, write = f.store.setItemAsync;
+    if (fault === 'missing') f.values.delete(proof);
+    if (fault === 'malformed') f.values.set(proof, '{}');
+    f.store.getItemAsync = async key => {
+      if (key === proof && fault === 'unreadable') throw new Error('locked');
+      return read(key);
+    };
+    f.store.setItemAsync = async (key, value) => {
+      if (key === proof && fault === 'lost write') return;
+      await write(key, value);
+      if (key === proof && fault === 'after write') throw new Error('interrupted');
+    };
+    await assert.rejects(f.upload());
+    f.zero();
+    if (fault !== 'lost write') assert.equal((await f.status()).uploadBlocked, true);
+    f.state.phase = 'COMPLETED';
+    assert.equal((await f.status()).state, 'COMPLETED');
+  }
+});
+
+for (const endpoint of ['identity', 'reserve']) for (const code of [401, 403]) {
+  test(endpoint + ' ' + code + ' during renewal preserves the original status-only receipt', async () => {
+    const f = await readySpeaker();
+    f.change({uploadExpiresAt: 1});
+    const receipt = f.values.get(f.key);
+    await assert.rejects(f.upload(()=>{f.state.reject={endpoint,code};}), {code:'recovery_unavailable'});
+    assert.equal(f.values.get(f.key),receipt);
+    const reopened = new ProClient(f.client.workerURL,'https://router.test',f.client.http,f.store,async()=>assert.fail(),false,true);
+    assert.equal((await reopened.read(f.operation,entry)).state,'RESERVED');
+    assert.equal(f.state.created,1);
+    f.zero();
+  });
 }
 
 test('an interrupted first transfer keeps the original receipt when final authorization fails', async () => {
@@ -300,7 +394,7 @@ test('valid same-session renewal uploads once, repeated confirmation reads proce
   f.change({uploadExpiresAt:1});
   assert.equal((await f.upload()).state,'PROCESSING');
   assert.equal((await f.upload()).state,'PROCESSING');
-  assert.deepEqual([f.state.created,f.state.reservations,f.state.uploads],[1,2,1]);
+  assert.deepEqual([f.state.created,f.state.reservations,f.state.uploads],[1,3,1]);
 });
 
 test('two Android clients cannot race through the same recording or upload after interruption', async () => {
@@ -308,7 +402,7 @@ test('two Android clients cannot race through the same recording or upload after
   const other=new ProClient(f.client.workerURL,'https://router.test',f.client.http,f.store,f.client.uploadFile,false,true);
   const results=await Promise.allSettled([f.upload(),other.upload(f.operation,entry,f.file,async()=>'b'.repeat(64))]);
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
-  assert.deepEqual([f.state.created,f.state.reservations,f.state.uploads],[1,1,1]);
+  assert.deepEqual([f.state.created,f.state.reservations,f.state.uploads],[1,2,1]);
 });
 
 test('revoked verification, expired service state, changed receipt or binding during renewal cannot send', async () => {
@@ -395,7 +489,7 @@ test('missing speaker receipt needs separate confirmed setup with the same key, 
   await assert.rejects(client.upload(f.operation, name, f.file, async () => 'b'.repeat(64)), /lost response/);
   assert.equal((await client.readExistingOperation(f.operation,name)).state, 'PROCESSING');
   await assert.rejects(setup());
-  assert.deepEqual([f.state.reservations,f.state.created,f.state.uploads], [2,1,1]);
+  assert.deepEqual([f.state.reservations,f.state.created,f.state.uploads], [3,1,1]);
 });
 
 test('an older missing receipt follows an already accepted request without uploading again', async () => {
@@ -412,7 +506,7 @@ test('an older missing receipt follows an already accepted request without uploa
       assert.equal(result.state, phase);
       if (phase === 'COMPLETED') assert.match(result.transcript, /Synthetic original/);
     }
-    assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2, 1, 1]);
+    assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [3, 1, 1]);
     assert.equal(f.state.requestKey, f.operation.id);
   }
 });
@@ -671,6 +765,7 @@ async function legacyUnconfirmed() {
   f.operation.identifySpeakers = true;
   await f.client.configure('synthetic-pro-key');
   await initialSpeaker(f, async () => 'b'.repeat(64));
+  assert.deepEqual([f.state.created, f.state.reservations, f.state.uploads], [1, 2, 1]);
   f.state.phase = 'QUEUED'; f.state.failureCode = 'edge_submit_uncertain';
   const restart = () => new ProClient(f.client.workerURL, 'https://router.test', f.client.http, f.store,
     async () => { throw new Error('Recovery must never send the file'); }, false, true);
@@ -687,7 +782,7 @@ test('legacy pending speaker upload: explicit cancellation uses only control, ke
     '/v1/sessions/tx_synthetic', '/v1/sessions/tx_synthetic', '/v1/sessions/tx_synthetic/cancel']);
   const after = f.calls.length;
   assert.deepEqual(await f.restart().read(f.operation,'synthetic.m4a'), {state:'CANCELLED'});
-  assert.equal(f.calls.length, after); assert.equal(f.state.reservations, 1); assert.equal(f.state.uploads, 1);
+  assert.equal(f.calls.length, after); assert.equal(f.state.reservations, 2); assert.equal(f.state.uploads, 1);
   assert.equal(f.state.stops, 1); assert.equal(f.state.cleanup, 0); assert.equal(f.file, file);
 });
 
@@ -698,7 +793,7 @@ test('unconfirmed or lost cancellation cannot fabricate a terminal state or send
     assert.ok(![...f.values.keys()].some(k=>k.endsWith('.confirmed-stop')));
     const result=await f.restart().read(f.operation, 'synthetic.m4a');
     assert.equal(result.state, mode === 'lostStopResponse' ? 'CANCELLED' : 'QUEUED');
-    assert.equal(f.state.uploads,1);assert.equal(f.state.stops,1);assert.equal(f.state.reservations,1);
+    assert.equal(f.state.uploads,1);assert.equal(f.state.stops,1);assert.equal(f.state.reservations,2);
   }
 });
 
@@ -707,7 +802,7 @@ test('status advancement at confirmation preserves results and never cancels nor
     const f=await legacyUnconfirmed(); f.state.phase=phase;
     const result=await f.client.stopUnconfirmedSpeakerHandoff(f.operation,'synthetic.m4a',new AbortController().signal);
     assert.equal(result.state,phase); if (phase==='COMPLETED') assert.match(result.transcript,/Synthetic original/);
-    assert.equal(f.state.stops,undefined); assert.equal(f.state.uploads,1); assert.equal(f.state.reservations,1);
+    assert.equal(f.state.stops,undefined); assert.equal(f.state.uploads,1); assert.equal(f.state.reservations,2);
   }
 });
 
@@ -736,7 +831,7 @@ test('failed local cancellation receipt is uncertain until the same session can 
   assert.ok(![...f.values.keys()].some(k=>k.endsWith('.confirmed-stop')));
   f.store.setItemAsync=write;
   assert.deepEqual(await f.restart().read(f.operation,'synthetic.m4a'),{state:'CANCELLED'});
-  assert.equal(f.state.uploads,1);assert.equal(f.state.reservations,1);assert.equal(f.state.stops,1);
+  assert.equal(f.state.uploads,1);assert.equal(f.state.reservations,2);assert.equal(f.state.stops,1);
 });
 
 test('non-opted-in clients preserve prior saved-speaker expiry and cannot stop an operation', async () => {
@@ -765,7 +860,7 @@ test('original speaker status recovery reuses the saved Router, never reserves a
   await assert.rejects(client.readExistingOperation(f.operation,recording,signal),{code:'recovery_unavailable'});
   await assert.rejects(client.readExistingOperation(f.operation,'different.m4a',signal),{code:'recovery_unavailable'});
   assert.deepEqual(f.calls.slice(before).map(c=>new URL(c.url).pathname),['/v1/sessions/tx_synthetic','/v1/sessions/tx_synthetic']);
-  assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+  assert.deepEqual([f.state.reservations,f.state.uploads],[2,1]);
 });
 
 test('a saved ordinary Pro operation can recover after a transient status failure without new audio', async () => {
@@ -784,7 +879,7 @@ test('an admission-shaped 422 cannot make the original recoverable session termi
   const f=await legacyUnconfirmed(), client=f.restart();
   f.state.speakerDeniedWhileReading=true;
   await assert.rejects(client.readExistingOperation(f.operation,'synthetic.m4a'),{code:'recovery_unavailable'});
-  assert.equal(f.state.phase,'QUEUED');assert.equal(f.state.reservations,1);assert.equal(f.state.uploads,1);
+  assert.equal(f.state.phase,'QUEUED');assert.equal(f.state.reservations,2);assert.equal(f.state.uploads,1);
   f.state.speakerDeniedWhileReading=false;
   assert.deepEqual(await client.readExistingOperation(f.operation,'synthetic.m4a'),{state:'QUEUED',handoffUnconfirmed:true});
 });
@@ -795,7 +890,7 @@ test('a cleaned or expired status does not license replacement of the saved orig
     f.state.phase=state;
     await assert.rejects(client.readExistingOperation(f.operation,'synthetic.m4a'),{code:'recovery_unavailable'});
   }
-  assert.deepEqual([f.state.reservations,f.state.uploads],[1,1]);
+  assert.deepEqual([f.state.reservations,f.state.uploads],[2,1]);
 });
 
 for (const receipt of ['current', 'expired', 'missing']) {
@@ -949,7 +1044,7 @@ test('native Back, remount and credential changes while awaiting the submission 
       await pending;
       const intended = action === 'intended';
       assert.equal(f.state.uploads, intended ? 1 : 0);
-      assert.equal(f.state.reservations, fresh && !intended && action !== 'late dismissal' ? 0 : 1);
+      assert.equal(f.state.reservations, intended ? 2 : fresh && action !== 'late dismissal' ? 0 : 1);
       assert.ok(guarded);
       assert.equal(closed,false);
       assert.equal(submission.current,null);
