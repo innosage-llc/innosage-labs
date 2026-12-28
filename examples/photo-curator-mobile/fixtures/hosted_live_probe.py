@@ -68,9 +68,9 @@ def verify_current_main(revision):
     require(bool(remote) and remote[0] == revision, "current reviewed main required")
 
 
-def authorize(approval, deployment, revision, invite_digest, *, now=None):
-    """Only validates recorded owner/operator evidence; cannot authenticate authorship."""
-    a, d = json.loads(approval), json.loads(deployment)
+def authorize(approval, deployment, inventory, gateway_readback, revision, invite_digest, *, now=None):
+    """Validate actual operator-read original bytes; this cannot authenticate authorship or remote state."""
+    a, d, i, g = map(json.loads, (approval, deployment, inventory, gateway_readback))
     now = time.time() if now is None else now
     require(a["approvedPaidSynthetic"] is True and isinstance(a["ownerDecision"], str)
             and bool(a["ownerDecision"].strip()) and a["deploymentSHA256"] == digest(deployment)
@@ -81,10 +81,13 @@ def authorize(approval, deployment, revision, invite_digest, *, now=None):
             and type(d["syntheticSlot"]) is str and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", d["syntheticSlot"])
             and a["syntheticSlot"] == d["syntheticSlot"]
             and type(d["gatewayConfigSHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", d["gatewayConfigSHA256"])
-            and a["gatewayConfigSHA256"] == d["gatewayConfigSHA256"]
+            and a["gatewayConfigSHA256"] == d["gatewayConfigSHA256"] == g["gatewayConfigSHA256"]
+            and type(d["gatewayInstance"]) is str and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", d["gatewayInstance"])
+            and a["gatewayInstance"] == d["gatewayInstance"] == g["gatewayInstance"]
             and type(invite_digest) is str and re.fullmatch(r"[0-9a-f]{64}", invite_digest)
             and a["syntheticInviteSHA256"] == d["syntheticInviteSHA256"] == invite_digest
-            and type(d["syntheticInventorySHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", d["syntheticInventorySHA256"])
+            and d["syntheticInventorySHA256"] == digest(inventory)
+            and d["gatewayReadbackSHA256"] == digest(gateway_readback)
             and type(a["expires"]) is int and now < a["expires"] <= now + 86400,
             "missing or wrong paid-synthetic decision")
     require(all(d[k] is True for k in ("reviewedMain", "tenantIsolationVerified", "tlsVerified",
@@ -92,6 +95,31 @@ def authorize(approval, deployment, revision, invite_digest, *, now=None):
                                       "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
                                       "recoveryAndLimitsVerified")),
             "deployment or pricing gate incomplete")
+    require(i["authority"] == HOST and set(i["slots"]) == {"a", "b", "c"}
+            and type(i["workerBindingSHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", i["workerBindingSHA256"])
+            and i["workerBindingSHA256"] == d["workerBindingSHA256"] == g["workerBindingSHA256"]
+            and g["revision"] == revision and g["origin"] == ORIGIN and g["active"] is True
+            and g["cohort"] == "synthetic-only" and type(g["realTesterCount"]) is int
+            and g["realTesterCount"] == 0 and type(g["observedAt"]) is int
+            and 0 <= now - g["observedAt"] <= 900
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", g["imageDigest"]),
+            "actual fresh synthetic gateway operator readback")
+    labels = g["syntheticSlotLabels"]
+    require(type(labels) is dict and labels.keys() == i["slots"].keys() and len(set(labels.values())) == 3
+            and all(type(value) is str and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", value)
+                    for value in labels.values()), "not an isolated synthetic cohort")
+    alias = d["syntheticSlotAlias"]
+    require(alias in i["slots"] and labels[alias] == d["syntheticSlot"] and a["syntheticSlotAlias"] == alias,
+            "wrong synthetic slot alias")
+    invite_digests = set()
+    for row in i["slots"].values():
+        require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRegisteredDevice"}
+                and row["consumed"] is False and row["hasRegisteredDevice"] is False
+                and type(row["expires"]) is int and now < row["expires"] <= now + 86400
+                and re.fullmatch(r"[0-9a-f]{64}", row["inviteSHA256"]), "synthetic slot not fresh")
+        invite_digests.add(row["inviteSHA256"])
+    require(len(invite_digests) == 3 and i["slots"][alias]["inviteSHA256"] == invite_digest,
+            "invite does not match independently read synthetic slot")
 
 
 class HostedClient:
@@ -225,19 +253,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--allow-paid-synthetic", action="store_true")
-    for flag in ("approval", "deployment", "invite", "receipt"):
+    for flag in ("approval", "deployment", "inventory", "gateway-readback", "invite", "receipt"):
         parser.add_argument("--"+flag, type=Path)
     a = parser.parse_args()
     if not a.execute:
         print(json.dumps(DATA, indent=2))
         return
-    require(a.allow_paid_synthetic and all(getattr(a, k) for k in ("approval", "deployment", "invite", "receipt")),
+    require(a.allow_paid_synthetic and all(getattr(a, k) for k in ("approval", "deployment", "inventory", "gateway_readback", "invite", "receipt")),
             "explicit paid action and private evidence required")
     code = private_bytes(a.invite).decode("ascii").strip()
     require(TOKEN.fullmatch(code), "invalid synthetic invite")
     revision = source_revision()
-    authorize(private_bytes(a.approval), private_bytes(a.deployment), revision,
-              digest(code.encode("ascii")))
+    approval, deployment = private_bytes(a.approval), private_bytes(a.deployment)
+    authorize(approval, deployment, private_bytes(a.inventory), private_bytes(a.gateway_readback),
+              revision, digest(code.encode("ascii")))
     verify_current_main(revision)
     # Exclusive durable receipt records the attempted claim so a lost result
     # cannot be worked around by running the same file again.
@@ -253,6 +282,10 @@ def main():
             client.claim(code)
             with tempfile.TemporaryDirectory() as tmp:
                 report = run_probe(client, Path(tmp)/"synthetic")
+                d = json.loads(deployment)
+                report.update(origin=ORIGIN, revision=revision, gatewayInstance=d["gatewayInstance"],
+                              syntheticSlot=d["syntheticSlot"], deploymentSHA256=digest(deployment),
+                              ownerApprovalSHA256=digest(approval))
         finally:
             if client.token:
                 try:

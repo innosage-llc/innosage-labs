@@ -21,22 +21,33 @@ class HostedProbe(unittest.TestCase):
 
     def test_requires_separate_current_approval_and_verified_synthetic_deployment(self):
         revision = "a" * 40
+        inventory = dict(authority=probe.HOST, workerBindingSHA256="f"*64,
+                         slots={slot: dict(inviteSHA256=dig*64, consumed=False, expires=25,
+                                           hasRegisteredDevice=False)
+                                for slot,dig in zip("abc","cde")})
+        readback = dict(gatewayConfigSHA256="e"*64, gatewayInstance="synthetic-instance",
+                        workerBindingSHA256="f"*64, revision=revision, origin=probe.ORIGIN, active=True,
+                        cohort="synthetic-only", realTesterCount=0, observedAt=8, imageDigest="sha256:"+"1"*64,
+                        syntheticSlotLabels=dict(a="synthetic-qualification", b="synthetic-spare-b", c="synthetic-spare-c"))
         deployment = dict(origin=probe.ORIGIN, revision=revision, syntheticOnly=True,
                           syntheticSlotCents=110, reviewedMain=True, tenantIsolationVerified=True,
                           tlsVerified=True, proxyPrivacyVerified=True, providerStandardPricingVerified=True,
                           separateFromTesterSlots=True, noRealTesterInActiveSyntheticGateway=True,
                           recoveryAndLimitsVerified=True, syntheticSlot="synthetic-qualification",
-                          syntheticInviteSHA256="c"*64, syntheticInventorySHA256="d"*64,
-                          gatewayConfigSHA256="e"*64)
-        def attempt(d, changes=None, *, now=10, invite="c"*64):
+                          syntheticSlotAlias="a", syntheticInviteSHA256="c"*64, gatewayConfigSHA256="e"*64,
+                          gatewayInstance="synthetic-instance", workerBindingSHA256="f"*64)
+        def attempt(d, changes=None, *, now=10, invite="c"*64, inv=inventory, g=readback):
+            i_raw, g_raw = json.dumps(inv).encode(), json.dumps(g).encode()
+            d = d | {"syntheticInventorySHA256":probe.digest(i_raw), "gatewayReadbackSHA256":probe.digest(g_raw)}
             raw = json.dumps(d).encode()
             approval = dict(approvedPaidSynthetic=True, ownerDecision="fixture only",
                             deploymentSHA256=probe.digest(raw), origin=probe.ORIGIN, revision=revision,
                             maxCents=110, funding="trial", syntheticOnly=True, expires=20,
                             syntheticSlot=d["syntheticSlot"], syntheticInviteSHA256=d["syntheticInviteSHA256"],
-                            gatewayConfigSHA256=d["gatewayConfigSHA256"])
+                            syntheticSlotAlias=d["syntheticSlotAlias"], gatewayConfigSHA256=d["gatewayConfigSHA256"],
+                            gatewayInstance=d["gatewayInstance"])
             approval.update(changes or {})
-            probe.authorize(json.dumps(approval).encode(), raw, revision, invite, now=now)
+            probe.authorize(json.dumps(approval).encode(), raw, i_raw, g_raw, revision, invite, now=now)
         attempt(deployment)
         for key in ("reviewedMain", "tenantIsolationVerified", "tlsVerified", "proxyPrivacyVerified",
                     "providerStandardPricingVerified", "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
@@ -49,6 +60,13 @@ class HostedProbe(unittest.TestCase):
                     {"syntheticInviteSHA256": "f"*64}, {"gatewayConfigSHA256": "f"*64}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 attempt(deployment, bad)
+        for bad in ({"realTesterCount": 1}, {"observedAt": -1000}, {"active": False},
+                    {"revision": "b"*40}, {"cohort": "real-testers"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                attempt(deployment, g=readback|bad)
+        i_bad = inventory | {"slots": inventory["slots"] | {"a": inventory["slots"]["a"]|{"consumed":True}}}
+        with self.assertRaises(ValueError):
+            attempt(deployment, inv=i_bad)
         with self.assertRaises(ValueError):
             attempt(deployment, now=21)
         with self.assertRaises(ValueError):
