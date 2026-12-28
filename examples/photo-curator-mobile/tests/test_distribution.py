@@ -2,6 +2,8 @@
 import hashlib
 import json
 import plistlib
+import re
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -11,7 +13,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from scripts.release import check, Hold, inspect_app, verify_export
+from scripts.release import check, Hold, inspect_app, verify_export, public_signer_digest
 
 
 def candidate():
@@ -30,6 +32,14 @@ def candidate():
 
 
 class Distribution(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "requires the actual macOS codesign executable")
+    def test_native_codesign_public_leaf(self):
+        # No development account, signing key, provisioning change, or network
+        # is needed to inspect an Apple-signed system executable.
+        digest = public_signer_digest(Path("/usr/bin/codesign"))
+        self.assertIsNotNone(re.fullmatch(r"[a-f0-9]{64}", digest))
+        self.assertNotEqual(digest, hashlib.sha256(b"").hexdigest())
+
     def test_inventory_never_treats_missing_access_as_availability(self):
         candidate_identity = candidate()["approved"]
         proof = dict(proposal=candidate_identity, team=candidate_identity["team"], access=True,
@@ -92,8 +102,9 @@ class Distribution(unittest.TestCase):
             def synthetic(*args):
                 if args[:2] == ("codesign", "--verify"):
                     return b""
-                if args[:3] == ("codesign", "-d", "--extract-certificates"):
-                    Path(str(args[3]) + "0").write_bytes(b"existing")
+                if args[:2] == ("codesign", "-d") and args[2].startswith("--extract-certificates="):
+                    self.assertEqual(len(args), 4)
+                    Path(args[2].split("=", 1)[1] + "0").write_bytes(b"existing")
                     return b""
                 if args[:2] == ("codesign", "-d"):
                     return plistlib.dumps(entitlements)

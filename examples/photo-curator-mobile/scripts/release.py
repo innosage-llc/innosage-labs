@@ -171,16 +171,21 @@ def verify_export(options, team, ipa, app, expected_digest):
                             hashlib.file_digest(observed, "sha256").digest(), "IPA app bytes")
 
 
+def public_signer_digest(app):
+    """Extract only the public DER signing certificate from the signed payload."""
+    with tempfile.TemporaryDirectory(dir=os.getenv("BUILD_SCRATCH_DIR")) as tmp:
+        # codesign's prefix is an OPTIONAL argument; attach it using "=" or it
+        # interprets the separate prefix as another executable to inspect.
+        prefix = Path(tmp) / "signer"
+        run("codesign", "-d", "--extract-certificates=" + str(prefix), app)
+        return hashlib.sha256(Path(str(prefix) + "0").read_bytes()).hexdigest()
+
+
 def inspect_app(app, values, artwork):
     """Check actual distribution product, including embedded profile and effective entitlements."""
     run("codesign", "--verify", "--strict", "--deep", app)
-    # Extract the signature's PUBLIC certificate; never access or export a private key.
-    with tempfile.TemporaryDirectory(dir=os.getenv("BUILD_SCRATCH_DIR")) as tmp:
-        prefix = Path(tmp) / "signer"
-        run("codesign", "-d", "--extract-certificates", prefix, app)
-        leaf = Path(str(prefix) + "0").read_bytes()
-        require(hashlib.sha256(leaf).hexdigest() == values["cloudDistributionCert"],
-                "approved existing cloud distribution certificate")
+    require(public_signer_digest(app) == values["cloudDistributionCert"],
+            "approved existing cloud distribution certificate")
     info = plistlib.loads((app / "Info.plist").read_bytes())
     signed = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", app))
     profile = plistlib.loads(run("security", "cms", "-D", "-i", app / "embedded.mobileprovision"))
