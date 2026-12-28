@@ -63,7 +63,7 @@ def provision(size, scratch):
 
 
 @contextlib.contextmanager
-def service(provided, scratch, *, focus=False):
+def service(provided, scratch, *, focus=False, controls=False):
     if provided:
         yield provided
         return
@@ -75,6 +75,8 @@ def service(provided, scratch, *, focus=False):
                "--host", "127.0.0.1", "--port", str(port), "--mode", "fixture", "--qr-file", qr]
     if focus:
         command = [sys.executable, "-m", "fixtures.focus_server", scratch]
+        if controls:
+            command.append("--controls")
     if os.environ.get("BUILD_SCRATCH_ID"):
         command = [HELPER, "join", os.environ["BUILD_SCRATCH_ID"], "--", *command]
     process = subprocess.Popen(
@@ -212,11 +214,13 @@ def tests(args, size, scratch, evidence, dd):
         native.mkdir()
         focus = scratch / "focus"
         focus.mkdir()
-        with service(None, native) as qr, service(None, focus, focus=True) as internal:
+        with service(None, native) as qr, service(None, focus, focus=True, controls=True) as internal:
             stage_code(qr, fixture(), "native-pair.json")
             # Only this internally started stub may exercise the live protocol.
             # Never accept an external live QR for the journey.
             stage_code(internal, fixture(), "focus-pair.json", scripted=True)
+            for name in ("hold.json", "legacy.json"):
+                stage_code(focus / name, fixture(), name, scripted=True)
             for image in (focus / "prints").glob("*/*.jpg"):
                 shutil.copyfile(image, fixture() / f"moon-{image.parent.name}-{image.name}")
             _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests",
@@ -230,13 +234,19 @@ def tests(args, size, scratch, evidence, dd):
                                "-only-testing:WeekendTests/ConsentPairingTests")
             counts = {"unitTests": units + revoked, "journeyTests": 0}
             if not args.unit_only:
+                large = scratch / "accessibility"
+                large.mkdir()
+                run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
+                bundle, accessible = suite("Accessibility", "-only-testing:WeekendJourney/JourneyTests/testAccessibleConsent")
+                screenshots(bundle, large, evidence, ("19-large-ai", "20-large-samples", "21-large-audio", "22-large-cancel"))
+                run(*SIM, "ui", udid, "content_size", "large")
                 bundle, declined = suite("Consent", "-only-testing:WeekendJourney/JourneyTests/testDeclineScriptedAI")
                 screenshots(bundle, consent, evidence, ("17-recipient", "18-limit"))
         if not args.unit_only:
             with service(args.qr_file, scratch) as qr:
                 stage_code(qr, fixture())
                 bundle, weekend = suite("WeekendJourney", "-only-testing:WeekendJourney/JourneyTests/testWeekend")
-                counts["journeyTests"] = declined + weekend
+                counts["journeyTests"] = accessible + declined + weekend
                 screenshots(bundle, scratch, evidence)
                 receipt = json.loads((fixture() / "receipt.json").read_bytes())
                 if (receipt["destination"] != "127.0.0.1" or receipt["originals"] or receipt["pinFailures"]

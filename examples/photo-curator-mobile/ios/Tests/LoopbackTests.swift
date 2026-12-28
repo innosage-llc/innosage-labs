@@ -1,4 +1,5 @@
 import XCTest
+import Photos
 @testable import Weekend
 
 #if targetEnvironment(simulator)
@@ -69,6 +70,7 @@ final class LoopbackTests: XCTestCase {
         }
         XCTAssertEqual(resumed.job?.status, .complete)
         XCTAssertEqual(resumed.job?.decisions.first, locked.decisions.first)
+        try await checkOfflinePhotoDetails(phone, sample: review.catalog)
         try await checkWithdrawal(phone, catalog: review.catalog, media: media)
         try await checkChangedResubmission(phone, catalog: review.catalog)
         try await checkFinishWithGaps(phone, catalog: review.catalog, media: media)
@@ -82,6 +84,75 @@ final class LoopbackTests: XCTestCase {
             _ = try await api.job(review.id)
             XCTFail("Revoked phone was accepted")
         } catch Failure.http(401) {}
+    }
+
+    @MainActor private func checkOfflinePhotoDetails(_ phone: Connection, sample: Catalog) async throws {
+        // Only the first synthetic photo is local. Preserve the replay manifest's
+        // times and types so its first batch requests a closer view of this photo.
+        let data = try Data(contentsOf: XCTUnwrap(sample.items.first?.fileURL))
+        let date = WeekendRange.last().start.addingTimeInterval(-86400 * 7)
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.creationDate = date
+            request.addResource(with: .photo, data: data, options: nil)
+        }
+        let imported = try await Media().discover(WeekendRange(from: date, through: date))
+        let local = try XCTUnwrap(imported.items.first?.localIdentifier)
+        let items = sample.items.enumerated().map { index, item in
+            var asset = item.asset
+            asset.available = index == 0
+            return LocalItem(asset: asset, localIdentifier: index == 0 ? local : nil)
+        }
+        let catalog = Catalog(items: items, title: "Photos")
+        XCTAssertFalse(catalog.isFixture)
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        let app = Curator(readConnection: { phone })
+        try app.present(catalog)
+        app.start(audio: false, allowAI: false)
+        await app.task?.value
+        let review = try XCTUnwrap(app.selected)
+        let pending = try XCTUnwrap(review.job)
+        XCTAssertEqual(review.pendingDetails.map(\.kind), [.detail])
+        XCTAssertEqual(review.receipts.values.map(\.request.kind), [.preview])
+        XCTAssertGreaterThan(pending.bytes, 0)
+        let restored = Curator(readConnection: { phone })
+        restored.path = [review.id]
+        restored.refresh(continueWork: true)
+        await restored.task?.value
+        var snapshot = try await phone.api.job(review.id)
+        XCTAssertEqual(snapshot.bytes, pending.bytes)
+        XCTAssertEqual(snapshot.requests, pending.requests)
+        restored.act(Action(action: "cancel"))
+        await restored.task?.value
+        XCTAssertEqual(restored.selected?.job?.status, .cancelled)
+        restored.act(Action(action: "resume"))
+        await restored.task?.value
+        let again = try XCTUnwrap(restored.selected?.job)
+        XCTAssertFalse(restored.selected?.pendingDetails.isEmpty ?? true)
+        XCTAssertNotEqual(again.requests, pending.requests)
+        XCTAssertEqual(again.bytes, pending.bytes)
+        _ = try await phone.api.job(review.id, route: "/action", body: Action(action: "cancel"))
+        restored.sendDetails()
+        await restored.task?.value
+        XCTAssertEqual(restored.notice, Failure.http(409).localizedDescription)
+        snapshot = try await phone.api.job(review.id)
+        XCTAssertEqual(snapshot.bytes, pending.bytes)
+        restored.refresh()
+        await restored.task?.value
+        restored.act(Action(action: "resume"))
+        await restored.task?.value
+        XCTAssertEqual(restored.selected?.job?.bytes, pending.bytes)
+        restored.sendDetails()
+        await restored.task?.value
+        XCTAssertNil(restored.notice)
+        let completed = try XCTUnwrap(restored.selected)
+        XCTAssertEqual(completed.job?.status, .partial)
+        XCTAssertEqual(completed.job?.reviewed, 1)
+        XCTAssertEqual(completed.receipts.values.filter { $0.request.kind == .detail }.count, 1)
+        XCTAssertGreaterThan(completed.job?.bytes ?? 0, pending.bytes)
+        XCTAssertEqual(completed.job?.originals, 0)
+        try await phone.api.remove(review.id)
     }
 
     @MainActor private func checkWithdrawal(_ phone: Connection, catalog: Catalog, media: Media) async throws {
@@ -206,12 +277,119 @@ final class LoopbackTests: XCTestCase {
         try await api.remove(review.id)
     }
 
+    private func code(_ name: String) throws -> Scan {
+        guard Fixture.isProvisioned else { throw Failure.unsafe }
+        let file = Fixture.root.appending(path: name + ".json")
+        let scan = try Wire.decode(Scan.self, Data(contentsOf: file))
+        try FileManager.default.removeItem(at: file)
+        guard scan.mode == .live, try scan.endpoint.checkedURL().host == "127.0.0.1" else { throw Failure.unsafe }
+        return scan
+    }
+
+    @MainActor func testLegacyServiceKeepsControlsWithoutSendingMedia() async throws {
+        // Pair as the previous version did, without a budget endpoint.
+        let scan = try code("legacy")
+        try scan.check()
+        let response = try await API(endpoint: scan.endpoint).send("/v1/pair", method: "POST",
+            body: Pair(origin: scan.origin, challenge: scan.challenge))
+        let pairing = try Wire.decode(Paired.self, response)
+        let phone = Connection(endpoint: scan.endpoint, token: pairing.token, scope: UUID())
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        let items = try Fixture.load().items
+        var review = Review(catalog: Catalog(items: [items[0]], title: "Earlier"), audio: true)
+        let initial = try await phone.api.job(review.id, body: review.create)
+        try review.accept(initial, mode: .live)
+        try disk.save([review])
+        let app = Curator(readConnection: { phone })
+        app.path = [review.id]
+        app.refresh(continueWork: true)
+        await app.task?.value
+        XCTAssertEqual(app.notice, Failure.missingBudget.localizedDescription)
+        XCTAssertNil(app.sheet)
+        let unchanged = try await phone.api.job(review.id)
+        XCTAssertEqual(unchanged.bytes, 0)
+        XCTAssertEqual(initial.revision, unchanged.revision)
+        app.act(Action(action: "audio", enabled: false))
+        await app.task?.value
+        XCTAssertEqual(app.selected?.job?.audio, false)
+        app.act(Action(action: "cancel"))
+        await app.task?.value
+        XCTAssertEqual(app.selected?.job?.status, .cancelled)
+        app.act(Action(action: "resume"))
+        await app.task?.value
+        XCTAssertEqual(app.notice, Failure.missingBudget.localizedDescription)
+        let cancelled = try await phone.api.job(review.id)
+        XCTAssertEqual(cancelled.status, .cancelled)
+        XCTAssertEqual(cancelled.bytes, 0)
+        try await phone.api.remove()
+    }
+
+    @MainActor func testWithdrawalAndCancelWhileAnotherReviewHoldsCredit() async throws {
+        let phone = try await Connection.pair(code("hold"))
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        let items = try Fixture.load().items
+        let media = Media()
+        let api = phone.api
+        var own = Review(catalog: Catalog(items: [items[0], items[5]], title: "Saved"), audio: true)
+        try own.accept(try await api.job(own.id, body: own.create), mode: .live)
+        for _ in 0..<100 {
+            if own.job?.status == .reviewing {
+                try await Task.sleep(for: .milliseconds(50))
+                try own.accept(try await api.job(own.id), mode: .live)
+            } else {
+                let request = try XCTUnwrap(own.job?.requests.first)
+                _ = try await upload(request, review: &own, media: media, api: api)
+                if request.kind == .audio { break }
+            }
+        }
+        XCTAssertEqual(own.job?.audioBytes, 32000)
+        XCTAssertEqual(own.pendingDetails.count, 1)
+        let before = try XCTUnwrap(own.job?.bytes)
+        try disk.save([own])
+        var other = Review(catalog: Catalog(items: [items[0]], title: "In progress"), audio: false)
+        try other.accept(try await api.job(other.id, body: other.create), mode: .live)
+        let start = try XCTUnwrap(other.job?.requests.first)
+        let inFlight = try await upload(start, review: &other, media: media, api: api)
+        XCTAssertEqual(inFlight.status, .reviewing)
+        let budget = try await api.budget()
+        XCTAssertLessThan(budget.remainingCents, budget.holdCents)
+        let app = Curator(readConnection: { phone })
+        app.path = [own.id]
+        app.act(Action(action: "audio", enabled: false))
+        await app.task?.value
+        XCTAssertNil(app.notice)
+        XCTAssertNil(app.sheet)
+        XCTAssertNil(app.selected?.audioChange)
+        let withdrawn = try await api.job(own.id)
+        XCTAssertFalse(withdrawn.audio)
+        XCTAssertEqual(withdrawn.bytes, before)
+        XCTAssertEqual(withdrawn.status, .waiting)
+        app.act(Action(action: "cancel"))
+        await app.task?.value
+        XCTAssertNil(app.notice)
+        let cancelled = try await api.job(own.id)
+        XCTAssertEqual(cancelled.status, .cancelled)
+        XCTAssertEqual(cancelled.bytes, before)
+        XCTAssertTrue(cancelled.requests.isEmpty)
+        let stillRunning = try await api.job(other.id)
+        XCTAssertEqual(stillRunning.status, .reviewing)
+        let current = try await api.budget()
+        XCTAssertEqual(current.remainingCents, budget.remainingCents)
+        try await api.remove()
+        do {
+            _ = try await api.job(own.id)
+            XCTFail("A revoked pairing could still read the cancelled job")
+        } catch Failure.http(401) {}
+    }
+
     private func upload(_ request: Request, review: inout Review, media: Media, api: API) async throws -> Job {
         let item = try XCTUnwrap(review.catalog[request.asset])
         let (observed, data) = try await media.sample(request, from: item, audio: review.approvedAudio)
         review.inFlight = Receipt(request: observed, bytes: data.reduce(0) { $0 + $1.count })
         let next = try await api.job(review.id, route: "/evidence", body: Upload(observed: observed, data: data))
-        try review.accept(next, mode: .fixture)
+        try review.accept(next, mode: api.endpoint.mode)
         return next
     }
 }

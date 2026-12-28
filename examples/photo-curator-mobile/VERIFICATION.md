@@ -155,6 +155,18 @@ comparison across decline, relaunch and approval in both orders. It uses the
 iOS encoder and these same offline responses. Neither establishes live agent
 behavior. See the [reviewer guide](backend/REVIEWER.md#what-a-citation-establishes).
 
+On each disposable simulator the control services use loopback and synthetic
+samples. One omits budget support to represent a previous installation.
+Another holds the last available reservation while the phone withdraws
+audio and cancels a second review. Reopening a live selection or changing
+its limits must stop new work until the user approves the current terms.
+Read-only refresh, local sharing and withdrawal stay available. Check both
+the ordinary permission sheet and the largest accessibility text captures
+for the playable audio recipient, measured levels, default-off switches
+and reachable Cancel. A generated image imported into the simulator's
+Photos library exercises offline detail approval, including decline, stale
+requests, resume and the explicit transfer. No personal library is involved.
+
 The phone follows the workbench’s Events, Similar, Time, Photos, Videos,
 alternatives, selection and export flows. Desktop preview opens already
 verified. For a view of work in progress, generate a fresh folder using

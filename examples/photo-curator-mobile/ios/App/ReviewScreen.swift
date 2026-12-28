@@ -292,7 +292,7 @@ struct ReviewScreen: View {
                 .toolbar {
                     Button("Done") { showAudit = false }.accessibilityIdentifier("closeSound")
                 }
-                .confirmationDialog("Share requested audio up to six seconds at a time?", isPresented: $enabling,
+                .confirmationDialog("Send up to six seconds of audio per request to your Mac?", isPresented: $enabling,
                                     titleVisibility: .visible) {
                     Button("Allow audio") { app.act(Action(action: "audio", enabled: true)) }
                         .accessibilityIdentifier("allowAudio")
@@ -452,7 +452,7 @@ struct ReviewScreen: View {
     @ViewBuilder private func audit(_ job: Job) -> some View {
         Label(review.approvedAudio ? "Sound enabled" : "Sound off",
               systemImage: review.approvedAudio ? "speaker.wave.2" : "speaker.slash").font(.headline)
-        Text("Playback uses local sound. With permission, the server measures short audio samples. Only levels reach the reviewer. No transcript is created.")
+        Text("Playback uses local sound. No transcript is created.")
             .font(.subheadline).foregroundStyle(.secondary)
         Text("Transfer & cost").font(.headline)
         if let endpoint = app.connection?.endpoint, !review.catalog.isFixture { Destination(endpoint: endpoint) }
@@ -462,11 +462,10 @@ struct ReviewScreen: View {
         Text("\(job.usage.input) input and \(job.usage.output) output tokens · \(job.usage.elapsedMs) ms")
             .font(.subheadline).monospacedDigit()
         Text("Estimated cost · \(job.usage.usd.formatted(.currency(code: "USD").precision(.fractionLength(2...6))))")
-        Toggle("Allow requested audio", isOn: Binding(get: { review.approvedAudio }, set: { enabled in
+        AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
             if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
-        }))
+        }), identifier: "audioConsent")
         .disabled(review.withdrawalPending || (!review.approvedAudio && (app.busy || job.status == .reviewing)))
-        .accessibilityIdentifier("audioConsent")
         Text(review.withdrawalPending ? "Waiting for the server to confirm audio is off." :
                 "Turning audio off stops new requests. It can’t recall previously processed sound.")
             .font(.footnote).foregroundStyle(.secondary)

@@ -26,6 +26,65 @@ final class JourneyTests: XCTestCase {
         button.tap()
     }
 
+    private func checkAudioRecipient(live: Bool) {
+        let recipient = app.staticTexts["audioRecipient"]
+        XCTAssertTrue(recipient.waitForExistence(timeout: 8))
+        XCTAssertTrue(recipient.label.contains("Mac gets up to 6 seconds of playable audio per request"))
+        XCTAssertTrue(recipient.label.contains(live ? "OpenAI gets measured sound levels only" :
+                                                "No audio or levels go to OpenAI"))
+        let audio = app.switches["audioOptIn"].firstMatch
+        XCTAssertTrue(audio.label.contains("Mac"), "Audio permission must name the Mac")
+        XCTAssertEqual(audio.value as? String, "0")
+    }
+
+    private func reveal(_ item: XCUIElement) {
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        for _ in 0..<24 {
+            let frame = item.frame
+            if item.isHittable && frame.midY < app.frame.height * 0.90 && frame.midY > 100 { return }
+            let up = frame.midY > app.frame.height * 0.5
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.75 : 0.4))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: up ? 0.4 : 0.75))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(item.isHittable)
+    }
+
+    func testAccessibleConsent() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-weekend-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        tap("lastWeekend")
+        let start = app.buttons["startReview"]
+        XCTAssertTrue(start.waitForExistence(timeout: 12))
+        XCTAssertFalse(start.isEnabled)
+        let ai = app.switches["allowAI"].firstMatch
+        let audio = app.switches["audioOptIn"].firstMatch
+        checkAudioRecipient(live: true)
+        XCTAssertEqual(ai.value as? String, "0")
+        reveal(ai)
+        capture("19-large-ai")
+        ai.tap()
+        XCTAssertTrue(start.isEnabled)
+        let disclosure = app.staticTexts["audioRecipient"]
+        XCTAssertGreaterThan(disclosure.frame.height, 100)
+        reveal(disclosure)
+        capture("20-large-samples")
+        reveal(audio)
+        capture("21-large-audio")
+        audio.tap()
+        XCTAssertEqual(audio.value as? String, "1")
+        audio.tap()
+        XCTAssertEqual(audio.value as? String, "0")
+        reveal(start)
+        let cancel = app.buttons["declineReview"]
+        reveal(cancel)
+        capture("22-large-cancel")
+        cancel.tap()
+        XCTAssertFalse(app.buttons["openLatest"].exists)
+        app.terminate()
+    }
+
     func testDeclineScriptedAI() throws {
         continueAfterFailure = false
         app.launchArguments = ["-weekend-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -36,11 +95,11 @@ final class JourneyTests: XCTestCase {
         XCTAssertFalse(start.isEnabled)
         let consent = app.switches["allowAI"].firstMatch
         XCTAssertEqual(consent.value as? String, "0")
-        XCTAssertEqual(app.switches["audioOptIn"].firstMatch.value as? String, "0")
+        checkAudioRecipient(live: true)
         capture("17-recipient")
         app.swipeUp()
-        capture("18-limit")
         consent.tap()
+        capture("18-limit")
         XCTAssertTrue(start.isEnabled)
         tap("declineReview")
         XCTAssertFalse(app.buttons["openLatest"].exists)
@@ -72,7 +131,7 @@ final class JourneyTests: XCTestCase {
         tap("approveHost")
         tap("lastWeekend")
         XCTAssertTrue(app.buttons["startReview"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.switches["audioOptIn"].firstMatch.value as? String, "0")
+        checkAudioRecipient(live: false)
         capture("15-consent")
         tap("declineReview")
         XCTAssertFalse(app.buttons["openLatest"].exists)

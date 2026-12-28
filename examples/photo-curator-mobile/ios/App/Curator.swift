@@ -12,6 +12,10 @@ import AVKit
     private(set) var connection: Connection?
     private(set) var reviews = [Review]()
     private(set) var offer: Catalog?
+    private(set) var returningID: String?
+    // Neither a stored review nor the pairing's cached limits grant AI access.
+    // A cold launch or a material change in terms requires a new decision.
+    private var grants = [String: Budget]()
     private(set) var scan: Scan?
     private(set) var access = Access.photos()
     private(set) var loaded = false
@@ -28,7 +32,10 @@ import AVKit
     var sheet: Sheet? {
         didSet {
             if oldValue == .pairing && sheet != .pairing { scan = nil }
-            if oldValue == .approve && sheet != .approve { offer = nil }
+            if oldValue == .approve && sheet != .approve {
+                offer = nil
+                returningID = nil
+            }
         }
     }
     var notice: String?
@@ -53,6 +60,7 @@ import AVKit
 
     func restore() {
         do {
+            grants.removeAll()
             connection = try readConnection()
             if let connection {
                 let disk = try LibraryStore(scope: connection.scope)
@@ -82,6 +90,7 @@ import AVKit
 
     func background() {
         sceneActive = false
+        grants.removeAll()
         pause()
         offer = nil
         scan = nil
@@ -165,6 +174,7 @@ import AVKit
         shared?.remove()
         shared = nil
         reviews = []
+        grants.removeAll()
         connection = nil
         store = nil
         Temporary.clear()
@@ -202,6 +212,9 @@ import AVKit
                 catalog = try await self.media.discover(dates)
             }
             try Task.checkCancellation()
+            if let connection = self.connection, connection.endpoint.mode == .live {
+                _ = try await self.currentBudget(connection)
+            }
             try self.present(catalog)
         }
     }
@@ -225,11 +238,36 @@ import AVKit
         try save(next)
     }
 
+    private func currentBudget(_ phone: Connection) async throws -> Budget {
+        let terms = try await phone.api.budget()
+        try Task.checkCancellation()
+        guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
+        connection?.budget = terms
+        return terms
+    }
+
+    private func authorized(_ review: Review, _ phone: Connection) async throws -> Bool {
+        try Task.checkCancellation()
+        guard phone.endpoint.mode == .live else { return true }
+        let terms = try await currentBudget(phone)
+        if grants[review.id]?.sameLimits(as: terms) == true { return true }
+        grants[review.id] = nil
+        guard selected?.id == review.id, !review.withdrawalPending else { return false }
+        returningID = review.id
+        offer = review.catalog
+        sheet = .approve
+        return false
+    }
+
     func present(_ catalog: Catalog) throws {
         guard !catalog.items.isEmpty else { throw Failure.empty }
         guard catalog.items.contains(where: { $0.asset.available }) else { throw Failure.unavailable }
         guard sceneActive, let connection else { throw Failure.disconnected }
-        if connection.endpoint.mode == .live && connection.budget == nil { throw Failure.unsafe }
+        if connection.endpoint.mode == .live {
+            guard let budget = connection.budget else { throw Failure.missingBudget }
+            try budget.validate()
+        }
+        returningID = nil
         offer = catalog
         sheet = .approve
     }
@@ -237,12 +275,22 @@ import AVKit
     func start(audio: Bool, allowAI: Bool) {
         guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy,
               connection.endpoint.mode == .fixture || (allowAI && connection.budget != nil) else { return }
+        // Restoring permission never replays the interrupted command. In
+        // particular a different crop, retry or comparison needs its own tap.
+        if let returningID {
+            guard let current = selected, current.id == returningID, !current.withdrawalPending,
+                  let budget = connection.budget, audio == current.approvedAudio else { return }
+            grants[returningID] = budget
+            sheet = nil
+            return
+        }
         sheet = nil
-        offer = nil
         let review = Review(catalog: catalog, audio: audio)
+        if connection.endpoint.mode == .live { grants[review.id] = connection.budget }
         perform(review.id) {
             try self.record(review)
             self.path = [review.id]
+            guard try await self.authorized(review, connection) else { return }
             let next = try await connection.api.job(review.id, body: review.create)
             try await self.drive(review, next: next, connection: connection)
         }
@@ -261,14 +309,16 @@ import AVKit
             let snapshot: Job
             do {
                 snapshot = try await self.requestJob(connection.api, review.id, nil)
-            } catch Failure.http(404) where recreate && review.job == nil {
+            } catch Failure.http(404) where continueWork && recreate && review.job == nil && !review.withdrawalPending {
+                guard try await self.authorized(review, connection) else { return }
                 snapshot = try await connection.api.job(review.id, body: review.create)
             }
-            if continueWork && (review.canContinue || (recreate && review.job == nil && !review.withdrawalPending)) {
+            try current.accept(snapshot, mode: connection.endpoint.mode)
+            try self.record(current)
+            let mayCreate = recreate && review.job == nil && !review.withdrawalPending
+            if continueWork && (review.canContinue || mayCreate) && current.canContinue {
+                guard try await self.authorized(current, connection) else { return }
                 try await self.drive(current, next: snapshot, connection: connection)
-            } else {
-                try current.accept(snapshot, mode: connection.endpoint.mode)
-                try self.record(current)
             }
         }
     }
@@ -294,6 +344,9 @@ import AVKit
             if action.action == "audio", action.enabled == latest.audio { return }
             try command.checkRevision(latest.revision)
             guard current.permits(command) else { throw Failure.http(409) }
+            if command.startsWork {
+                guard try await self.authorized(current, connection) else { return }
+            }
             if action.action == "available", let key = action.asset, let item = current.catalog[key] {
                 let recovered = try await self.media.recovered(item)
                 if item.asset.kind != .photo && item.asset.durationMs == 0 {
@@ -306,7 +359,7 @@ import AVKit
                 try self.record(current)
             }
             let next = try await self.requestJob(connection.api, review.id, command)
-            if ["resume", "retry", "available", "reassess", "compare"].contains(command.action) {
+            if command.startsWork {
                 try await self.drive(current, next: next, connection: connection)
             } else {
                 // Changing consent, cancelling or correcting a pick never resumes a paused transfer.
@@ -323,6 +376,7 @@ import AVKit
             let latest = try await self.requestJob(connection.api, current.id, nil)
             guard latest.revision == current.job?.revision,
                   latest.requests == current.job?.requests else { throw Failure.http(409) }
+            guard try await self.authorized(current, connection) else { return }
             try await self.drive(current, next: latest, connection: connection, approved: current.pendingDetails)
         }
     }
@@ -361,6 +415,7 @@ import AVKit
                 }
                 let (observed, payload) = try await media.sample(request, from: item, audio: review.approvedAudio)
                 try Task.checkCancellation()
+                guard try await authorized(review, connection) else { return }
                 if !review.catalog.isFixture { _ = try item.localAsset() }
                 let bytes = payload.reduce(0) { $0 + $1.count }
                 review.inFlight = Receipt(request: observed, bytes: bytes)
@@ -379,6 +434,7 @@ import AVKit
             do { try await connection.api.remove(review.id) } catch Failure.http(404) {}
             try Task.checkCancellation()
             try self.save(self.reviews.filter { $0.id != review.id })
+            self.grants[review.id] = nil
             self.path = []
         }
     }

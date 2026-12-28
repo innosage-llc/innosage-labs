@@ -19,9 +19,7 @@ struct Connection: Codable {
         var paired = Connection(endpoint: scan.endpoint, token: response.token, scope: UUID())
         if scan.mode == .live {
             do {
-                let limits = try Wire.decode(Budget.self, await paired.api.send("/v1/budget"))
-                try limits.validate()
-                paired.budget = limits
+                paired.budget = try await paired.api.budget()
             } catch {
                 try? await paired.api.remove()
                 throw error
@@ -123,6 +121,16 @@ struct API {
                  .serverCertificateHasBadDate, .userCancelledAuthentication: throw Failure.pin
             default: throw Failure.disconnected
             }
+        }
+    }
+
+    func budget() async throws -> Budget {
+        do {
+            let limits = try Wire.decode(Budget.self, await send("/v1/budget"))
+            try limits.validate()
+            return limits
+        } catch Failure.http(404) {
+            throw Failure.missingBudget
         }
     }
 

@@ -271,8 +271,9 @@ class Ledger:
             if operation == "export":
                 return job.report()
             if operation == "get":
-                if job.view["status"] == "waiting" and not self._funded(job):
-                    require(self._exhausted(key, job), 429)
+                # Read access is needed for Cancel and Turn off audio even
+                # while another review temporarily holds the remaining credit.
+                if job.view["status"] == "waiting" and self._exhausted(key, job):
                     return self._save(key, job)
                 return job.view
             if operation == "delete":

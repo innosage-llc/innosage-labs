@@ -10,6 +10,12 @@ struct Delivery: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("\(app.exportPicks.count) selected").font(.title2.bold())
+                    ForEach(app.exportPicks) { pick in
+                        if let item = review.catalog[pick.asset] {
+                            Label("\(item.asset.kind.label) · \(item.asset.time) · \(item.id)", systemImage: item.asset.kind.icon)
+                                .font(.subheadline)
+                        }
+                    }
                     Text("Video picks use the highlighted range. Live Photos include the still and its paired movie. Some destinations show them separately.")
                         .foregroundStyle(.secondary)
                     if !app.exportPicks.isEmpty {

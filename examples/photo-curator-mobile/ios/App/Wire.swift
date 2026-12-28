@@ -1,12 +1,13 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
-    case insufficientFrames
+    case insufficientFrames, missingBudget
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
     var errorDescription: String? {
         switch self {
         case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
+        case .missingBudget: "Update Photo Curator on your Mac to show review limits before continuing. You can still share saved choices or cancel."
         case .unsafe: "The server or request didn’t match this review. No more media will be sent."
         case .expired: "This code has expired. Ask your server for a new one."
         case .unavailable: "This media isn’t available locally. Open it in Photos and try again."
@@ -112,6 +113,10 @@ struct Paired: Codable { let token: String; let mode: Mode; let provider: String
 struct Budget: Codable {
     let jobCents, totalCents, remainingCents, holdCents: Int
 
+    func sameLimits(as other: Budget) -> Bool {
+        jobCents == other.jobCents && totalCents == other.totalCents && holdCents == other.holdCents
+    }
+
     func validate() throws {
         guard holdCents == 54, (holdCents...1_000_000).contains(jobCents),
               (jobCents...1_000_000).contains(totalCents),
@@ -200,6 +205,10 @@ struct Action: Codable, Equatable {
     var durationMs: Int?
     var revision: Int?
     var assets: [String]?
+
+    var startsWork: Bool {
+        ["resume", "retry", "available", "reassess", "compare"].contains(action)
+    }
 
     func checkRevision(_ current: Int) throws {
         if ["retry", "finish", "compare", "keep", "exclude"].contains(action) {

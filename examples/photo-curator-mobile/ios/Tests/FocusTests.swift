@@ -22,6 +22,27 @@ final class FocusTests: XCTestCase {
         let phone = try await Connection.pair(scan)
         let disk = try LibraryStore(scope: phone.scope)
         let names = ["a001", "a002"]
+        // The cached limit changed while the permission sheet was open.
+        var old = phone
+        old.budget = Budget(jobCents: 60, totalCents: 80, remainingCents: 75, holdCents: 54)
+        let stale = Curator(readConnection: { old })
+        try stale.present(Catalog(items: [try Fixture.load().items[0]], title: "Changed limits"))
+        stale.start(audio: false, allowAI: true)
+        await stale.task?.value
+        XCTAssertEqual(stale.sheet, .approve)
+        XCTAssertEqual(stale.connection?.budget?.jobCents, 100)
+        let uncreated = try XCTUnwrap(stale.selected)
+        XCTAssertNil(uncreated.job)
+        let relaunched = Curator(readConnection: { phone })
+        relaunched.path = [uncreated.id]
+        relaunched.refresh(continueWork: true, recreate: true)
+        await relaunched.task?.value
+        XCTAssertEqual(relaunched.sheet, .approve)
+        do {
+            _ = try await phone.api.job(uncreated.id)
+            XCTFail("A restored job was created without permission")
+        } catch Failure.http(404) {}
+        try disk.clear()
         let preference = "Choose one photo of this print for a large catalogue reproduction. " +
             "Prioritize how clearly the individual engraved lines inside the silver moon are resolved " +
             "over small differences in framing."
@@ -34,14 +55,43 @@ final class FocusTests: XCTestCase {
             let start = try await phone.api.job(review.id, body: review.create)
             try review.accept(start, mode: .live)
             try disk.save([review])
-            let app = Curator(readConnection: { phone })
+            var previous = phone
+            if index == 0 { previous.budget = nil }
+            let app = Curator(readConnection: { previous })
             app.path = [review.id]
+            app.refresh(continueWork: true)
+            await app.task?.value
+            let before = try await phone.api.job(review.id)
+            XCTAssertEqual(before.bytes, 0, "A restored review must not upload before consent")
+            XCTAssertEqual(before.revision, start.revision)
+            XCTAssertEqual(app.sheet, .approve)
+            guard app.sheet == .approve else { return }
+            app.sheet = nil
+            app.refresh(continueWork: true)
+            await app.task?.value
+            XCTAssertEqual(app.sheet, .approve)
+            app.start(audio: false, allowAI: false)
+            XCTAssertNil(app.task)
+            app.start(audio: false, allowAI: true)
             app.refresh(continueWork: true)
             let initial = try await idle(app)
             XCTAssertEqual(initial.status, .complete)
             XCTAssertTrue(initial.auditProvider.contains("gpt-6-luna"))
             XCTAssertTrue(initial.auditProvider.contains("medium"))
             XCTAssertEqual(initial.reviewed, 2)
+            let saved = Curator(readConnection: { phone })
+            saved.path = [review.id]
+            for action in [Action(action: "reassess", instruction: preference),
+                           Action(action: "compare", instruction: preference, revision: initial.revision, assets: names)] {
+                saved.act(action)
+                await saved.task?.value
+                XCTAssertEqual(saved.sheet, .approve)
+                saved.sheet = nil
+                let same = try await phone.api.job(review.id)
+                XCTAssertEqual(same.revision, initial.revision)
+                XCTAssertEqual(same.decisions, initial.decisions)
+                XCTAssertEqual(saved.exportPicks, initial.picks)
+            }
             func compare(_ job: Job) {
                 app.act(Action(action: "compare", instruction: preference,
                                revision: job.revision, assets: names))
@@ -78,6 +128,13 @@ final class FocusTests: XCTestCase {
             let frozen = try await idle(restored)
             XCTAssertEqual(frozen.requests, again.requests)
             XCTAssertEqual(frozen.bytes, again.bytes)
+            restored.sendDetails()
+            await restored.task?.value
+            XCTAssertEqual(restored.sheet, .approve)
+            let unchanged = try await phone.api.job(review.id)
+            XCTAssertEqual(unchanged.bytes, frozen.bytes)
+            restored.start(audio: false, allowAI: true)
+            XCTAssertNil(restored.task)
             if index == 1 {
                 let asset = try XCTUnwrap(items.first?.fileURL)
                 let data = try Data(contentsOf: asset)

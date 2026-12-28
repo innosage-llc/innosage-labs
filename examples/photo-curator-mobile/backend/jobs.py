@@ -334,8 +334,10 @@ class Job:
             if not enabled:
                 for requests in (self.work["plan"], self.view["requests"]):
                     requests[:] = [r for r in requests if r["kind"] != "audio"]
-                if status == "reviewing":
-                    self.interrupt("failed", "Audio disabled during review. Retry without audio.")
+                # Removing a final audio request must not implicitly complete
+                # the batch and dispatch a new turn, even with credit available.
+                if status == "reviewing" or (status == "waiting" and not self.view["requests"]):
+                    self.interrupt("failed", "Audio disabled. Retry without audio.")
         else:
             require(status in DONE, 409)
             # A distinct new request starts its own step in next_batch. Only the

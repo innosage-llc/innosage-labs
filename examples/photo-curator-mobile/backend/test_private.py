@@ -4,9 +4,10 @@ import socket
 from pathlib import Path
 import tempfile
 import threading
+import time
 from unittest.mock import patch
 
-from backend.test_recovery import final
+from backend.test_recovery import final, more
 from backend.test_server import HTTPS, job
 from backend.server import Service
 from backend.private import Control, credential, request_code
@@ -109,7 +110,7 @@ class PrivateService(HTTPS):
             self.assertTrue(started.wait(3))
             self.path = second
             self.submit(two["requests"][0], code=429)
-            self.call("GET", second, code=429)
+            self.assertEqual(self.call("GET", second), two)
             self.path = first
             self.call("DELETE", first)
         finally:
@@ -144,7 +145,7 @@ class PrivateService(HTTPS):
             self.assertTrue(started.wait(3))
             self.path = second
             self.submit(waiting["requests"][0], code=429)
-            self.call("GET", second, code=429)
+            self.assertEqual(self.call("GET", second), waiting)
         finally:
             release.set()
         self.path = first
@@ -159,6 +160,104 @@ class PrivateService(HTTPS):
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 53)
         self.call("POST", "/v1/jobs", job(count=1), code=429)
+
+    def test_last_audio_withdrawal_requires_retry_even_with_available_credit(self):
+        calls = []
+
+        def turn(**params):
+            calls.append([r["kind"] for r in params["evidence"]])
+            if len(calls) == 1:
+                return more("audio", asset="a006", startMs=0, endMs=1000)
+            return final(**params)
+
+        self.live(turn, per_job=60, total=60)
+        sample = self.create(job(count=6, audio=True))
+        while sample["status"] == "waiting":
+            sample = self.submit(sample["requests"][0])
+        pending = self.waiting(sample)
+        self.assertEqual([r["kind"] for r in pending["requests"]], ["audio"])
+        withdrawn = self.action("audio", enabled=False)
+        self.assertEqual(withdrawn["status"], "failed")
+        self.assertTrue(withdrawn["retryAllowed"])
+        self.assertFalse(withdrawn["requests"])
+        self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 59)
+        self.assertEqual(len(calls), 1)
+        self.submit(pending["requests"][0], code=409)
+        result, _ = self.finish(self.action("retry"))
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("audio", calls[-1])
+
+    def waiting(self, sample):
+        for _ in range(200):
+            if sample["status"] != "reviewing":
+                return sample
+            time.sleep(.01)
+            sample = self.call("GET", self.path)
+        self.fail("Scripted review did not return within the test window")
+
+    def test_other_reservation_allows_read_cancel_and_audio_withdrawal(self):
+        for cancel, only_audio in ((True, False), (False, False), (False, True)):
+            with self.subTest(cancel=cancel, only_audio=only_audio):
+                self._hold_controls(cancel, only_audio)
+
+    def _hold_controls(self, cancel, only_audio):
+        started, release = threading.Event(), threading.Event()
+        calls = []
+
+        def turn(**params):
+            calls.append([r["kind"] for r in params["evidence"]])
+            if len(calls) == 1:
+                response = more("audio", asset="a006", startMs=0, endMs=1000)
+                if not only_audio:
+                    response["requests"].extend(more()["requests"])
+                return response
+            started.set()
+            release.wait(10)
+            return final(**params)
+
+        # Use the same durable ledger for every subcase. Allow one full turn,
+        # including all previously measured cents, but never two concurrent turns.
+        self.live(turn, per_job=60, total=60)
+        sample = self.create(job(count=6, audio=True))
+        own = self.path
+        while sample["status"] == "waiting" and sample["requests"][0]["kind"] != "audio":
+            sample = self.submit(sample["requests"][0])
+        sample = self.waiting(sample)
+        audio = sample["requests"][0]
+        self.assertEqual(audio["kind"], "audio")
+        if not only_audio:
+            sample = self.submit(audio, [b"AB" * 16000])
+            self.assertEqual(sample["audioBytes"], 32000)
+        active = self.create(job(count=1))
+        other = self.path
+        try:
+            pending = self.submit(active["requests"][0])
+            self.assertTrue(started.wait(3))
+            self.path = own
+            self.assertEqual(self.call("GET", own), sample)
+            self.submit(sample["requests"][0], code=429)
+            if cancel:
+                state = self.action("cancel")
+                self.assertEqual(state["status"], "cancelled")
+            else:
+                state = self.action("audio", enabled=False)
+                self.assertFalse(state["audio"])
+                self.assertNotIn("audio", [r["kind"] for r in state["requests"]])
+                self.assertNotEqual(state["status"], "reviewing")
+            self.assertFalse(any(b"AB" * 200 in p.read_bytes() for p in self.state.iterdir() if p.is_file()))
+            self.assertEqual(len(calls), 2)
+        finally:
+            release.set()
+        self.path = other
+        self.assertEqual(self.finish(pending)[0]["status"], "complete")
+        self.path = own
+        self.submit(audio, code=409)
+        self.assertEqual(self.call("GET", own), state)
+        self.assertEqual(len(calls), 2)
+        self.call("DELETE", own)
+        self.call("DELETE", other)
+        self.call("DELETE", "/v1/device")
 
     def test_limits_are_positive_and_bounded(self):
         for args in ((0, 54), (-1, 54), (54, 53), (True, 100), (100, 1.2)):

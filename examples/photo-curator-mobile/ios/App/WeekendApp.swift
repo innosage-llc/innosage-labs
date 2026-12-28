@@ -114,16 +114,18 @@ struct PairingHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .fill(LinearGradient(colors: [.curator.opacity(0.09), .orange.opacity(0.18)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: "photo.stack.fill")
-                        .font(.system(size: 85)).symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.curator, Color.orange).rotationEffect(.degrees(-7))
+                if !typeSize.isAccessibilitySize {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(LinearGradient(colors: [.curator.opacity(0.09), .orange.opacity(0.18)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                        Image(systemName: "photo.stack.fill")
+                            .font(.system(size: 85)).symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.curator, Color.orange).rotationEffect(.degrees(-7))
+                    }
+                    .frame(height: 156)
+                    .accessibilityHidden(true)
                 }
-                .frame(height: 156)
-                .accessibilityHidden(true)
                 Text("Photo Curator").font(.system(.largeTitle, design: .serif).bold())
                 Text("Connect your Mac").font(.title2.bold())
                 Text("On the same Wi-Fi, open Show Pairing Code on your Mac. Scan within five minutes. You’ll choose what to send before each review.")
@@ -162,7 +164,7 @@ struct PairingHome: View {
                         }
                         .accessibilityIdentifier("pastePairing")
                         .accessibilityLabel("Paste pairing code")
-                        Text("No camera? Copy the code on your Mac. Paste turns on when the code reaches this iPhone.")
+                        Text("No camera? Use Universal Clipboard on your own devices. Copy the code on your Mac, then paste it here.")
                             .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
                     }
                 }
@@ -253,7 +255,9 @@ struct PairOffer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Destination(endpoint: scan.endpoint)
-                    Text("Check the address on your Mac. Allow Local Network to connect. Pairing sends no photos or videos.")
+                    Text(Fixture.active
+                         ? "This test code connects only to the local simulator service. Pairing sends no photos or videos."
+                         : "Check the address on your Mac. Allow Local Network to connect. Pairing sends no photos or videos.")
                     Primary("Pair with server", "link", "approveHost") { app.pair() }
                 }.padding()
             }
@@ -302,6 +306,9 @@ struct LibraryHome: View {
                             Text(review.catalog.title).font(.headline)
                             Text("\(review.job?.reviewed ?? 0) of \(review.catalog.items.count) reviewed · \(review.job?.status.rawValue ?? "interrupted")")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                            if review.canContinue || review.job == nil {
+                                Label("Open to continue", systemImage: "arrow.right").font(.subheadline.weight(.medium))
+                            }
                         }
                     }.buttonStyle(.plain)
                         .accessibilityIdentifier(review.id == app.reviews.first?.id ? "openLatest" : "openReview")
@@ -347,6 +354,28 @@ struct DateSelection: View {
     }
 }
 
+struct AudioPermission: View {
+    let mode: Mode
+    @Binding var allowed: Bool
+    var identifier = "audioOptIn"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let explanation = mode == .live
+                ? "Your Mac gets up to 6 seconds of playable audio per request. OpenAI gets measured sound levels only."
+                : "Your Mac gets up to 6 seconds of playable audio per request. No audio or levels go to OpenAI."
+            Text(explanation)
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline)
+                .accessibilityIdentifier("audioRecipient")
+            Toggle("Send audio to my Mac", isOn: $allowed)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHint(explanation)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+}
+
 struct Consent: View {
     @Environment(Curator.self) private var app
     @State private var audio = false
@@ -362,24 +391,36 @@ struct Consent: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Destination(endpoint: endpoint)
                     Text("\(offer.title) · \(offer.items.count) items").font(.headline)
+                    let returning = app.returningID != nil
+                    let previousAudio = returning && app.selected?.approvedAudio == true
+                    if returning {
+                        Text("Review permission again before continuing. After you allow access, choose an action in your saved review.")
+                    }
                     let missing = offer.items.filter { !$0.asset.available }.count
                     if missing > 0 { Text("\(missing) unavailable locally. These will show as gaps.") }
                     Text("Send relative times, media types, durations, small previews and sampled frames to your Mac. Originals stay in Photos.")
                     if !offer.isFixture { Text("You approve closer photo details separately. Temporary samples expire within 30 minutes.") }
                     if endpoint.mode == .live, let budget = app.connection?.budget {
                         Text("OpenAI · GPT-6 Luna Medium").font(.headline)
-                        Text("Your Mac forwards this evidence and your instructions. Faces and text may be visible. Sound is sent to OpenAI as levels only.")
+                        Text("Your Mac forwards visual samples, review context and your instructions. Faces and text may be visible.")
                         Text("Estimated limits in USD · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this server. Each turn reserves \(price(budget.holdCents)) until usage is known.")
                             .font(.subheadline)
                         Toggle("Allow OpenAI to review this selection", isOn: $allowAI)
                             .accessibilityIdentifier("allowAI")
                     }
-                    Toggle("Allow audio up to 6 seconds per request", isOn: $audio)
-                        .accessibilityIdentifier("audioOptIn")
-                    Primary("Allow & start", "sparkle.magnifyingglass", "startReview") {
+                    if !returning || previousAudio {
+                        AudioPermission(mode: endpoint.mode, allowed: $audio)
+                    }
+                    if previousAudio, app.selected?.job?.audio == true {
+                        Button("Turn off audio on Mac") {
+                            app.sheet = nil
+                            app.act(Action(action: "audio", enabled: false))
+                        }.frame(minHeight: 44)
+                    }
+                    Primary(returning ? "Allow for this review" : "Allow & start", "sparkle.magnifyingglass", "startReview") {
                         app.start(audio: audio, allowAI: allowAI)
                     }
-                    .disabled(endpoint.mode == .live && !allowAI)
+                    .disabled((endpoint.mode == .live && !allowAI) || (previousAudio && !audio))
                     Button("Cancel") { app.sheet = nil }
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .accessibilityIdentifier("declineReview")
