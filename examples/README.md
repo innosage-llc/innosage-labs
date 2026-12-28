@@ -4,6 +4,7 @@ This is an **index**, not a mirror. The original project README, code, versions,
 
 | Project | What you can try | Canonical source | Notes |
 | --- | --- | --- | --- |
+| **X monitor with a token budget** | Replay 96 checks, verify replies and see what happens at a token cap | [Run locally](x-monitor-budget/README.md) · [中文实验教程](x-monitor-budget/README.zh-CN.md) | Python 3.10+, macOS or Linux. Offline demo with synthetic data |
 | **Road Atlas** | Try a fictional crossing, process a local dashcam recording and add GPS later | [Try online](https://road-atlas-pilot.innosage-draft.workers.dev/#tour) · [Start with your agent](road-atlas/README.md) · [Offline ZIP](road-atlas/sample/first-drive.zip) | Open replay and compatibility feedback, invited map contributions |
 | **Paper Street · 纸上街巷** | Fold a breakfast stall out of a photo, print the card or export a five-second vertical film | [Open the example](paper-street/README.md) | Original three-layer artwork, local photos, A4 PDF and MP4 |
 | **Double Exposure · 山眠** | Rotate a bronze sculpture until the seated cat becomes the Chinese character 山 | [Open the optical bench](double-exposure/README.md) | Verified solid, STL, A4 lighting guide and original eight-second film |

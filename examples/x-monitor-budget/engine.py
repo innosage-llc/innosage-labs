@@ -1,0 +1,284 @@
+"""One serialized check. A verified window becomes durable only on receipt."""
+from contextlib import contextmanager
+from datetime import datetime
+import fcntl
+import json
+import os
+import re
+import secrets
+import tempfile
+import time
+
+from decisions import Adapter, BJ, LABELS, compact, event, shortlist
+from sources import HANDLE, Public, Stop, candidates, ident, posted, require, window
+
+LIMITS = {"requests", "input", "output", "calls", "astra"}
+MAX = {"first_minutes": 1440, "overlap_minutes": 1440, "pages": 6,
+       "coverage_minutes": 10080, "new_posts": 24, "seconds": 180, "replies": 6}
+
+
+def canonical(link):
+    handle, sid = ident(link)
+    return f"https://x.com/{handle}/status/{sid}"
+
+
+def check_config(c):
+    for name, cap in MAX.items():
+        require(type(c[name]) is int and 1 <= c[name] <= cap, "bad_config")
+    require(c["first_minutes"] >= c["overlap_minutes"], "short_bootstrap")
+    for name, keys in (("per_day", LIMITS), ("per_check", LIMITS),
+                       ("max_output", {"luna", "astra"})):
+        require(set(c[name]) == keys and all(type(v) is int and 0 <= v <= 10**7
+                                             for v in c[name].values()), "bad_limits")
+    require(c["per_check"]["requests"] <= 100 and c["per_check"]["calls"] <= 16 and
+            all(16 <= n <= 2048 for n in c["max_output"].values()), "bad_limits")
+    require(type(c["allow_api"]) is bool and type(c["allow_selection"]) is bool, "bad_config")
+    accounts = c["accounts"]
+    require(1 <= len(accounts) <= 4 and
+            len({a["handle"] for a in accounts}) == len(accounts), "bad_config")
+    for a in accounts:
+        require(re.fullmatch(HANDLE, a["handle"]) and a["handle"].islower() and
+                re.fullmatch(r"[\w -]{1,32}", a["topic"]) and
+                isinstance(a["terms"], list) and 1 <= len(a["terms"]) <= 32 and
+                all(isinstance(t, str) and 1 <= len(t.strip()) <= 48 for t in a["terms"]),
+                "bad_account")
+    c["handled"] = [canonical(link) for link in c["handled"]]
+    c["story_groups"] = {canonical(k): canonical(v) for k, v in c["story_groups"].items()}
+    require(all(type(t) is int for t in c["recent_topics"].values()), "bad_coverage")
+    return c
+
+
+def initial(c, now, seed=None):
+    state = {"version": 1, "windows": {}, "asked": [], "covered_until": {}, "days": {}, "pending": None,
+             "last": None, "retry_at": 0, "frozen": False,
+             "scope": compact(c["accounts"])}
+    if seed is not None:
+        require(set(seed["latest"]) == {a["handle"] for a in c["accounts"]}, "seed_scope")
+        for h, link in seed["latest"].items():
+            author, sid = ident(link)
+            require(author == h and posted(sid) <= seed["at"] <= now, "seed_date")
+            state["windows"][h] = {"latest": sid, "at": seed["at"], "seen": [sid]}
+        state["asked"] = [canonical(url) for url in seed["handled"]]
+    return state
+
+
+@contextmanager
+def locked(folder, create=False):
+    """Use a dedicated private directory outside any checkout."""
+    if create:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(folder.is_dir() and not folder.is_symlink() and not folder.stat().st_mode & 0o077,
+            "need_private_directory")
+    path = folder / "state.json"
+    with (folder / "check.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not path.is_symlink() and path.exists() != create,
+                "already_initialized" if create else "missing_state")
+        data = {} if create else json.loads(path.read_text(encoding="utf8"))
+        if not create:
+            require(data["version"] == 1 and data["days"] is not None, "bad_state")
+
+        def save():
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w",
+                                             encoding="utf8") as tmp:
+                tmp.write(compact(data))
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+            fd = os.open(folder, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+        yield data, save
+
+
+def slot(now):
+    return now // 900
+
+
+def day(now):
+    return datetime.fromtimestamp(now, BJ).date().isoformat()
+
+
+def row(state, now):
+    return state["days"].setdefault(day(now), {}).setdefault(str(slot(now)), {
+        "spent": dict.fromkeys(LIMITS, 0), "usage": [0, 0, 0], "metered": 0,
+        "attempts": 0, "failures": 0, "ms": 0, "status": "checking"})
+
+
+class Ledger:
+    def __init__(self, cfg, state, save, now, live=False):
+        self.active_slot = slot(now) if live else None
+        self.cfg, self.state, self.save = cfg, state, save
+        self.row = row(state, now)
+        self.rows = state["days"][day(now)]
+
+    def can_spend(self, **cost):
+        if self.active_slot is not None:
+            require(slot(int(time.time())) == self.active_slot, "slot_expired")
+        for k, v in cost.items():
+            if (self.row["spent"][k] + v > self.cfg["per_check"][k] or
+                    sum(r["spent"][k] for r in self.rows.values()) + v > self.cfg["per_day"][k]):
+                raise Stop("budget_exhausted")
+
+    def spend(self, **cost):
+        self.can_spend(**cost)
+        for k, v in cost.items():
+            self.row["spent"][k] += v
+        self.save()
+
+    def meter(self, *usage):
+        self.row["usage"] = [a + b for a, b in zip(self.row["usage"], usage)]
+        self.row["metered"] += 1
+        self.save()
+
+    def freeze(self):
+        self.state["frozen"] = True
+        self.save()
+
+
+def scan(api, c, state, now, progress):
+    windows, fresh = {}, []
+    for account in c["accounts"]:
+        h = account["handle"]
+        windows[h], posts = window(api, account, state["windows"].get(h), now, c, progress)
+        fresh.extend((account, p) for p in posts)
+    matches = [(a, p) for a, p in fresh if any(t.casefold() in p.text.casefold()
+                                              for t in a["terms"])]
+    return windows, matches, {"authors": len(windows), "new": len(fresh), "matches": len(matches)}
+
+
+def probe(c, now):
+    requests = 0
+
+    def tick():
+        nonlocal requests
+        requests += 1
+        require(requests <= c["per_check"]["requests"], "budget_exhausted")
+
+    api = Public(tick)
+    _, matches, packet = scan(api, c, initial(c, now), now, {})
+    replies = [len(candidates(api, p, c["replies"], now)[1]) for _, p in matches]
+    return dict(packet, verified_replies=sum(replies), requests=requests, status="probe_only")
+
+
+def classify(c, state, now, ledger, progress, api, model):
+    windows, matches, packet = scan(api, c, state, now, progress)
+    asked, events, fresh = set(state["asked"]), [], []
+    covered = dict(state["covered_until"])
+    for account, post in matches:
+        if post.link in asked or post.link in c["handled"]:
+            events.append({"kind": "handled", "url": post.link, "covered": True,
+                           "topic": account["topic"]})
+        else:
+            fresh.append((account, post))
+    for account, post in shortlist(model, dict(packet, matches=len(fresh)), fresh):
+        ledger.can_spend(calls=1, astra=1, input=1, output=c["max_output"]["astra"])
+        data, group = event(api, model, c, asked, covered, account, post, now)
+        events.append(data)
+        if group:
+            asked.update((group, post.link))
+            covered[account["topic"]] = now + c["coverage_minutes"] * 60
+    relevant = [e for e in events if e["kind"] != "unrelated"]
+    start = not state["windows"]
+    if relevant:
+        kinds = {e["kind"] for e in relevant}
+        status = "ambiguous" if "ambiguous" in kinds else "update"
+        if kinds == {"handled"}:
+            status = "handled"
+        summary = "、".join(e["topic"] + " " + LABELS[e["kind"]] for e in relevant)
+    elif packet["new"]:
+        status, summary = "unrelated", f'新增 {packet["new"]} 条，无相关更新'
+    else:
+        status, summary = "unchanged", "无新动态"
+    if start:
+        summary = f'首次核查（近 {c["first_minutes"]} 分钟及各最新帖）· ' + summary
+    stamp = datetime.fromtimestamp(now, BJ).strftime("%m-%d %H:%M")
+    lines = [f"北京时间 {stamp} · {summary}"]
+    links = [f"https://x.com/{a['handle']}/status/{windows[a['handle']]['latest']}"
+             for a in c["accounts"]]
+    lines.extend(f"{a['topic']} {link}" for a, link in zip(c["accounts"], links))
+    for e in relevant:
+        if "question" in e:
+            lines.append(e["question"])
+        elif e["url"] not in links:
+            lines.append(LABELS[e["kind"]] + " " + e["url"])
+    message = "\n".join(lines)
+    require(len(message) < 2200, "report_limit")
+    report = dict(packet, status=status, first=start, latest=links, events=relevant)
+    return {"at": now, "key": secrets.token_hex(12), "claimed": False,
+            "message": message, "report": report, "windows": windows,
+            "asked": sorted(asked), "covered_until": covered}
+
+
+def prepare(c, state, save, now, api=None, model=None):
+    require(state["scope"] == compact(c["accounts"]), "scope_changed")
+    require(not state["frozen"], "meter_frozen")
+    pending, last = state["pending"], state["last"]
+    if last:
+        require(slot(last["at"]) < slot(now), "already_delivered")
+    if pending:
+        require(not pending["claimed"], "awaiting_receipt")
+        require(now >= pending["at"], "clock_regression")
+        if slot(pending["at"]) == slot(now) and 0 <= now - pending["at"] < 300:
+            return pending["report"]
+        row(state, pending["at"])["status"] = "expired"
+        state["pending"] = None
+    for date in sorted(state["days"])[:-7]:
+        del state["days"][date]
+    ledger = Ledger(c, state, save, now, live=api is None)
+    record, progress = ledger.row, {"changed": False}
+    started = time.monotonic()
+    try:
+        require(now >= state["retry_at"], "cooldown")
+        require(record["attempts"] < 2, "attempt_limit")
+        record["attempts"] += 1
+        record["status"] = "checking"
+        save()
+        live = api is None
+        pending = classify(c, state, now, ledger, progress,
+                           api or Public(lambda: ledger.spend(requests=1)), model or Adapter(ledger))
+        require(not live or slot(now) == slot(int(time.time())), "slot_expired")
+    except Exception as exc:
+        err = exc if isinstance(exc, Stop) else Stop("incomplete")
+        state["retry_at"] = max(state["retry_at"], err.retry_at)
+        record.update(status=err.reason, gap=record.get("gap", False) or progress["changed"])
+        raise err from None
+    else:
+        state["pending"] = pending
+        record.update(status="ready", signals=sum(e["kind"] != "handled" for e in pending["report"]["events"]))
+        return pending["report"]
+    finally:
+        record["ms"] += round((time.monotonic() - started) * 1000)
+        save()
+
+
+def take(state, save, now):
+    pending = state["pending"]
+    require(pending and not pending["claimed"], "nothing_ready")
+    require(0 <= now - pending["at"] < 300 and slot(pending["at"]) == slot(now),
+            "expired")
+    pending["claimed"] = True
+    row(state, now)["status"] = "awaiting_receipt"
+    save()  # Never re-emit if the caller dies between here and delivery.
+    return pending["message"]
+
+
+def settle(state, save, key, delivered):
+    if delivered and state["last"] and state["last"]["key"] == key:
+        return
+    p = state["pending"]
+    require(p and p["key"] == key and p["claimed"], "wrong_receipt")
+    record = row(state, p["at"])
+    if delivered:
+        state.update(last={"at": p["at"], "key": key}, windows=p["windows"],
+                     asked=p["asked"], covered_until=p["covered_until"])
+        record["status"] = "delivered"
+    else:
+        record["failures"] += 1
+        record["status"] = "delivery_failed"
+        record["gap"] = bool(p["report"]["new"]) or record.get("gap", False)
+    state["pending"] = None
+    save()
