@@ -46,6 +46,7 @@ type Session = {
   uploadKeyDigest?: string;
 };
 type Store = {
+  confirmSpeakerState?(keys: string[]): Promise<boolean>;
   speakerAttempt?(digest: string, action: 'begin' | 'check' | 'claim'): Promise<boolean>;
   getItemAsync(key: string): Promise<string | null>;
   setItemAsync(key: string, value: string): Promise<void>;
@@ -114,6 +115,7 @@ export async function forgetLocalProSession(store: Pick<Store, "deleteItemAsync"
   const key = proSessionKey(recording, operationId);
   await forgetProNoSpeech(store, recording, operationId);
   await store.deleteItemAsync(key + ".confirmed-stop");
+  await store.deleteItemAsync(key + ".confirmed-cleanup");
   await store.deleteItemAsync(key + ".voice-source");
   await store.deleteItemAsync(speakerSendKey(recording, operationId));
   await store.deleteItemAsync(key);
@@ -148,6 +150,7 @@ export class ProClient {
     const signal = init.signal
       ? AbortSignal.any([init.signal, timeout])
       : timeout;
+    signal.throwIfAborted();
     const response = await this.http(url, {
       ...init,
       signal,
@@ -244,6 +247,10 @@ export class ProClient {
     initialSetup = false,
     expected?: { key: string; session?: Session },
   ): Promise<Session> {
+    if (expected && !expected.session) {
+      // A warm retry can still see writes from a failed first checkpoint.
+      await this.checkpoint(["transcription." + recording, speakerSendKey(recording, operation.id)]);
+    }
     const profile = await this.profile();
     if (
       operation.workerURL !== this.workerURL ||
@@ -323,6 +330,8 @@ export class ProClient {
       JSON.stringify(session),
     );
     if (expected) {
+      await this.checkpoint(["transcription." + recording, speakerSendKey(recording, operation.id),
+        this.sessionKey(recording, operation)]);
       if (await this.store.getItemAsync(this.sessionKey(recording, operation)) !== JSON.stringify(session))
         throw unavailable();
       this.rejectedControls.delete(this.sessionKey(recording, operation));
@@ -466,6 +475,10 @@ export class ProClient {
       await this.store.speakerAttempt?.(keyDigest(operation.id), 'check').catch(() => false) === true;
   }
 
+  private async checkpoint(keys: string[]) {
+    if (await this.store.confirmSpeakerState?.(keys).catch(() => false) !== true) throw unavailable();
+  }
+
   /** Only an explicit setup confirmation may create or reconnect the original reservation.
    * Never call this from a poll, Retry recovery, or an upload. */
   async resumeSetup(operation: ProOperation, recording: string, signal: AbortSignal) {
@@ -586,7 +599,11 @@ export class ProClient {
             !await this.canSendOnce(operation, recording) ||
             !await this.originalKeyMatches(operation))
           return { state: 'RESERVED', uploadBlocked: true };
-        this.requireUploadFields(session, operation);
+        try {
+          this.requireUploadFields(session, operation);
+        } catch {
+          return { state: 'RESERVED', uploadBlocked: true };
+        }
       }
       if (status.state === "CANCELLED" && (!this.androidStaging || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
@@ -713,7 +730,17 @@ export class ProClient {
       // Persist before the first reserve so a lost *reservation* reply can
       // still be distinguished from a lost *upload* reply across restarts.
       await this.store.setItemAsync(permit, this.sendProof(operation));
-      await this.reserve(operation, recording, signal, true, { key });
+      try {
+        await this.reserve(operation, recording, signal, true, { key });
+      } catch (error) {
+        if (error instanceof SpeakerReservationDenied ||
+            (error instanceof ProServiceError && error.code === "first_reservation_denied")) {
+          // A cache-only denial marker could disappear on restart. Retire
+          // setup independently before reporting a definitive first refusal.
+          if (await this.store.speakerAttempt?.(keyDigest(operation.id), "claim") !== true) throw unavailable();
+        }
+        throw error;
+      }
     }
     let session = await this.originalSession(operation, recording);
     const first = await this.readExistingOperation(operation, recording, signal);
@@ -865,9 +892,35 @@ export class ProClient {
   async cleanup(operation: ProOperation, recording: string, existingOnly = false) {
     // Cleanup cannot justify minting another upload capability, even when
     // the caller only knows that a transcript was saved locally.
-    existingOnly ||= this.androidStaging && operation.identifySpeakers;
     const key = this.sessionKey(recording, operation);
     const saved = await this.store.getItemAsync(key);
+    if (this.androidStaging && operation.identifySpeakers) {
+      if (operation.workerURL !== this.workerURL) throw unavailable();
+      const proof = key + ".confirmed-cleanup";
+      const binding = JSON.stringify([operation.id, operation.workerURL, operation.accountScope]);
+      const confirmed = await this.store.getItemAsync(proof);
+      if (confirmed !== binding) {
+        if (!saved || confirmed !== null) throw unavailable();
+        const original = await this.originalSession(operation, recording);
+        if (JSON.stringify(original) !== saved) throw unavailable();
+        const response = await this.request(this.path(original) + "/cleanup", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${original.controlCapability}` },
+        });
+        if (response.status !== 200 || (await response.json()).state !== "CLEANED") throw unavailable();
+        if (await this.store.getItemAsync(key) !== saved) throw unavailable();
+        await this.store.setItemAsync(proof, binding);
+      }
+      // A crash between the confirmed cleanup and deleting the local receipt
+      // must not require another remote call, even after control expires.
+      await this.checkpoint([proof]);
+      if (await this.store.getItemAsync(proof) !== binding || await this.store.getItemAsync(key) !== saved)
+        throw unavailable();
+      if (!saved) return;
+      if (this.deviceVoice) await this.store.deleteItemAsync(key + ".voice-source");
+      await this.store.deleteItemAsync(key);
+      return;
+    }
     if (!saved) return;
     let session: Session = JSON.parse(saved);
     if (

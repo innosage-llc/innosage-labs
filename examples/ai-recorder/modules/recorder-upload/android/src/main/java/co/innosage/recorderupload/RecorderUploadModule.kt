@@ -30,6 +30,13 @@ class RecorderUploadModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RecorderUpload")
 
+    AsyncFunction("confirmSpeakerState") Coroutine { keys: List<String> ->
+      withContext(Dispatchers.IO) {
+        val context = requireNotNull(appContext.reactContext)
+        SpeakerDispatch.checkpoint(context.getSharedPreferences("SecureStore", android.content.Context.MODE_PRIVATE), keys)
+      }
+    }
+
     AsyncFunction("speakerAttempt") Coroutine { operationHash: String, action: String ->
       withContext(Dispatchers.IO) {
         val root = requireNotNull(appContext.reactContext).noBackupFilesDir

@@ -1,5 +1,7 @@
 import { transaction } from './browserDatabase.web';
 
+export async function confirmSpeakerState(_keys: string[]) { return false; }
+
 const keyId = '@recorder-key';
 let pending: Promise<CryptoKey> | undefined;
 

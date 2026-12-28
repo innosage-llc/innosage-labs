@@ -1,5 +1,6 @@
 package co.innosage.recorderupload
 
+import android.content.SharedPreferences
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -8,6 +9,25 @@ import java.io.File
 // Two empty, app-private files per request. No keys, recording paths or content.
 // Never infer an unused transfer from absence of an attempted marker alone.
 internal class SpeakerDispatch(private val directory: File) {
+  companion object {
+    // expo-secure-store 58.0.2 ignores saveEncryptedItem's commit result.
+    // Its default Android store uses key_v1- slots. A fresh non-secret
+    // generation forces a synchronous write of the entire encrypted map,
+    // even if the preceding Expo write reached only the in-memory cache.
+    // No plaintext operation, receipt or key is copied into the checkpoint.
+    @Synchronized
+    fun checkpoint(prefs: SharedPreferences, keys: List<String>): Boolean {
+      require(keys.size in 1..3 && keys.all {
+        it.startsWith("transcription.") || it.startsWith("pro.session.") || it.startsWith("pro.speaker-send.")
+      })
+      val slots = keys.map { "key_v1-$it" }.associateWith { prefs.getString(it, null) }
+      if (slots.values.any { it.isNullOrEmpty() }) return false
+      val generation = java.util.UUID.randomUUID().toString()
+      return prefs.edit().putString("__recorder_speaker_checkpoint", generation).commit() &&
+        slots.all { (slot, value) -> prefs.getString(slot, null) == value }
+    }
+  }
+
   private fun present(path: String): Boolean {
     try {
       val st = Os.lstat(path)

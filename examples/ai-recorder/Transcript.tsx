@@ -322,6 +322,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       setFreeOperation(free);
       setUsePro(!!paid);
       const noSpeech = !committed && paid ? await readNoSpeech(paid) : undefined;
+      if (!committed && !noSpeech && android && restoredService === 'staging' && paid?.uploadKeyDigest &&
+          (paid.speakerDeniedBeforeUpload || paid.authorizationDeniedBeforeUpload)) {
+        // A previous write may have reached only the Android preference cache.
+        if (await SecureStore.confirmSpeakerState([operationKey]) !== true ||
+            await SecureStore.getItemAsync(operationKey) !== savedOperation) throw new Error();
+      }
       if (!active || !canAccessRecording()) return;
       // These outcomes and their cleanup belong to the saved operation.
       // A failure reading settings cannot replace them with a network error.
@@ -365,7 +371,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         setUsePro(!!paid || (!saved && !!profile));
         const canReadOriginal = android && restoredService === 'staging' && paid?.identifySpeakers === true &&
           !noSpeech && !paid.speakerDeniedBeforeUpload && !paid.authorizationDeniedBeforeUpload;
-        setServiceReady(!profileReadFailed || canReadOriginal);
+        const savedRefusal = android && restoredService === 'staging' && !noSpeech &&
+          paid?.identifySpeakers === true && paid.authorizationDeniedBeforeUpload === true;
+        setServiceReady(!profileReadFailed || canReadOriginal || savedRefusal);
       }
     }
     void restore().catch(error => {
@@ -426,9 +434,14 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }
 
   async function readNoSpeech(paid: ProOperation) {
-    const pending = await SecureStore.getItemAsync(proNoSpeechKey(recording.name, paid.id, 'pending'));
-    const cleaned = await SecureStore.getItemAsync(proNoSpeechKey(recording.name, paid.id, 'cleaned'));
-    return cleaned ? 'cleaned' : pending ? 'pending' : undefined;
+    const pending = proNoSpeechKey(recording.name, paid.id, 'pending');
+    const cleaned = proNoSpeechKey(recording.name, paid.id, 'cleaned');
+    const stage = await SecureStore.getItemAsync(cleaned) === '1' ? 'cleaned'
+      : await SecureStore.getItemAsync(pending) === '1' ? 'pending' : undefined;
+    if (stage && android && paid.uploadKeyDigest && requireOriginalProSession(paid) &&
+        await SecureStore.confirmSpeakerState([operationKey, stage === 'cleaned' ? cleaned : pending]) !== true)
+      throw new Error();
+    return stage;
   }
 
   async function saveNoSpeech(paid: ProOperation, stage: 'pending' | 'cleaned') {
@@ -437,6 +450,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     // The primary operation slot is never written from a status callback. A
     // completed cleanup marker takes precedence over any concurrent pending write.
     await SecureStore.setItemAsync(key, '1');
+    if (android && paid.uploadKeyDigest && requireOriginalProSession(paid) &&
+        (await SecureStore.confirmSpeakerState([operationKey, key]) !== true ||
+         await SecureStore.getItemAsync(key) !== '1')) throw new Error();
     const raw = await SecureStore.getItemAsync(operationKey);
     const saved: StoredProOperation | null = raw ? JSON.parse(raw) : null;
     if (!canAccessRecording() || !recording.exists || saved?.lane !== 'pro' || saved.id !== paid.id) {
@@ -854,6 +870,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
           await assertSavedProBinding(deniedSetup, controller.signal);
           const marker = JSON.stringify(deniedSetup);
           await SecureStore.setItemAsync(operationKey, marker);
+          if (deniedSetup.uploadKeyDigest && await SecureStore.confirmSpeakerState([operationKey]) !== true) throw new Error();
           if (await SecureStore.getItemAsync(operationKey) !== marker) throw new Error();
           setJob({ state: 'FAILED' });
           setMessage('Speaker identification was unavailable. No audio was sent. Start again when the service is ready.');
@@ -869,6 +886,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             await assertSavedProBinding(freshPaid, controller.signal);
             const marker = JSON.stringify(denied);
             await SecureStore.setItemAsync(operationKey, marker);
+            if (denied.uploadKeyDigest && await SecureStore.confirmSpeakerState([operationKey]) !== true) throw new Error();
             if (await SecureStore.getItemAsync(operationKey) !== marker) throw new Error();
             setJob({ state: 'FAILED' });
             setProDenied(true);
@@ -1083,6 +1101,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         }
         setEditingReader(false);
       } else {
+        // Native dismissal can precede React teardown by a full request.
+        // Cancel pending setup before another awaited check can post a grant.
+        restoreLifetime.current?.abort();
         statusRead.current?.controller.abort();
         workspace?.pause();
         onClose();

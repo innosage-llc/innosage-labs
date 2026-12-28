@@ -466,7 +466,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     { stage: 'speaker-denied' }, { stage: 'speaker-write-failure' }, { stage: 'speaker-after-transfer' }, { stage: 'speaker-resumed', previous: 'RESERVED' },
     { stage: 'speaker-stale', previous: 'RESERVED' },
     { stage: 'speaker-first-authorization' }, { stage: 'speaker-auth-write-failure' },
-    { stage: 'speaker-renewal-authorization' },
+    { stage: 'speaker-renewal-authorization' }, { stage: 'speaker-auth-cache' }, { stage: 'speaker-cache' },
   ];
   for (const { stage, previous } of cases) {
     const saved = [];
@@ -491,7 +491,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
         identity: async () => { if (stage === 'identity') throw denied; return 'a'.repeat(64); },
       },
       randomUUID: () => 'new-operation', operationKey: 'synthetic-operation-key',
-      SecureStore: { getItemAsync: async () => JSON.stringify(saved.at(-1)), setItemAsync: async (_key, value) => {
+      SecureStore: { getItemAsync: async () => JSON.stringify(saved.at(-1)),
+        confirmSpeakerState: async () => !stage.endsWith('-cache'), setItemAsync: async (_key, value) => {
         if (stage.endsWith('write-failure') && saved.length) throw new Error('Storage full');
         saved.push(JSON.parse(value));
       } },
@@ -499,7 +500,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
         assert.equal(upload, dependencies.recording);
         assert.equal(paid.id, saved.at(-1).id);
         if (stage.endsWith('after-transfer')) onTransfer();
-        if (stage === 'speaker-first-authorization' || stage === 'speaker-auth-write-failure')
+        if (stage === 'speaker-first-authorization' || stage === 'speaker-auth-write-failure' || stage === 'speaker-auth-cache')
           throw new ProServiceError('Denied', 'first_reservation_denied');
         if (stage === 'speaker-renewal-authorization')
           throw new ProServiceError('Check status', 'recovery_unavailable');
@@ -536,6 +537,11 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       assert.equal(statusUnknown, false);
       assert.equal(job.state, 'FAILED');
       assert.deepEqual(saved[1], {...saved[0], authorizationDeniedBeforeUpload:true});
+    } else if (stage.endsWith('-cache')) {
+      assert.equal(statusUnknown,true);
+      assert.equal(proDenied,false);
+      assert.equal(saved.length,2);
+      assert.notEqual(job.state,'FAILED');
     } else if (stage === 'speaker-auth-write-failure') {
       assert.equal(statusUnknown,true);
       assert.equal(proDenied,false);

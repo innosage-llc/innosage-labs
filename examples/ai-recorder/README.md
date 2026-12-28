@@ -298,8 +298,8 @@ retry/recovery. Existing recordings and plain-mode operations remain readable.
 The configured Router must already support speaker attribution; unavailable
 admission offers an explicit new transcription with the switch off.
 
-On an internal Android build using **Staging Pro**, a speaker reservation
-refused before the first upload stays declined after reopening. Wait for
+On an internal Android build using **Staging Pro**, a saved refusal of the
+first speaker reservation stays declined after reopening. Wait for
 service availability before choosing **Start new transcription**. Confirm
 only if you intend to send the recording.
 
@@ -315,18 +315,23 @@ New Android speaker requests on version 68 save a key fingerprint before
 reservation. Keep the original Staging Pro key configured. If a reservation
 or renewal reply is lost, check status. When the app can verify that no
 upload was attempted, **Resume setup** can reconnect or reserve that same
-request within its time limit. Confirming setup sends no audio. If the service reports **Ready to
-upload**, confirm **Resume upload** separately to send the recording. The
+request within its time limit. Confirming setup sends no audio. Closing the
+screen cancels pending setup. If the reservation request already started,
+check its status on reopen. If the app shows **Ready to upload**, confirm
+**Resume upload** separately to send the recording. The
 client verifies the key, account, operation and receipt again after hashing.
-Before the first transfer it requests current permission for that same session
-and records that the upload may have started. If the reply is lost, keep the
+Before the first transfer it requests current permission for that same session,
+checks that the encrypted request and latest status permission have been saved
+to disk, and records that the upload may have started. If the reply is lost, keep the
 entry and check status. A reserved job alone cannot authorize a second upload.
 If the app cannot verify its local record or the original permission after a
 possible transfer, keep the recording and app data for support.
 If access expires during renewal, check the original operation. A saved first
-authorization refusal can still offer **Use Free** for an eligible recording
-after removing the Pro key. Selecting Free sends nothing. A separate
-transcription requires confirmation.
+authorization refusal can still offer **Use Free** when Pro settings are unreadable
+or the key has been removed. Free requires an eligible environment and audio up
+to 15 minutes and 50 MB. Selecting Free sends nothing. A separate transcription
+requires confirmation. If service cleanup remains pending after a no-speech
+result, reopen the entry to retry cleanup with its original permission.
 
 Attributed editable text uses Speaker 1 / Speaker 2 and Unknown speaker labels.
 These labels distinguish voices within the recording. The plain original,
