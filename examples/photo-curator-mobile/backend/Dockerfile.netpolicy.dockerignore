@@ -1,0 +1,8 @@
+**
+!backend/
+!backend/netpolicy-packages.arm64.sha256
+!backend/hosted_deployment.py
+!backend/hosted_deploy_runtime.py
+!backend/docker_native_deployment.py
+!backend/netpolicy_controller.py
+!backend/verified_dns.py

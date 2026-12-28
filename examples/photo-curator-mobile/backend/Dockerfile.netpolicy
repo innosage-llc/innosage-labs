@@ -1,0 +1,20 @@
+ARG PYTHON_IMAGE=python:3.13.18-alpine3.23@sha256:bf88c40985006a79ca25458159a4da1dffc457f9ae234e948b2d6df56ca5ebd2
+FROM ${PYTHON_IMAGE}
+# Build with --network=none and a local named apk_bundle context. The exact
+# Alpine packages are signed by the distribution keys in the pinned base.
+WORKDIR /app
+COPY backend/netpolicy-packages.arm64.sha256 /tmp/required.sha256
+RUN --network=none --mount=type=bind,from=apk_bundle,target=/tmp/netpolicy-apks,ro test "$(apk --print-arch)" = aarch64 \
+    && cd /tmp/netpolicy-apks \
+    && sha256sum -c /tmp/required.sha256 \
+    && test "$(find . -maxdepth 1 -type f | wc -l)" = "$(wc -l < /tmp/required.sha256)" \
+    && apk verify ./*.apk \
+    && apk --no-network --repositories-file /dev/null add ./*.apk \
+    && test "$(command -v nft)" = /usr/sbin/nft \
+    && nft --version
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY backend/hosted_deployment.py backend/hosted_deploy_runtime.py backend/docker_native_deployment.py backend/netpolicy_controller.py backend/verified_dns.py ./backend/
+RUN chmod -R a=rX /app/backend
+# No default action; authorized Compose explicitly selects the exact
+# namespace and controller command. App services never use this image.
+CMD ["python", "-B", "-m", "backend.netpolicy_controller", "--help"]

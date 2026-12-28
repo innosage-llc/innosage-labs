@@ -68,6 +68,48 @@ def verify_current_main(revision):
     require(bool(remote) and remote[0] == revision, "current reviewed main required")
 
 
+def network_control(value, cohort):
+    """Bind independent original policy receipts, never infer control from Docker topology.
+
+    Digests identify the actual operator-retained files; this offline checker
+    cannot attest a live namespace or substitute for an independent readback.
+    Both modes retain the exact kernel table and fail closed on expiry.
+    """
+    fields = {"mode", "planSHA256", "policyImageDigest", "namespaceReceipts",
+              "ingressMode", "ingressReadbackSHA256", "ingressSourceVerified", "loopbackPublicationVerified",
+              "relayRefreshReceipts", "independentReadbackVerified",
+              "freshStartGatesVerified", "providerExpiryVerified"}
+    require(isinstance(value, dict) and set(value) == fields
+            and value["mode"] in ("native-host-nsenter-v1", "compose-netns-controller-v1")
+            and isinstance(value["planSHA256"], str) and re.fullmatch(r"[0-9a-f]{64}", value["planSHA256"])
+            and value["ingressMode"] in ("direct-internal-v1", "loopback-connector-v1")
+            and isinstance(value["ingressReadbackSHA256"], str)
+            and re.fullmatch(r"[0-9a-f]{64}", value["ingressReadbackSHA256"])
+            and all(value[k] is True for k in ("independentReadbackVerified", "ingressSourceVerified",
+                                               "loopbackPublicationVerified", "freshStartGatesVerified", "providerExpiryVerified")),
+            "independent network control proof")
+    require(cohort in ("synthetic", "testers"), "exact network proof cohort")
+    if value["mode"] == "compose-netns-controller-v1":
+        require(isinstance(value["policyImageDigest"], str)
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", value["policyImageDigest"]),
+                "exact separately built policy image")
+    else:
+        require(value["policyImageDigest"] is None and value["ingressMode"] == "direct-internal-v1",
+                "native host policy is not a controller image or Desktop connector")
+    relays = {"relay-a"} if cohort == "synthetic" else {"relay-a", "relay-b", "relay-c"}
+    ingress = {"ingress-connector"} if value["ingressMode"] == "loopback-connector-v1" else set()
+    for key, names in (("namespaceReceipts", {"gateway", "worker-a", "worker-b", "worker-c"} | relays | ingress),
+                       ("relayRefreshReceipts", relays)):
+        items = value[key]
+        require(isinstance(items, dict) and set(items) == names
+                and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in items.values())
+                and len(set(items.values())) == len(items),
+                "exact per-namespace policy and relay refresh receipt inventory")
+    require(not set(value["namespaceReceipts"].values()).intersection(value["relayRefreshReceipts"].values()),
+            "separate original prepare and refresh readbacks")
+    return value
+
+
 def authorize(approval, deployment, inventory, gateway_readback, revision, invite_digest, *, now=None):
     """Validate actual operator-read original bytes; this cannot authenticate authorship or remote state."""
     a, d, i, g = map(json.loads, (approval, deployment, inventory, gateway_readback))
@@ -96,6 +138,10 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
                                       "recoveryAndLimitsVerified", "linuxConfinementVerified",
                                       "workerNamespacePolicyVerified", "ipEgressVerified")),
             "deployment or pricing gate incomplete")
+    require(network_control(d["networkControl"], "synthetic")
+            == network_control(g["networkControl"], "synthetic")
+            and d["networkControl"]["policyImageDigest"] != g["imageDigest"],
+            "exact original synthetic network control readback")
     require(i["authority"] == HOST and set(i["slots"]) == {"a", "b", "c"}
             and type(i["workerBindingSHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", i["workerBindingSHA256"])
             and i["workerBindingSHA256"] == d["workerBindingSHA256"] == g["workerBindingSHA256"]
@@ -273,7 +319,8 @@ def qualification_context(approval, deployment, inventory, gateway_readback, rev
     require(g["syntheticSlotLabels"][alias] == label, "synthetic receipt slot binding")
     return dict(origin=ORIGIN, revision=revision, gatewayInstance=d["gatewayInstance"],
                 imageDigest=g["imageDigest"], workerBindingSHA256=d["workerBindingSHA256"],
-                syntheticSlot=label, syntheticSlotAlias=alias, deploymentSHA256=digest(deployment),
+                syntheticSlot=label, syntheticSlotAlias=alias, networkControl=network_control(d["networkControl"], "synthetic"),
+                deploymentSHA256=digest(deployment),
                 ownerApprovalSHA256=digest(approval), syntheticInventorySHA256=digest(inventory),
                 gatewayReadbackSHA256=digest(gateway_readback), gatewayConfigSHA256=d["gatewayConfigSHA256"],
                 syntheticInviteSHA256=d["syntheticInviteSHA256"])

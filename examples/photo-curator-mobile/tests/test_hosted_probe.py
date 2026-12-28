@@ -9,6 +9,20 @@ from unittest.mock import patch
 from fixtures import hosted_live_probe as probe
 
 
+def network_fixture(cohort="synthetic", mode="compose-netns-controller-v1"):
+    # Invented private artifact digests: never use as a live receipt.
+    relays = ("relay-a",) if cohort == "synthetic" else ("relay-a", "relay-b", "relay-c")
+    token = lambda label: probe.digest((cohort + ":" + label).encode())
+    connector = ("ingress-connector",) if mode == "compose-netns-controller-v1" else ()
+    return dict(mode=mode, planSHA256=token("plan"),
+                ingressMode="loopback-connector-v1" if connector else "direct-internal-v1",
+                ingressReadbackSHA256=token("ingress"),ingressSourceVerified=True,loopbackPublicationVerified=True,
+                policyImageDigest="sha256:" + "9"*64 if mode == "compose-netns-controller-v1" else None,
+                namespaceReceipts={k:token(k) for k in ("gateway","worker-a","worker-b","worker-c",*relays,*connector)},
+                relayRefreshReceipts={k:token("refresh:" + k) for k in relays},
+                independentReadbackVerified=True,freshStartGatesVerified=True,providerExpiryVerified=True)
+
+
 class HostedProbe(unittest.TestCase):
     def test_default_plan_never_claims_or_reads_approval(self):
         with (patch.object(sys, "argv", ["probe"]), patch.object(probe, "HostedClient") as client,
@@ -29,7 +43,7 @@ class HostedProbe(unittest.TestCase):
                         workerBindingSHA256="f"*64, revision=revision, origin=probe.ORIGIN, active=True,
                         cohort="synthetic-only", realTesterCount=0, observedAt=8, imageDigest="sha256:"+"1"*64,
                         linuxConfinementVerified=True, workerNamespacePolicyVerified=True, ipEgressVerified=True,
-                        fundedSlots=["a"],inertSlots=["b","c"],
+                        fundedSlots=["a"],inertSlots=["b","c"],networkControl=network_fixture(),
                         syntheticSlotLabels=dict(a="synthetic-qualification", b="synthetic-spare-b", c="synthetic-spare-c"))
         deployment = dict(origin=probe.ORIGIN, revision=revision, syntheticOnly=True,
                           syntheticSlotCents=110, reviewedMain=True, tenantIsolationVerified=True,
@@ -39,7 +53,7 @@ class HostedProbe(unittest.TestCase):
                           workerNamespacePolicyVerified=True, ipEgressVerified=True, fundedSlots=["a"],
                           inertSlots=["b","c"],syntheticSlot="synthetic-qualification",
                           syntheticSlotAlias="a", syntheticInviteSHA256="c"*64, gatewayConfigSHA256="e"*64,
-                          gatewayInstance="synthetic-instance", workerBindingSHA256="f"*64)
+                          gatewayInstance="synthetic-instance", workerBindingSHA256="f"*64,networkControl=network_fixture())
         def attempt(d, changes=None, *, now=10, invite="c"*64, inv=inventory, g=readback):
             i_raw, g_raw = json.dumps(inv).encode(), json.dumps(g).encode()
             d = d | {"syntheticInventorySHA256":probe.digest(i_raw), "gatewayReadbackSHA256":probe.digest(g_raw)}
@@ -53,6 +67,20 @@ class HostedProbe(unittest.TestCase):
             approval.update(changes or {})
             probe.authorize(json.dumps(approval).encode(), raw, i_raw, g_raw, revision, invite, now=now)
         attempt(deployment)
+        old = network_fixture(mode="native-host-nsenter-v1")
+        attempt(deployment|{"networkControl":old},g=readback|{"networkControl":old})
+        for bad in (network_fixture()|{"policyImageDigest":None},
+                    network_fixture()|{"independentReadbackVerified":False},
+                    network_fixture()|{"freshStartGatesVerified":False},
+                    network_fixture()|{"providerExpiryVerified":False},
+                    network_fixture()|{"loopbackPublicationVerified":False},
+                    network_fixture()|{"ingressSourceVerified":False},
+                    network_fixture()|{"namespaceReceipts":{}},
+                    network_fixture()|{"relayRefreshReceipts":{}}):
+            with self.assertRaises(ValueError):
+                attempt(deployment|{"networkControl":bad})
+        with self.assertRaises(ValueError):
+            attempt(deployment,g=readback|{"networkControl":network_fixture("testers")})
         for key in ("reviewedMain", "tenantIsolationVerified", "tlsVerified", "proxyPrivacyVerified",
                     "providerStandardPricingVerified", "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
                     "recoveryAndLimitsVerified", "linuxConfinementVerified", "workerNamespacePolicyVerified",
