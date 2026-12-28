@@ -1,4 +1,6 @@
-# Private trial
+# Self-hosted private trial
+
+The default new hosted-first beta and optional BYOK workflow are described in [Hosted trial](HOSTED_TRIAL.md). This document applies only to the explicitly selected and approved self-hosted server.
 
 ## On the iPhone
 
@@ -36,7 +38,20 @@ The runtime uses its own release, Python environment, launch configuration and p
 
 ## Cost controls
 
-The default is replay and requires no credential. Only after explicit billing authorization, use Keychain Access on the host to create a dedicated generic password in the **local login** keychain. Do not use iCloud or a shared product entry. Keep access restricted. Separately put its service and account **references** and the approved integer USD-cent limits in an owner-only JSON file outside source and state. The four fields are `service`, `account`, `jobCents` and `totalCents`. No value containing a key belongs in that file, a launch argument, shell history, logs or a phone. Pass the path with `--live-policy` only to an authorized activation. A missing or inaccessible entry fails closed. A live agent has separate state and requires a fresh pairing.
+The default is replay and requires no credential. An explicitly enabled managed live server may start disabled for BYOK-only setup, without an operator OpenAI key. Only after explicit billing authorization, use Keychain Access on the host to create a dedicated generic password in the **local login** keychain. Do not use iCloud or a shared product entry. Keep access restricted. Separately put its service and account **references** and the approved integer USD-cent limits in an owner-only JSON file outside source and state. The four fields are `service`, `account`, `jobCents` and `totalCents`. No value containing a key belongs in that file, a launch argument, shell history, logs or a phone. Pass the path with `--live-policy` only to an authorized activation. A missing or inaccessible entry fails closed. A live agent has separate state and requires a fresh pairing.
+
+For a new, explicitly approved managed live state, the private live policy can instead contain
+`jobCents`, `totalCents` and `vaultKeyFile` (absolute owner-only regular file outside application
+state and source, containing a separately provisioned dedicated Fernet master key).
+No operator OpenAI key is required for BYOK-only: the paired phone sees disabled
+AI until it deliberately saves its own key via Settings → AI service. To offer
+both owner funding and BYOK add the existing paired `service` and `account`
+Keychain references; never add just one. This is a private operator setup, not
+permission to generate/access a secret, activate live mode or incur charges.
+Do not migrate an existing live configuration by recreating its state; changing
+a previously installed legacy policy requires separate compatibility/recovery review.
+Removing BYOK disables AI without silent owner fallback; read and safe local share/delete remain.
+The durable reservation ledger stays the same across funding changes.
 
 One [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) Medium turn reserves 54 US cents before dispatch. Under the [documented standard rates](backend/REVIEWER.md#isolation-limits-and-cost), the entire 1,050,000-token context at the highest cache-write rate with long-context pricing plus 8,192 output tokens costs at most $0.531144. No tool calls or automatic retries are allowed. Recheck the context limit, pricing and project terms before enabling live mode. The reservation model excludes taxes and account-specific premiums. Do not enable live mode when this bound cannot be confirmed.
 
