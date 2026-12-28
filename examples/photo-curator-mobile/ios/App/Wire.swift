@@ -70,6 +70,30 @@ struct Endpoint: Codable, Equatable {
     let origin, pin: String
     let mode: Mode
 
+    static let reviewedHostedOrigin = "https://photo-curator-staging.innosage.co"
+    static var hostedOrigin: String? {
+        let value = Bundle.main.object(forInfoDictionaryKey: "PhotoCuratorHostedOrigin") as? String
+        return value == reviewedHostedOrigin ? value : nil
+    }
+    var hosted: Bool { pin.isEmpty }
+    var destination: String { hosted ? "InnoSage private beta" : "your Mac" }
+
+    static func inviteCode(_ input: String) throws -> String {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code: String
+        if value.hasPrefix("https://") {
+            guard let parts = URLComponents(string: value), parts.scheme == "https",
+                  parts.host == "photo-curator-staging.innosage.co", parts.port == nil,
+                  parts.user == nil, parts.password == nil, parts.fragment == nil,
+                  parts.percentEncodedPath == "/invite", parts.queryItems?.count == 1,
+                  parts.queryItems?.first?.name == "code", let found = parts.queryItems?.first?.value
+            else { throw Failure.unsafe }
+            code = found
+        } else { code = value }
+        guard code.count >= 16, Wire.opaque(code, limit: 256) else { throw Failure.unsafe }
+        return code
+    }
+
     private static func privateAddress(_ host: String) -> Bool {
         #if targetEnvironment(simulator)
         if host == "127.0.0.1" { return true }
@@ -81,6 +105,10 @@ struct Endpoint: Codable, Equatable {
     }
 
     func checkedURL() throws -> URL {
+        if hosted {
+            guard mode == .live, origin == Self.hostedOrigin, let url = URL(string: origin) else { throw Failure.unsafe }
+            return url
+        }
         guard origin.utf8.count <= 275,
               let url = URL(string: origin, encodingInvalidCharacters: false),
               url.scheme == "https", let host = url.host, let port = url.port, (1...65535).contains(port),
@@ -108,10 +136,36 @@ struct Scan: Codable {
         guard expires > now - 90 else { throw Failure.expired }
         guard expires <= now + 300 + 90 else { throw Failure.clock }
         guard v == 1, provider == mode.provider, Wire.opaque(challenge, limit: 256),
-              challenge.count >= 16 else { throw Failure.unsafe }
+              challenge.count >= 16, !pin.isEmpty else { throw Failure.unsafe }
         _ = try endpoint.checkedURL()
     }
 }
+
+enum Funding: String, Codable {
+    case trial, owner, byok, disabled
+    var label: String {
+        switch self {
+        case .trial: "InnoSage trial credits"
+        case .owner: "Server owner’s OpenAI project"
+        case .byok: "Your own OpenAI project"
+        case .disabled: "AI disabled"
+        }
+    }
+}
+struct ServiceStatus: Codable, Equatable {
+    let funding: Funding
+    let ready, supportsBYOK: Bool
+    let provider: String
+    func validate(hosted: Bool) throws {
+        guard provider == "OpenAI", !(funding == .disabled && ready),
+              !(funding == .byok && !supportsBYOK),
+              !(hosted && funding == .owner), !(!hosted && funding == .trial)
+        else { throw Failure.unsafe }
+    }
+}
+struct Invite: Encodable { let code: String }
+struct Credential: Encodable { let key: String }
+struct FundingSelection: Encodable { let funding: Funding }
 
 struct Pair: Encodable { let origin, challenge: String }
 struct Paired: Codable { let token: String; let mode: Mode; let provider: String }

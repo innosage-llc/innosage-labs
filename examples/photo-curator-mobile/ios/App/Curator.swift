@@ -4,12 +4,19 @@ import AVKit
 
 @MainActor @Observable final class Curator {
     enum Sheet: String, Identifiable {
-        case camera, pairing, dates, approve, connection, output, reassess
+        case camera, pairing, dates, approve, connection, output, reassess, invite, aiService
         var id: String { rawValue }
     }
 
     let media = Media()
     private(set) var connection: Connection?
+    private(set) var serviceStatus: ServiceStatus?
+    private(set) var serviceChecked = false
+    var serviceBlocked: Bool {
+        guard let endpoint = connection?.endpoint, endpoint.mode == .live else { return false }
+        return ((endpoint.hosted || serviceStatus != nil) && !serviceChecked) || serviceStatus?.ready == false
+    }
+    var fundingLabel: String { serviceStatus?.funding.label ?? "Server-managed OpenAI project" }
     private(set) var reviews = [Review]()
     private(set) var offer: Catalog?
     private(set) var returningID: String?
@@ -88,6 +95,7 @@ import AVKit
         sceneActive = true
         access = Access.photos()
         if !loaded { restore() }
+        if connection?.endpoint.hosted == true { refreshService() }
     }
 
     func pause() {
@@ -104,7 +112,7 @@ import AVKit
         pause()
         offer = nil
         scan = nil
-        if sheet == .approve || sheet == .pairing || sheet == .camera { sheet = nil }
+        if sheet == .approve || sheet == .pairing || sheet == .camera || sheet == .invite || sheet == .aiService { sheet = nil }
     }
 
     private func perform(_ id: String? = nil, _ work: @escaping @MainActor () async throws -> Void) {
@@ -127,7 +135,11 @@ import AVKit
                 try await work()
             } catch {
                 guard operation == ticket, !Task.isCancelled else { return }
-                if case Failure.http(401) = error, connection != nil {
+                if case Failure.http(401) = error, connection?.endpoint.hosted == true {
+                    serviceChecked = false
+                    grants.removeAll()
+                    serviceStatus = nil
+                } else if case Failure.http(401) = error, connection != nil {
                     do { try disconnect() } catch { notice = Failure.storage.localizedDescription; return }
                 }
                 if case Failure.pin = error { pinFailures += 1 }
@@ -174,6 +186,51 @@ import AVKit
         }
     }
 
+    func claimInvite(_ code: String) {
+        guard sceneActive, !busy, connection == nil, sheet == .invite else { return }
+        sheet = nil
+        perform {
+            // A failed or interrupted claim is never automatically repeated.
+            let paired = try await Connection.claim(code)
+            try Task.checkCancellation()
+            let disk = try LibraryStore(scope: paired.scope)
+            try Keychain.save(paired)
+            self.connection = paired
+            self.store = disk
+            self.serviceChecked = false
+            _ = try await self.currentBudget(paired)
+        }
+    }
+
+    func refreshService() {
+        guard let phone = connection, phone.endpoint.mode == .live else { return }
+        perform { _ = try await self.currentBudget(phone) }
+    }
+
+    func changeService(key: String? = nil, remove: Bool = false, funding: Funding? = nil) {
+        guard let phone = connection, phone.endpoint.mode == .live, serviceStatus?.supportsBYOK == true,
+              !busy, sceneActive else { return }
+        grants.removeAll()
+        serviceChecked = false
+        perform {
+            let result: ServiceStatus?
+            if let key {
+                guard self.reviews.isEmpty, !key.isEmpty, key.utf8.count <= 512 else { throw Failure.unsafe }
+                result = try await phone.api.service("/v3/credentials", method: "POST", body: Credential(key: key))
+            } else if remove {
+                result = try await phone.api.service("/v3/credentials", method: "DELETE")
+            } else if let funding {
+                guard self.reviews.isEmpty else { throw Failure.unsafe }
+                result = try await phone.api.service("/v3/funding", method: "POST", body: FundingSelection(funding: funding))
+            } else { return }
+            try Task.checkCancellation()
+            guard self.connection?.scope == phone.scope, let result else { throw Failure.unsafe }
+            self.serviceStatus = result
+            self.serviceChecked = true
+            _ = try await self.currentBudget(phone)
+        }
+    }
+
     private func disconnect() throws {
         try store?.clear()
         try Keychain.clear()
@@ -186,6 +243,8 @@ import AVKit
         reviews = []
         grants.removeAll()
         connection = nil
+        serviceChecked = false
+        serviceStatus = nil
         store = nil
         Temporary.clear()
     }
@@ -249,6 +308,15 @@ import AVKit
     }
 
     private func currentBudget(_ phone: Connection) async throws -> Budget {
+        let status = try await phone.api.service()
+        try Task.checkCancellation()
+        guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
+        if serviceStatus != status {
+            grants.removeAll()
+            offerRevision = UUID()
+        }
+        serviceStatus = status
+        serviceChecked = true
         let terms = try await phone.api.budget()
         try Task.checkCancellation()
         guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
@@ -260,6 +328,7 @@ import AVKit
         try Task.checkCancellation()
         guard phone.endpoint.mode == .live else { return true }
         let terms = try await currentBudget(phone)
+        guard !serviceBlocked else { throw Failure.http(403) }
         if grants[review.id]?.sameLimits(as: terms) == true, terms.canBegin { return true }
         grants[review.id] = nil
         guard selected?.id == review.id, review.job == nil || !review.withdrawalPending else { return false }
@@ -274,6 +343,7 @@ import AVKit
         guard !catalog.items.isEmpty else { throw Failure.empty }
         guard catalog.items.contains(where: { $0.asset.available }) else { throw Failure.unavailable }
         guard sceneActive, let connection else { throw Failure.disconnected }
+        guard !serviceBlocked else { throw Failure.http(403) }
         if connection.endpoint.mode == .live {
             guard let budget = connection.budget else { throw Failure.missingBudget }
             try budget.validate()
@@ -324,7 +394,7 @@ import AVKit
     }
 
     func start(audio: Bool, allowAI: Bool) {
-        guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy, !blockedByBalance,
+        guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy, !blockedByBalance, !serviceBlocked,
               connection.endpoint.mode == .fixture || (allowAI && connection.budget != nil) else { return }
         // Restoring permission never replays the interrupted command. In
         // particular a different crop, retry or comparison needs its own tap.
@@ -345,7 +415,7 @@ import AVKit
         perform(review.id) {
             if connection.endpoint.mode == .live {
                 let terms = try await self.currentBudget(connection)
-                guard self.sheet == .approve, self.offerRevision == revision else { return }
+                guard self.sheet == .approve, self.offerRevision == revision, !self.serviceBlocked else { return }
                 guard connection.budget?.sameLimits(as: terms) == true, terms.canBegin else {
                     self.offerRevision = UUID()
                     return

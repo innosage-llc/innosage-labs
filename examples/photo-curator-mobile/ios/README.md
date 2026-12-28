@@ -76,3 +76,10 @@ Only use a trusted server you control. A physical phone needs a reachable privat
 The Sound & transfer sheet reports the provider, measured usage and estimate for the saved review. New live jobs record the requested model and reasoning effort, currently GPT-6 Luna Medium. If any turn predates this record or settings change during a job, the aggregate shows model history unavailable. Older GPT-5.4 mini results retain their original rates.
 
 An offline replay is a test of the mobile workflow. Physical camera scanning, hardware-specific codecs, iCloud-only recovery, interactive limited-selection changes, third-party share destinations, VoiceOver interaction and real provider judgment require separate verification. The simulator gates do not establish those outcomes.
+
+
+## Hosted private beta configuration
+
+The ordinary build has no hosted origin and disables the InnoSage entry. For an explicitly approved private beta build, set `PHOTO_CURATOR_HOSTED_ORIGIN=https://photo-curator-staging.innosage.co` in the build configuration after the service has been independently verified. No other origin is accepted. A pasted code or exact HTTPS invitation link is parsed locally and confirmed by a separate tap; no incoming URL opens a connection automatically. Universal links need separate associated-domain and website provisioning and are not enabled. This setting alone does not certify or activate a hosted backend.
+
+The AI Service sheet manages server-side credentials only after authentication. Saving a key is not provider verification or review consent. Removing it disables new AI work; already submitted requests cannot be recalled. A funding change requires no retained reviews. The app shows the selected service, funding and budget before deliberate review consent. Audio remains off by default.

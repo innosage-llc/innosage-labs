@@ -28,10 +28,20 @@ struct Connection: Codable {
         return paired
     }
 
+    static func claim(_ input: String) async throws -> Connection {
+        guard let origin = Endpoint.hostedOrigin else { throw Failure.unsafe }
+        let endpoint = Endpoint(origin: origin, pin: "", mode: .live)
+        let response = try Wire.decode(Paired.self, await API(endpoint: endpoint).send(
+            "/v3/invite/claim", method: "POST", body: Invite(code: try Endpoint.inviteCode(input))))
+        guard response.mode == .live, response.provider == "OpenAI", Wire.opaque(response.token, limit: 256)
+        else { throw Failure.unsafe }
+        return Connection(endpoint: endpoint, token: response.token, scope: UUID())
+    }
+
     var api: API { API(endpoint: endpoint, token: token) }
 }
 
-private final class PinnedServer: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class PinnedServer: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let url: URL
     let pin: String
     init(url: URL, pin: String) {
@@ -54,8 +64,18 @@ private final class PinnedServer: NSObject, URLSessionTaskDelegate, @unchecked S
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              space.host == url.host, space.port == url.port,
-              let trust = space.serverTrust,
+              space.host == url.host, space.port == (url.port ?? 443),
+              let trust = space.serverTrust else {
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+        if pin.isEmpty {
+            // Hosted uses ordinary system trust, only for the exact build-reviewed origin.
+            guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, space.host as CFString)) == errSecSuccess,
+                  SecTrustEvaluateWithError(trust, nil)
+            else { return completionHandler(.cancelAuthenticationChallenge, nil) }
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        guard
               let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
               SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == pin,
               SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
@@ -85,7 +105,8 @@ struct API {
 
     func send(_ path: String, method: String = "GET", body: (any Encodable)? = nil) async throws -> Data {
         let base = try endpoint.checkedURL()
-        guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/"), !path.contains(".."), !path.contains("//"),
+        let v3 = ["/v3/invite/claim", "/v3/service", "/v3/credentials", "/v3/funding"]
+        guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/") || v3.contains(path), !path.contains(".."), !path.contains("//"),
               let url = URL(string: endpoint.origin + path), url.host == base.host, url.port == base.port,
               url.query == nil, url.fragment == nil else { throw Failure.unsafe }
         var request = URLRequest(url: url)
@@ -108,6 +129,7 @@ struct API {
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
+        configuration.httpShouldSetCookies = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 45
@@ -135,6 +157,17 @@ struct API {
                  .serverCertificateHasBadDate, .userCancelledAuthentication: throw Failure.pin
             default: throw Failure.disconnected
             }
+        }
+    }
+
+    func service(_ path: String = "/v3/service", method: String = "GET",
+                 body: (any Encodable)? = nil) async throws -> ServiceStatus? {
+        do {
+            let value = try Wire.decode(ServiceStatus.self, await send(path, method: method, body: body))
+            try value.validate(hosted: endpoint.hosted)
+            return value
+        } catch Failure.http(404) where !endpoint.hosted && path == "/v3/service" {
+            return nil
         }
     }
 

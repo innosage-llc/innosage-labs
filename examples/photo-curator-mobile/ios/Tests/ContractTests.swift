@@ -3,6 +3,49 @@ import Photos
 @testable import Weekend
 
 final class ContractTests: XCTestCase {
+    func testHostedRedirectCannotForwardSecretOrMedia() throws {
+        let origin = try XCTUnwrap(URL(string: Endpoint.reviewedHostedOrigin))
+        let other = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let delegate = PinnedServer(url: origin, pin: "")
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: origin)
+        defer { task.cancel(); session.invalidateAndCancel() }
+        let response = try XCTUnwrap(HTTPURLResponse(url: origin, statusCode: 307,
+                                                      httpVersion: nil, headerFields: ["Location": other.absoluteString]))
+        var request = URLRequest(url: other)
+        request.httpMethod = "POST"
+        request.httpBody = Data("synthetic".utf8)
+        request.setValue("Bearer synthetic", forHTTPHeaderField: "Authorization")
+        let refused = expectation(description: "redirect denied")
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request) {
+            XCTAssertNil($0)
+            refused.fulfill()
+        }
+        wait(for: [refused], timeout: 1)
+    }
+
+    func testHostedInviteAndServiceContract() throws {
+        let code = "sample_invite_code_123456"
+        XCTAssertEqual(try Endpoint.inviteCode(code), code)
+        XCTAssertEqual(try Endpoint.inviteCode("https://photo-curator-staging.innosage.co/invite?code=" + code), code)
+        for invalid in ["short", "https://evil.example/invite?code=" + code,
+                        "https://photo-curator-staging.innosage.co/invite?code=" + code + "&code=" + code,
+                        "https://photo-curator-staging.innosage.co:443/invite?code=" + code,
+                        "https://photo-curator-staging.innosage.co/invite?code=" + code + "#x"] {
+            XCTAssertThrowsError(try Endpoint.inviteCode(invalid))
+        }
+        XCTAssertThrowsError(try Endpoint(origin: "https://evil.example", pin: "", mode: .live).checkedURL())
+        XCTAssertThrowsError(try Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .fixture).checkedURL())
+        if Endpoint.hostedOrigin == nil {
+            XCTAssertThrowsError(try Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live).checkedURL())
+        }
+        let status = try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":true,"provider":"OpenAI"}"#.utf8))
+        XCTAssertNoThrow(try status.validate(hosted: true))
+        XCTAssertThrowsError(try status.validate(hosted: false))
+        XCTAssertThrowsError(try Wire.decode(ServiceStatus.self, Data(#"{"funding":"trial","ready":true,"supportsBYOK":true,"provider":"OpenAI","key":"unexpected"}"#.utf8)))
+        XCTAssertThrowsError(try ServiceStatus(funding: .disabled, ready: true, supportsBYOK: true, provider: "OpenAI").validate(hosted: true))
+    }
+
     private func sample(_ key: String) throws -> Data {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "v1", withExtension: "json"))
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]

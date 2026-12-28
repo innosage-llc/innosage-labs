@@ -50,6 +50,30 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(item.isHittable)
     }
 
+    func testHostedWelcomeConfiguration() throws {
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let hosted = app.buttons["hostedWelcome"]
+        reveal(hosted)
+        if hosted.isEnabled {
+            hosted.tap()
+            let field = app.secureTextFields["inviteCode"]
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
+            field.tap()
+            field.typeText("short")
+            XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
+            field.typeText("_synthetic_code_123456789")
+            XCTAssertTrue(app.buttons["claimInvite"].isEnabled)
+            // Never transmit an invite in this UI-only configuration test.
+            app.buttons["Close"].tap()
+        } else {
+            XCTAssertTrue(app.staticTexts["Private beta is not configured in this build."].exists)
+        }
+        reveal(app.buttons["scan"])
+        XCTAssertTrue(app.buttons["scan"].isEnabled)
+    }
+
     func testAccessibleSetup() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
