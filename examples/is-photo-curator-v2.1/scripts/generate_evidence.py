@@ -34,6 +34,25 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _screenshot_artifacts(out_dir):
+    # Replay regenerates the JSON and grid only. Preserve the actual capture
+    # revision only when the existing screenshot is byte-for-byte unchanged.
+    ledger = out_dir / 'ledger.json'
+    previous = json.loads(ledger.read_text(encoding='utf-8')) if ledger.is_file() else {}
+    prior = {row['file']: row for row in previous.get('artifacts', [])}
+    for name in ('workbench-events.png', 'workbench-verify-summary.png'):
+        path = out_dir / name
+        if not path.is_file():
+            continue
+        row = dict(file=name, bytes=path.stat().st_size, sha256=_sha256_file(path))
+        old = prior.get(name, {})
+        if old.get('sha256') == row['sha256']:
+            for key in ('captured_at_commit', 'runtime_sha256'):
+                if key in old:
+                    row[key] = old[key]
+        yield row
+
+
 def _redact_text(text: str, root: Path, runtime: Path) -> str:
     cleaned = str(text)
     for prefix, repl in ((str(runtime), '<FOLDER>/.photo-curator/v2.1'), (str(root), '<FOLDER>')):
@@ -776,10 +795,7 @@ def run_hero_replay(out_evidence_dir: Path | None = None):
                     {'file': 'gate-receipts.json', 'bytes': len(receipts_text.encode('utf-8'))},
                     {'file': 'verify-summary.json', 'bytes': len(summary_text.encode('utf-8'))},
                 ]
-                for shot in ('workbench-events.png', 'workbench-verify-summary.png'):
-                    shot_path = out_dir / shot
-                    if shot_path.is_file():
-                        artifacts.append({'file': shot, 'bytes': shot_path.stat().st_size})
+                artifacts.extend(_screenshot_artifacts(out_dir))
                 ledger = {
                     'schema_version': 1,
                     'product': 'is-photo-curator-v2.1',

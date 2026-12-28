@@ -16,12 +16,14 @@ async function check() {
     for (const width of [1280, 360]) {
       await page.setViewportSize({ width, height: 844 });
       if (width === 360) await page.reload();
-      await page.click('.wb-verify-head');
+      await page.click('.wb-usage-toggle');
       const summary = page.locator(selector);
       const text = await summary.innerText();
       assert.match(text, /模拟数据/);
       assert.ok(text.includes(usage.raw.toLocaleString('en-US')));
-      assert.ok(text.includes(usage.value.toLocaleString('en-US')));
+      const value = usage.value.toLocaleString('en-US');
+      assert.ok((await page.locator('.wb-efficiency').innerText()).includes(value));
+      assert.equal(text.includes(value), false);
       if (usage.method === 'api_key') {
         assert.match(text, /API 密钥/);
         if (usage.usd === null) {
@@ -33,10 +35,13 @@ async function check() {
         assert.doesNotMatch(text, /USD|\$|额度/);
       }
       assert.ok(await summary.evaluate(el => el.clientWidth >= el.scrollWidth));
+      await page.click('.wb-verify-head');
       await page.click('.wb-verify-link');
       const help = page.locator('#rh-ai-how .pc-usage');
       await help.waitFor();
-      assert.equal(await help.innerText(), text);
+      assert.ok((await help.innerText()).includes(value));
+      assert.equal(await help.locator('dl').innerText(), await summary.locator('dl').innerText());
+      assert.equal(await help.locator('.pc-usage-head').innerText(), await summary.locator('.pc-usage-head').innerText());
       await page.keyboard.press('Escape');
     }
   } finally {

@@ -87,35 +87,49 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         or bool(p.get('live_sound_keep'))
     )
 
+    embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
     if isinstance(video_view, dict) and isinstance(video_view.get('items'), list):
         v_items = video_view['items']
     else:
-        embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
         if isinstance(embedded_v, list) and embedded_v:
             v_items = embedded_v
         else:
             v_state = read(vr.STATE)
             v_items = v_state.get('items', []) if isinstance(v_state.get('items'), list) else []
+    # The current view can require new previews for legacy decisions. Use
+    # the saved rows only for historical usage and only for the same sources.
+    usage_videos = v_items
+    if (not v_items and isinstance(embedded_v, list) and embedded_v
+            and vr.identities(vr.mixed_sources(data)) == vr.identities(embedded_v)):
+        usage_videos = embedded_v
     videos_by_id = {v['id']: v for v in v_items if isinstance(v, dict) and 'id' in v}
+    # Help may run without a desk or prepared videos. Use the same source
+    # classification as the workbench, even before a preview is available.
+    screens = set(desk['extras'].get('screen', [])) if desk and 'extras' in desk else {
+        i.get('id') for i in active_items if i.get('kind') == 'video' and cur.events.is_screen_video(i)
+    }
     non_screen_videos = []
     for item in active_items:
-        if item.get('kind') != 'video' or item.get('paired_id'):
+        if item.get('kind') != 'video' or item.get('paired_id') or item['id'] in screens:
             continue
         v = videos_by_id.get(item['id'])
-        if v is None:
-            non_screen_videos.append({'unprepared': True})
-        elif v.get('screen_recording'):
+        if v and v.get('screen_recording'):
             continue
-        else:
-            non_screen_videos.append(v)
+        # A retained decision can inform usage without proving current coverage.
+        non_screen_videos.append({'unprepared': True} if not v or v.get('preview_unavailable') else v)
 
-    grounded_videos = sum(
-        1 for v in non_screen_videos
-        if not v.get('unprepared') and (
-            (v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard')
-            or v.get('recommendation') in ('keep', 'discard')
-        )
-    )
+    # Preparation defaults to "review" with no visual evidence. A submitted
+    # visual review can also say "review" and leave the choice to the user.
+    grounded_videos = protected_videos = 0
+    for v in non_screen_videos:
+        if v.get('unprepared'):
+            continue
+        if ((v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard', 'review')
+                or v.get('recommendation') in ('keep', 'discard')):
+            grounded_videos += 1
+        elif v.get('analysis') and cur.batches.selection_protected(v):
+            # The review gate preserves existing edits in lieu of a new decision.
+            protected_videos += 1
     highlight_videos = sum(
         1 for v in non_screen_videos
         if not v.get('unprepared') and (
@@ -136,6 +150,9 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
 
     event_map = read(cur.events.PLAN)
     event_list = event_map.get('events', []) if isinstance(event_map.get('events'), list) else []
+    # Saved clip-only events also appear on the desk. They are manual groups,
+    # separate from the decision evidence used to reconstruct usage.
+    clip_events = event_map.get('clip_events') if isinstance(event_map.get('clip_events'), list) else []
     daily_snapshots = sum(1 for e in event_list if isinstance(e, dict) and e.get('daily'))
     boundary_review = event_map.get('boundary_review')
     boundary_reviewed = 1 if isinstance(boundary_review, dict) and bool(boundary_review.get('reason')) else 0
@@ -165,7 +182,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
     audio_on = bool(receipt.get('audio'))
     return {
         'storage_slot': RUNTIME,
-        'usage': review_usage.summary(receipt, data, v_items, event_list, live_note_items),
+        'usage': review_usage.summary(receipt, data, usage_videos, event_list, live_note_items),
         'scope': 'visual_and_sound' if audio_on else 'visual_only',
         'photos': {
             'total': len(photos),
@@ -185,12 +202,13 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         'videos': {
             'total': len(non_screen_videos),
             'grounded': grounded_videos,
+            'protected': protected_videos,
             'highlights': highlight_videos,
             'excerpts': excerpt_videos,
             'silent_kept': silent_kept_videos,
         },
         'events': {
-            'total_events': len(event_list),
+            'total_events': len(event_list) + len(clip_events),
             'daily_snapshots': daily_snapshots,
             'boundary_flags': boundary_flags,
             'boundary_reviewed': boundary_reviewed,
@@ -229,6 +247,10 @@ def status():
     stamp = state.get('operation_at') if phase == 'review' else None
     stamp = stamp or state.get('updated')
     revision = state.get('skill_revision') or ''
+    # A cleanup or rescan can invalidate the saved preview inventory. Match
+    # the desk's current coverage even when old recommendations still exist.
+    unified = data.get('status') in (*vr.EDITABLE, 'organized') and isinstance(data.get('items'), list)
+    video_view = vr.mixed_view(data) if unified else None
     return dict(
         run=state.get('run'), phase=phase, step=current, done=row.get('done'), total=row.get('total'),
         age=max(0, int(time.time() - stamp)) if stamp else None,
@@ -240,7 +262,7 @@ def status():
         can_reset=editable(data) and phase in ('idle', 'paused', 'blocked', 'ready'),
         can_undo=not state.get('clearing') and context._safe(BEFORE).is_file(),
         revision=revision[:8] if re.fullmatch('[0-9a-f]{40}', revision) else None,
-        review_summary=build_review_summary(state_data=data),
+        review_summary=build_review_summary(state_data=data, video_view=video_view),
     )
 
 

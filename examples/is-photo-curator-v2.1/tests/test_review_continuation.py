@@ -248,6 +248,8 @@ class ReviewContinuation(unittest.TestCase):
             with urllib.request.urlopen(w.service_url(self.runtime)+'workbench') as response:
                 payload = json.load(response)
                 self.assertFalse(payload['curating'])
+                self.assertEqual(payload['review_summary']['videos']['grounded'], 1)
+                self.assertEqual(payload['counts']['hold_videos'], 1)
                 usage = payload['review_summary']['usage']
                 self.assertEqual((usage['status'], usage['photos'], usage['videos']), ('estimated', 1, 1))
                 self.assertEqual(usage['estimate']['unit'], 'total')

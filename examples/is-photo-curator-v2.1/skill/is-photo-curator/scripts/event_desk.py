@@ -16,6 +16,7 @@ from collections import defaultdict
 import highlights
 import journal
 import operations
+import scan
 import video_review as vr
 from platform_io import Path, is_link
 from video_screen import capture_marker
@@ -24,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 PLAN = HERE / 'event-map.json'
 PROGRESS = HERE / 'event-progress.json'
 UNKNOWN = '时间待确认'
+KEPT_SEPARATE = '已选择保持独立'
 GPS_EVENT_SPLIT_KM = 1.0
 GPS_CLUSTER_RADIUS_KM = 1.5
 
@@ -82,6 +84,11 @@ def gps_clusters(media):
     }
 
 
+def is_screen_video(item):
+    return capture_marker(Path(item.get('path') or '').name,
+                          (item.get('video_metadata') or {}).get('tags') or {})
+
+
 def catalog(data):
     media, extras = {}, defaultdict(list)
     for item in data.get('items', []):
@@ -93,8 +100,7 @@ def catalog(data):
             continue
         if k not in ('photo', 'video') or (k == 'video' and item.get('paired_id')):
             continue
-        if k == 'video' and capture_marker(Path(item['path']).name,
-                                           (item.get('video_metadata') or {}).get('tags') or {}):
+        if k == 'video' and is_screen_video(item):
             extras['screen'].append(key)
             continue
         moment, label = highlights.recorded(item)
@@ -310,15 +316,11 @@ def candidates(data):
             continue
         when, source = highlights.recorded(i)
         reliable = when and source != '文件修改时间'
-        try:
-            duration = float(metadata.get('duration', 0))
-        except (TypeError, ValueError):
-            duration = 0
         found[i['id']] = dict(
             id=i['id'], name=Path(i['path']).name,
             day=when.date().isoformat() if reliable else UNKNOWN,
             time=when.strftime('%H:%M:%S') if reliable else '',
-            duration=duration if 0 < duration < math.inf else None,
+            duration=scan.playable_duration(metadata),
             sha=i['sha256'], source=source,
         )
     return found
@@ -555,17 +557,41 @@ def build(data, view):
         ))
     results.sort(key=lambda r: (r['day'], r['daily'], r['start']))
     holds = verified_holds(plan, eligible, media) if curated else None
+    rechecked = holds is not None and plan.get('rechecked') is True
     linked_ids = {s['short_id'] for e in results for s in e['scenes'] if 'short_id' in s}
     independent = sum(e['videos'] for e in results)
     unresolved = set(extras.get('video_unverified', [])) - linked_ids
+    # A photo cleanup can invalidate grouping without changing the clip.
+    # Recover only this display choice by ID and content, never stale links
+    # or permissions to edit the plan.
+    saved = plan.get('unmatched') if plan.get('rechecked') is True else None
+    separate = {
+        row['id'] for row in (saved if isinstance(saved, list) else [])
+        if isinstance(row, dict) and row.get('reason') == KEPT_SEPARATE
+        and isinstance(row.get('id'), str) and row['id'] in eligible
+        and row.get('sha') == eligible[row['id']]['sha']
+    }
     reasons = {}
+    playback_unknown = set()
     for item in data.get('items', []):
         key = item['id']
+        if (item['kind'] == 'video_unverified' and not item.get('cleared')
+                and scan.playable_duration(item.get('video_metadata') or {}) is None):
+            playback_unknown.add(key)
         if key in unresolved:
-            reasons[key] = ((holds or {}).get(key) or
-                            ('等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'))
+            choice = KEPT_SEPARATE if key in separate else (holds or {}).get(key)
+            fallback = '等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'
+            if key in playback_unknown:
+                reasons[key] = (choice + ' · ' if choice else '') + '未能确认可播放，保留在原位'
+            else:
+                reasons[key] = choice or fallback
     grouped = independent + len(linked_ids)
-    coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved))
+    # Pending counts unlinked clips. A validated second pass can deliberately
+    # leave a clip unlinked for any reviewed reason.
+    awaiting = set() if rechecked else unresolved.intersection(eligible) - separate - playback_unknown
+    coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved),
+                    awaiting_confirmation=len(awaiting) if data.get('status') in vr.EDITABLE else 0,
+                    playback_unknown=len(playback_unknown))
     dupes = duplicate_groups(data, view, results)
     gps_info = gps_clusters(media)
     editable = curated and holds is not None and data.get('status') in vr.EDITABLE
@@ -577,7 +603,7 @@ def build(data, view):
     return dict(
         grouping=dict(editable=editable, curated=curated, undo=bool(editable and plan.get('undo')),
                       corrections=correction_counts(plan) if curated else {}),
-        can_assign=holds is not None and plan.get('rechecked') is True,
+        can_assign=rechecked,
         events=results, media=media, extras=extras, inventory=inventory, curated=curated,
         clip_holds=holds or {}, clip_reasons=reasons, coverage=coverage,
         duplicates=dupes, gps=gps_info,
@@ -783,7 +809,7 @@ def assign_clip(data, payload):
     plan = local(PLAN)
     hold = next(r for r in plan['unmatched'] if r['id'] == key)
     if payload.get('action') == 'keep':
-        hold['reason'] = '已选择保持独立'
+        hold['reason'] = KEPT_SEPARATE
     else:
         day = view['assignable'].get(key)
         if not day:

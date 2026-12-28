@@ -74,7 +74,7 @@ During the exact same fixture run, our automated test suite intentionally submit
 | Replaying a stale verification receipt | Blocked — each batch requires fresh verification tied to current evidence. |
 
 ### Real workbench runtime proof (`本轮核验摘要` & `帮助` drawer)
-After verification completes, the workbench stays calm and uncluttered. A compact collapsible **`本轮核验摘要`** bar sits beside the timing report, and **`帮助` → `AI 是如何给出这些建议的？`** summarizes the 4 stages alongside the live folder's verified counts:
+Under the timing report, **核验详情** shows which media were checked. Open **帮助** → **AI 是如何给出这些建议的？** for the four stages and live counts. The screenshots below show the previous layout.
 
 ![Unified workbench Events view with collapsed 本轮核验摘要](evidence/hero/workbench-events.png)
 

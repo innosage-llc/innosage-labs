@@ -83,6 +83,165 @@ def load_runtime_modules(runtime_dir):
     return loaded, restore
 
 
+class TestReviewCoverage(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        runtime = self.root / '.photo-curator' / 'v2.1'
+        shutil.copytree(SCRIPTS_DIR, runtime, ignore=shutil.ignore_patterns('__pycache__'))
+        self.mods, restore = load_runtime_modules(runtime)
+        self.addCleanup(restore)
+
+    def test_help_and_workbench_ignore_stale_reviews_after_cleanup(self):
+        import review_help
+        vr = self.mods['event_desk'].vr
+        videos = [dict(id=name, kind='video', path=str(self.root / name)) for name in ('a.mp4', 'b.mp4')]
+        review = dict(items=[dict(v, recommendation='keep') for v in videos])
+        data = dict(status='adjusting', items=videos, video_review=review)
+        for cleared, total, grounded in ((False, 2, 2), (True, 1, 0)):
+            videos[0]['cleared'] = cleared
+            self.mods['journal'].save(vr.PHOTO_STATE, data)
+            expected = review_help.build_review_summary(data, vr.mixed_view(data))
+            self.assertEqual(expected['videos']['total'], total)
+            self.assertEqual(expected['videos']['grounded'], grounded)
+            self.assertEqual(review_help.status()['review_summary'], expected)
+
+    def test_video_coverage_is_independent_of_the_user_choice(self):
+        import review_help
+        video = dict(kind='video', id='clip', path='clip.mp4')
+        data = dict(status='adjusting', items=[video])
+        row = dict(video, recommendation='review')
+        view = dict(items=[row])
+        self.assertEqual(review_help.build_review_summary(data, view)['videos']['grounded'], 0)
+        row['visual_review'] = dict(recommendation='review', reason='Check the ending')
+        for choice in ('review', 'keep', 'discard'):
+            row['selection'] = choice
+            self.assertEqual(review_help.build_review_summary(data, view)['videos']['grounded'], 1)
+
+    def test_user_edited_video_is_separate_from_checks_and_gaps(self):
+        import review_help
+        video = dict(kind='video', id='clip', path='clip.mp4')
+        data = dict(status='adjusting', items=[video])
+        row = dict(video, recommendation='review', selection='keep', analysis=dict(duration=4),
+                   discovery=dict(owner_edited=True, picks=[dict(at=1, end=3)]))
+        def counts():
+            result = review_help.build_review_summary(data, dict(items=[row]))['videos']
+            return result['grounded'], result['protected']
+        self.assertEqual(counts(), (0, 1))
+        row['visual_review'] = dict(recommendation='keep')
+        self.assertEqual(counts(), (1, 0))
+        row['preview_unavailable'] = True
+        self.assertEqual(counts(), (0, 0))
+
+    def test_legacy_decisions_inform_usage_without_claiming_current_coverage(self):
+        import review_help
+        save = self.mods['journal'].save
+        ed = self.mods['event_desk']
+        video = dict(kind='video', id='a', path=str(self.root / 'a.mp4'), size=10, mtime_ns=100, sha256='a' * 64)
+        saved = dict(video, recommendation='keep', reason='Visible landscape', analysis=dict(duration=3))
+        data = dict(status='adjusting', items=[video], video_review=dict(items=[saved]))
+        state = dict(status='ready', remaining={}, run='old', submitted=1, audio=False,
+                     timing_inventory=ed.digest([['a', 10, 100]]),
+                     verification=dict(run='old', pending_count=0, result='passed'))
+        save(ed.vr.PHOTO_STATE, data)
+        save(review_help.cur.STATE, state)
+        prior = review_help.review_usage.summary(state, data, [saved])
+        self.assertTrue(prior['estimate']['legacy'])
+        desk = self.mods['app_v2'].build_workbench_payload()['review_summary']
+        self.assertEqual(desk['usage'], prior)
+        self.assertEqual(desk['videos']['grounded'], 0)
+        self.assertEqual(review_help.status()['review_summary'], desk)
+        # Even with a plan, a missing preview must not count as checked.
+        saved['segment_plan'] = dict(key='old')
+        save(ed.vr.PHOTO_STATE, data)
+        view = ed.vr.mixed_view(data)
+        self.assertTrue(view['items'][0]['preview_unavailable'])
+        self.assertEqual(review_help.build_review_summary(data, view), desk)
+        self.assertEqual(review_help.status()['review_summary'], desk)
+        video['sha256'] = 'b' * 64
+        save(ed.vr.PHOTO_STATE, data)
+        self.assertEqual(review_help.status()['review_summary']['usage']['status'], 'unavailable')
+
+    def test_summary_excludes_screen_recordings_and_respects_separate_clips(self):
+        import review_help
+        ed = self.mods['event_desk']
+        journal = self.mods['journal']
+        path = self.root / 'clip.mp4'
+        path.write_bytes(b'synthetic clip')
+        clip = dict(kind='video_unverified', id='clip', path=str(path), sha256=journal.digest(path),
+                    video_metadata=dict(has_video_stream=True, duration=1))
+        recordings = [dict(kind='video', id='name', path='Screen Recording.mov'),
+                      dict(kind='video', id='tag', path='capture.mp4',
+                           video_metadata=dict(tags=dict(encoder='ReplayKit')))]
+        data = dict(status='awaiting_visual_review', items=[clip, *recordings])
+        media, extras = ed.catalog(data)
+        self.assertEqual(extras['screen'], ['name', 'tag'])
+        # The preview row alone has no screen flag. The other capture has no preview.
+        view = dict(items=[dict(id='name', recommendation='keep')])
+        for desk in (None, dict(extras=extras)):
+            result = review_help.build_review_summary(data, view, desk)
+            self.assertEqual(result['videos']['total'], 0)
+            self.assertEqual(result['videos']['grounded'], 0)
+
+        photo = dict(kind='photo', id='photo', path='photo.jpg', sha256='a' * 64)
+        data['items'].append(photo)
+        media, _ = ed.catalog(data)
+        plan = dict(inventory=ed.digest(media), events=ed.default_events(data, media),
+                    unmatched=[dict(id='clip', sha=clip['sha256'], reason='与相邻活动不同')])
+        ed.save_plan(data, media, plan, rechecked=False)
+        before = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(before['coverage']['awaiting_confirmation'], 1)
+        ed.save_plan(data, media, plan, rechecked=True)
+        reviewed = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(reviewed['coverage']['pending'], 1)
+        self.assertEqual(reviewed['coverage']['awaiting_confirmation'], 0)
+        self.assertEqual(reviewed['clip_reasons']['clip'], '与相邻活动不同')
+        ed.assign_clip(data, dict(id='clip', token=reviewed['token'], action='keep'))
+        after = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(after['coverage']['pending'], 1)
+        self.assertEqual(after['coverage']['awaiting_confirmation'], 0)
+
+        photo['cleared'] = True
+        data['items'].append(dict(kind='video_unverified', id='broken', path='broken.mp4'))
+        stale = ed.build(data, ed.vr.mixed_view(data))
+        self.assertFalse(stale['can_assign'])
+        self.assertEqual(stale['clip_reasons']['clip'], ed.KEPT_SEPARATE)
+        self.assertEqual(stale['coverage']['playback_unknown'], 1)
+        self.assertEqual(stale['coverage']['awaiting_confirmation'], 0)
+        clip['sha256'] = 'b' * 64
+        changed = ed.build(data, ed.vr.mixed_view(data))
+        self.assertEqual(changed['coverage']['awaiting_confirmation'], 1)
+
+    def test_summary_includes_saved_clip_only_events(self):
+        import review_help
+        ed = self.mods['event_desk']
+        photo = dict(kind='photo', id='photo', path='photo.jpg', sha256='a' * 64)
+        clip = dict(kind='video_unverified', id='clip', path='clip.mp4', sha256='b' * 64,
+                    captured='2026:10:05 09:20:00', video_metadata=dict(has_video_stream=True, duration=2))
+        data = dict(status='adjusting', items=[photo, clip])
+        media, _ = ed.catalog(data)
+        link = dict(id='clip', sha=clip['sha256'], title='Walk', advice='Full scene')
+        ed.save_plan(data, media, dict(inventory=ed.digest(media), events=ed.default_events(data, media),
+                                      clip_events=[dict(title='Park', related=[link])]))
+        view = ed.vr.mixed_view(data)
+        self.assertEqual(len(ed.build(data, view)['events']), 2)
+        self.assertEqual(review_help.build_review_summary(data, view)['events']['total_events'], 2)
+
+    def test_unconfirmed_playback_is_an_exception_even_with_a_video_track(self):
+        ed = self.mods['event_desk']
+        for duration in (None, 0, -1, 'invalid', 'nan', 'inf'):
+            items = [dict(kind='video_unverified', id=name, path=name, sha256='a' * 64,
+                          video_metadata=dict(has_video_stream=True, duration=duration))
+                     for name in ('clip.mov', 'Screen Recording.mov')]
+            self.mods['scan'].classify_unverified_videos(items)
+            data = dict(status='adjusting', items=items)
+            view = ed.build(data, ed.vr.mixed_view(data))
+            self.assertEqual(view['coverage']['playback_unknown'], 2)
+            self.assertEqual(view['coverage']['awaiting_confirmation'], 0)
+            self.assertIn('未能确认可播放', view['clip_reasons']['clip.mov'])
+
+
 class TestPhotoCuratorV2Workbench(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='pc-v2-wb-')

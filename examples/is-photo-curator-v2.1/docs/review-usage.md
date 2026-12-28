@@ -1,6 +1,6 @@
 # Token usage in a folder review
 
-After Menu 1 finishes, **本轮核验摘要** below the folder name shows efficiency or explains why it’s unavailable. Expand it or open **帮助 → AI 是如何给出这些建议的？** for detail. Choose **English** in Help to translate the usage views. No prompt, switch or setup is needed. A pause keeps the same receipt. A confirmed **Reset & Analyze from Scratch** starts a new one, including through the Orca handoff. Reopening reads local results only.
+After Menu 1 finishes, the summary below the folder name shows efficiency or explains why it’s unavailable. Choose **English** in Help to translate the summary. **Review details** shows coverage and the link to AI reasoning. Open **Token details** for counts and **Scope and calculation** for how they were measured. If there’s no reliable count or estimate, open **Why unavailable?** for the evidence requirements. No prompt, switch or setup is needed. A pause keeps the same receipt. A confirmed **Reset & Analyze from Scratch** starts a new one, including through the Orca handoff. Reopening reads local results only.
 
 ## Does token counting require Codex?
 
@@ -83,7 +83,7 @@ The index is advisory. Neither the score nor any increase changes review eligibi
 
 ## 在工作台查看本轮用量
 
-普通复核结束后，工作台的 **本轮核验摘要** 直接显示 Token 效率或无法显示的原因。展开摘要或打开 **帮助 → AI 是如何给出这些建议的？** 即可查看详情。无需额外指令。暂停和接续保留同一份记录，从头分析则另起一轮。重新打开文件夹只读取本地结果，不调用模型，也不以当前登录方式改写历史。
+普通复核结束后，工作台的 **本轮核验摘要** 直接显示 Token 效率或无法显示的原因。打开 **核验详情** 可查看核验范围，点击 **查看 AI 如何给出这些建议 →** 可了解复核流程。打开 **用量明细** 可查看计数，展开 **统计范围与计算方法** 可了解算法。无法实测或估算时，打开 **用量说明** 可查看原因。无需额外指令。暂停和接续保留同一份记录，从头分析则另起一轮。重新打开文件夹只读取本地结果，不调用模型，也不以当前登录方式改写历史。
 
 **用量不可用** 表示本轮缺少可核对的用量记录，匹配的留存资料也不足以估算。这不影响复核结果。普通助手分析需要能与本轮判断回复对应的 Codex 用量记录才能实测。Codex 可以使用 ChatGPT 账号或 API 密钥，仅凭登录或密钥无法确认用量。直接调用 OpenAI Responses API 时，可使用接口返回的用量。直接调用和本地估算都无需 Codex。即使调用方式或价格未知，已有实测数值仍会显示。
 

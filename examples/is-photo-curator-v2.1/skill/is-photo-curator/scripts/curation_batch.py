@@ -16,13 +16,17 @@ import video_review as vr
 import workflow
 
 
+def selection_protected(item):
+    old = item.get('discovery', {})
+    return bool(old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
+                or item.get('save_excerpts') or item.get('feedback_text'))
+
+
 def selection_status(item, entry):
     old = item.get('discovery', {})
-    protected = bool(old.get('owner_edited') or old.get('trims') or old.get('feedback_override')
-                     or item.get('save_excerpts') or item.get('feedback_text'))
     saved = (old.get('key') == entry['plan'] and old.get('context_key') == entry['key']
              and bool(old.get('retention', {}).get('reason')))
-    return saved, protected
+    return saved, selection_protected(item)
 
 
 def inline_cues(row, cues, budget):

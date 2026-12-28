@@ -453,6 +453,15 @@ def camera_recording(metadata, tags):
         return False
 
 
+def playable_duration(metadata):
+    """A video track alone does not establish that the clip can be played."""
+    try:
+        duration = float(metadata.get('duration', 0))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return duration if metadata.get('has_video_stream') and 0 < duration < math.inf else None
+
+
 def classify_unverified_videos(items):
     from video_screen import capture_marker
     still_paths = [Path(x['path']) for x in items if x['kind'] == 'photo' and not x.get('cleared')]
@@ -463,12 +472,8 @@ def classify_unverified_videos(items):
             continue
         metadata = item.get('video_metadata', {})
         tags = metadata.get('tags', {})
-        try:
-            duration = float(metadata.get('duration', 0))
-        except (TypeError, ValueError):
-            duration = 0
-        playable = bool(metadata.get('has_video_stream') and math.isfinite(duration) and duration > 0)
-        if not playable:
+        duration = playable_duration(metadata)
+        if duration is None:
             item['reason'] = '未能确认可读的视频轨，保留原位'
             continue
 
