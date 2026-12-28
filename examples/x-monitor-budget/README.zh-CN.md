@@ -1,5 +1,7 @@
 # 每 15 分钟看一次 X，安静的一轮需要读多少内容？
 
+**独立运行的 Skill：** [同一命令直接核实 X 并生成结果](PORTABLE.md)，可由 Work、Orca 或终端调用；本地结果与外部消息投递分别确认。
+
 **新增频道模式（仅离线验证）**：两个账号、一个明确获批的 Slack 频道、每 15 分钟一轮。先核对原帖及作者的回复；只有经双源验证的相关线索才启动一次 GPT-6-Luna High 结构化分类，安静轮次不额外调用模型。不自动选评论、不发布、不自动切换到 Astra 或付费 API。频道回执必须匹配本轮唯一标记、准确目的地、可信 App、完整抓取和顶层消息；未知结果保留待定。原 DM 待确认回执绝不能更换目的地或重发。详细安装、预算和验收步骤见 [Luna High 频道指南](CHANNEL-LUNA.md)。下文 Astra 数据属于原有 DM 实验，不是实测 Luna High 结果。
 
 只要一行状态和两个链接，为什么还会用掉几十万输入令牌？先把同一批材料交给两条处理路径，看看区别在哪里。
@@ -14,8 +16,10 @@ python3 -B study.py compare
 python3 -B study.py replay --native
 python3 -B study.py replay --native --daily-input 16000
 python3 -B study.py replay --native --daily-input 300
-python3 -B -m unittest -q test_monitor
+python3 -B -m unittest discover -q
 ```
+
+自动发现测试一次运行四套测试：`test_monitor`、`test_channel_receipt`、`test_luna_high` 和 `test_portable`。
 
 第一条命令依次演示首次核查、没有新帖、新帖无关、发现更新，以及复核预算用完后的两种结果。你会看到「北京时间 03-04 00:15 · 无新动态」和两个最新链接。发现更新时，程序核对候选回复，至多为同一件事问一次是否采用。复核额度不足时，核验通过的安静轮次照常报告。遇到相关新帖会标明「待复核」，保留链接，等额度恢复再核对。来源核验失败则不发消息，保留上次送达的位置。
 

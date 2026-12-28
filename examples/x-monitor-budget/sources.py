@@ -10,6 +10,9 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 
+FUTURE_POST_TOLERANCE_SECONDS = 90
+
+
 class Stop(Exception):
     """Only constant, non-sensitive reason codes reach the caller."""
 
@@ -296,7 +299,7 @@ def window(api, account, prev, now, cfg, progress):
     for _ in range(cfg["pages"]):
         items, ordinary, cursor = page(api.timeline(h, cursor), h)
         for post in items:
-            require(posted(post.id) <= now + 90, "future_post")
+            require(posted(post.id) <= now + FUTURE_POST_TOLERANCE_SECONDS, "future_post")
             require(found.setdefault(post.id, post) == post, "conflicting_post")
             if post.id not in known and (posted(post.id) >= start or
                                          (anchor and int(post.id) > int(anchor))):
@@ -445,7 +448,7 @@ def candidates(api, original, maximum, now):
             n.tag == "time" for n in target_fields(a, row_id))]
         require(len(links) == 1, "viewer_permalink")
         author, sid = ident(links[0].attr("href"), local=True)
-        require(sid == row_id and posted(sid) <= now + 90)
+        require(sid == row_id and posted(sid) <= now + FUTURE_POST_TOLERANCE_SECONDS)
         for key in ("data-parent-id", "data-reply-to-id", "data-in-reply-to-status-id"):
             require(row.attr(key) in ("", original.id), "viewer_conflict")
         if author == original.author or int(sid) <= int(original.id):

@@ -234,9 +234,20 @@ def resume_review(api, c, link, record):
     return next(a for a in c["accounts"] if a["handle"] == h), Post(h, sid, text, stub.media)
 
 
-def classify(c, state, now, ledger, progress, api, model):
+def classify(c, state, now, ledger, progress, api, model, *, portable=False):
     windows, matches, packet = scan(api, c, state, now, progress)
     asked, events, fresh = set(state["asked"]), [], []
+    evidence = []
+
+    def retain(account, post, kind, checked, direct):
+        if not portable:
+            return
+        oversized = len(post.text.encode()) > 1300
+        evidence.append({"topic": account["topic"], "url": post.link,
+                         "author": account["handle"], "posted_at": posted(post.id),
+                         "text": None if oversized else post.text,
+                         "text_sha256": fingerprint(post.text), "oversize": oversized,
+                         "kind": kind, "checked": checked, "direct": direct})
     covered = dict(state["covered_until"])
     groups = c["story_groups"]
     suppressed = {story(groups, link) for link in asked.union(c["handled"])}
@@ -271,7 +282,8 @@ def classify(c, state, now, ledger, progress, api, model):
         if native and (not model.available() or len(post.text.encode()) > 1300):
             # Primary evidence and reply checks still have to pass. A later
             # review cannot turn an incomplete scan into a quiet success.
-            candidates(api, post, c["replies"], now)
+            checked, replies = candidates(api, post, c["replies"], now)
+            retain(account, post, "deferred", checked, len(replies))
             queue[post.link] = {"digest": fingerprint(post.text), "media": post.media,
                                 "oversize": len(post.text.encode()) > 1300, "at": now}
             require(len(queue) <= 32, "backlog_full")
@@ -280,6 +292,7 @@ def classify(c, state, now, ledger, progress, api, model):
         if not native:
             ledger.can_spend(calls=1, astra=1, input=1, output=c["max_output"]["astra"])
         data, group = event(api, model, c, suppressed, covered, account, post, now)
+        retain(account, post, data["kind"], data["checked"], data["direct"])
         queue.pop(post.link, None)
         events.append(data)
         if group:
@@ -316,7 +329,7 @@ def classify(c, state, now, ledger, progress, api, model):
     for e in relevant:
         if "question" in e:
             lines.append(e["question"])
-        elif channel_receipt(c):
+        elif channel_receipt(c) or portable:
             _, sid = ident(e["url"])
             authored = datetime.fromtimestamp(posted(sid), BJ).strftime("%m-%d %H:%M")
             lines.append(f'{e["topic"]} · {LABELS[e["kind"]]} · {authored} {e["url"]}')
@@ -328,12 +341,22 @@ def classify(c, state, now, ledger, progress, api, model):
     message = "\n".join(lines)
     require(len(message) < 2200, "report_limit")
     report = dict(packet, status=status, first=start, latest=links, events=relevant, deferred=len(queue))
-    return {"at": now, "key": key, "claimed": False,
-            "message": message, "report": report, "windows": windows,
-            "asked": sorted(asked), "covered_until": covered, "deferred": queue}
+    result = {"at": now, "key": key, "claimed": False,
+              "message": message, "report": report, "windows": windows,
+              "asked": sorted(asked), "covered_until": covered, "deferred": queue}
+    if portable:
+        result["evidence"] = evidence
+    return result
 
 
-def prepare(c, state, save, now, api=None, model=None, native=False):
+def prepare(c, state, save, now, api=None, model=None, native=False, *,
+            portable=False, reviewer_factory=None, portable_adapter=None):
+    require(state.get("outcome_protocol") == ("portable-v1" if portable else None),
+            "outcome_mode_changed")
+    require((not portable and reviewer_factory is None and portable_adapter is None) or
+            (portable and native and callable(reviewer_factory) and model is None
+             and portable_adapter in {"deferred_only", "structured_callback", "codex_subscription"}),
+            "bad_review_adapter")
     require(state["scope"] == compact(c["accounts"]), "scope_changed")
     require(native or not state["frozen"], "meter_frozen")
     pending, last = state["pending"], state["last"]
@@ -344,6 +367,8 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
         require(now >= pending["at"], "clock_regression")
         if slot(pending["at"]) == slot(now) and 0 <= now - pending["at"] < 300:
             require(pending.get("native", False) == native, "mode_changed")
+            require(not portable or pending.get("review_adapter") == portable_adapter,
+                    "mode_changed")
             validate_ready(c, state)
             return pending["report"]
         row(state, pending["at"])["status"] = "expired"
@@ -359,14 +384,21 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
     try:
         require(now >= state["retry_at"], "cooldown")
         require(record["attempts"] < 2, "attempt_limit")
+        if portable:
+            require(record.get("portable_review_adapter", portable_adapter) == portable_adapter,
+                    "review_adapter_changed")
+            record["portable_review_adapter"] = portable_adapter
         record["attempts"] += 1
         record["status"] = "checking"
         save()
         live = api is None
         prepared_for = context(c, state)
+        reviewer = reviewer_factory(ledger) if portable else (
+            model or (Native(ledger) if native else Adapter(ledger)))
+        require(not portable or isinstance(reviewer, Native), "bad_review_adapter")
         pending = classify(c, state, now, ledger, progress,
                            api or Public(lambda: ledger.spend(requests=1)),
-                           model or (Native(ledger) if native else Adapter(ledger)))
+                           reviewer, portable=portable)
         require(context(c, state) == prepared_for, "revalidation_required")
         require(not live or slot(now) == slot(int(time.time())), "slot_expired")
     except Exception as exc:
@@ -376,6 +408,8 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
         raise err from None
     else:
         pending.update(native=native, binding=destination(c), context=prepared_for)
+        if portable:
+            pending["review_adapter"] = portable_adapter
         state["pending"] = pending
         record.update(status="ready", deferred=len(pending["deferred"]),
                       signals=sum(e["kind"] not in {"handled", "deferred"}
@@ -387,6 +421,7 @@ def prepare(c, state, save, now, api=None, model=None, native=False):
 
 
 def take(state, save, now, c=None):
+    require(state.get("outcome_protocol") is None, "outcome_mode_changed")
     validate_ready(c, state)
     pending = state["pending"]
     require(0 <= now - pending["at"] < 300 and slot(pending["at"]) == slot(now),
@@ -398,7 +433,37 @@ def take(state, save, now, c=None):
     return pending["message"]
 
 
+def _advance(state, p):
+    covered = dict(state["covered_until"])
+    for topic, until in p["covered_until"].items():
+        covered[topic] = max(covered.get(topic, 0), until)
+    state.update(last={"at": p["at"], "key": p["key"]}, windows=p["windows"],
+                 asked=sorted(set(state["asked"]).union(p["asked"])), covered_until=covered,
+                 deferred=p.get("deferred", {}), observed={})
+
+
+def commit_portable_outcome(c, state, save, key, receipt):
+    """Internal local-outbox commit; caller must have verified durable bytes."""
+    require(state.get("outcome_protocol") == "portable-v1", "outcome_mode_changed")
+    validate_ready(c, state)
+    p = state["pending"]
+    require(p["key"] == key and not p.get("receipt_ids") and not p.get("duplicate")
+            and not p.get("receipt_conflict") and "evidence" in p,
+            "wrong_receipt")
+    require(isinstance(receipt, dict) and set(receipt) ==
+            {"key", "slot", "sha256", "config_sha256"} and receipt["key"] == key
+            and type(receipt["slot"]) is int and receipt["slot"] == slot(p["at"])
+            and re.fullmatch(r"[0-9a-f]{64}", receipt["sha256"])
+            and receipt["config_sha256"] == fingerprint(compact(c)), "wrong_receipt")
+    _advance(state, p)
+    state["last_outcome"] = receipt
+    row(state, p["at"])["status"] = "outcome_committed"
+    state["pending"] = None
+    save()
+
+
 def settle(state, save, key, delivered, *, delivery_ms=None):
+    require(state.get("outcome_protocol") is None, "outcome_mode_changed")
     if delivered and key and state["last"] and state["last"]["key"] == key:
         return
     p = state["pending"]
@@ -411,12 +476,7 @@ def settle(state, save, key, delivered, *, delivery_ms=None):
     if delivered:
         if delivery_ms is not None:
             record["delivery_ms"] = delivery_ms
-        covered = dict(state["covered_until"])
-        for topic, until in p["covered_until"].items():
-            covered[topic] = max(covered.get(topic, 0), until)
-        state.update(last={"at": p["at"], "key": key}, windows=p["windows"],
-                     asked=sorted(set(state["asked"]).union(p["asked"])), covered_until=covered,
-                     deferred=p.get("deferred", {}), observed={})
+        _advance(state, p)
         record["status"] = "delivered"
     else:
         record["failures"] += 1

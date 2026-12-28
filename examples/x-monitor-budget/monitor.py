@@ -368,6 +368,7 @@ def main():
             return 0
         require(args.state, "missing_state")
         with locked(args.state, create=args.cmd == "init") as (state, save):
+            require(state.get("outcome_protocol") is None, "outcome_mode_changed")
             if args.cmd == "init":
                 c = settings()
                 seed = read(args.acknowledged) if args.acknowledged else None
