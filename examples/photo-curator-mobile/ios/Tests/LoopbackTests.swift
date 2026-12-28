@@ -287,7 +287,12 @@ final class LoopbackTests: XCTestCase {
     }
 
     @MainActor func testLegacyServiceKeepsControlsWithoutSendingMedia() async throws {
-        // Pair as the previous version did, without a budget endpoint.
+        // A fresh pairing to an old service must stop even when it exposes
+        // the old v1 budget. Restored tokens still support safe controls.
+        do {
+            _ = try await Connection.pair(code("legacy-fresh"))
+            XCTFail("Old host appeared compatible")
+        } catch Failure.missingBudget {}
         let scan = try code("legacy")
         try scan.check()
         let response = try await API(endpoint: scan.endpoint).send("/v1/pair", method: "POST",
@@ -298,8 +303,20 @@ final class LoopbackTests: XCTestCase {
         defer { try? disk.clear() }
         let items = try Fixture.load().items
         var review = Review(catalog: Catalog(items: [items[0]], title: "Earlier"), audio: true)
-        let initial = try await phone.api.job(review.id, body: review.create)
+        let old = try await phone.api.send("/v1/jobs", method: "POST", body: review.create)
+        let initial = try Wire.decode(Job.self, old)
         try review.accept(initial, mode: .live)
+        let existing = try await phone.api.send("/v1/budget")
+        let limits = try Wire.decode(Budget.self, existing)
+        let downgrade = Review(catalog: review.catalog, audio: false)
+        do {
+            _ = try await phone.api.allowing(limits).job(downgrade.id, body: downgrade.create)
+            XCTFail("Downgraded service accepted a new live review")
+        } catch Failure.http(404) {}
+        do {
+            _ = try await phone.api.job(downgrade.id)
+            XCTFail("A rejected create left a job")
+        } catch Failure.http(404) {}
         try disk.save([review])
         let app = Curator(readConnection: { phone })
         app.path = [review.id]
@@ -331,7 +348,7 @@ final class LoopbackTests: XCTestCase {
         defer { try? disk.clear() }
         let items = try Fixture.load().items
         let media = Media()
-        let api = phone.api
+        let api = try phone.api.allowing(phone.budget)
         var own = Review(catalog: Catalog(items: [items[0], items[5]], title: "Saved"), audio: true)
         try own.accept(try await api.job(own.id, body: own.create), mode: .live)
         for _ in 0..<100 {
@@ -351,12 +368,48 @@ final class LoopbackTests: XCTestCase {
         var other = Review(catalog: Catalog(items: [items[0]], title: "In progress"), audio: false)
         try other.accept(try await api.job(other.id, body: other.create), mode: .live)
         let start = try XCTUnwrap(other.job?.requests.first)
-        let inFlight = try await upload(start, review: &other, media: media, api: api)
-        XCTAssertEqual(inFlight.status, .reviewing)
+        // Move the balance after the last preflight GET and before POST.
+        var rejected: String?
+        let raced = Curator(readConnection: { phone }, createJob: { service, request in
+            rejected = request.id
+            let active = try await self.upload(start, review: &other, media: media, api: api)
+            XCTAssertEqual(active.status, .reviewing)
+            return try await service.job(request.id, body: request)
+        })
+        try raced.present(Catalog(items: [items[0]], title: "Held credit"))
+        raced.start(audio: false, allowAI: true)
+        await raced.task?.value
+        let denied = try XCTUnwrap(rejected)
+        XCTAssertTrue(raced.path.isEmpty && raced.blockedByBalance)
+        XCTAssertEqual(raced.offer?.title, "Held credit")
+        XCTAssertEqual(raced.reviews.map(\.id), [own.id])
+        XCTAssertEqual(try disk.load().map(\.id), [own.id])
+        do {
+            _ = try await api.job(denied)
+            XCTFail("Rejected creation left a job")
+        } catch Failure.http(404) {}
         let budget = try await api.budget()
         XCTAssertLessThan(budget.remainingCents, budget.holdCents)
+        let changed = Curator(readConnection: { phone })
+        try changed.present(Catalog(items: [items[0]], title: "Another review"))
+        changed.start(audio: false, allowAI: true)
+        await changed.task?.value
+        XCTAssertEqual(changed.offer?.items.count, 1)
+        XCTAssertEqual(changed.sheet, .approve)
+        XCTAssertEqual(changed.reviews.map(\.id), [own.id])
+        XCTAssertEqual(try disk.load().map(\.id), [own.id])
+        XCTAssertTrue(changed.path.isEmpty)
         let app = Curator(readConnection: { phone })
         app.path = [own.id]
+        app.sendDetails()
+        await app.task?.value
+        XCTAssertTrue(app.blockedByBalance)
+        XCTAssertEqual(app.sheet, .approve)
+        app.start(audio: true, allowAI: true)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(app.selected?.job?.bytes, before)
+        XCTAssertNil(app.selected?.inFlight)
+        app.sheet = nil
         app.act(Action(action: "audio", enabled: false))
         await app.task?.value
         XCTAssertNil(app.notice)

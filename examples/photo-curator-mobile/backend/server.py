@@ -212,6 +212,26 @@ class Service(socketserver.ThreadingTCPServer):
                 if self.challenge and self.clock() >= self.expires:
                     self._clear_code()
 
+    def run_until_stopped(self):
+        # Record shutdown even during request thread startup or a sweep.
+        # Raising asynchronously there can interrupt cleanup or lose the stop.
+        stopping = False
+
+        def stop(*_):
+            nonlocal stopping
+            stopping = True
+
+        previous = signal.signal(signal.SIGTERM, stop)
+        self.timeout = 0.25
+        try:
+            while not stopping:
+                self.handle_request()
+                self.service_actions()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
     def server_close(self):
         super().server_close()
         self.resources.close()
@@ -280,19 +300,27 @@ class Handler(BaseHTTPRequestHandler):
         owner = digest(auth[0][7:])
         ledger = self.server.ledger
         ledger.check(owner)
-        if self.command == "GET" and self.path == "/v1/budget":
+        current = self.path.startswith("/v2/")
+        require(not current or self.server.mode == "live", 404)
+        proofs = self.headers.get_all("X-Curator-Consent", [])
+        consent = proofs[0] if current and len(proofs) == 1 else None
+        if self.command == "POST" and self.server.mode == "live" and (
+                self.path in ("/v1/jobs", "/v2/jobs") or self.path.endswith("/evidence")):
+            # Refuse incompatible media uploads before parsing their payload.
+            require(ledger.limits is not None and consent == ledger.limits.consent, 403)
+        if self.command == "GET" and self.path in ("/v1/budget", "/v2/budget"):
             return ledger.request(owner, "budget", None, self._body())
         if self.command == "DELETE" and self.path == "/v1/device":
             return ledger.request(owner, "revoke", None, self._body())
-        if self.command == "POST" and self.path == "/v1/jobs":
-            return ledger.request(owner, "create", None, self._body())
-        match = re.fullmatch(r"/v1/jobs/([0-9a-fA-F-]{36})(?:/(action|evidence|export))?", self.path)
+        if self.command == "POST" and self.path in ("/v1/jobs", "/v2/jobs"):
+            return ledger.request(owner, "create", None, self._body(), consent=consent)
+        match = re.fullmatch(r"/v[12]/jobs/([0-9a-fA-F-]{36})(?:/(action|evidence|export))?", self.path)
         require(match, 404)
         operation = {("GET", None): "get", ("GET", "export"): "export", ("DELETE", None): "delete",
                      ("POST", "evidence"): "evidence", ("POST", "action"): "action"}.get(
                          (self.command, match[2]))
         require(operation, 404)
-        return ledger.request(owner, operation, match[1], self._body())
+        return ledger.request(owner, operation, match[1], self._body(), consent=consent)
 
     def handle_api(self):
         try:
@@ -341,11 +369,7 @@ def main():
             symbol.print_ascii(tty=True)
         del code
         print(f"Weekend Curator ready ({server.provider}). Pair within five minutes.", flush=True)
-        signal.signal(signal.SIGTERM, signal.default_int_handler)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+        server.run_until_stopped()
 
 
 if __name__ == "__main__":

@@ -133,6 +133,71 @@ final class JourneyTests: XCTestCase {
         app.terminate()
     }
 
+    func testRecovery() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-weekend-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        tap("openLatest")
+        let retry = app.buttons["retryCreate"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["withdrawUnconfirmed"].exists)
+        capture("25-interrupted")
+        tap("retryCreate")
+        let allow = app.switches["allowAI"].firstMatch
+        let start = app.buttons["startReview"]
+        reveal(allow)
+        allow.tap()
+        checkAudioRecipient(live: true)
+        reveal(start)
+        XCTAssertTrue(start.isEnabled)
+        capture("26-opt-out")
+        start.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["withdrawUnconfirmed"].exists)
+        app.terminate()
+        app.launch()
+        tap("openLatest")
+        tap("retryCreate")
+        reveal(allow)
+        allow.tap()
+        XCTAssertFalse(app.switches["audioOptIn"].firstMatch.exists)
+        tap("startReview")
+        tap("retryCreate")
+        XCTAssertTrue(app.staticTexts["complete"].waitForExistence(timeout: 15))
+        tap("sound")
+        let audio = app.switches["audioConsent"].firstMatch
+        reveal(audio)
+        XCTAssertEqual(audio.value as? String, "0")
+        audio.tap()
+        tap("allowAudio")
+        XCTAssertTrue(app.staticTexts["insufficientCredit"].waitForExistence(timeout: 10))
+        tap("declineReview")
+        tap("sound")
+        reveal(audio)
+        XCTAssertEqual(audio.value as? String, "0")
+        tap("closeSound")
+        app.terminate()
+        app.launch()
+        tap("lastWeekend")
+        let credit = app.staticTexts["insufficientCredit"]
+        reveal(credit)
+        XCTAssertTrue(credit.label.contains("0.53") && credit.label.contains("0.54"))
+        reveal(allow)
+        allow.tap()
+        XCTAssertFalse(start.isEnabled)
+        capture("27-balance")
+        tap("checkBalance")
+        wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: allow)], timeout: 8)
+        XCTAssertFalse(start.isEnabled)
+        tap("declineReview")
+        XCTAssertFalse(app.buttons["openReview"].exists)
+        tap("connection")
+        tap("revoke")
+        tap("confirmRevoke")
+        XCTAssertTrue(app.buttons["scanFixture"].waitForExistence(timeout: 10))
+        app.terminate()
+    }
+
     func testWeekend() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

@@ -67,7 +67,7 @@ curl --noproxy '*' --fail --silent --show-error --cacert .state/demo/identity.pe
 
 ## Review and recovery
 
-The [v1 contract](../contracts/README.md) defines the phone API. The service
+The [phone contract and live permissions](../contracts/README.md) defines the phone API. The service
 requests previews and timed frames before any closer evidence, in batches of
 up to eight available items. A Live Photo needs both its still and motion
 frames. Missing items remain visible in a partial job. After local access

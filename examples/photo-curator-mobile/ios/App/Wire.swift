@@ -1,13 +1,14 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
-    case insufficientFrames, missingBudget
+    case insufficientFrames, missingBudget, clock
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
     var errorDescription: String? {
         switch self {
         case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
-        case .missingBudget: "Update Photo Curator on your Mac to show review limits before continuing. You can still share saved choices or cancel."
+        case .clock: "The code time doesn’t match this iPhone. Check Date & Time on both devices, then try again."
+        case .missingBudget: "Update Photo Curator on your Mac to confirm permissions and limits. You can still share saved choices or cancel."
         case .unsafe: "The server or request didn’t match this review. No more media will be sent."
         case .expired: "This code has expired. Ask your server for a new one."
         case .unavailable: "This media isn’t available locally. Open it in Photos and try again."
@@ -18,7 +19,9 @@ enum Failure: Error, LocalizedError {
         case .storage: "Couldn’t read or save the private library. Unlock the phone and try again."
         case .pin: "Couldn’t verify the server certificate. Check your server and pairing code."
         case .disconnected: "Check that your Mac is awake and on the same Wi-Fi. Allow Local Network in Settings, then refresh. Saved picks stay on this phone."
-        case .http(401), .http(410): "Access was revoked or the code expired. Pair again with a new code."
+        case .http(401): "Access was revoked or the code was used. Pair again with a new code."
+        case .http(410): "This code has expired on your Mac. Get a new code to pair."
+        case .http(403): "The Mac couldn’t confirm your review permission. Refresh the limits and check that both devices are up to date."
         case .http(404): "The server can’t find this review. Check the server or remove the local record."
         case .http(409): "This review changed. Refresh to see the latest choices."
         case .http(413), .http(422): "The server couldn’t use this preview. Check the source in Photos."
@@ -100,7 +103,10 @@ struct Scan: Codable {
     var endpoint: Endpoint { Endpoint(origin: origin, pin: pin, mode: mode) }
 
     func check(now: Int = Int(Date().timeIntervalSince1970)) throws {
-        guard expires > now, expires <= now + 300 else { throw Failure.expired }
+        // Filter implausible codes locally, allowing 90 seconds of clock
+        // difference. The Mac alone enforces the exact five-minute deadline.
+        guard expires > now - 90 else { throw Failure.expired }
+        guard expires <= now + 300 + 90 else { throw Failure.clock }
         guard v == 1, provider == mode.provider, Wire.opaque(challenge, limit: 256),
               challenge.count >= 16 else { throw Failure.unsafe }
         _ = try endpoint.checkedURL()
@@ -112,6 +118,9 @@ struct Paired: Codable { let token: String; let mode: Mode; let provider: String
 
 struct Budget: Codable {
     let jobCents, totalCents, remainingCents, holdCents: Int
+
+    var canBegin: Bool { remainingCents >= holdCents }
+    var consent: String { "openai-luna-medium-1/\(jobCents)/\(totalCents)/\(holdCents)" }
 
     func sameLimits(as other: Budget) -> Bool {
         jobCents == other.jobCents && totalCents == other.totalCents && holdCents == other.holdCents
@@ -209,6 +218,8 @@ struct Action: Codable, Equatable {
     var startsWork: Bool {
         ["resume", "retry", "available", "reassess", "compare"].contains(action)
     }
+
+    var needsConsent: Bool { startsWork || (action == "audio" && enabled == true) }
 
     func checkRevision(_ current: Int) throws {
         if ["retry", "finish", "compare", "keep", "exclude"].contains(action) {

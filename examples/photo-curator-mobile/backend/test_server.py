@@ -77,7 +77,7 @@ class HTTPS(unittest.TestCase):
         self.stop()
         self.start()
 
-    def call(self, method, path, body=None, *, code=200, token=None, headers=None):
+    def call(self, method, path, body=None, *, code=200, token=None, headers=None, legacy=False):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
@@ -88,6 +88,9 @@ class HTTPS(unittest.TestCase):
             self.assertTrue(digest == self.qr["pin"], "Untrusted test endpoint")
             self.assertIn(client.sock.version(), ("TLSv1.2", "TLSv1.3"))
             fields = {"Content-Type": "application/json"}
+            if self.mode == "live" and not legacy and method == "POST" and path.startswith("/v1/jobs"):
+                path = path.replace("/v1/", "/v2/", 1)
+                fields["X-Curator-Consent"] = self.service.ledger.limits.consent
             if token or self.token:
                 fields["Authorization"] = "Bearer " + (token or self.token)
             if body is not None and not isinstance(body, bytes):

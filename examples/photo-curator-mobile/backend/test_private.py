@@ -8,7 +8,7 @@ import time
 from unittest.mock import patch
 
 from backend.test_recovery import final, more
-from backend.test_server import HTTPS, job
+from backend.test_server import HTTPS, job, upload
 from backend.server import Service
 from backend.private import Control, credential, request_code
 from backend.storage import Limits
@@ -63,6 +63,88 @@ class PrivateService(HTTPS):
         self.restart()
         self.service.ledger.limits = Limits(per_job, total)
         self.pair()
+
+    def test_pre_consent_phone_cannot_create_or_send_after_upgrade(self):
+        self.live(final)
+        refused = job(count=1)
+        self.call("POST", "/v1/jobs", refused, legacy=True, code=403)
+        self.call("GET", "/v1/jobs/" + refused["id"], code=404)
+        self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 54)
+
+    def test_restored_pre_consent_phone_retains_only_safe_access(self):
+        self.live(final)
+        state = self.create(job(count=2, audio=True))
+        self.restart()
+        self.service.ledger.limits = Limits(54, 54)
+        self.call("POST", self.path + "/evidence", upload(state["requests"][0]), legacy=True, code=403)
+        self.assertEqual(self.call("GET", self.path), state)
+        def old(code, **command):
+            return self.call("POST", self.path + "/action", command, code=code, legacy=True)
+        off = old(200, action="audio", enabled=False)
+        self.assertFalse(off["audio"])
+        old(403, action="audio", enabled=True)
+        cancelled = old(200, action="cancel")
+        self.assertEqual(cancelled["status"], "cancelled")
+        for action in ("resume", "retry", "compare", "reassess", "available"):
+            old(403, action=action)
+        self.assertEqual(self.call("GET", self.path), cancelled)
+        self.assertEqual(cancelled["bytes"], 0)
+        self.assertEqual(self.call("GET", "/v1/budget")["remainingCents"], 54)
+        self.call("DELETE", self.path)
+        self.call("DELETE", "/v1/device")
+
+    def test_stale_limits_and_downgrade_block_create_resume_and_upload(self):
+        self.live(final, per_job=100, total=300)
+        terms = self.call("GET", "/v2/budget")
+        self.assertEqual((terms["jobCents"], terms["totalCents"], terms["holdCents"]), (100, 300, 54))
+        original = job(count=1)
+        state = self.create(original)
+        denied = job(count=1)
+        path = self.path.replace("/v1/", "/v2/")
+        self.service.ledger.limits = Limits(100, 301)
+        stale = {"X-Curator-Consent": "openai-luna-medium-1/100/300/54"}
+        for headers in (None, stale, {"X-Curator-Consent": "openai-luna-medium-1/100/301/53"}):
+            self.call("POST", "/v2/jobs", denied, headers=headers, code=403)
+            self.call("POST", path + "/evidence", upload(state["requests"][0]), headers=headers, code=403)
+        self.call("GET", "/v1/jobs/" + denied["id"], code=404)
+        self.assertEqual(state, self.call("GET", self.path))
+        cancelled = self.action("cancel")
+        self.call("POST", path + "/action", {"action": "resume"}, headers=stale, code=403)
+        self.assertEqual(cancelled, self.call("GET", self.path))
+        self.assertEqual(self.call("GET", "/v2/budget")["remainingCents"], 301)
+        done, _ = self.finish(self.action("resume"))
+        self.assertEqual(done["status"], "complete")
+        self.assertEqual(self.call("GET", "/v2/budget")["remainingCents"], 300)
+
+    def test_held_balance_refuses_concurrent_new_ids_but_replays_accepted_create(self):
+        from concurrent.futures import ThreadPoolExecutor
+        started, release = threading.Event(), threading.Event()
+        def held(**params):
+            started.set()
+            release.wait(10)
+            return final(**params)
+        self.live(held, total=55)
+        original = job(count=1)
+        initial = self.create(original)
+        denied = [job(count=1) for _ in range(4)]
+        try:
+            active = self.submit(initial["requests"][0])
+            self.assertTrue(started.wait(3))
+            def attempt(body):
+                self.call("POST", "/v1/jobs", body, code=429)
+                self.call("GET", "/v1/jobs/" + body["id"], code=404)
+            with ThreadPoolExecutor(4) as pool:
+                list(pool.map(attempt, denied))
+            self.assertEqual(self.call("POST", "/v1/jobs", original), active)
+            self.assertEqual(self.call("GET", "/v2/budget")["remainingCents"], 1)
+        finally:
+            release.set()
+        self.assertEqual(self.finish(active)[0]["status"], "complete")
+        self.assertEqual(self.call("GET", "/v2/budget")["remainingCents"], 54)
+        accepted = self.create(denied[0])
+        self.assertEqual(self.create(denied[0]), accepted)
+        self.assertEqual(accepted["bytes"], 0)
+        self.assertEqual(self.call("GET", "/v2/budget")["remainingCents"], 54)
 
     def test_failed_turn_keeps_full_reservation_after_revoke_and_restart(self):
         calls = []

@@ -36,7 +36,7 @@ struct WeekendApp: App {
                         case .camera: CameraSheet()
                         case .pairing: PairOffer()
                         case .dates: DateSelection()
-                        case .approve: Consent()
+                        case .approve: Consent().id(app.offerRevision)
                         case .connection: ConnectionSheet()
                         case .output: Delivery()
                         case .reassess: Instruction()
@@ -88,6 +88,7 @@ extension Color {
 }
 
 struct Primary: View {
+    @Environment(\.isEnabled) private var enabled
     let title: String
     let icon: String
     let key: String
@@ -102,7 +103,7 @@ struct Primary: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: icon).font(.headline)
-                .foregroundStyle(Color.curatorLabel)
+                .foregroundStyle(enabled ? Color.curatorLabel : Color(uiColor: .label))
                 .frame(maxWidth: .infinity, minHeight: 36)
         }
         .buttonStyle(.borderedProminent)
@@ -169,7 +170,7 @@ struct PairingHome: View {
                         }
                         .accessibilityIdentifier("pastePairing")
                         .accessibilityLabel("Paste pairing code")
-                        Text("No camera? Use Universal Clipboard on your own devices. Copy the code on your Mac, then paste it here.")
+                        Text("Paste activates when you copy the code as text. Use Universal Clipboard on your own Mac and iPhone.")
                             .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
                             .accessibilityIdentifier("clipboardHelp")
                     }
@@ -264,7 +265,7 @@ struct PairOffer: View {
                     Text(Fixture.active
                          ? "This test code connects only to the local simulator service. Pairing sends no photos or videos."
                          : "Check the address on your Mac. Allow Local Network to connect. Pairing sends no photos or videos.")
-                    Primary("Pair with server", "link", "approveHost") { app.pair() }
+                    Primary("Pair with Mac", "link", "approveHost") { app.pair() }
                 }.padding()
             }
             .navigationTitle("Check the destination")
@@ -294,7 +295,7 @@ struct LibraryHome: View {
                     }
                 }
                 if app.busy && app.active == nil { ProgressView("Working locally…") }
-                Text("Curated library").font(.title2.bold()).padding(.top, 10)
+                Text("Saved reviews").font(.title2.bold()).padding(.top, 10)
                 if app.reviews.isEmpty {
                     Text(Fixture.active ? "The Sunny Park sample is ready for a test run." :
                             "Reviews saved here keep your choices and link back to the originals in Photos.")
@@ -368,8 +369,8 @@ struct AudioPermission: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             let explanation = mode == .live
-                ? "Your Mac gets up to 6 seconds of playable audio per request. OpenAI gets measured sound levels only."
-                : "Your Mac gets up to 6 seconds of playable audio per request. No audio or levels go to OpenAI."
+                ? "If you allow it, your Mac gets up to 6 seconds of playable audio per request. OpenAI gets measured sound levels only."
+                : "If you allow it, your Mac gets up to 6 seconds of playable audio per request. No audio or levels go to OpenAI."
             Text(explanation)
                 .fixedSize(horizontal: false, vertical: true)
                 .font(.subheadline)
@@ -399,8 +400,12 @@ struct Consent: View {
                     Text("\(offer.title) · \(offer.items.count) items").font(.headline)
                     let returning = app.returningID != nil
                     let previousAudio = returning && app.selected?.approvedAudio == true
+                    let hasJob = returning && app.selected?.job != nil
                     if returning {
                         Text("Review permission again before continuing. After you allow access, choose an action in your saved review.")
+                    }
+                    if let message = app.offerWarning, !app.blockedByBalance {
+                        Text(message).font(.subheadline.weight(.medium))
                     }
                     let missing = offer.items.filter { !$0.asset.available }.count
                     if missing > 0 { Text("\(missing) unavailable locally. These will show as gaps.") }
@@ -409,13 +414,25 @@ struct Consent: View {
                     if endpoint.mode == .live, let budget = app.connection?.budget {
                         Text("OpenAI · GPT-6 Luna Medium").font(.headline)
                         Text("Your Mac forwards visual samples, review context and your instructions. Faces and text may be visible.")
-                        Text("Estimated limits in USD · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this server. Each turn reserves \(price(budget.holdCents)) until usage is known.")
+                        Text("Estimated USD limits · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this Mac. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known.")
                             .font(.subheadline)
+                        if app.blockedByBalance {
+                            Text("Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityIdentifier("insufficientCredit")
+                            Button("Check balance again") { app.refreshOffer() }
+                                .disabled(app.busy).frame(minHeight: 44)
+                                .accessibilityIdentifier("checkBalance")
+                        }
                         Toggle("Allow OpenAI to review this selection", isOn: $allowAI)
                             .accessibilityIdentifier("allowAI")
                     }
                     if !returning || previousAudio {
                         AudioPermission(mode: endpoint.mode, allowed: $audio)
+                    }
+                    if previousAudio && !hasJob {
+                        Text("Leave audio off to continue without sound. No audio will be sent.")
+                            .font(.subheadline)
                     }
                     if previousAudio, app.selected?.job?.audio == true {
                         Button("Turn off audio on Mac") {
@@ -426,7 +443,8 @@ struct Consent: View {
                     Primary(returning ? "Allow for this review" : "Allow & start", "sparkle.magnifyingglass", "startReview") {
                         app.start(audio: audio, allowAI: allowAI)
                     }
-                    .disabled((endpoint.mode == .live && !allowAI) || (previousAudio && !audio))
+                    .disabled(app.busy || app.blockedByBalance || (endpoint.mode == .live && !allowAI)
+                              || (hasJob && previousAudio && !audio))
                     Button("Cancel") { app.sheet = nil }
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .accessibilityIdentifier("declineReview")

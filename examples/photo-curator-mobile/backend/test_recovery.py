@@ -622,6 +622,8 @@ def crash_target():
         (root / "in-flight").touch()
         time.sleep(20)
 
-    with Service(root / "state", "127.0.0.1", int(sys.argv[2]), "live", reviewer=block) as service:
+    from backend.storage import Limits
+    with Service(root / "state", "127.0.0.1", int(sys.argv[2]), "live", reviewer=block,
+                 limits=Limits(1000, 5000)) as service:
         (root / "ready").touch()
         service.serve_forever()

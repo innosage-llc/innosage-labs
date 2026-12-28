@@ -11,6 +11,125 @@ final class FocusTests: XCTestCase {
         return try XCTUnwrap(app.selected?.job)
     }
 
+    private func interruptedAudioCreation(_ phone: Connection, _ disk: LibraryStore) async throws {
+        let selection = try Catalog(items: Array(Fixture.load().items.prefix(2)), title: "Interrupted")
+        // An explicit opt-out must also interrupt an outstanding create.
+        var waiting: String?
+        let paused = Curator(readConnection: { phone }, createJob: { _, request in
+            waiting = request.id
+            try await Task.sleep(for: .seconds(20))
+            throw Failure.disconnected
+        })
+        try paused.present(selection)
+        paused.start(audio: true, allowAI: true)
+        let running = paused.task
+        for _ in 0..<200 where waiting == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let id = try XCTUnwrap(waiting)
+        paused.withdrawBeforeCreation()
+        await running?.value
+        XCTAssertEqual(try disk.load().first?.approvedAudio, false)
+        XCTAssertNil(paused.selected?.inFlight)
+        do {
+            _ = try await phone.api.job(id)
+            XCTFail("A cancelled create sent a job")
+        } catch Failure.http(404) {}
+        try disk.clear()
+
+        let interrupted = Curator(readConnection: { phone }, createJob: { _, request in
+            XCTAssertTrue(request.audio)
+            throw Failure.disconnected
+        })
+        try interrupted.present(selection)
+        interrupted.start(audio: true, allowAI: true)
+        await interrupted.task?.value
+        let pending = try XCTUnwrap(disk.load().first)
+        XCTAssertTrue(pending.approvedAudio)
+        XCTAssertNil(pending.job)
+        let app = Curator(readConnection: { phone })
+        app.path = [pending.id]
+        app.refresh(continueWork: true, recreate: true)
+        await app.task?.value
+        XCTAssertEqual(app.sheet, .approve)
+        app.start(audio: false, allowAI: true)
+        XCTAssertNil(app.sheet)
+        XCTAssertEqual(app.selected?.approvedAudio, false)
+        XCTAssertEqual(try disk.load().first?.approvedAudio, false)
+        do {
+            _ = try await phone.api.job(pending.id)
+            XCTFail("Re-consent must not submit or transfer")
+        } catch Failure.http(404) {}
+        // Relaunch between opt-out and retry. Lose the subsequent creation
+        // ACK after the Mac commits. No media may leave until renewed consent.
+        var posted = 0
+        let retry = Curator(readConnection: { phone }, createJob: { api, body in
+            posted += 1
+            XCTAssertFalse(body.audio)
+            let first = try await api.job(body.id, body: body)
+            let replay = try await api.job(body.id, body: body)
+            XCTAssertEqual(first.revision, replay.revision)
+            XCTAssertEqual(first.requests, replay.requests)
+            throw Failure.disconnected
+        })
+        retry.path = [pending.id]
+        retry.refresh(continueWork: true, recreate: true)
+        await retry.task?.value
+        XCTAssertEqual(retry.sheet, .approve)
+        retry.start(audio: true, allowAI: true)
+        XCTAssertEqual(retry.sheet, .approve)
+        retry.start(audio: false, allowAI: true)
+        retry.refresh(continueWork: true, recreate: true)
+        await retry.task?.value
+        XCTAssertEqual(posted, 1)
+        let initial = try await phone.api.job(pending.id)
+        XCTAssertFalse(initial.audio)
+        XCTAssertEqual(initial.bytes, 0)
+        let saved = Curator(readConnection: { phone })
+        saved.path = [pending.id]
+        saved.refresh(continueWork: true, recreate: true)
+        await saved.task?.value
+        XCTAssertEqual(saved.sheet, .approve)
+        XCTAssertEqual(saved.selected?.job?.bytes, 0)
+        saved.start(audio: false, allowAI: true)
+        saved.refresh(continueWork: true)
+        let result = try await idle(saved)
+        XCTAssertEqual(result.status, .complete)
+        XCTAssertEqual(result.audioBytes, 0)
+        XCTAssertFalse(result.audio)
+        XCTAssertGreaterThan(result.bytes, 0)
+        try await phone.api.remove(pending.id)
+        try disk.clear()
+
+        // A late original create can still report audio enabled. Quarantine
+        // that response until a separate, idempotent opt-out is confirmed.
+        try disk.save([pending])
+        let late = Curator(readConnection: { phone }) { api, id, action in
+            guard let action else { return try await api.job(id) }
+            _ = try await api.job(id, route: "/action", body: action)
+            throw Failure.disconnected
+        }
+        late.path = [pending.id]
+        late.refresh(continueWork: true, recreate: true)
+        await late.task?.value
+        late.start(audio: false, allowAI: true)
+        _ = try await phone.api.allowing(phone.budget).job(pending.id, body: pending.create)
+        late.refresh(continueWork: true, recreate: true)
+        await late.task?.value
+        XCTAssertEqual(late.selected?.withdrawalPending, true)
+        XCTAssertEqual(late.selected?.job?.bytes, 0)
+        late.act(Action(action: "audio", enabled: false))
+        await late.task?.value
+        let reconciled = Curator(readConnection: { phone })
+        reconciled.path = [pending.id]
+        reconciled.act(Action(action: "audio", enabled: false))
+        await reconciled.task?.value
+        XCTAssertNil(reconciled.notice)
+        XCTAssertEqual(reconciled.selected?.withdrawalPending, false)
+        XCTAssertEqual(reconciled.selected?.job?.audio, false)
+        XCTAssertEqual(reconciled.selected?.job?.bytes, 0)
+        try await phone.api.remove(pending.id)
+        try disk.clear()
+    }
+
     func testApprovalDeclineRestartAndReversedComparison() async throws {
         let file = Fixture.root.appending(path: "focus-pair.json")
         guard Fixture.isProvisioned else { throw Failure.unsafe }
@@ -22,6 +141,7 @@ final class FocusTests: XCTestCase {
         let phone = try await Connection.pair(scan)
         let disk = try LibraryStore(scope: phone.scope)
         let names = ["a001", "a002"]
+        try await interruptedAudioCreation(phone, disk)
         // The cached limit changed while the permission sheet was open.
         var old = phone
         old.budget = Budget(jobCents: 60, totalCents: 80, remainingCents: 75, holdCents: 54)
@@ -31,8 +151,10 @@ final class FocusTests: XCTestCase {
         await stale.task?.value
         XCTAssertEqual(stale.sheet, .approve)
         XCTAssertEqual(stale.connection?.budget?.jobCents, 100)
-        let uncreated = try XCTUnwrap(stale.selected)
-        XCTAssertNil(uncreated.job)
+        XCTAssertNil(stale.selected)
+        XCTAssertTrue(try disk.load().isEmpty)
+        let uncreated = try Review(catalog: XCTUnwrap(stale.offer), audio: false)
+        try disk.save([uncreated])
         let relaunched = Curator(readConnection: { phone })
         relaunched.path = [uncreated.id]
         relaunched.refresh(continueWork: true, recreate: true)
@@ -52,7 +174,7 @@ final class FocusTests: XCTestCase {
                                        minute: 882, available: true), file: "moon-\(index)-\(name).jpg")
             }
             var review = Review(catalog: Catalog(items: items, title: "Moonrise"), audio: false)
-            let start = try await phone.api.job(review.id, body: review.create)
+            let start = try await phone.api.allowing(phone.budget).job(review.id, body: review.create)
             try review.accept(start, mode: .live)
             try disk.save([review])
             var previous = phone

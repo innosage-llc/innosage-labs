@@ -187,6 +187,7 @@ struct ReviewScreen: View {
     @State private var retryRevision: Int?
     @State private var finishRevision: Int?
     @State private var enabling = false
+    @State private var enableAfterDismissal = false
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var size
 
@@ -226,12 +227,25 @@ struct ReviewScreen: View {
                         }
                     }
 
-                } else if app.busy {
-                    ProgressView("Connecting to your server…").padding()
                 } else {
-                    Text("The review was interrupted before the server replied. Check for the existing review first.")
-                    Primary("Check & continue", "arrow.clockwise", "retryCreate") {
-                        app.refresh(continueWork: true, recreate: true)
+                    if app.busy {
+                        ProgressView("Connecting to your server…").padding()
+                    } else {
+                        Text("The review was interrupted before the server replied. Check for the existing review first.")
+                    }
+                    if review.approvedAudio {
+                        Button("Turn off audio before continuing") { app.withdrawBeforeCreation() }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("withdrawUnconfirmed")
+                    } else if review.withdrawalPending {
+                        Label("Audio off on this phone", systemImage: "speaker.slash")
+                    }
+                    if app.busy {
+                        Button("Pause transfer", systemImage: "pause") { app.pause() }.frame(minHeight: 44)
+                    } else {
+                        Primary("Check & continue", "arrow.clockwise", "retryCreate") {
+                            app.refresh(continueWork: true, recreate: true)
+                        }
                     }
                 }
                 Button("Refresh from server", systemImage: "arrow.clockwise") { app.refresh() }
@@ -282,7 +296,15 @@ struct ReviewScreen: View {
                 .padding(.horizontal, 14).padding(.vertical, 5).background(.regularMaterial)
             }
         }
-        .sheet(isPresented: $showAudit) {
+        .sheet(isPresented: $showAudit, onDismiss: {
+            // Live opt-in may need the current AI disclosure. Let the audit
+            // sheet close before presenting that separate decision.
+            guard enableAfterDismissal else { return }
+            enableAfterDismissal = false
+            if app.sceneActive && app.selected?.id == review.id {
+                app.act(Action(action: "audio", enabled: true))
+            }
+        }) {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -296,8 +318,14 @@ struct ReviewScreen: View {
                 }
                 .confirmationDialog("Send up to six seconds of audio per request to your Mac?", isPresented: $enabling,
                                     titleVisibility: .visible) {
-                    Button("Allow audio") { app.act(Action(action: "audio", enabled: true)) }
-                        .accessibilityIdentifier("allowAudio")
+                    Button("Allow audio") {
+                        if review.job?.mode == .live {
+                            enableAfterDismissal = true
+                            showAudit = false
+                        } else {
+                            app.act(Action(action: "audio", enabled: true))
+                        }
+                    }.accessibilityIdentifier("allowAudio")
                 }
             }
         }

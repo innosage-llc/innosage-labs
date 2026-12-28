@@ -53,6 +53,11 @@ class Limits:
     job: int
     total: int
 
+    @property
+    def consent(self):
+        # Protocol capability bound to the displayed terms, not a credential.
+        return f"openai-luna-medium-1/{self.job}/{self.total}/{HOLD // CENT}"
+
     def __post_init__(self):
         if not (type(self.job) is type(self.total) is int and
                 HOLD // CENT <= self.job <= self.total <= 1_000_000):
@@ -252,7 +257,7 @@ class Ledger:
                             ((*key, req["id"], i, data) for i, data in enumerate(parts)))
         job.accepted(req, length, self.clock(), body.get("timesMs"))
 
-    def request(self, owner, operation, job_id, body):
+    def request(self, owner, operation, job_id, body, *, consent=None):
         self.sweep()
         with self.lock, self.db:
             self.authorize(owner)
@@ -263,6 +268,14 @@ class Ledger:
             if operation == "revoke":
                 self.db.execute("DELETE FROM devices WHERE owner=?", (owner,))
                 return {"revoked": True}
+            # Both halves are independently upgradable. Preserve old clients'
+            # read and safety controls, but require the current terms on every
+            # live transfer or work command, including already persisted jobs.
+            action = body.get("action") if operation == "action" and isinstance(body, dict) else None
+            safe = action in ("cancel", "finish", "lock", "unlock", "keep", "exclude", "replace") or (
+                action == "audio" and body.get("enabled") is False)
+            if self.mode == "live" and operation in ("create", "evidence", "action") and not safe:
+                require(self.limits is not None and consent == self.limits.consent, 403)
             if operation == "create":
                 return self._create(owner, body)
             key = (owner, job_id)
@@ -284,8 +297,7 @@ class Ledger:
                 self._accept(key, job, body)
             elif operation == "action":
                 audio_ids = [r["id"] for r in job.work["plan"] if r["kind"] == "audio"]
-                if isinstance(body, dict) and body.get("action") in (
-                        "retry", "resume", "compare", "available", "reassess"):
+                if action in ("retry", "resume", "compare", "available", "reassess"):
                     require(self._funded(job), 429)
                 job.action(body)
                 if not job.view["audio"]:
@@ -297,6 +309,7 @@ class Ledger:
                 if self.mode == "fixture":
                     job.finish(None, self._params(key, job))
                 elif not job.work.get("targets") or job.supports_followup(self._params(key, job)):
+                    require(not safe and self.limits is not None and consent == self.limits.consent, 403)
                     job.prepare()
                     if job.work["current"]:
                         self._reserve(job)

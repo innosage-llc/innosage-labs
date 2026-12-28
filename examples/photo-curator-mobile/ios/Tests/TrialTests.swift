@@ -17,8 +17,15 @@ final class TrialTests: XCTestCase {
         for host in ["8.8.8.8", "review.local", "172.32.0.1", "192.168.01.3", "10.2", "[::1]"] {
             XCTAssertThrowsError(try code(host).check(now: now))
         }
-        for ttl in [0, -5, 301, 86400] {
-            XCTAssertThrowsError(try code("10.0.0.1", ttl: ttl).check(now: now))
+        for offset in [-90, -60, -1, 0, 1, 60, 90] {
+            let code = code("10.0.0.1", ttl: 300)
+            XCTAssertNoThrow(try code.check(now: now + offset))
+            XCTAssertNoThrow(try code.check(now: now + 299 + offset))
+        }
+        for ttl in [-90, -86400, 391, 86400] {
+            XCTAssertThrowsError(try code("10.0.0.1", ttl: ttl).check(now: now)) { error in
+                XCTAssertEqual(error.localizedDescription, (ttl < 0 ? Failure.expired : Failure.clock).localizedDescription)
+            }
         }
     }
 
@@ -72,6 +79,22 @@ final class TrialTests: XCTestCase {
         XCTAssertTrue(app.reviews.isEmpty)
     }
 
+    @MainActor func testNoNewReviewBelowTheHold() throws {
+        let endpoint = Endpoint(origin: "https://127.0.0.1:8743", pin: String(repeating: "a", count: 64), mode: .live)
+        let phone = Connection(endpoint: endpoint, token: "synthetic", scope: UUID(),
+                               budget: Budget(jobCents: 100, totalCents: 500, remainingCents: 53, holdCents: 54))
+        let app = Curator(readConnection: { phone })
+        let item = LocalItem(asset: Asset(id: "a001", kind: .photo, durationMs: 0, day: 0,
+                                          minute: 80, available: true))
+        try app.present(Catalog(items: [item], title: "Weekend"))
+        app.start(audio: false, allowAI: true)
+        XCTAssertNil(app.task)
+        app.pause()
+        XCTAssertEqual(app.sheet, .approve)
+        XCTAssertEqual(app.offer?.items.count, 1)
+        XCTAssertTrue(app.reviews.isEmpty && app.path.isEmpty)
+    }
+
     func testPermissionRecoveryGuidance() {
         XCTAssertEqual(Access.camera(.denied), .blocked)
         XCTAssertEqual(Access.camera(.restricted), .blocked)
@@ -86,6 +109,23 @@ final class TrialTests: XCTestCase {
 }
 
 #if targetEnvironment(simulator)
+final class InterruptedPairingTests: XCTestCase {
+    func testSeedInterruptedSelection() async throws {
+        guard Fixture.isProvisioned, try Keychain.read() == nil else { throw Failure.unsafe }
+        let file = Fixture.root.appending(path: "interrupted.json")
+        let scan = try Wire.decode(Scan.self, Data(contentsOf: file))
+        try FileManager.default.removeItem(at: file)
+        guard scan.mode == .live, try scan.endpoint.checkedURL().host == "127.0.0.1" else {
+            throw Failure.unsafe
+        }
+        let phone = try await Connection.pair(scan)
+        let source = try Fixture.load().items[0]
+        let saved = Review(catalog: Catalog(items: [source], title: "Sunny Park"), audio: true)
+        try LibraryStore(scope: phone.scope).save([saved])
+        try Keychain.save(phone)
+    }
+}
+
 final class ConsentPairingTests: XCTestCase {
     // Pair only to the harness-owned stub. The app's sample scanner must
     // continue to reject every live-mode QR, even in a debug build.

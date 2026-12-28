@@ -156,9 +156,15 @@ iOS encoder and these same offline responses. Neither establishes live agent
 behavior. See the [reviewer guide](backend/REVIEWER.md#what-a-citation-establishes).
 
 On each disposable simulator the control services use loopback and synthetic
-samples. One omits budget support to represent a previous installation.
-Another holds the last available reservation while the phone withdraws
-audio and cancels a second review. Reopening a live selection or changing
+samples. Check fresh and saved connections to an old host with only v1 limits.
+The matching HTTPS suite sends legacy commands to a current Mac.
+A separate control holds the last reservation while the phone withdraws
+audio and cancels a second review. Exercise loss of a create before delivery,
+loss of its reply, duplicate acknowledgements and a late audio-enabled reply.
+On both phones reopen the unconfirmed selection, keep audio off, relaunch
+and finish without audio. Verify the next selection cannot start with
+53 cents left against a 54-cent hold. Race a second job against the final
+balance check and verify that a refused create has no local or host record. Reopening a live selection or changing
 its limits must stop new work until the user approves the current terms.
 Read-only refresh, local sharing and withdrawal stay available. Check both
 the ordinary permission sheet and the largest accessibility text captures

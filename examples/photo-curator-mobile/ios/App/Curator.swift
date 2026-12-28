@@ -13,6 +13,11 @@ import AVKit
     private(set) var reviews = [Review]()
     private(set) var offer: Catalog?
     private(set) var returningID: String?
+    private(set) var offerWarning: String?
+    private(set) var offerRevision = UUID()
+    var blockedByBalance: Bool {
+        connection?.endpoint.mode == .live && connection?.budget?.canBegin == false
+    }
     // Neither a stored review nor the pairing's cached limits grant AI access.
     // A cold launch or a material change in terms requires a new decision.
     private var grants = [String: Budget]()
@@ -25,6 +30,8 @@ import AVKit
     private var store: LibraryStore?
     private(set) var task: Task<Void, Never>?
     typealias JobRequest = @MainActor (API, String, Action?) async throws -> Job
+    typealias CreateRequest = @MainActor (API, Create) async throws -> Job
+    private let createJob: CreateRequest
     private let requestJob: JobRequest
     private let readConnection: () throws -> Connection?
     private var operation = UUID()
@@ -35,6 +42,7 @@ import AVKit
             if oldValue == .approve && sheet != .approve {
                 offer = nil
                 returningID = nil
+                offerWarning = nil
             }
         }
     }
@@ -48,12 +56,14 @@ import AVKit
     var selected: Review? { reviews.first { $0.id == path.first } }
 
     init(readConnection: @escaping () throws -> Connection? = Keychain.read,
+         createJob: @escaping CreateRequest = { api, body in try await api.job(body.id, body: body) },
          requestJob: @escaping JobRequest = { api, id, action in
              if let action { return try await api.job(id, route: "/action", body: action) }
              return try await api.job(id)
          }) {
         self.readConnection = readConnection
         self.requestJob = requestJob
+        self.createJob = createJob
         Temporary.clear()
         restore()
     }
@@ -250,10 +260,11 @@ import AVKit
         try Task.checkCancellation()
         guard phone.endpoint.mode == .live else { return true }
         let terms = try await currentBudget(phone)
-        if grants[review.id]?.sameLimits(as: terms) == true { return true }
+        if grants[review.id]?.sameLimits(as: terms) == true, terms.canBegin { return true }
         grants[review.id] = nil
-        guard selected?.id == review.id, !review.withdrawalPending else { return false }
+        guard selected?.id == review.id, review.job == nil || !review.withdrawalPending else { return false }
         returningID = review.id
+        offerRevision = UUID()
         offer = review.catalog
         sheet = .approve
         return false
@@ -268,30 +279,83 @@ import AVKit
             try budget.validate()
         }
         returningID = nil
+        offerRevision = UUID()
         offer = catalog
         sheet = .approve
     }
 
+    func refreshOffer() {
+        guard sheet == .approve, let connection, connection.endpoint.mode == .live else { return }
+        perform {
+            _ = try await self.currentBudget(connection)
+            self.offerRevision = UUID()
+            self.offerWarning = nil
+        }
+    }
+
+    // A create acknowledgement might be late. Keep the old setting solely
+    // for snapshot validation and make the local opt-out durable immediately.
+    func withdrawBeforeCreation() {
+        guard var current = selected, current.job == nil, current.approvedAudio,
+              !busy || active == current.id else { return }
+        if busy { pause() }
+        current.audioChange = false
+        do { try record(current) } catch { notice = Failure.storage.localizedDescription }
+    }
+
+    private func create(_ review: Review, _ phone: Connection) async throws -> Job? {
+        var body = review.create
+        body.audio = review.approvedAudio
+        do {
+            return try await createJob(phone.api.allowing(grants[review.id]), body)
+        } catch {
+            try Task.checkCancellation()
+            grants[review.id] = nil
+            // Only an explicit refusal of *creation* rules out a host record.
+            // On a lost response retain the ID and reconcile by GET first.
+            guard case let Failure.http(code) = error, [403, 404, 429].contains(code) else { throw error }
+            try save(reviews.filter { $0.id != review.id })
+            path = []
+            try present(review.catalog)
+            offerWarning = Failure.http(code).localizedDescription
+            if phone.endpoint.mode == .live { _ = try await currentBudget(phone) }
+            return nil
+        }
+    }
+
     func start(audio: Bool, allowAI: Bool) {
-        guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy,
+        guard sceneActive, sheet == .approve, let catalog = offer, let connection, !busy, !blockedByBalance,
               connection.endpoint.mode == .fixture || (allowAI && connection.budget != nil) else { return }
         // Restoring permission never replays the interrupted command. In
         // particular a different crop, retry or comparison needs its own tap.
         if let returningID {
-            guard let current = selected, current.id == returningID, !current.withdrawalPending,
-                  let budget = connection.budget, audio == current.approvedAudio else { return }
+            guard let current = selected, current.id == returningID, let budget = connection.budget else { return }
+            if current.job == nil, current.approvedAudio, !audio {
+                withdrawBeforeCreation()
+                guard selected?.withdrawalPending == true else { return }
+            } else {
+                guard current.job == nil || !current.withdrawalPending, audio == current.approvedAudio else { return }
+            }
             grants[returningID] = budget
             sheet = nil
             return
         }
-        sheet = nil
         let review = Review(catalog: catalog, audio: audio)
-        if connection.endpoint.mode == .live { grants[review.id] = connection.budget }
+        let revision = offerRevision
         perform(review.id) {
+            if connection.endpoint.mode == .live {
+                let terms = try await self.currentBudget(connection)
+                guard self.sheet == .approve, self.offerRevision == revision else { return }
+                guard connection.budget?.sameLimits(as: terms) == true, terms.canBegin else {
+                    self.offerRevision = UUID()
+                    return
+                }
+                self.grants[review.id] = terms
+            }
+            self.sheet = nil
             try self.record(review)
             self.path = [review.id]
-            guard try await self.authorized(review, connection) else { return }
-            let next = try await connection.api.job(review.id, body: review.create)
+            guard let next = try await self.create(review, connection) else { return }
             try await self.drive(review, next: next, connection: connection)
         }
     }
@@ -309,13 +373,17 @@ import AVKit
             let snapshot: Job
             do {
                 snapshot = try await self.requestJob(connection.api, review.id, nil)
-            } catch Failure.http(404) where continueWork && recreate && review.job == nil && !review.withdrawalPending {
-                guard try await self.authorized(review, connection) else { return }
-                snapshot = try await connection.api.job(review.id, body: review.create)
+            } catch Failure.http(404) where review.job == nil {
+                // A missing first acknowledgement is expected on open. Only
+                // Check & continue may create the review under the original ID.
+                guard continueWork && recreate else { return }
+                guard try await self.authorized(review, connection),
+                      let created = try await self.create(review, connection) else { return }
+                snapshot = created
             }
             try current.accept(snapshot, mode: connection.endpoint.mode)
             try self.record(current)
-            let mayCreate = recreate && review.job == nil && !review.withdrawalPending
+            let mayCreate = recreate && review.job == nil
             if continueWork && (review.canContinue || mayCreate) && current.canContinue {
                 guard try await self.authorized(current, connection) else { return }
                 try await self.drive(current, next: snapshot, connection: connection)
@@ -344,7 +412,7 @@ import AVKit
             if action.action == "audio", action.enabled == latest.audio { return }
             try command.checkRevision(latest.revision)
             guard current.permits(command) else { throw Failure.http(409) }
-            if command.startsWork {
+            if command.needsConsent {
                 guard try await self.authorized(current, connection) else { return }
             }
             if action.action == "available", let key = action.asset, let item = current.catalog[key] {
@@ -358,7 +426,8 @@ import AVKit
                 current.audioChange = true
                 try self.record(current)
             }
-            let next = try await self.requestJob(connection.api, review.id, command)
+            let api = command.needsConsent ? try connection.api.allowing(self.grants[review.id]) : connection.api
+            let next = try await self.requestJob(api, review.id, command)
             if command.startsWork {
                 try await self.drive(current, next: next, connection: connection)
             } else {
@@ -420,8 +489,9 @@ import AVKit
                 let bytes = payload.reduce(0) { $0 + $1.count }
                 review.inFlight = Receipt(request: observed, bytes: bytes)
                 try record(review)
-                snapshot = try await connection.api.job(review.id, route: "/evidence",
-                                                         body: Upload(observed: observed, data: payload))
+                let api = try connection.api.allowing(grants[review.id])
+                snapshot = try await api.job(review.id, route: "/evidence",
+                                             body: Upload(observed: observed, data: payload))
             default: return
             }
         }

@@ -12,7 +12,7 @@ python ios/verify.py --demo --device large
 
 The launcher creates a disposable Simulator and a temporary HTTPS fixture service on loopback. It copies only generated Sunny Park assets and a private, single-use pairing file into that simulator. Keep the terminal open during the walkthrough. If the pairing code expires, exit and start the demo again. Press Return in the terminal to stop the service and dispose of the simulator.
 
-1. Tap **Use simulator code** and verify **Offline replay**, then **Pair with server**. This uses the same scan validation, certificate pin and pairing call as the camera.
+1. Tap **Use simulator code** and verify **Offline replay**, then **Pair with Mac**. This uses the same scan validation, certificate pin and pairing call as the camera.
 2. Tap **Curate Last Weekend** and **Allow & start**. Leave audio off for the default run. No provider call is made. This replay illustrates choices scripted by the server.
 3. Open an event and inspect its scenes. Return to all events, open **Similar** and tap the portrait. Choose **Replace with a002** and confirm. Reopen the saved review after quitting the app. The replacement is locked. Unlock a choice explicitly if you want it reconsidered.
 4. Choose **Time → Videos**. Tap a highlight or a frame in its strip to play it locally. Check **Sound & transfer** for evidence, audio and usage.

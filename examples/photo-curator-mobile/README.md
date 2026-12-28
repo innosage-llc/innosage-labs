@@ -49,7 +49,7 @@ Keep the terminal open. If Xcode opens Device Hub, select the booted
 **Weekend-large** device. No camera, personal library or API key is needed.
 
 1. Tap **Use simulator code**, check the address and **Offline replay**, and
-   tap **Pair with server**. The one-use code expires in five minutes.
+   tap **Pair with Mac**. The one-use code expires in five minutes.
 2. Start the weekend with audio off. Watch the analysis reach **11 / 11**.
    Open the first event to browse its scenes. Return to all events, then
    use **Similar** to compare the portrait with its alternatives.

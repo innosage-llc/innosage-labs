@@ -3,7 +3,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import signal
 import socket
 import socketserver
 import stat
@@ -104,11 +103,7 @@ def main():
         os.environ["OPENAI_API_KEY"] = credential(config["service"], config["account"])
     with Service(Path.cwd(), config["host"], config["port"], mode, limits=limits,
                  network=config["network"]) as server, Control(server, SOCKET):
-        signal.signal(signal.SIGTERM, signal.default_int_handler)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+        server.run_until_stopped()
 
 
 if __name__ == "__main__":

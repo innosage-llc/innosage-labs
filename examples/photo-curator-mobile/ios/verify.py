@@ -219,12 +219,13 @@ def tests(args, size, scratch, evidence, dd):
             # Only this internally started stub may exercise the live protocol.
             # Never accept an external live QR for the journey.
             stage_code(internal, fixture(), "focus-pair.json", scripted=True)
-            for name in ("hold.json", "legacy.json"):
+            for name in ("hold.json", "legacy.json", "legacy-fresh.json"):
                 stage_code(focus / name, fixture(), name, scripted=True)
             for image in (focus / "prints").glob("*/*.jpg"):
                 shutil.copyfile(image, fixture() / f"moon-{image.parent.name}-{image.name}")
             _, units = suite("WeekendTests", "-only-testing:WeekendTests", "-skip-testing:WeekendTests/RevocationTests",
-                             "-skip-testing:WeekendTests/ConsentPairingTests")
+                             "-skip-testing:WeekendTests/ConsentPairingTests",
+                             "-skip-testing:WeekendTests/InterruptedPairingTests")
         run(*SIM, "privacy", udid, "revoke", "photos", BUNDLE)
         consent = scratch / "consent"
         consent.mkdir()
@@ -243,6 +244,14 @@ def tests(args, size, scratch, evidence, dd):
                 bundle, declined = suite("Consent", "-only-testing:WeekendJourney/JourneyTests/testDeclineScriptedAI")
                 screenshots(bundle, consent, evidence, ("17-recipient", "18-limit"))
         if not args.unit_only:
+            recovery = scratch / "recovery"
+            recovery.mkdir()
+            with service(None, recovery, focus=True, controls=True):
+                stage_code(recovery / "interrupted.json", fixture(), "interrupted.json", scripted=True)
+                _, prepared = suite("Interrupted", "-only-testing:WeekendTests/InterruptedPairingTests")
+                counts["unitTests"] += prepared
+                bundle, recovered = suite("Recovery", "-only-testing:WeekendJourney/JourneyTests/testRecovery")
+                screenshots(bundle, recovery, evidence, ("25-interrupted", "26-opt-out", "27-balance"))
             setup = scratch / "setup"
             setup.mkdir()
             run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
@@ -256,7 +265,7 @@ def tests(args, size, scratch, evidence, dd):
             with service(args.qr_file, scratch) as qr:
                 stage_code(qr, fixture())
                 bundle, weekend = suite("WeekendJourney", "-only-testing:WeekendJourney/JourneyTests/testWeekend")
-                counts["journeyTests"] = accessible + declined + pairing + weekend
+                counts["journeyTests"] = accessible + declined + recovered + pairing + weekend
                 screenshots(bundle, scratch, evidence)
                 receipt = json.loads((fixture() / "receipt.json").read_bytes())
                 if (receipt["destination"] != "127.0.0.1" or receipt["originals"] or receipt["pinFailures"]

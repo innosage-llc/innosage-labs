@@ -5,19 +5,31 @@ struct Delivery: View {
     @State private var share = false
     @State private var favorite = false
 
+    private func selected(_ item: LocalItem) -> some View {
+        Label("\(item.asset.kind.label) · \(item.asset.time) · \(item.id)", systemImage: item.asset.kind.icon)
+            .font(.subheadline)
+    }
+
     var body: some View {
         if let review = app.selected, review.job != nil {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("\(app.exportPicks.count) selected").font(.title2.bold())
-                    ForEach(app.exportPicks) { pick in
-                        if let item = review.catalog[pick.asset] {
-                            Label("\(item.asset.kind.label) · \(item.asset.time) · \(item.id)", systemImage: item.asset.kind.icon)
-                                .font(.subheadline)
-                        }
+                    let items = app.exportPicks.compactMap { review.catalog[$0.asset] }
+                    if items.count == 1, let item = items.first {
+                        selected(item)
+                    } else if items.count > 1 {
+                        DisclosureGroup("Review selected items") {
+                            ForEach(items) { item in selected(item) }
+                        }.accessibilityIdentifier("selectedItems")
                     }
-                    Text("Video picks use the highlighted range. Live Photos include the still and its paired movie. Some destinations show them separately.")
-                        .foregroundStyle(.secondary)
+                    if items.contains(where: { $0.asset.kind == .video }) {
+                        Text("Video picks use the highlighted range.").foregroundStyle(.secondary)
+                    }
+                    if items.contains(where: { $0.asset.kind == .live }) {
+                        Text("Live Photos include the still and its paired movie. Some destinations show them separately.")
+                            .foregroundStyle(.secondary)
+                    }
                     if !app.exportPicks.isEmpty {
                         Primary("Share local media", "square.and.arrow.up", "sharePicks") { share = true }
                         if !review.catalog.isFixture {
