@@ -20,6 +20,8 @@ final class FocusTests: XCTestCase {
             try await Task.sleep(for: .seconds(20))
             throw Failure.disconnected
         })
+        paused.refreshService()
+        await paused.task?.value
         try paused.present(selection)
         paused.start(audio: true, allowAI: true)
         let running = paused.task
@@ -39,6 +41,8 @@ final class FocusTests: XCTestCase {
             XCTAssertTrue(request.audio)
             throw Failure.disconnected
         })
+        interrupted.refreshService()
+        await interrupted.task?.value
         try interrupted.present(selection)
         interrupted.start(audio: true, allowAI: true)
         await interrupted.task?.value
@@ -145,7 +149,13 @@ final class FocusTests: XCTestCase {
         // The cached limit changed while the permission sheet was open.
         var old = phone
         old.budget = Budget(jobCents: 60, totalCents: 80, remainingCents: 75, holdCents: 54)
-        let stale = Curator(readConnection: { old })
+        var first = true
+        let stale = Curator(readConnection: { old }, requestBudget: { api in
+            if first { first = false; return try XCTUnwrap(old.budget) }
+            return try await api.budget()
+        })
+        stale.refreshService()
+        await stale.task?.value
         try stale.present(Catalog(items: [try Fixture.load().items[0]], title: "Changed limits"))
         stale.start(audio: false, allowAI: true)
         await stale.task?.value

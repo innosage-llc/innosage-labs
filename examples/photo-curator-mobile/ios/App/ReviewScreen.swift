@@ -316,7 +316,7 @@ struct ReviewScreen: View {
                 .toolbar {
                     Button("Done") { showAudit = false }.accessibilityIdentifier("closeSound")
                 }
-                .confirmationDialog("Send up to six seconds of audio per request to your Mac?", isPresented: $enabling,
+                .confirmationDialog("Send up to six seconds of audio per request to your selected server?", isPresented: $enabling,
                                     titleVisibility: .visible) {
                     Button("Allow audio") {
                         if review.job?.mode == .live {
@@ -494,7 +494,7 @@ struct ReviewScreen: View {
         Text("Estimated cost · \(job.usage.usd.formatted(.currency(code: "USD").precision(.fractionLength(2...6))))")
         AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
             if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
-        }), identifier: "audioConsent")
+        }), identifier: "audioConsent", recipient: app.connection?.endpoint.destination ?? "your server")
         .disabled(review.withdrawalPending || (!review.approvedAudio && (app.busy || job.status == .reviewing)))
         Text(review.withdrawalPending ? "Waiting for the server to confirm audio is off." :
                 "Turning audio off stops new requests. It can’t recall previously processed sound.")

@@ -103,7 +103,7 @@ class Service(socketserver.ThreadingTCPServer):
     daemon_threads = False
 
     def __init__(self, state, host, port, mode="fixture", *, clock=time.time, reviewer=None,
-                 limits=None, network=None):
+                 limits=None, network=None, credentials=None):
         address = ipaddress.IPv4Address(host)
         if not any(address in net for net in HOSTS) or mode not in PROVIDERS:
             raise ValueError("a local unicast address and supported mode are required")
@@ -111,6 +111,12 @@ class Service(socketserver.ThreadingTCPServer):
         if self.network and (address not in self.network or not any(
                 self.network.subnet_of(net) for net in HOSTS)):
             raise ValueError("invalid private subnet")
+        if credentials is not None:
+            if mode != "live" or not isinstance(limits, Limits) or reviewer is not None:
+                raise ValueError("Credential manager requires live limits and exclusive reviewer")
+            if Path(state).absolute() != credentials.state:
+                raise ValueError("Credential state must match worker state")
+            reviewer = credentials.review
         if mode == "live" and reviewer is None:
             if not isinstance(limits, Limits):
                 raise ValueError("live mode requires explicit limits")
@@ -130,12 +136,14 @@ class Service(socketserver.ThreadingTCPServer):
         self.state = state.resolve()
         try:
             self.resources.enter_context(private_state(state))
+            if credentials is not None:
+                credentials.reload()
             # A bad first bind must not pin state to an unusable address.
             super().__init__((str(address), port), Handler)
             self.context, self.pin = identity(state, address)
             self.authority = f"{address}:{self.server_address[1]}"
             self.origin = "https://" + self.authority
-            self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer, limits)
+            self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer, limits, credentials)
             self.resources.callback(self.ledger.close)
         except BaseException:
             if hasattr(self, "socket"):
@@ -300,6 +308,14 @@ class Handler(BaseHTTPRequestHandler):
         owner = digest(auth[0][7:])
         ledger = self.server.ledger
         ledger.check(owner)
+        service_operation = {
+            ("GET", "/v3/service"): "service",
+            ("POST", "/v3/credentials"): "set_key",
+            ("DELETE", "/v3/credentials"): "delete_key",
+            ("POST", "/v3/funding"): "restore_funding",
+        }.get((self.command, self.path))
+        if service_operation:
+            return ledger.request(owner, service_operation, None, self._body())
         current = self.path.startswith("/v2/")
         require(not current or self.server.mode == "live", 404)
         proofs = self.headers.get_all("X-Curator-Consent", [])
@@ -308,6 +324,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.path in ("/v1/jobs", "/v2/jobs") or self.path.endswith("/evidence")):
             # Refuse incompatible media uploads before parsing their payload.
             require(ledger.limits is not None and consent == ledger.limits.consent, 403)
+            if ledger.credentials is not None:
+                require(ledger.credentials.status()["ready"], 403)
         if self.command == "GET" and self.path in ("/v1/budget", "/v2/budget"):
             return ledger.request(owner, "budget", None, self._body())
         if self.command == "DELETE" and self.path == "/v1/device":
@@ -351,8 +369,11 @@ def main():
     parser.add_argument("--revoke-all", action="store_true", help="offline reset, erases all jobs")
     args = parser.parse_args()
     if args.revoke_all:
-        with private_state(args.state), closing(database(args.state)) as db, db:
-            db.execute("DELETE FROM devices")
+        with private_state(args.state):
+            if (args.state / "credentials.vault").exists():
+                parser.error("Credential-enabled hosts need authenticated credential and device revocation.")
+            with closing(database(args.state)) as db, db:
+                db.execute("DELETE FROM devices")
         return
     if not args.qr_file and not sys.stdout.isatty():
         parser.error("Use a private terminal or pass --qr-file.")

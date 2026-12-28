@@ -26,6 +26,41 @@ class Installation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 host.config("10.2.3.4/24", 8743, invalid)
 
+    def test_byok_only_requires_explicit_private_vault_reference_and_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            key = base / "synthetic-vault-key"
+            key.write_bytes(b"synthetic metadata test; never used as a credential")
+            key.chmod(0o600)
+            root = base / "state"
+            root.mkdir(mode=0o700)
+            policy = dict(vaultKeyFile=str(key), jobCents=110, totalCents=110)
+            with patch.object(host, "ROOT", root):
+                config = host.config("10.2.3.4/24", 8743, policy)
+                self.assertEqual(config["mode"], "live")
+                self.assertNotIn("service", config)
+                self.assertNotIn("account", config)
+                self.assertEqual(config["vaultKeyFile"], str(key))
+                # A managed hybrid needs both explicit references, never one partial field.
+                config = host.config("10.2.3.4/24", 8743, policy | {
+                    "service": "synthetic-reference", "account": "synthetic-reference"})
+                self.assertEqual(config["jobCents"], 110)
+                for bad in (policy | {"service": "partial"}, policy | {"key": "not-a-path"},
+                            policy | {"vaultKeyFile": "relative"}, policy | {"jobCents": 53}):
+                    with self.assertRaises(ValueError):
+                        host.config("10.2.3.4/24", 8743, bad)
+                link = base / "alias"
+                link.symlink_to(key)
+                with self.assertRaises(ValueError):
+                    host.config("10.2.3.4/24", 8743, policy | {"vaultKeyFile": str(link)})
+                inner = root / "forbidden"
+                inner.touch(mode=0o600)
+                with self.assertRaises(ValueError):
+                    host.config("10.2.3.4/24", 8743, policy | {"vaultKeyFile": str(inner)})
+                key.chmod(0o644)
+                with self.assertRaises(ValueError):
+                    host.config("10.2.3.4/24", 8743, policy)
+
     def test_update_rolls_back_only_this_job(self):
         with patch.object(host, "unload") as stop, patch.object(host, "load",
                 side_effect=[RuntimeError(), None]) as start:

@@ -1,11 +1,18 @@
 import Foundation
 
 enum Failure: Error, LocalizedError {
-    case insufficientFrames, missingBudget, clock
+    case insufficientFrames, missingBudget, clock, lostInvite
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
+    var ambiguousHostedResponse: Bool {
+        switch self {
+        case .http(503), .disconnected: true
+        default: false
+        }
+    }
     var errorDescription: String? {
         switch self {
+        case .lostInvite: "Couldn’t safely save the accepted invite. Ask the beta operator to revoke the lost connection and issue a new invite. No automatic retry."
         case .insufficientFrames: "The requested frames repeat or fall outside this clip. Cancel the review to stop and keep any verified picks."
         case .clock: "The code time doesn’t match this iPhone. Check Date & Time on both devices, then try again."
         case .missingBudget: "Update Photo Curator on your Mac to confirm permissions and limits. You can still share saved choices or cancel."
@@ -26,6 +33,7 @@ enum Failure: Error, LocalizedError {
         case .http(409): "This review changed. Refresh to see the latest choices."
         case .http(413), .http(422): "The server couldn’t use this preview. Check the source in Photos."
         case .http(429): "The Mac reached a review or budget limit. If another review is running, refresh when it finishes. Otherwise check usage on the Mac."
+        case .http(503): "The server is temporarily unavailable. The last request may have reached it. Check its status before trying again."
         case .http: "The server couldn’t finish the request. Refresh before retrying."
         }
     }
@@ -54,6 +62,16 @@ enum Wire {
         return true
     }
 
+    static func base64URL43(_ value: String) -> Bool {
+        value.utf8.count == 43 && opaque(value, limit: 43) && !value.contains(".")
+    }
+
+    static func ownKey(_ value: String) -> Bool {
+        guard value.hasPrefix("sk-") else { return false }
+        let body = String(value.dropFirst(3))
+        return body.utf8.count >= 8 && opaque(body, limit: 512) && !body.contains(".")
+    }
+
     static func opaque(_ s: String, limit: Int = 128) -> Bool {
         !s.isEmpty && s.utf8.count <= limit &&
             s.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
@@ -70,6 +88,30 @@ struct Endpoint: Codable, Equatable {
     let origin, pin: String
     let mode: Mode
 
+    static let reviewedHostedOrigin = "https://photo-curator-staging.innosage.co"
+    static var hostedOrigin: String? {
+        let value = Bundle.main.object(forInfoDictionaryKey: "PhotoCuratorHostedOrigin") as? String
+        return value == reviewedHostedOrigin ? value : nil
+    }
+    var hosted: Bool { pin.isEmpty }
+    var destination: String { hosted ? "InnoSage private beta" : "your Mac" }
+
+    static func inviteCode(_ input: String) throws -> String {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code: String
+        if value.hasPrefix("https://") {
+            guard let parts = URLComponents(string: value), parts.scheme == "https",
+                  parts.host == "photo-curator-staging.innosage.co", parts.port == nil,
+                  parts.user == nil, parts.password == nil, parts.fragment == nil,
+                  parts.percentEncodedPath == "/invite", parts.queryItems?.count == 1,
+                  parts.queryItems?.first?.name == "code", let found = parts.queryItems?.first?.value
+            else { throw Failure.unsafe }
+            code = found
+        } else { code = value }
+        guard Wire.base64URL43(code) else { throw Failure.unsafe }
+        return code
+    }
+
     private static func privateAddress(_ host: String) -> Bool {
         #if targetEnvironment(simulator)
         if host == "127.0.0.1" { return true }
@@ -81,6 +123,10 @@ struct Endpoint: Codable, Equatable {
     }
 
     func checkedURL() throws -> URL {
+        if hosted {
+            guard mode == .live, origin == Self.hostedOrigin, let url = URL(string: origin) else { throw Failure.unsafe }
+            return url
+        }
         guard origin.utf8.count <= 275,
               let url = URL(string: origin, encodingInvalidCharacters: false),
               url.scheme == "https", let host = url.host, let port = url.port, (1...65535).contains(port),
@@ -108,10 +154,36 @@ struct Scan: Codable {
         guard expires > now - 90 else { throw Failure.expired }
         guard expires <= now + 300 + 90 else { throw Failure.clock }
         guard v == 1, provider == mode.provider, Wire.opaque(challenge, limit: 256),
-              challenge.count >= 16 else { throw Failure.unsafe }
+              challenge.count >= 16, !pin.isEmpty else { throw Failure.unsafe }
         _ = try endpoint.checkedURL()
     }
 }
+
+enum Funding: String, Codable {
+    case trial, owner, byok, disabled
+    var label: String {
+        switch self {
+        case .trial: "InnoSage trial credits"
+        case .owner: "Server owner’s OpenAI project"
+        case .byok: "Your own OpenAI project"
+        case .disabled: "AI disabled"
+        }
+    }
+}
+struct ServiceStatus: Codable, Equatable {
+    let funding: Funding
+    let ready, supportsBYOK: Bool
+    let provider: String
+    func validate(hosted: Bool) throws {
+        guard provider == "OpenAI", !(funding == .disabled && ready),
+              !(funding == .byok && !supportsBYOK),
+              !(hosted && (funding == .owner || !supportsBYOK)), !(!hosted && funding == .trial)
+        else { throw Failure.unsafe }
+    }
+}
+struct Invite: Encodable { let code: String }
+struct Credential: Encodable { let key: String }
+struct FundingSelection: Encodable { let funding: Funding }
 
 struct Pair: Encodable { let origin, challenge: String }
 struct Paired: Codable { let token: String; let mode: Mode; let provider: String }

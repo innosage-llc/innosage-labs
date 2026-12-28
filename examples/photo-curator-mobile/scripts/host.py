@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,9 @@ DOMAIN = f"gui/{os.getuid()}"
 TARGET = DOMAIN + "/" + LABEL
 SOURCE = Path(__file__).resolve().parents[1]
 FILES = ("jobs.py", "storage.py", "server.py", "private.py", "protocol.py", "reviewer.py",
-         "comparison.py", "replay.py", "requirements.txt", "review_support/answer.py",
+         "comparison.py", "replay.py", "credentials.py", "requirements.txt", "review_support/answer.py",
          "review_support/transport.py", "review_support/evidence.py", "review_support/turn.py",
+         "review_support/linux_sandbox.py",
          "review_support/SKILL.md")
 
 
@@ -102,9 +104,29 @@ def config(address, port, policy=None):
     require(1024 <= port <= 65535)
     settings = dict(host=str(subnet.ip), network=str(subnet.network), port=port, mode="fixture")
     if policy is not None:
-        require(set(policy) == {"service", "account", "jobCents", "totalCents"})
-        require(all(type(policy[k]) is str and 1 <= len(policy[k]) <= 128 for k in ("service", "account")))
-        require(all(type(policy[k]) is int for k in ("jobCents", "totalCents")))
+        caps = {"jobCents", "totalCents"}
+        operator = {"service", "account"}
+        managed = {"vaultKeyFile"}
+        # No implicit credential, arbitrary policy fields or default paid mode.
+        require(type(policy) is dict and set(policy) in (
+            caps | operator, caps | managed, caps | managed | operator))
+        if operator <= policy.keys():
+            require(all(type(policy[k]) is str and 1 <= len(policy[k]) <= 128 for k in operator))
+        if "vaultKeyFile" in policy:
+            raw = policy["vaultKeyFile"]
+            require(type(raw) is str and 0 < len(raw) <= 2048 and all(c.isprintable() for c in raw))
+            vault = Path(raw)
+            require(vault.is_absolute() and vault.resolve() == vault
+                    and not vault.is_relative_to(ROOT) and not vault.is_relative_to(SOURCE))
+            # Only validate metadata here. CredentialManager reads this independently
+            # at approved activation, never during staging or policy inspection.
+            try:
+                info = vault.stat()
+            except OSError:
+                raise ValueError("Private vault key file required") from None
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                    and not info.st_mode & 0o077 and info.st_nlink == 1)
+        require(all(type(policy[k]) is int for k in caps))
         require(54 <= policy["jobCents"] <= policy["totalCents"] <= 1_000_000)
         settings.update(policy, mode="live")
     return settings
@@ -199,7 +221,7 @@ def main():
     parser.add_argument("--revision")
     parser.add_argument("--address", help="this Mac's private IPv4 address with actual LAN prefix")
     parser.add_argument("--port", type=int, default=8743)
-    parser.add_argument("--live-policy", type=Path, help="separately authorized Keychain references and limits")
+    parser.add_argument("--live-policy", type=Path, help="separately authorized key references, optional managed vault and limits")
     args = parser.parse_args()
     os.umask(0o077)
     require(sys.platform == "darwin" and os.getuid() != 0)

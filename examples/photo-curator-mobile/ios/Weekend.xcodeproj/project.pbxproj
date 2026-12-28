@@ -56,6 +56,7 @@
 			CURRENT_PROJECT_VERSION = 1;
 			MARKETING_VERSION = 0.1.0;
 			INFOPLIST_KEY_CFBundleDisplayName = "Photo Curator";
+			INFOPLIST_FILE = HostedConfig.plist;
 			INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 			INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 			INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Review the photos and videos you allow from dates you choose, and mark favorites only with permission.";
@@ -73,6 +74,7 @@
 			CURRENT_PROJECT_VERSION = 1;
 			MARKETING_VERSION = 0.1.0;
 			INFOPLIST_KEY_CFBundleDisplayName = "Photo Curator";
+			INFOPLIST_FILE = HostedConfig.plist;
 			INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 			INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 			INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Review the photos and videos you allow from dates you choose, and mark favorites only with permission.";

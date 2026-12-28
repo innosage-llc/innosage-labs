@@ -31,6 +31,69 @@ Extract the local IPA into private storage and inspect that exported .app, not t
 - Run `python -m scripts.release upload --proof "$PROOF" --ipa "$IPA" --app "$EXPORTED_APP" --export-options "$EXPORT_OPTIONS" --artwork "$APPROVED_PNG"`. Require the exact merged revision, clean green checks, healthy reviewed deployment, confirmed provider readiness, signed validation and an unused build number. Any missing approval, group ambiguity, inaccessible inventory or discrepancy stops the release.
 - After authorization, upload that same SHA-256 verified App Store IPA once with a supported Apple uploader (e.g. Transporter). Do not perform a second export or let a different archive be re-signed for upload. Keep the standard App Store Connect build separate from its private audience. Keep public submission and external testing off. Record the private upload receipt. On interruption, look up the exact app, version and build before deciding anything further. Never blindly upload again.
 - Wait for processing, resolve any required compliance gate with the owner and assign only to the checked manual group. Recheck the actual build and eligible tester list. For `available`, require the observed existing build, testing state, eligibility, availableTo and assignedGroups. Run the same command with `available` instead of `upload`. Neither a receipt nor processing establishes tester access or physical installation.
+### Hosted-first P0 is the only eligible beta for the current release
+
+The approved test is the real hosted-first service with an optional own-key or
+self-hosted route, **not** the earlier replay-only build. The release command
+now requires this evidence for upload, assignment, and availability. A
+development archive without the exact compiled
+`PhotoCuratorHostedOrigin=https://photo-curator-staging.innosage.co` remains
+useful for development, but cannot pass the TestFlight gate.
+
+- Keep the private, independently read-back deployment record for the exact
+  reviewed main revision/container digest, tester gateway instance,
+  workerBindingSHA256, exact slot-to-approved-account mapping and all verified
+  isolation, TLS, proxy privacy, Linux confinement, Standard provider pricing,
+  recovery/budget, and separation assertions. See HOSTED_TRIAL.md; deploying,
+  issuing invites and running the one paid synthetic review still require
+  their actual separate owner decisions.
+- Pass the original exact tester gateway `backend.hosted inventory` bytes,
+  the successful separate synthetic cohort receipt from
+  `fixtures.hosted_live_probe`, and a freshly verified current tester gateway
+  inventory file (no more than 15 minutes old) using
+  `--hosted-deployment`, `--hosted-inventory`, `--hosted-live-proof`, and
+  `--hosted-current-inventory` respectively. Additionally provide the exact
+  original synthetic inputs as `--hosted-synthetic-approval`,
+  `--hosted-synthetic-deployment`, `--hosted-synthetic-inventory`, and
+  `--hosted-synthetic-readback`. The historical approval is re-evaluated at
+  the actual recorded probe start, binding both slot label and alias, exact
+  invitation hash and source/config/inventory/receipt digests. Every file is
+  private (0600). The synthetic source/image digest must equal the deployed revision/image,
+  but its gateway instance and worker binding must differ. Positive measured
+  Luna Medium usage within $1.10, objective comparison criterion, human
+  replacement, export, unchanged synthetic originals, no audio/original
+  uploads, and verified job and pairing removal are required.
+- The approved and observed identity records bind hostedOrigin and the
+  SHA-256 of the three original deployment, inventory and synthetic receipt
+  files. Each stage additionally records hostedCurrentVerified,
+  hostedCurrentInventorySHA256 and the actual UTC hostedObservedAt, equal
+  to the current inventory command's own epoch-second `observedAt`. At later
+  stages supply `--prior-hosted-current-inventory` once per original preceding
+  stage alongside each `--prior-proof`, in the same order. The checker
+  reopens the original bytes at their historical observation times; each
+  stage must contain a new inventory. Every current inventory must contain
+  precisely the three distinct original unclaimed invitations, each with
+  more than 15 minutes of validity remaining, through verified availability.
+  Deliver invites only afterwards to the exact approved recipients under
+  separate delivery authorization. `hasRecordedRouteToken` is historical
+  route issuance, not proof of live worker registration. If an invite lacks
+  sufficient validity, a claim is uncertain, a deployment changes, or a
+  synthetic probe fails: STOP and obtain a
+  separately reviewed recovery decision. Apple may process longer than the
+  invitations' 24-hour TTL; if this happens after upload, preserve the
+  already accepted build/receipts/state and hold assignment. Review a narrowly
+  authorized expiry-only invitation-recovery chain without resetting worker
+  spend or blindly uploading again. Never reuse any synthetic invitation or slot for a
+  real tester, or count a simulator run as physical validation.
+- The upload and assignment action times must fall within 15 minutes of
+  both fresh Apple and hosted inventory readbacks. Record original proofs
+  and receipts; no substitutions or inferred claims. The checker validates
+  the supplied evidence offline; it cannot attest a live route, verify the
+  actual approver, prove invoice caps or automatically activate anything.
+
+See the invented examples in tests/test_hosted_release.py and the chained
+first-build test. Do not copy the fixture values into real records.
+
 ### First standard build for a named internal roster
 
 Only use this route when the owner explicitly approved both the target app's exact existing tester account IDs and the order **upload → observe processed but unassigned → assign manually**. App management access is not tester eligibility. Do not infer an identity from a display name, grant account roles, include an external group, or share a backend credential. The checker is offline: it verifies what was recorded, not who signed in or what Apple actually displayed.

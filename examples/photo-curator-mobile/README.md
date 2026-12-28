@@ -1,6 +1,6 @@
 # Photo Curator Mobile
 
-Pair an iPhone once with a Mac you control. Tap **Curate Last Weekend** and
+Choose the private InnoSage-hosted beta with a one-time invitation, or pair an iPhone once with a Mac you control. Tap **Curate Last Weekend** and
 **Allow & start**. Review up to nine photos and Live Photos plus video picks,
 compare a burst, change the winner and share from the phone. Check the
 reviewed count and missing items before deciding what to keep.
@@ -9,7 +9,7 @@ The [iPhone app](ios/) handles Photos access, local previews, playback and
 output. The [server](backend/) holds decisions and runs either a free
 synthetic replay or the [Photo Curator v2.1 review skill](backend/review_support/SKILL.md)
 through the official Codex SDK and private App Server. No InnoSage account,
-relay or hosting is required.
+relay or hosting is required for the self-hosted path. The invitation-only hosted path is subject to separate deployment and real-provider approval; it is not a public service. Optional BYOK is available on explicitly managed services.
 
 <p>
   <img src="walkthrough/01-review.png" width="30%" alt="Sunny Park with 11 items reviewed, eight photos and three videos">
@@ -22,6 +22,7 @@ locked after the app relaunches.*
 
 ## Private trial
 
+For the hosted-first real-beta scope and deployment gates, see [Hosted trial](HOSTED_TRIAL.md) and [hosted wire contract](contracts/HOSTED.md).
 For the self-hosted Mac login agent, read [Installation and recovery](TRIAL.md).
 For the iPhone journey, use the [first-run guide](TRIAL.md#on-the-iphone).
 The [release checklist](RELEASE.md) separates offline checks from actual signing,
@@ -106,7 +107,7 @@ reassessment still allows a decision based on previews alone.
 
 Use the same [v1 contract](contracts/README.md) for each deployment. Keep
 identities, tokens, databases, secrets and network boundaries independent.
-There is no consumer account login, automatic failover, hosted signup,
+There is no consumer account login, automatic failover, public hosted signup,
 public App Store listing or external testing in this example.
 
 ## What moves and what stays

@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS spend (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), micros INTEGER NOT NULL CHECK(micros>=0)
 );
 INSERT OR IGNORE INTO spend VALUES(1, 0);
+CREATE TABLE IF NOT EXISTS metering_hold (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1)
+);
+
 CREATE TABLE IF NOT EXISTS devices (
     owner TEXT PRIMARY KEY, scope TEXT NOT NULL
 );
@@ -92,15 +96,44 @@ def database(path):
 class Ledger:
     """Serialize state transitions, never a model call, under the database lock."""
 
-    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None):
+    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None, credentials=None):
         self.scope = origin + "/" + mode
         self.mode, self.provider = mode, provider
         self.clock, self.review = clock, reviewer
         self.limits = limits
+        self.credentials = credentials
         self.lock = threading.Lock()
+        if credentials is None and (path / "credentials.vault").exists():
+            raise ValueError("Credential-enabled state needs its configured vault")
+        if credentials is not None and credentials.path.exists() and not (path / "curator.sqlite").is_file():
+            raise ValueError("Credential state requires persistent spend ledger")
         self.db = database(path)
+        if credentials is None and self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_credentials'").fetchone():
+            self.db.close()
+            raise ValueError("Credential-enabled state needs its configured vault")
+        if credentials is not None:
+            try:
+                devices = self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+                if devices > 1:
+                    raise ValueError("Credential-enabled host requires one paired device")
+                with self.db:
+                    self.db.execute("CREATE TABLE IF NOT EXISTS managed_credentials "
+                                    "(singleton INTEGER PRIMARY KEY CHECK(singleton=1))")
+                    marker = self.db.execute("SELECT 1 FROM managed_credentials").fetchone()
+                    if bool(marker) != credentials.path.exists():
+                        raise ValueError("Credential/spend state mismatch; operator recovery required")
+                    if devices == 0 and credentials.funding == "byok":
+                        credentials.revoke()
+                    credentials.initialize()
+                    self.db.execute("INSERT OR IGNORE INTO managed_credentials VALUES(1)")
+            except BaseException:
+                self.db.close()
+                raise
         self.queue = queue.SimpleQueue()
         self.closing = False
+        self.dispatching = False
+        self.hosted_dispatch = False
         self.sweep(restart=True)
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -114,7 +147,7 @@ class Ledger:
 
     def register(self):
         with self.lock, self.db:
-            require(self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] < 16, 429)
+            require(self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] < (1 if self.credentials else 16), 429)
             token = secrets.token_urlsafe(32)
             self.db.execute("INSERT INTO devices VALUES (?,?)", (digest(token), self.scope))
             return dict(token=token, mode=self.mode, provider=self.provider)
@@ -127,9 +160,50 @@ class Ledger:
         with self.lock:
             self.authorize(owner)
 
+    def _metering_hold(self):
+        return bool(self.db.execute("SELECT 1 FROM metering_hold").fetchone())
+
+    def _raw_spent(self):
+        return self.db.execute("SELECT micros FROM spend WHERE singleton=1").fetchone()[0]
+
+    def _private_budget(self):
+        if self.limits is None:
+            raise ValueError("No live budget")
+        raw = self._raw_spent()
+        return dict(totalCents=self.limits.total, reservedOrSpentMicros=raw,
+                    meteringHold=self._metering_hold(), overCap=raw > self.limits.total * CENT)
+
+    def private_budget(self):
+        """Internal only: report unclipped accounting, including anomalies."""
+        with self.lock:
+            return self._private_budget()
+
+    def enable_hosted_dispatch(self):
+        """Called by hosted Worker before serving; self-host behavior unchanged."""
+        with self.lock, self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS hosted_dispatch "
+                            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1))")
+            if self.db.execute("SELECT 1 FROM hosted_dispatch").fetchone():
+                # Previous process exited without a known local settlement.
+                # Keep the marker and require explicit operator reconciliation.
+                self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
+            self.hosted_dispatch = True
+
+    def private_dispatch_state(self):
+        """Atomically observe budget and unsettled queued/in-flight work."""
+        with self.lock:
+            # Cancel/delete removes the current job, not the already running
+            # provider call. Keep the explicit in-process flag until settlement.
+            busy = self.dispatching or (self.hosted_dispatch and bool(
+                self.db.execute("SELECT 1 FROM hosted_dispatch").fetchone())) or any(
+                    json.loads(row[0])["current"] is not None
+                    for row in self.db.execute("SELECT work FROM jobs"))
+            return self._private_budget() | {"inFlight": busy}
+
     def _remaining(self):
-        spent, = self.db.execute("SELECT micros FROM spend WHERE singleton=1").fetchone()
-        return max(0, self.limits.total * CENT - spent)
+        if self._metering_hold():
+            return 0
+        return max(0, self.limits.total * CENT - self._raw_spent())
 
     def _funded(self, job):
         return self.limits is None or min(self._remaining(), self.limits.job * CENT
@@ -138,6 +212,8 @@ class Ledger:
     def _exhausted(self, key, job):
         if self._funded(job):
             return False
+        if self._metering_hold():
+            return True
         # Another job's in-flight reservation may be refunded. Never erase this
         # review's plan until that debit is final. Exclude our own previous
         # snapshot while committing the result of the current turn.
@@ -153,17 +229,28 @@ class Ledger:
             self.db.execute("UPDATE spend SET micros=micros+?", (HOLD,))
             job.work["micros"] = job.work.get("micros", 0) + HOLD
 
-    def _settle(self, job, result):
-        # Never refund an expired, interrupted, deleted or ambiguous attempt.
-        if self.limits is None or result is None:
-            return
-        try:
-            usd = check_usage(result)["usd"]
-            charge = int((Decimal(str(usd)) * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
-        except (Error, KeyError, ValueError, TypeError, OverflowError):
-            return
-        self.db.execute("UPDATE spend SET micros=micros+?", (charge - HOLD,))
-        job.work["micros"] += charge - HOLD
+    def _settle(self, job, result, anomaly=False):
+        # Late/invalidated attempts retain the reservation, but any known excess
+        # and safety anomaly must still be persisted to the tenant ledger.
+        if self.limits is None:
+            return False
+        charge = None
+        if result is not None:
+            try:
+                usage = check_usage(dict(usage=result["usage"], decisions=[], requests=[]))
+                charge = int((Decimal(str(usage["usd"])) * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
+                anomaly |= charge > HOLD or usage["input"] > 1_050_000 or usage["output"] > 8192
+            except (Error, KeyError, ValueError, TypeError, OverflowError):
+                # Explicit malformed metering is distinct from absent metering.
+                anomaly = True
+        if charge is not None:
+            delta = charge - HOLD if job is not None else max(0, charge - HOLD)
+            self.db.execute("UPDATE spend SET micros=micros+?", (delta,))
+            if job is not None:
+                job.work["micros"] += delta
+        if anomaly:
+            self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
+        return anomaly
 
     def _get(self, key):
         row = self.db.execute("SELECT snapshot, work FROM jobs WHERE owner=? AND id=?", key).fetchone()
@@ -265,7 +352,23 @@ class Ledger:
                 require(self.limits is not None, 404)
                 return dict(jobCents=self.limits.job, totalCents=self.limits.total,
                             remainingCents=self._remaining() // CENT, holdCents=HOLD // CENT)
+            if operation == "service":
+                if self.credentials is not None:
+                    return self.credentials.status()
+                require(self.mode == "live", 404)
+                return dict(funding="owner", ready=True, supportsBYOK=False, provider="OpenAI")
+            if operation in ("set_key", "restore_funding", "delete_key"):
+                require(self.credentials is not None, 404)
+                if operation == "delete_key":
+                    return self.credentials.revoke()
+                require(not self.db.execute("SELECT 1 FROM jobs LIMIT 1").fetchone(), 409)
+                fields(body, "key" if operation == "set_key" else "funding")
+                if operation == "set_key":
+                    return self.credentials.set_key(body["key"])
+                return self.credentials.restore(body["funding"])
             if operation == "revoke":
+                if self.credentials is not None:
+                    self.credentials.revoke()
                 self.db.execute("DELETE FROM devices WHERE owner=?", (owner,))
                 return {"revoked": True}
             # Both halves are independently upgradable. Preserve old clients'
@@ -276,6 +379,8 @@ class Ledger:
                 action == "audio" and body.get("enabled") is False)
             if self.mode == "live" and operation in ("create", "evidence", "action") and not safe:
                 require(self.limits is not None and consent == self.limits.consent, 403)
+                if self.credentials is not None:
+                    require(self.credentials.status()["ready"], 403)
             if operation == "create":
                 return self._create(owner, body)
             key = (owner, job_id)
@@ -330,7 +435,8 @@ class Ledger:
             self.authorize(key[0])
             current = self._active(key, correlation)
             require(current and not self.closing and current.view["status"] == "reviewing"
-                    and current.view["audio"] == audio and current.work["due"] > self.clock(), 409)
+                    and current.view["audio"] == audio and current.work["due"] > self.clock()
+                    and not self._metering_hold(), 409)
             yield
 
     def _dispatch(self, key, correlation):
@@ -339,8 +445,14 @@ class Ledger:
             job = self._active(key, correlation)
             if not job or self.closing:
                 return
+            if self._metering_hold():
+                with self.db:
+                    job.fail()
+                    self._save(key, job)
+                return
             params = self._params(key, job)
         unavailable = False
+        anomaly = False
         try:
             guard = partial(self._permission, key, correlation, job.view["audio"])
             result = self.review(**params, guard=guard)
@@ -350,6 +462,7 @@ class Ledger:
             # A rejected answer may still have consumed a measured provider turn.
             # Route its usage through the same validator as a successful answer.
             usage = getattr(exc, "usage", None)
+            anomaly = getattr(exc, "metering_hold", False) is True
             result = None if usage is None else dict(usage=usage, decisions=[], requests=[])
         del params
         self.sweep()
@@ -358,15 +471,26 @@ class Ledger:
             # consent changes and expiry invalidate an outstanding result.
             job = self._active(key, correlation)
             if not job:
+                self._settle(None, result, anomaly)
                 return
             if unavailable:
                 job.work["current"] = None
                 job.gap("OpenAI rejected GPT-6 Luna Medium or its settings. Check server access.")
-            elif result is None:
-                job.fail()
             else:
-                self._settle(job, result)
-                job.finish(result, self._params(key, job))
+                anomalous = self._settle(job, result, anomaly)
+                if result is None or anomalous:
+                    measured = False
+                    if result is not None:
+                        try:
+                            usage = check_usage(dict(usage=result["usage"], decisions=[], requests=[]))
+                            for k, v in usage.items():
+                                job.view["usage"][k] += v
+                            measured = True
+                        except (Error, KeyError, ValueError, TypeError, OverflowError):
+                            pass
+                    job.fail(measured)
+                else:
+                    job.finish(result, self._params(key, job))
             self._save(key, job)
 
     def _work(self):
@@ -374,12 +498,37 @@ class Ledger:
             item = self.queue.get()
             if item is None or self.closing:
                 return
+            with self.lock, self.db:
+                self.dispatching = True
+                if self.hosted_dispatch:
+                    if self._metering_hold():
+                        self.dispatching = False
+                        job = self._active(*item)
+                        if job:
+                            job.fail()
+                            self._save(item[0], job)
+                        continue
+                    # Commit this marker before any process/network work. A
+                    # crash cannot turn a pending provider attempt into an
+                    # apparently settled private budget.
+                    self.db.execute("INSERT INTO hosted_dispatch VALUES(1)")
+            settled = False
             try:
                 self._dispatch(*item)
+                settled = True
             except Exception:
                 # No exception details or request content in server logs.
                 with self.lock, self.db:
+                    if self.hosted_dispatch:
+                        self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
                     job = self._active(*item)
                     if job:
                         job.fail()
                         self._save(item[0], job)
+            finally:
+                with self.lock, self.db:
+                    if self.hosted_dispatch and settled:
+                        # _dispatch returned only after its transaction
+                        # committed actual usage or retained the reservation.
+                        self.db.execute("DELETE FROM hosted_dispatch")
+                    self.dispatching = False

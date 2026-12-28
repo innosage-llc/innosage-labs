@@ -39,8 +39,9 @@ class Compaction(TestCase):
 
         command = transport._command
 
-        def child(port):
-            return [*command(port)[:-1], str(Path(__file__).with_name("compact_turn.py").resolve())]
+        def child(port, root):
+            # Preserve the production sandbox and its per-process root.
+            return [*command(port, root)[:-1], str(Path(__file__).with_name("compact_turn.py").resolve())]
 
         with patch.object(transport, "_command", child), patch.object(transport, "_Responses", Handler):
             result = matched()

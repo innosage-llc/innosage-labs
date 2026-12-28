@@ -76,11 +76,13 @@ final class TrialTests: XCTestCase {
         XCTAssertNil(returning.task)
     }
 
-    @MainActor func testDeclineCannotStartAndUnavailableItemsStayLocal() throws {
+    @MainActor func testDeclineCannotStartAndUnavailableItemsStayLocal() async throws {
         let endpoint = Endpoint(origin: "https://10.0.0.1:8743", pin: String(repeating: "a", count: 64), mode: .live)
         let phone = Connection(endpoint: endpoint, token: "synthetic", scope: UUID(),
                                budget: Budget(jobCents: 100, totalCents: 500, remainingCents: 123, holdCents: 54))
-        let app = Curator(readConnection: { phone })
+        let app = Curator(readConnection: { phone }, requestService: { _ in nil }, requestBudget: { _ in try XCTUnwrap(phone.budget) })
+        app.refreshService()
+        await app.task?.value
         let item = LocalItem(asset: Asset(id: "a001", kind: .photo, durationMs: 0, day: 0,
                                           minute: 80, available: true))
         let selection = Catalog(items: [item], title: "Weekend")
@@ -95,6 +97,7 @@ final class TrialTests: XCTestCase {
         app.background()
         XCTAssertNil(app.offer)
         app.foreground()
+        await app.task?.value
         app.start(audio: true, allowAI: true)
         XCTAssertNil(app.task)
         XCTAssertThrowsError(try app.present(Catalog(items: [], title: "None")))
@@ -105,11 +108,13 @@ final class TrialTests: XCTestCase {
         XCTAssertTrue(app.reviews.isEmpty)
     }
 
-    @MainActor func testNoNewReviewBelowTheHold() throws {
+    @MainActor func testNoNewReviewBelowTheHold() async throws {
         let endpoint = Endpoint(origin: "https://127.0.0.1:8743", pin: String(repeating: "a", count: 64), mode: .live)
         let phone = Connection(endpoint: endpoint, token: "synthetic", scope: UUID(),
                                budget: Budget(jobCents: 100, totalCents: 500, remainingCents: 53, holdCents: 54))
-        let app = Curator(readConnection: { phone })
+        let app = Curator(readConnection: { phone }, requestService: { _ in nil }, requestBudget: { _ in try XCTUnwrap(phone.budget) })
+        app.refreshService()
+        await app.task?.value
         let item = LocalItem(asset: Asset(id: "a001", kind: .photo, durationMs: 0, day: 0,
                                           minute: 80, available: true))
         try app.present(Catalog(items: [item], title: "Weekend"))

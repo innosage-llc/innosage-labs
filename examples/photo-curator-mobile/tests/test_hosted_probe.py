@@ -1,0 +1,119 @@
+"""Approval/plan controls only; no real network, invites or provider keys."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import sys
+import unittest
+from unittest.mock import patch
+
+from fixtures import hosted_live_probe as probe
+
+
+class HostedProbe(unittest.TestCase):
+    def test_default_plan_never_claims_or_reads_approval(self):
+        with (patch.object(sys, "argv", ["probe"]), patch.object(probe, "HostedClient") as client,
+              patch.object(probe, "private_bytes") as read, patch.object(probe, "source_revision") as source,
+              redirect_stdout(StringIO()) as stream):
+            probe.main()
+        client.assert_not_called(); read.assert_not_called(); source.assert_not_called()
+        self.assertEqual(json.loads(stream.getvalue())["status"], "plan-only")
+        self.assertEqual(probe.DATA["reviewAndLifetimeCents"], 110)
+
+    def test_requires_separate_current_approval_and_verified_synthetic_deployment(self):
+        revision = "a" * 40
+        inventory = dict(authority=probe.HOST, workerBindingSHA256="f"*64,observedAt=8,
+                         slots={slot: dict(inviteSHA256=dig*64, consumed=False, expires=1225,
+                                           hasRecordedRouteToken=False)
+                                for slot,dig in zip("abc","cde")})
+        readback = dict(gatewayConfigSHA256="e"*64, gatewayInstance="synthetic-instance",
+                        workerBindingSHA256="f"*64, revision=revision, origin=probe.ORIGIN, active=True,
+                        cohort="synthetic-only", realTesterCount=0, observedAt=8, imageDigest="sha256:"+"1"*64,
+                        linuxConfinementVerified=True, workerNamespacePolicyVerified=True, ipEgressVerified=True,
+                        fundedSlots=["a"],inertSlots=["b","c"],
+                        syntheticSlotLabels=dict(a="synthetic-qualification", b="synthetic-spare-b", c="synthetic-spare-c"))
+        deployment = dict(origin=probe.ORIGIN, revision=revision, syntheticOnly=True,
+                          syntheticSlotCents=110, reviewedMain=True, tenantIsolationVerified=True,
+                          tlsVerified=True, proxyPrivacyVerified=True, providerStandardPricingVerified=True,
+                          separateFromTesterSlots=True, noRealTesterInActiveSyntheticGateway=True,
+                          recoveryAndLimitsVerified=True, linuxConfinementVerified=True,
+                          workerNamespacePolicyVerified=True, ipEgressVerified=True, fundedSlots=["a"],
+                          inertSlots=["b","c"],syntheticSlot="synthetic-qualification",
+                          syntheticSlotAlias="a", syntheticInviteSHA256="c"*64, gatewayConfigSHA256="e"*64,
+                          gatewayInstance="synthetic-instance", workerBindingSHA256="f"*64)
+        def attempt(d, changes=None, *, now=10, invite="c"*64, inv=inventory, g=readback):
+            i_raw, g_raw = json.dumps(inv).encode(), json.dumps(g).encode()
+            d = d | {"syntheticInventorySHA256":probe.digest(i_raw), "gatewayReadbackSHA256":probe.digest(g_raw)}
+            raw = json.dumps(d).encode()
+            approval = dict(approvedPaidSynthetic=True, ownerDecision="fixture only",
+                            deploymentSHA256=probe.digest(raw), origin=probe.ORIGIN, revision=revision,
+                            maxCents=110, funding="trial", syntheticOnly=True, expires=1210,
+                            syntheticSlot=d["syntheticSlot"], syntheticInviteSHA256=d["syntheticInviteSHA256"],
+                            syntheticSlotAlias=d["syntheticSlotAlias"], gatewayConfigSHA256=d["gatewayConfigSHA256"],
+                            gatewayInstance=d["gatewayInstance"])
+            approval.update(changes or {})
+            probe.authorize(json.dumps(approval).encode(), raw, i_raw, g_raw, revision, invite, now=now)
+        attempt(deployment)
+        for key in ("reviewedMain", "tenantIsolationVerified", "tlsVerified", "proxyPrivacyVerified",
+                    "providerStandardPricingVerified", "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
+                    "recoveryAndLimitsVerified", "linuxConfinementVerified", "workerNamespacePolicyVerified",
+                    "ipEgressVerified"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                attempt(deployment | {key: False})
+        for bad in ({"approvedPaidSynthetic": False}, {"maxCents": 111}, {"maxCents": 110.0},
+                    {"funding": "byok"}, {"syntheticOnly": False}, {"deploymentSHA256": "x"},
+                    {"origin": "https://example.invalid"}, {"revision": "b"*40}, {"syntheticSlot": "synthetic-other-slot"},
+                    {"syntheticInviteSHA256": "f"*64}, {"gatewayConfigSHA256": "f"*64}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                attempt(deployment, bad)
+        for bad in ({"realTesterCount": 1}, {"observedAt": -1000}, {"active": False},
+                    {"revision": "b"*40}, {"cohort": "real-testers"},
+                    {"linuxConfinementVerified":False},{"workerNamespacePolicyVerified":False},{"ipEgressVerified":False}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                attempt(deployment, g=readback|bad)
+        i_bad = inventory | {"slots": inventory["slots"] | {"a": inventory["slots"]["a"]|{"consumed":True}}}
+        with self.assertRaises(ValueError):
+            attempt(deployment, inv=i_bad)
+        with self.assertRaises(ValueError):
+            attempt(deployment, inv=inventory|{"observedAt":-1000})
+        with self.assertRaises(ValueError):
+            attempt(deployment, now=1211)
+        with self.assertRaises(ValueError):
+            attempt(deployment, invite="f"*64)  # a different valid-shaped invite's digest
+        with self.assertRaises(ValueError):
+            attempt(deployment | {"syntheticSlot": "real-tester-slot"})
+        # Internally consistent metadata for a real-shaped spare invite must
+        # still be refused: only alias a is funded and deliverable.
+        changed = deployment|{"syntheticSlot":"synthetic-spare-b","syntheticSlotAlias":"b","syntheticInviteSHA256":"d"*64}
+        with self.assertRaises(ValueError):
+            attempt(changed,invite="d"*64)
+        for field,value in (("fundedSlots",["a","b"]),("inertSlots",["c"])):
+            with self.assertRaises(ValueError):
+                attempt(deployment,g=readback|{field:value})
+            with self.assertRaises(ValueError):
+                attempt(deployment|{field:value})
+
+    def test_paid_execution_without_explicit_gate_does_not_connect(self):
+        with patch.object(sys, "argv", ["probe", "--execute"]), patch.object(probe, "HostedClient") as client:
+            with self.assertRaises(ValueError):
+                probe.main()
+        client.assert_not_called()
+
+
+    def test_expired_consent_never_opens_network(self):
+        client = probe.HostedClient(1)
+        with patch.object(probe.http.client, "HTTPSConnection") as net:
+            with self.assertRaises(ValueError):
+                client.call("POST", "/v2/jobs", {}, paid=True)
+            with self.assertRaises(ValueError):
+                client.claim("a"*43)
+            net.assert_not_called()
+
+
+    def test_expiry_during_tls_handshake_no_paid_http_request(self):
+        client = probe.HostedClient(100)
+        with patch.object(probe.time,"time",side_effect=[99,101]), patch.object(probe.http.client,"HTTPSConnection") as net:
+            with self.assertRaises(ValueError):
+                client.call("POST","/v2/jobs",{},paid=True)
+            net.return_value.connect.assert_called_once()
+            net.return_value.request.assert_not_called()
+            net.return_value.close.assert_called_once()

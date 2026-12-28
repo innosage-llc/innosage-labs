@@ -376,6 +376,8 @@ final class LoopbackTests: XCTestCase {
             XCTAssertEqual(active.status, .reviewing)
             return try await service.job(request.id, body: request)
         })
+        raced.refreshService()
+        await raced.task?.value
         try raced.present(Catalog(items: [items[0]], title: "Held credit"))
         raced.start(audio: false, allowAI: true)
         await raced.task?.value
@@ -391,6 +393,8 @@ final class LoopbackTests: XCTestCase {
         let budget = try await api.budget()
         XCTAssertLessThan(budget.remainingCents, budget.holdCents)
         let changed = Curator(readConnection: { phone })
+        changed.refreshService()
+        await changed.task?.value
         try changed.present(Catalog(items: [items[0]], title: "Another review"))
         changed.start(audio: false, allowAI: true)
         await changed.task?.value
