@@ -7,7 +7,7 @@ import unittest
 from backend import hosted_deployment as native
 from backend import docker_native_deployment as mode
 from backend import netpolicy_controller as controller
-from backend.verified_dns import provider_record
+from backend.verified_dns import provider_record, provider_rrset
 
 
 def base(environment="synthetic"):
@@ -250,11 +250,38 @@ class DNSAnswer(unittest.TestCase):
         for text in ("api.openai.com. 60 IN A 127.0.0.1",
                      "api.openai.com. 60 IN CNAME other.example.",
                      "api.openai.com. 60 IN CNAME other.example.\nother.example. 60 IN CNAME api.openai.com.",
-                     "api.openai.com. 60 IN A 8.8.8.8\napi.openai.com. 60 IN A 8.8.4.4",
+                     "api.openai.com. 60 IN A 8.8.8.8\napi.openai.com. 60 IN A 8.8.8.8",
+                     "api.openai.com. 60 IN A 8.8.8.8\napi.openai.com. 60 IN A 198.18.0.1",
+                     "api.openai.com. 60 IN A 8.8.8.8\napi.openai.com. 60 IN CNAME other.example.",
                      "api.openai.com. 0 IN A 8.8.8.8",
                      "api.openai.com. 60 IN A 8.8.8.8\nother.example. 60 IN A 8.8.4.4"):
             with self.assertRaises(ValueError):
                 provider_record(text, 100)
+
+
+    def test_bounded_whole_rrset_and_preferred(self):
+        rows = ["api.openai.com. 40 IN CNAME cdn.example.",
+                "cdn.example. 20 IN A 8.8.8.8",
+                "cdn.example. 25 IN A 8.8.4.4"]
+        import itertools
+        for ordering in itertools.permutations(rows):
+            text = "\n".join(ordering)
+            self.assertEqual(provider_rrset(text), (("8.8.4.4", "8.8.8.8"), 20))
+            self.assertEqual(provider_record(text, 100), ("8.8.4.4", 100, 120))
+            self.assertEqual(provider_record(text, 100, "8.8.8.8", 3), ("8.8.8.8", 100, 117))
+            self.assertEqual(provider_record(text, 100, "1.1.1.1"), ("8.8.4.4", 100, 120))
+            for age in (20, -1, True):
+                with self.assertRaises(ValueError):
+                    provider_record(text, 100, cache_age=age)
+        eight = "\n".join(f"api.openai.com. 60 IN A 8.8.8.{i}" for i in range(1, 9))
+        self.assertEqual(len(provider_rrset(eight)[0]), 8)
+        with self.assertRaises(ValueError):
+            provider_rrset(eight + "\napi.openai.com. 60 IN A 8.8.8.9")
+        for addr in ("224.0.0.1", "169.254.1.1", "192.0.2.1", "10.0.0.5", "100.64.0.1",
+                     "192.0.0.8", "192.0.0.9", "192.0.0.11", "192.88.99.1",
+                     "192.31.196.1", "192.52.193.1", "192.175.48.1"):
+            with self.assertRaises(ValueError):
+                provider_rrset(eight[:-len("8.8.8.8")] + addr)
 
 
 class PolicyReadback(unittest.TestCase):

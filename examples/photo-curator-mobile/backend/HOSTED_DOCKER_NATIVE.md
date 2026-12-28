@@ -134,18 +134,67 @@ marker. On mismatch stop; do not grant a new marker.
 
 ## DNS refresh and failure
 
-The existing trusted-resolver requirement still applies: exact provider
-api.openai.com full CNAME/A chain with minimum observed TTL; no worker DNS
-or provider fallback. The Docker-native refresh builder parses only a
-bounded, original independently observed DNS answer from the approved
-host resolver (one eligible IPv4, complete unambiguous chain). It rejects
-ambiguous multiple A/aliases, unbounded/zero TTL and nonpublic addresses;
-the parser is not a network/DNS attestation. No resolver or private
-credential access is performed by this build or qualification. A separately
-authorized host scheduling/controller operation must provision the fresh
-original answer, the exact original prepare record, cohort and slot:
+The trusted-resolver requirement still applies: exact provider
+api.openai.com, a single complete CNAME chain, and a terminal RRset of one
+to eight distinct eligible public IPv4 addresses. Validate the **whole**
+answer, not just the selected address. Reject duplicate, mixed, unrelated,
+ambiguous alias, cyclic, malformed, nonpublic, and short/expired observations.
+Use the lowest numeric IPv4 when no verified current address is present;
+otherwise retain the still-present, currently authorized member. Publish
+exactly one address in the existing timed set. No worker or controller DNS,
+provider fallback, permanent IP pin, new route, or shared host DNS change.
+
+The operator-only `scripts.provider_dns` utility can obtain a bounded HTTPS
+observation of the fixed provider A question from Google Public DNS (default)
+or Cloudflare. It uses the explicit operator-approved CA bundle, strict
+hostname/TLS verification, no redirect, proxy-environment inheritance, or
+arbitrary resolver URL; six-second query allowance and bounded response.
+The observation records original JSON, trusted observation timestamps, HTTP
+Date/Age and TLS result. HTTPS authenticates the selected recursive resolver;
+do not claim DNSSEC when AD is false. This file is **operator-held evidence,
+not a signed network attestation**. Never take it from a client or make it
+accessible to an app container. The offline strict parser still supports
+operator-provided original text. No traffic or mutation is initiated by
+running that parser or by generating a plan.
+
+For a separately approved, supervised **read-only** observation and offline
+build (replace private placeholders only under the existing operator scope):
+
+    python -B -m scripts.provider_dns observe --resolver google --ca-bundle <approved-public-CA-bundle> --out <owner-private-directory/new-observation.json>
+    python -B -m scripts.provider_dns build <native-bundle> --prepared <original-verified-prepare.json> --slot a --observation <fresh-observation.json> --out <owner-private-directory/new-refresh.json>
+
+The build reads the private evidence without redating it. Time spent in the
+query and since response reduces the remaining lease, and reported cache
+age/Date reduce it conservatively. Inconsistent date, age, clock or header
+evidence fails closed. It emits only the existing single-address refresh
+record plus an operator-safe stdout checkpoint (renewBy, applyBefore,
+expires). A response must leave more than eleven seconds for a subsequent
+bounded query, two-second apply window and three-second overhead reserve.
+Plan the next observation no later than renewBy (half remaining TTL or the
+expiry minus reserve, whichever is sooner). An actual on-host process must
+measure its end-to-end transfer/readback timing independently; this reserve
+is not a claim of unattended readiness.
+
+For a renewal, independently verify the latest active controller input and
+receipt, actual namespace, exact table and current observation. Pass both
+`--previous-refresh` and `--previous-receipt` to the build; it checks their
+exact input SHA, original prepare, slot, recorded one-element readback and
+remaining authority. A no-longer-active previous address is not preferred.
+No alternate IP is authorized outside the validated new RRset. If a query,
+input, or renewal fails, publish no new refresh. A prior valid kernel lease
+can continue only until its independently bounded expiry; do not claim
+immediate revocation on producer unavailability. The existing controller
+holds/clears on an invalid supplied refresh; never send unverified malformed
+records as a hold mechanism. Missing or failed DNS never extends a lease.
+
+For an independently observed original text answer and bounded **single-shot**
+manual bootstrap, the existing operator command is available:
 
     python -B -m backend.docker_native_deployment refresh <native-bundle> --prepared <original-verified-prepare.json> --slot a --dns-answer <original-trusted-A-CNAME-answer> --verified-at <UTC-seconds> --out <new-private-refresh.json>
+
+This text pathway assumes its trusted operator accounted for freshness and
+cache age and selects numerically when no prior controller evidence is
+supplied. It does not establish the recurring HTTPS observation/renewal gate.
 
 The builder retains the baseline two-second apply deadline and exact
 immutable binding; the operator must atomically deliver into only the

@@ -3,6 +3,10 @@ import argparse, copy, hashlib, inspect, json, os, pathlib, re, subprocess, sys,
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from backend import hosted_deployment as old, docker_native_deployment as native
 from backend import netpolicy_controller as ctl
+from backend.verified_dns import provider_record
+from datetime import datetime, timezone
+from email.utils import format_datetime
+from scripts import provider_dns as doh
 from backend.hosted_deploy_runtime import hold_until_verified
 
 parser=argparse.ArgumentParser(description=__doc__)
@@ -160,9 +164,32 @@ time.sleep(120)
     write("gate","allow.json",native.encoded(guard),"0440")
     wait(lambda:"APP_RELEASED" in logs(app))
     emit("independent readback before exact guard marker opened")
-    def refresh(address="8.8.8.8",ttl=8,mutate=None):
+    def refresh(address="8.8.8.8",ttl=8,mutate=None,*,answer=None,cache_age=0,
+                host_observation=False,previous=None,prior_receipt=None):
         now=int(time.time())
-        val=native.build_refresh(plan,prepared,"a",address,now,now+ttl,now)
+        renew_by=None
+        if host_observation:
+            # Synthetic verified-HTTPS-shaped evidence, never a live DNS
+            # observation. Exercise the host builder with actual prior
+            # controller readback and the exact native refresh protocol.
+            rows=[]
+            for line in answer.splitlines():
+                name, ttl_, _, kind, data_=line.split()
+                rows.append({"name":name,"TTL":int(ttl_), "type":1 if kind=="A" else 5,"data":data_})
+            observation={"version":1,"resolver":"google","startedAt":now-1,"completedAt":now,
+                         "elapsedMillis":800,"httpStatus":200,"tlsVerified":True,
+                         "httpDate":format_datetime(datetime.fromtimestamp(now-cache_age,timezone.utc),usegmt=True),
+                         "httpAge":cache_age,"contentType":"application/dns-json",
+                         "body":json.dumps({"Status":0,"TC":False,"CD":False,"AD":False,
+                             "Question":[{"name":"api.openai.com.","type":1}],"Answer":rows})}
+            val,renew_by=doh.build_observed_refresh(plan,prepared,"a",observation,now,
+                        native.encoded(previous) if previous is not None else None,prior_receipt)
+        else:
+            if answer is None:
+                observed, expires = now, now+ttl
+            else:
+                address, observed, expires = provider_record(answer,now,cache_age=cache_age)
+            val=native.build_refresh(plan,prepared,"a",address,observed,expires,now)
         if mutate:mutate(val)
         data=native.encoded(val)
         digest=hashlib.sha256(data).hexdigest()
@@ -171,10 +198,18 @@ time.sleep(120)
             record=copy_out(helper,"/run/policy-output/refresh.json","last-refresh.json")
             return record if record and record.get("inputSHA256")==digest else None
         result=wait(read,8)
+        if renew_by is not None:
+            assert result["observedAt"]<renew_by<val["refresh"]["target"]["expires"]
+            save("latest-host-observation-receipt.json",{"observation":observation,
+                        "renewBy":renew_by,"refresh":val,"controller":result})
         return val,result
     # The valid-shaped global IPv4 is a synthetic DNS-value only: neither app
     # nor helper has any external network or route; no socket/provider attempt.
-    v,r=refresh()
+    v,r=refresh(answer="api.openai.com. 24 IN A 9.9.9.9\n"
+                       "api.openai.com. 21 IN A 8.8.8.8",cache_age=2,host_observation=True)
+    # Raw DNS record order must not determine the selected IP; the lower
+    # numeric address wins, with the whole RRset's shortest TTL minus cache age.
+    assert v["refresh"]["target"]["expires"]-v["refresh"]["target"]["verifiedAt"]==19
     el=ctl.verify_readback(r["table"],base["nft"]["relay-a"])
     assert el["val"]=="8.8.8.8" and el["timeout"]==v["refresh"]["timeoutSeconds"]
     target=json.loads(command("exec",app,"python","-B","-c",
@@ -182,7 +217,18 @@ time.sleep(120)
     assert target["record"]==v["refresh"]["target"] and target["uid"]==0 and target["gid"]==relay_uid and target["mode"]==0o640
     save("target.json",target);save("refresh-good.json",r)
     emit("actual verified timed set and atomic root:relay-group 0640 target publication")
-    v2,r2=refresh("8.8.4.4",ttl=9)
+    vx,rx=refresh(answer="api.openai.com. 20 IN CNAME terminal.example.\n"
+                         "terminal.example. 28 IN A 8.8.4.4\n"
+                         "terminal.example. 25 IN A 8.8.8.8",
+                  cache_age=1,host_observation=True,previous=v,prior_receipt=r)
+    retained=ctl.verify_readback(rx["table"],base["nft"]["relay-a"])
+    assert retained["val"]=="8.8.8.8"
+    assert vx["refresh"]["target"]["expires"]-vx["refresh"]["target"]["verifiedAt"]==19
+    assert retained["timeout"]==vx["refresh"]["timeoutSeconds"]
+    emit("multi-A RRset renewal retains prior observed authorized IP and uses shortest chain TTL")
+    v2,r2=refresh(answer="api.openai.com. 24 IN A 9.9.9.9\n"
+                         "api.openai.com. 26 IN A 8.8.4.4",
+                  host_observation=True,previous=vx,prior_receipt=rx)
     assert ctl.verify_readback(r2["table"],base["nft"]["relay-a"])["val"]=="8.8.4.4"
     emit("actual renewed exact replacement address/lease")
     v3,r3=refresh("8.8.8.8",mutate=lambda x:x.update(namespace=x["namespace"]+1))
@@ -190,7 +236,21 @@ time.sleep(120)
     current=json.loads(command("exec",helper,"/usr/sbin/nft","-j","list","table","inet","photo_hosted"))
     assert ctl.verify_readback(current,base["nft"]["relay-a"]) is None
     emit("wrong namespace refresh clears only exact provider set")
-    v4,r4=refresh("8.8.4.4",ttl=6)
+    v4,r4=refresh(answer="api.openai.com. 8 IN A 8.8.4.4\n"
+                         "api.openai.com. 10 IN A 9.9.9.9",cache_age=2)
+    assert v4["refresh"]["target"]["expires"]-v4["refresh"]["target"]["verifiedAt"]==6
+    # A valid selected member cannot conceal an ineligible member. The
+    # operator emits no new refresh and the existing lease is not extended.
+    prior_input=(out/"last-refresh.json").read_bytes()
+    try:
+        refresh(answer="api.openai.com. 60 IN A 8.8.4.4\n"
+                       "api.openai.com. 60 IN A 10.0.0.1",host_observation=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ineligible RRset must not publish a renewal")
+    assert (out/"last-refresh.json").read_bytes()==prior_input
+    emit("ineligible RRset cannot extend existing verified lease")
     assert ctl.verify_readback(r4["table"],base["nft"]["relay-a"])
     time.sleep(v4["refresh"]["timeoutSeconds"]+1)
     current=json.loads(command("exec",helper,"/usr/sbin/nft","-j","list","table","inet","photo_hosted"))
