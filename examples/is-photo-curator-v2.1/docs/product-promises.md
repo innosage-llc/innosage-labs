@@ -19,7 +19,7 @@ A parent may have twenty similar clips of a birthday party. The sharpest frame a
 
 ## Advisory review measurements
 
-Open **本轮核验摘要** to check [run-specific token usage](review-usage.md). The card distinguishes measured work, simulations and missing data. Only supported API-key reviews show a cost estimate. These numbers are advisory.
+The summary leads with pending checks, holds and gaps in coverage when present. Open **Review details** for evidence and **Token details** for [run-specific token usage](review-usage.md). The summary distinguishes measured work, simulations and missing data. Only supported API-key reviews show a cost estimate. These numbers are advisory.
 
 The [generated fixture benchmark](../benchmarks/README.md) shows work, coverage and decision quality alongside optional usage comparisons. It replays the same review checks in isolation. Its measurements remain outside the required promise totals.
 
@@ -41,7 +41,7 @@ The [efficiency summary](review-usage.md) appears on the completed workbench bef
 
 The review can pass even when usage is unavailable. PC-15 distinguishes absent, stale or insufficient records from zero calls, partial coverage, local estimates and measured responses. Ordinary agent counts require matching Codex decision records. A direct OpenAI API response can supply counts without Codex, even when pricing is unknown. Local estimates need enough matching evidence and work without Codex.
 
-PC-10 checks that the collapsed summary explains the Codex condition when neither measurement nor estimation is possible. The expanded card and Help explain the evidence gap and direct API exception in English and Simplified Chinese. A missing price or unknown payment method never triggers this warning.
+PC-10 checks that the collapsed summary explains the Codex condition when neither measurement nor estimation is possible. **Why unavailable?** and Help explain the evidence gap and direct API exception in English and Simplified Chinese. A missing price or unknown payment method never triggers this warning.
 
 ## Additional audio analysis (PC-14)
 

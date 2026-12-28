@@ -95,7 +95,7 @@ addEventListener('DOMContentLoaded', () => {
     if (u.status === 'unavailable' && (u.collecting || !summary?.verification?.passed)) return null;
     return u;
   }
-  window.renderEfficiency = (node, summary) => {
+  function renderEfficiency(node, summary) {
     const u = usageFor(summary);
     node.lang = en ? 'en' : 'zh-CN';
     if (!u) { node.replaceChildren(); return; }
@@ -119,9 +119,13 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     node.textContent = lines.length ? [caption, ...lines].join(' · ') : '';
-  };
+  }
 
-  function renderUsage(section, summary) {
+  // Help is self-contained. In the workbench the index stays visible above
+  // the breakdown, and methodology has its own persistent disclosure.
+  function renderUsage(section, summary, methodology) {
+    const notes = methodology || section;
+    methodology?.replaceChildren();
     const u = usageFor(summary);
     if (!u) { section.replaceChildren(); return; }
     const known = n => Number.isFinite(n) && n >= 0;
@@ -157,7 +161,7 @@ addEventListener('DOMContentLoaded', () => {
     if (source.length) head.append(el('span', source.join(' · ')));
     section.replaceChildren(head);
     if (noCalls) return;
-    if (positive(u.host_calls)) section.append(el('div', t(
+    if (positive(u.host_calls)) notes.append(el('div', t(
       'Codex 仅统计提交判断的回复，含该回复的上下文。其他对话与准备步骤不计入，登录方式未经确认。',
       'Codex counts decision responses with their input context. Preparation and other chat turns are excluded. Sign-in is unconfirmed.'
     ), 'pc-usage-note'));
@@ -183,19 +187,19 @@ addEventListener('DOMContentLoaded', () => {
     }
     if (estimated) {
       const e = u.estimate;
-      section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
+      if (!methodology) section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
       if (positive(e.raw)) section.append(el('div', t(
         `约 ${format(e.raw)} Token · 按材料中的文字、图像与判断估算`,
         `About ${format(e.raw)} tokens from review text, images and decisions`
       )));
-      if (e.legacy) section.append(el('div', t(
+      if (e.legacy) notes.append(el('div', t(
         '根据已保存的复核结果重建，可能含沿用的判断。原始提示、重试和部分画面缺失，不能与实测相加。',
         'Reconstructed from saved results, possibly including reused decisions. Original prompts, retries and some images are missing. Do not add to measured work.'
       )));
-      else if (e.partial) section.append(el('div', t(
+      else if (e.partial) notes.append(el('div', t(
         '部分材料缺失，仅估算可确认的部分。', 'Some evidence is missing. Only available material is estimated.'
       )));
-      section.append(el('div', t(
+      notes.append(el('div', t(
         'pc-payload-v1 按可见输入 + 5 × 输出估算工作量。不含隐藏上下文、缓存折扣或推理，不能推算费用。',
         'pc-payload-v1 approximates visible input + 5 × output. It omits hidden context, cache discounts and reasoning. It cannot predict cost.'
       ), 'pc-usage-note'));
@@ -219,7 +223,7 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (partial) {
-      if (index(u.recorded_index)) section.append(el('strong',
+      if (!methodology && index(u.recorded_index)) section.append(el('strong',
         (simulated ? simulation : t('部分实测', 'Measured part')) + ' · ' + index(u.recorded_index), 'pc-usage-value'));
       section.append(el('div', t(
         '下列计数仅覆盖有记录的部分，不能推算整轮费用。',
@@ -229,7 +233,7 @@ addEventListener('DOMContentLoaded', () => {
 
     const unit = unitLabel(u.unit);
     const comparable = measured && unit && known(u.value);
-    if (comparable) {
+    if (comparable && !methodology) {
       const value = format(u.value);
       section.append(el('strong', t(
         `参考指数 · ${unit} ${value} 加权单位`,
@@ -255,7 +259,7 @@ addEventListener('DOMContentLoaded', () => {
     if (counts.childElementCount) section.append(counts);
     if (!measured) return;
 
-    if (comparable) section.append(el('div', t(
+    if (comparable) notes.append(el('div', t(
       'pc-work-v1 = 未缓存输入 + 0.05 × 已缓存输入 + 5 × 输出。同类任务中，数值越低越省。',
       'pc-work-v1 = uncached input + 0.05 × cached input + 5 × output. Lower means less work for similar reviews.'
     ), 'pc-usage-note'));
@@ -267,7 +271,7 @@ addEventListener('DOMContentLoaded', () => {
       section.append(el('div', usd && date ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
     }
   }
-  window.renderReviewUsage = renderUsage;
+  window.reviewUsage = { t, renderEfficiency, renderUsage };
   document.dispatchEvent(new Event('review-language'));
 
   const dialog = el('dialog'), top = el('div', '', 'rh-head'), now = el('div', '', 'rh-now');
@@ -284,7 +288,9 @@ addEventListener('DOMContentLoaded', () => {
     refresh(true);
     timer = setInterval(refresh, 3000);
   });
-  window.openReviewHelpTopic = (targetTopic = '') => {
+  let returnFocus;
+  window.openReviewHelpTopic = (targetTopic = '', trigger) => {
+    returnFocus = trigger;
     if (!dialog.open) dialog.showModal();
     current = null; topic = targetTopic || ''; preview = null; note.textContent = '';
     render();
@@ -298,7 +304,12 @@ addEventListener('DOMContentLoaded', () => {
   if (utils) utils.append(open);
   else header.append(open);
   document.body.append(dialog);
-  dialog.onclose = () => { clearInterval(timer); generation++; open.focus(); };
+  dialog.onclose = () => {
+    clearInterval(timer);
+    generation++;
+    (returnFocus?.isConnected ? returnFocus : open).focus();
+    returnFocus = null;
+  };
   dialog.addEventListener('keydown', e => e.stopPropagation());
 
   const labels = {
@@ -671,12 +682,16 @@ addEventListener('DOMContentLoaded', () => {
       const vHead = el('div', '', 'rh-verify-head');
       const vPassed = !!rs.verification?.passed;
       const badge = el('span', vPassed
-        ? t(`已通过核验 · 待办 ${rs.verification?.pending_count ?? 0}`, `Verified · Pending ${rs.verification?.pending_count ?? 0}`)
-        : t('核验记录', 'Verification status'), 'rh-verify-badge');
-      vHead.append(el('span', t('当前文件夹核验记录', 'This folder verification')), badge);
+        ? t('本轮核验通过', 'Review run passed')
+        : t('本轮核验未完成', 'Review run incomplete'), 'rh-verify-badge');
+      vHead.append(el('span', t('文件夹核验记录', 'Folder review record')), badge);
       verifyCard.append(vHead);
       const ul = el('ul');
       const ph = rs.photos || {}, lp = rs.live_photos || {}, vd = rs.videos || {}, ev = rs.events || {};
+      const reviewable = (vd.total || 0) - (vd.protected || 0);
+      const coverage = [];
+      if (reviewable) coverage.push(t(`已核验 ${vd.grounded ?? 0}/${reviewable} 条`, `${vd.grounded ?? 0}/${reviewable} checked`));
+      if (vd.protected) coverage.push(t(`${vd.protected} 条沿用手动编辑`, `edits preserved on ${vd.protected}`));
       const lines = [
         t(
           `照片：已逐张查看 ${ph.reviewed ?? 0}/${ph.total ?? 0} 张（保留 ${ph.kept ?? 0} · 待淘汰 ${ph.discarded ?? 0} · 质量观察 ${ph.quality_tagged ?? 0} 张 · 同组复核 ${ph.groups_checked ?? 0} 组 · 相邻分界 ${ph.boundaries_checked ?? 0} 处）`,
@@ -686,16 +701,20 @@ addEventListener('DOMContentLoaded', () => {
           `实况照片：共 ${lp.total ?? 0} 张（最佳瞬间建议 ${lp.best_moment_suggested ?? 0} 张 · 原声核对 ${lp.sound_reviewed ?? 0} 张）`,
           `Live Photos: ${lp.total ?? 0} total (${lp.best_moment_suggested ?? 0} Best Moment suggestions, ${lp.sound_reviewed ?? 0} sound reviewed)`
         ),
-        t(
-          `视频：已核验 ${vd.grounded ?? 0}/${vd.total ?? 0} 条（三帧高光 ${vd.highlights ?? 0} 条 · 精选片段 ${vd.excerpts ?? 0} 条 · 无声静景保留 ${vd.silent_kept ?? 0} 条）`,
-          `Videos: ${vd.grounded ?? 0}/${vd.total ?? 0} grounded (${vd.highlights ?? 0} highlights, ${vd.excerpts ?? 0} excerpts, ${vd.silent_kept ?? 0} silent kept)`
+        vd.total && t(
+          `视频：${coverage.join(' · ')}（三帧高光 ${vd.highlights ?? 0} 条 · 精选片段 ${vd.excerpts ?? 0} 条 · 无声静景保留 ${vd.silent_kept ?? 0} 条）`,
+          `Videos: ${coverage.join(' · ')} (${vd.highlights ?? 0} highlights, ${vd.excerpts ?? 0} excerpts, ${vd.silent_kept ?? 0} silent kept)`
         ),
         t(
-          `事件与范围：共 ${ev.total_events ?? 0} 个事件（日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面'} · ${rs.storage_slot || '.photo-curator/v2.1'}`,
-          `Events & scope: ${ev.total_events ?? 0} events (${ev.daily_snapshots ?? 0} daily) · ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
+          `已记录事件：${ev.total_events ?? 0} 个（日常随拍 ${ev.daily_snapshots ?? 0} 个）`,
+          `Recorded events: ${ev.total_events ?? 0} (${ev.daily_snapshots ?? 0} daily)`
+        ),
+        t(
+          `本轮核验范围：${rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面'} · ${rs.storage_slot || '.photo-curator/v2.1'}`,
+          `Review scope: ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
         ),
       ];
-      for (const line of lines) ul.append(el('li', line));
+      for (const line of lines) if (line) ul.append(el('li', line));
       verifyCard.append(ul);
     } else {
       verifyCard.append(el('p', t(

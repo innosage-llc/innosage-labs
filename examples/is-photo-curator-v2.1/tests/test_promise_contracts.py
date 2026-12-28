@@ -247,6 +247,17 @@ class PromiseContractsTest(unittest.TestCase):
             png_bytes = (EVIDENCE_DIR / shot).read_bytes()
             self.assertTrue(png_bytes.startswith(b'\x89PNG\r\n\x1a\n'), f'{shot} must be a valid PNG')
             self.assertLess(len(png_bytes), 500 * 1024, f'{shot} exceeded 500 KB budget')
+        captures = [row for row in ledger['artifacts'] if row['file'].endswith('.png')]
+        self.assertEqual(list(generate_evidence._screenshot_artifacts(EVIDENCE_DIR)), captures)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / 'ledger.json').write_bytes(ledger_path.read_bytes())
+            shot = captures[0]['file']
+            content = (EVIDENCE_DIR / shot).read_bytes()
+            (out / shot).write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+            replacement, = generate_evidence._screenshot_artifacts(out)
+            self.assertNotIn('captured_at_commit', replacement)
+            self.assertNotIn('runtime_sha256', replacement)
 
         # 3. Strict privacy & token redaction check across all generated JSON and user guides
         files_to_scan = [

@@ -264,7 +264,7 @@ def main():
         if not args.check:
             if not args.no_open:
                 webbrowser.open(url)
-            print('Simulation ready. Open this private link locally and expand 本轮核验摘要.', flush=True)
+            print('Simulation ready. Open this private link locally and expand 用量明细.', flush=True)
             print(url, flush=True)
             input('Press Enter to stop and remove the temporary sample.\n')
 

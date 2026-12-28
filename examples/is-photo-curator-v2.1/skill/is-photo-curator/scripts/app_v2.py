@@ -128,7 +128,9 @@ def build_workbench_payload():
     raw_video_view = video_api().mixed_view(data)
     cleanup_plan = cleanup.plan(data, raw_video_view, include_tidy=False)
     cleanup_plan_tidy = cleanup.plan(data, raw_video_view, include_tidy=True)
-    desk = event_desk.desk(data)
+    # desk removes saved video rows from its response. Keep them available
+    # locally for usage estimates on reviews that predate segment plans.
+    desk = event_desk.desk(data.copy())
     video_desk = desk.get('video') or {'items': [], 'groups': [], 'status': 'empty'}
     video_desk['preparation'] = video_jobs.status()
 
@@ -219,7 +221,7 @@ def build_workbench_payload():
 
     import review_help
     review_summary = review_help.build_review_summary(
-        state_data=state_data, video_view=video_desk, desk=desk,
+        state_data=data, video_view=video_desk, desk=desk,
     )
 
     return {
