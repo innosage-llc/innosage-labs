@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import unittest
 
+from fixtures.hosted_live_probe import qualification_context
 from scripts.first_build import Hold
 from scripts.hosted_release import ORIGIN, app_origin, fields, sha, verify, action_timing
 
@@ -23,11 +24,16 @@ def candidate(roster=None):
                slotAccountIDs=dict(zip("abc",roster)), active=True, reviewedMain=True, tenantIsolationVerified=True,
                tlsVerified=True, proxyPrivacyVerified=True, linuxConfinementVerified=True,
                providerStandardPricingVerified=True, recoveryAndLimitsVerified=True, noSyntheticStateReused=True)
-    live = dict(origin=ORIGIN, revision="a"*40, imageDigest=dep["imageDigest"],
-                workerBindingSHA256="e"*64, gatewayInstance="synthetic-fixture", status="passed-transport-and-user-override",
+    synthetic_deployment = dict(syntheticSlot="synthetic-review-fixture", syntheticSlotAlias="a",
+                                gatewayInstance="synthetic-fixture", workerBindingSHA256="e"*64,
+                                gatewayConfigSHA256="f"*64)
+    gateway_readback = dict(imageDigest=dep["imageDigest"], syntheticSlotLabels=dict(a="synthetic-review-fixture"))
+    # Use actual paid runner's emitted context, not a hand-built similarly named receipt.
+    live = qualification_context(raw({"fixture": True}), raw(synthetic_deployment),
+                                 raw({"fixture": "inventory"}), raw(gateway_readback), dep["revision"])
+    live.update(status="passed-transport-and-user-override",
                 mode="live", model="gpt-6-luna", effort="medium", reviewed=6, fixtureCriterionMatchedAll=True,
-                fixtureCriterionMatches=2, scope="one synthetic review; no retries", syntheticSlot="a",
-                deploymentSHA256="1"*64, ownerApprovalSHA256="2"*64,
+                fixtureCriterionMatches=2, scope="one synthetic review; no retries",
                 originalUploads=0, audioBytes=0, clientBytes=100, serverBytes=100, humanOverride=True,
                 exportedDecisions=True, syntheticOriginalsUnchanged=True, testJobDeleted=True,testPairRevoked=True,
                 physicalDevice=False, actualUsage={"usd":.01,"input":100,"output":12}, remainingCents=109)
@@ -69,7 +75,8 @@ class HostedRelease(unittest.TestCase):
         for delta in (dict(mode="fixture"), dict(testPairRevoked=False), dict(actualUsage={"input":0,"output":0,"usd":0}),
                       dict(fixtureCriterionMatchedAll=False),dict(imageDigest="sha256:"+"a"*64),
                       dict(gatewayInstance="testers-fixture"), dict(originalUploads=1), dict(clientBytes=True),
-                      dict(syntheticSlot="other"), dict(ownerApprovalSHA256=""),
+                      dict(syntheticSlot="a"), dict(syntheticSlotAlias="other"), dict(ownerApprovalSHA256=""),
+                      dict(gatewayReadbackSHA256=""),
                       dict(workerBindingSHA256=""), dict(fixtureCriterionMatches=1)):
             p,d,i,s=candidate()
             bad=s|delta; p["approved"]["hostedSyntheticProofSHA256"]=sha(raw(bad))
@@ -100,3 +107,16 @@ class HostedRelease(unittest.TestCase):
                 action_timing(changed,p,starting)
         with self.assertRaises(Hold):
             action_timing(record,{"assignmentStartedAt":fmt(now-timedelta(minutes=2))},starting)
+
+
+    def test_receipt_binding_uses_authorized_exact_alias_label(self):
+        deployment = dict(syntheticSlot="synthetic-good-label",syntheticSlotAlias="b",
+                          gatewayInstance="synthetic-instance",workerBindingSHA256="a"*64,
+                          gatewayConfigSHA256="b"*64)
+        readback=dict(imageDigest="sha256:"+"c"*64,syntheticSlotLabels=dict(a="synthetic-wrong-label",b="synthetic-good-label"))
+        report = qualification_context(b"a",raw(deployment),b"i",raw(readback),"d"*40)
+        self.assertEqual(report["syntheticSlot"],"synthetic-good-label")
+        self.assertEqual(report["syntheticSlotAlias"],"b")
+        self.assertEqual(report["gatewayReadbackSHA256"],sha(raw(readback)))
+        with self.assertRaises(ValueError):
+            qualification_context(b"a",raw(deployment|{"syntheticSlotAlias":"a"}),b"i",raw(readback),"d"*40)

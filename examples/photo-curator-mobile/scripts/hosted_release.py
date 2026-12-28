@@ -99,8 +99,10 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and type(s["reviewed"]) is int and s["reviewed"] == 6
             and s["fixtureCriterionMatchedAll"] is True and s["fixtureCriterionMatches"] == 2
             and s["scope"] == "one synthetic review; no retries"
-            and s["syntheticSlot"] in SLOTS
-            and all(re.fullmatch(r"[a-f0-9]{64}", s[k]) for k in ("deploymentSHA256", "ownerApprovalSHA256"))
+            and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", s["syntheticSlot"])
+            and s["syntheticSlotAlias"] in SLOTS
+            and all(re.fullmatch(r"[a-f0-9]{64}", s[k]) for k in ("deploymentSHA256", "ownerApprovalSHA256",
+                        "syntheticInventorySHA256", "gatewayReadbackSHA256", "gatewayConfigSHA256"))
             and type(s["originalUploads"]) is type(s["audioBytes"]) is int
             and s["originalUploads"] == s["audioBytes"] == 0
             and type(s["clientBytes"]) is type(s["serverBytes"]) is int

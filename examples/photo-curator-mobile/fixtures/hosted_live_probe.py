@@ -249,6 +249,18 @@ def run_probe(client, base):
                 pass
 
 
+def qualification_context(approval, deployment, inventory, gateway_readback, revision):
+    """Bind the successful run to the exact already-authorized synthetic context."""
+    d, g = map(json.loads, (deployment, gateway_readback))
+    alias, label = d["syntheticSlotAlias"], d["syntheticSlot"]
+    require(g["syntheticSlotLabels"][alias] == label, "synthetic receipt slot binding")
+    return dict(origin=ORIGIN, revision=revision, gatewayInstance=d["gatewayInstance"],
+                imageDigest=g["imageDigest"], workerBindingSHA256=d["workerBindingSHA256"],
+                syntheticSlot=label, syntheticSlotAlias=alias, deploymentSHA256=digest(deployment),
+                ownerApprovalSHA256=digest(approval), syntheticInventorySHA256=digest(inventory),
+                gatewayReadbackSHA256=digest(gateway_readback), gatewayConfigSHA256=d["gatewayConfigSHA256"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
@@ -283,12 +295,7 @@ def main():
             client.claim(code)
             with tempfile.TemporaryDirectory() as tmp:
                 report = run_probe(client, Path(tmp)/"synthetic")
-                d = json.loads(deployment)
-                g = json.loads(gateway_readback)
-                report.update(origin=ORIGIN, revision=revision, gatewayInstance=d["gatewayInstance"],
-                              imageDigest=g["imageDigest"], workerBindingSHA256=d["workerBindingSHA256"],
-                              syntheticSlot=d["syntheticSlot"], deploymentSHA256=digest(deployment),
-                              ownerApprovalSHA256=digest(approval))
+                report.update(qualification_context(approval, deployment, inventory, gateway_readback, revision))
         finally:
             if client.token:
                 try:
