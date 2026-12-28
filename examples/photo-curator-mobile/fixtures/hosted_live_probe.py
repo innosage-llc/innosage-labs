@@ -93,15 +93,18 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
     require(all(d[k] is True for k in ("reviewedMain", "tenantIsolationVerified", "tlsVerified",
                                       "proxyPrivacyVerified", "providerStandardPricingVerified",
                                       "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
-                                      "recoveryAndLimitsVerified")),
+                                      "recoveryAndLimitsVerified", "linuxConfinementVerified",
+                                      "workerNamespacePolicyVerified", "ipEgressVerified")),
             "deployment or pricing gate incomplete")
     require(i["authority"] == HOST and set(i["slots"]) == {"a", "b", "c"}
             and type(i["workerBindingSHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", i["workerBindingSHA256"])
             and i["workerBindingSHA256"] == d["workerBindingSHA256"] == g["workerBindingSHA256"]
             and g["revision"] == revision and g["origin"] == ORIGIN and g["active"] is True
+            and all(g[k] is True for k in ("linuxConfinementVerified", "workerNamespacePolicyVerified", "ipEgressVerified"))
             and g["cohort"] == "synthetic-only" and type(g["realTesterCount"]) is int
-            and g["realTesterCount"] == 0 and type(g["observedAt"]) is int
-            and 0 <= now - g["observedAt"] <= 900
+            and g["realTesterCount"] == 0 and type(g["observedAt"]) is type(i["observedAt"]) is int
+            and 0 <= now - g["observedAt"] <= 900 and 0 <= now - i["observedAt"] <= 900
+            and abs(g["observedAt"] - i["observedAt"]) <= 900
             and re.fullmatch(r"sha256:[0-9a-f]{64}", g["imageDigest"]),
             "actual fresh synthetic gateway operator readback")
     labels = g["syntheticSlotLabels"]
@@ -124,9 +127,10 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
 
 class HostedClient:
     """Exact Staging host, system TLS verification and no redirects."""
-    def __init__(self):
+    def __init__(self, paid_until=None):
         self.token = None
         self.mode = "live"
+        self.paid_until = paid_until
 
     def call(self, method, path, body=None, *, paid=False, status=200):
         allowed = {("POST", "/v3/invite/claim"), ("GET", "/v3/service"),
@@ -141,6 +145,8 @@ class HostedClient:
             headers["Authorization"] = "Bearer " + self.token
         if paid:
             require(method == "POST" and path.startswith("/v2/jobs"), "unexpected paid request")
+            require(type(self.paid_until) is int and time.time() < self.paid_until,
+                    "paid synthetic decision or invitation expired")
             headers["X-Curator-Consent"] = f"openai-luna-medium-1/{CAP}/{CAP}/{HOLD}"
         ctx = ssl.create_default_context()
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -160,6 +166,8 @@ class HostedClient:
 
     def claim(self, code):
         require(TOKEN.fullmatch(code), "invalid synthetic invite")
+        require(type(self.paid_until) is int and time.time() < self.paid_until,
+                "synthetic approval expired before claim")
         result = self.call("POST", "/v3/invite/claim", {"code": code})
         require(result.keys() == {"token", "mode", "provider"} and result["mode"] == "live"
                 and result["provider"] == "OpenAI" and TOKEN.fullmatch(result["token"]),
@@ -258,7 +266,8 @@ def qualification_context(approval, deployment, inventory, gateway_readback, rev
                 imageDigest=g["imageDigest"], workerBindingSHA256=d["workerBindingSHA256"],
                 syntheticSlot=label, syntheticSlotAlias=alias, deploymentSHA256=digest(deployment),
                 ownerApprovalSHA256=digest(approval), syntheticInventorySHA256=digest(inventory),
-                gatewayReadbackSHA256=digest(gateway_readback), gatewayConfigSHA256=d["gatewayConfigSHA256"])
+                gatewayReadbackSHA256=digest(gateway_readback), gatewayConfigSHA256=d["gatewayConfigSHA256"],
+                syntheticInviteSHA256=d["syntheticInviteSHA256"])
 
 
 def main():
@@ -288,10 +297,18 @@ def main():
             and receipt_dir.stat().st_uid == os.getuid() and not receipt_dir.stat().st_mode & 0o077,
             "private receipt directory")
     fd = os.open(a.receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    client, report = HostedClient(), {"status": "held; do not retry blindly"}
+    approved = json.loads(approval)
+    inv = json.loads(inventory)
+    paid_until = min(approved["expires"], inv["slots"][approved["syntheticSlotAlias"]]["expires"])
+    client, report = HostedClient(paid_until), {"status": "held; do not retry blindly"}
     with os.fdopen(fd, "wb") as f:
         f.write(b'{"status":"started; do not blindly retry"}\n'); f.flush(); os.fsync(f.fileno())
+        started = int(time.time())
         try:
+            # Revalidate the time-sensitive evidence immediately before claim,
+            # after writing the exclusive durable receipt and remote main check.
+            authorize(approval, deployment, inventory, gateway_readback,
+                      revision, digest(code.encode("ascii")), now=started)
             client.claim(code)
             with tempfile.TemporaryDirectory() as tmp:
                 report = run_probe(client, Path(tmp)/"synthetic")
@@ -306,6 +323,8 @@ def main():
                 except Exception:
                     report["testPairRevoked"] = False
                     report["status"] = "held; synthetic access cleanup needs operator"
+            report["probeStartedAt"] = started
+            report["probeFinishedAt"] = int(time.time())
             f.seek(0); f.truncate()
             f.write((json.dumps(report, indent=2)+"\n").encode())
             f.flush(); os.fsync(f.fileno())

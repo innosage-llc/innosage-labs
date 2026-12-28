@@ -249,12 +249,15 @@ def main():
     parser.add_argument("--upload-receipt", type=Path)
     parser.add_argument("--upload-record", type=Path)
     parser.add_argument("--prior-proof", action="append", type=Path, default=[])
-    for hosted in ("deployment", "inventory", "live-proof", "current-inventory"):
+    for hosted in ("deployment", "inventory", "live-proof", "current-inventory",
+                   "synthetic-approval", "synthetic-deployment", "synthetic-inventory", "synthetic-readback"):
         parser.add_argument("--hosted-" + hosted, type=Path)
+    parser.add_argument("--prior-hosted-current-inventory", action="append", type=Path, default=[])
     args = parser.parse_args()
     try:
         proof = json.loads(private_bytes(args.proof))
-        require(len(args.prior_proof) <= 2, "unexpected prior proofs")
+        require(len(args.prior_proof) <= 2 and len(args.prior_hosted_current_inventory) == len(args.prior_proof),
+                "unexpected or missing prior hosted proof files")
         if args.phase != "preflight":
             require("hostedOrigin" in proof["approved"], "hosted-first trial evidence required")
         if args.phase != "preflight" and "testerAccounts" in proof["approved"]:
@@ -280,9 +283,19 @@ def main():
             now = max(instant(prior["inventory"]["observedAt"]), instant(prior["hostedObservedAt"]))
             check(prior, ("upload", "assignment")[i], history[:i], now=now)
         check(proof, args.phase, history)
-        hosted_paths = (args.hosted_deployment, args.hosted_inventory, args.hosted_live_proof, args.hosted_current_inventory)
+        hosted_paths = (args.hosted_deployment, args.hosted_inventory, args.hosted_live_proof,
+                        args.hosted_current_inventory, args.hosted_synthetic_approval,
+                        args.hosted_synthetic_deployment, args.hosted_synthetic_inventory,
+                        args.hosted_synthetic_readback)
         if args.phase != "preflight":
-            hosted_release.verify(proof, args.phase, *(private_bytes(path) for path in hosted_paths))
+            current = [private_bytes(path) for path in hosted_paths]
+            for i, (prior, prior_inventory_file) in enumerate(zip(history, args.prior_hosted_current_inventory)):
+                observed = max(instant(prior["inventory"]["observedAt"]), instant(prior["hostedObservedAt"]))
+                hosted_release.verify(prior, ("upload", "assignment")[i], *current[:3],
+                                      private_bytes(prior_inventory_file), *current[4:], now=observed)
+            require(all(instant(a["hostedObservedAt"]) < instant(b["hostedObservedAt"])
+                        for a,b in zip(history,[*history[1:],proof])), "new hosted inventory required after each stage")
+            hosted_release.verify(proof, args.phase, *current)
         else:
             require(not any(hosted_paths), "unexpected hosted release evidence")
         if history:

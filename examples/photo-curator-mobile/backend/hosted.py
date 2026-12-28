@@ -225,7 +225,8 @@ def inventory(state, authority, targets):
                            "hasRegisteredDevice": bool(registered)}
     binding = digest(json.dumps({"authority":authority,"workers":expected}, sort_keys=True,
                                 separators=(",", ":")))
-    return {"authority":authority, "workerBindingSHA256":binding, "slots":slots}
+    return {"authority":authority, "workerBindingSHA256":binding, "slots":slots,
+            "observedAt":int(time.time())}
 
 
 class GatewayHandler(Handler):

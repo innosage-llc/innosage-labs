@@ -108,11 +108,19 @@ the same conservative local limit, and never falls back to company credits.
    provider calls for this test. Bind the actual private evidence bytes,
    gateway configuration/instance, exact synthetic slot/invite digest, and
    a fresh verified readback; no actual tester invite in this gateway.
+   Both the real Linux SDK confinement and exact IP-level namespace/egress
+   negative probes must be observed in the operator deployment and current
+   readback, not inferred from an image's unit tests.
 4. **Real synthetic paid proof (separate explicit $1.10 max authorization):**
    `python -B -m fixtures.hosted_live_probe` is a no-network plan only.
    The explicit actual operator run requires exact reviewed current main,
    deployment and invite-specific owner approval, unique private receipt
-   and a distinct fresh synthetic-only slot. Do not use an actual tester's
+   and a distinct fresh synthetic-only slot. The paid probe records start/end
+   epochs, the exact authorized slot alias and label, and all original
+   evidence digests; authorization is verified again immediately before
+   claim and paid requests stop at decision/slot expiry. Preserve the
+   original four files so TestFlight can re-check historical authorization.
+   Do not use an actual tester's
    invite or a prior/lost claim; no blind retry. Only six generated local
    Sunny Park samples, no personal media, audio off, one review, meaningfully
    verified coverage/real usage, requested evidence, objective quality

@@ -21,19 +21,21 @@ class HostedProbe(unittest.TestCase):
 
     def test_requires_separate_current_approval_and_verified_synthetic_deployment(self):
         revision = "a" * 40
-        inventory = dict(authority=probe.HOST, workerBindingSHA256="f"*64,
+        inventory = dict(authority=probe.HOST, workerBindingSHA256="f"*64,observedAt=8,
                          slots={slot: dict(inviteSHA256=dig*64, consumed=False, expires=25,
                                            hasRegisteredDevice=False)
                                 for slot,dig in zip("abc","cde")})
         readback = dict(gatewayConfigSHA256="e"*64, gatewayInstance="synthetic-instance",
                         workerBindingSHA256="f"*64, revision=revision, origin=probe.ORIGIN, active=True,
                         cohort="synthetic-only", realTesterCount=0, observedAt=8, imageDigest="sha256:"+"1"*64,
+                        linuxConfinementVerified=True, workerNamespacePolicyVerified=True, ipEgressVerified=True,
                         syntheticSlotLabels=dict(a="synthetic-qualification", b="synthetic-spare-b", c="synthetic-spare-c"))
         deployment = dict(origin=probe.ORIGIN, revision=revision, syntheticOnly=True,
                           syntheticSlotCents=110, reviewedMain=True, tenantIsolationVerified=True,
                           tlsVerified=True, proxyPrivacyVerified=True, providerStandardPricingVerified=True,
                           separateFromTesterSlots=True, noRealTesterInActiveSyntheticGateway=True,
-                          recoveryAndLimitsVerified=True, syntheticSlot="synthetic-qualification",
+                          recoveryAndLimitsVerified=True, linuxConfinementVerified=True,
+                          workerNamespacePolicyVerified=True, ipEgressVerified=True, syntheticSlot="synthetic-qualification",
                           syntheticSlotAlias="a", syntheticInviteSHA256="c"*64, gatewayConfigSHA256="e"*64,
                           gatewayInstance="synthetic-instance", workerBindingSHA256="f"*64)
         def attempt(d, changes=None, *, now=10, invite="c"*64, inv=inventory, g=readback):
@@ -51,7 +53,8 @@ class HostedProbe(unittest.TestCase):
         attempt(deployment)
         for key in ("reviewedMain", "tenantIsolationVerified", "tlsVerified", "proxyPrivacyVerified",
                     "providerStandardPricingVerified", "separateFromTesterSlots", "noRealTesterInActiveSyntheticGateway",
-                    "recoveryAndLimitsVerified"):
+                    "recoveryAndLimitsVerified", "linuxConfinementVerified", "workerNamespacePolicyVerified",
+                    "ipEgressVerified"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 attempt(deployment | {key: False})
         for bad in ({"approvedPaidSynthetic": False}, {"maxCents": 111}, {"maxCents": 110.0},
@@ -61,12 +64,15 @@ class HostedProbe(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 attempt(deployment, bad)
         for bad in ({"realTesterCount": 1}, {"observedAt": -1000}, {"active": False},
-                    {"revision": "b"*40}, {"cohort": "real-testers"}):
+                    {"revision": "b"*40}, {"cohort": "real-testers"},
+                    {"linuxConfinementVerified":False},{"workerNamespacePolicyVerified":False},{"ipEgressVerified":False}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 attempt(deployment, g=readback|bad)
         i_bad = inventory | {"slots": inventory["slots"] | {"a": inventory["slots"]["a"]|{"consumed":True}}}
         with self.assertRaises(ValueError):
             attempt(deployment, inv=i_bad)
+        with self.assertRaises(ValueError):
+            attempt(deployment, inv=inventory|{"observedAt":-1000})
         with self.assertRaises(ValueError):
             attempt(deployment, now=21)
         with self.assertRaises(ValueError):
@@ -79,3 +85,13 @@ class HostedProbe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.main()
         client.assert_not_called()
+
+
+    def test_expired_consent_never_opens_network(self):
+        client = probe.HostedClient(1)
+        with patch.object(probe.http.client, "HTTPSConnection") as net:
+            with self.assertRaises(ValueError):
+                client.call("POST", "/v2/jobs", {}, paid=True)
+            with self.assertRaises(ValueError):
+                client.claim("a"*43)
+            net.assert_not_called()

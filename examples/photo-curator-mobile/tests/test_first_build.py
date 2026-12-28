@@ -157,25 +157,35 @@ class FirstBuild(unittest.TestCase):
                           receiptAppleBuildId=None)
             upload_record = save("upload-result", result)
             opts = root/"options"; opts.write_bytes(plistlib.dumps({}))
-            _, hosted_deployment, hosted_inventory, hosted_live = hosted_candidate(ROSTER)
+            _, hosted_deployment, hosted_inventory, hosted_live, paid_originals = hosted_candidate(ROSTER,NOW)
             hosted_files = [save("hosted-deployment", hosted_deployment),
                             save("hosted-inventory", hosted_inventory),
                             save("hosted-live", hosted_live)]
+            # Preserve exactly the serialization used by the synthetic probe's
+            # local fixture to bind the original record bytes.
+            paid_files = []
+            from test_hosted_release import raw as paid_raw
+            for n, obj in enumerate(paid_originals):
+                f = root / ("paid-"+str(n))
+                f.write_bytes(paid_raw(obj)); f.chmod(0o600); paid_files.append(f)
             hosted_fields = dict(hostedOrigin=hosted_deployment["origin"],
                                  hostedDeploymentSHA256=sha(hosted_files[0]),
                                  hostedInventorySHA256=sha(hosted_files[1]),
                                  hostedSyntheticProofSHA256=sha(hosted_files[2]))
             trail = []
+            current_files = [save("hosted-current-"+str(n),hosted_inventory|{"observedAt":int((NOW-timedelta(minutes=3-n)).timestamp())})
+                             for n in range(3)]
             def invoke(i, file):
                 args = ["release", STAGES[i], "--proof", str(file), "--audience-approval", str(consent),
                         "--app","synthetic.app","--ipa","synthetic.ipa","--artwork","icon","--export-options",str(opts)]
-                for option, path in zip(("deployment", "inventory", "live-proof", "current-inventory"),
-                                        hosted_files + [hosted_files[1]]):
+                for option, path in zip(("deployment", "inventory", "live-proof", "current-inventory",
+                                         "synthetic-approval", "synthetic-deployment", "synthetic-inventory",
+                                         "synthetic-readback"), hosted_files + [current_files[i]] + paid_files):
                     args.extend(["--hosted-" + option, str(path)])
                 if i:
                     args.extend(["--upload-receipt", str(receipt), "--upload-record", str(upload_record)])
-                for prior in trail[:i]:
-                    args.extend(["--prior-proof", str(prior)])
+                for prior, original in zip(trail[:i], current_files[:i]):
+                    args.extend(["--prior-proof", str(prior),"--prior-hosted-current-inventory",str(original)])
                 with patch.object(sys,"argv",args), patch("scripts.release.inspect_app"), patch("scripts.release.verify_export"):
                     main()
             with self.assertRaises(SystemExit):
@@ -183,7 +193,7 @@ class FirstBuild(unittest.TestCase):
             for i, row in enumerate(rows):
                 row["approved"].update(hosted_fields)
                 row["observed"].update(hosted_fields)
-                row.update(hostedCurrentVerified=True, hostedCurrentInventorySHA256=sha(hosted_files[1]),
+                row.update(hostedCurrentVerified=True, hostedCurrentInventorySHA256=sha(current_files[i]),
                            hostedObservedAt=row["inventory"]["observedAt"])
                 row["observed"]["audienceApprovalSHA256"] = row["approved"]["audienceApprovalSHA256"] = sha(consent)
                 if i:
@@ -192,7 +202,7 @@ class FirstBuild(unittest.TestCase):
                 row["priorProofSHA256"] = list(map(sha, trail))
                 proof = save(str(i), row)
                 invoke(i, proof); trail.append(proof)
-            for path in (consent, receipt, upload_record, trail[0], *hosted_files):
+            for path in (consent, receipt, upload_record, trail[0], *hosted_files, *paid_files, *current_files):
                 raw = path.read_bytes()
                 path.write_bytes(raw + b" ")
                 with self.assertRaises(SystemExit):

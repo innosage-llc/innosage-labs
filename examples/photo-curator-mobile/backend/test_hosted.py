@@ -203,6 +203,9 @@ class Hosted(unittest.TestCase):
         token=self.claim("a")
         second=inventory(self.root/"gateway","beta.example.test",self.targets)
         self.assertEqual(first["workerBindingSHA256"],second["workerBindingSHA256"])
+        self.assertIs(type(second["observedAt"]),int)
+        self.assertLessEqual(first["observedAt"],second["observedAt"])
+        self.assertLessEqual(abs(time.time()-second["observedAt"]),3)
         self.assertEqual(second["slots"]["a"],{"inviteSHA256":digest(self.codes["a"]),
             "consumed":True,"expires":self.now+90,"hasRegisteredDevice":True})
         self.assertNotIn(token,json.dumps(second))

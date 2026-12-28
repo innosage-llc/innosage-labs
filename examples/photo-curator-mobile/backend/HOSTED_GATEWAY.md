@@ -85,6 +85,13 @@ only to the intended tester separately. The real code never belongs in a
 repo or access log. An exact roster is confirmed externally. TestFlight
 membership is not proof of server account ownership.
 
+A read-only `python -m backend.hosted inventory --config ...` receipt
+contains the actual UTC epoch-second `observedAt`, exact gateway worker
+binding digest and the three invitation digests/expiration/claim states.
+Preserve original private bytes for every release gate. A re-labeled prior
+inventory is not a new observation; verify the deployed gateway identity
+separately.
+
 Start with `python -m backend.hosted serve --config ...` only after the
 entire network/credential gate is approved. Claim consumes the invite
 transactionally **before** making the worker call, and the worker consumes

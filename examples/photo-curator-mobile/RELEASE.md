@@ -52,8 +52,13 @@ useful for development, but cannot pass the TestFlight gate.
   `fixtures.hosted_live_probe`, and a freshly verified current tester gateway
   inventory file (no more than 15 minutes old) using
   `--hosted-deployment`, `--hosted-inventory`, `--hosted-live-proof`, and
-  `--hosted-current-inventory` respectively. Every file is private (0600).
-  The synthetic source/image digest must equal the deployed revision/image,
+  `--hosted-current-inventory` respectively. Additionally provide the exact
+  original synthetic inputs as `--hosted-synthetic-approval`,
+  `--hosted-synthetic-deployment`, `--hosted-synthetic-inventory`, and
+  `--hosted-synthetic-readback`. The historical approval is re-evaluated at
+  the actual recorded probe start, binding both slot label and alias, exact
+  invitation hash and source/config/inventory/receipt digests. Every file is
+  private (0600). The synthetic source/image digest must equal the deployed revision/image,
   but its gateway instance and worker binding must differ. Positive measured
   Luna Medium usage within $1.10, objective comparison criterion, human
   replacement, export, unchanged synthetic originals, no audio/original
@@ -61,13 +66,21 @@ useful for development, but cannot pass the TestFlight gate.
 - The approved and observed identity records bind hostedOrigin and the
   SHA-256 of the three original deployment, inventory and synthetic receipt
   files. Each stage additionally records hostedCurrentVerified,
-  hostedCurrentInventorySHA256 and the actual UTC hostedObservedAt. The
-  current inventory must contain precisely the three distinct original
+  hostedCurrentInventorySHA256 and the actual UTC hostedObservedAt, equal
+  to the current inventory command's own epoch-second `observedAt`. At later
+  stages supply `--prior-hosted-current-inventory` once per original preceding
+  stage alongside each `--prior-proof`, in the same order. The checker
+  reopens the original bytes at their historical observation times; each
+  stage must contain a new inventory. The current inventory must contain precisely the three distinct original
   unclaimed and unexpired invitations before upload and assignment; after
   assignment only an unambiguous claimed device or unused invitation is
   accepted. If an invite expires before assignment, a claim is uncertain,
   a deployment changes, or a synthetic probe fails: STOP and obtain a
-  separately reviewed recovery decision. Never reuse a synthetic slot for a
+  separately reviewed recovery decision. Apple may process longer than the
+  invitations' 24-hour TTL; if this happens after upload, preserve the
+  already accepted build/receipts/state and hold assignment. Review a narrowly
+  authorized expiry-only invitation-recovery chain without resetting worker
+  spend or blindly uploading again. Never reuse a synthetic slot for a
   real tester, or count a simulator run as physical validation.
 - The upload and assignment action times must fall within 15 minutes of
   both fresh Apple and hosted inventory readbacks. Record original proofs

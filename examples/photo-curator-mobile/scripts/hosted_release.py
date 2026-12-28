@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from scripts.first_build import exact_list, instant, require
+from fixtures.hosted_live_probe import authorize, qualification_context
 
 ORIGIN = "https://photo-curator-staging.innosage.co"
 HOST = "photo-curator-staging.innosage.co"
@@ -41,7 +42,7 @@ def app_origin(info, approved):
 
 def inventory_slots(observed, binding, *, unassigned):
     require(observed["authority"] == HOST and observed["workerBindingSHA256"] == binding
-            and type(observed["slots"]) is dict and observed["slots"].keys() == SLOTS,
+            and type(observed["observedAt"]) is int and type(observed["slots"]) is dict and observed["slots"].keys() == SLOTS,
             "hosted gateway slot inventory")
     invite_ids = {}
     for slot, row in observed["slots"].items():
@@ -55,13 +56,15 @@ def inventory_slots(observed, binding, *, unassigned):
     return invite_ids
 
 
-def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, current_bytes):
+def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, current_bytes,
+           paid_approval, paid_deployment, paid_inventory, paid_readback, *, now=None):
     """Match original private readbacks, separately verified by the operator.
 
     This gate does not contact staging, authenticate a human's attestation,
     establish provider billing terms, or publish the application.
     """
-    fields(proof)
+    now = now or datetime.now(timezone.utc)
+    fields(proof, now)
     a = proof["approved"]
     require(a["hostedDeploymentSHA256"] == sha(deployment_bytes)
             and a["hostedInventorySHA256"] == sha(inventory_bytes)
@@ -86,14 +89,30 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and set(d["slotAccountIDs"].values()) == set(a["testerAccounts"]),
             "exact approved hosted tester identity mapping")
     for key in ("active", "reviewedMain", "tenantIsolationVerified", "tlsVerified",
-                "proxyPrivacyVerified", "linuxConfinementVerified", "providerStandardPricingVerified",
-                "recoveryAndLimitsVerified", "noSyntheticStateReused"):
+                "proxyPrivacyVerified", "linuxConfinementVerified", "workerNamespacePolicyVerified",
+                "ipEgressVerified", "providerStandardPricingVerified", "recoveryAndLimitsVerified",
+                "noSyntheticStateReused"):
         require(d[key] is True, "incomplete hosted deployment gate")
     original = inventory_slots(i, d["workerBindingSHA256"], unassigned=True)
     live = inventory_slots(current, d["workerBindingSHA256"], unassigned=phase != "available")
-    require(original == live, "changed hosted invitations")
-    require(all(expires > datetime.now(timezone.utc).timestamp() for _, expires in live.values())
+    require(original == live and i["observedAt"] <= current["observedAt"]
+            == instant(proof["hostedObservedAt"]).timestamp(), "changed hosted invitations or stale inventory bytes")
+    require(all(expires > now.timestamp() for _, expires in live.values())
             or phase == "available", "hosted invitation expired before assignment")
+    started, finished = s["probeStartedAt"], s["probeFinishedAt"]
+    require(type(started) is type(finished) is int
+            and 0 < started <= finished <= i["observedAt"] <= instant(proof["hostedObservedAt"]).timestamp()
+            and finished-started <= 600, "synthetic qualification timeline")
+    try:
+        authorization = json.loads(paid_approval)
+        authorize(paid_approval, paid_deployment, paid_inventory, paid_readback,
+                  a["revision"], authorization["syntheticInviteSHA256"], now=started)
+        context = qualification_context(paid_approval, paid_deployment, paid_inventory,
+                                        paid_readback, a["revision"])
+    except (TypeError, ValueError, KeyError, AttributeError) as error:
+        from scripts.first_build import Hold
+        raise Hold("original synthetic approval and deployment evidence") from error
+    require(all(s[k] == v for k,v in context.items()), "actual synthetic receipt source binding")
     require(s["status"] == "passed-transport-and-user-override" and s["mode"] == "live"
             and s["model"] == "gpt-6-luna" and s["effort"] == "medium"
             and type(s["reviewed"]) is int and s["reviewed"] == 6
@@ -102,7 +121,8 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
             and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", s["syntheticSlot"])
             and s["syntheticSlotAlias"] in SLOTS
             and all(re.fullmatch(r"[a-f0-9]{64}", s[k]) for k in ("deploymentSHA256", "ownerApprovalSHA256",
-                        "syntheticInventorySHA256", "gatewayReadbackSHA256", "gatewayConfigSHA256"))
+                        "syntheticInventorySHA256", "gatewayReadbackSHA256", "gatewayConfigSHA256",
+                        "syntheticInviteSHA256"))
             and type(s["originalUploads"]) is type(s["audioBytes"]) is int
             and s["originalUploads"] == s["audioBytes"] == 0
             and type(s["clientBytes"]) is type(s["serverBytes"]) is int
