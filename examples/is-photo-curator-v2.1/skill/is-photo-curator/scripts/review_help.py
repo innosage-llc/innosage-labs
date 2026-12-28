@@ -113,12 +113,10 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         if item.get('kind') != 'video' or item.get('paired_id') or item['id'] in screens:
             continue
         v = videos_by_id.get(item['id'])
-        if v is None:
-            non_screen_videos.append({'unprepared': True})
-        elif v.get('screen_recording'):
+        if v and v.get('screen_recording'):
             continue
-        else:
-            non_screen_videos.append(v)
+        # A retained decision can inform usage without proving current coverage.
+        non_screen_videos.append({'unprepared': True} if not v or v.get('preview_unavailable') else v)
 
     grounded_videos = sum(
         1 for v in non_screen_videos
@@ -147,6 +145,9 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
 
     event_map = read(cur.events.PLAN)
     event_list = event_map.get('events', []) if isinstance(event_map.get('events'), list) else []
+    # Saved clip-only events also appear on the desk. They are manual groups,
+    # separate from the decision evidence used to reconstruct usage.
+    clip_events = event_map.get('clip_events') if isinstance(event_map.get('clip_events'), list) else []
     daily_snapshots = sum(1 for e in event_list if isinstance(e, dict) and e.get('daily'))
     boundary_review = event_map.get('boundary_review')
     boundary_reviewed = 1 if isinstance(boundary_review, dict) and bool(boundary_review.get('reason')) else 0
@@ -201,7 +202,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
             'silent_kept': silent_kept_videos,
         },
         'events': {
-            'total_events': len(event_list),
+            'total_events': len(event_list) + len(clip_events),
             'daily_snapshots': daily_snapshots,
             'boundary_flags': boundary_flags,
             'boundary_reviewed': boundary_reviewed,

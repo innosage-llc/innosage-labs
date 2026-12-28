@@ -125,6 +125,13 @@ class TestReviewCoverage(unittest.TestCase):
         self.assertEqual(desk['usage'], prior)
         self.assertEqual(desk['videos']['grounded'], 0)
         self.assertEqual(review_help.status()['review_summary'], desk)
+        # Even with a plan, a missing preview must not count as checked.
+        saved['segment_plan'] = dict(key='old')
+        save(ed.vr.PHOTO_STATE, data)
+        view = ed.vr.mixed_view(data)
+        self.assertTrue(view['items'][0]['preview_unavailable'])
+        self.assertEqual(review_help.build_review_summary(data, view), desk)
+        self.assertEqual(review_help.status()['review_summary'], desk)
         video['sha256'] = 'b' * 64
         save(ed.vr.PHOTO_STATE, data)
         self.assertEqual(review_help.status()['review_summary']['usage']['status'], 'unavailable')
@@ -172,6 +179,21 @@ class TestReviewCoverage(unittest.TestCase):
         clip['sha256'] = 'b' * 64
         changed = ed.build(data, ed.vr.mixed_view(data))
         self.assertEqual(changed['coverage']['awaiting_confirmation'], 1)
+
+    def test_summary_includes_saved_clip_only_events(self):
+        import review_help
+        ed = self.mods['event_desk']
+        photo = dict(kind='photo', id='photo', path='photo.jpg', sha256='a' * 64)
+        clip = dict(kind='video_unverified', id='clip', path='clip.mp4', sha256='b' * 64,
+                    captured='2026:10:05 09:20:00', video_metadata=dict(has_video_stream=True, duration=2))
+        data = dict(status='adjusting', items=[photo, clip])
+        media, _ = ed.catalog(data)
+        link = dict(id='clip', sha=clip['sha256'], title='Walk', advice='Full scene')
+        ed.save_plan(data, media, dict(inventory=ed.digest(media), events=ed.default_events(data, media),
+                                      clip_events=[dict(title='Park', related=[link])]))
+        view = ed.vr.mixed_view(data)
+        self.assertEqual(len(ed.build(data, view)['events']), 2)
+        self.assertEqual(review_help.build_review_summary(data, view)['events']['total_events'], 2)
 
     def test_unconfirmed_playback_is_an_exception_even_with_a_video_track(self):
         ed = self.mods['event_desk']
