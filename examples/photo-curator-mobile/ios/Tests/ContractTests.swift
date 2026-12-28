@@ -277,6 +277,94 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(app.selected?.job?.picks, waiting.picks)
     }
 
+
+    @MainActor func testHostedDisconnectedAfterEvidencePostRequiresReconciliationAndFreshConsent() async throws {
+        let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
+        let phone = Connection(endpoint: endpoint, token: String(repeating: "z", count: 43), scope: UUID())
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        let assets = ["a001", "a002"].map {
+            Asset(id: $0, kind: .photo, durationMs: 0, day: 0, minute: 80, available: true)
+        }
+        // No device photos, actual signal, network or provider. The injected
+        // upload simulates a committed first POST whose response was lost.
+        let catalog = Catalog(items: assets.map { LocalItem(asset: $0, file: $0 + ".jpg") }, title: "Sample")
+        let first = Request(id: "r001", asset: assets[0].id, kind: .preview, timesMs: [], startMs: 0, endMs: 0)
+        let second = Request(id: "r002", asset: assets[1].id, kind: .preview, timesMs: [], startMs: 0, endMs: 0)
+        let pick = Decision(asset: assets[0].id, event: "Park", scene: "Portrait",
+                            reason: "Synthetic", pick: true, locked: false, evidence: [first.id],
+                            startMs: 0, endMs: 0, quality: [])
+        let usage = Job.Usage(input: 0, output: 0, usd: 0, elapsedMs: 0)
+        var created: String?
+        var posted = [String](), reads = [String](), sampled = [String]()
+        var checks = 0
+        func snapshot(_ id: String, acknowledged: Bool) -> Job {
+            Job(id: id, audio: false, assets: assets, status: .waiting, retryAllowed: false,
+                resumeAllowed: false, newWorkAllowed: false, mode: .live, provider: "OpenAI",
+                reviewed: acknowledged ? 1 : 0, revision: acknowledged ? 2 : 1,
+                requests: acknowledged ? [second] : [first], decisions: acknowledged ? [pick] : [],
+                bytes: acknowledged ? 3 : 0, originals: 0, audioBytes: 0, usage: usage, message: "Synthetic")
+        }
+        let app = Curator(readConnection: { phone }, requestService: { _ in
+            checks += 1
+            return ServiceStatus(funding: .trial, ready: true, supportsBYOK: true, provider: "OpenAI")
+        }, requestBudget: { _ in Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54) },
+            sampleEvidence: { _, request, _, _ in
+                sampled.append(request.id)
+                return (request, [Data([1, 2, 3])])
+            }, uploadEvidence: { api, id, upload in
+                XCTAssertEqual(api.token, phone.token)
+                XCTAssertEqual(id, created)
+                // Persist receipt before the ambiguous POST.
+                XCTAssertEqual(try disk.load().first?.inFlight, Receipt(request: first, bytes: 3))
+                posted.append(upload.request)
+                throw Failure.disconnected
+            }, createJob: { _, body in
+                XCTAssertNil(created)
+                created = body.id
+                return snapshot(body.id, acknowledged: false)
+            }, requestJob: { _, id, action in
+                XCTAssertNil(action)
+                XCTAssertEqual(id, created)
+                reads.append(id)
+                return snapshot(id, acknowledged: true)
+            })
+        app.refreshService()
+        await app.task?.value
+        try app.present(catalog)
+        app.start(audio: false, allowAI: true)
+        await app.task?.value
+        let id = try XCTUnwrap(created)
+        XCTAssertEqual(app.selected?.id, id)
+        XCTAssertEqual(posted, [first.id])
+        XCTAssertEqual(sampled, [first.id])
+        XCTAssertTrue(reads.isEmpty)
+        XCTAssertEqual(try disk.load().first?.inFlight, Receipt(request: first, bytes: 3))
+        XCTAssertTrue(app.serviceBlocked)
+        XCTAssertNil(app.connection?.budget)
+        XCTAssertTrue(app.notice?.contains("No request is retried automatically") == true)
+        // Explicit status refresh reconciles the admitted upload but sends nothing.
+        app.refresh()
+        await app.task?.value
+        XCTAssertEqual(reads, [id])
+        XCTAssertNil(app.selected?.inFlight)
+        XCTAssertEqual(app.selected?.receipts[first.id], Receipt(request: first, bytes: 3))
+        XCTAssertEqual(app.selected?.job?.picks, [pick])
+        let before = checks
+        app.refresh(continueWork: true)
+        await app.task?.value
+        XCTAssertGreaterThan(checks, before)
+        XCTAssertEqual(app.sheet, .approve)
+        XCTAssertEqual(app.returningID, id)
+        XCTAssertEqual(posted, [first.id])
+        XCTAssertEqual(sampled, [first.id])
+        // Re-consent alone never resumes an interrupted transfer.
+        app.start(audio: false, allowAI: true)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(posted, [first.id])
+        XCTAssertEqual(try disk.load().map(\.id), [id])
+    }
+
     private func sample(_ key: String) throws -> Data {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "v1", withExtension: "json"))
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]

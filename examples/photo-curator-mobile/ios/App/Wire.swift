@@ -4,6 +4,12 @@ enum Failure: Error, LocalizedError {
     case insufficientFrames, missingBudget, clock, lostInvite
     case unsafe, expired, unavailable, blocked, missing, tooMany, empty, storage, pin, disconnected
     case http(Int)
+    var ambiguousHostedResponse: Bool {
+        switch self {
+        case .http(503), .disconnected: true
+        default: false
+        }
+    }
     var errorDescription: String? {
         switch self {
         case .lostInvite: "Couldn’t safely save the accepted invite. Ask the beta operator to revoke the lost connection and issue a new invite. No automatic retry."

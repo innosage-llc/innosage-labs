@@ -38,6 +38,10 @@ import AVKit
     private(set) var task: Task<Void, Never>?
     typealias JobRequest = @MainActor (API, String, Action?) async throws -> Job
     typealias CreateRequest = @MainActor (API, Create) async throws -> Job
+    typealias EvidenceSample = @MainActor (Media, Request, LocalItem, Bool) async throws -> (observed: Request, data: [Data])
+    typealias EvidenceRequest = @MainActor (API, String, Upload) async throws -> Job
+    private let sampleEvidence: EvidenceSample
+    private let uploadEvidence: EvidenceRequest
     private let createJob: CreateRequest
     private let requestJob: JobRequest
     private let requestClaim: @MainActor (String) async throws -> Connection
@@ -73,11 +77,19 @@ import AVKit
          revokeClaim: @escaping @MainActor (Connection) async throws -> Void = { try await $0.api.remove() },
          requestService: @escaping @MainActor (API) async throws -> ServiceStatus? = { try await $0.service() },
          requestBudget: @escaping @MainActor (API) async throws -> Budget = { try await $0.budget() },
+         sampleEvidence: @escaping EvidenceSample = { media, request, item, audio in
+             try await media.sample(request, from: item, audio: audio)
+         },
+         uploadEvidence: @escaping EvidenceRequest = { api, id, upload in
+             try await api.job(id, route: "/evidence", body: upload)
+         },
          createJob: @escaping CreateRequest = { api, body in try await api.job(body.id, body: body) },
          requestJob: @escaping JobRequest = { api, id, action in
              if let action { return try await api.job(id, route: "/action", body: action) }
              return try await api.job(id)
          }) {
+        self.sampleEvidence = sampleEvidence
+        self.uploadEvidence = uploadEvidence
         self.requestClaim = requestClaim
         self.persistConnection = persistConnection
         self.revokeClaim = revokeClaim
@@ -155,7 +167,7 @@ import AVKit
                 try await work()
             } catch {
                 guard operation == ticket, !Task.isCancelled else { return }
-                if case Failure.http(503) = error, connection?.endpoint.hosted == true {
+                if (error as? Failure)?.ambiguousHostedResponse == true, connection?.endpoint.hosted == true {
                     // A held request and a lost response are indistinguishable.
                     // Never change funding, discard a review or retry the write.
                     // Require fresh limits and a renewed explicit grant before any more AI work.
@@ -165,7 +177,7 @@ import AVKit
                     if let id, reviews.contains(where: { $0.id == id }) {
                         notice = "AI is temporarily unavailable. Your review is saved on this iPhone. Check its status before continuing. No request is retried automatically."
                     } else {
-                        notice = Failure.http(503).localizedDescription
+                        notice = "The service is temporarily unavailable. The last request may have reached it. Check its status before trying again."
                     }
                     return
                 }
@@ -605,7 +617,7 @@ import AVKit
                 guard let request = snapshot.requests.first, let item = review.catalog[request.asset] else {
                     throw Failure.unsafe
                 }
-                let (observed, payload) = try await media.sample(request, from: item, audio: review.approvedAudio)
+                let (observed, payload) = try await sampleEvidence(media, request, item, review.approvedAudio)
                 try Task.checkCancellation()
                 guard try await authorized(review, connection) else { return }
                 if !review.catalog.isFixture { _ = try item.localAsset() }
@@ -613,8 +625,7 @@ import AVKit
                 review.inFlight = Receipt(request: observed, bytes: bytes)
                 try record(review)
                 let api = try connection.api.allowing(grants[review.id])
-                snapshot = try await api.job(review.id, route: "/evidence",
-                                             body: Upload(observed: observed, data: payload))
+                snapshot = try await uploadEvidence(api, review.id, Upload(observed: observed, data: payload))
             default: return
             }
         }
