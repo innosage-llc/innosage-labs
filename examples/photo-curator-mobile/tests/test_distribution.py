@@ -4,20 +4,21 @@ import json
 import plistlib
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
-from scripts.release import check, Hold, inspect_app
+from scripts.release import check, Hold, inspect_app, verify_export
 
 
 def candidate():
     expected = dict(team="AAAAAAAAAA", bundle="org.example.trial", name="Fixture Trial",
                     display="Trial", locale="en-US", sku="DEMO-1", version="0.1.0", build="1",
                     app="123456", tester="owner", group="private", revision="a" * 40,
-                    artwork="b" * 64)
+                    artwork="b" * 64, cloudDistributionCert=hashlib.sha256(b"existing").hexdigest())
     return dict(approved=expected, observed=expected.copy(), access=True, restricted=True,
                 identityApproved=True, artworkApproved=True, conflict=False, nameConflict=False,
                 signed=True, expires="2099-01-02", exportCleared=True, agreementsClear=True,
@@ -91,6 +92,9 @@ class Distribution(unittest.TestCase):
             def synthetic(*args):
                 if args[:2] == ("codesign", "--verify"):
                     return b""
+                if args[:3] == ("codesign", "-d", "--extract-certificates"):
+                    Path(str(args[3]) + "0").write_bytes(b"existing")
+                    return b""
                 if args[:2] == ("codesign", "-d"):
                     return plistlib.dumps(entitlements)
                 if args[:2] == ("security", "cms"):
@@ -108,6 +112,8 @@ class Distribution(unittest.TestCase):
                 row = expected
                 (app / loose).write_bytes(b"approved")
                 inspect_app(app, values, art)
+                with self.assertRaisesRegex(Hold, "certificate"):
+                    inspect_app(app, values | {"cloudDistributionCert": "0" * 64}, art)
                 for row, data in [(dict(expected, Name="OtherIcon"), b"approved"),
                                   (dict(expected, SHA1Digest="B" * 64), b"approved"),
                                   (expected, b"wrong artwork")]:
@@ -122,6 +128,38 @@ class Distribution(unittest.TestCase):
             proof["groups"][i].update(delta)
             with self.assertRaises(Hold):
                 check(proof, "upload")
+
+    def test_exact_cloud_export_rejects_wrong_profile_method_or_payload(self):
+        options = dict(method="app-store-connect", destination="export", signingStyle="automatic",
+                       teamID="AAAAAAAAAA", manageAppVersionAndBuildNumber=False,
+                       testFlightInternalTestingOnly=False, uploadSymbols=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            app, ipa = Path(tmp) / "Trial.app", Path(tmp) / "Trial.ipa"
+            app.mkdir()
+            binary = app / "Trial"
+            binary.write_bytes(b"CANDIDATE")
+            with zipfile.ZipFile(ipa, "w") as package:
+                package.write(binary, "Payload/Trial.app/Trial")
+            digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+            def validate(opts, hash_value=digest):
+                verify_export(opts, "AAAAAAAAAA", ipa, app, hash_value)
+            validate(options)
+            for wrong in [dict(destination="upload"), dict(signingStyle="manual"), dict(teamID="OTHERTEAM0"),
+                          dict(method="release-testing"), dict(testFlightInternalTestingOnly=True),
+                          dict(manageAppVersionAndBuildNumber=True), dict(uploadSymbols=1),
+                          dict(signingCertificate="Apple Distribution"), dict(provisioningProfiles={})]:
+                with self.subTest(wrong=wrong), self.assertRaises(Hold):
+                    validate(options | wrong)
+            with self.assertRaisesRegex(Hold, "IPA digest"):
+                validate(options, "bad")
+            binary.write_bytes(b"DIFFERENT")
+            with self.assertRaisesRegex(Hold, "IPA app bytes"):
+                validate(options)
+            binary.write_bytes(b"CANDIDATE")
+            with zipfile.ZipFile(ipa, "a") as package:
+                package.writestr("Payload/Other.app/Other", b"EXTRA")
+            with self.assertRaisesRegex(Hold, "IPA payload"):
+                validate(options, hashlib.sha256(ipa.read_bytes()).hexdigest())
 
     def test_invalid_listing_in_both_sources_and_processing(self):
         for key, bad in [("bundle", "bad *"), ("build", "0"), ("display", ""), ("locale", "???"),

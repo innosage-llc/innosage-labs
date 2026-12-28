@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from PIL import Image
 
@@ -30,6 +31,7 @@ def _identity(values, listing=False):
         "locale": "[a-z]{2}-[A-Z]{2}", "sku": "[A-Za-z0-9][A-Za-z0-9_.-]{0,99}",
         "version": r"0\.1(?:\.0)?", "build": "[1-9][0-9]{0,3}", "app": "[1-9][0-9]*",
         "revision": "[a-f0-9]{40}", "artwork": "[a-f0-9]{64}",
+        "cloudDistributionCert": "[a-f0-9]{64}",
     }
     if listing:
         patterns = {k: patterns[k] for k in ("team", "bundle", "locale", "sku")}
@@ -134,9 +136,50 @@ def verify_icons(app, info, approved):
             for stem in primary["CFBundlePrimaryIcon"]["CFBundleIconFiles"]), "device icons")
 
 
+def verify_export(options, team, ipa, app, expected_digest):
+    """Check the exact local IPA and the app extracted from it, without uploading or signing."""
+    wanted = {"method": "app-store-connect", "destination": "export", "teamID": team,
+              "signingStyle": "automatic", "manageAppVersionAndBuildNumber": False,
+              "testFlightInternalTestingOnly": False, "uploadSymbols": True}
+    require(all(type(options.get(k)) is type(v) and options[k] == v for k, v in wanted.items())
+            and not ({"signingCertificate", "provisioningProfiles"} & options.keys()), "export options")
+    require(not app.is_symlink() and app.is_dir() and app.suffix == ".app"
+            and not ipa.is_symlink() and ipa.is_file(), "export files")
+    with ipa.open("rb") as stream:
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest, "IPA digest")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            contents = {}
+            for member in archive.infolist():
+                path = member.filename
+                if not path.startswith("Payload/") or member.is_dir():
+                    continue
+                prefix = "Payload/" + app.name + "/"
+                require(path.startswith(prefix) and path not in contents, "IPA payload")
+                contents[path] = member
+            local = {}
+            for path in app.rglob("*"):
+                require(not path.is_symlink(), "unexpected app symlink")
+                if path.is_file():
+                    local["Payload/" + app.name + "/" + path.relative_to(app).as_posix()] = path
+            require(local and contents.keys() == local.keys(), "IPA app inventory")
+            for key, path in local.items():
+                with archive.open(contents[key]) as saved, path.open("rb") as observed:
+                    require(contents[key].file_size == path.stat().st_size and
+                            hashlib.file_digest(saved, "sha256").digest() ==
+                            hashlib.file_digest(observed, "sha256").digest(), "IPA app bytes")
+
+
 def inspect_app(app, values, artwork):
     """Check actual distribution product, including embedded profile and effective entitlements."""
     run("codesign", "--verify", "--strict", "--deep", app)
+    # Extract the signature's PUBLIC certificate; never access or export a private key.
+    with tempfile.TemporaryDirectory(dir=os.getenv("BUILD_SCRATCH_DIR")) as tmp:
+        prefix = Path(tmp) / "signer"
+        run("codesign", "-d", "--extract-certificates", prefix, app)
+        leaf = Path(str(prefix) + "0").read_bytes()
+        require(hashlib.sha256(leaf).hexdigest() == values["cloudDistributionCert"],
+                "approved existing cloud distribution certificate")
     info = plistlib.loads((app / "Info.plist").read_bytes())
     signed = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", app))
     profile = plistlib.loads(run("security", "cms", "-D", "-i", app / "embedded.mobileprovision"))
@@ -182,6 +225,8 @@ def main():
     parser.add_argument("phase", choices=("preflight", "upload", "available"))
     parser.add_argument("--proof", type=Path, required=True)
     parser.add_argument("--app", type=Path)
+    parser.add_argument("--ipa", type=Path)
+    parser.add_argument("--export-options", type=Path)
     parser.add_argument("--artwork", type=Path)
     args = parser.parse_args()
     try:
@@ -192,13 +237,15 @@ def main():
         if args.phase == "preflight":
             print("Read-only inventory consistent. No approval, registration or global availability implied.")
             return
-        require(args.app and args.artwork, "signed product and approved artwork")
+        require(args.app and args.ipa and args.export_options and args.artwork, "local Apple export and approved artwork")
+        verify_export(plistlib.loads(args.export_options.read_bytes()), proof["approved"]["team"],
+                      args.ipa, args.app, proof["ipaSHA256"])
         inspect_app(args.app, proof["approved"], args.artwork)
         print("Offline checks passed. Verify current Apple access and group membership in person.")
     except Hold as error:
         sys.exit(f"Hold release. Check {error}.")
     except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError,
-            plistlib.InvalidFileException):
+            plistlib.InvalidFileException, zipfile.BadZipFile, RuntimeError):
         sys.exit("Hold release. Could not verify inventory or signed product.")
 
 
