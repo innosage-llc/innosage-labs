@@ -107,6 +107,28 @@ class TestReviewCoverage(unittest.TestCase):
             self.assertEqual(expected['videos']['grounded'], grounded)
             self.assertEqual(review_help.status()['review_summary'], expected)
 
+    def test_legacy_decisions_inform_usage_without_claiming_current_coverage(self):
+        import review_help
+        save = self.mods['journal'].save
+        ed = self.mods['event_desk']
+        video = dict(kind='video', id='a', path=str(self.root / 'a.mp4'), size=10, mtime_ns=100, sha256='a' * 64)
+        saved = dict(video, recommendation='keep', reason='Visible landscape', analysis=dict(duration=3))
+        data = dict(status='adjusting', items=[video], video_review=dict(items=[saved]))
+        state = dict(status='ready', remaining={}, run='old', submitted=1, audio=False,
+                     timing_inventory=ed.digest([['a', 10, 100]]),
+                     verification=dict(run='old', pending_count=0, result='passed'))
+        save(ed.vr.PHOTO_STATE, data)
+        save(review_help.cur.STATE, state)
+        prior = review_help.review_usage.summary(state, data, [saved])
+        self.assertTrue(prior['estimate']['legacy'])
+        desk = self.mods['app_v2'].build_workbench_payload()['review_summary']
+        self.assertEqual(desk['usage'], prior)
+        self.assertEqual(desk['videos']['grounded'], 0)
+        self.assertEqual(review_help.status()['review_summary'], desk)
+        video['sha256'] = 'b' * 64
+        save(ed.vr.PHOTO_STATE, data)
+        self.assertEqual(review_help.status()['review_summary']['usage']['status'], 'unavailable')
+
     def test_summary_excludes_screen_recordings_and_respects_separate_clips(self):
         import review_help
         ed = self.mods['event_desk']
@@ -145,11 +167,24 @@ class TestReviewCoverage(unittest.TestCase):
         stale = ed.build(data, ed.vr.mixed_view(data))
         self.assertFalse(stale['can_assign'])
         self.assertEqual(stale['clip_reasons']['clip'], ed.KEPT_SEPARATE)
-        self.assertEqual(stale['coverage']['unplayable'], 1)
+        self.assertEqual(stale['coverage']['playback_unknown'], 1)
         self.assertEqual(stale['coverage']['awaiting_confirmation'], 0)
         clip['sha256'] = 'b' * 64
         changed = ed.build(data, ed.vr.mixed_view(data))
         self.assertEqual(changed['coverage']['awaiting_confirmation'], 1)
+
+    def test_unconfirmed_playback_is_an_exception_even_with_a_video_track(self):
+        ed = self.mods['event_desk']
+        for duration in (None, 0, -1, 'invalid', 'nan', 'inf'):
+            items = [dict(kind='video_unverified', id=name, path=name, sha256='a' * 64,
+                          video_metadata=dict(has_video_stream=True, duration=duration))
+                     for name in ('clip.mov', 'Screen Recording.mov')]
+            self.mods['scan'].classify_unverified_videos(items)
+            data = dict(status='adjusting', items=items)
+            view = ed.build(data, ed.vr.mixed_view(data))
+            self.assertEqual(view['coverage']['playback_unknown'], 2)
+            self.assertEqual(view['coverage']['awaiting_confirmation'], 0)
+            self.assertIn('未能确认可播放', view['clip_reasons']['clip.mov'])
 
 
 class TestPhotoCuratorV2Workbench(unittest.TestCase):

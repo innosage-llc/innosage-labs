@@ -16,6 +16,7 @@ from collections import defaultdict
 import highlights
 import journal
 import operations
+import scan
 import video_review as vr
 from platform_io import Path, is_link
 from video_screen import capture_marker
@@ -315,15 +316,11 @@ def candidates(data):
             continue
         when, source = highlights.recorded(i)
         reliable = when and source != '文件修改时间'
-        try:
-            duration = float(metadata.get('duration', 0))
-        except (TypeError, ValueError):
-            duration = 0
         found[i['id']] = dict(
             id=i['id'], name=Path(i['path']).name,
             day=when.date().isoformat() if reliable else UNKNOWN,
             time=when.strftime('%H:%M:%S') if reliable else '',
-            duration=duration if 0 < duration < math.inf else None,
+            duration=scan.playable_duration(metadata),
             sha=i['sha256'], source=source,
         )
     return found
@@ -574,19 +571,25 @@ def build(data, view):
         and row.get('sha') == eligible[row['id']]['sha']
     }
     reasons = {}
-    unplayable = 0
+    playback_unknown = set()
     for item in data.get('items', []):
         key = item['id']
+        if (item['kind'] == 'video_unverified' and not item.get('cleared')
+                and scan.playable_duration(item.get('video_metadata') or {}) is None):
+            playback_unknown.add(key)
         if key in unresolved:
-            if not (item.get('video_metadata') or {}).get('has_video_stream'):
-                unplayable += 1
+            choice = KEPT_SEPARATE if key in separate else (holds or {}).get(key)
             fallback = '等待复核事件归属' if key in eligible else item.get('reason') or '需要确认文件类型'
-            reasons[key] = KEPT_SEPARATE if key in separate else (holds or {}).get(key) or fallback
+            if key in playback_unknown:
+                reasons[key] = (choice + ' · ' if choice else '') + '未能确认可播放，保留在原位'
+            else:
+                reasons[key] = choice or fallback
     grouped = independent + len(linked_ids)
     # Pending counts unlinked clips, including those deliberately kept separate.
-    awaiting = len(unresolved.intersection(eligible) - separate) if data.get('status') in vr.EDITABLE else 0
+    awaiting = unresolved.intersection(eligible) - separate - playback_unknown
     coverage = dict(grouped=grouped, total=grouped + len(unresolved), pending=len(unresolved),
-                    awaiting_confirmation=awaiting, unplayable=unplayable)
+                    awaiting_confirmation=len(awaiting) if data.get('status') in vr.EDITABLE else 0,
+                    playback_unknown=len(playback_unknown))
     dupes = duplicate_groups(data, view, results)
     gps_info = gps_clusters(media)
     editable = curated and holds is not None and data.get('status') in vr.EDITABLE

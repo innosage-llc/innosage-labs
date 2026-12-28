@@ -87,15 +87,21 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         or bool(p.get('live_sound_keep'))
     )
 
+    embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
     if isinstance(video_view, dict) and isinstance(video_view.get('items'), list):
         v_items = video_view['items']
     else:
-        embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
         if isinstance(embedded_v, list) and embedded_v:
             v_items = embedded_v
         else:
             v_state = read(vr.STATE)
             v_items = v_state.get('items', []) if isinstance(v_state.get('items'), list) else []
+    # The current view can require new previews for legacy decisions. Use
+    # the saved rows only for historical usage and only for the same sources.
+    usage_videos = v_items
+    if (not v_items and isinstance(embedded_v, list) and embedded_v
+            and vr.identities(vr.mixed_sources(data)) == vr.identities(embedded_v)):
+        usage_videos = embedded_v
     videos_by_id = {v['id']: v for v in v_items if isinstance(v, dict) and 'id' in v}
     # Help may run without a desk or prepared videos. Use the same source
     # classification as the workbench, even before a preview is available.
@@ -170,7 +176,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
     audio_on = bool(receipt.get('audio'))
     return {
         'storage_slot': RUNTIME,
-        'usage': review_usage.summary(receipt, data, v_items, event_list, live_note_items),
+        'usage': review_usage.summary(receipt, data, usage_videos, event_list, live_note_items),
         'scope': 'visual_and_sound' if audio_on else 'visual_only',
         'photos': {
             'total': len(photos),

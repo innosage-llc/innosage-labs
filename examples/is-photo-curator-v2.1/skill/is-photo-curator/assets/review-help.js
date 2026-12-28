@@ -702,8 +702,12 @@ addEventListener('DOMContentLoaded', () => {
           `Videos: ${vd.grounded ?? 0}/${vd.total ?? 0} grounded (${vd.highlights ?? 0} highlights, ${vd.excerpts ?? 0} excerpts, ${vd.silent_kept ?? 0} silent kept)`
         ),
         t(
-          `本轮记录：共 ${ev.total_events ?? 0} 个事件（日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面'} · ${rs.storage_slot || '.photo-curator/v2.1'}`,
-          `Saved review: ${ev.total_events ?? 0} events (${ev.daily_snapshots ?? 0} daily) · ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
+          `已记录事件：${ev.total_events ?? 0} 个（日常随拍 ${ev.daily_snapshots ?? 0} 个）`,
+          `Recorded events: ${ev.total_events ?? 0} (${ev.daily_snapshots ?? 0} daily)`
+        ),
+        t(
+          `本轮核验范围：${rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面'} · ${rs.storage_slot || '.photo-curator/v2.1'}`,
+          `Review scope: ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
         ),
       ];
       for (const line of lines) ul.append(el('li', line));

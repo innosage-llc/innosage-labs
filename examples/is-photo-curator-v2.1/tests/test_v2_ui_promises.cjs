@@ -274,7 +274,7 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
       w.assignable = { clip: w.events[0].day };
       w.clip_reasons = w.clip_holds = { clip: state === 'clip' ? '检查归属' : '已选择保持独立' };
     } else if (state === 'unplayable') {
-      w.coverage = { pending: 1, awaiting_confirmation: 0, unplayable: 1 };
+      w.coverage = { pending: 1, awaiting_confirmation: 0, playback_unknown: 1 };
     } else if (state === 'screen') {
       w.extras = { screen: ['recording'] };
       w.video.items = [{ id: 'recording', preview_unavailable: true }];
@@ -349,7 +349,7 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
   assert.ok(await host.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
   for (const [name, expected] of Object.entries({
     hold: /1 项待复核[\s\S]*已保留 1 项/, error: /预览或分析异常/, clip: /1 条短片待确认/,
-    unplayable: /1 条短片无法播放/,
+    unplayable: /1 条短片未能确认可播放/,
     video: /1 项待复核[\s\S]*视频仅核验 0\/1[\s\S]*已保留 0 项/,
     pending: /核验未完成[\s\S]*1\/2/, in_progress: /2 项待办[\s\S]*核验进行中[\s\S]*0\/2/,
   })) {
@@ -727,7 +727,7 @@ if (require.main === module) {
     assert.match(helpText, /文件夹核验记录[\s\S]*本轮核验通过/);
     assert.match(helpText, /8\/8/);
     assert.match(helpText, /3\/3/);
-    assert.match(helpText, /本轮记录：共 3 个事件/);
+    assert.match(helpText, /已记录事件：3 个[\s\S]*本轮核验范围：画面/);
     assertCleanText('帮助抽屉 AI 机制与核验区块', helpText);
 
     if (captureDir) {
