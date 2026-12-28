@@ -20,19 +20,28 @@ internal class SpeakerDispatch(private val directory: File) {
   }
 
   private fun createOnce(path: String) {
-    val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or
-      OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 384) // 0600
-    try { Os.fsync(fd) } finally { Os.close(fd) }
     val parent = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or
       OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
     try {
-      check(OsConstants.S_ISDIR(Os.fstat(parent).st_mode))
-      Os.fsync(parent)
+      val dir = Os.fstat(parent)
+      check(OsConstants.S_ISDIR(dir.st_mode))
+      val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or
+        OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 384) // 0600
+      try {
+        Os.fsync(fd)
+        Os.fsync(parent)
+        val current = Os.lstat(directory.path)
+        check(current.st_dev == dir.st_dev && current.st_ino == dir.st_ino)
+        val created = Os.fstat(fd)
+        val saved = Os.lstat(path)
+        check(saved.st_dev == created.st_dev && saved.st_ino == created.st_ino)
+      } finally { Os.close(fd) }
     } finally { Os.close(parent) }
   }
 
   fun checkOrClaim(operationHash: String, action: String): Boolean {
     require(Regex("[0-9a-f]{64}").matches(operationHash))
+    check(OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode))
     val ready = File(directory, "speaker-ready-$operationHash").path
     val spent = File(directory, "speaker-spent-$operationHash").path
     if (present(spent)) return false
