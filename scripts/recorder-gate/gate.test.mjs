@@ -11,7 +11,8 @@ import { run, integrationRevision, sourceIdentity } from './host.mjs';
 import { releaseConfig } from './web-release-config.mjs';
 import { criticalHTTP } from './web.mjs';
 import { platformGate } from './platform.mjs';
-import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
+import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorJob, simulatorUUID } from './simulator.mjs';
+import { iosStartups } from './ios.mjs';
 import { releaseXcodeCaches, withCandidateWorktree } from './workspace.mjs';
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'recorder-gate-fixtures-'));
@@ -507,6 +508,11 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   assert.equal(curatorV21.commands[2].command, 'python3');
   assert.deepEqual(curatorV21.commands[2].args, ['-B', 'scripts/run_promise_health.py', '--include-ui']);
   const mobile = check(['examples/photo-curator-mobile/ios/App/WeekendApp.swift']);
+  const shared = check(['scripts/ios_boot.py']);
+  assert.equal(shared.recorder.affected, true);
+  assert.ok(shared.commands.some(c => c.args.includes('scripts/recorder-gate/gate.test.mjs')));
+  assert.ok(shared.commands.some(c => c.args.includes('test:ios-device')));
+  assert.ok(shared.commands.some(c => c.args.includes('scripts/accept.sh')));
   assert.equal(mobile.commands[1].command, 'bash');
   assert.deepEqual(mobile.commands[1].args, ['scripts/accept.sh']);
   const alias = check(['examples/mole-disk-watch/llms.txt', 'examples/is-clean-my-mac/disk_watch.py']);
@@ -620,6 +626,34 @@ test('Import drivers alone require startup and Library journeys', () => {
   }
 });
 
+test('iOS runtime inputs select the normal startup matrix and block merge on a missing iOS result', async () => {
+  const drivers = ['scripts/ios_boot.py', 'scripts/recorder-gate/platform.mjs',
+    'scripts/recorder-gate/simulator.mjs', 'scripts/recorder-gate/ios.mjs'];
+  const other = ['examples/photo-curator-mobile/ios/verify.py', 'examples/photo-curator-mobile/ios/README.md',
+    'examples/photo-curator-mobile/tests/test_simulator.py', 'scripts/recorder-gate/README.md',
+    'scripts/recorder-gate/gate.test.mjs', 'scripts/recorder-gate/boot-report-fixture.py',
+    'scripts/recorder-gate/local-ci.mjs', 'docs/sessions/check/task.md'];
+  const swift = ['StartupGateTests', 'SettingsPreferenceTests', 'StabilityWindow']
+    .map(name => 'scripts/recorder-gate/' + name + '.swift');
+  const { source } = repository();
+  const inputs = [...drivers, ...swift].map(path => [path]);
+  inputs.push([...drivers, ...other, 'scripts/recorder-gate/core.mjs']);
+  for (const paths of inputs) {
+    const impact = recorderImpact(paths);
+    assert.ok(impact.affected && !impact.libraryImport, paths.join(', '));
+    const calls = [];
+    const result = await aggregate({ source, paths, candidate: c, output: fixtureDirectory('ios-impact-') },
+      async ({ platform }) => { calls.push(platform); return green(platform); });
+    assert.equal(result.status, 'PASS');
+    assert.deepEqual(calls, ['android', 'ios', 'web']);
+    const blocked = await fixture({ paths, platform: 'ios', result: undefined });
+    assert.match(blocked.error.message, /ios: missing/);
+    assert.deepEqual(blocked.calls, []);
+  }
+  for (const path of other) assert.equal(recorderImpact([path]).affected, false, path);
+  assert.equal(recorderImpact(other).affected, false);
+});
+
 test('incomplete offline or browser control evidence blocks integration', async () => {
   for (const [platform, fields] of [['android',['airplaneMode','noDefaultNetwork','coldLaunch']], ['web',['autoplayDenied','cancelWithDetail']]]) {
     for (const field of fields) {
@@ -651,4 +685,190 @@ test('merge controller refuses absent, stale, partial and wrong-byte Import resu
   delete startupOnly.libraryImport;
   const docs = await fixture({ paths: ['examples/ai-recorder/AGENTS.md'], platform: 'web', result: startupOnly });
   assert.ifError(docs.error);
+});
+
+function iosJobFixture(statuses, keep = false, faults = {}) {
+  const output = fixtureDirectory('ios-boot-');
+  const first = 'AAAAAAAA-AAAA-4AAA-9AAA-AAAAAAAAAAAA';
+  const second = 'BBBBBBBB-BBBB-4BBB-9BBB-BBBBBBBBBBBB';
+  const issued = [first, second];
+  const inventory = new Map();
+  const events = [];
+  const runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-2';
+  const command = (cmd, args, options) => {
+    if (cmd === 'python3') {
+      assert.ok(inventory.has(args[2]));
+      assert.equal(options.timeout, 70000);
+      assert.equal(args[4], '--elapsed');
+      assert.ok(Number(args[5]) >= 0);
+      if (args.includes('--reports-only')) {
+        events.push('reports');
+        if (faults.report) return run('python3', ['-IB', 'scripts/recorder-gate/boot-report-fixture.py',
+          faults.report, ...args.slice(1)], { timeout: 5000 });
+      } else assert.equal(inventory.get(args[2]), 'Booted');
+      return JSON.stringify({ status: statuses.shift() });
+    }
+    assert.equal(cmd, 'xcrun');
+    const [, action, uuid] = args;
+    if (action === 'list') return JSON.stringify({ devices: {
+      [runtime]: [...inventory].map(([udid, state]) => ({ udid, state })),
+    } });
+    events.push(action);
+    if (action === 'create') {
+      assert.deepEqual(args.slice(3), ['com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', runtime]);
+      const id = issued.shift();
+      assert.ok(id);
+      inventory.set(id, 'Shutdown');
+      return id;
+    }
+    assert.ok(inventory.has(uuid));
+    if (action === 'bootstatus' && faults.boot && uuid === first) {
+      if (faults.stopped) inventory.set(uuid, 'Shutdown');
+      throw Error('bootstatus failed (55)');
+    }
+    if (action === 'shutdown' && faults.shutdown) throw Error('shutdown failed (37)');
+    if (action === 'boot') inventory.set(uuid, 'Booted');
+    else if (action === 'shutdown') inventory.set(uuid, 'Shutdown');
+    else if (action === 'delete') inventory.delete(uuid);
+    else assert.equal(action, 'bootstatus');
+  };
+  const job = simulatorJob({ command, output, runtime, keep, job: output }, () => events.push('disk'));
+  return { job, output, events, first, second, inventory, runtime };
+}
+
+test('Recorder runs independent startup samples and Settings on one healthy job-owned boot', async () => {
+  const { job, output, events, first, inventory } = iosJobFixture(['ready', 'ready', 'ready']);
+  const seen = [];
+  try {
+    job.boot();
+    await iosStartups({ samples: 2, simulator: job, uuid: job.beforeInstall(), output }, async options => {
+      seen.push([options.uuid, options.output, !!options.installed]);
+      return { observation: {} };
+    });
+    job.reuse('settings-preference');
+  } finally { job.close(); }
+  assert.deepEqual(seen, [[first, output, false], [first, join(output, 'startup-2'), true]]);
+  assert.deepEqual(events, ['disk', 'create', 'boot', 'bootstatus', 'shutdown', 'delete']);
+  assert.equal(inventory.size, 0);
+});
+
+test('Recorder only replaces a confirmed unhealthy disposable before install and records both attempts', () => {
+  for (const repeat of [false, true]) {
+    const { job, second, events, output, inventory } = iosJobFixture(['crash', repeat ? 'crash' : 'ready']);
+    try {
+      job.boot();
+      if (repeat) assert.throws(() => job.beforeInstall(), /PosterBoard.*attempt 2/);
+      else assert.equal(job.beforeInstall(), second);
+    } finally { job.close(); }
+    const attempt = ['disk', 'create', 'boot', 'bootstatus', 'shutdown', 'delete'];
+    assert.deepEqual(events, [...attempt, ...attempt]);
+    const { attempts } = JSON.parse(readFileSync(join(output, 'simulator.json')));
+    assert.deepEqual(attempts.map(a => a.cleanup), ['deleted', 'deleted']);
+    assert.equal(inventory.size, 0);
+  }
+});
+
+test('Recorder never retries an app failure, late crash, inconclusive probe or retained target', async () => {
+  for (const [health, keep, error] of [
+    [['ready', 'ready'], false, /XCTest failed/], [['ready', 'crash'], false, /PosterBoard/],
+    [['unavailable'], false, /not ready/], [['crash'], true, /PosterBoard/],
+  ]) {
+    const { job, output, events, inventory } = iosJobFixture(health, keep);
+    let runs = 0;
+    await assert.rejects(async () => {
+      try {
+        job.boot();
+        await iosStartups({ samples: 3, simulator: job, uuid: job.beforeInstall(), output }, async () => {
+          if (++runs === 2) throw Error('XCTest failed');
+          return { observation: {} };
+        });
+      } finally { job.close(); }
+    }, error);
+    assert.equal(events.filter(e => e === 'boot').length, 1);
+    assert.deepEqual([...inventory.values()], keep ? ['Shutdown'] : []);
+  }
+});
+
+test('Recorder platform entry preserves boot, final-check, XCTest and teardown failures', async () => {
+  const { source, g } = repository();
+  const app = join(source, 'examples/ai-recorder');
+  mkdirSync(app, { recursive: true });
+  for (const name of ['app.json', 'package.json', 'package-lock.json']) writeFileSync(join(app, name), '{}');
+  g('add', '.'); g('commit', '-m', 'app manifest fixture');
+  const candidate = { ...c, tested: g('rev-parse', 'HEAD') };
+  for (const [health, faults, error, boots, runs] of [
+    [['ready', 'ready', 'ready'], { duringBuild:true }, null, 2, 1],
+    [['crash'], { duringBuild:true }, /PosterBoard.*attempt 2/, 2, 0],
+    [[], { build:true }, /genuine compiler failure/, 1, 0],
+    [[], { linkage:true }, /does not embed/, 1, 0],
+    [['ready', 'ready', 'ready'], { boot:true, stopped:true, report:'delayed' }, null, 2, 1],
+    ...['expired', 'missing', 'foreign', 'stale'].map(report => [[], { boot:true, report }, /bootstatus failed/, 1, 0]),
+    [['crash', 'ready', 'ready', 'ready'], { boot:true }, null, 2, 1],
+    [['unavailable'], { boot:true }, /bootstatus failed/, 1, 0],
+    [['ready'], { boot:true }, /bootstatus failed/, 1, 0],
+    [['crash'], { boot:true, shutdown:true }, /bootstatus failed.*PosterBoard.*shutdown failed/, 1, 0],
+    [['crash'], { spent:true }, /job budget used/, 1, 0],
+    [['ready', 'ready', 'crash'], {}, /PosterBoard crash at complete/, 1, 1],
+    [['ready'], { test:true, shutdown:true }, /XCTest failed.*shutdown failed/, 1, 1],
+    [['ready','ready','ready'], { shutdown:true }, /shutdown failed/, 1, 1],
+  ]) {
+    const { job, output, events, runtime, first, second } = iosJobFixture(health, false, faults);
+    const admitted = boots === 2 ? second : first;
+    if (faults.spent) writeFileSync(join(output, '.ios-boot-replacement'), '');
+    const action = platformGate({ source, candidate, output, platform: 'ios', targets: { iosRuntime: runtime } }, {
+      scratch: null, createSimulator: () => job,
+      execute(cmd, args, { env }) {
+        if (cmd === 'pod') {
+          assert.equal(env.EXPO_USE_PRECOMPILED_MODULES, '0');
+          assert.equal(env.RCT_USE_PREBUILT_RNCORE, '0');
+        }
+        if (args[0] === 'otool') {
+          events.push('linkage');
+          return faults.linkage ? '@rpath/React.framework/React' : '';
+        }
+        if (cmd === 'xcrun') return JSON.stringify({ runtimes:[{ identifier: runtime, isAvailable: true }] });
+        if (args[0] === 'build-for-testing') {
+          events.push('build');
+          if (faults.duringBuild) {
+            health.unshift('crash');
+            if (args.includes(`id=${first}`)) throw Error('destination failed during build');
+          }
+          assert.equal(args[args.indexOf('-destination') + 1], 'generic/platform=iOS Simulator');
+          if (faults.build) throw Error('genuine compiler failure');
+          const built = join(output, 'derived/Build/Products/Release-iphonesimulator/AIRecorder.app');
+          mkdirSync(built, { recursive: true });
+          writeFileSync(join(built, 'main.jsbundle'), 'fixture');
+        }
+        if (args[0] === 'test-without-building') assert.equal(args[args.indexOf('-destination') + 1], `id=${admitted}`);
+        return 'testDefaultSurvivesRelaunch passed';
+      },
+      async start({ uuid }) {
+        assert.equal(uuid, admitted);
+        events.push('startup');
+        if (faults.test) throw Error('XCTest failed');
+        writeFileSync(join(output, 'screen.png'), Buffer.from([137,80,78,71,13,10,26,10,1]));
+        return {};
+      },
+    });
+    if (error) await assert.rejects(action, error);
+    else assert.equal((await action).status, 'PASS');
+    assert.equal(events.filter(e => e === 'boot').length, boots);
+    assert.equal(events.filter(e => e === 'startup').length, runs);
+    if (faults.duringBuild || faults.build) {
+      assert.equal(events.filter(e => e === 'build').length, 1);
+      assert.ok(events.indexOf('bootstatus') < events.indexOf('build'));
+      if (faults.duringBuild) assert.ok(events.indexOf('build') < events.lastIndexOf('boot'));
+    }
+    if (runs) assert.ok(events.includes('linkage') && events.indexOf('linkage') < events.indexOf('startup'));
+    if (faults.boot) assert.ok(events.includes('reports'));
+    if (faults.stopped) assert.equal(events.filter(e => e === 'shutdown').length, 1);
+    const receipt = JSON.parse(readFileSync(join(output, 'result.json')));
+    if (faults.report) {
+      const [check] = receipt.simulator.attempts[0].checks;
+      assert.equal(check.status, faults.report === 'delayed' ? 'crash' : 'unavailable');
+      assert.equal(check.elapsed, faults.report === 'expired' ? 49 : 45);
+    }
+    assert.equal(receipt.status, error ? 'FAIL' : 'PASS');
+    if (faults.boot) assert.match(receipt.simulator.attempts[0].bootError, /bootstatus failed/);
+  }
 });
