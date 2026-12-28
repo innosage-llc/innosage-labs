@@ -16,13 +16,7 @@ import zipfile
 from PIL import Image
 
 
-class Hold(Exception):
-    pass
-
-
-def require(condition, step):
-    if not condition:
-        raise Hold(step)
+from scripts.first_build import Hold, first_build_audience, instant, require, verify_approval, verify_upload_record
 
 
 def _identity(values, listing=False):
@@ -43,11 +37,12 @@ def _identity(values, listing=False):
                 and 0 < len(s) <= (30 if field in ("name", "display") else 128), field)
 
 
-def check(proof, phase):
+def check(proof, phase, history=(), *, now=None):
     """Manual evidence must come from the current team, source and Apple UI."""
     try:
-        require(phase in ("preflight", "upload", "available"), "phase")
+        require(phase in ("preflight", "upload", "assignment", "available"), "phase")
         if phase == "preflight":
+            require(not history, "unexpected historical release")
             proposal = proof["proposal"]
             _identity(proposal, listing=True)
             require(proof["access"] is True and proof["team"] == proposal["team"], "team access")
@@ -66,6 +61,12 @@ def check(proof, phase):
             require(proof[field] is False, field)
         require(date.fromisoformat(proof["expires"]) > datetime.now(timezone.utc).date(), "expiration")
         require(proof["distribution"] == "app-store-connect", "method")
+        if "testerAccounts" in expected:
+            first_build_audience(proof, phase, history, now)
+            return
+        require(not history and phase != "assignment" and
+                not ({"stage", "inventory", "processedBuild", "uploadRecordSHA256"} & proof.keys()),
+                "missing first-build authorization")
         group, owner = expected["group"], expected["tester"]
         require(proof["individual"] == [] and type(proof["groups"]) is list, "tester inventory")
         seen = set()
@@ -220,20 +221,56 @@ def inspect_app(app, values, artwork):
     verify_icons(app, info, approved)
 
 
+def private_bytes(path):
+    require(path is not None and not path.is_symlink() and path.is_file()
+            and path.stat().st_mode & 0o077 == 0, "private evidence")
+    return path.read_bytes()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("preflight", "upload", "available"))
+    parser.add_argument("phase", choices=("preflight", "upload", "assignment", "available"))
     parser.add_argument("--proof", type=Path, required=True)
     parser.add_argument("--app", type=Path)
     parser.add_argument("--ipa", type=Path)
     parser.add_argument("--export-options", type=Path)
     parser.add_argument("--artwork", type=Path)
+    parser.add_argument("--audience-approval", type=Path)
+    parser.add_argument("--upload-receipt", type=Path)
+    parser.add_argument("--upload-record", type=Path)
+    parser.add_argument("--prior-proof", action="append", type=Path, default=[])
     args = parser.parse_args()
     try:
-        require(not args.proof.is_symlink() and args.proof.is_file()
-                and args.proof.stat().st_mode & 0o077 == 0, "private evidence")
-        proof = json.loads(args.proof.read_bytes())
-        check(proof, args.phase)
+        proof = json.loads(private_bytes(args.proof))
+        require(len(args.prior_proof) <= 2, "unexpected prior proofs")
+        if args.phase != "preflight" and "testerAccounts" in proof["approved"]:
+            approval = private_bytes(args.audience_approval)
+            require(hashlib.sha256(approval).hexdigest() == proof["approved"]["audienceApprovalSHA256"],
+                    "original private audience approval")
+            verify_approval(json.loads(approval), proof["approved"])
+            if args.phase == "upload":
+                require(args.upload_receipt is None and args.upload_record is None, "unexpected upload receipt")
+        else:
+            require(args.audience_approval is None and args.upload_receipt is None and args.upload_record is None,
+                    "unexpected evidence")
+        history, hashes = [], []
+        for path in args.prior_proof:
+            data = private_bytes(path)
+            prior = json.loads(data)
+            require(prior.get("priorProofSHA256", []) == hashes, "prior proof chain")
+            history.append(prior)
+            hashes.append(hashlib.sha256(data).hexdigest())
+        require(proof.get("priorProofSHA256", []) == hashes, "proof chain")
+        # Historical phases must pass their own full release checks at the time observed.
+        for i, prior in enumerate(history):
+            check(prior, ("upload", "assignment")[i], history[:i],
+                  now=instant(prior["inventory"]["observedAt"]))
+        check(proof, args.phase, history)
+        if history:
+            receipt, record = private_bytes(args.upload_receipt), private_bytes(args.upload_record)
+            require(receipt.strip() and hashlib.sha256(record).hexdigest() == proof["uploadRecordSHA256"],
+                    "nonempty private Apple receipt and original upload record")
+            verify_upload_record(json.loads(record), proof, history, hashlib.sha256(receipt).hexdigest())
         if args.phase == "preflight":
             print("Read-only inventory consistent. No approval, registration or global availability implied.")
             return
