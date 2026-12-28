@@ -509,8 +509,10 @@ test('local CI runs changed examples and gate tests independently of Recorder bu
   assert.deepEqual(curatorV21.commands[2].args, ['-B', 'scripts/run_promise_health.py', '--include-ui']);
   const mobile = check(['examples/photo-curator-mobile/ios/App/WeekendApp.swift']);
   const shared = check(['scripts/ios_boot.py']);
-  assert.deepEqual(shared.commands.slice(1).map(c => c.args),
-    [['--test', 'scripts/recorder-gate/gate.test.mjs'], ['scripts/accept.sh']]);
+  assert.equal(shared.recorder.affected, true);
+  assert.ok(shared.commands.some(c => c.args.includes('scripts/recorder-gate/gate.test.mjs')));
+  assert.ok(shared.commands.some(c => c.args.includes('test:ios-device')));
+  assert.ok(shared.commands.some(c => c.args.includes('scripts/accept.sh')));
   assert.equal(mobile.commands[1].command, 'bash');
   assert.deepEqual(mobile.commands[1].args, ['scripts/accept.sh']);
   const alias = check(['examples/mole-disk-watch/llms.txt', 'examples/is-clean-my-mac/disk_watch.py']);
@@ -622,6 +624,33 @@ test('Import drivers alone require startup and Library journeys', () => {
     const impact = recorderImpact(['scripts/recorder-gate/' + path]);
     assert.ok(impact.affected && impact.libraryImport, path);
   }
+});
+
+test('iOS runtime inputs select the normal startup matrix and block merge on a missing iOS result', async () => {
+  const drivers = ['scripts/ios_boot.py', 'scripts/recorder-gate/platform.mjs',
+    'scripts/recorder-gate/simulator.mjs', 'scripts/recorder-gate/ios.mjs'];
+  const other = ['examples/photo-curator-mobile/ios/verify.py', 'examples/photo-curator-mobile/ios/README.md',
+    'examples/photo-curator-mobile/tests/test_simulator.py', 'scripts/recorder-gate/README.md',
+    'scripts/recorder-gate/gate.test.mjs', 'scripts/recorder-gate/local-ci.mjs', 'docs/sessions/check/task.md'];
+  const swift = ['StartupGateTests', 'SettingsPreferenceTests', 'StabilityWindow']
+    .map(name => 'scripts/recorder-gate/' + name + '.swift');
+  const { source } = repository();
+  const inputs = [...drivers, ...swift].map(path => [path]);
+  inputs.push([...drivers, ...other, 'scripts/recorder-gate/core.mjs']);
+  for (const paths of inputs) {
+    const impact = recorderImpact(paths);
+    assert.ok(impact.affected && !impact.libraryImport, paths.join(', '));
+    const calls = [];
+    const result = await aggregate({ source, paths, candidate: c, output: fixtureDirectory('ios-impact-') },
+      async ({ platform }) => { calls.push(platform); return green(platform); });
+    assert.equal(result.status, 'PASS');
+    assert.deepEqual(calls, ['android', 'ios', 'web']);
+    const blocked = await fixture({ paths, platform: 'ios', result: undefined });
+    assert.match(blocked.error.message, /ios: missing/);
+    assert.deepEqual(blocked.calls, []);
+  }
+  for (const path of other) assert.equal(recorderImpact([path]).affected, false, path);
+  assert.equal(recorderImpact(other).affected, false);
 });
 
 test('incomplete offline or browser control evidence blocks integration', async () => {

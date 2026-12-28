@@ -7,3 +7,5 @@
 The standard gates already use one device per configuration. Repeated Recorder cold launches can now use a single diagnostic instead of separate invocations. Recovery is limited to one pre-install replacement. See the [Recorder guide](../../../scripts/recorder-gate/README.md) and [Weekend guide](../../../examples/photo-curator-mobile/ios/README.md).
 
 The offline gate suite and six simulator fixtures passed. Native results and outstanding review belong on the PR. No release is part of this change.
+
+Review reproduced a missing Recorder route for iOS tooling-only changes. The shared impact decision now selects the normal Android, iOS and Web startup gates for iOS runtime drivers and the shared probe. The new test exercises individual driver changes, a mixed diff, unrelated controls and refusal to merge with a missing iOS receipt. All 76 gate tests passed locally.

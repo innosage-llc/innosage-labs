@@ -264,7 +264,9 @@ active project worktrees.
 
 Local CI selects product checks by example folder. Changes under
 `examples/ai-recorder/` run Recorder's local tests, gate fixtures, and
-all three startup checks. Edits to the merge controller or gate files
+all three startup checks. Changes to the iOS startup drivers, runtime Swift
+tests or shared boot probe also run this matrix. The shared probe additionally
+selects Weekend acceptance. Edits to the merge controller or other gate files
 run the standalone gate tests. Several changed example folders each
 run their applicable suite. Both sides of a rename and the original path
 of a deletion count for selection. Unregistered examples block the merge
