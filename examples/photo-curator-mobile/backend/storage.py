@@ -92,13 +92,40 @@ def database(path):
 class Ledger:
     """Serialize state transitions, never a model call, under the database lock."""
 
-    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None):
+    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None, credentials=None):
         self.scope = origin + "/" + mode
         self.mode, self.provider = mode, provider
         self.clock, self.review = clock, reviewer
         self.limits = limits
+        self.credentials = credentials
         self.lock = threading.Lock()
+        if credentials is None and (path / "credentials.vault").exists():
+            raise ValueError("Credential-enabled state needs its configured vault")
+        if credentials is not None and credentials.path.exists() and not (path / "curator.sqlite").is_file():
+            raise ValueError("Credential state requires persistent spend ledger")
         self.db = database(path)
+        if credentials is None and self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_credentials'").fetchone():
+            self.db.close()
+            raise ValueError("Credential-enabled state needs its configured vault")
+        if credentials is not None:
+            try:
+                devices = self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+                if devices > 1:
+                    raise ValueError("Credential-enabled host requires one paired device")
+                with self.db:
+                    self.db.execute("CREATE TABLE IF NOT EXISTS managed_credentials "
+                                    "(singleton INTEGER PRIMARY KEY CHECK(singleton=1))")
+                    marker = self.db.execute("SELECT 1 FROM managed_credentials").fetchone()
+                    if bool(marker) != credentials.path.exists():
+                        raise ValueError("Credential/spend state mismatch; operator recovery required")
+                    if devices == 0 and credentials.funding == "byok":
+                        credentials.revoke()
+                    credentials.initialize()
+                    self.db.execute("INSERT OR IGNORE INTO managed_credentials VALUES(1)")
+            except BaseException:
+                self.db.close()
+                raise
         self.queue = queue.SimpleQueue()
         self.closing = False
         self.sweep(restart=True)
@@ -114,7 +141,7 @@ class Ledger:
 
     def register(self):
         with self.lock, self.db:
-            require(self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] < 16, 429)
+            require(self.db.execute("SELECT COUNT(*) FROM devices").fetchone()[0] < (1 if self.credentials else 16), 429)
             token = secrets.token_urlsafe(32)
             self.db.execute("INSERT INTO devices VALUES (?,?)", (digest(token), self.scope))
             return dict(token=token, mode=self.mode, provider=self.provider)
@@ -265,7 +292,23 @@ class Ledger:
                 require(self.limits is not None, 404)
                 return dict(jobCents=self.limits.job, totalCents=self.limits.total,
                             remainingCents=self._remaining() // CENT, holdCents=HOLD // CENT)
+            if operation == "service":
+                if self.credentials is not None:
+                    return self.credentials.status()
+                require(self.mode == "live", 404)
+                return dict(funding="owner", ready=True, supportsBYOK=False, provider="OpenAI")
+            if operation in ("set_key", "restore_funding", "delete_key"):
+                require(self.credentials is not None, 404)
+                if operation == "delete_key":
+                    return self.credentials.revoke()
+                require(not self.db.execute("SELECT 1 FROM jobs LIMIT 1").fetchone(), 409)
+                fields(body, "key" if operation == "set_key" else "funding")
+                if operation == "set_key":
+                    return self.credentials.set_key(body["key"])
+                return self.credentials.restore(body["funding"])
             if operation == "revoke":
+                if self.credentials is not None:
+                    self.credentials.revoke()
                 self.db.execute("DELETE FROM devices WHERE owner=?", (owner,))
                 return {"revoked": True}
             # Both halves are independently upgradable. Preserve old clients'
@@ -276,6 +319,8 @@ class Ledger:
                 action == "audio" and body.get("enabled") is False)
             if self.mode == "live" and operation in ("create", "evidence", "action") and not safe:
                 require(self.limits is not None and consent == self.limits.consent, 403)
+                if self.credentials is not None:
+                    require(self.credentials.status()["ready"], 403)
             if operation == "create":
                 return self._create(owner, body)
             key = (owner, job_id)

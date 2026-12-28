@@ -98,11 +98,23 @@ def main():
     config = json.loads(Path("service.json").read_bytes())
     mode = config["mode"]
     limits = None
+    manager = None
     if mode == "live":
         limits = Limits(config["jobCents"], config["totalCents"])
-        os.environ["OPENAI_API_KEY"] = credential(config["service"], config["account"])
+        if "vaultKeyFile" in config:
+            from .credentials import CredentialManager, read_private_file
+            key_file = Path(config["vaultKeyFile"])
+            if not key_file.is_absolute() or Path.cwd() in key_file.resolve().parents:
+                raise ValueError("Vault master must be stored separately")
+            if ("service" in config) != ("account" in config):
+                raise ValueError("Both owner credential references required")
+            operator_key = (lambda: credential(config["service"], config["account"])) if "service" in config else None
+            manager = CredentialManager(Path.cwd(), read_private_file(key_file, 128).strip(),
+                                        default_funding="owner", operator_key=operator_key)
+        else:
+            os.environ["OPENAI_API_KEY"] = credential(config["service"], config["account"])
     with Service(Path.cwd(), config["host"], config["port"], mode, limits=limits,
-                 network=config["network"]) as server, Control(server, SOCKET):
+                 network=config["network"], credentials=manager) as server, Control(server, SOCKET):
         server.run_until_stopped()
 
 

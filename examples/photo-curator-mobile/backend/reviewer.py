@@ -36,10 +36,16 @@ class ReviewError(RuntimeError):
 
 def review(*, assets, evidence, instruction, previous, remaining, targets=None, guard=nullcontext):
     """Review one authorized batch in a new thread, without retries or fallback."""
-    started = time.monotonic_ns()
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise ReviewError("Server OpenAI API key required")
+    return review_with_key(key, assets=assets, evidence=evidence, instruction=instruction,
+                           previous=previous, remaining=remaining, targets=targets, guard=guard)
+
+
+def review_with_key(key, *, assets, evidence, instruction, previous, remaining, targets=None, guard=nullcontext):
+    """Explicit scoped key; never install it in process or child environments."""
+    started = time.monotonic_ns()
     try:
         text, images = prepare(assets, evidence, instruction, previous, remaining, targets)
         spec = dict(text=text, images=images, schema=answer.schema(assets, evidence),
