@@ -13,7 +13,7 @@ PC-15 covers usage sources and gaps. Ordinary agent reviews need matching Codex 
 ### Safe Two-Mode Sample Try-It-Out (Disposable Temp Folder)
 - **0-token pre-verified workbench preview:** `python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode preview`
 - **Clean raw media for a live `$is-photo-curator 1` trial:** `python3 -B ~/.agents/skills/is-photo-curator/scripts/workspace.py sample --mode live`
-- Inside any reviewed workbench, expand **`本轮核验摘要`** or open **`帮助` → `AI 是如何给出这些建议的？`** to inspect the 4-stage flow and live per-folder verification counts.
+- Inside any reviewed workbench, expand **`核验详情`** or open **`帮助` → `AI 是如何给出这些建议的？`** to inspect the 4-stage flow and live per-folder verification counts.
 
 ## What v2.1 Simplifies vs. v1
 - **Single Unified Workbench**: Eliminates v1's separate Classic, Split, and Event Beta desks, redundant video review page (`video-review.js`), and cross-desk mode switching.

@@ -1518,15 +1518,175 @@
   }
 
   // ── Controls Bar (Folder Level) ──
-  // Help initializes at DOMContentLoaded and owns the language switch. Keep
-  // the open summary and the rest of the workbench in place when it changes.
-  function refreshUsage() {
-    const section = main.querySelector('.wb-verify-summary .pc-usage');
-    if (section) window.renderReviewUsage?.(section, model.review_summary);
-    const glance = main.querySelector('.wb-verify-head .wb-efficiency');
-    if (glance) window.renderEfficiency?.(glance, model.review_summary);
+  // The receipt, active media coverage and the user's current picks can differ.
+  // A passed receipt alone doesn't say every video was checked or every hold cleared.
+  function reviewOutcome(rs, t) {
+    const v = rs.verification || {}, ph = rs.photos || {}, vd = rs.videos || {};
+    const counts = model.counts || {};
+    const alerts = [], facts = [];
+    const passed = v.passed && v.status === 'passed' && v.pending_count === 0;
+    if (v.pending_count > 0) alerts.push(t(`${v.pending_count} 项待办`, `${v.pending_count} pending`));
+    if (v.status === 'in_progress') alerts.push(t('核验进行中', 'Verification in progress'));
+    else if (!passed) alerts.push(t('核验未完成', 'Verification incomplete'));
+
+    const holds = counts.hold ?? ph.held;
+    if (holds) alerts.push(t(`${holds} 项待复核`, `${holds} on hold`));
+    const clips = model.coverage?.pending;
+    if (clips) alerts.push(t(`${clips} 条短片待确认`, `${clips} unconfirmed clip${clips === 1 ? '' : 's'}`));
+    if (model.errors?.length || model.items.some(i => i.kind === 'photo' && (i.analysis_unavailable || i.error)) ||
+        model.video?.items?.some(i => !i.screen_recording && i.preview_unavailable)) {
+      alerts.push(t('预览或分析异常', 'Preview or analysis issue'));
+    }
+
+    const allPhotos = ph.total > 0 && !vd.total && ph.kept === ph.total &&
+      ph.reviewed === ph.total && !alerts.length;
+    if (allPhotos) {
+      facts.push(t(`${ph.total} 张照片全部保留`, ph.total === 1 ? '1 photo kept' : `All ${ph.total} photos kept`));
+    } else {
+      function coverage(label, done, total) {
+        if (!total) return;
+        const count = `${done ?? 0}/${total}`;
+        if (done !== total) alerts.push(t(`${label}仅核验 ${count}`, `${label} ${count} checked`));
+        else facts.push(`${label} ${count}`);
+      }
+      coverage(t('照片', 'Photos'), ph.reviewed, ph.total);
+      coverage(t('视频', 'Videos'), vd.grounded, vd.total);
+      const kept = vd.total ? counts.keep : ph.kept;
+      const discarded = vd.total ? counts.discard : ph.discarded;
+      if (!ph.total && !vd.total) facts.push(t('当前无可选照片或视频', 'No eligible photos or videos'));
+      else if (kept != null) facts.push(t(`已保留 ${kept} 项`, `${kept} kept`));
+      if (discarded) facts.push(t(`${discarded} 项待淘汰`, `${discarded} marked for removal`));
+    }
+    if (!alerts.length && (ph.total || vd.total) && !locked() && !model.v1_guard && !counts.discard && !ph.discarded) {
+      facts.push(t('无待办', 'Nothing pending'));
+    }
+    return { alerts, facts, passed };
   }
-  document.addEventListener('review-language', refreshUsage);
+
+  function renderEvidence(grid, rs, t, outcome) {
+    const ph = rs.photos || {}, lp = rs.live_photos || {}, vd = rs.videos || {}, ev = rs.events || {};
+    grid.replaceChildren();
+    function group(...rows) {
+      const list = el('dl');
+      for (const [label, value] of rows) {
+        if (!value) continue;
+        list.append(el('dt', '', label), el('dd', '', value));
+      }
+      grid.append(list);
+    }
+    if (ph.total) group(
+      [t('照片核验', 'Photos checked'), `${ph.reviewed ?? 0}/${ph.total}`],
+      [t('保留', 'Kept'), vd.total && ph.kept != null && String(ph.kept)],
+      [t('待淘汰', 'Marked for removal'), vd.total && ph.discarded],
+      [t('待复核', 'On hold'), vd.total && ph.held],
+      [t('质量观察', 'Quality notes'), ph.quality_tagged],
+      [t('同组复核', 'Groups checked'), ph.groups_checked],
+      [t('相邻分界', 'Boundaries checked'), ph.boundaries_checked]
+    );
+    if (lp.total) group(
+      [t('实况照片', 'Live Photos'), lp.total],
+      [t('最佳瞬间建议', 'Best Moment suggestions'), lp.best_moment_suggested],
+      [t('原声核对', 'Sound checked'), lp.sound_reviewed]
+    );
+    if (vd.total) group(
+      [t('视频核验', 'Videos checked'), `${vd.grounded ?? 0}/${vd.total}`],
+      [t('三帧高光', 'Highlights'), vd.highlights],
+      [t('精选片段', 'Excerpts'), vd.excerpts],
+      [t('无声静景保留', 'Silent videos kept'), vd.silent_kept]
+    );
+    if (ev.total_events) group(
+      [t('事件', 'Events'), ev.total_events],
+      [t('日常随拍', 'Daily snapshots'), ev.daily_snapshots]
+    );
+    group(
+      [t('本轮核验', 'Run verification'), outcome.passed && outcome.alerts.length && t('通过', 'Passed')],
+      [t('核验范围', 'Review scope'), rs.scope === 'visual_and_sound' ? t('画面 + 本机声音', 'Visual + local sound') : t('仅画面', 'Visual only')],
+      [t('运行目录', 'Run folder'), rs.storage_slot || '.photo-curator/v2.1']
+    );
+  }
+
+  // Keep the controls mounted while Help changes language or late counts arrive.
+  function refreshUsage(host = main.querySelector('.wb-verify-summary')) {
+    if (!host || !window.reviewUsage) return;
+    const { t, renderEfficiency, renderUsage } = window.reviewUsage;
+    const rs = model.review_summary;
+    const glance = host.querySelector('.wb-efficiency');
+    const method = host.querySelector('.pc-method');
+    const notes = method.querySelector('div');
+    renderEfficiency(glance, rs);
+    renderUsage(host.querySelector('.pc-usage'), rs, notes);
+    method.hidden = !notes.childElementCount;
+    method.querySelector('summary').textContent = t('统计范围与计算方法', 'Scope and calculation');
+    const toggle = host.querySelector('.wb-usage-toggle');
+    toggle.hidden = !glance.textContent || rs.usage?.status === 'no_calls';
+    toggle.textContent = !rs.usage || rs.usage.status === 'unavailable'
+      ? t('用量说明', 'Why unavailable?') : t('用量明细', 'Token details');
+    host.querySelector('#wb-usage').hidden = toggle.hidden || toggle.getAttribute('aria-expanded') !== 'true';
+  }
+
+  function refreshVerification(host = main.querySelector('.wb-verify-summary')) {
+    if (!host || !window.reviewUsage) return;
+    const { t } = window.reviewUsage;
+    const rs = model.review_summary;
+    host.lang = t('zh-CN', 'en');
+    host.setAttribute('aria-label', t('本轮核验摘要', 'Review summary'));
+    const outcome = reviewOutcome(rs, t);
+    const result = host.querySelector('.wb-result');
+    result.replaceChildren();
+    if (locked()) result.append(el('span', '', t('已有选片核验', 'Previous review')));
+    if (!outcome.alerts.length) result.append(el('strong', 'is-passed', t('核验通过', 'Verified')));
+    for (const warning of outcome.alerts) result.append(el('strong', 'is-warning', warning));
+    for (const fact of outcome.facts) result.append(el('span', '', fact));
+    host.querySelector('.wb-verify-head').textContent = t('核验详情', 'Review details');
+    renderEvidence(host.querySelector('.wb-verify-grid'), rs, t, outcome);
+    host.querySelector('.wb-verify-safe').textContent = t(
+      '建议依据本机素材，原件始终留在原位且未改动。',
+      'Suggestions use local media. Originals stay in place, unchanged.'
+    );
+    host.querySelector('.wb-verify-link').textContent = t('查看 AI 如何给出这些建议 →', 'How AI made these suggestions →');
+  }
+  document.addEventListener('review-language', () => {
+    refreshVerification();
+    refreshUsage();
+  });
+
+  function verificationSummary() {
+    const host = el('section', 'wb-verify-summary');
+    host.dataset.verifySummary = 'true';
+    const bar = el('div', 'wb-review-bar');
+    function disclosure(className, id, content) {
+      const panel = el('div');
+      panel.id = id;
+      panel.setAttribute('role', 'group');
+      panel.setAttribute('aria-labelledby', id + '-button');
+      panel.hidden = true;
+      const toggle = btn('', className, () => {
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute('aria-expanded', String(!panel.hidden));
+      });
+      toggle.id = id + '-button';
+      toggle.setAttribute('aria-controls', id);
+      toggle.setAttribute('aria-expanded', 'false');
+      const unit = el('div', 'wb-review-unit');
+      unit.append(content, toggle);
+      bar.append(unit);
+      return panel;
+    }
+    const evidence = disclosure('wb-verify-head', 'wb-evidence', el('div', 'wb-result'));
+    const foot = el('div', 'wb-verify-foot');
+    const guide = btn('', 'wb-verify-link', () => window.openReviewHelpTopic('ai-how', guide));
+    foot.append(el('span', 'wb-verify-safe'), guide);
+    evidence.append(el('div', 'wb-verify-grid'), foot);
+
+    const usage = disclosure('wb-usage-toggle', 'wb-usage', el('span', 'wb-efficiency'));
+    const method = el('details', 'pc-method');
+    method.append(el('summary'), el('div'));
+    usage.append(el('div', 'pc-usage'), method);
+    host.append(bar, evidence, usage);
+    refreshVerification(host);
+    refreshUsage(host);
+    return host;
+  }
 
   function renderFolderControls(maps) {
     const c = model.counts || {};
@@ -1555,75 +1715,9 @@
     }
 
     const rs = model.review_summary;
-    if (rs && (rs.verification?.passed || (rs.photos?.reviewed || 0) > 0 || (rs.videos?.grounded || 0) > 0)) {
-      const details = el('details', 'wb-verify-summary');
-      details.dataset.verifySummary = 'true';
-      const summaryRow = el('summary', 'wb-verify-head');
-      const vState = rs.verification || {};
-      const badgeText = vState.passed
-        ? `已通过核验 · 待办 ${vState.pending_count ?? 0}`
-        : (vState.status === 'in_progress' ? '核验进行中' : '部分已复核');
-      const badge = el('span', 'wb-verify-badge' + (vState.passed ? ' is-passed' : ''), badgeText);
-      const title = el('strong', 'wb-verify-title', locked() ? '已有选片核验' : '本轮核验摘要');
-      const quick = el(
-        'span',
-        'wb-verify-meta',
-        `照片 ${rs.photos?.reviewed ?? 0}/${rs.photos?.total ?? 0} · 视频 ${rs.videos?.grounded ?? 0}/${rs.videos?.total ?? 0} · 事件 ${rs.events?.total_events ?? 0}`
-      );
-      const toggle = el('span', 'wb-verify-toggle');
-      const efficiency = el('span', 'wb-efficiency');
-      window.renderEfficiency?.(efficiency, rs);
-      summaryRow.append(title, badge, efficiency, quick, toggle);
-      details.append(summaryRow);
-
-      const grid = el('div', 'wb-verify-grid');
-      const addItem = (label, text) => {
-        const card = el('div', 'wb-verify-item');
-        card.append(el('span', 'wb-verify-label', label), el('span', 'wb-verify-val', text));
-        grid.append(card);
-      };
-      const ph = rs.photos || {};
-      addItem(
-        '照片核验',
-        `已逐张查看 ${ph.reviewed ?? 0}/${ph.total ?? 0} 张（保留 ${ph.kept ?? 0} · 待淘汰 ${ph.discarded ?? 0} · 质量观察 ${ph.quality_tagged ?? 0} 张 · 同组复核 ${ph.groups_checked ?? 0} 组 · 相邻分界 ${ph.boundaries_checked ?? 0} 处）`
-      );
-      const lp = rs.live_photos || {};
-      addItem(
-        '实况照片',
-        (lp.total ?? 0) > 0
-          ? `共 ${lp.total} 张（最佳瞬间建议 ${lp.best_moment_suggested ?? 0} 张 · 原声核对 ${lp.sound_reviewed ?? 0} 张 · 原件未改动）`
-          : '本文件夹不含实况照片'
-      );
-      const vd = rs.videos || {};
-      addItem(
-        '视频核验',
-        (vd.total ?? 0) > 0
-          ? `已核验 ${vd.grounded ?? 0}/${vd.total} 条（三帧高光 ${vd.highlights ?? 0} 条 · 精选片段 ${vd.excerpts ?? 0} 条 · 无声静景保留 ${vd.silent_kept ?? 0} 条）`
-          : '本文件夹不含视频'
-      );
-      const ev = rs.events || {};
-      const scopeLabel = rs.scope === 'visual_and_sound' ? '画面 + 本机声音' : '仅画面';
-      addItem(
-        '事件与范围',
-        `共整理 ${ev.total_events ?? 0} 个事件（含日常随拍 ${ev.daily_snapshots ?? 0} 个）· ${scopeLabel} · 运行目录 ${rs.storage_slot || '.photo-curator/v2.1'}`
-      );
-      const usage = el('section', 'pc-usage');
-      window.renderReviewUsage?.(usage, rs);
-      details.append(grid, usage);
-
-      const foot = el('div', 'wb-verify-foot');
-      const guideBtn = el('button', 'wb-verify-link', '查看 AI 如何给出这些建议 →');
-      guideBtn.type = 'button';
-      guideBtn.addEventListener('click', () => {
-        if (typeof window.openReviewHelpTopic === 'function') {
-          window.openReviewHelpTopic('ai-how');
-        } else {
-          document.querySelector('.rh-trigger')?.click();
-        }
-      });
-      foot.append(el('span', 'wb-verify-safe', '所有建议均基于本机画面/声音线索，原件始终留在原位。'), guideBtn);
-      details.append(foot);
-      box.append(details);
+    if (rs && (rs.verification?.passed || rs.verification?.pending_count > 0 ||
+        rs.verification?.status === 'in_progress' || rs.photos?.reviewed > 0 || rs.videos?.grounded > 0)) {
+      box.append(verificationSummary());
     }
 
     // Row 2: Orthogonal Lens (Left) × Media Type (Right)
@@ -3110,8 +3204,7 @@
     }
   });
   document.addEventListener('folder-access', () => {
-    const title = main.querySelector('.wb-verify-title');
-    if (title) title.textContent = locked() ? '已有选片核验' : '本轮核验摘要';
+    refreshVerification();
     renderFooter();
   });
   function syncPass() {
@@ -3155,6 +3248,7 @@
   // reset a search when a job finishes in the background.
   function refreshResults(data) {
     model = data;
+    refreshVerification();
     refreshUsage();
     syncHeader();
     window.eventVideo?.setState(data.video);

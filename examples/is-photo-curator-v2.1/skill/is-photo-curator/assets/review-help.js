@@ -95,7 +95,7 @@ addEventListener('DOMContentLoaded', () => {
     if (u.status === 'unavailable' && (u.collecting || !summary?.verification?.passed)) return null;
     return u;
   }
-  window.renderEfficiency = (node, summary) => {
+  function renderEfficiency(node, summary) {
     const u = usageFor(summary);
     node.lang = en ? 'en' : 'zh-CN';
     if (!u) { node.replaceChildren(); return; }
@@ -119,9 +119,13 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     node.textContent = lines.length ? [caption, ...lines].join(' · ') : '';
-  };
+  }
 
-  function renderUsage(section, summary) {
+  // Help is self-contained. In the workbench the index stays visible above
+  // the breakdown, and methodology has its own persistent disclosure.
+  function renderUsage(section, summary, methodology) {
+    const notes = methodology || section;
+    methodology?.replaceChildren();
     const u = usageFor(summary);
     if (!u) { section.replaceChildren(); return; }
     const known = n => Number.isFinite(n) && n >= 0;
@@ -157,7 +161,7 @@ addEventListener('DOMContentLoaded', () => {
     if (source.length) head.append(el('span', source.join(' · ')));
     section.replaceChildren(head);
     if (noCalls) return;
-    if (positive(u.host_calls)) section.append(el('div', t(
+    if (positive(u.host_calls)) notes.append(el('div', t(
       'Codex 仅统计提交判断的回复，含该回复的上下文。其他对话与准备步骤不计入，登录方式未经确认。',
       'Codex counts decision responses with their input context. Preparation and other chat turns are excluded. Sign-in is unconfirmed.'
     ), 'pc-usage-note'));
@@ -183,19 +187,19 @@ addEventListener('DOMContentLoaded', () => {
     }
     if (estimated) {
       const e = u.estimate;
-      section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
+      if (!methodology) section.append(el('strong', estimateLabel(u) + ' · ' + estimated, 'pc-usage-value'));
       if (positive(e.raw)) section.append(el('div', t(
         `约 ${format(e.raw)} Token · 按材料中的文字、图像与判断估算`,
         `About ${format(e.raw)} tokens from review text, images and decisions`
       )));
-      if (e.legacy) section.append(el('div', t(
+      if (e.legacy) notes.append(el('div', t(
         '根据已保存的复核结果重建，可能含沿用的判断。原始提示、重试和部分画面缺失，不能与实测相加。',
         'Reconstructed from saved results, possibly including reused decisions. Original prompts, retries and some images are missing. Do not add to measured work.'
       )));
-      else if (e.partial) section.append(el('div', t(
+      else if (e.partial) notes.append(el('div', t(
         '部分材料缺失，仅估算可确认的部分。', 'Some evidence is missing. Only available material is estimated.'
       )));
-      section.append(el('div', t(
+      notes.append(el('div', t(
         'pc-payload-v1 按可见输入 + 5 × 输出估算工作量。不含隐藏上下文、缓存折扣或推理，不能推算费用。',
         'pc-payload-v1 approximates visible input + 5 × output. It omits hidden context, cache discounts and reasoning. It cannot predict cost.'
       ), 'pc-usage-note'));
@@ -219,7 +223,7 @@ addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (partial) {
-      if (index(u.recorded_index)) section.append(el('strong',
+      if (!methodology && index(u.recorded_index)) section.append(el('strong',
         (simulated ? simulation : t('部分实测', 'Measured part')) + ' · ' + index(u.recorded_index), 'pc-usage-value'));
       section.append(el('div', t(
         '下列计数仅覆盖有记录的部分，不能推算整轮费用。',
@@ -229,7 +233,7 @@ addEventListener('DOMContentLoaded', () => {
 
     const unit = unitLabel(u.unit);
     const comparable = measured && unit && known(u.value);
-    if (comparable) {
+    if (comparable && !methodology) {
       const value = format(u.value);
       section.append(el('strong', t(
         `参考指数 · ${unit} ${value} 加权单位`,
@@ -255,7 +259,7 @@ addEventListener('DOMContentLoaded', () => {
     if (counts.childElementCount) section.append(counts);
     if (!measured) return;
 
-    if (comparable) section.append(el('div', t(
+    if (comparable) notes.append(el('div', t(
       'pc-work-v1 = 未缓存输入 + 0.05 × 已缓存输入 + 5 × 输出。同类任务中，数值越低越省。',
       'pc-work-v1 = uncached input + 0.05 × cached input + 5 × output. Lower means less work for similar reviews.'
     ), 'pc-usage-note'));
@@ -267,7 +271,7 @@ addEventListener('DOMContentLoaded', () => {
       section.append(el('div', usd && date ? `${label} ${usd} USD${date}` : t('暂无 API 费用估算', 'API cost estimate unavailable')));
     }
   }
-  window.renderReviewUsage = renderUsage;
+  window.reviewUsage = { t, renderEfficiency, renderUsage };
   document.dispatchEvent(new Event('review-language'));
 
   const dialog = el('dialog'), top = el('div', '', 'rh-head'), now = el('div', '', 'rh-now');
@@ -284,7 +288,9 @@ addEventListener('DOMContentLoaded', () => {
     refresh(true);
     timer = setInterval(refresh, 3000);
   });
-  window.openReviewHelpTopic = (targetTopic = '') => {
+  let returnFocus;
+  window.openReviewHelpTopic = (targetTopic = '', trigger) => {
+    returnFocus = trigger;
     if (!dialog.open) dialog.showModal();
     current = null; topic = targetTopic || ''; preview = null; note.textContent = '';
     render();
@@ -298,7 +304,12 @@ addEventListener('DOMContentLoaded', () => {
   if (utils) utils.append(open);
   else header.append(open);
   document.body.append(dialog);
-  dialog.onclose = () => { clearInterval(timer); generation++; open.focus(); };
+  dialog.onclose = () => {
+    clearInterval(timer);
+    generation++;
+    (returnFocus?.isConnected ? returnFocus : open).focus();
+    returnFocus = null;
+  };
   dialog.addEventListener('keydown', e => e.stopPropagation());
 
   const labels = {
