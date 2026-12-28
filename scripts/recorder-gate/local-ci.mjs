@@ -29,6 +29,7 @@ export function localCI(source, paths, output, deps = { run, clean }) {
     check('npm', ['run', 'test:ios-device'], join(source, 'examples/ai-recorder'));
     if (paths.some(p => p.startsWith('examples/ai-recorder/server/'))) check(process.env.LABS85_PYTHON ?? 'python3', ['-B','-m','unittest','discover','-s','server','-v'], join(source,'examples/ai-recorder'));
   }
+  if (paths.includes('scripts/ios_boot.py')) owners.add('photo-curator-mobile');
   for (const owner of owners) {
     if (owner === 'paper-street' || owner === 'double-exposure') {
       const cwd = join(source, 'examples', owner);

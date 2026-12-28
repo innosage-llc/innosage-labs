@@ -180,6 +180,44 @@ It keeps the built app, test products, logs, and `.xcresult` bundles in the
 evidence directory. Check `result.json` for the cleanup outcomes. A hard
 interruption can leave the recorded device for a subsequent manual review.
 
+For repeated **positive cold app launches** of a single build, run one diagnostic
+from a clean prepared candidate with Recorder dependencies installed. In a
+managed scratch job DerivedData uses the lease and build products are copied
+to durable evidence before release.
+
+```sh
+node scripts/recorder-gate/platform.mjs --platform ios --source "$SOURCE" \
+  --candidate "$CANDIDATE" --output "$NEW_OUTPUT" \
+  --ios-runtime com.apple.CoreSimulator.SimRuntime.iOS-27-2 --ios-startup-samples 2
+```
+
+Each of the 1–10 requested launches must pass. The first has a fresh simulator
+and install. Later samples terminate and relaunch the same app before Settings
+or Import changes state. Each has its own monitor, screenshot and XCTest result
+in `startup-2/`, etc. A failure stops the sequence. Use separate jobs for fresh
+installs, different runtimes or controlled faults. The merge gate still takes
+one fresh startup sample.
+
+The gate builds once for the generic Simulator destination and the host
+architecture. It builds the locked React Native core and Expo modules from
+source for this job to avoid mixing precompiled Expo binaries with a source
+fallback. It checks for a missing dynamic React framework before installation.
+Only an admitted UUID is used for installation and tests. Build failures
+stop the run without a replacement or a second build.
+
+After bootstatus, the [shared probe](../ios_boot.py) allows 45 seconds from
+boot for delayed crash reports, including time spent building. It checks that
+launchd responds on the exact UUID. An idle PosterBoard is normal. A PosterBoard
+crash report matching both the device coalition and boot interval permits one
+replacement before installation, with verified teardown and a fresh space check.
+The scratch job shares this single allowance with Weekend. A boot command
+failure polls for matching reports through the remainder of that same window
+even if launchd is unavailable, with a final scan at the deadline. An unconfirmed
+failure stops the gate. Retained simulators are never replaced. A second or
+late crash stops the gate, including at the final check after the last test.
+See `simulator.json` for each attempt, check and cleanup. Original reports stay
+in DiagnosticReports. Missing or very late reports can escape detection.
+
 Below 40 GB available on the startup disk, the iOS launcher pauses before
 creating a device. An up-to-date is-clean-my-mac installation supplies a
 read-only report within one minute. Review `urgent-disk-triage.md` in the run
@@ -237,7 +275,9 @@ active project worktrees.
 
 Local CI selects product checks by example folder. Changes under
 `examples/ai-recorder/` run Recorder's local tests, gate fixtures, and
-all three startup checks. Edits to the merge controller or gate files
+all three startup checks. Changes to the iOS startup drivers, runtime Swift
+tests or shared boot probe also run this matrix. The shared probe additionally
+selects Weekend acceptance. Edits to the merge controller or other gate files
 run the standalone gate tests. Several changed example folders each
 run their applicable suite. Both sides of a rename and the original path
 of a deletion count for selection. Unregistered examples block the merge

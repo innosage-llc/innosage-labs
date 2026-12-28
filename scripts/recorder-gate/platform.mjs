@@ -1,20 +1,37 @@
 #!/usr/bin/env node
-import { existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { artifact, sha, requireThat, writeJSON } from './core.mjs';
 import { run, runAsync, clean, cli, loadCandidate, outDir, appPath } from './host.mjs';
 import { androidObservation, buildAndroidApk } from './android.mjs';
-import { iosObservation } from './ios.mjs';
+import { iosStartups } from './ios.mjs';
 import { webObservation } from './web.mjs';
-import { assertSimulatorDiskSpace, keepSimulatorOption, retireSimulator, simulatorUUID } from './simulator.mjs';
+import { keepSimulatorOption, simulatorJob } from './simulator.mjs';
 import { releaseXcodeCaches } from './workspace.mjs';
 
-export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault, deferSourceCleanup = () => {} }) {
+function verifyReactLinkage(command, app) {
+  // Precompiled Expo modules can require dynamic React even when CocoaPods
+  // fell back to a static React build. Check the actual installed payload.
+  const frameworks = join(app, 'Frameworks');
+  const binaries = [join(app, 'AIRecorder')];
+  if (existsSync(frameworks)) {
+    for (const name of readdirSync(frameworks).filter(n => n.endsWith('.framework'))) {
+      binaries.push(join(frameworks, name, name.slice(0, -'.framework'.length)));
+    }
+  }
+  const links = command('xcrun', ['otool', '-L', ...binaries]);
+  requireThat(!links.includes('@rpath/React.framework/React') || existsSync(join(frameworks, 'React.framework/React')),
+    'Built Simulator app links React.framework but does not embed it');
+}
+
+export async function platformGate({ platform, source, candidate, output, targets = {}, impact = {}, fault, deferSourceCleanup = () => {} },
+  { execute = run, createSimulator = simulatorJob, start = iosStartups,
+    scratch = process.env.BUILD_SCRATCH_ID && process.env.BUILD_SCRATCH_XCODE } = {}) {
   const receipt = { platform, candidate, status: 'FAIL', stage: 'preflight', commands: [], fault: { requested: fault ?? null, applied: false } };
   const onFault = () => { receipt.fault.applied = true; };
   const app = join(source, appPath);
-  let uuid, built, derived;
+  let uuid, built, derived, simulator;
   let testsStopped = true;
   function command(cmd, args, options = {}) {
     const entry = { command: cmd, args: args.map(a => String(a).replaceAll(source, '<candidate>').replaceAll(output, '<evidence>')), stage: receipt.stage };
@@ -22,7 +39,10 @@ export async function platformGate({ platform, source, candidate, output, target
     const { outputFile, ...opts } = options;
     let result;
     let stderr = '';
-    try { result = run(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1' }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
+    try { result = execute(cmd, args, { cwd: app, timeout: 1800000, env: { CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: '1',
+      // Keep the locked Expo modules and React Native core on the same source-build path.
+      ...(platform === 'ios' && { EXPO_USE_PRECOMPILED_MODULES: '0', RCT_USE_PREBUILT_RNCORE: '0' }),
+    }, onResult: r => { stderr = r.stderr ?? ''; }, ...opts }); entry.exit_code = 0; }
     catch (error) {
       if (error.signal || error.code === 'ETIMEDOUT') {
         deferSourceCleanup(`${platform} ${cmd} was interrupted.`);
@@ -53,6 +73,8 @@ export async function platformGate({ platform, source, candidate, output, target
     receipt.node = process.version;
     requireThat(!fault || ['terminate', 'missing-entry'].includes(fault), 'unsupported fault');
     requireThat(fault !== 'missing-entry' || platform === 'web', 'missing-entry fault is Web-only');
+    requireThat(targets.iosStartupSamples === undefined || (platform === 'ios' && !fault &&
+      /^(?:[1-9]|10)$/.test(targets.iosStartupSamples)), 'use --ios-startup-samples 1–10 for positive iOS diagnostics only');
     if (platform === 'android') {
       requireThat(/^emulator-\d+$/.test(targets.android ?? ''), 'missing dedicated emulator');
       requireThat(process.env.JAVA_HOME && process.env.ANDROID_HOME, 'explicit JAVA_HOME and ANDROID_HOME required');
@@ -80,29 +102,35 @@ export async function platformGate({ platform, source, candidate, output, target
       const ruby = process.env.LABS85_RUBY ?? 'ruby';
       command(ruby, ['-e', 'require "xcodeproj"; puts Xcodeproj::VERSION']);
       command('xcodebuild', ['-version']);
-      assertSimulatorDiskSpace(command, output);
-      const name = `labs85-${Date.now()}`;
-      uuid = simulatorUUID(command('xcrun', ['simctl', 'create', name, 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro', targets.iosRuntime], { timeout: 10000 }));
-      receipt.simulator = { uuid, runtime: targets.iosRuntime, cleanup: 'pending' };
-      writeJSON(join(output, 'simulator.json'), receipt.simulator);
-      command('xcrun', ['simctl', 'boot', uuid], { timeout: 30000 }); command('xcrun', ['simctl', 'bootstatus', uuid, '-b'], { timeout: 180000 });
+      simulator = createSimulator({ command, output, runtime: targets.iosRuntime, keep: targets.keepIosSimulator });
+      receipt.simulator = simulator.record;
+      simulator.boot();
       receipt.stage = 'build'; command('./node_modules/.bin/expo', ['prebuild', '--platform', 'ios', '--no-install']);
       command('pod', ['install', '--no-repo-update'], { cwd: join(app, 'ios') });
       command(ruby, [join(source, 'scripts/recorder-gate/add-ios-test.rb'), join(app, 'ios/AIRecorder.xcodeproj'), join(source, 'scripts/recorder-gate/StartupGateTests.swift')]);
-      derived = join(output, 'derived');
-      // Let Xcode embed this app’s own simulated keychain identity for the preference test.
-      command('xcodebuild', ['build-for-testing', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release', '-sdk', 'iphonesimulator', '-destination', `id=${uuid}`, '-derivedDataPath', derived, 'CODE_SIGN_IDENTITY=-']);
+      // A shared parent job may already have Weekend test products here.
+      derived = scratch && existsSync(scratch) ? mkdtempSync(`${scratch}-recorder-`) : scratch || join(output, 'derived');
+      // Build once independently of the booting device. Only admission below
+      // selects the concrete UUID for install, observation and later suites.
+      command('xcodebuild', ['build-for-testing', '-quiet', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder', '-configuration', 'Release',
+        '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', derived,
+        'ARCHS=$(NATIVE_ARCH_ACTUAL)', 'CODE_SIGN_IDENTITY=-']);
       built = join(derived, 'Build/Products/Release-iphonesimulator/AIRecorder.app');
       requireThat(existsSync(join(built, 'main.jsbundle')) && readFileSync(join(built, 'main.jsbundle')).length > 0, 'embedded iOS JS missing');
       receipt.artifact = artifact(built);
+      verifyReactLinkage(command, built);
+      receipt.stage = 'simulator-health';
+      uuid = simulator.beforeInstall();
       receipt.stage = 'launch-observe';
-      Object.assign(receipt, await iosObservation({ command, output, uuid, app: built, workspace: app,
+      Object.assign(receipt, await start({ command, output, uuid, app: built, workspace: app,
+        simulator, samples: Number(targets.iosStartupSamples ?? 1),
         derived, fault, onFault, onCleanupUnverified: () => {
           testsStopped = false;
           deferSourceCleanup('iOS test process exit was unverified.');
         } }));
       receipt.runtime = `${runtime.name} / ${runtime.version} / ${runtime.buildversion}`;
       receipt.stage = 'settings-preference';
+      simulator.reuse(receipt.stage);
       const settingsLog = command('xcodebuild', ['test-without-building', '-workspace', 'ios/AIRecorder.xcworkspace', '-scheme', 'AIRecorder',
         '-configuration', 'Release', '-derivedDataPath', derived, '-destination', `id=${uuid}`, '-parallel-testing-enabled', 'NO',
         '-only-testing:StartupGateUITests/SettingsPreferenceTests/testDefaultSurvivesRelaunch',
@@ -117,10 +145,11 @@ export async function platformGate({ platform, source, candidate, output, target
     requireThat(!fault, 'controlled fault unexpectedly survived the observation');
     if (impact.libraryImport) {
       receipt.stage = 'library-import';
+      simulator?.reuse(receipt.stage);
       const { observeImport } = await import('./import-test/observe.mjs');
       receipt.libraryImport = await observeImport({
         platform, command, source, output, candidate, artifact: receipt.artifact, built,
-        uuid, derived: join(output, 'derived'), serial: targets.android,
+        uuid, derived, serial: targets.android,
       });
     }
     receipt.screenshots = (platform === 'web' ? ['desktop.png','narrow.png'] : ['screen.png']).map(name => {
@@ -128,19 +157,30 @@ export async function platformGate({ platform, source, candidate, output, target
       requireThat(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])), 'screenshot is not a PNG');
       return { path:name,bytes:bytes.length,sha256:sha(bytes) };
     });
+    simulator?.reuse('complete');
     clean(source); receipt.stage = 'complete'; receipt.status = 'PASS'; return receipt;
   } catch (error) { receipt.error = error.message; throw error; }
   finally {
-    if (uuid) {
+    if (simulator) {
       try {
-        receipt.simulator.cleanup = retireSimulator(command, uuid, { keep: targets.keepIosSimulator, testsStopped });
+        simulator.close(testsStopped);
       } catch (error) {
-        receipt.simulator.cleanup = testsStopped ? 'failed' : 'deferred';
         receipt.cleanup_error = error.message;
         receipt.status = 'FAIL';
       }
     }
-    if (derived) {
+    if (derived && scratch) {
+      receipt.build_cache_cleanup = 'scratch lease';
+      // Preserve the same products as a non-scratch run before the lease ends.
+      const products = join(derived, 'Build/Products');
+      if (testsStopped && existsSync(products)) {
+        try { cpSync(products, join(output, 'derived/Build/Products'), { recursive: true, verbatimSymlinks: true }); }
+        catch (error) {
+          receipt.cleanup_error = [receipt.cleanup_error, error.message].filter(Boolean).join('. ');
+          receipt.status = 'FAIL';
+        }
+      }
+    } else if (derived) {
       receipt.build_cache_cleanup = testsStopped ? 'removed' : 'deferred';
       if (testsStopped) {
         try { releaseXcodeCaches(derived); }
@@ -158,8 +198,9 @@ export async function platformGate({ platform, source, candidate, output, target
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const o = cli(process.argv.slice(2), ['platform', 'source', 'candidate', 'output', 'android', 'ios-runtime',
-    'keep-ios-simulator', 'fault']);
+    'keep-ios-simulator', 'ios-startup-samples', 'fault']);
   platformGate({ platform: o.platform, source: resolve(o.source), candidate: loadCandidate(o.candidate), output: outDir(o.output),
-    targets: { android: o.android, iosRuntime: o['ios-runtime'], keepIosSimulator: keepSimulatorOption(o['keep-ios-simulator']) },
+    targets: { android: o.android, iosRuntime: o['ios-runtime'], keepIosSimulator: keepSimulatorOption(o['keep-ios-simulator']),
+      iosStartupSamples: o['ios-startup-samples'] },
     fault: o.fault }).catch(e => { console.error(e.message); process.exitCode = 1; });
 }

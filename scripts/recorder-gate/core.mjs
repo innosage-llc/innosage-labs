@@ -75,7 +75,11 @@ export function exampleScope(paths) {
 export function recorderImpact(paths) {
   const { owners } = exampleScope(paths);
   const importDriver = paths.some(path => /^scripts\/recorder-gate\/(import-test\/|LibraryImportTests\.|add-ios-test\.)/.test(path));
-  const affected = owners.has('ai-recorder') || importDriver;
+  // The local aggregator and the merge receipt validator share this decision.
+  // Driver-only edits must exercise the same startup checks as an app edit.
+  const iosDriver = paths.some(path => path === 'scripts/ios_boot.py'
+    || /^scripts\/recorder-gate\/(?:(?:platform|simulator|ios)\.mjs|(?:StartupGateTests|SettingsPreferenceTests|StabilityWindow)\.swift)$/.test(path));
+  const affected = owners.has('ai-recorder') || importDriver || iosDriver;
   // Reuse the startup build for changes to the Library, its shared decision,
   // platform adapters, or their dependencies. Documents alone need no journey.
   const libraryImport = importDriver || paths.some(path => {
@@ -87,8 +91,8 @@ export function recorderImpact(paths) {
   return {
     affected, libraryImport,
     reason: affected
-      ? 'AI Recorder example or Import driver changed'
-      : 'No AI Recorder example files changed; applicable local CI still required',
+      ? 'AI Recorder example, iOS startup or Import driver changed'
+      : 'No Recorder app or startup inputs changed; applicable local CI still required',
   };
 }
 
