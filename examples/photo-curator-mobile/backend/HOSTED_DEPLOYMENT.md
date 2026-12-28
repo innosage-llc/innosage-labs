@@ -128,9 +128,11 @@ records; no DNS fallback. Actual CA/SNI validation stays at the worker.
 
 A separately authorized, independently reviewed operator refresh service
 (not implemented/activated by this plan) must use a trusted resolver from
-the host control plane only, resolve api.openai.com with full CNAME/A TTL
-chain, verify current single eligible global IPv4 and expiry using the
-minimum observed DNS TTL. Never accept phone, relay, arbitrary hostname,
+the host control plane only, resolve api.openai.com with the full CNAME/A TTL
+chain and bounded terminal A RRset. Verify every record and select exactly one
+current eligible global IPv4. Use the minimum observed DNS TTL across the
+whole chain and RRset, conservatively reduced for HTTP cache age and elapsed
+time. No destination range or multiple simultaneous kernel elements is allowed. Never accept phone, relay, arbitrary hostname,
 external instructions or raw caller supplied destination. Verify exact
 current relay environment/slot, target namespace/service PID+inode, rule
 table, image/config/source and approval scope before generating a refresh.
