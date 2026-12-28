@@ -25,6 +25,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 FILES = ("jobs.py", "storage.py", "server.py", "private.py", "protocol.py", "reviewer.py",
          "comparison.py", "replay.py", "credentials.py", "requirements.txt", "review_support/answer.py",
          "review_support/transport.py", "review_support/evidence.py", "review_support/turn.py",
+         "review_support/linux_sandbox.py",
          "review_support/SKILL.md")
 
 

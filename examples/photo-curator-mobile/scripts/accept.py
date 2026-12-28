@@ -59,8 +59,12 @@ def container():
     suffix = uuid.uuid4().hex
     name = f"weekend-local-check:{suffix}"
     base = f"weekend-python:{suffix}"
+    hosted = f"weekend-hosted-check:{suffix}"
+    hosted_test = f"weekend-hosted-verification:{suffix}"
     image = (ROOT / "backend/Dockerfile").read_text().splitlines()[0].split("=", 1)[1]
     digest = image.split("@")[1]
+    hosted_base = (ROOT / "backend/Dockerfile.hosted").read_text().splitlines()[0].split("=", 1)[1]
+    check(hosted_base == image, "hosted runtime base differs")
     check(re.fullmatch("sha256:[0-9a-f]{64}", digest), "missing Python digest")
     # Use the exact cached index when present. BuildKit may otherwise insist on
     # contacting a registry, even in an environment with the image preloaded.
@@ -80,10 +84,33 @@ def container():
             check("PASS" in receipt, "no isolated container result")
         finally:
             run("docker", "image", "rm", name)
+        try:
+            run("docker", "build", "--quiet", *options, "--target", "runtime", "-t", hosted,
+                "-f", "backend/Dockerfile.hosted", ".", quiet=True)
+            runtime = run("docker", "run", "--rm", "--network", "none", "--read-only",
+                          "--cap-drop", "ALL", "--security-opt", "no-new-privileges", hosted,
+                          "python", "-B", "-c",
+                          "import os,pathlib,backend.hosted,backend.hosted_worker; "
+                          "assert os.getuid()!=0 and not list(pathlib.Path('/app/backend').glob('test_*.py')); "
+                          "print('HOSTED_RUNTIME_OK')")
+            check("HOSTED_RUNTIME_OK" in runtime, "hosted package isolation")
+            run("docker", "build", "--quiet", *options, "--target", "verification", "-t", hosted_test,
+                "-f", "backend/Dockerfile.hosted", ".", quiet=True)
+            linux = run("docker", "run", "--rm", "--network", "none", "--read-only",
+                        "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", hosted_test)
+            check(re.search(r"^Ran 2 tests? in ", linux, re.MULTILINE)
+                  and re.search(r"^OK$", linux, re.MULTILINE), "Linux hosted SDK/confinement check incomplete")
+        finally:
+            for tag in (hosted_test, hosted):
+                if subprocess.run(["docker", "image", "inspect", tag], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0:
+                    run("docker", "image", "rm", tag)
     finally:
         if cached:
             run("docker", "image", "rm", base)
-    return {"network": "none", "base": image, "smoke": "passed"}
+    return {"network": "none", "base": image, "smoke": "passed",
+            "hostedRuntime": "non-root no tests packaged", "linuxSDKConfinement": 2}
 
 
 def review(out):
