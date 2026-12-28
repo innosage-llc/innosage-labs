@@ -56,6 +56,20 @@ export class ProServiceError extends Error {
     super(message);
   }
 }
+export class SpeakerReservationDenied extends ProServiceError {
+  constructor() {
+    super("Speaker identification is unavailable. Try again when the service is ready.", "speaker_unavailable");
+  }
+}
+export function deniedSpeakerSetup(fresh: ProOperation | undefined, transferStarted: boolean, error: unknown) {
+  if (fresh?.identifySpeakers && !transferStarted && error instanceof SpeakerReservationDenied)
+    return { ...fresh, speakerDeniedBeforeUpload: true as const };
+}
+export class MissingSpeakerSession extends ProServiceError {
+  constructor() {
+    super("There’s no saved session for this request. The upload status is unknown.", "recovery_unavailable");
+  }
+}
 export const PRO_SOURCE_LIMIT = 512 * 1024 * 1024;
 
 function proSessionKey(recording: string, operationId: string) {
@@ -90,7 +104,7 @@ export class ProClient {
     private readonly store: Store,
     private readonly uploadFile: Upload,
     private readonly deviceVoice = false,
-    private readonly allowHandoffStop = false,
+    private readonly androidStaging = false,
   ) {
     for (const url of [workerURL, routerURL]) {
       const parsed = new URL(url);
@@ -101,7 +115,7 @@ export class ProClient {
       "recorder.pro." + new URL(workerURL).hostname.replace(/[^\w.-]/g, "_");
   }
 
-  private async request(url: string, init: RequestInit = {}) {
+  private async request(url: string, init: RequestInit = {}, initialSpeakerSetup = false) {
     const timeout = AbortSignal.timeout(30_000);
     const signal = init.signal
       ? AbortSignal.any([init.signal, timeout])
@@ -129,7 +143,11 @@ export class ProClient {
         throw new Error("This recording exceeds the supported file size.");
       if (response.status === 422) {
         const value = await response.json().catch(() => ({}));
-        if (value.error === "speaker_unavailable")
+        if (this.androidStaging && value?.error === "speaker_unavailable") {
+          if (initialSpeakerSetup && value.success === false) throw new SpeakerReservationDenied();
+          throw new ProServiceError("Speaker identification is unavailable. Check the original request again later.", "recovery_unavailable");
+        }
+        if (value?.error === "speaker_unavailable")
           throw new ProServiceError(
             "Speaker identification is unavailable. Turn it off and start a new transcription.",
             "speaker_unavailable",
@@ -189,11 +207,13 @@ export class ProClient {
     operation: ProOperation,
     recording: string,
     signal?: AbortSignal,
+    initialSetup = false,
   ): Promise<Session> {
     const profile = await this.profile();
     if (
       operation.workerURL !== this.workerURL ||
       !profile ||
+      (this.androidStaging && profile.accountScope !== operation.accountScope) ||
       (await this.identity(profile.key, signal)) !== operation.accountScope
     )
       throw new Error(
@@ -213,6 +233,7 @@ export class ProClient {
           diarization: { enabled: operation.identifySpeakers },
         }),
       },
+      initialSetup && operation.identifySpeakers,
     );
     const value = await response.json();
     if (
@@ -278,7 +299,7 @@ export class ProClient {
     ) {
       // A client deadline is not proof an already-reserved service operation
       // finished, particularly if a previous speaker handoff was ambiguous.
-      if (this.allowHandoffStop && saved && operation.identifySpeakers) throw new ProServiceError(
+      if (this.androidStaging && saved && operation.identifySpeakers) throw new ProServiceError(
         "The saved operation can no longer be checked with this permission. No audio was sent again.",
         "control_expired",
       );
@@ -290,7 +311,7 @@ export class ProClient {
     const recoveryKey = this.sessionKey(recording, operation);
     let recovery = this.recoveries.get(recoveryKey);
     if (!recovery) {
-      recovery = this.reserve(operation, recording, signal).finally(() => {
+      recovery = this.reserve(operation, recording, signal, saved === null && !forceRecovery).finally(() => {
         this.recoveries.delete(recoveryKey);
       });
       this.recoveries.set(recoveryKey, recovery);
@@ -334,7 +355,7 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
   ): Promise<TranscriptionResult> {
-    if (this.allowHandoffStop && operation.identifySpeakers && operation.workerURL === this.workerURL) {
+    if (this.androidStaging && operation.identifySpeakers && operation.workerURL === this.workerURL) {
       const confirmed = await this.store.getItemAsync(this.sessionKey(recording, operation) + ".confirmed-stop");
       if (confirmed === operation.accountScope) return { state: "CANCELLED" };
     }
@@ -352,6 +373,30 @@ export class ProClient {
     return this.readResult(operation, recording, observation, signal);
   }
 
+  private eligibleForSetup(operation: ProOperation) {
+    const match = /^recorder-transcription-v2-([0-9]{10})-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.exec(operation.id);
+    const remaining = Number(match?.[1]) * 1000 - Date.now();
+    return this.androidStaging && operation.lane === "pro" && operation.identifySpeakers === true &&
+      !("speakerDeniedBeforeUpload" in operation) && !("authorizationDeniedBeforeUpload" in operation) &&
+      operation.workerURL === this.workerURL && /^[a-f0-9]{64}$/.test(operation.accountScope) &&
+      Number.isSafeInteger(operation.sourceBytes) && operation.sourceBytes > 0 && operation.sourceBytes <= PRO_SOURCE_LIMIT &&
+      remaining > 0 && remaining <= 86_400_000 + 300_000;
+  }
+
+  /** Only an explicit setup confirmation may create or reconnect the original reservation.
+   * Never call this from a poll, Retry recovery, or an upload. */
+  async resumeSetup(operation: ProOperation, recording: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const key = this.sessionKey(recording, operation);
+    if (!this.eligibleForSetup(operation) || await this.store.getItemAsync(key) !== null ||
+        await this.store.getItemAsync(key + ".confirmed-stop") !== null)
+      throw new ProServiceError("Check the saved request before continuing.", "recovery_unavailable");
+    signal.throwIfAborted();
+    // session() authenticates the original account and coalesces same-key reservations.
+    await this.session(operation, recording, signal);
+    return this.readExistingOperation(operation, recording, signal);
+  }
+
   /** Recover only the saved Router session; never acquire upload authority. */
   async readExistingOperation(
     operation: ProOperation, recording: string, signal?: AbortSignal,
@@ -362,6 +407,7 @@ export class ProClient {
     if (await this.store.getItemAsync(key + ".confirmed-stop") === operation.accountScope)
       return { state: "CANCELLED" };
     const raw = await this.store.getItemAsync(key);
+    if (raw === null && this.eligibleForSetup(operation)) throw new MissingSpeakerSession();
     const session: Session | null = raw ? JSON.parse(raw) : null;
     if (!session || session.operation !== operation.id || session.scope !== operation.accountScope ||
         session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
@@ -373,7 +419,7 @@ export class ProClient {
     try {
       const status = await this.status(session, signal);
       this.assertNotExpiredReceipt(status.state);
-      if (status.state === "CANCELLED" && (!this.allowHandoffStop || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
+      if (status.state === "CANCELLED" && (!this.androidStaging || !operation.identifySpeakers)) await this.rememberStopped(operation, recording);
       return await this.readResult(operation, recording, { session, status }, signal);
     } catch (error) {
       if (error instanceof ProServiceError) {
@@ -391,7 +437,7 @@ export class ProClient {
   private async readResult(operation: ProOperation, recording: string,
     { session, status }: { session: Session; status: Awaited<ReturnType<ProClient["status"]>> },
     signal?: AbortSignal): Promise<TranscriptionResult> {
-    if (this.allowHandoffStop && operation.identifySpeakers && status.state === "CANCELLED") {
+    if (this.androidStaging && operation.identifySpeakers && status.state === "CANCELLED") {
       await this.rememberStopped(operation, recording);
     }
     if (status.state !== "COMPLETED") {
@@ -500,7 +546,7 @@ export class ProClient {
   async stopUnconfirmedSpeakerHandoff(operation: ProOperation, recording: string, signal: AbortSignal): Promise<TranscriptionResult> {
     const saved = await this.store.getItemAsync(this.sessionKey(recording, operation));
     const session: Session | null = saved ? JSON.parse(saved) : null;
-    if (!this.allowHandoffStop || !operation.identifySpeakers || operation.workerURL !== this.workerURL || !session ||
+    if (!this.androidStaging || !operation.identifySpeakers || operation.workerURL !== this.workerURL || !session ||
         session.operation !== operation.id || session.scope !== operation.accountScope ||
         session.routerBaseUrl !== this.routerURL || !/^tx_[A-Za-z0-9_-]+$/.test(session.sessionId) ||
         !Number.isSafeInteger(session.controlExpiresAt) || session.controlExpiresAt * 1000 <= Date.now() + 5000)

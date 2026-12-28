@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ProServiceError, PRO_SOURCE_LIMIT } from './ProClient.ts';
+import { ProServiceError, PRO_SOURCE_LIMIT, deniedSpeakerSetup, SpeakerReservationDenied } from './ProClient.ts';
 import { NoTranscribedSpeech } from './transcriptCompletion.ts';
 import { freeRecordingLimit, readFreeOperation } from './GatewayGuest.ts';
 import { readFile } from 'node:fs/promises';
@@ -275,7 +275,7 @@ test('a surviving saved edit opens locally without starting or restoring a provi
 
 test('explicit submission checks known tier limits before access or upload, not on local import', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {'));
+  const body = component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  function confirmSetup() {'));
   const run = async ({ service, state, resumed, size = 50_000_000, preparedSize, duration = 900_000, available = true,
     publicStore = false, stagingInterviewBridge = false, identifySpeakers = false, usePro = false,
     rejectBoundAudio = false, nativeVideo = false, sourceAvailable = true }) => {
@@ -316,7 +316,7 @@ test('explicit submission checks known tier limits before access or upload, not 
       request: async (operation, upload) => { assert.equal(upload, audio); events.push(['upload', operation]); },
       setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {}, setJob() {}, setStatusUnknown() {},
       setMessage: message => { if (message) events.push(message); },
-      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
+      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, deniedSpeakerSetup, SpeakerReservationDenied, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(dependencies));
     await submit();
@@ -419,7 +419,7 @@ test('verified offline recovery copy is idempotent and never changes the reserve
 
 test('Pro denial offers Free only before transfer on a fresh attempt', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  async function retryHandoff() {')));
+  const body = stripTypeScriptTypes(component.slice(component.indexOf('async function submitCurrent() {'), component.indexOf('\n  function confirmSetup() {')));
   const denied = new ProServiceError('Pro authorization is unavailable.', 'authorization');
   const cases = [
     { stage: 'identity' },
@@ -428,6 +428,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     { stage: 'before-transfer' },
     { stage: 'after-transfer' },
     { stage: 'before-transfer', previous: 'RESERVED' },
+    { stage: 'speaker-denied' }, { stage: 'speaker-after-transfer' }, { stage: 'speaker-resumed', previous: 'RESERVED' },
   ];
   for (const { stage, previous } of cases) {
     const saved = [];
@@ -440,9 +441,9 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       connecting: false, publicStore: false, stagingInterviewBridge: false, supportsPro: true, usePro: true, serviceReady: true,
       canAccessRecording: () => true, assertRecordingAvailable() {},
       submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
-      operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
+      operation: prior?.id, paidOperation: prior, job, identifySpeakers: stage.startsWith('speaker-'),
       workspace: undefined, committedResult: async () => undefined, recording: { size: 1234 }, PRO_SOURCE_LIMIT,
-      recordingDurationMillis: async () => undefined,
+      recordingDurationMillis: async () => 2_685_000,
       terminal: new Set(['FAILED', 'CANCELLED', 'CLEANED', 'EXPIRED']),
       proClient: {
         workerURL: 'https://worker.test',
@@ -454,7 +455,8 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       request: async (_free, upload, _signal, paid, onTransfer) => {
         assert.equal(upload, dependencies.recording);
         assert.equal(paid.id, saved.at(-1).id);
-        if (stage === 'after-transfer') onTransfer();
+        if (stage.endsWith('after-transfer')) onTransfer();
+        if (stage.startsWith('speaker-')) throw new SpeakerReservationDenied();
         throw denied;
       },
       setBusy() {}, setOperation() {}, setFreeOperation() {}, setPaidOperation() {},
@@ -462,11 +464,29 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
       setProDenied: value => { proDenied = value; },
       setStatusUnknown: value => { statusUnknown = value; },
       setMessage: value => { message = value; },
-      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, forgetProNoSpeech: async () => {}, speakerUnavailable: () => false,
+      KnownServiceFailure, ProServiceError, NoTranscribedSpeech, deniedSpeakerSetup, SpeakerReservationDenied, forgetProNoSpeech: async () => {},
+      speakerUnavailable: e => e instanceof SpeakerReservationDenied,
+      assertSavedProBinding: async op => assert.equal(op.id, saved.at(-1).id),
     };
     const submit = new Function(...Object.keys(dependencies), 'return (' + body + ')')(...Object.values(dependencies));
     await submit();
-    if (stage === 'identity') {
+    if (stage === 'speaker-denied') {
+      assert.equal(proDenied, false);
+      assert.equal(statusUnknown, false);
+      assert.equal(job.state, 'FAILED');
+      assert.deepEqual(saved[1], {...saved[0], speakerDeniedBeforeUpload:true});
+      const restore = component.slice(component.indexOf('if (!committed && paid?.speakerDeniedBeforeUpload'),
+        component.indexOf('if (!committed && paid?.authorizationDeniedBeforeUpload'));
+      job = undefined;
+      new Function('committed','paid','setJob','setMessage',restore)(false,saved[1],dependencies.setJob,dependencies.setMessage);
+      assert.equal(job.state,'FAILED');
+      assert.match(message,/No audio was sent/);
+    } else if (stage.startsWith('speaker-')) {
+      assert.equal(statusUnknown,true);
+      assert.equal(saved.length,1);
+      assert.notEqual(job.state,'FAILED');
+      assert.match(message,/unknown/);
+    } else if (stage === 'identity') {
       assert.equal(proDenied, true);
       assert.equal(statusUnknown, false);
       assert.equal(saved.length, 0);
@@ -734,6 +754,46 @@ test('the UI retry button coalesces double taps, ignores a closing screen and ne
     await Promise.all([first,second]);
     assert.equal(state.finished,closing?0:1);
     assert.equal(deps.manualStatusCheck.current,false);
+  }
+});
+
+test('Android setup confirmation rechecks storage, local size, lifetime and duplicate taps', async () => {
+  const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+  const body = component.slice(component.indexOf('function confirmSetup() {'), component.indexOf('\n  async function retryHandoff() {'));
+  for (const condition of ['confirmed','closing','changed','stale','unavailable','denied']) {
+    const lifetime = new AbortController();
+    const paid = {id:'saved', identifySpeakers:true, sourceBytes:60_000_000};
+    const calls = [];
+    let confirm, unknown = true;
+    const deps = {
+      android:true, service:'staging', sameOperationRecovery:true, restoreLifetime:{current:lifetime},
+      missingSetup:paid.id, paidOperation:paid, statusUnknown:true, busy:false, manualStatusCheck:{current:false},
+      canAccessRecording:()=>true, submission:{current:null}, assertRecordingAvailable(){},
+      recording:{name:'synthetic.m4a', size:condition === 'changed' ? 123 : paid.sourceBytes},
+      confirmRecorderAction:(_title,body,_action,callback)=>{assert.match(body,/No audio/); confirm=callback;},
+      setCheckingStatus(){},setMessage(){}, setRetryBlocked(){},setMissingSetup(){},
+      setStatusUnknown:value=>{unknown=value;}, operationKey:'entry', readOperationWithDeadline,
+      runRecordingSubmit:async (_key,id,action)=>{assert.equal(id,paid.id);await action();return true;},
+      committedResult:async()=>undefined, assertSavedProBinding:async op=>{
+        assert.equal(op,paid);
+        if(condition === 'stale') throw new KnownServiceFailure('changed');
+      },
+      clientForOperation:()=>({resumeSetup:async op=>{
+        assert.equal(op,paid);calls.push('setup');
+        if(condition === 'unavailable') throw new TypeError();
+        if(condition === 'denied') throw new SpeakerReservationDenied();
+        return {state:'RESERVED'};
+      }}), finishObservation:async result=>calls.push(result.state),
+      KnownServiceFailure, statusRecoveryMessage,
+    };
+    const run = new Function(...Object.keys(deps),'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(deps));
+    run();
+    assert.deepEqual(calls,[]);
+    if(condition === 'closing') lifetime.abort();
+    await Promise.all([confirm(), confirm()]);
+    assert.deepEqual(calls, condition === 'confirmed' ? ['setup','RESERVED']
+      : ['unavailable','denied'].includes(condition) ? ['setup'] : []);
+    assert.equal(unknown, condition !== 'confirmed');
   }
 });
 

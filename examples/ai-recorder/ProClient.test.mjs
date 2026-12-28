@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { ProClient } from './ProClient.ts';
+import { ProClient, deniedSpeakerSetup, SpeakerReservationDenied, MissingSpeakerSession } from './ProClient.ts';
 
 function fixture(deviceVoice = false, allowHandoffStop = false) {
   const values = new Map();
@@ -21,7 +21,14 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
       if (url.endsWith('/identity')) return Response.json({ success: true, accountScope: state.scope });
       state.reservations++;
       state.mode = JSON.parse(init.body).diarization.enabled;
-      return Response.json({ decision: 'created', sessionId: 'tx_synthetic', state: state.phase,
+      state.requestKey = JSON.parse(init.body).idempotencyKey;
+      if (state.denySpeakers)
+        return Response.json({success: false, error: 'speaker_unavailable'}, {status: 422});
+      const decision = state.acceptedKey === state.requestKey ? 'idempotent' : 'created';
+      if (decision === 'created') state.created = (state.created ?? 0) + 1;
+      state.acceptedKey = state.requestKey;
+      if (state.loseReserveResponse) throw new TypeError('Lost reserve reply');
+      return Response.json({ decision, sessionId: 'tx_synthetic', state: state.phase,
         routerBaseUrl: state.wrongRouter ? 'https://other.test' : router,
         uploadCapability: 'u'.repeat(32), controlCapability: 'c'.repeat(32),
         uploadExpiresAt: Math.floor(Date.now() / 1000) + 900,
@@ -66,6 +73,107 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
   const file = { size: operation.sourceBytes };
   return { client, store, values, state, calls, operation, file };
 }
+
+test('Android speaker refusal before upload survives reopen without checking a nonexistent session', async () => {
+  const f = fixture(false, true);
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = f.state.denySpeakers = true;
+  const name = 'synthetic.m4a';
+  // The duration is below four hours, the audio is above Free limits.
+  const submit = () => f.client.upload(f.operation, name, f.file, async () => assert.fail('hash'));
+  const refusal = await submit().catch(error => error);
+  assert.ok(refusal instanceof SpeakerReservationDenied);
+  const before = f.calls.length;
+  const denied = deniedSpeakerSetup(f.operation, false, refusal);
+  assert.equal(deniedSpeakerSetup(undefined, false, refusal), undefined);
+  assert.equal(deniedSpeakerSetup(f.operation, true, refusal), undefined);
+  assert.equal(deniedSpeakerSetup(f.operation, false, new TypeError()), undefined);
+  assert.equal(denied.speakerDeniedBeforeUpload, true);
+  assert.equal(JSON.parse(JSON.stringify(denied)).id, f.operation.id);
+  for (let n = 0; n < 2; n++)
+    await assert.rejects(f.client.readExistingOperation(f.operation, name), MissingSpeakerSession);
+  assert.equal(f.calls.length, before);
+  assert.deepEqual([f.state.reservations,f.state.uploads], [1,0]);
+});
+
+test('missing speaker receipt needs separate confirmed setup with the same key, then explicit upload', async () => {
+  const f = fixture(false, true), name = 'synthetic.m4a';
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = true;
+  f.state.loseReserveResponse = true;
+  await assert.rejects(f.client.upload(f.operation, name, f.file, async () => assert.fail()), TypeError);
+  const savedKey = f.state.requestKey;
+  const before = f.calls.length;
+  await assert.rejects(f.client.readExistingOperation(f.operation, name), MissingSpeakerSession);
+  assert.equal(f.calls.length, before);
+  f.state.loseReserveResponse = false;
+  const client = new ProClient(f.client.workerURL,'https://router.test',f.client.http,f.store,f.client.uploadFile,false,true);
+  const setup = () => client.resumeSetup(f.operation, name, new AbortController().signal);
+  assert.equal((await setup()).state, 'RESERVED');
+  assert.equal(f.state.requestKey, savedKey);
+  assert.equal(f.state.mode, true);
+  assert.equal(f.state.uploads, 0);
+  await assert.rejects(setup());
+  f.state.loseUploadResponse = true;
+  await assert.rejects(client.upload(f.operation, name, f.file, async () => 'b'.repeat(64)), /lost response/);
+  assert.equal((await client.readExistingOperation(f.operation,name)).state, 'PROCESSING');
+  await assert.rejects(setup());
+  assert.deepEqual([f.state.reservations,f.state.created,f.state.uploads], [2,1,1]);
+});
+
+test('an older missing receipt follows an already accepted request without uploading again', async () => {
+  for (const phase of ['PROCESSING', 'COMPLETED']) {
+    const f = fixture(false, true), name = 'synthetic.m4a';
+    await f.client.configure('synthetic-pro-key');
+    f.operation.identifySpeakers = true;
+    await f.client.upload(f.operation, name, f.file, async () => 'b'.repeat(64));
+    f.values.delete('pro.session.' + name + '.' + f.operation.id);
+    f.state.phase = phase;
+    const setup = () => f.client.resumeSetup(f.operation, name, new AbortController().signal);
+    const [first, second] = await Promise.all([setup(), setup()]);
+    for (const result of [first, second]) {
+      assert.equal(result.state, phase);
+      if (phase === 'COMPLETED') assert.match(result.transcript, /Synthetic original/);
+    }
+    assert.deepEqual([f.state.reservations, f.state.created, f.state.uploads], [2, 1, 1]);
+    assert.equal(f.state.requestKey, f.operation.id);
+  }
+});
+
+test('a 422 during status or renewal cannot become a pre-upload refusal', async () => {
+  const f = fixture(false, true), name = 'synthetic.m4a';
+  await f.client.configure('synthetic-pro-key');
+  f.operation.identifySpeakers = true;
+  f.state.speakerDeniedWhileReading = true;
+  const submit = () => f.client.upload(f.operation, name, f.file, async () => assert.fail('hash'));
+  await assert.rejects(submit(), {code:'recovery_unavailable'});
+  f.state.speakerDeniedWhileReading = false;
+  f.state.rejectStatusOnce = f.state.denySpeakers = true;
+  await assert.rejects(submit(), {code:'recovery_unavailable'});
+  assert.deepEqual([f.state.created, f.state.uploads], [1, 0]);
+});
+
+test('resume setup refuses expired, changed, malformed, stopped and non-opted-in attempts', async () => {
+  const f = fixture(false, true), name = 'synthetic.m4a';
+  await f.client.configure('synthetic-pro-key');
+  const op = {...f.operation, identifySpeakers:true};
+  const key = 'pro.session.' + name + '.' + op.id;
+  const resume = (update = {}, client=f.client) => client.resumeSetup({...op,...update},name,new AbortController().signal);
+  for (const patch of [{id:'invalid'}, {id:'recorder-transcription-v2-1700000000-'+randomUUID()},
+      {workerURL:'https://other.test'}, {identifySpeakers:false}, {accountScope:'b'.repeat(64)}, {sourceBytes:0},
+      {speakerDeniedBeforeUpload:true}, {authorizationDeniedBeforeUpload:true}])
+    await assert.rejects(resume(patch));
+  f.state.scope = 'b'.repeat(64);
+  await assert.rejects(resume());
+  f.state.scope = op.accountScope;
+  await assert.rejects(resume({}, fixture().client));
+  f.values.set(key,'{}');
+  await assert.rejects(resume());
+  f.values.delete(key);
+  f.values.set(key+'.confirmed-stop',op.accountScope);
+  await assert.rejects(resume());
+  assert.deepEqual([f.state.reservations,f.state.uploads], [0,0]);
+});
 
 test('canonical validation retains a saved key when a candidate is rejected', async () => {
   const f = fixture();

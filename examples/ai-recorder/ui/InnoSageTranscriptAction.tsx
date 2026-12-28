@@ -116,6 +116,7 @@ type Props = {
   stopping?: boolean;
   retryingRecovery?: boolean;
   onRetryRecovery?: () => void;
+  onResumeSetup?: () => void;
   confirmRestart?: boolean;
   handoffUnconfirmed: boolean;
   checkedMessage?: string;
@@ -133,7 +134,7 @@ export function InnoSageTranscriptAction({
   showEmptyState, webLibrary, nativeDetail, importedVideo, usePro,
   canChoosePro, proDenied, isProduction, hasOperation, jobState, operationEnded,
   operationPending, statusUnknown, identifySpeakers, canChooseSpeakers, busy, checkingStatus, stopping,
-  retryingRecovery, onRetryRecovery, confirmRestart,
+  retryingRecovery, onRetryRecovery, onResumeSetup, confirmRestart,
   handoffUnconfirmed, checkedMessage, handoffDiagnostic, onUsePro, onIdentifySpeakers, onRetryService, onCheckStatus, onConfirmStop, onTranscribe,
 }: Props) {
   const { palette, spacing, typography } = useTheme();
@@ -168,7 +169,8 @@ export function InnoSageTranscriptAction({
   const savedStatus = statusUnknown ? 'Status unknown'
     : handoffUnconfirmed ? 'Upload handoff unconfirmed'
     : jobState ?? 'Saved transcription';
-  const detail = statusUnknown ? 'Check again to see whether your recording was received.'
+  const detail = onResumeSetup ? 'Resume setup checks the original request without sending audio.'
+    : statusUnknown ? 'Check again to see whether your recording was received.'
     : handoffUnconfirmed ? (offerRecovery
       ? 'Retry recovery checks this same transcription again. It won’t send your audio again.'
       : 'The service hasn’t confirmed that processing started. You can check again later.')
@@ -267,7 +269,9 @@ export function InnoSageTranscriptAction({
         </View>
       ) : checkOnly ? (
         <View style={{ gap: spacing.sm }}>
-          {offerRecovery ? <ActionButton title="Retry recovery" variant="primary"
+          {onResumeSetup ? <ActionButton title="Resume setup" variant="primary"
+            disabled={checkingStatus || retryingRecovery} onPress={onResumeSetup} />
+          : offerRecovery ? <ActionButton title="Retry recovery" variant="primary"
             disabled={checkingStatus || retryingRecovery} onPress={onRetryRecovery} /> : null}
           <ActionButton title="Check status" variant={offerRecovery ? 'text' : 'tonal'}
             disabled={checkingStatus || retryingRecovery} onPress={onCheckStatus} />

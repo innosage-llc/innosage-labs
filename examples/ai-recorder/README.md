@@ -298,6 +298,21 @@ retry/recovery. Existing recordings and plain-mode operations remain readable.
 The configured Router must already support speaker attribution; unavailable
 admission offers an explicit new transcription with the switch off.
 
+On an internal Android build using **Staging Pro**, a speaker reservation
+refused before the first upload stays declined after reopening. Wait for
+service availability before choosing **Start new transcription**. Confirm
+only if you intend to send the recording.
+
+For an older entry with **Status unknown**, keep the app and recording in
+place. **Check status** and **Retry recovery** only read the saved session.
+When the phone has the original speaker request but no session receipt,
+**Resume setup** can reconnect or reserve that same request within its
+original time limit. Use the original Staging Pro account. Confirming setup
+sends no audio. If the service reports **Ready to upload**, a separate
+**Resume upload** action sends the audio. If the service has accepted it,
+follow progress on the same entry. If the request remains unverifiable or
+expires, preserve it for support. Avoid creating a copy or starting over.
+
 Attributed editable text uses Speaker 1 / Speaker 2 and Unknown speaker labels.
 These labels distinguish voices within the recording. The plain original,
 speaker attribution and saved revision are retained independently on the phone.
