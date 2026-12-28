@@ -62,7 +62,8 @@ gate port and files. This plan alone cannot prove kernel or firewall behavior.
 
 ## Offline generation and validation
 
-Supply approved immutable image digest, the SINGLE exact reviewed staging authority, one verified
+Supply the approved preloaded immutable local image config ID (sha256:<64 hex>)
+or repository digest (repo@sha256:<64 hex>), the SINGLE exact reviewed staging authority, one verified
 provider IPv4, DNS observation timestamp and minimum TTL expiry (Unix
 seconds), JSON of exactly a/b/c public leaf DER SHA256 fingerprints.
 Never supply private identity.pem, key, invite or credential as arguments.
@@ -70,7 +71,7 @@ Template, not a real deployment command:
 
     python -B -m backend.hosted_deployment plan \
       --environment synthetic \
-      --image '<approved image repo>@sha256:<64 hex>' \
+      --image 'sha256:<approved 64 hex local config ID>' \
       --authority photo-curator-staging.innosage.co \
       --provider-ip '<independently verified provider IPv4>' \
       --verified-at '<DNS observation Unix seconds>' \
@@ -90,6 +91,27 @@ separate funding/project account as required by trial approval. Never reuse
 synthetic ledger or identity secret for actual participants. Synthetic
 model-free verification can leave provider relays held. Actual synthetic
 paid proof remains independently gated.
+
+## Preloaded immutable image (no registry action)
+
+Every service explicitly uses pull_policy: never and no build directive.
+The generator rejects tags, short mutable IDs, URLs and tagged repository
+references. Build or load the exact reviewed image on an independently
+approved host using the established private workflow; no registry creation,
+publish or pull is required or authorized here. Before starting, read back
+the actual local image config ID and RootFS layer digests using local
+docker image inspect, and compare with the approved build/load source
+manifest (reviewed source commit/tree, build recipe/dependency inputs,
+architecture, image config ID and layers). If a repository digest reference
+is chosen, verify it is preloaded locally and resolves to the exact expected
+config ID/layers/source; a digest string alone is not source identity.
+Likewise a config ID alone is not proof of reviewed source. Require exact
+reviewed manifest and actual image inspection in both cases. Start only
+with no-build / pull-never semantics; missing or mismatched local image
+means stop, never pull, publish or substitute a tag. Read back each actual
+container .Image and verify it equals the approved local config ID and
+the immutable image's RootFS/source evidence before opening startup gate.
+No image transfer or remote build performed by this bundle generator.
 
 ## Narrow renewable provider egress (separate operational gate)
 
@@ -270,5 +292,7 @@ Refresh tests reject synthetic spares, stale/wrong-cohort/tampered artifacts,
 invalid target file and cut active stream on denial; no actual nft applied.
 Opaque TCP over synthetic loopback, mismatched source and expiry denial;
 startup guard fresh nonce on Linux. No provider requests, actual addresses,
-keys, cloud or host modification. This is not validated actual firewall,
+keys, cloud or host modification. Local Compose cached config ID verified
+with pull_policy never and network_mode none, read-only UID10001 and exact
+container .Image readback; ephemeral probe only, no registry activity. This is not validated actual firewall,
 actual Compose deployment, external TLS, real-device or actual beta proof.

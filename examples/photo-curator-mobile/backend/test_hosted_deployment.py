@@ -32,6 +32,9 @@ class PlanTests(unittest.TestCase):
         a, b = plan(), plan("testers")
         for item in (a, b):
             validate(item)
+            self.assertEqual(item["imagePolicy"]["identityType"], "repository-digest")
+            self.assertTrue(item["imagePolicy"]["requirePreloadedConfigIDRootFSSourceReadback"])
+            self.assertTrue(all(s["pull_policy"] == "never" and "build" not in s for s in item["compose"]["services"].values()))
             synthetic = item["environment"] == "synthetic"
             self.assertEqual(len(item["compose"]["services"]), 6 if synthetic else 8)
             self.assertEqual(len(item["nft"]), 5 if synthetic else 7)
@@ -91,6 +94,9 @@ class PlanTests(unittest.TestCase):
     def test_tampering(self):
         changes = [
             lambda p: p["compose"]["services"]["worker-a"].update(network_mode="host"),
+            lambda p: p["compose"]["services"]["worker-a"].update(pull_policy="always"),
+            lambda p: p["compose"]["services"]["relay-a"].update(build="."),
+            lambda p: p["imagePolicy"].update(requirePreloadedConfigIDRootFSSourceReadback=False),
             lambda p: p["compose"]["services"]["worker-a"].update(privileged=True),
             lambda p: p["compose"]["services"]["worker-a"]["volumes"].append({"source": "/var/run/docker.sock"}),
             lambda p: p["compose"]["services"]["worker-a"]["networks"].update({"private-b": {"ipv4_address": "172.29.11.8"}}),
@@ -120,6 +126,18 @@ class PlanTests(unittest.TestCase):
                     validate(item)
 
     def test_invalid_inputs(self):
+        local = "sha256:" + "1" * 64
+        local_plan = build_plan("testers", local, AUTHORITY, IP, PINS, NOW, NOW+300)
+        validate(local_plan)
+        self.assertEqual(local_plan["imagePolicy"]["identityType"], "local-config-id")
+        self.assertTrue(all(s["image"] == local and s["pull_policy"] == "never"
+                            for s in local_plan["compose"]["services"].values()))
+        for bad_image in ("example.invalid/fixture", "example.invalid/fixture:latest",
+                          "example.invalid/fixture:latest@" + local, "sha256:123",
+                          "sha256:" + "A" * 64, "https://example.invalid/image@" + local):
+            with self.assertRaises(ValueError):
+                build_plan("synthetic", bad_image, AUTHORITY, IP, PINS, NOW, NOW+300)
+
         for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "224.0.0.1", "203.0.113.1", "::1"):
             with self.assertRaises(ValueError):
                 build_plan("synthetic", IMAGE, AUTHORITY,
@@ -243,7 +261,7 @@ class RelayTests(unittest.TestCase):
             endpoint.shutdown()
             et.join()
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux namespace startup guard")
+class LinuxNamespaceGuardTests(unittest.TestCase):
     def test_fresh_start_challenge(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "allow.json"
@@ -273,3 +291,9 @@ class RelayTests(unittest.TestCase):
                 if first.poll() is None:
                     first.kill()
                     first.wait()
+
+
+# Native Mac acceptance cannot claim a Linux namespace result. The actual
+# Linux verification image exercises this test, without a fake skip/pass.
+if sys.platform != "linux":
+    del LinuxNamespaceGuardTests

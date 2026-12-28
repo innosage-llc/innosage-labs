@@ -7,11 +7,14 @@ from pathlib import Path
 import re
 import time
 
-from .hosted_deploy_runtime import target_record
+from backend.hosted_deploy_runtime import target_record
 
 
 SLOTS = "abc"
-IMAGE = re.compile(r"[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}\Z")
+LOCAL_IMAGE = re.compile(r"sha256:[a-f0-9]{64}\Z")
+REPO_IMAGE = re.compile(r"(?:[a-z0-9.-]+(?::[0-9]+)?/)?"
+                        r"(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*"
+                        r"[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[a-f0-9]{64}\Z")
 PIN = re.compile(r"[a-f0-9]{64}\Z")
 AUTHORITY = "photo-curator-staging.innosage.co"
 
@@ -39,8 +42,8 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
     if environment not in ("synthetic", "testers"):
         raise ValueError("exact environment required")
     # Explicit image digest, one reviewed authority and distinct roots per cohort.
-    if not isinstance(image, str) or not IMAGE.fullmatch(image):
-        raise ValueError("immutable image digest required")
+    if not isinstance(image, str) or not (LOCAL_IMAGE.fullmatch(image) or REPO_IMAGE.fullmatch(image)):
+        raise ValueError("immutable preloaded local image ID or repository digest required")
     if authority != AUTHORITY:
         raise ValueError("exact reviewed staging authority required")
     ip = target_record(environment, "a", provider_ip, verified_at, expires)["ipv4"]
@@ -60,6 +63,11 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
         "upstream": f"127.0.0.1:{plan['hostIngressPort']}",
         "exclusive": True,
     }
+    plan["imagePolicy"] = {
+        "reference": image, "pullPolicy": "never",
+        "identityType": "local-config-id" if LOCAL_IMAGE.fullmatch(image) else "repository-digest",
+        "requirePreloadedConfigIDRootFSSourceReadback": True,
+    }
     services, networks = plan["compose"]["services"], plan["compose"]["networks"]
 
     def addr(net, last):
@@ -71,7 +79,7 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
         return {"type": "bind", "source": root + "/" + path, "target": target,
                 "read_only": read_only, "bind": {"create_host_path": False}}
     def service(name, uid, command, links, mounts, *, netns=None, ports=None, relay=False):
-        s = {"image": image, "user": f"{uid}:{uid}", "read_only": True, "init": True,
+        s = {"image": image, "pull_policy": "never", "user": f"{uid}:{uid}", "read_only": True, "init": True,
              "privileged": False, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
              "restart": "no", "pids_limit": 128, "mem_limit": "768m", "cpus": 1.0,
              "tmpfs": ["/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"],
