@@ -1,5 +1,7 @@
 # Running a verified check
 
+For scheduler-neutral collection and a verified local outbox, see [PORTABLE.md](PORTABLE.md). Do not reuse a pending DM/channel ledger or treat an outcome as external delivery.
+
 Use [the offline demo](README.md) first. The CLI has no scheduler, social write endpoint, messenger or polling loop. Use one trusted machine and one private state directory per monitor. Avoid network filesystems. Keep configuration, state, credentials and reports outside any checkout.
 
 ## Pin a release

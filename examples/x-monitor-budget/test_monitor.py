@@ -1394,9 +1394,10 @@ def load_tests(loader, suite, pattern):
     # The pinned hosted gate and installer run test_monitor explicitly.
     # Discovery will load these files independently; do not double count.
     if pattern is None:
-        import test_channel_receipt, test_luna_high
+        import test_channel_receipt, test_luna_high, test_portable
         suite.addTests(loader.loadTestsFromModule(test_channel_receipt))
         suite.addTests(loader.loadTestsFromModule(test_luna_high))
+        suite.addTests(loader.loadTestsFromModule(test_portable))
     return suite
 
 

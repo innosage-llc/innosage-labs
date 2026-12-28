@@ -1,5 +1,7 @@
 # A one-shot X monitor with a token budget
 
+**Scheduler-independent skill:** [Run one verified outcome anywhere](PORTABLE.md) using the same CLI from Work, Orca or a terminal. The local outcome is independent of external delivery.
+
 [中文实验教程](README.zh-CN.md) · [Installation, receipts and measurement](OPERATIONS.md) · [Luna High channel guide](CHANNEL-LUNA.md)
 
 Check a few public accounts every quarter hour without asking an agent to read their entire timelines. This example verifies the latest posts, remembers what the recipient actually received, and gives the models a small classification task. A separate scheduler and receiver decide when to run and where to send the result. No live channel or model-run acceptance is implied by the offline examples.

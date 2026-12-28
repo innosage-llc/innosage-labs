@@ -166,7 +166,12 @@ def aggregate(rows, records=None):
                       script_unmetered_attempts=unmetered,
                       script_astra_attempts=sum(r["spent"]["astra"] for r in rs),
                       script_luna_high_attempts=sum(r["spent"]["calls"] for r in rs
-                                                    if r.get("native_review_model")=="luna_high"),
+                                                    if r.get("native_review_model")=="luna_high"
+                                                    and r.get("portable_review_adapter") in
+                                                    (None, "codex_subscription")),
+                      script_structured_callback_attempts=sum(r["spent"]["calls"] for r in rs
+                                                    if r.get("portable_review_adapter")=="structured_callback"),
+                      script_local_outcomes=sum(r["status"] == "outcome_committed" for r in rs),
                       script_delivered=sum(r["status"] == "delivered" for r in rs),
                       script_delivery_failures=sum(r["failures"] for r in rs),
                       script_gaps=sum(bool(r.get("gap")) for r in rs))
