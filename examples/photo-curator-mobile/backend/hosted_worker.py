@@ -66,12 +66,16 @@ class WorkerHandler(Handler):
 
 
 class Worker(Service):
-    def __init__(self, state, host, port, gateway_ip, bootstrap, *, credentials=None, reviewer=None, **kwargs):
+    def __init__(self, state, host, port, gateway_ip, bootstrap, *, credentials=None, reviewer=None,
+                 claim_enabled=True, **kwargs):
         if not re.fullmatch(r"[0-9a-f]{64}", bootstrap):
             raise ValueError("invalid bootstrap digest")
         self.gateway_ip = ipaddress.IPv4Address(gateway_ip)
         if not any(self.gateway_ip in network for network in HOSTS):
             raise ValueError("private gateway address required")
+        if type(claim_enabled) is not bool:
+            raise ValueError("explicit hosted claim policy required")
+        self.claim_enabled = claim_enabled
         self.bootstrap = bootstrap
         self.claim_lock = threading.Lock()
         # Reviewer injection is a test-only interface; CLI always uses the
@@ -85,6 +89,15 @@ class Worker(Service):
             self.ledger.enable_hosted_dispatch()
             with self.ledger.lock, self.ledger.db:
                 self.ledger.db.execute("CREATE TABLE IF NOT EXISTS hosted_claim (slot INTEGER PRIMARY KEY CHECK(slot=1))")
+                self.ledger.db.execute("CREATE TABLE IF NOT EXISTS hosted_claim_policy (slot INTEGER PRIMARY KEY CHECK(slot=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))")
+                row = self.ledger.db.execute("SELECT enabled FROM hosted_claim_policy WHERE slot=1").fetchone()
+                if row is None:
+                    if not claim_enabled and (self.ledger.db.execute("SELECT 1 FROM hosted_claim").fetchone()
+                                              or self.ledger.db.execute("SELECT 1 FROM devices").fetchone()):
+                        raise ValueError("cannot repurpose existing claimed worker as spare")
+                    self.ledger.db.execute("INSERT INTO hosted_claim_policy VALUES (1,?)", (int(claim_enabled),))
+                elif row[0] != int(claim_enabled):
+                    raise ValueError("immutable hosted claim policy changed")
         except BaseException:
             self.server_close()
             raise
@@ -93,6 +106,9 @@ class Worker(Service):
         return ipaddress.ip_address(client_address[0]) == self.gateway_ip
 
     def claim(self):
+        # Spare synthetic partitions must exist for a full cohort inventory,
+        # but can never authorize a device, funding change or provider turn.
+        require(self.claim_enabled, 503)
         # Irrevocably consume the slot before issuing a device token. A crash
         # after consumption is a manual recovery blocker, never a second device.
         with self.claim_lock:
@@ -116,12 +132,15 @@ def main():
         raise ValueError("private preprovisioned state required")
     from .credentials import CredentialManager
     # An explicit mount for THIS slot; no shared or ambient keys.
-    trial = Path(cfg["trialKeyFile"])
+    trial = cfg["trialKeyFile"]
+    if trial is not None and (type(trial) is not str or not trial):
+        raise ValueError("explicit provider path or null synthetic spare required")
+    operator_key = (lambda: secret_file(Path(trial)).decode("ascii").strip()) if trial is not None else None
     manager = CredentialManager(state, secret_file(Path(cfg["vaultKeyFile"])).strip(),
-                                default_funding="trial",
-                                operator_key=lambda: secret_file(trial).decode("ascii").strip())
+                                default_funding="trial", operator_key=operator_key)
     with Worker(state, cfg["host"], cfg["port"], cfg["gatewayIP"],
-                bootstrap_digest(Path(cfg["bootstrapFile"])), credentials=manager) as worker:
+                bootstrap_digest(Path(cfg["bootstrapFile"])), credentials=manager,
+                claim_enabled=trial is not None) as worker:
         worker.run_until_stopped()
 
 

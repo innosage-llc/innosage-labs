@@ -1,6 +1,7 @@
 """Integrated three-tenant credential route test. No real keys or provider calls."""
 import threading
 import time
+import unittest
 
 from cryptography.fernet import Fernet
 
@@ -76,3 +77,31 @@ class Funding(test_hosted.Hosted):
         self.assertEqual(restored,{"funding":"trial","ready":True,"supportsBYOK":True,"provider":"OpenAI"})
         self.assertEqual(self.call("GET","/v2/budget",token=tokens["a"]),before)
         self.assertEqual(self.synthetic_sends["a"],[byok])
+
+
+class InertSyntheticSpare(unittest.TestCase):
+    def test_unfunded_spare_never_pairs_or_changes_policy_after_restart(self):
+        import tempfile
+        from pathlib import Path
+        from backend.protocol import Error
+        from cryptography.fernet import Fernet
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            vault = Fernet.generate_key()
+            def manager():
+                return CredentialManager(state,vault,default_funding="trial",operator_key=None)
+            def worker(enabled):
+                return Worker(state,"127.0.0.1",0,"127.0.0.1","d"*64,
+                              credentials=manager(),claim_enabled=enabled)
+            with worker(False) as spare:
+                self.assertFalse(spare.ledger.credentials.status()["ready"])
+                self.assertEqual(spare.ledger.private_budget()["reservedOrSpentMicros"],0)
+                self.assertFalse(spare.ledger.private_dispatch_state()["inFlight"])
+                with self.assertRaises(Error) as held:
+                    spare.claim()
+                self.assertEqual(held.exception.code,503)
+            with self.assertRaises(ValueError):
+                worker(True)
+            with worker(False) as spare:
+                with self.assertRaises(Error):
+                    spare.claim()
