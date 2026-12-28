@@ -112,8 +112,10 @@ def authorize(approval, deployment, inventory, gateway_readback, revision, invit
             and all(type(value) is str and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", value)
                     for value in labels.values()), "not an isolated synthetic cohort")
     alias = d["syntheticSlotAlias"]
-    require(alias in i["slots"] and labels[alias] == d["syntheticSlot"] and a["syntheticSlotAlias"] == alias,
-            "wrong synthetic slot alias")
+    require(alias == "a" and labels[alias] == d["syntheticSlot"] and a["syntheticSlotAlias"] == alias
+            and d["fundedSlots"] == g["fundedSlots"] == ["a"]
+            and d["inertSlots"] == g["inertSlots"] == ["b","c"],
+            "wrong funded synthetic slot or unverified inert spares")
     invite_digests = set()
     for row in i["slots"].values():
         require(row.keys() == {"inviteSHA256", "consumed", "expires", "hasRegisteredDevice"}

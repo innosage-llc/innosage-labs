@@ -29,13 +29,15 @@ class HostedProbe(unittest.TestCase):
                         workerBindingSHA256="f"*64, revision=revision, origin=probe.ORIGIN, active=True,
                         cohort="synthetic-only", realTesterCount=0, observedAt=8, imageDigest="sha256:"+"1"*64,
                         linuxConfinementVerified=True, workerNamespacePolicyVerified=True, ipEgressVerified=True,
+                        fundedSlots=["a"],inertSlots=["b","c"],
                         syntheticSlotLabels=dict(a="synthetic-qualification", b="synthetic-spare-b", c="synthetic-spare-c"))
         deployment = dict(origin=probe.ORIGIN, revision=revision, syntheticOnly=True,
                           syntheticSlotCents=110, reviewedMain=True, tenantIsolationVerified=True,
                           tlsVerified=True, proxyPrivacyVerified=True, providerStandardPricingVerified=True,
                           separateFromTesterSlots=True, noRealTesterInActiveSyntheticGateway=True,
                           recoveryAndLimitsVerified=True, linuxConfinementVerified=True,
-                          workerNamespacePolicyVerified=True, ipEgressVerified=True, syntheticSlot="synthetic-qualification",
+                          workerNamespacePolicyVerified=True, ipEgressVerified=True, fundedSlots=["a"],
+                          inertSlots=["b","c"],syntheticSlot="synthetic-qualification",
                           syntheticSlotAlias="a", syntheticInviteSHA256="c"*64, gatewayConfigSHA256="e"*64,
                           gatewayInstance="synthetic-instance", workerBindingSHA256="f"*64)
         def attempt(d, changes=None, *, now=10, invite="c"*64, inv=inventory, g=readback):
@@ -79,6 +81,16 @@ class HostedProbe(unittest.TestCase):
             attempt(deployment, invite="f"*64)  # a different valid-shaped invite's digest
         with self.assertRaises(ValueError):
             attempt(deployment | {"syntheticSlot": "real-tester-slot"})
+        # Internally consistent metadata for a real-shaped spare invite must
+        # still be refused: only alias a is funded and deliverable.
+        changed = deployment|{"syntheticSlot":"synthetic-spare-b","syntheticSlotAlias":"b","syntheticInviteSHA256":"d"*64}
+        with self.assertRaises(ValueError):
+            attempt(changed,invite="d"*64)
+        for field,value in (("fundedSlots",["a","b"]),("inertSlots",["c"])):
+            with self.assertRaises(ValueError):
+                attempt(deployment,g=readback|{field:value})
+            with self.assertRaises(ValueError):
+                attempt(deployment|{field:value})
 
     def test_paid_execution_without_explicit_gate_does_not_connect(self):
         with patch.object(sys, "argv", ["probe", "--execute"]), patch.object(probe, "HostedClient") as client:

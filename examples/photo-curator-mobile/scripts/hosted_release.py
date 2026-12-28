@@ -113,13 +113,16 @@ def verify(proof, phase, deployment_bytes, inventory_bytes, synthetic_bytes, cur
         from scripts.first_build import Hold
         raise Hold("original synthetic approval and deployment evidence") from error
     require(all(s[k] == v for k,v in context.items()), "actual synthetic receipt source binding")
+    synthetic_invites = {row["inviteSHA256"] for row in json.loads(paid_inventory)["slots"].values()}
+    require(not synthetic_invites.intersection(row[0] for row in live.values()),
+            "synthetic invitation reused for tester")
     require(s["status"] == "passed-transport-and-user-override" and s["mode"] == "live"
             and s["model"] == "gpt-6-luna" and s["effort"] == "medium"
             and type(s["reviewed"]) is int and s["reviewed"] == 6
             and s["fixtureCriterionMatchedAll"] is True and s["fixtureCriterionMatches"] == 2
             and s["scope"] == "one synthetic review; no retries"
             and re.fullmatch(r"synthetic-[A-Za-z0-9_-]{6,64}", s["syntheticSlot"])
-            and s["syntheticSlotAlias"] in SLOTS
+            and s["syntheticSlotAlias"] == "a"
             and all(re.fullmatch(r"[a-f0-9]{64}", s[k]) for k in ("deploymentSHA256", "ownerApprovalSHA256",
                         "syntheticInventorySHA256", "gatewayReadbackSHA256", "gatewayConfigSHA256",
                         "syntheticInviteSHA256"))

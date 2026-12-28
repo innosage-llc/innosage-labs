@@ -27,7 +27,8 @@ def candidate(roster=None, now=None):
                workerNamespacePolicyVerified=True, ipEgressVerified=True,
                providerStandardPricingVerified=True, recoveryAndLimitsVerified=True, noSyntheticStateReused=True)
     started = int(now.timestamp())-240
-    conditions = dict(linuxConfinementVerified=True,workerNamespacePolicyVerified=True,ipEgressVerified=True)
+    conditions = dict(linuxConfinementVerified=True,workerNamespacePolicyVerified=True,ipEgressVerified=True,
+                      fundedSlots=["a"],inertSlots=["b","c"])
     synthetic_inventory = dict(authority="photo-curator-staging.innosage.co",workerBindingSHA256="e"*64,observedAt=started-30,
                          slots={slot:dict(inviteSHA256=dig*64,consumed=False,expires=started+3600,
                                           hasRegisteredDevice=False) for slot,dig in zip("abc","ef0")})
@@ -159,3 +160,12 @@ class HostedRelease(unittest.TestCase):
             p["approved"]["hostedDeploymentSHA256"]=sha(raw(altered))
             with self.assertRaises(Hold):
                 verify(p,"upload",raw(altered),raw(i),raw(s),raw(i),*map(raw,originals))
+
+
+    def test_no_reuse_of_any_synthetic_invitation_for_real_testers(self):
+        p,d,i,s,originals=candidate()
+        recycled=originals[2]["slots"]["c"]["inviteSHA256"]
+        i["slots"]["a"]["inviteSHA256"]=recycled
+        p["approved"]["hostedInventorySHA256"]=p["hostedCurrentInventorySHA256"]=sha(raw(i))
+        with self.assertRaises(Hold):
+            verify(p,"upload",raw(d),raw(i),raw(s),raw(i),*map(raw,originals))
