@@ -243,10 +243,20 @@ def tests(args, size, scratch, evidence, dd):
                 bundle, declined = suite("Consent", "-only-testing:WeekendJourney/JourneyTests/testDeclineScriptedAI")
                 screenshots(bundle, consent, evidence, ("17-recipient", "18-limit"))
         if not args.unit_only:
+            setup = scratch / "setup"
+            setup.mkdir()
+            run(*SIM, "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
+            run(*SIM, "ui", udid, "appearance", "dark")
+            run(*SIM, "ui", udid, "increase_contrast", "enabled")
+            bundle, pairing = suite("Pairing", "-only-testing:WeekendJourney/JourneyTests/testAccessibleSetup")
+            screenshots(bundle, setup, evidence, ("23-large-scan", "24-large-paste"))
+            run(*SIM, "ui", udid, "content_size", "large")
+            run(*SIM, "ui", udid, "appearance", "light")
+            run(*SIM, "ui", udid, "increase_contrast", "disabled")
             with service(args.qr_file, scratch) as qr:
                 stage_code(qr, fixture())
                 bundle, weekend = suite("WeekendJourney", "-only-testing:WeekendJourney/JourneyTests/testWeekend")
-                counts["journeyTests"] = accessible + declined + weekend
+                counts["journeyTests"] = accessible + declined + pairing + weekend
                 screenshots(bundle, scratch, evidence)
                 receipt = json.loads((fixture() / "receipt.json").read_bytes())
                 if (receipt["destination"] != "127.0.0.1" or receipt["originals"] or receipt["pinFailures"]

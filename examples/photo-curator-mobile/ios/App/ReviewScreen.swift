@@ -72,7 +72,7 @@ private struct ReviewProgress: View {
                 Image(systemName: "viewfinder.circle.fill")
                     .font(.system(size: 46))
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.curator)
+                    .foregroundStyle(Color.curatorLabel, Color.curator)
                     .symbolEffect(.pulse, options: .repeating, isActive: moving)
                 connector(moving)
                 ZStack {
@@ -269,11 +269,13 @@ struct ReviewScreen: View {
                     if library {
                         Button(selection.isEmpty ? "Export all \(job.picks.count)" : "Export \(selection.count) selected") {
                             output()
-                        }.buttonStyle(.borderedProminent).disabled(app.busy)
+                        }.buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
+                            .disabled(app.busy)
                             .accessibilityIdentifier("exportSelection")
                     } else {
                         Button("Curated library · \(job.picks.count)") { library = true }
-                            .buttonStyle(.borderedProminent).accessibilityIdentifier("curated")
+                            .buttonStyle(.borderedProminent).foregroundStyle(Color.curatorLabel)
+                            .accessibilityIdentifier("curated")
                     }
                 }
                 .font(.subheadline.weight(.semibold)).controlSize(.large)

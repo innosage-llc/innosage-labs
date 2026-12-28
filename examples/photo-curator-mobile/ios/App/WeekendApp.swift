@@ -78,6 +78,9 @@ extension Color {
             UIColor(red: 0.08, green: 0.36, blue: 0.22, alpha: 1)
     })
 
+    // The accent is dark on light screens and mint on dark screens.
+    static let curatorLabel = Color(uiColor: .systemBackground)
+
     static let deskBackground = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? .systemGroupedBackground :
             UIColor(red: 0.96, green: 0.974, blue: 0.965, alpha: 1)
@@ -98,7 +101,9 @@ struct Primary: View {
     }
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+            Label(title, systemImage: icon).font(.headline)
+                .foregroundStyle(Color.curatorLabel)
+                .frame(maxWidth: .infinity, minHeight: 36)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
@@ -166,6 +171,7 @@ struct PairingHome: View {
                         .accessibilityLabel("Paste pairing code")
                         Text("No camera? Use Universal Clipboard on your own devices. Copy the code on your Mac, then paste it here.")
                             .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
+                            .accessibilityIdentifier("clipboardHelp")
                     }
                 }
             }

@@ -50,6 +50,24 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(item.isHittable)
     }
 
+    func testAccessibleSetup() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let scan = app.buttons["scan"]
+        reveal(scan)
+        XCTAssertTrue(scan.isEnabled)
+        capture("23-large-scan")
+        let paste = app.buttons["pastePairing"]
+        reveal(paste)
+        XCTAssertTrue(app.frame.intersects(paste.frame))
+        let help = app.staticTexts["clipboardHelp"]
+        XCTAssertTrue(help.label.contains("Universal Clipboard"))
+        reveal(help)
+        capture("24-large-paste")
+        app.terminate()
+    }
+
     func testAccessibleConsent() throws {
         continueAfterFailure = false
         app.launchArguments = ["-weekend-fixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

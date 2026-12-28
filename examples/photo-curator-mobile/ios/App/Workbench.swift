@@ -249,7 +249,7 @@ struct Workbench: View {
                 Thumbnail(item: item, fit: true)
                     .overlay(alignment: .topLeading) {
                         Image(systemName: pick.locked ? "lock.fill" : pick.pick ? "checkmark" : "minus")
-                            .font(.caption.bold()).foregroundStyle(.white).padding(6)
+                            .font(.caption.bold()).foregroundStyle(pick.pick ? Color.curatorLabel : .white).padding(6)
                             .background(pick.pick ? Color.curator : Color.black.opacity(0.6),
                                         in: RoundedRectangle(cornerRadius: 6)).padding(5)
                     }
