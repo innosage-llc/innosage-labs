@@ -124,7 +124,9 @@ def seccomp():
     stream = [(load,0,0,16), (jeq,1,0,2), (ret,0,0,reject),
               (load,0,0,24), (band,0,0,0xF), (jeq,1,0,1), (ret,0,0,reject),
               (load,0,0,32), (jeq,2,0,0), (jeq,1,0,6), (ret,0,0,reject), (ret,0,0,permit)]
-    unix = [(load,0,0,16), (jeq,1,0,1), (ret,0,0,reject), (ret,0,0,permit)]
+    unix = [(load,0,0,16), (jeq,1,0,1), (ret,0,0,reject),
+            (load,0,0,24), (band,0,0,0xF), (jeq,1,0,1), (ret,0,0,reject),
+            (load,0,0,32), (jeq,1,0,0), (ret,0,0,reject), (ret,0,0,permit)]
     code += [(jeq,0,len(stream),socket)] + stream + [(jeq,0,len(unix),pair)] + unix + [(ret,0,0,permit)]
     filters = (Filter * len(code))(*(Filter(*row) for row in code))
     program = Program(len(filters), filters)
