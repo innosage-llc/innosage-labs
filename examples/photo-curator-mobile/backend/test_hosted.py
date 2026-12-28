@@ -13,10 +13,10 @@ from unittest.mock import patch
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-from .hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest, inventory, paid_route
-from .hosted_worker import Worker
-from .test_recovery import final
-from .test_server import job, upload
+from backend.hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest, inventory, paid_route
+from backend.hosted_worker import Worker
+from backend.test_recovery import final
+from backend.test_server import job, upload
 
 
 class Hosted(unittest.TestCase):

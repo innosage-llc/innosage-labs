@@ -4,12 +4,12 @@ import time
 
 from cryptography.fernet import Fernet
 
-from .credentials import CredentialManager
-from .hosted import SLOTS
-from .hosted_worker import Worker
-from . import test_hosted
-from .test_recovery import final
-from .test_server import job, upload
+from backend.credentials import CredentialManager
+from backend.hosted import SLOTS
+from backend.hosted_worker import Worker
+from backend import test_hosted
+from backend.test_recovery import final
+from backend.test_server import job, upload
 
 
 class Funding(test_hosted.Hosted):

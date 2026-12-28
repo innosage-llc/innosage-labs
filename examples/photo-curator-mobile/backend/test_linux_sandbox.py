@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from .review_support import transport
+from backend.review_support import transport
 
 
 class LinuxSandbox(unittest.TestCase):

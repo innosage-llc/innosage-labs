@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
-from .review_support import transport
+from backend.review_support import transport
 
 
 class LinuxSDK(unittest.TestCase):

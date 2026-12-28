@@ -11,11 +11,11 @@ from cryptography import x509
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 
-from .credentials import CredentialManager
-from .hosted import Registry, SLOTS, Target, digest
-from .hosted_worker import Worker
-from .test_recovery import final
-from .test_server import job, upload
+from backend.credentials import CredentialManager
+from backend.hosted import Registry, SLOTS, Target, digest
+from backend.hosted_worker import Worker
+from backend.test_recovery import final
+from backend.test_server import job, upload
 
 
 def child(state, bootstrap, result):
