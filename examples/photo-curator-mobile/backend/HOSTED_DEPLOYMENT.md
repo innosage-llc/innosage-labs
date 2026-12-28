@@ -53,7 +53,7 @@ gate port and files. This plan alone cannot prove kernel or firewall behavior.
 
 ## Offline generation and validation
 
-Supply approved immutable image digest, separate hostname, one verified
+Supply approved immutable image digest, the SINGLE exact reviewed staging authority, one verified
 provider IPv4, DNS observation timestamp and minimum TTL expiry (Unix
 seconds), JSON of exactly a/b/c public leaf DER SHA256 fingerprints.
 Never supply private identity.pem, key, invite or credential as arguments.
@@ -62,7 +62,7 @@ Template, not a real deployment command:
     python -B -m backend.hosted_deployment plan \
       --environment synthetic \
       --image '<approved image repo>@sha256:<64 hex>' \
-      --authority '<photo-curator-synthetic.approved-hostname>' \
+      --authority photo-curator-staging.innosage.co \
       --provider-ip '<independently verified provider IPv4>' \
       --verified-at '<DNS observation Unix seconds>' \
       --expires '<minimum DNS TTL expiry Unix seconds>' \
@@ -74,12 +74,44 @@ Validation regenerates canonical plan and every artifact, rejects modified,
 extra or symlinked files. Operator approval still binds exact manifest hash,
 immutable image/source and environment; a different valid manifest is not the
 approved manifest. Synthetic and real testers have disjoint Compose projects,
-subnets, loopback port, authority, UIDs, directories and state. They also
+subnets, loopback port, UIDs, directories and state, but share exactly the
+single reviewed staging hostname sequentially. They also
 require independently authorized distinct credentials/invite digests and
 separate funding/project account as required by trial approval. Never reuse
 synthetic ledger or identity secret for actual participants. Synthetic
 model-free verification can leave provider relays held. Actual synthetic
 paid proof remains independently gated.
+
+## Single staged authority, mutually exclusive cohorts
+
+Both bundles accept only photo-curator-staging.innosage.co: no second DNS,
+proxy site, TLS registration or synthetic hostname. Generated caddy-route.caddy
+is solely the reverse_proxy directive for insertion once into the already
+approved exact staging site block; it is not a whole Caddy configuration or
+instruction to reload, register TLS, trigger DNS or modify any other site.
+Its single target is the active cohort's host-loopback port (synthetic 18743
+or testers 18744). Do not combine fragments, upstreams, weighted routing,
+fallback, another route or wildcard. Caddy default HTTP upstream preserves
+the incoming Host; validate exact behavior and no payload/access logging.
+
+Before any ingress activation, independently inspect actual loaded Caddy
+route/config and listeners (not just file content), source/image/config
+hash and private invite inventory. Prove precisely one active gateway, one
+approved staging route targeting only its exact loopback upstream, no
+other path/route to either cohort, and no public listener on old/new ports.
+Synthetic first. For the real cohort switch: cut only this staging ingress
+and prove route disabled; preserve synthetic registry/ledger/worker state
+and evidence unchanged, stop all synthetic services; prove old port closed,
+old namespace/services stopped and state retained. Start real cohort under
+fresh independent namespace, image/source/pin/config and invite inventory
+checks and fresh nonce receipts; no use of prior synthetic identity or
+ledger. Recheck actual source and effective Caddy route/listeners live,
+confirm only real target and no synthetic target/fallback, then switch
+the one exact scoped site route. Never have both cohorts serving. If
+any fact unverified, retain route disabled and report. Rollback similarly
+cuts ingress, stops current cohort and preserves state; reactivating a
+prior cohort needs fresh independently approved identity, ledger and route
+checks. Generated artifact validation does not establish actual exclusivity.
 
 ## Authorized operator sequence (NOT performed)
 
@@ -146,7 +178,7 @@ paid proof remains independently gated.
 6. Preserve exact image digest, approved plan/config hashes, actual
    runtime/namespace identity + rule readbacks, clean synthetic evidence
    and approved invite inventory. Only then enable separately approved
-   exact HTTPS ingress route. Actual synthetic and distinct three-person
+   exact HTTPS ingress route using the exclusive cohort switch below. Actual synthetic and distinct three-person
    trial and TestFlight remain separate gates in HOSTED_TRIAL.md.
 
 Rollback: cut only new app-specific ingress; stop only this environment's

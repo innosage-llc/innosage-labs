@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 
-from .hosted_deployment import build_plan, validate, validate_bundle, write_plan
+from .hosted_deployment import AUTHORITY, build_plan, validate, validate_bundle, write_plan
 from .hosted_deploy_runtime import FixedRelay
 
 # Pure declarative fixture, never used as a network destination. Not OpenAI.
@@ -22,8 +22,7 @@ NOW = 1900000000
 
 
 def plan(env="synthetic"):
-    label = "synthetic" if env == "synthetic" else "staging"
-    return build_plan(env, IMAGE, f"photo-curator-{label}.example.invalid",
+    return build_plan(env, IMAGE, AUTHORITY,
                       IP, PINS, NOW, NOW + 300)
 
 
@@ -49,7 +48,13 @@ class PlanTests(unittest.TestCase):
         self.assertNotEqual(a["hostIngressPort"], b["hostIngressPort"])
         self.assertTrue({s["user"] for s in a["compose"]["services"].values()}.isdisjoint(
             {s["user"] for s in b["compose"]["services"].values()}))
-        self.assertNotEqual(a["authority"], b["authority"])
+        self.assertEqual(a["authority"], b["authority"])
+        self.assertEqual(a["authority"], AUTHORITY)
+        self.assertTrue(a["ingressRoute"]["exclusive"])
+        self.assertTrue(b["ingressRoute"]["exclusive"])
+        self.assertNotEqual(a["ingressRoute"]["upstream"], b["ingressRoute"]["upstream"])
+        self.assertEqual(a["configs"]["gateway"]["authority"], AUTHORITY)
+        self.assertEqual(b["configs"]["gateway"]["authority"], AUTHORITY)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "generated"
             write_plan(a, out)
@@ -57,6 +62,12 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(json.loads((out / "compose.json").read_text()), a["compose"])
             self.assertEqual((out / "worker-a.nft").read_text(), a["nft"]["worker-a"])
             validate_bundle(out)
+            original_route = (out / "caddy-route.caddy").read_text()
+            self.assertEqual(original_route.count("reverse_proxy"), 1)
+            (out / "caddy-route.caddy").write_text(original_route + "reverse_proxy 127.0.0.1:18744\n")
+            with self.assertRaises(ValueError):
+                validate_bundle(out)
+            (out / "caddy-route.caddy").write_text(original_route)
             (out / "worker-a.nft").write_text("accept all")
             with self.assertRaises(ValueError):
                 validate_bundle(out)
@@ -78,6 +89,10 @@ class PlanTests(unittest.TestCase):
             lambda p: p["compose"]["services"]["worker-b"].update(user=p["compose"]["services"]["worker-a"]["user"]),
             lambda p: p["compose"]["services"]["gateway"]["volumes"].append({"source": "/srv/photo-curator/synthetic/worker-a/state"}),
             lambda p: p.update(providerExpires=NOW + 301),
+            lambda p: p["ingressRoute"].update(exclusive=False),
+            lambda p: p["ingressRoute"].update(upstream="127.0.0.1:18744"),
+            lambda p: p.update(authority="photo-curator-synthetic.innosage.co"),
+            lambda p: p["configs"]["gateway"].update(authority="photo-curator-synthetic.innosage.co"),
         ]
         for change in changes:
             with self.subTest(change=change):
@@ -89,12 +104,16 @@ class PlanTests(unittest.TestCase):
     def test_invalid_inputs(self):
         for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "224.0.0.1", "203.0.113.1", "::1"):
             with self.assertRaises(ValueError):
-                build_plan("synthetic", IMAGE, "photo-curator-synthetic.example.invalid",
+                build_plan("synthetic", IMAGE, AUTHORITY,
                            ip, PINS, NOW, NOW + 300)
+        for environment in ("synthetic", "testers"):
+            for authority in ("photo-curator-synthetic.innosage.co", "photo-curator-staging.example.invalid",
+                              "photo-curator-staging.innosage.co:443", "PHOTO-CURATOR-STAGING.innosage.co",
+                              "https://photo-curator-staging.innosage.co", "photo-curator-staging.innosage.co."):
+                with self.assertRaises(ValueError):
+                    build_plan(environment, IMAGE, authority, IP, PINS, NOW, NOW+300)
         with self.assertRaises(ValueError):
-            build_plan("synthetic", IMAGE, "photo-curator-staging.example.invalid", IP, PINS, NOW, NOW+300)
-        with self.assertRaises(ValueError):
-            build_plan("synthetic", IMAGE, "photo-curator-synthetic.example.invalid", IP, PINS, NOW, NOW+86401)
+            build_plan("synthetic", IMAGE, AUTHORITY, IP, PINS, NOW, NOW+86401)
 
 
 class Echo(socketserver.BaseRequestHandler):

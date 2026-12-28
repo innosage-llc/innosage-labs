@@ -9,7 +9,7 @@ import re
 SLOTS = "abc"
 IMAGE = re.compile(r"[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}\Z")
 PIN = re.compile(r"[a-f0-9]{64}\Z")
-AUTHORITY = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\Z")
+AUTHORITY = "photo-curator-staging.innosage.co"
 
 
 def rules(inbound, outbound):
@@ -33,13 +33,11 @@ def rules(inbound, outbound):
 def build_plan(environment, image, authority, provider_ip, pins, verified_at, expires):
     if environment not in ("synthetic", "testers"):
         raise ValueError("exact environment required")
-    # Explicit image digest, distinct authority and distinct roots per environment.
+    # Explicit image digest, one reviewed authority and distinct roots per cohort.
     if not isinstance(image, str) or not IMAGE.fullmatch(image):
         raise ValueError("immutable image digest required")
-    if not isinstance(authority, str) or not AUTHORITY.fullmatch(authority) or "." not in authority or (
-        (environment == "synthetic") != authority.startswith("photo-curator-synthetic.")
-    ) or (environment == "testers" and not authority.startswith("photo-curator-staging.")):
-        raise ValueError("separate exact authorities required")
+    if authority != AUTHORITY:
+        raise ValueError("exact reviewed staging authority required")
     ip = ipaddress.IPv4Address(provider_ip)
     if not ip.is_global or ip.is_multicast or ip.is_reserved:
         raise ValueError("independently verified public provider IPv4 required")
@@ -54,6 +52,13 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
             "providerVerifiedAt": verified_at, "providerExpires": expires,
             "compose": {"name": prefix, "services": {}, "networks": {}},
             "configs": {}, "nft": {}, "hostIngressPort": 18743 if environment == "synthetic" else 18744}
+    # A single exact existing Caddy site must select ONE cohort. This is
+    # a declarative handoff only, not an installed route or exclusivity proof.
+    plan["ingressRoute"] = {
+        "authority": AUTHORITY, "cohort": environment,
+        "upstream": f"127.0.0.1:{plan['hostIngressPort']}",
+        "exclusive": True,
+    }
     services, networks = plan["compose"]["services"], plan["compose"]["networks"]
 
     def addr(net, last):
@@ -151,6 +156,8 @@ def bundle_files(plan):
     def encoded(value):
         return json.dumps(value, sort_keys=True, indent=2) + "\n"
     return {"plan.json": encoded(plan), "compose.json": encoded(plan["compose"]),
+            "caddy-route.caddy": (f"# Only inside existing {AUTHORITY} site block; one active cohort.\n"
+                                  f"reverse_proxy {plan['ingressRoute']['upstream']}\n"),
             **{f"{s}.json": encoded(c) for s, c in plan["configs"].items()},
             **{f"{s}.nft": c for s, c in plan["nft"].items()}}
 
