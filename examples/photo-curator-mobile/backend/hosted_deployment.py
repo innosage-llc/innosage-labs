@@ -1,9 +1,13 @@
 """Offline deterministic hosted-beta Compose + namespace nft plan generator."""
 import argparse
+import hashlib
 import ipaddress
 import json
 from pathlib import Path
 import re
+import time
+
+from .hosted_deploy_runtime import target_record
 
 
 SLOTS = "abc"
@@ -12,7 +16,7 @@ PIN = re.compile(r"[a-f0-9]{64}\Z")
 AUTHORITY = "photo-curator-staging.innosage.co"
 
 
-def rules(inbound, outbound):
+def rules(inbound, outbound, *, provider=False):
     # Exact TCP tuples in both directions, including response packets. No
     # blanket established/related exception, no IPv6, UDP, DNS or forwarding.
     def chain(name, direction, requests, responses):
@@ -24,6 +28,7 @@ def rules(inbound, outbound):
             lines.append(f"    ip {direction} {address} tcp sport {port} ct state established accept")
         return "\n".join(lines + ["  }"])
     return "\n".join(["table inet photo_hosted {",
+                         *(["  set provider4 { type ipv4_addr; flags timeout; }"] if provider else []),
                          chain("input", "saddr", inbound, outbound),
                          chain("output", "daddr", outbound, inbound),
                          "  chain forward { type filter hook forward priority -100; policy drop; }",
@@ -38,11 +43,7 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
         raise ValueError("immutable image digest required")
     if authority != AUTHORITY:
         raise ValueError("exact reviewed staging authority required")
-    ip = ipaddress.IPv4Address(provider_ip)
-    if not ip.is_global or ip.is_multicast or ip.is_reserved:
-        raise ValueError("independently verified public provider IPv4 required")
-    if type(verified_at) is not int or type(expires) is not int or verified_at <= 0 or not 0 < expires - verified_at <= 86400:
-        raise ValueError("bounded provider address verification TTL required")
+    ip = target_record(environment, "a", provider_ip, verified_at, expires)["ipv4"]
     if not isinstance(pins, dict) or set(pins) != set(SLOTS) or any(not isinstance(p, str) or not PIN.fullmatch(p) for p in pins.values()) or len(set(pins.values())) != 3:
         raise ValueError("three distinct public leaf SHA256 pins required")
     base = 29 if environment == "synthetic" else 30
@@ -51,7 +52,7 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
     plan = {"environment": environment, "authority": authority, "providerIPv4": str(ip),
             "providerVerifiedAt": verified_at, "providerExpires": expires,
             "compose": {"name": prefix, "services": {}, "networks": {}},
-            "configs": {}, "nft": {}, "hostIngressPort": 18743 if environment == "synthetic" else 18744}
+            "configs": {}, "nft": {}, "targets": {}, "hostIngressPort": 18743 if environment == "synthetic" else 18744}
     # A single exact existing Caddy site must select ONE cohort. This is
     # a declarative handoff only, not an installed route or exclusivity proof.
     plan["ingressRoute"] = {
@@ -98,8 +99,10 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
         subnet = 10 + idx
         private = "private-" + slot
         uplink = "uplink-" + slot
+        funded = environment == "testers" or slot == "a"
         network(private, subnet, True)
-        network(uplink, 20 + idx, False)
+        if funded:
+            network(uplink, 20 + idx, False)
         worker, relay = "worker-" + slot, "relay-" + slot
         g, w, r = addr(subnet, 2), addr(subnet, 3), addr(subnet, 4)
         gateway_links[private] = g
@@ -111,21 +114,26 @@ def build_plan(environment, image, authority, provider_ip, pins, verified_at, ex
                                            "bootstrapFile": f"/run/secrets/{slot}-bootstrap"}
         plan["configs"][worker] = {"state": "/state", "host": w, "port": 8743, "gatewayIP": g,
                                    "bootstrapFile": "/run/secrets/bootstrap", "vaultKeyFile": "/run/secrets/vault",
-                                   "trialKeyFile": "/run/secrets/trial"}
+                                   "trialKeyFile": "/run/secrets/trial" if funded else None}
         uid_base = 21000 if environment == "synthetic" else 31000
         service(worker, uid_base + idx, ["python", "-B", "-m", "backend.hosted_worker", "--config", "/run/config.json"],
                 {private: w}, [mount(f"{worker}/config.json", "/run/config.json"),
                                mount(f"{worker}/state", "/state", False),
-                               *[mount(f"{worker}/{f}", "/run/secrets/" + f) for f in ("bootstrap", "vault", "trial")]])
+                               *[mount(f"{worker}/{f}", "/run/secrets/" + f) for f in (("bootstrap", "vault", "trial") if funded else ("bootstrap", "vault"))]])
         services[worker]["extra_hosts"] = [f"api.openai.com={r}"]
-        # TCP only, fixed provider destination; no resolution or higher-layer proxy.
-        service(relay, uid_base + 10 + idx, ["python", "-B", "-m", "backend.hosted_deploy_runtime", "relay",
-                 "--host", r, "--port", "443", "--source", w, "--target", str(ip), "--target-port", "443", "--target-expiry", str(expires)],
-                {private: r, uplink: addr(20 + idx, 2)}, [], relay=True)
-        services[relay]["networks"][uplink]["gw_priority"] = 1
+        # Synthetic b/c are never provider-enabled: no key, relay, uplink,
+        # target record or permitted worker egress. They still exercise the
+        # authenticated gateway and isolated state model-free.
+        if funded:
+            plan["targets"][relay] = target_record(environment, slot, str(ip), verified_at, expires)
+            service(relay, uid_base + 10 + idx, ["python", "-B", "-m", "backend.hosted_deploy_runtime", "relay",
+                     "--host", r, "--port", "443", "--source", w, "--target-file", "/run/provider-target/target.json",
+                     "--target-port", "443", "--cohort", environment, "--slot", slot],
+                    {private: r, uplink: addr(20 + idx, 2)}, [mount(f"{relay}/provider-target", "/run/provider-target")], relay=True)
+            services[relay]["networks"][uplink]["gw_priority"] = 1
+            plan["nft"][relay] = rules([(w, "443")], [("@provider4", "443")], provider=True)
         plan["nft"][worker] = rules([(g, "8743"), ("127.0.0.1", "32768-65535")],
-                                   [(r, "443"), ("127.0.0.1", "32768-65535")])
-        plan["nft"][relay] = rules([(w, "443")], [(str(ip), "443")])
+                                   [*([(r, "443")] if funded else []), ("127.0.0.1", "32768-65535")])
 
     plan["configs"]["gateway"] = gateway_config
     service("gateway", uid_base + 20,
@@ -159,6 +167,7 @@ def bundle_files(plan):
             "caddy-route.caddy": (f"# Only inside existing {AUTHORITY} site block; one active cohort.\n"
                                   f"reverse_proxy {plan['ingressRoute']['upstream']}\n"),
             **{f"{s}.json": encoded(c) for s, c in plan["configs"].items()},
+            **{f"{s}-target.json": encoded(c) for s, c in plan["targets"].items()},
             **{f"{s}.nft": c for s, c in plan["nft"].items()}}
 
 
@@ -186,6 +195,61 @@ def validate_bundle(directory):
         actual = directory / name
         if actual.is_symlink() or not actual.is_file() or actual.read_bytes() != content.encode():
             raise ValueError("deployment artifact differs from validated plan")
+    return plan
+
+
+def build_refresh(plan, slot, ip, verified_at, expires, now):
+    validate(plan)
+    record = target_record(plan["environment"], slot, ip, verified_at, expires)
+    if "relay-" + slot not in plan["targets"]:
+        raise ValueError("synthetic spare has no provider relay")
+    # Apply only in a narrowly bounded window, subtract it from kernel TTL.
+    # Otherwise a delayed transaction can outlive the verified DNS answer.
+    if type(now) is not int or not verified_at <= now or expires - now <= 3:
+        raise ValueError("fresh address observation with sufficient TTL required")
+    apply_before = now + 2
+    timeout = expires - apply_before
+    return {"planSHA256": hashlib.sha256(bundle_files(plan)["plan.json"].encode()).hexdigest(),
+            "relay": "relay-" + slot, "target": record,
+            "generatedAt": now, "applyBefore": apply_before, "timeoutSeconds": timeout}
+
+
+def refresh_files(refresh):
+    record = refresh["target"]
+    return {
+        "refresh.json": json.dumps(refresh, sort_keys=True, indent=2) + "\n",
+        "target.json": json.dumps(record, sort_keys=True, indent=2) + "\n",
+        "replace-provider.nft": ("flush set inet photo_hosted provider4\n"
+                                 f"add element inet photo_hosted provider4 {{ {record['ipv4']} timeout {refresh['timeoutSeconds']}s }}\n")
+    }
+
+
+def write_refresh(plan, refresh, destination):
+    record = refresh["target"]
+    if refresh != build_refresh(plan, record["slot"], record["ipv4"], record["verifiedAt"], record["expires"], refresh["generatedAt"]):
+        raise ValueError("noncanonical refresh")
+    destination.mkdir(mode=0o700, parents=False, exist_ok=False)
+    for name, content in refresh_files(refresh).items():
+        (destination / name).write_text(content)
+        (destination / name).chmod(0o600)
+
+
+def validate_refresh(plan, path, now):
+    if path.is_symlink() or not path.is_dir() or (path / "refresh.json").is_symlink() or not (path / "refresh.json").is_file():
+        raise ValueError("regular refresh bundle required")
+    refresh = json.loads((path / "refresh.json").read_text())
+    record = refresh["target"]
+    expected = build_refresh(plan, record["slot"], record["ipv4"], record["verifiedAt"], record["expires"], refresh["generatedAt"])
+    if refresh != expected or not refresh["generatedAt"] <= now < refresh["applyBefore"]:
+        raise ValueError("noncanonical or expired refresh")
+    files = refresh_files(expected)
+    if set(p.name for p in path.iterdir()) != set(files):
+        raise ValueError("unexpected refresh artifact")
+    for name, content in files.items():
+        file = path / name
+        if file.is_symlink() or not file.is_file() or file.read_bytes() != content.encode():
+            raise ValueError("modified refresh artifact")
+    return expected
 
 
 def main():
@@ -202,12 +266,27 @@ def main():
     generate.add_argument("--out", type=Path, required=True)
     check = sub.add_parser("validate")
     check.add_argument("plan", type=Path)
+    refresh = sub.add_parser("refresh")
+    refresh.add_argument("plan", type=Path)
+    refresh.add_argument("--slot", required=True)
+    refresh.add_argument("--provider-ip", required=True)
+    refresh.add_argument("--verified-at", type=int, required=True)
+    refresh.add_argument("--expires", type=int, required=True)
+    refresh.add_argument("--out", type=Path, required=True)
+    verify = sub.add_parser("validate-refresh")
+    verify.add_argument("plan", type=Path)
+    verify.add_argument("refresh", type=Path)
     args = parser.parse_args()
     if args.action == "plan":
         write_plan(build_plan(args.environment, args.image, args.authority, args.provider_ip,
                               json.loads(args.public_pins.read_text()), args.verified_at, args.expires), args.out)
-    else:
+    elif args.action == "validate":
         validate_bundle(args.plan)
+    elif args.action == "refresh":
+        plan = validate_bundle(args.plan)
+        write_refresh(plan, build_refresh(plan, args.slot, args.provider_ip, args.verified_at, args.expires, int(time.time())), args.out)
+    else:
+        validate_refresh(validate_bundle(args.plan), args.refresh, int(time.time()))
 
 
 if __name__ == "__main__":

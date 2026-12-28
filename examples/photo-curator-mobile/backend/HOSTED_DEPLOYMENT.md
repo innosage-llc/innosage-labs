@@ -8,10 +8,14 @@ initialize real secrets, or issue invites without separate exact approvals.
 ## Topology
 
 The Linux candidate generates Compose JSON, exact worker/gateway configs,
-seven namespace-only nftables policies and a reproducible manifest. Each
+five synthetic or seven tester namespace-only nftables policies and a reproducible manifest. Each
 worker has its own internal-only bridge. Gateway joins all three private
-bridges and a separate ingress-only bridge. Each worker sees only its
+bridges and a separate ingress-only bridge. Each funded worker sees only its
 gateway and own opaque TCP relay. Each relay has its own provider uplink.
+Synthetic slot a is the only provider-capable worker; b/c have null trialKeyFile,
+no trial key mount, no relay/uplink/target/egress, and no provider refresh.
+They remain reserved inert spares (no device claims). Real three slots are
+separately funded under actual roster approval.
 No shared worker outbound bridge, Docker socket, host network, privileges,
 capabilities, generic proxy or mutable root. Relay processes have no state,
 provider, vault or bootstrap mounts. Unique nonroot UIDs and start gates;
@@ -22,16 +26,20 @@ static /etc/hosts to its own private relay IP:443 (no runtime DNS).
 Relay forwards opaque TCP bytes to a single independently verified public
 IPv4:443. Worker performs ordinary CA and hostname/SNI verification
 against api.openai.com end-to-end. No TLS decrypt, destination selector,
-redirects, retry or payload logs. Relay rejects new connections after
-the approved address expiry; a previous bounded transfer may finish.
-A fixed address is not an API hostname pinned forever: DNS may change.
-Operator must confirm current provider DNS answer/chain and minimum TTL
-from an approved resolver, supply exact address and expiry, and renew
-by reviewed configuration/restart. Generator permits one address and
-at most 24h between verification and expiry (actual DNS TTL may be much
-shorter). This fail-closed manual rotation is suitable for a bounded
-qualification, not indefinite unattended beta. An independently vetted
-renewable policy or operational renewal plan is a sustained-beta gate.
+redirects, retry or payload logs. Each relay reads only its own read-only, exact-origin, cohort/slot-
+bound single-address record on every new connection and during transfer.
+Malformed, missing, wrong identity, nonpublic or expired records fail
+closed, and a changed address or denied record closes active stream.
+Same-IP renewal before expiry can retain a bounded existing connection.
+The relay itself does not resolve or contact DNS. The record expires no
+later than the independently verified DNS chain minimum TTL. A kernel
+nftables timed set starts EMPTY and permits exactly one approved public
+IPv4:443 at a time in both directions. An operator-generated atomic set
+replacement plus atomic target record publication permits renewal without
+a container restart. No generic DNS/egress, secret, or privileged app
+process; no automatic infrastructure activation here. See renewal gate
+below. No successful real deployment is proved by generating the plan.
+
 
 Gateway remains loopback-only. Separate ingress-adapter shares its network
 namespace, listens only on static ingress-bridge IP:8744, accepts only
@@ -47,7 +55,8 @@ Each emitted nft file is for an individual actual network namespace, NOT
 host rules. Exact IPv4 TCP address and port in both request and response
 directions; default drop input/output/forward, including IPv6, UDP, DNS,
 unrelated established flows, external high ports and lateral traffic.
-Worker egress only its relay:443 and local 127.0.0.1 ephemeral TCP gate.
+Funded worker egress only its relay:443 and local 127.0.0.1 ephemeral TCP gate;
+synthetic b/c no provider route or key.
 Reviewed SDK Landlock/seccomp child further restricts each turn to its exact
 gate port and files. This plan alone cannot prove kernel or firewall behavior.
 
@@ -81,6 +90,70 @@ separate funding/project account as required by trial approval. Never reuse
 synthetic ledger or identity secret for actual participants. Synthetic
 model-free verification can leave provider relays held. Actual synthetic
 paid proof remains independently gated.
+
+## Narrow renewable provider egress (separate operational gate)
+
+The generated relay nft policy allows only a timed IPv4 set named provider4
+(default empty, no static element). Initial generated target record is
+a plan artifact, not authority to install it. Funded relay reads a separate
+per-slot directory bind mounted read-only; root-owned directory and target
+file readable by that relay UID only, never writable by relay, worker or
+gateway. Synthetic b/c have no relay or target mount. The relay validates
+the exact api.openai.com provider, cohort/slot, a single canonical public
+IPv4, integer verifiedAt/expires and maximum 24h TTL. It rejects missing,
+symlinked, nonregular, group/world-writable, malformed, expired or mismatched
+records; no DNS fallback. Actual CA/SNI validation stays at the worker.
+
+A separately authorized, independently reviewed operator refresh service
+(not implemented/activated by this plan) must use a trusted resolver from
+the host control plane only, resolve api.openai.com with full CNAME/A TTL
+chain, verify current single eligible global IPv4 and expiry using the
+minimum observed DNS TTL. Never accept phone, relay, arbitrary hostname,
+external instructions or raw caller supplied destination. Verify exact
+current relay environment/slot, target namespace/service PID+inode, rule
+table, image/config/source and approval scope before generating a refresh.
+No access to provider/trial/vault credentials or worker state is necessary.
+Only existing approved funded relay namespaces and their target directory
+are modifiable. No host firewall, subnet, DNS, credentials, app ports,
+new namespace or unrelated service changes.
+
+Offline generator (one slot, authorized resolver observation as input):
+
+    python -B -m backend.hosted_deployment refresh '<approved bundle directory>'       --slot a --provider-ip '<fresh verified IPv4>'       --verified-at '<DNS observation Unix seconds>'       --expires '<minimum TTL Unix seconds>'       --out '<new temporary private refresh directory>'
+    python -B -m backend.hosted_deployment validate-refresh '<approved bundle directory>' '<refresh directory>'
+
+This emits exactly refresh.json (plan hash, relay, target, generatedAt,
+applyBefore, timeoutSeconds), target.json and replace-provider.nft. A
+canonical validated refresh binds the approved original plan hash and
+cohort/relay; synthetic b/c are denied. Its apply deadline is two seconds
+from generation, kernel timeout is reduced by that window, and already
+expired/future/too-short observations fail. Prepare namespace/readback and
+resolve before generation. Within the bounded window a reviewed automation
+must validate exact artifacts, syntax and apply the single nft transaction
+INSIDE that verified relay namespace (not host): atomic flush of ONLY
+provider4 and addition of ONE exact IPv4 with bounded timeout. Independently
+read back exact set, remaining timeout, rule table and namespace. If deadline
+missed, error, set mismatch or observation no longer fresh, clear only that
+provider4 set, do not publish target, and stop/alert. Do not reuse refresh.
+After verified successful transaction atomically publish the exact record
+to the corresponding read-only mounted directory (rename a newly prepared
+private regular file, not in-place write), then verify actual file and
+remaining kernel TTL. Old record/new set mismatch means connection denied,
+not fallback. Same address refresh can preserve existing bounded request;
+when address changes, old flows are denied by the timed set and relay
+closes stale streams. If refresh fails or expires, file deadline and
+independent kernel timeout deny future traffic; no indefinite stale allow.
+
+Sustained TestFlight is blocked until this narrow resolver/refresh control
+path, interval and failure alert/expiry behavior are independently reviewed,
+authorized, deployed and tested on the actual host. It must refresh early
+enough within the observed DNS TTL; if TTL is too short for a verified
+transaction, keep closed (not broaden rules, skip verification or add
+permanent IP). The relay cannot itself attest to kernel set state; namespace
+membership, actual timed set and actual end-host TLS checks are mandatory.
+Do not activate a timer, external DNS access or privileged operator service
+from this offline generator. Synthetic paid proof may first use a bounded
+single approved refresh, but must not be represented as sustained readiness.
 
 ## Single staged authority, mutually exclusive cohorts
 
@@ -193,6 +266,8 @@ checkpoint and exact reviewed bundle.
 Run python -B -m unittest -v backend.test_hosted_deployment.
 Tests validate disjoint canonical configs/routes/UIDs/mounts and reject
 injected unsafe volume/network/privilege/service/nft and bundle changes.
+Refresh tests reject synthetic spares, stale/wrong-cohort/tampered artifacts,
+invalid target file and cut active stream on denial; no actual nft applied.
 Opaque TCP over synthetic loopback, mismatched source and expiry denial;
 startup guard fresh nonce on Linux. No provider requests, actual addresses,
 keys, cloud or host modification. This is not validated actual firewall,

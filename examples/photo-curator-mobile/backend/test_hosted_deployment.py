@@ -11,8 +11,9 @@ import threading
 import time
 import unittest
 
-from backend.hosted_deployment import AUTHORITY, build_plan, validate, validate_bundle, write_plan
-from backend.hosted_deploy_runtime import FixedRelay
+from backend.hosted_deployment import (AUTHORITY, build_plan, build_refresh, validate, validate_bundle,
+                                validate_refresh, write_plan, write_refresh)
+from backend.hosted_deploy_runtime import FixedRelay, bridge, read_target, target_record
 
 # Pure declarative fixture, never used as a network destination. Not OpenAI.
 IP = "93.184.216.34"
@@ -31,16 +32,31 @@ class PlanTests(unittest.TestCase):
         a, b = plan(), plan("testers")
         for item in (a, b):
             validate(item)
-            self.assertEqual(len(item["compose"]["services"]), 8)
-            self.assertEqual(len(item["nft"]), 7)
+            synthetic = item["environment"] == "synthetic"
+            self.assertEqual(len(item["compose"]["services"]), 6 if synthetic else 8)
+            self.assertEqual(len(item["nft"]), 5 if synthetic else 7)
             for slot in "abc":
                 w = item["compose"]["services"]["worker-" + slot]
-                r = item["compose"]["services"]["relay-" + slot]
                 self.assertEqual(set(w["networks"]), {"private-" + slot})
                 self.assertTrue(item["compose"]["networks"]["private-" + slot]["internal"])
-                self.assertEqual(set(r["networks"]), {"private-" + slot, "uplink-" + slot})
                 self.assertEqual([m["target"] for m in w["volumes"] if not m["read_only"]], ["/state"])
-                self.assertTrue(all(m["target"] != "/state" for m in r["volumes"]))
+                if synthetic and slot != "a":
+                    self.assertNotIn("relay-" + slot, item["compose"]["services"])
+                    self.assertNotIn("uplink-" + slot, item["compose"]["networks"])
+                    self.assertNotIn("relay-" + slot, item["targets"])
+                    self.assertIsNone(item["configs"]["worker-" + slot]["trialKeyFile"])
+                    self.assertNotIn("/run/secrets/trial", {m["target"] for m in w["volumes"]})
+                    self.assertNotIn("tcp dport 443", item["nft"]["worker-" + slot])
+                    continue
+                self.assertEqual(item["configs"]["worker-" + slot]["trialKeyFile"], "/run/secrets/trial")
+                r = item["compose"]["services"]["relay-" + slot]
+                self.assertEqual(set(r["networks"]), {"private-" + slot, "uplink-" + slot})
+                self.assertEqual({m["target"] for m in r["volumes"]}, {"/run/start-gate", "/run/provider-target"})
+                self.assertTrue(all(m["read_only"] for m in r["volumes"]))
+                self.assertIn("set provider4 { type ipv4_addr; flags timeout; }", item["nft"]["relay-" + slot])
+                self.assertIn("ip daddr @provider4 tcp dport 443", item["nft"]["relay-" + slot])
+                self.assertIn("ip saddr @provider4 tcp sport 443", item["nft"]["relay-" + slot])
+                self.assertNotIn(IP, item["nft"]["relay-" + slot])
             self.assertEqual(item["compose"]["services"]["ingress-adapter"]["network_mode"], "service:gateway")
         def roots(p):
             return {m["source"] for s in p["compose"]["services"].values() for m in s["volumes"]}
@@ -93,6 +109,8 @@ class PlanTests(unittest.TestCase):
             lambda p: p["ingressRoute"].update(upstream="127.0.0.1:18744"),
             lambda p: p.update(authority="photo-curator-synthetic.innosage.co"),
             lambda p: p["configs"]["gateway"].update(authority="photo-curator-synthetic.innosage.co"),
+            lambda p: p["targets"]["relay-a"].update(slot="b"),
+            lambda p: p["compose"]["services"]["relay-a"]["volumes"][-1].update(read_only=False),
         ]
         for change in changes:
             with self.subTest(change=change):
@@ -114,6 +132,86 @@ class PlanTests(unittest.TestCase):
                     build_plan(environment, IMAGE, authority, IP, PINS, NOW, NOW+300)
         with self.assertRaises(ValueError):
             build_plan("synthetic", IMAGE, AUTHORITY, IP, PINS, NOW, NOW+86401)
+
+
+class RefreshTests(unittest.TestCase):
+    def test_expiring_namespace_transaction(self):
+        p = plan()
+        changed_ip = "93.184.216.35"  # declarative fixture only, never contacted
+        result = build_refresh(p, "a", changed_ip, NOW, NOW + 60, NOW + 5)
+        self.assertEqual(result["relay"], "relay-a")
+        self.assertEqual(result["timeoutSeconds"], 53)
+        self.assertEqual(result["applyBefore"], NOW + 7)
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "refresh"
+            write_refresh(p, result, output)
+            self.assertEqual(result, validate_refresh(p, output, NOW + 6))
+            self.assertEqual((output / "replace-provider.nft").read_text(),
+                             "flush set inet photo_hosted provider4\n"
+                             "add element inet photo_hosted provider4 { 93.184.216.35 timeout 53s }\n")
+            self.assertEqual(json.loads((output / "target.json").read_text()), result["target"])
+            with self.assertRaises(ValueError):
+                validate_refresh(p, output, NOW + 7)
+            with self.assertRaises(ValueError):
+                validate_refresh(plan("testers"), output, NOW + 6)
+            (output / "replace-provider.nft").write_text("flush ruleset")
+            with self.assertRaises(ValueError):
+                validate_refresh(p, output, NOW + 6)
+        for bad in (("d", changed_ip, NOW, NOW+60, NOW+5), ("a", "127.0.0.1", NOW, NOW+60, NOW+5),
+                    ("a", changed_ip, NOW, NOW+7, NOW+5), ("a", changed_ip, NOW+6, NOW+60, NOW+5),
+                    ("b", changed_ip, NOW, NOW+60, NOW+5), ("c", changed_ip, NOW, NOW+60, NOW+5)):
+            with self.assertRaises(ValueError):
+                build_refresh(p, *bad)
+
+    def test_target_file_rotation_denial(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "target.json"
+            good = target_record("synthetic", "a", IP, NOW, NOW + 30)
+            file.write_text(json.dumps(good))
+            self.assertEqual(read_target(file, "synthetic", "a", NOW+1), (IP, 443))
+            self.assertIsNone(read_target(file, "synthetic", "b", NOW+1))
+            self.assertIsNone(read_target(file, "testers", "a", NOW+1))
+            self.assertIsNone(read_target(file, "synthetic", "a", NOW-1))
+            self.assertIsNone(read_target(file, "synthetic", "a", NOW+30))
+            for tampered in ({**good, "provider": "example.invalid"}, {**good, "ipv4": "127.0.0.1"},
+                             {**good, "extra": True}, {**good, "expires": NOW+86401}):
+                file.write_text(json.dumps(tampered))
+                self.assertIsNone(read_target(file, "synthetic", "a", NOW+1))
+            replacement = file.with_suffix(".new")
+            replacement.write_text(json.dumps(target_record("synthetic", "a", "93.184.216.35", NOW+1, NOW+60)))
+            os.replace(replacement, file)
+            self.assertEqual(read_target(file, "synthetic", "a", NOW+2), ("93.184.216.35", 443))
+            file.chmod(0o666)
+            self.assertIsNone(read_target(file, "synthetic", "a", NOW+2))
+            file.unlink()
+            file.symlink_to(replacement)
+            self.assertIsNone(read_target(file, "synthetic", "a", NOW+2))
+            file.unlink()
+            os.mkfifo(file)
+            self.assertIsNone(read_target(file, "synthetic", "a", NOW+2))
+
+    def test_active_stream_cut_when_target_denied(self):
+        client, left = socket.socketpair()
+        right, peer = socket.socketpair()
+        allowed = threading.Event()
+        allowed.set()
+        for sock in (client, peer):
+            sock.settimeout(3)
+        def run():
+            with left, right:
+                bridge(left, right, allowed.is_set)
+        worker = threading.Thread(target=run)
+        worker.start()
+        try:
+            client.sendall(b"opaque")
+            self.assertEqual(peer.recv(6), b"opaque")
+            allowed.clear()
+            self.assertEqual(peer.recv(1), b"")
+        finally:
+            client.close()
+            peer.close()
+            worker.join(4)
+        self.assertFalse(worker.is_alive())
 
 
 class Echo(socketserver.BaseRequestHandler):
