@@ -155,6 +155,20 @@ import AVKit
                 try await work()
             } catch {
                 guard operation == ticket, !Task.isCancelled else { return }
+                if case Failure.http(503) = error, connection?.endpoint.hosted == true {
+                    // A held request and a lost response are indistinguishable.
+                    // Never change funding, discard a review or retry the write.
+                    // Require fresh limits and a renewed explicit grant before any more AI work.
+                    serviceChecked = false
+                    connection?.budget = nil
+                    grants.removeAll()
+                    if let id, reviews.contains(where: { $0.id == id }) {
+                        notice = "AI is temporarily unavailable. Your review is saved on this iPhone. Check its status before continuing. No request is retried automatically."
+                    } else {
+                        notice = Failure.http(503).localizedDescription
+                    }
+                    return
+                }
                 if case Failure.http(401) = error, connection?.endpoint.hosted == true {
                     serviceChecked = false
                     grants.removeAll()

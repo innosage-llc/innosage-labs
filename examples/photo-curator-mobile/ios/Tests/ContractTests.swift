@@ -169,6 +169,114 @@ final class ContractTests: XCTestCase {
         XCTAssertNil(app.serviceStatus)
     }
 
+
+    @MainActor func testHosted503RetainsReviewAndReconcilesBeforeRetry() async throws {
+        let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
+        let phone = Connection(endpoint: endpoint, token: String(repeating: "z", count: 43), scope: UUID())
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        var creates = [String](), reads = [String]()
+        var held = true
+        let app = Curator(readConnection: { phone }, requestService: { _ in
+            ServiceStatus(funding: .trial, ready: true, supportsBYOK: true, provider: "OpenAI")
+        }, requestBudget: { _ in
+            Budget(jobCents: 100, totalCents: 300, remainingCents: 300, holdCents: 54)
+        }, createJob: { _, body in
+            creates.append(body.id)
+            throw Failure.http(503)
+        }, requestJob: { _, id, action in
+            XCTAssertNil(action)
+            reads.append(id)
+            throw Failure.http(held ? 503 : 404)
+        })
+        app.refreshService()
+        await app.task?.value
+        let item = LocalItem(asset: Asset(id: "a001", kind: .photo, durationMs: 0, day: 0, minute: 80, available: true))
+        try app.present(Catalog(items: [item], title: "Sample"))
+        app.start(audio: false, allowAI: true)
+        await app.task?.value
+        let id = try XCTUnwrap(app.selected?.id)
+        XCTAssertEqual(creates, [id])
+        XCTAssertEqual(try disk.load().map(\.id), [id])
+        XCTAssertTrue(app.serviceBlocked)
+        XCTAssertTrue(app.notice?.contains("No request is retried automatically") == true)
+        // Neither a held status read nor an ordinary confirmed-missing status read creates anything.
+        app.refresh()
+        await app.task?.value
+        XCTAssertEqual(reads, [id])
+        XCTAssertEqual(creates, [id])
+        XCTAssertEqual(app.selected?.id, id)
+        held = false
+        app.refresh()
+        await app.task?.value
+        XCTAssertEqual(reads, [id, id])
+        XCTAssertEqual(creates, [id])
+        // Only deliberate Check & continue, then fresh consent, then another
+        // deliberate continuation may create the exact same ID.
+        app.refresh(continueWork: true, recreate: true)
+        await app.task?.value
+        XCTAssertEqual(app.sheet, .approve)
+        XCTAssertEqual(creates, [id])
+        app.start(audio: false, allowAI: true)
+        XCTAssertNil(app.task)
+        XCTAssertEqual(creates, [id])
+        app.refresh(continueWork: true, recreate: true)
+        await app.task?.value
+        XCTAssertEqual(creates, [id, id])
+        XCTAssertEqual(try disk.load().map(\.id), [id])
+    }
+
+
+    @MainActor func testHosted503PreservesUnconfirmedEvidenceAndManualCancel() async throws {
+        let endpoint = Endpoint(origin: Endpoint.reviewedHostedOrigin, pin: "", mode: .live)
+        let phone = Connection(endpoint: endpoint, token: String(repeating: "z", count: 43), scope: UUID())
+        let disk = try LibraryStore(scope: phone.scope)
+        defer { try? disk.clear() }
+        let base = try Wire.decode(Job.self, sample("job"))
+        let waiting = Job(id: base.id, audio: base.audio, assets: base.assets, status: .waiting,
+                          retryAllowed: false, resumeAllowed: false, newWorkAllowed: false,
+                          mode: .live, provider: "OpenAI", reviewed: base.reviewed, revision: base.revision,
+                          requests: base.requests, decisions: base.decisions, bytes: base.bytes,
+                          originals: 0, audioBytes: base.audioBytes, usage: base.usage, message: "Waiting")
+        var review = Review(catalog: Catalog(items: base.assets.map { LocalItem(asset: $0) }, title: "Saved"), audio: base.audio, id: base.id)
+        let preview = Request(id: "r001", asset: "a001", kind: .preview, timesMs: [], startMs: 0, endMs: 0)
+        review.inFlight = Receipt(request: preview, bytes: base.bytes)
+        try review.accept(waiting, mode: .live)
+        let pending = Receipt(request: try XCTUnwrap(waiting.requests.first), bytes: 4914)
+        review.inFlight = pending
+        try disk.save([review])
+        let cancelled = Job(id: waiting.id, audio: waiting.audio, assets: waiting.assets, status: .cancelled,
+                            retryAllowed: false, resumeAllowed: true, newWorkAllowed: false,
+                            mode: .live, provider: "OpenAI", reviewed: waiting.reviewed, revision: waiting.revision + 1,
+                            requests: [], decisions: waiting.decisions, bytes: waiting.bytes,
+                            originals: 0, audioBytes: waiting.audioBytes, usage: waiting.usage, message: "Cancelled")
+        var held = true
+        var actions = [Action]()
+        let app = Curator(readConnection: { phone }, requestJob: { _, id, action in
+            XCTAssertEqual(id, review.id)
+            if let action {
+                actions.append(action)
+                return cancelled
+            }
+            if held { throw Failure.http(503) }
+            return waiting
+        })
+        app.open(review.id)
+        await app.task?.value
+        XCTAssertTrue(app.serviceBlocked)
+        XCTAssertEqual(try disk.load().first?.inFlight, pending)
+        XCTAssertEqual(app.selected?.job?.picks, waiting.picks)
+        XCTAssertTrue(app.selected?.permits(Action(action: "cancel")) == true)
+        XCTAssertTrue(actions.isEmpty)
+        held = false
+        app.act(Action(action: "cancel"))
+        await app.task?.value
+        XCTAssertEqual(actions.map(\.action), ["cancel"])
+        XCTAssertNil(app.selected?.inFlight)
+        XCTAssertEqual(app.selected?.job?.status, .cancelled)
+        XCTAssertEqual(app.selected?.job?.picks, waiting.picks)
+    }
+
     private func sample(_ key: String) throws -> Data {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "v1", withExtension: "json"))
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
