@@ -1,0 +1,118 @@
+# Hosted private-beta gateway (proposal/runtime, not deployed)
+
+This gateway is an **operator-configured three-slot beta**, not signup, general
+account hosting, or a publicly bound service. The source does not establish
+an approved cloud host, a DNS record, a proxy, live provider access or a budget
+authorization. Do not run its production entry point until those gates pass.
+
+## Deployment boundary
+
+- A separately approved TLS reverse proxy serves exactly one HTTPS hostname.
+  Preserve that exact Host when forwarding to the gateway on a fixed
+  127.0.0.1 port. The proxy and gateway must share a trusted local network
+  namespace, not public/container-wide listener access. No request or response
+  body, Authorization, invitation, network metadata or user media may be
+  logged, cached, sent to telemetry, buffered persistently, or redirected.
+  Bound request size at 5 MiB (512 bytes for invite/funding, 4 KiB for keys);
+  terminate unsupported/chunked requests safely. TLS must use ordinary trusted
+  certificate verification on the iPhone. No browser origins/CORS.
+- Gateway is stateless with respect to media, jobs, and provider keys. It holds
+  only a private durable token/invite digest route database, three fixed
+  worker locations with unique public TLS certificate pins, and one unique
+  bootstrap secret per worker. Its process must not mount tenant state
+  directories, vault keys or provider secrets. Never trust a forwarded tenant
+  ID, host, token-routing header, or destination passed by the phone.
+- Run **three dedicated worker processes in separate restricted containers**
+  or equivalents with isolated OS identities/volumes and network policy.
+  Each worker has its own persistent private state, unique vault and provider
+  credential mounts, its own TLS identity, and a distinct private IPv4
+  address/port. Example topology: host gateway process can reach one private
+  bridge per worker; each worker accepts **only its bridge gateway's exact
+  IPv4 source**. No worker-to-worker reachability, public port publishing,
+  host network mode, shared writable volume, privileged container, Docker
+  socket, or cross-tenant secret mount. Permit provider egress only to
+  necessary authenticated OpenAI HTTPS and DNS, no arbitrary outbound URLs.
+  This topology requires independent deployment-level ingress/egress and
+  isolation probes, not just application tests.
+- Worker accepts its own bearer token and a separate bootstrap credential
+  on its internal claim/budget operations only. Public gateway does not
+  forward /internal/*, /v1/pair, /health, or unknown paths/methods. Worker
+  itself rejects self-host pairing. Gateway verifies worker HTTPS with the
+  configured **public leaf only** trust anchor and exact DER pin before
+  transmitting anything. Obtain certificate-only files from the approved
+  worker operator, never the combined identity.pem (contains private key).
+- Gateway uses only /v1/v2 job, evidence, action, export, delete, revoke,
+  budget routes and /v3/invite/claim plus bounded authenticated
+  /v3/service, /v3/credentials and /v3/funding. Funding/key management is
+  enforced in the worker and cannot select a different tenant or ledger.
+
+## Configuration (schema, no executable secrets)
+
+Worker CLI: `python -m backend.hosted_worker --config PRIVATE_CONFIG_FILE`.
+The JSON must contain exactly:
+
+    {
+      "state": "/private/tenant-state",
+      "host": "<unique private worker IPv4>",
+      "port": 8743,
+      "gatewayIP": "<exact permitted source IPv4>",
+      "bootstrapFile": "/run/secrets/this-worker-bootstrap",
+      "vaultKeyFile": "/run/secrets/this-worker-vault",
+      "trialKeyFile": "/run/secrets/this-worker-provider"
+    }
+
+The operator precreates state as mode 0700, owned by the dedicated worker
+identity; config and secret files are regular, private owner-only,
+no symlinks. Provision separate CSPRNG bootstrap and vault values for
+each worker; bootstrap is exactly 43 base64url characters (32 random bytes).
+No source file, shell argument, environment fallback, example credential or
+production secret creation is part of this code. Use existing reviewed
+secret management to mount credentials securely.
+
+Gateway config must contain exactly `state`, `authority` (exact approved
+HTTPS hostname, no scheme/port), `port`, `workers`. Workers is a map with
+exactly slots a/b/c; each row has `host`, `port`, `pin` (lowercase SHA-256
+DER certificate digest), `certificate` (path of public leaf PEM),
+`bootstrapFile` (gateway's corresponding private bootstrap file).
+Locations, pins and bootstrap digests are bound persistently at init and
+must not be silently substituted or reused across slots.
+
+Init once with `python -m backend.hosted initialize --config ... --invites ...`.
+The private invites file maps slots a/b/c to exactly `digest` (SHA-256
+of a 43-character CSPRNG-generated base64url invite) and `expires` (UTC
+Unix seconds, max 24h). Approved operator generates/delivers each invite
+only to the intended tester separately. The real code never belongs in a
+repo or access log. An exact roster is confirmed externally. TestFlight
+membership is not proof of server account ownership.
+
+Start with `python -m backend.hosted serve --config ...` only after the
+entire network/credential gate is approved. Claim consumes the invite
+transactionally **before** making the worker call, and the worker consumes
+its one device slot before registering. A timeout/lost response can
+permanently consume a slot; no automatic retry/reissue, no fresh DB to
+recover. Operator must investigate and obtain a separate recovery decision.
+On restart the exact same immutable bindings/worker state are required.
+
+A private operator aggregate is available via
+`python -m backend.hosted budget --config ...` with the gateway stopped
+(workers continue running). It uses authenticated private worker-only
+budget reads. Each live worker's immutable limit is 110 cents per review
+and lifetime, regardless of trial/BYOK; reservations survive failures,
+restart, deletion/revocation and have no automatic replenish. Three fixed
+partitions imply no more than 330 cents total authorized reservation
+under the reviewed pricing assumptions. This is not proof of provider
+pricing/actual billed usage; those remain separate approval gates.
+The report sums all funding types conservatively. No public budget
+aggregation, additional workers, account creation, renewal or automatic
+fallback. Fail closed if local state or operator record is lost.
+
+## Verification
+
+`python -B -m unittest backend.test_hosted -v` runs local, synthetic HTTPS
+workers and gateway on ephemeral loopback, using separately generated
+test identities and injected reviewers. It does not contact a provider.
+Tests check one-use concurrent invite/expiry, ambiguous failure, restart,
+three same-ID jobs across tenant scopes, unauthorized routes and deletes,
+actual concurrent uncertain reservation limits, persisted budget/revocation.
+Production process/container and TLS proxy policy, real device and paid
+provider verification remain separately required.

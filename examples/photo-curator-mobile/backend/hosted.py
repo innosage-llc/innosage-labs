@@ -1,0 +1,289 @@
+"""Invite-only three-slot gateway; loopback behind a separately approved HTTPS proxy."""
+import argparse
+from contextlib import closing
+from dataclasses import dataclass
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import socketserver
+import sqlite3
+import ssl
+import stat
+import sys
+import threading
+import time
+
+from .hosted_worker import LIMIT, secret_file
+from .protocol import MAX_BODY, Error, decode_body, fields, require
+from .server import Handler, HOSTS
+from .storage import private_state
+
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+HOST = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)+")
+SLOTS = ("a", "b", "c")
+MAX_REPLY = 2 * 1024 * 1024
+METHODS = {
+    "/v1/budget": {"GET"}, "/v2/budget": {"GET"},
+    "/v1/device": {"DELETE"}, "/v3/service": {"GET"},
+    "/v3/credentials": {"POST", "DELETE"}, "/v3/funding": {"POST"},
+    "/v1/jobs": {"POST"}, "/v2/jobs": {"POST"},
+}
+CONSENT = f"openai-luna-medium-1/{LIMIT}/{LIMIT}/54"
+
+
+def digest(value):
+    return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def allowed(method, path):
+    if path in METHODS:
+        return method in METHODS[path]
+    match = re.fullmatch(r"/v[12]/jobs/[0-9a-fA-F-]{36}(?:/(action|evidence|export))?", path)
+    return bool(match and method in {None: {"GET", "DELETE"}, "action": {"POST"},
+                                    "evidence": {"POST"}, "export": {"GET"}}[match[1]])
+
+
+@dataclass(frozen=True)
+class Target:
+    host: str
+    port: int
+    pin: str
+    certificate: Path
+    bootstrap_file: Path
+
+    def __post_init__(self):
+        ip = ipaddress.IPv4Address(self.host)
+        if str(ip) != self.host or not any(ip in net for net in HOSTS):
+            raise ValueError("not a private worker address")
+        if type(self.port) is not int or not 0 < self.port <= 65535 or not DIGEST.fullmatch(self.pin):
+            raise ValueError("invalid private route")
+        # Certificate is public, but the approved file must be exactly a leaf.
+        if not self.certificate.is_file() or self.certificate.is_symlink():
+            raise ValueError("invalid trust anchor")
+        pem = self.certificate.read_text()
+        if pem.count("-----BEGIN CERTIFICATE-----") != 1 or "PRIVATE KEY" in pem:
+            raise ValueError("public leaf only")
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        if hashlib.sha256(der).hexdigest() != self.pin:
+            raise ValueError("pin mismatch")
+
+    def binding(self):
+        secret = self.bootstrap()
+        return digest(f"{self.host}:{self.port}/{self.pin}/{digest(secret)}")
+
+    def bootstrap(self):
+        token = secret_file(self.bootstrap_file).decode("ascii").strip()
+        if not TOKEN.fullmatch(token):
+            raise ValueError("invalid bootstrap")
+        return token
+
+    def call(self, method, path, token, body=None, consent=None, settings=False):
+        trust = ssl.create_default_context(cafile=str(self.certificate))
+        trust.minimum_version = ssl.TLSVersion.TLSv1_2
+        link = http.client.HTTPSConnection(self.host, self.port, context=trust, timeout=10)
+        try:
+            link.connect()
+            require(hashlib.sha256(link.sock.getpeercert(True)).hexdigest() == self.pin, 503)
+            headers = {"Authorization": "Bearer " + token}
+            if consent is not None:
+                headers["X-Curator-Consent"] = consent
+            if settings:
+                headers["X-Curator-Settings"] = "1"
+            payload = None
+            if body is not None:
+                payload = json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
+                require(len(payload) <= MAX_BODY, 413)
+                headers["Content-Type"] = "application/json"
+            link.request(method, path, body=payload, headers=headers)
+            response = link.getresponse()
+            if response.status != 200:
+                code = response.status
+                raise Error(code if code in (400,401,403,404,409,410,413,422,429,503) else 503)
+            require(response.headers.get_content_type() == "application/json", 503)
+            data = response.read(MAX_REPLY + 1)
+            require(len(data) <= MAX_REPLY, 503)
+            return decode_body(data)
+        finally:
+            link.close()
+
+
+class Registry:
+    def __init__(self, state, targets, invites=None, *, clock=time.time):
+        if set(targets) != set(SLOTS) or len({(t.host,t.port) for t in targets.values()}) != 3:
+            raise ValueError("exactly three distinct workers required")
+        if len({t.pin for t in targets.values()}) != 3 or len({digest(t.bootstrap()) for t in targets.values()}) != 3:
+            raise ValueError("distinct worker trust required")
+        self.state, self.targets, self.clock = state, targets, clock
+        self.lock = threading.Lock()
+        self.ownership = private_state(state)
+        self.ownership.__enter__()
+        try:
+            file = state / "routes.sqlite"
+            if (invites is None) != file.exists() or file.is_symlink():
+                raise ValueError("explicit first initialization; never recreate route state")
+            fd = os.open(file, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if invites is not None else 0), 0o600)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+                    raise ValueError("private route state required")
+            finally:
+                os.close(fd)
+            self.db = sqlite3.connect(file, check_same_thread=False)
+            self.db.executescript("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;")
+            if invites is not None:
+                if set(invites) != set(SLOTS):
+                    raise ValueError("exact three preapproved invites required")
+                with self.db:
+                    self.db.execute("""CREATE TABLE slots (slot TEXT PRIMARY KEY, binding TEXT NOT NULL,
+                        invitation TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, consumed INTEGER NOT NULL,
+                        token TEXT UNIQUE)""")
+                    for slot in SLOTS:
+                        item = invites[slot]
+                        fields(item, "digest", "expires")
+                        require(type(item["digest"]) is str and DIGEST.fullmatch(item["digest"]))
+                        require(type(item["expires"]) is int and clock() < item["expires"] <= clock() + 86400)
+                        self.db.execute("INSERT INTO slots VALUES(?,?,?,?,0,NULL)",
+                                        (slot, targets[slot].binding(), item["digest"], item["expires"]))
+            rows = self.db.execute("SELECT slot,binding FROM slots").fetchall()
+            if dict(rows) != {slot: t.binding() for slot,t in targets.items()}:
+                raise ValueError("immutable slot bindings changed")
+        except BaseException:
+            if hasattr(self,"db"):
+                self.db.close()
+            self.ownership.__exit__(None,None,None)
+            raise
+
+    def close(self):
+        self.db.close()
+        self.ownership.__exit__(None,None,None)
+
+    def claim(self, code):
+        require(type(code) is str and TOKEN.fullmatch(code), 401)
+        with self.lock, self.db:
+            row = self.db.execute("SELECT slot,expires,consumed FROM slots WHERE invitation=?", (digest(code),)).fetchone()
+            require(row and not row[2], 401)
+            require(self.clock() < row[1], 410)
+            slot = row[0]
+            self.db.execute("UPDATE slots SET consumed=1 WHERE slot=?", (slot,))
+        target = self.targets[slot]
+        value = target.call("POST","/internal/claim",target.bootstrap(),{})
+        fields(value, "token","mode","provider")
+        require(value["mode"] == "live" and value["provider"] == "OpenAI" and
+                type(value["token"]) is str and TOKEN.fullmatch(value["token"]), 503)
+        with self.lock, self.db:
+            self.db.execute("UPDATE slots SET token=? WHERE slot=? AND consumed=1 AND token IS NULL",
+                            (digest(value["token"]),slot))
+        return value
+
+    def target(self, token):
+        with self.lock:
+            row = self.db.execute("SELECT slot FROM slots WHERE token=?", (digest(token),)).fetchone()
+        require(row,401)
+        return self.targets[row[0]]
+
+    def budget(self):
+        parts = [t.call("GET","/internal/budget",t.bootstrap()) for t in self.targets.values()]
+        for item in parts:
+            fields(item,"totalCents","reservedOrSpentMicros")
+            require(item["totalCents"] == LIMIT and type(item["reservedOrSpentMicros"]) is int and
+                    0 <= item["reservedOrSpentMicros"] <= LIMIT * 10000,503)
+        return {"totalCents":3*LIMIT,"reservedOrSpentMicros":sum(p["reservedOrSpentMicros"] for p in parts)}
+
+
+class GatewayHandler(Handler):
+    def _body(self):
+        limit = {"/v3/invite/claim": 512, "/v3/credentials": 4096, "/v3/funding": 512}.get(self.path)
+        if limit is not None and self.command == "POST":
+            lengths = self.headers.get_all("Content-Length", [])
+            require(len(lengths) == 1 and re.fullmatch(r"[0-9]{1,12}", lengths[0]))
+            require(int(lengths[0]) <= limit, 413)
+        return super()._body()
+
+    def _route(self):
+        require(self.headers.get_all("Host", []) == [self.server.authority])
+        require(not any(key in self.headers for key in
+                        ("Transfer-Encoding","Content-Encoding","Expect","Origin")))
+        require(len(self.path) <= 200 and re.fullmatch(r"/[A-Za-z0-9/_-]+",self.path)
+                and "//" not in self.requestline)
+        if self.command == "POST" and self.path == "/v3/invite/claim":
+            require(not self.headers.get_all("Authorization",[]))
+            body = self._body()
+            fields(body,"code")
+            return self.server.registry.claim(body["code"])
+        require(allowed(self.command,self.path),404)
+        auth = self.headers.get_all("Authorization",[])
+        require(len(auth)==1 and auth[0].startswith("Bearer ") and TOKEN.fullmatch(auth[0][7:]),401)
+        token = auth[0][7:]
+        target = self.server.registry.target(token)
+        proofs = self.headers.get_all("X-Curator-Consent",[])
+        audits = self.headers.get_all("X-Curator-Settings",[])
+        require(proofs in ([],[CONSENT]) and audits in ([],["1"]),403)
+        return target.call(self.command,self.path,token,self._body(), proofs[0] if proofs else None,
+                           audits == ["1"])
+
+
+class Gateway(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = False
+
+    def __init__(self, registry, port, authority):
+        if not HOST.fullmatch(authority) or type(port) is not int or not 0 <= port <= 65535:
+            raise ValueError("fixed HTTPS proxy authority required")
+        self.registry,self.authority = registry, authority
+        self.connections = threading.BoundedSemaphore(12)
+        super().__init__(("127.0.0.1",port),GatewayHandler)
+
+    def process_request(self, request, client_address):
+        if not self.connections.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,client_address)
+        except BaseException:
+            self.connections.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(10)
+            super().process_request_thread(request,client_address)
+        finally:
+            self.connections.release()
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("initialize","serve","budget"))
+    parser.add_argument("--config",type=Path,required=True)
+    parser.add_argument("--invites",type=Path)
+    args=parser.parse_args()
+    os.umask(0o077)
+    cfg=json.loads(secret_file(args.config))
+    fields(cfg,"state","authority","port","workers")
+    targets={}
+    for slot,item in cfg["workers"].items():
+        fields(item,"host","port","pin","certificate","bootstrapFile")
+        targets[slot]=Target(item["host"],item["port"],item["pin"],Path(item["certificate"]),Path(item["bootstrapFile"]))
+    if (args.command=="initialize") != (args.invites is not None):
+        raise ValueError("first initialization requires exact invite digest file")
+    invites=json.loads(secret_file(args.invites)) if args.invites else None
+    with closing(Registry(Path(cfg["state"]),targets,invites)) as registry:
+        if args.command=="serve":
+            if not cfg["port"]:
+                raise ValueError("fixed loopback port required")
+            with Gateway(registry,cfg["port"],cfg["authority"]) as gateway:
+                gateway.serve_forever()
+        elif args.command=="budget":
+            print(json.dumps(registry.budget()))
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception:
+        sys.exit("Hosted gateway unavailable. Inspect the approved private deployment.")
