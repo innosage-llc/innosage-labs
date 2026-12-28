@@ -265,6 +265,9 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
       w.items[1].user_hold = true;
     } else if (state === 'error') {
       w.items[1].analysis_unavailable = true;
+    } else if (state === 'stillOnly') {
+      rs.live_photos = { total: 1 };
+      w.cleanup = { discard_primary_count: 0, discard_file_count: 1, screenshot_count: 1 };
     } else if (state === 'clip' || state === 'separate') {
       w.coverage = { pending: 1, awaiting_confirmation: state === 'clip' ? 1 : 0 };
       w.counts.other = 1;
@@ -349,6 +352,7 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
   assert.ok(await host.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
   for (const [name, expected] of Object.entries({
     hold: /1 项待复核[\s\S]*已保留 1 项/, error: /预览或分析异常/, clip: /1 条短片待确认/,
+    stillOnly: /1 个文件列入清理计划[\s\S]*已保留 2 项/,
     unplayable: /1 条短片未能确认可播放/,
     video: /1 项待复核[\s\S]*视频仅核验 0\/1[\s\S]*已保留 0 项/,
     pending: /核验未完成[\s\S]*1\/2/, in_progress: /2 项待办[\s\S]*核验进行中[\s\S]*0\/2/,
@@ -401,7 +405,10 @@ async function checkRunUsage(page, captureDir) {
     const json = await response.json();
     if (usage === mixed.usage) {
       json.review_summary = mixed;
-      if (json.counts) Object.assign(json.counts, { keep: 115, discard: 0, hold: 1, hold_videos: 1 });
+      if (json.counts) {
+        Object.assign(json.counts, { keep: 115, discard: 0, hold: 1, hold_videos: 1 });
+        json.cleanup = { discard_primary_count: 0, discard_file_count: 0 };
+      }
     } else json.review_summary.usage = usage;
     await route.fulfill({ response, json });
   });

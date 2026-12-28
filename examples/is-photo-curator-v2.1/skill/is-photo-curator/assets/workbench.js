@@ -1531,6 +1531,11 @@
 
     const holds = counts.hold ?? ph.held;
     if (holds) alerts.push(t(`${holds} 项待复核`, `${holds} on hold`));
+    // Keeping a Live Photo as a still can queue just its motion file.
+    const files = model.cleanup?.discard_file_count;
+    if (files && !counts.discard && !ph.discarded) {
+      alerts.push(t(`${files} 个文件列入清理计划`, `${files} file${files === 1 ? '' : 's'} in cleanup plan`));
+    }
     const clips = model.coverage?.awaiting_confirmation ?? model.coverage?.pending;
     if (clips) alerts.push(t(`${clips} 条短片待确认`, `${clips} unconfirmed clip${clips === 1 ? '' : 's'}`));
     const unknown = model.coverage?.playback_unknown;
