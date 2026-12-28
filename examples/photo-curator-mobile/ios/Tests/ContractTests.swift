@@ -288,7 +288,7 @@ final class ContractTests: XCTestCase {
         }
         // No device photos, actual signal, network or provider. The injected
         // upload simulates a committed first POST whose response was lost.
-        let catalog = Catalog(items: assets.map { LocalItem(asset: $0, file: $0 + ".jpg") }, title: "Sample")
+        let catalog = Catalog(items: assets.map { LocalItem(asset: $0, file: $0.id + ".jpg") }, title: "Sample")
         let first = Request(id: "r001", asset: assets[0].id, kind: .preview, timesMs: [], startMs: 0, endMs: 0)
         let second = Request(id: "r002", asset: assets[1].id, kind: .preview, timesMs: [], startMs: 0, endMs: 0)
         let pick = Decision(asset: assets[0].id, event: "Park", scene: "Portrait",
