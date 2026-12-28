@@ -1,7 +1,12 @@
 """A successful Xcode invocation or matching total alone must never meet the gate."""
 from copy import deepcopy
 import unittest
+import json
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
 
+from scripts import accept
 from scripts.accept import compare_phone, Failure
 
 
@@ -55,3 +60,39 @@ class Acceptance(unittest.TestCase):
             mutate(broken)
             with self.subTest(line=mutate.__code__.co_firstlineno), self.assertRaises(Failure):
                 compare_phone(broken, 11)
+
+    def test_native_acceptance_requires_exact_welcome_and_legacy_counts(self):
+        for defect in (None, "missingBlank", "wrongBlank", "missingWelcome", "wrongHost", "wrongJourney", "extraWelcome"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                calls = []
+                def fake_run(*args, **kwargs):
+                    calls.append(args)
+                    device = args[args.index("--device") + 1]
+                    out = Path(args[args.index("--evidence-dir") + 1]) / device
+                    out.mkdir(parents=True)
+                    blank = "--welcome-only" in args
+                    self.assertEqual("--hosted-configured" in args, not blank)
+                    counts = {"unitTests": 0 if blank else 16, "journeyTests": 0 if blank else 5,
+                              "hostedConfigured": not blank, "welcomeTests": 1}
+                    if blank:
+                        if defect == "missingBlank": counts.pop("welcomeTests")
+                        if defect == "wrongBlank": counts["hostedConfigured"] = True
+                    else:
+                        if defect == "missingWelcome": counts.pop("welcomeTests")
+                        if defect == "wrongHost": counts["hostedConfigured"] = False
+                        if defect == "wrongJourney": counts["journeyTests"] = 4
+                        if defect == "extraWelcome": counts["welcomeTests"] = 2
+                    (out / "tests.json").write_text(json.dumps(counts))
+                    if not blank:
+                        (out / "receipt.json").write_text("{}")
+                with patch.object(accept, "run", side_effect=fake_run), patch.object(accept, "compare_phone", return_value={"matched": 11}):
+                    if defect:
+                        with self.assertRaises((Failure, KeyError)):
+                            accept.native(root)
+                    else:
+                        result = accept.native(root)
+                        self.assertEqual(len(calls), 3)
+                        self.assertFalse(result["unconfiguredWelcome"]["hostedConfigured"])
+                        self.assertEqual(result["compact"]["welcomeTests"], 1)
+                        self.assertEqual(result["large"]["journeyTests"], 5)

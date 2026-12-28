@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shutil
 import socket
@@ -22,6 +23,24 @@ HELPER = Path.home() / ".local/bin/with-build-scratch"
 BOOT_CHECK = ROOT.parents[1] / "scripts/ios_boot.py"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
+HOSTED_ORIGIN = "https://photo-curator-staging.innosage.co"
+
+
+def hosted_setting(configured):
+    # Command-line build setting overrides ambient configuration.
+    return "PHOTO_CURATOR_HOSTED_ORIGIN=" + (HOSTED_ORIGIN if configured else "")
+
+
+def check_hosted_plist(dd, configuration, configured):
+    info = dd / "Build/Products" / f"{configuration}-iphonesimulator/Weekend.app/Info.plist"
+    try:
+        with info.open("rb") as file:
+            value = plistlib.load(file)["PhotoCuratorHostedOrigin"]
+    except (OSError, KeyError, plistlib.InvalidFileException) as error:
+        raise GateError(f"{configuration} built app has no verified hosted configuration") from error
+    if value != (HOSTED_ORIGIN if configured else ""):
+        raise GateError(f"{configuration} built app hosted origin mismatch")
+
 SCREENS = ("01-review", "02-compare", "03-restored", "04-export", "05-analysis", "06-event",
            "07-similar", "08-videos", "09-player", "10-sound", "11-feedback", "12-library",
            "13-setup", "14-host", "15-consent", "16-return")
@@ -259,6 +278,45 @@ def tests(args, size, scratch, evidence, dd):
             # Xcode may move the data container during a test installation.
             return Path(run(*SIM, "get_app_container", udid, BUNDLE, "data")) / "Documents/WeekendFixture"
 
+        def suite(name, *selectors):
+            check(name)
+            bundle = Path(results) / (name + ".xcresult")
+            command = [*PROJECT, "-destination", f"platform=iOS Simulator,id={udid}",
+                       "-derivedDataPath", dd, "-resultBundlePath", bundle, "-parallel-testing-enabled", "NO",
+                       hosted_setting(args.hosted_configured), *selectors, "test-without-building"]
+            try:
+                run(*command, timeout=720)
+            except GateError:
+                if bundle.exists():
+                    summary = json.loads(run("xcrun", "xcresulttool", "get", "test-results", "summary",
+                                             "--path", bundle))
+                    for failure in summary.get("testFailures", []):
+                        msg = failure.get("failureText", "")
+                        if re.fullmatch(r"[\w\s.'<>,:\-()\"]{1,260}", msg) and "challenge" not in msg:
+                            print(msg, flush=True)
+                raise
+            summary = json.loads(run("xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle))
+            if (summary["passedTests"] < 1 or summary["failedTests"] or summary["skippedTests"]):
+                raise GateError("Missing, failed or skipped tests")
+            print(f"Gate {name} passed {summary['passedTests']} tests", flush=True)
+            return bundle, summary["passedTests"]
+
+
+        # Welcome is tested on a genuinely blank owned simulator: no fixture files,
+        # loopback service, permissions or paired credentials yet. No claim is sent.
+        welcome = 0
+        if not args.demo and not args.unit_only:
+            selector = ("testHostedWelcomeConfigured" if args.hosted_configured
+                        else "testHostedWelcomeUnconfigured")
+            _, welcome = suite("HostedWelcome", "-only-testing:WeekendJourney/JourneyTests/" + selector)
+            if welcome != 1:
+                raise GateError("Expected exactly one hosted welcome UI test")
+        if args.welcome_only:
+            counts = {"unitTests": 0, "journeyTests": 0, "hostedConfigured": args.hosted_configured,
+                      "welcomeTests": welcome}
+            (evidence / "tests.json").write_text(json.dumps(counts, indent=2) + "\n")
+            return
+
         shutil.copytree(scratch.parent / "media", fixture())
         if args.demo:
             with service(args.qr_file, scratch) as qr:
@@ -276,28 +334,6 @@ def tests(args, size, scratch, evidence, dd):
             return
 
         run(*SIM, "privacy", udid, "grant", "photos", BUNDLE)
-        def suite(name, *selectors):
-            check(name)
-            bundle = Path(results) / (name + ".xcresult")
-            command = [*PROJECT, "-destination", f"platform=iOS Simulator,id={udid}",
-                       "-derivedDataPath", dd, "-resultBundlePath", bundle, "-parallel-testing-enabled", "NO",
-                       *selectors, "test-without-building"]
-            try:
-                run(*command, timeout=720)
-            except GateError:
-                if bundle.exists():
-                    summary = json.loads(run("xcrun", "xcresulttool", "get", "test-results", "summary",
-                                             "--path", bundle))
-                    for failure in summary.get("testFailures", []):
-                        msg = failure.get("failureText", "")
-                        if re.fullmatch(r"[\w\s.'<>,:\-()\"]{1,260}", msg) and "challenge" not in msg:
-                            print(msg, flush=True)
-                raise
-            summary = json.loads(run("xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle))
-            if (summary["passedTests"] < 1 or summary["failedTests"] or summary["skippedTests"]):
-                raise GateError("Missing, failed or skipped tests")
-            print(f"Gate {name} passed {summary['passedTests']} tests", flush=True)
-            return bundle, summary["passedTests"]
 
         native = scratch / "native"
         native.mkdir()
@@ -322,7 +358,8 @@ def tests(args, size, scratch, evidence, dd):
             stage_code(internal, fixture(), "consent-control.json", scripted=True)
             _, revoked = suite("RevocationTests", "-only-testing:WeekendTests/RevocationTests",
                                "-only-testing:WeekendTests/ConsentPairingTests")
-            counts = {"unitTests": units + revoked, "journeyTests": 0}
+            counts = {"unitTests": units + revoked, "journeyTests": 0, "hostedConfigured": args.hosted_configured,
+                      "welcomeTests": welcome}
             if not args.unit_only:
                 large = scratch / "accessibility"
                 large.mkdir()
@@ -374,14 +411,16 @@ def main():
     parser.add_argument("--case", choices=("small", "scale"), default="small")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--unit-only", action="store_true", help="Run native XCTest including the private fixture server")
+    mode.add_argument("--welcome-only", action="store_true", help="Build both app configurations and run only the offline welcome UI test")
     mode.add_argument("--demo", action="store_true", help="Interact with the synthetic fixture in Simulator")
+    parser.add_argument("--hosted-configured", action="store_true", help="Build with the fixed staging origin for offline UI verification only")
     parser.add_argument("--qr-file", type=Path, help="One fresh private loopback pairing, for one simulator")
     args = parser.parse_args()
     if args.demo and args.device == "both":
         args.device = "large"
     if args.demo and not sys.stdin.isatty():
         parser.error("Interactive mode needs a terminal")
-    if args.qr_file and (args.device == "both" or args.unit_only):
+    if args.qr_file and (args.device == "both" or args.unit_only or args.welcome_only):
         parser.error("A one-use QR requires --device compact or --device large and a UI run")
     if HELPER.is_file() and not os.environ.get("BUILD_SCRATCH_ID"):
         os.execv(HELPER, [str(HELPER), "run", "--", sys.executable, *sys.argv])
@@ -398,14 +437,18 @@ def main():
         scratch = Path(directory)
         dd = Path(os.environ.get("BUILD_SCRATCH_XCODE", scratch / "DerivedData"))
         print("Gate preparing synthetic media and Xcode build", flush=True)
-        run(sys.executable, "-m", "fixtures.weekend", scratch / "media", "--case", args.case)
+        if not args.welcome_only:
+            run(sys.executable, "-m", "fixtures.weekend", scratch / "media", "--case", args.case)
         generic = [*PROJECT, "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", dd,
-                   "ARCHS=" + platform.machine()]
+                   "ARCHS=" + platform.machine(), hosted_setting(args.hosted_configured)]
         if args.demo:
             run(*generic, "-configuration", "Debug", "build")
+            check_hosted_plist(dd, "Debug", args.hosted_configured)
         else:
             run(*generic, "-configuration", "Release", "build")
+            check_hosted_plist(dd, "Release", args.hosted_configured)
             run(*generic, "-configuration", "Debug", "build-for-testing")
+            check_hosted_plist(dd, "Debug", args.hosted_configured)
         for size in ("compact", "large") if args.device == "both" else (args.device,):
             tests(args, size, scratch / size, args.evidence_dir / size, dd)
     print("Demo closed" if args.demo else "Gate passed", flush=True)

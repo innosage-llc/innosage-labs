@@ -50,26 +50,39 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(item.isHittable)
     }
 
-    func testHostedWelcomeConfiguration() throws {
+    func testHostedWelcomeConfigured() throws {
+        continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let hosted = app.buttons["hostedWelcome"]
         reveal(hosted)
-        if hosted.isEnabled {
-            hosted.tap()
-            let field = app.secureTextFields["inviteCode"]
-            XCTAssertTrue(field.waitForExistence(timeout: 8))
-            XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
-            field.tap()
-            field.typeText("short")
-            XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
-            field.typeText(String(repeating: "a", count: 38))
-            XCTAssertTrue(app.buttons["claimInvite"].isEnabled)
-            // Never transmit an invite in this UI-only configuration test.
-            app.buttons["Close"].tap()
-        } else {
-            XCTAssertTrue(app.staticTexts["Private beta is not configured in this build."].exists)
-        }
+        XCTAssertTrue(hosted.isEnabled)
+        hosted.tap()
+        let field = app.secureTextFields["inviteCode"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
+        field.tap()
+        field.typeText(String(repeating: "a", count: 42))
+        XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
+        field.typeText("a")
+        XCTAssertTrue(app.buttons["claimInvite"].isEnabled)
+        field.typeText("a")
+        XCTAssertFalse(app.buttons["claimInvite"].isEnabled)
+        // Never transmit an invite in this UI-only configuration test.
+        app.buttons["Close"].tap()
+        reveal(app.buttons["scan"])
+        XCTAssertTrue(app.buttons["scan"].isEnabled)
+    }
+
+    func testHostedWelcomeUnconfigured() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let hosted = app.buttons["hostedWelcome"]
+        reveal(hosted)
+        XCTAssertFalse(hosted.isEnabled)
+        XCTAssertTrue(app.staticTexts["Private beta is not configured in this build."].exists)
+        XCTAssertFalse(app.buttons["claimInvite"].exists)
         reveal(app.buttons["scan"])
         XCTAssertTrue(app.buttons["scan"].isEnabled)
     }

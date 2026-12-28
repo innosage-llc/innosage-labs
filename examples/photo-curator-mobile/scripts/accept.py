@@ -184,15 +184,26 @@ def compare_phone(receipt, expected):
 
 def native(out):
     results = {}
+    # The no-host build must remain safe, independently of the configured beta build.
+    run(*PYTHON, "ios/verify.py", "--device", "compact", "--welcome-only",
+        "--evidence-dir", out / "ios-unconfigured", "--private-results", out.with_name(out.name + "-private"),
+        timeout=1550)
+    blank = json.loads((out / "ios-unconfigured/compact/tests.json").read_text())
+    check(blank.get("hostedConfigured") is False
+          and blank == {"unitTests": 0, "journeyTests": 0, "hostedConfigured": False, "welcomeTests": 1},
+          "unconfigured iOS welcome proof incomplete")
+    results["unconfiguredWelcome"] = blank
     for device, case, expected in (("compact", "small", 11), ("large", "scale", 110)):
         print(f"Running iPhone {device} with {expected} items", flush=True)
-        run(*PYTHON, "ios/verify.py", "--device", device, "--case", case,
+        run(*PYTHON, "ios/verify.py", "--device", device, "--case", case, "--hosted-configured",
             "--evidence-dir", out / "ios", "--private-results", out.with_name(out.name + "-private"),
             timeout=1550)
         folder = out / "ios" / device
         counts = json.loads((folder / "tests.json").read_text())
         receipt = json.loads((folder / "receipt.json").read_text())
-        check(counts["unitTests"] > 0 and counts["journeyTests"] > 0, "empty iOS suite")
+        check(counts.get("unitTests", 0) > 0 and counts.get("journeyTests") == 5
+              and counts.get("hostedConfigured") is True and counts.get("welcomeTests") == 1,
+              "configured iOS suite incomplete")
         results[device] = dict(counts, transfer=receipt, comparison=compare_phone(receipt, expected))
     return results
 
