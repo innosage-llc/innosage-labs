@@ -60,49 +60,89 @@ def captured(receipt, pending, history):
     return text, at, scheduled
 
 
-def confirmed(receipt, pending, history, output, now):
-    """The 60-second window qualifies a receipt. It cannot hide a visible duplicate."""
+def receipt_id(m, receipt, start, now, captured_at, expected):
+    """Validate one row independently. The final Slack timestamp identifies the DM."""
+    require(isinstance(m, dict) and type(m.get("at")) is int, "bad_message")
+    if not (m.get("app") is True and m.get("author") == receipt["app"]):
+        return None
+    require(isinstance(m.get("ref"), str) and isinstance(m.get("text"), str), "bad_message")
+    ref = m["ref"].split(":")
+    require(len(ref) == 5 and ":".join(ref[:3]) == receipt["place"]
+            and (not ref[3] or re.fullmatch(r"[0-9]{10}\.[0-9]{6}", ref[3]))
+            and re.fullmatch(r"[0-9]{10}\.[0-9]{6}", ref[4]), "bad_message_ref")
+    if ref[3] not in ("", ref[4]) or any(
+            m.get(field) not in (None, "", ref[4]) for field in ("threadTs", "thread_ts")):
+        return None
+    at = m["at"]
+    stamp = int(ref[4].replace(".", "")) // 1000
+    require(abs(stamp - at) <= 1 and at <= now * 1000 + 999, "bad_message_time")
+    if at < start:
+        return None
+    message = re.sub(r"<(https://x\.com/\w+/status/\d+)>", r"\1", m["text"])
+    if message not in expected:
+        require(not captured_at <= at <= captured_at + 60_000, "receipt_conflict")
+        return None
+    return ref[4]
+
+
+def confirmed(receipt, pending, history, output, now, save=None):
+    """Record positive evidence before deciding whether the whole read proves delivery."""
     text, captured_at, scheduled = captured(receipt, pending, history)
     start = slot(pending["at"]) * 900_000
-    dm, app = receipt["place"], receipt["app"]
-    messages = evidence_page(output, "messages", "at", start)
-    target = output["result"].get("target", {"ref": dm})
-    require(isinstance(target, dict) and target.get("ref") == dm and app, "wrong_destination")
-    # Only the observed Markdown conversion and plain Slack link wrapping.
-    slack_text = re.sub(r"\*\*([^*\n]+)\*\*", r"*\1*", text)
-    matches = []
-    for m in messages:
-        if not (m.get("app") is True and m.get("author") == app):
-            continue
-        at = m["at"]
-        require(isinstance(m.get("ref"), str) and isinstance(m.get("text"), str), "bad_message")
-        ref = m["ref"].split(":")
-        require(len(ref) == 5 and ":".join(ref[:3]) == dm
-                and (not ref[3] or re.fullmatch(r"[0-9]{10}\.[0-9]{6}", ref[3]))
-                and re.fullmatch(r"[0-9]{10}\.[0-9]{6}", ref[4]), "bad_message_ref")
-        if ref[3] not in ("", ref[4]) or any(
-                m.get(field) not in (None, "", ref[4]) for field in ("threadTs", "thread_ts")):
-            continue
-        stamp = int(ref[4].replace(".", "")) // 1000
-        require(abs(stamp - at) <= 1 and at <= now * 1000 + 999, "bad_message_time")
-        if at < start:
-            continue
-        message = re.sub(r"<(https://x\.com/\w+/status/\d+)>", r"\1", m["text"])
-        timely = captured_at <= at <= captured_at + 60_000
-        if message not in (text, slack_text):
-            require(not timely, "receipt_conflict")
-            continue
-        # Identical quiet text belongs to a later slot only with independent
-        # scheduled final-output evidence. Never infer that from the clock.
-        other = at // 900_000 * 900_000
-        if not timely and other > start and pending["report"]["status"] == "unchanged":
-            final, then, _ = occurrence(receipt, history["result"]["runs"], other)
+    require(not pending.get("duplicate"), "duplicate_receipt")
+    result = output.get("result") if isinstance(output, dict) else None
+    rows = result.get("messages") if isinstance(result, dict) else None
+    require(isinstance(rows, list), "missing_history")
+    expected = (text, re.sub(r"\*\*([^*\n]+)\*\*", r"*\1*", text))
+    known = dict(pending.get("receipt_ids", {}))
+    conflict = pending.get("receipt_conflict", False)
+    visible, error = set(), None
+    for m in rows:
+        try:
+            stamp = receipt_id(m, receipt, start, now, captured_at, expected)
+        except Stop as exc:
+            error = exc.reason
+            conflict |= error == "receipt_conflict"
+            continue  # A bad neighbor cannot hide another valid copy.
+        if stamp:
+            if stamp in visible or known.setdefault(stamp, m["at"]) != m["at"]:
+                error = "receipt_conflict"
+            visible.add(stamp)
+
+    # One timestamp per occurrence. Only independent quiet captures can
+    # explain matching text in later slots. A repeated read keeps the same ID.
+    slots = {}
+    duplicate = False
+    for at in known.values():
+        when = start
+        if pending["report"]["status"] == "unchanged" and at > captured_at + 60_000:
+            when = at // 900_000 * 900_000
+        if when in slots:
+            duplicate = True
+        slots[when] = at
+    if save and (conflict or duplicate or known != pending.get("receipt_ids", {})):
+        # Six rows is the entire read budget. A seventh distinct ID makes
+        # complete evidence impossible. Retain the hold without growing state.
+        pending["receipt_ids"] = dict(list(known.items())[:7])
+        pending["receipt_conflict"] = conflict
+        pending["duplicate"] = duplicate
+        save()
+    require(not duplicate, "duplicate_receipt")
+    require(not conflict, "receipt_conflict")
+    evidence_page(output, "messages", "at", start)
+    target = result.get("target", {"ref": receipt["place"]})
+    require(isinstance(target, dict) and target.get("ref") == receipt["place"]
+            and receipt["app"], "wrong_destination")
+    if error:
+        raise Stop(error)
+    require(visible == known.keys(), "receipt_page_incomplete")
+    for when, at in slots.items():
+        if when != start:
+            final, then, _ = occurrence(receipt, history["result"]["runs"], when)
             require(final == text and then <= at <= then + 60_000, "receipt_conflict")
-            continue
-        matches.append(at)
-    require(len(matches) <= 1, "duplicate_receipt")
-    require(matches and captured_at <= matches[0] <= captured_at + 60_000, "awaiting_receipt")
-    return matches[0] - scheduled
+    require(start in slots and captured_at <= slots[start] <= captured_at + 60_000,
+            "awaiting_receipt")
+    return slots[start] - scheduled
 
 
 def orca_json(args):
@@ -133,15 +173,8 @@ def readback(c, state, save, now):
     history = orca_json(["automations", "runs", "--id", receipt["automation"]])
     captured(receipt, pending, history)  # Never read the DM for a missing or failed run.
     output = orca_json(["slack", "read", receipt["place"]])
-    try:
-        elapsed = confirmed(receipt, pending, history, output, now)
-    except Stop as exc:
-        if exc.reason == "duplicate_receipt":
-            pending["duplicate"] = True  # A later shorter page cannot erase a known duplicate.
-            save()
-        raise
-    row(state, pending["at"])["delivery_ms"] = elapsed
-    settle(state, save, pending["key"], True)
+    elapsed = confirmed(receipt, pending, history, output, now, save)
+    settle(state, save, pending["key"], True, delivery_ms=elapsed)
 
 
 def timeout(*_):
@@ -234,6 +267,9 @@ def main():
                 records = state["days"].get(latest, {})
                 print(compact({"key": p["key"] if p else None, "claimed": bool(p and p["claimed"]),
                                "duplicate": bool(p and p.get("duplicate")),
+                               "receipt_hold": bool(p and (p.get("receipt_ids") or p.get("duplicate")
+                                                           or p.get("receipt_conflict"))),
+                               "receipt_conflict": bool(p and p.get("receipt_conflict")),
                                "retry_at": state["retry_at"], "frozen": state["frozen"],
                                "deferred": list(state.get("deferred", {})),
                                "latest": records.get(max(records, default=None, key=int))}))

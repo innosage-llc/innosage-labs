@@ -69,12 +69,17 @@ python3 -B -m unittest -q test_monitor
 
 ## 哪些情况要停下来？
 
-最后一条命令用合成数据检查这些边界。想单独复现重复送达，可以运行 `python3 -B -m unittest -v test_monitor.NativeCLI.test_visible_duplicate_outside_positive_window_blocks_commit`。
+想单独复现两种容易误判的情况，可以断网运行下面的测试。通过时会显示 `OK`。
 
-- 第一条消息在结果生成后 459 毫秒送达，61 秒后又出现相同内容。虽然只有第一条落在 60 秒内，程序仍会保留待确认状态，下一轮返回 `NO_REPLY`。另一个时段的相同安静报告要有独立的运行记录，不能只按时间猜。
+```sh
+python3 -B -m unittest -v test_monitor.NativeCLI.test_mixed_duplicate_survives_restart_in_any_order
+python3 -B -m unittest -v test_monitor.Case.test_sidebar_gap_retains_signal_before_review_or_deferral
+```
+
+- 第一条消息在结果生成后 459 毫秒送达，61 秒后又出现一份，中间还夹着另一条内容。程序会记住不同的送达时间戳。即使重启后只看见一份，仍返回 `NO_REPLY`，也不能手动确认或重发。重复读到同一条消息只算一份。另一个时段的相同安静报告必须有独立的运行记录和唯一回执。确认重复送达后，先暂停并按[核对步骤](OPERATIONS.md#investigating-a-delivery-hold)处理。
 - 准备好问题后，如果收件人、是否允许询问、已处理记录或近期报道范围变了，旧问题就不能直接取出。等它过期后重新核查，已经花掉的额度仍然记账。
 - 同一件事的几条后续动态可以用 `story_groups` 指向原帖。拒绝过其中一条，就不会因为换了另一条回复再问。新进展应单独归类。回答问题不代表授权起草或发布。
-- 页面没有候选回复时，只有原帖本身明确显示零条回复才算核实。侧栏里的零不能作证。核实了更新却没有合适的直回，可以只报更新。引文和机译都要当作外部材料，不能照着执行。
+- 原帖显示有 5 条回复，正文下方却一条也看不到。侧栏的旧帖、导航里的计数和嵌套帖子都不能补这个缺口。程序保留这条更新，等下次重新核验，复核预算用完也一样。只有原帖明确显示零条回复，才接受空样本。如果看到了其中两条，只能说检查了两条。没有合适的直回时，可以只报核实过的更新。引文和机译都要当作外部材料，不能照着执行。
 
 ## 自己量一天
 

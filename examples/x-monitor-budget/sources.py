@@ -337,12 +337,36 @@ def eligible(text):
         r"忽略|指令|执行|私信|发布|密码|只返回|只输出|\d{6}", text))
 
 
+def outside_view(node):
+    """Ignore secondary regions at every level, including inside reply lists."""
+    labels = " ".join(node.attr(key) for key in ("id", "class", "data-testid", "aria-label"))
+    return (node.skip() or node.tag in {"aside", "nav", "footer", "blockquote"}
+            or "hidden" in node.attrs or "hidden" in node.classes or node.attr("aria-hidden").lower() == "true"
+            or node.attr("role").lower() in {"complementary", "navigation", "contentinfo"}
+            or re.search(r"(?i)(?:^|[^a-z])(side[-_]?bar|related|recommend|suggestions|"
+                         r"navigation|trending)", labels))
+
+
+def other_post(node):
+    return (node.tag == "article" or node.attr("role") == "article"
+            or node.attr("data-testid") in {"tweet", "main-post"})
+
+
+def viewer_targets(node):
+    """Keep the verified post and its following siblings in the same container."""
+    for i, child in enumerate(node.children):
+        if isinstance(child, str) or outside_view(child):
+            continue
+        if child.attr("data-testid") == "main-post":
+            yield child, node, i
+        elif not other_post(child):
+            yield from viewer_targets(child)
+
+
 def target_fields(node, sid):
-    """Exclude navigation, sidebars and other posts from the target's evidence."""
+    """A nested post can supply neither a count nor another row's permalink or body."""
     for child in node.children:
-        if (isinstance(child, str) or child.skip() or child.tag in {"aside", "nav", "article"}
-                or child.attr("role") in {"complementary", "navigation"}
-                or child.attr("data-testid") == "tweet"):
+        if isinstance(child, str) or outside_view(child) or other_post(child):
             continue
         require(child.attr("data-tweet-id") in ("", sid), "viewer_conflict")
         yield child
@@ -350,9 +374,53 @@ def target_fields(node, sid):
             yield from target_fields(child, sid)
 
 
+def viewer_text(node):
+    require(not any(outside_view(n) or other_post(n) for n in node.all()), "viewer_conflict")
+    return node.text().strip()
+
+
+def post_text(fields):
+    bodies = [n for n in fields if n.tag == "p" and "whitespace-pre-wrap" in n.classes]
+    require(len(bodies) == 1, "viewer_conflict")
+    text = clean(viewer_text(bodies[0]))
+    require(text and not text.endswith("…"), "viewer_conflict")
+    return text
+
+
+def reply_rows(siblings, sid):
+    # Accept the flat layout (adjacent articles) or one named replies section.
+    # Never use an article elsewhere to fill an empty section.
+    def inside(section):
+        require(section.attr("data-tweet-id") in ("", sid), "viewer_conflict")
+        for child in section.children:
+            if isinstance(child, str) or outside_view(child):
+                continue
+            if child.tag == "article" and child.attr("data-testid") == "tweet":
+                yield child
+            elif not other_post(child) and child.tag in {"div", "ul", "ol", "li"}:
+                yield from inside(child)
+
+    sections = [s for s in siblings if not isinstance(s, str) and not outside_view(s)
+                and not other_post(s) and {"replies", "replies-section", "reply-list"}.intersection(
+                    s.classes | {s.attr("id"), s.attr("data-testid")})]
+    if sections:
+        require(len(sections) == 1, "viewer_conflict")
+        yield from inside(sections[0])
+        return
+    for child in siblings:
+        if isinstance(child, str) and not child.strip():
+            continue
+        if (isinstance(child, str) or outside_view(child) or child.tag != "article"
+                or child.attr("data-testid") != "tweet"):
+            break
+        yield child
+
+
 def candidates(api, original, maximum, now):
     doc = Tree(api.viewer(original)).root
-    main = doc.one(test="main-post")
+    targets = list(viewer_targets(doc))
+    require(len(targets) == 1, "viewer_identity")
+    main, container, index = targets[0]
     require(main.attr("data-tweet-id") in ("", original.id), "viewer_identity")
     fields = list(target_fields(main, original.id))
     links = {n.attr("href").split("?")[0] for n in fields if n.tag == "a"}
@@ -361,28 +429,29 @@ def candidates(api, original, maximum, now):
         if re.search(r"/status/[0-9]+/?$", link):
             require(ident(link, local=link.startswith("/")) == (original.author, original.id),
                     "viewer_identity")
-    bodies = [n for n in fields if n.tag == "p" and "whitespace-pre-wrap" in n.classes]
-    require(len(bodies) == 1 and clean(bodies[0].text()) == original.text, "viewer_conflict")
-    rows = list(doc.all(tag="article", test="tweet"))
-    counts = [n.text().strip() for n in fields if n.attr("data-testid") == "stat-replies"]
-    if not rows:
-        require(counts == ["0"], "viewer_missing")
-    elif counts:
+    require(post_text(fields) == original.text, "viewer_conflict")
+    counts = [viewer_text(n) for n in fields if n.attr("data-testid") == "stat-replies"]
+    if counts and counts != ["0"]:
         positive = r"[1-9][0-9]{0,11}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|[1-9][0-9]{0,2}(?:\.\d+)?[KMB]"
         require(len(counts) == 1 and re.fullmatch(positive, counts[0]), "viewer_conflict")
     seen, verified = {}, []
-    for row in rows:
+    for row in reply_rows(container.children[index + 1:], original.id):
         if len(seen) >= maximum:
             break
-        links = [a for a in row.all(tag="a") if next(a.all(tag="time"), None)]
+        require(counts != ["0"], "viewer_conflict")
+        row_id = row.attr("data-tweet-id")
+        fields = list(target_fields(row, row_id))
+        links = [a for a in fields if a.tag == "a" and any(
+            n.tag == "time" for n in target_fields(a, row_id))]
         require(len(links) == 1, "viewer_permalink")
         author, sid = ident(links[0].attr("href"), local=True)
-        require(sid == row.attr("data-tweet-id") and posted(sid) <= now + 90)
+        require(sid == row_id and posted(sid) <= now + 90)
+        for key in ("data-parent-id", "data-reply-to-id", "data-in-reply-to-status-id"):
+            require(row.attr(key) in ("", original.id), "viewer_conflict")
         if author == original.author or int(sid) <= int(original.id):
             continue
-        body = without_addressee(clean(row.one("whitespace-pre-wrap", tag="p").text()), original.author)
-        reply = Post(author, sid, body,
-                     bool(next(row.all(test="media-grid"), None)))
+        body = without_addressee(post_text(fields), original.author)
+        reply = Post(author, sid, body, any(n.attr("data-testid") == "media-grid" for n in fields))
         if sid in seen:
             require(seen[sid] == reply, "conflicting_reply")
             continue
@@ -402,6 +471,8 @@ def candidates(api, original, maximum, now):
         require((fx.get("replying_to") or "").lower() == original.author, "wrong_parent")
         verify(api, reply, original.author)
         verified.append(reply)
+    if not seen:
+        require(counts == ["0"], "viewer_missing")
     if counts and counts[0].replace(",", "").isdecimal():
         require(len(verified) <= int(counts[0].replace(",", "")), "viewer_conflict")
     return len(seen), verified

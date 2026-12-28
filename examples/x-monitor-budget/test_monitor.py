@@ -2,6 +2,7 @@
 import contextlib
 from email.utils import formatdate
 import io
+from itertools import permutations
 import json
 from pathlib import Path
 import ssl
@@ -15,7 +16,7 @@ from native_review import Native, codex_review, decoded
 from sources import Public
 from decisions import Adapter, level
 from engine import Ledger, check_config, day, initial, locked, prepare, row, settle, take
-from sample import START, Fixture, Mock, config, demo_review, embed, item, post, timeline
+from sample import START, Fixture, Mock, article, config, demo_review, embed, item, post, timeline
 from sources import Stop, candidates, page, request, retry_after, verify, window
 import study
 
@@ -99,6 +100,126 @@ class NativeCLI(unittest.TestCase):
         self.assertEqual(self.invoke("native", evidence=[runs(r), messages(m)]), (2, "NO_REPLY"))
         self.assertEqual(self.saved()["pending"]["key"], pending["key"])
         self.assertEqual(self.invoke("settle", pending["key"], "--confirmed-failed"), (2, ""))
+
+    def assert_held(self, before):
+        key = before["pending"]["key"]
+        for flag in ("--delivered", "--confirmed-failed"):
+            self.assertEqual(self.invoke("settle", key, flag), (2, ""))
+        self.assertEqual(self.invoke("take"), (2, ""))
+        self.assertEqual(self.invoke("check", "--native"), (2, ""))
+        after = self.saved()
+        self.assertTrue(after["pending"]["claimed"])
+        self.assertEqual(after["pending"]["key"], key)
+        for field in ("windows", "asked", "covered_until", "last", "observed", "deferred"):
+            self.assertEqual(after.get(field), before.get(field))
+
+    def test_mixed_duplicate_survives_restart_in_any_order(self):
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        before, at = self.saved(), self.now
+        r, m = evidence(text, at)
+        wrapped = dict(m, text=text.replace(self.p.link, "<" + self.p.link + ">"))
+        second = delayed(m, 61_000)
+        conflict = dict(delayed(m, 9541), text="different result")
+        cases = [messages(*rows) for rows in permutations([wrapped, second, conflict])]
+        cases += [messages(second, *[dict(m, app=False)] * 4, m),
+                  messages(None, m, second), messages(dict(m, ref="bad"), second, m),
+                  messages(m, dict(m, at=m["at"]+100), second),
+                  {"result": {"messages": [m, second], "truncated": True}},
+                  messages(m, dict(m, ref=m["ref"][:-1]+"3"))]  # Distinct within one ms.
+        for i, page in enumerate(cases):
+            with self.subTest(index=i):
+                (self.state / "state.json").write_text(json.dumps(before))
+                self.now = at + 900
+                self.assertEqual(self.invoke("native", evidence=[runs(r), page]), (2, "NO_REPLY"))
+                self.assertTrue(json.loads(self.invoke("status")[1])["duplicate"])
+                self.assert_held(before)
+                for shorter in (messages(m), messages(), messages(second, m)):
+                    self.now += 900
+                    self.assertEqual(self.invoke("native", evidence=[runs(r), shorter]), (2, "NO_REPLY"))
+                    self.assert_held(before)
+                self.assertEqual(row(self.saved(), at)["spent"], row(before, at)["spent"])
+
+    def test_split_reads_retain_distinct_ids_and_allow_one_repeated_receipt(self):
+        rc, text = self.invoke("native")
+        self.assertEqual(rc, 0)
+        before, at = self.saved(), self.now
+        r, m = evidence(text, at)
+        stamp = m["ref"].split(":")[-1]
+        same = dict(m, ref=f'{DEST["place"]}:{stamp}:{stamp}')
+        late = delayed(m, 61_000)
+        for first, last in ((m, late), (late, m), (m, same)):
+            with self.subTest(first=first["at"], last=last["at"]):
+                (self.state / "state.json").write_text(json.dumps(before))
+                self.now = at + 900
+                for page in ({"result": {"messages": [first], "hasMore": True}},
+                             messages(first, first), messages(), TimeoutError()):
+                    self.assertEqual(self.invoke("native", evidence=[runs(r), page]), (2, "NO_REPLY"))
+                    self.assertFalse(json.loads(self.invoke("status")[1])["duplicate"])
+                    self.assert_held(before)
+                    self.now += 900
+                rc, result = self.invoke("native", evidence=[runs(r), messages(last)])
+                if last is same:
+                    self.assertEqual(rc, 0)
+                    self.assertIn("无新动态", result)
+                    self.assertEqual(self.saved()["last"]["key"], before["pending"]["key"])
+                else:
+                    self.assertEqual((rc, result), (2, "NO_REPLY"))
+                    self.assertTrue(self.saved()["pending"]["duplicate"])
+                    self.assert_held(before)
+
+    def test_conflicting_app_output_survives_a_shorter_clean_read(self):
+        _, text = self.invoke("native")
+        before = self.saved()
+        r, m = evidence(text, self.now)
+        conflict = dict(delayed(m, 1000), text="different result")
+        for page in (messages(m, conflict, None), messages(m), messages(delayed(m, 61_000))):
+            self.now += 900
+            self.assertEqual(self.invoke("native", evidence=[runs(r), page]), (2, "NO_REPLY"))
+            self.assert_held(before)
+        self.assertTrue(self.saved()["pending"]["duplicate"])
+
+    def test_each_later_quiet_capture_can_explain_only_one_receipt(self):
+        _, first = self.invoke("native")
+        r, m = evidence(first, self.now)
+        self.now += 900
+        rc, text = self.invoke("native", evidence=[runs(r), messages(m)])
+        self.assertEqual(rc, 0)
+        self.assertIn("无新动态", text)
+        before, at = self.saved(), self.now
+        r, m = evidence(text, at)
+        later, other = evidence(text, at + 900)
+        third, extra = evidence(text, at + 1800)
+        self.now += 2700
+        history = runs(third, later, r)
+        for records, page, duplicate in ((history, messages(m, other, delayed(other, 200)), True),
+                                         (runs(r), messages(other, m), False)):
+            (self.state / "state.json").write_text(json.dumps(before))
+            self.assertEqual(self.invoke("native", evidence=[records, page]), (2, "NO_REPLY"))
+            self.assert_held(before)
+            self.now += 900
+            self.assertEqual(self.invoke("native", evidence=[history, messages(m)]), (2, "NO_REPLY"))
+            self.assert_held(before)
+            self.now += 900
+            rc, _ = self.invoke("native", evidence=[history, messages(extra, other, m)])
+            if duplicate:
+                self.assertEqual(rc, 2)
+                self.assertTrue(self.saved()["pending"]["duplicate"])
+                self.assert_held(before)
+            else:
+                self.assertEqual(rc, 0)
+                self.assertEqual(self.saved()["last"]["key"], before["pending"]["key"])
+
+    def test_timeout_without_receipt_allows_supervised_recovery(self):
+        _, text = self.invoke("native")
+        p = self.saved()["pending"]
+        r, _ = evidence(text, self.now)
+        self.now += 900
+        self.assertEqual(self.invoke("native", evidence=[runs(r), TimeoutError()]), (2, "NO_REPLY"))
+        self.assertEqual(self.invoke("settle", p["key"], "--confirmed-failed")[0], 0)
+        self.assertEqual(self.saved()["windows"], {})
+        self.now += 900
+        self.assertIn("采用", self.invoke("native")[1])
 
     def test_prepared_consent_and_destination_must_still_match(self):
         rc, out = self.invoke("check", "--native")
@@ -190,6 +311,23 @@ class NativeCLI(unittest.TestCase):
         self.assertIn("此前已处理", text)
         self.assertNotIn("采用", text)
         self.assertEqual(row(self.saved(), self.now)["spent"]["calls"], 0)
+
+    def test_unclaimed_question_from_older_reply_rules_cannot_escape(self):
+        self.assertEqual(self.invoke("check", "--native")[0], 0)
+        with locked(self.state) as (s, save):
+            self.assertIn("采用", s["pending"]["message"])
+            s["pending"]["context"] = monitor.fingerprint(
+                monitor.compact([self.c, s["asked"], s["covered_until"]]))
+            save()
+        self.assertEqual(self.invoke("take"), (2, ""))
+        self.assertEqual(self.invoke("check", "--native"), (2, ""))
+        self.assertEqual(self.invoke("native"), (2, "NO_REPLY"))
+        self.assertFalse(self.saved()["pending"]["claimed"])
+        self.now += 900
+        self.api.replies = []
+        self.assertEqual(self.invoke("native"), (2, "NO_REPLY"))
+        self.assertIsNone(self.saved()["pending"])
+        self.assertEqual(row(self.saved(), self.now - 900)["spent"]["astra"], 1)
 
     def test_missing_final_history_and_timeout_never_replace_claim(self):
         rc, text = self.invoke("native")
@@ -446,6 +584,102 @@ class Case(unittest.TestCase):
                     candidates(self.api, p, 2, START+2700)
             else:
                 self.assertEqual(len(candidates(self.api, p, 2, START+2700)[1]), 2)
+
+    def test_no_scoped_sample_cannot_be_supplied_by_another_region(self):
+        self.base()
+        p = self.signal()
+        target = self.api.viewer(p).split("<article")[0]
+        older = article(self.api.posts[B][0])
+        newer = article(self.api.replies[0])
+        zero = '<span data-testid="stat-replies">0</span>'
+        same_author = article(post(A, "Another update", 2240))
+        panels = ("aside", "nav", 'section role="navigation"', 'div role="complementary"',
+                  'div class="sidebar"', 'section data-testid="related-posts"', 'div hidden',
+                  'div aria-hidden="true"', 'section class="recommendations"', "footer", "article",
+                  'div role="article"', 'div data-testid="sidebarColumn"')
+        invalid = [older, same_author, older.replace("</article>", newer + "</article>"),
+                   '<div data-testid="tweet">' + newer + '</div>',
+                   newer.replace(self.api.replies[0].text, ""),
+                   newer.replace(self.api.replies[0].text, "Incomplete…"),
+                   newer.replace("<article ", f'<article data-parent-id="{self.api.posts[B][0].id}" '),
+                   f'<section id="replies" data-tweet-id="{self.api.posts[B][0].id}">{newer}</section>']
+        for tag in panels:
+            for card in (older, newer):
+                panel = f"<{tag}>{zero}{card}</{tag.split()[0]}>"
+                invalid.extend((panel, f'<section class="replies">{panel}</section>'))
+        with patch.object(self.api, "fx", wraps=self.api.fx) as fx:
+            for count in ("", '<span data-testid="stat-replies">5</span>'):
+                head = target.replace("</div>", count + "</div>")
+                cases = [head + snippet for snippet in invalid] + [
+                    "<html>" + newer + head[6:],
+                    "<html><main>" + head[6:] + "</main>" + newer,
+                    head.replace("</div>", newer + "</div>"),
+                    f'<html><aside>{head[6:]}{newer}</aside>',
+                    f'{head}<div class="replies">{newer}</div><div class="replies"></div>',
+                    head + '<section id="replies"></section>' + newer,
+                    head + '<section id="replies"><aside>' + newer + '</aside></section>']
+                for i, html in enumerate(cases):
+                    with self.subTest(count=bool(count), variant=i), \
+                            patch.object(self.api, "viewer", return_value=html + "</html>"):
+                        with self.assertRaises(Stop):
+                            candidates(self.api, p, 3, self.now)
+            fx.assert_not_called()
+
+    def test_scoped_partial_sample_and_zero_keep_verified_original(self):
+        self.base()
+        p = self.signal()
+        target = self.api.viewer(p).split("<article")[0]
+        a, b = map(article, self.api.replies)
+        sidebar = f'<aside><span data-testid="stat-replies">0</span>{b}</aside>'
+
+        def show(n, body):
+            head = target.replace("</div>", f'<span data-testid="stat-replies">{n}</span></div>')
+            page = f'{head}<section data-testid="replies"><div>{body}</div></section>{sidebar}</html>'
+            self.api.viewer = lambda _: page
+
+        show(5, a.replace("</article>", b + "</article>"))
+        self.assertEqual(candidates(self.api, p, 3, self.now), (1, self.api.replies[:1]))
+        show(5, a.replace("<article ", '<article class="overflow-hidden" ') + b)
+        self.assertEqual(candidates(self.api, p, 1, self.now), (1, self.api.replies[:1]))
+        show(1, a + b)
+        with self.assertRaisesRegex(Stop, "viewer_conflict"):
+            candidates(self.api, p, 3, self.now)
+        show(0, a)
+        with self.assertRaises(Stop):
+            candidates(self.api, p, 3, self.now)
+        show(0, "")
+        event = self.native()["events"][0]
+        self.assertEqual((event["kind"], event["checked"], event["direct"]), ("rollout", 0, 0))
+        self.assertNotIn("采用", self.send())
+
+    def test_sidebar_gap_retains_signal_before_review_or_deferral(self):
+        self.base()
+        p = self.signal()
+        self.api.replies = []
+        zero = '<span data-testid="stat-replies">0</span>'
+        target = self.api.viewer(p).replace("</div>", zero + "</div>")
+        hidden = f'<aside>{zero}{article(self.api.posts[B][0])}</aside>'
+        bad = target.replace(">0<", ">5<").replace("</html>", hidden + "</html>")
+        old = self.s["windows"]
+        review = Stub(side_effect=self.review)
+        for limit in (64000, 300):
+            self.c["per_day"]["input"] = limit
+            with patch.object(self.api, "viewer", return_value=bad), self.assertRaises(Stop):
+                self.native(review)
+            self.assertTrue(row(self.s, self.now)["gap"])
+            self.assertIn(p.id, self.s["observed"][A])
+            self.assertEqual(self.s["windows"], old)
+            self.assertIsNone(self.s["pending"])
+            self.assertFalse(self.s.get("deferred"))
+            self.assertEqual(row(self.s, self.now)["spent"]["astra"], 0)
+            review.assert_not_called()
+            self.now += 900
+        self.c["per_day"]["input"] = 64000
+        with patch.object(self.api, "viewer", return_value=target):
+            self.assertEqual(self.native(review)["status"], "update")
+        self.assertNotIn("采用", self.send())
+        self.assertIn(p.id, self.s["windows"][A]["seen"])
+        self.assertEqual(review.call_count, 1)
 
     def test_reply_conflicts_and_nested(self):
         p = self.signal()
@@ -1025,6 +1259,7 @@ class Case(unittest.TestCase):
             self.send()
             self.now += 900
             self.signal(seconds=3100)
+            self.api.replies = [post("reader_c", "Is it live now?", 3120)]
             self.assertEqual(self.native(run)["status"], "deferred")
             self.assertEqual(run.call_count, 1)
 

@@ -190,9 +190,8 @@ def destination(c):
 
 
 def context(c, state):
-    # Bind configuration and prior decisions before a result can be reused.
-    # Computed groups are never written back as new human decisions.
-    return fingerprint(compact([c, state["asked"], state["covered_until"]]))
+    # Never release unclaimed questions prepared under earlier evidence rules.
+    return fingerprint(compact(["scoped-replies-v1", c, state["asked"], state["covered_until"]]))
 
 
 def validate_ready(c, state):
@@ -368,14 +367,19 @@ def take(state, save, now, c=None):
     return pending["message"]
 
 
-def settle(state, save, key, delivered):
+def settle(state, save, key, delivered, *, delivery_ms=None):
     if delivered and key and state["last"] and state["last"]["key"] == key:
         return
     p = state["pending"]
     require(p and p["key"] == key and p["claimed"], "wrong_receipt")
     require(not p.get("duplicate"), "duplicate_receipt")
+    require(not p.get("receipt_conflict"), "receipt_conflict")
+    # A partially observed delivery requires a full automatic reconciliation.
+    require(not p.get("receipt_ids") or (delivered and delivery_ms is not None), "receipt_unresolved")
     record = row(state, p["at"])
     if delivered:
+        if delivery_ms is not None:
+            record["delivery_ms"] = delivery_ms
         covered = dict(state["covered_until"])
         for topic, until in p["covered_until"].items():
             covered[topic] = max(covered.get(topic, 0), until)
