@@ -39,7 +39,7 @@ bash scripts/accept.sh --evidence "$HOME/PhotoCuratorChecks/$(uuidgen)"
   other than `local automation passed`. A partial `--core-only` run is for
   development. It omits the native app and v2.1 regression gate.
 - Read `summary.json`, the five comparison JSON files, `desktop-health.json`
-  and each `ios/<size>/` receipt, test count and twelve walkthrough captures.
+  and each `ios/<size>/` receipt, test count and eighteen walkthrough captures. Check both the replay journey and the separate scripted AI decline, including disabled start, cancellation and revocation.
   Compare the revision with `git rev-parse HEAD`. Private Xcode result
   bundles stay in a separate sibling directory ending in `-private`. Keep
   them local. Review captures before sharing any evidence.
@@ -154,6 +154,24 @@ winner on the reversed pair. Native XCTest runs its own pinned HTTPS
 comparison across decline, relaunch and approval in both orders. It uses the
 iOS encoder and these same offline responses. Neither establishes live agent
 behavior. See the [reviewer guide](backend/REVIEWER.md#what-a-citation-establishes).
+
+On each disposable simulator the control services use loopback and synthetic
+samples. Check fresh and saved connections to an old host with only v1 limits.
+The matching HTTPS suite sends legacy commands to a current Mac.
+A separate control holds the last reservation while the phone withdraws
+audio and cancels a second review. Exercise loss of a create before delivery,
+loss of its reply, duplicate acknowledgements and a late audio-enabled reply.
+On both phones reopen the unconfirmed selection, keep audio off, relaunch
+and finish without audio. Verify the next selection cannot start with
+53 cents left against a 54-cent hold. Race a second job against the final
+balance check and verify that a refused create has no local or host record. Reopening a live selection or changing
+its limits must stop new work until the user approves the current terms.
+Read-only refresh, local sharing and withdrawal stay available. Check both
+the ordinary permission sheet and the largest accessibility text captures
+for the playable audio recipient, measured levels, default-off switches
+and reachable Cancel. A generated image imported into the simulator's
+Photos library exercises offline detail approval, including decline, stale
+requests, resume and the explicit transfer. No personal library is involved.
 
 The phone follows the workbench’s Events, Similar, Time, Photos, Videos,
 alternatives, selection and export flows. Desktop preview opens already

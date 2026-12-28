@@ -1,4 +1,4 @@
-# Weekend wire format v1
+# Weekend wire format and live review permissions
 
 See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this file are inert examples. The only network interface is JSON over HTTPS. Origin is exactly `https://host:port`, no paths, user info, query or fragment. Check a trusted local QR, expiry (Unix seconds), host and lowercase hex SHA256 of leaf DER on every connection, refuse redirects. No authorization in URLs. All IDs are opaque ASCII identifiers scoped by owner and job, never file names, paths or Photos identifiers. Clients generate UUIDs for jobs and stable per-job short asset aliases such as a001. Store the private alias map only on the device. JSON is UTF-8. Reject unknown fields.
 
@@ -6,15 +6,41 @@ See [the shared decode fixtures](v1.json). Tokens, digests and bytes in this fil
 | --- | --- | --- |
 | GET /health | none | status, mode and provider |
 | POST /v1/pair | pair | paired, verify exact mode and provider from QR |
+| GET /v2/budget | none | authorized live connection only. Integer jobCents, totalCents, remainingCents and holdCents at pairing. Amounts are USD cents, rounded down for remaining credit. |
 | DELETE /v1/device | none | revoked, including phone credentials |
-| POST /v1/jobs | create | job, idempotent for identical body |
+| POST /v1/jobs for replay or /v2/jobs for live | create | job, idempotent for identical body |
 | GET /v1/jobs/{id} | none | job, poll for latest revision |
-| POST /v1/jobs/{id}/evidence | upload | job |
-| POST /v1/jobs/{id}/action | action | job |
+| POST /v1/jobs/{id}/evidence for replay or /v2/jobs/{id}/evidence for live | upload | job |
+| POST /v1/jobs/{id}/action or /v2/jobs/{id}/action | action | job, see live permissions below |
 | GET /v1/jobs/{id}/export | none | job plus evidenceMap, keyed by cited request ID with the observed times and no media bytes |
 | DELETE /v1/jobs/{id} | none | deleted |
 
-All /v1 routes except pairing require Authorization Bearer token. Success is 2xx. Failure uses a short error code (400 invalid, 401 unpaired, 404 outside scope, 409 stale, 410 expired, 413 too large, 422 invalid media, 429 limit, 5xx unavailable). On ambiguous failures fetch current state before retrying. A phone must explicitly authorize the named origin, provider and optional audio before creating a job. Modes are fixture (Offline replay) or live (OpenAI).
+Use canonical private IPv4 on a physical phone. Simulator also permits loopback.
+The Mac issues a single-use code with a five-minute lifetime and enforces
+expiry by its own clock. The phone allows 90 seconds of clock difference
+when filtering the scan. This tolerance never extends the Mac deadline.
+
+## Live permissions
+
+The phone checks `GET /v2/budget` before saving a live pairing and again
+before new work. A successful `GET /v1/budget` only reports limits to
+legacy clients. The phone never falls back to v1 for live work. Update
+both devices before live use. Backgrounding and relaunch clear per-review
+permission. Changing any limit requires a new opt-in. Pairing, foregrounding
+and dismissing the permission prompt never start a job.
+
+After opt-in the phone uses v2 for live creation, evidence, enabling sound,
+resume, retry, reassess, compare and available. Each of these requests
+requires exactly one `X-Curator-Consent` header equal to
+`openai-luna-medium-1/<jobCents>/<totalCents>/<holdCents>` for the current
+policy. This identifies the disclosure and limits understood by a paired
+client. The phone enforces the human decision. The server checks protocol
+compatibility and the limits independently, even on previously saved jobs.
+The remaining balance varies and is checked against the hold in the ledger.
+Read, export, cancel, audio withdrawal, manual edits, finish, delete and
+revoke remain available on v1 during a partial upgrade.
+
+All job, budget and device routes require an Authorization Bearer token. Success is 2xx. Failure uses a short error code (400 invalid, 401 unpaired, 403 current consent required, 404 outside scope, 409 stale, 410 expired, 413 too large, 422 invalid media, 429 limit, 5xx unavailable). On ambiguous failures fetch current state before retrying. A phone must explicitly authorize the named origin, provider and optional audio before creating a job. Modes are fixture (Offline replay) or live (OpenAI).
 
 ## Media
 

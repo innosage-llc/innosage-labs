@@ -27,7 +27,7 @@ struct Review: Codable, Identifiable {
     var withdrawalPending: Bool { audioChange == false }
     var approvedAudio: Bool { audio && !withdrawalPending }
     var pendingDetails: [Request] {
-        guard let job, job.mode == .live, job.status == .waiting, !withdrawalPending else { return [] }
+        guard let job, job.mode == .live || !catalog.isFixture, job.status == .waiting, !withdrawalPending else { return [] }
         return job.requests.filter { $0.kind == .detail }
     }
     var canContinue: Bool { !withdrawalPending && job?.running == true }

@@ -1,5 +1,7 @@
 """Local storage and transactions. A single process owns each private state directory."""
 
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_CEILING
 import fcntl
 from functools import partial
 import hashlib
@@ -13,13 +15,17 @@ from contextlib import contextmanager
 
 from .jobs import Job, fingerprint
 from .review_support.transport import ModelUnavailable
-from .protocol import Error, decode_upload, fields, integer, require, validate_create
+from .protocol import Error, check_usage, decode_upload, fields, integer, require, validate_create
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 PRAGMA secure_delete = ON;
 PRAGMA journal_mode = DELETE;
 PRAGMA synchronous = FULL;
+CREATE TABLE IF NOT EXISTS spend (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), micros INTEGER NOT NULL CHECK(micros>=0)
+);
+INSERT OR IGNORE INTO spend VALUES(1, 0);
 CREATE TABLE IF NOT EXISTS devices (
     owner TEXT PRIMARY KEY, scope TEXT NOT NULL
 );
@@ -33,6 +39,29 @@ CREATE TABLE IF NOT EXISTS media (
     FOREIGN KEY(owner, job) REFERENCES jobs ON DELETE CASCADE
 );
 """
+
+
+# Worst case under the documented standard rates, including long-context
+# multipliers and treating every input as a 12h cache write. No tools.
+# 1,050,000 x $0.50/M + 8,192 x $0.75/M = $0.531144, rounded up.
+HOLD = 540_000
+CENT = 10_000
+
+
+@dataclass(frozen=True)
+class Limits:
+    job: int
+    total: int
+
+    @property
+    def consent(self):
+        # Protocol capability bound to the displayed terms, not a credential.
+        return f"openai-luna-medium-1/{self.job}/{self.total}/{HOLD // CENT}"
+
+    def __post_init__(self):
+        if not (type(self.job) is type(self.total) is int and
+                HOLD // CENT <= self.job <= self.total <= 1_000_000):
+            raise ValueError("Specify positive job and lifetime limits in USD cents")
 
 
 def digest(token):
@@ -63,10 +92,11 @@ def database(path):
 class Ledger:
     """Serialize state transitions, never a model call, under the database lock."""
 
-    def __init__(self, path, origin, mode, provider, clock, reviewer):
+    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None):
         self.scope = origin + "/" + mode
         self.mode, self.provider = mode, provider
         self.clock, self.review = clock, reviewer
+        self.limits = limits
         self.lock = threading.Lock()
         self.db = database(path)
         self.queue = queue.SimpleQueue()
@@ -97,13 +127,60 @@ class Ledger:
         with self.lock:
             self.authorize(owner)
 
+    def _remaining(self):
+        spent, = self.db.execute("SELECT micros FROM spend WHERE singleton=1").fetchone()
+        return max(0, self.limits.total * CENT - spent)
+
+    def _funded(self, job):
+        return self.limits is None or min(self._remaining(), self.limits.job * CENT
+                                          - job.work.get("micros", 0)) >= HOLD
+
+    def _exhausted(self, key, job):
+        if self._funded(job):
+            return False
+        # Another job's in-flight reservation may be refunded. Never erase this
+        # review's plan until that debit is final. Exclude our own previous
+        # snapshot while committing the result of the current turn.
+        if self.limits.job * CENT - job.work.get("micros", 0) < HOLD:
+            return True
+        return not self.db.execute(
+            """SELECT 1 FROM jobs WHERE (owner,id) != (?,?)
+               AND json_extract(snapshot,'$.status') = 'reviewing' LIMIT 1""", key).fetchone()
+
+    def _reserve(self, job):
+        if self.limits is not None:
+            require(self._funded(job), 429)
+            self.db.execute("UPDATE spend SET micros=micros+?", (HOLD,))
+            job.work["micros"] = job.work.get("micros", 0) + HOLD
+
+    def _settle(self, job, result):
+        # Never refund an expired, interrupted, deleted or ambiguous attempt.
+        if self.limits is None or result is None:
+            return
+        try:
+            usd = check_usage(result)["usd"]
+            charge = int((Decimal(str(usd)) * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
+        except (Error, KeyError, ValueError, TypeError, OverflowError):
+            return
+        self.db.execute("UPDATE spend SET micros=micros+?", (charge - HOLD,))
+        job.work["micros"] += charge - HOLD
+
     def _get(self, key):
         row = self.db.execute("SELECT snapshot, work FROM jobs WHERE owner=? AND id=?", key).fetchone()
         if row:
-            return Job(json.loads(row[0]), json.loads(row[1]))
+            job = Job(json.loads(row[0]), json.loads(row[1]))
+            if job.view["status"] != "reviewing" and self._exhausted(key, job):
+                job.view.update(retryAllowed=False, resumeAllowed=False, newWorkAllowed=False)
+            return job
         return None
 
     def _save(self, key, job):
+        if job.view["status"] != "reviewing" and self._exhausted(key, job):
+            if job.view["status"] in ("waiting", "failed", "cancelled"):
+                job.discard_media()
+                job.work.update(plan=[], todo=[], instruction="", targets=None, strict=False, reassessment=None)
+                job.status("partial", "Review budget exhausted. Check the host limits. Verified picks are saved.")
+            job.view.update(newWorkAllowed=False, retryAllowed=False, resumeAllowed=False)
         job.sync(self.clock())
         self.db.execute(
             """INSERT INTO jobs VALUES (?,?,?,?,?)
@@ -144,7 +221,9 @@ class Ledger:
             return job.view
         count = self.db.execute("SELECT COUNT(*) FROM jobs WHERE owner=?", (owner,)).fetchone()[0]
         require(count < 16, 429)
-        return self._save(key, Job.new(body, self.mode, self.provider, self.clock()))
+        new = Job.new(body, self.mode, self.provider, self.clock())
+        require(self._funded(new), 429)
+        return self._save(key, new)
 
     def _params(self, key, job):
         parts = {}
@@ -178,13 +257,25 @@ class Ledger:
                             ((*key, req["id"], i, data) for i, data in enumerate(parts)))
         job.accepted(req, length, self.clock(), body.get("timesMs"))
 
-    def request(self, owner, operation, job_id, body):
+    def request(self, owner, operation, job_id, body, *, consent=None):
         self.sweep()
         with self.lock, self.db:
             self.authorize(owner)
+            if operation == "budget":
+                require(self.limits is not None, 404)
+                return dict(jobCents=self.limits.job, totalCents=self.limits.total,
+                            remainingCents=self._remaining() // CENT, holdCents=HOLD // CENT)
             if operation == "revoke":
                 self.db.execute("DELETE FROM devices WHERE owner=?", (owner,))
                 return {"revoked": True}
+            # Both halves are independently upgradable. Preserve old clients'
+            # read and safety controls, but require the current terms on every
+            # live transfer or work command, including already persisted jobs.
+            action = body.get("action") if operation == "action" and isinstance(body, dict) else None
+            safe = action in ("cancel", "finish", "lock", "unlock", "keep", "exclude", "replace") or (
+                action == "audio" and body.get("enabled") is False)
+            if self.mode == "live" and operation in ("create", "evidence", "action") and not safe:
+                require(self.limits is not None and consent == self.limits.consent, 403)
             if operation == "create":
                 return self._create(owner, body)
             key = (owner, job_id)
@@ -193,14 +284,21 @@ class Ledger:
             if operation == "export":
                 return job.report()
             if operation == "get":
+                # Read access is needed for Cancel and Turn off audio even
+                # while another review temporarily holds the remaining credit.
+                if job.view["status"] == "waiting" and self._exhausted(key, job):
+                    return self._save(key, job)
                 return job.view
             if operation == "delete":
                 self.db.execute("DELETE FROM jobs WHERE owner=? AND id=?", key)
                 return {"deleted": True}
             if operation == "evidence":
+                require(self._funded(job), 429)
                 self._accept(key, job, body)
             elif operation == "action":
                 audio_ids = [r["id"] for r in job.work["plan"] if r["kind"] == "audio"]
+                if action in ("retry", "resume", "compare", "available", "reassess"):
+                    require(self._funded(job), 429)
                 job.action(body)
                 if not job.view["audio"]:
                     self.db.executemany("DELETE FROM media WHERE owner=? AND job=? AND request=?",
@@ -211,8 +309,10 @@ class Ledger:
                 if self.mode == "fixture":
                     job.finish(None, self._params(key, job))
                 elif not job.work.get("targets") or job.supports_followup(self._params(key, job)):
+                    require(not safe and self.limits is not None and consent == self.limits.consent, 403)
                     job.prepare()
                     if job.work["current"]:
+                        self._reserve(job)
                         self.queue.put((key, job.work["current"]))
             return self._save(key, job)
 
@@ -265,6 +365,7 @@ class Ledger:
             elif result is None:
                 job.fail()
             else:
+                self._settle(job, result)
                 job.finish(result, self._params(key, job))
             self._save(key, job)
 

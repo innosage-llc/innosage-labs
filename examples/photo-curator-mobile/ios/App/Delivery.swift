@@ -5,13 +5,31 @@ struct Delivery: View {
     @State private var share = false
     @State private var favorite = false
 
+    private func selected(_ item: LocalItem) -> some View {
+        Label("\(item.asset.kind.label) · \(item.asset.time) · \(item.id)", systemImage: item.asset.kind.icon)
+            .font(.subheadline)
+    }
+
     var body: some View {
         if let review = app.selected, review.job != nil {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("\(app.exportPicks.count) selected").font(.title2.bold())
-                    Text("Video picks use the highlighted range. Live Photos include the still and its paired movie. Some destinations show them separately.")
-                        .foregroundStyle(.secondary)
+                    let items = app.exportPicks.compactMap { review.catalog[$0.asset] }
+                    if items.count == 1, let item = items.first {
+                        selected(item)
+                    } else if items.count > 1 {
+                        DisclosureGroup("Review selected items") {
+                            ForEach(items) { item in selected(item) }
+                        }.accessibilityIdentifier("selectedItems")
+                    }
+                    if items.contains(where: { $0.asset.kind == .video }) {
+                        Text("Video picks use the highlighted range.").foregroundStyle(Color.curatorSupportingText)
+                    }
+                    if items.contains(where: { $0.asset.kind == .live }) {
+                        Text("Live Photos include the still and its paired movie. Some destinations show them separately.")
+                            .foregroundStyle(Color.curatorSupportingText)
+                    }
                     if !app.exportPicks.isEmpty {
                         Primary("Share local media", "square.and.arrow.up", "sharePicks") { share = true }
                         if !review.catalog.isFixture {
@@ -22,7 +40,7 @@ struct Delivery: View {
                     Button("Export decisions only", systemImage: "doc.text") { app.shareReport() }
                         .frame(minHeight: 44).accessibilityIdentifier("exportDecisions")
                     Text("The full review report contains all decisions, text, times and evidence references. It includes no media.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                 }.padding()
             }
             .navigationTitle("Save or share")
@@ -64,7 +82,7 @@ struct Instruction: View {
                 Text(app.selected?.job?.mode == .live ?
                      "Reassess can use previews alone. Use Compare fine detail below for focus or texture. New evidence and feedback go to your server and OpenAI. Charges may apply." :
                      "Try “Favor quiet moments” in the scripted replay. Your locked choices stay in place.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.curatorSupportingText)
                 Text("\(text.unicodeScalars.count) of 500").font(.caption)
                 Primary("Reassess unlocked items", "arrow.triangle.2.circlepath", "submitInstructions") {
                     app.sheet = nil
@@ -79,7 +97,7 @@ struct Instruction: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Compare fine detail").font(.headline)
                             Text("Choose 2 to 8 unlocked photos when fine focus or texture matters. Send previews first, then approve any requested details. A comparison with insufficient evidence keeps your earlier choices.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(Color.curatorSupportingText)
                             LazyVStack {
                                 ForEach(eligible) { decision in
                                     if let item = review.catalog[decision.id] {
@@ -92,7 +110,7 @@ struct Instruction: View {
                                                     .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 8))
                                                 VStack(alignment: .leading) {
                                                     Text(decision.scene).lineLimit(1)
-                                                    Text(decision.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                                    Text(decision.id).font(.caption.monospaced()).foregroundStyle(Color.curatorSupportingText)
                                                 }
                                                 Spacer()
                                                 Image(systemName: comparison.contains(decision.id) ? "checkmark.circle.fill" : "circle")

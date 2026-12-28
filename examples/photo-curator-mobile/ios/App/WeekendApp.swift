@@ -36,7 +36,7 @@ struct WeekendApp: App {
                         case .camera: CameraSheet()
                         case .pairing: PairOffer()
                         case .dates: DateSelection()
-                        case .approve: Consent()
+                        case .approve: Consent().id(app.offerRevision)
                         case .connection: ConnectionSheet()
                         case .output: Delivery()
                         case .reassess: Instruction()
@@ -49,6 +49,7 @@ struct WeekendApp: App {
                     }
                     .navigationBarTitleDisplayMode(.inline)
                 }
+                .presentationBackground(Color(uiColor: .systemBackground))
                 .presentationDetents(sheet == .pairing || sheet == .dates ? [.medium, .large] : [.large])
             }
             .sheet(item: $app.shared) { files in
@@ -77,13 +78,44 @@ extension Color {
             UIColor(red: 0.08, green: 0.36, blue: 0.22, alpha: 1)
     })
 
+    // Opaque semantic text avoids the system secondary/red colors dropping below
+    // 4.5:1 on the card and tinted desk. Use light variants on dark surfaces.
+    static let curatorSupportingText = Color(uiColor: UIColor { traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.76 : 0.34, alpha: 1)
+    })
+    static let curatorDestructiveText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.54, blue: 0.52, alpha: 1) :
+            UIColor(red: 0.66, green: 0.11, blue: 0.17, alpha: 1)
+    })
+
+    // The accent is dark on light screens and mint on dark screens.
+    static let curatorLabel = Color(uiColor: .systemBackground)
+
     static let deskBackground = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? .systemGroupedBackground :
             UIColor(red: 0.96, green: 0.974, blue: 0.965, alpha: 1)
     })
 }
 
+// Keep the destructive role; only specify the foreground for the action label.
+struct DestructiveAction: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    init(_ title: LocalizedStringKey, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Text(title).foregroundStyle(Color.curatorDestructiveText)
+        }
+    }
+}
+
 struct Primary: View {
+    @Environment(\.isEnabled) private var enabled
     let title: String
     let icon: String
     let key: String
@@ -97,7 +129,9 @@ struct Primary: View {
     }
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+            Label(title, systemImage: icon).font(.headline)
+                .foregroundStyle(enabled ? Color.curatorLabel : Color(uiColor: .label))
+                .frame(maxWidth: .infinity, minHeight: 36)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
@@ -109,26 +143,29 @@ struct Primary: View {
 struct PairingHome: View {
     @Environment(Curator.self) private var app
     @State private var denied = Access.camera() == .blocked
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .fill(LinearGradient(colors: [.curator.opacity(0.09), .orange.opacity(0.18)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: "photo.stack.fill")
-                        .font(.system(size: 85)).symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.curator, Color.orange).rotationEffect(.degrees(-7))
+                if !typeSize.isAccessibilitySize {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(LinearGradient(colors: [.curator.opacity(0.09), .orange.opacity(0.18)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                        Image(systemName: "photo.stack.fill")
+                            .font(.system(size: 85)).symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.curator, Color.orange).rotationEffect(.degrees(-7))
+                    }
+                    .frame(height: 156)
+                    .accessibilityHidden(true)
                 }
-                .aspectRatio(1.55, contentMode: .fit)
-                .accessibilityHidden(true)
                 Text("Photo Curator").font(.system(.largeTitle, design: .serif).bold())
-                Text("Find the moments worth keeping from your weekend.")
-                    .font(.title3)
-                Text("Start with the code on your own server. You’ll see where previews go before you share anything.")
-                    .foregroundStyle(.secondary)
+                Text("Connect your Mac").font(.title2.bold())
+                Text("On the same Wi-Fi, open Show Pairing Code on your Mac. Scan within five minutes. You’ll choose what to send before each review.")
+                    .foregroundStyle(.primary.opacity(0.78))
                 if app.busy { ProgressView("Pairing securely…") }
                 else if Fixture.active {
+                    #if DEBUG && targetEnvironment(simulator)
                     Primary("Use simulator code", "qrcode", "scanFixture") {
                         let url = Fixture.root.appending(path: "pair.json")
                         guard let bytes = try? Data(contentsOf: url) else {
@@ -138,8 +175,9 @@ struct PairingHome: View {
                         try? FileManager.default.removeItem(at: url)
                         app.scanCode(bytes)
                     }
+                    #endif
                 } else if denied {
-                    Text("Camera access is off. Allow it in Settings to scan a code.")
+                    Text("Camera access is off. Use Paste or allow Camera in Settings.")
                     SettingsLink()
                 } else {
                     Primary("Scan pairing code", "qrcode.viewfinder", "scan") {
@@ -148,6 +186,20 @@ struct PairingHome: View {
                             denied = !camera
                             if camera { app.sheet = .camera }
                         }
+                    }
+                }
+                if !app.busy && !Fixture.active {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    layout {
+                        PasteButton(payloadType: String.self) { values in
+                            if let code = values.first { app.scanCode(Data(code.utf8)) }
+                        }
+                        .accessibilityIdentifier("pastePairing")
+                        .accessibilityLabel("Paste pairing code")
+                        Text("Paste activates when you copy the code as text. Use Universal Clipboard on your own Mac and iPhone.")
+                            .font(.subheadline).foregroundStyle(.primary.opacity(0.78))
+                            .accessibilityIdentifier("clipboardHelp")
                     }
                 }
             }
@@ -222,10 +274,10 @@ struct Destination: View {
     let endpoint: Endpoint
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(endpoint.origin, systemImage: "lock.shield").font(.headline)
+            Label(Fixture.active ? "Demo Mac" : endpoint.origin, systemImage: "lock.shield").font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             Text(endpoint.mode == .fixture ? "Offline replay · Scripted choices" : "OpenAI · Live review may incur charges")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.78))
         }
     }
 }
@@ -237,8 +289,10 @@ struct PairOffer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Destination(endpoint: scan.endpoint)
-                    Text("Pair only if you recognize this server and scanned its code directly.")
-                    Primary("Pair with server", "link", "approveHost") { app.pair() }
+                    Text(Fixture.active
+                         ? "This test code connects only to the local simulator service. Pairing sends no photos or videos."
+                         : "Check the address on your Mac. Allow Local Network to connect. Pairing sends no photos or videos.")
+                    Primary("Pair with Mac", "link", "approveHost") { app.pair() }
                 }.padding()
             }
             .navigationTitle("Check the destination")
@@ -259,7 +313,7 @@ struct LibraryHome: View {
                 } else {
                     if !Fixture.active && app.access == .limited {
                         Text("Only the items you’ve allowed are visible.")
-                        Button("Manage selected photos") { choosing = true }
+                        Button("Manage selected photos") { choosing = true }.frame(minHeight: 44)
                     }
                     Primary("Curate Last Weekend", "calendar", "lastWeekend") { app.prepare(.last()) }
                     if !Fixture.active {
@@ -268,24 +322,27 @@ struct LibraryHome: View {
                     }
                 }
                 if app.busy && app.active == nil { ProgressView("Working locally…") }
-                Text("Curated library").font(.title2.bold()).padding(.top, 10)
+                Text("Saved reviews").font(.title2.bold()).padding(.top, 10)
                 if app.reviews.isEmpty {
                     Text(Fixture.active ? "The Sunny Park sample is ready for a test run." :
                             "Reviews saved here keep your choices and link back to the originals in Photos.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.curatorSupportingText)
                 }
                 ForEach(app.reviews) { review in
                     Button { app.open(review.id) } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 3) {
-                                ForEach(Array((review.job?.picks.compactMap { review.catalog[$0.id] }
-                                               ?? review.catalog.items).prefix(3))) { item in
+                                let picks = review.job?.picks.compactMap { review.catalog[$0.id] } ?? []
+                                ForEach(Array((picks.isEmpty ? review.catalog.items : picks).prefix(3))) { item in
                                     Thumbnail(item: item)
                                 }
                             }.clipShape(RoundedRectangle(cornerRadius: 14))
                             Text(review.catalog.title).font(.headline)
                             Text("\(review.job?.reviewed ?? 0) of \(review.catalog.items.count) reviewed · \(review.job?.status.rawValue ?? "interrupted")")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                                .font(.subheadline).foregroundStyle(Color.curatorSupportingText)
+                            if review.canContinue || review.job == nil {
+                                Label("Open to continue", systemImage: "arrow.right").font(.subheadline.weight(.medium))
+                            }
                         }
                     }.buttonStyle(.plain)
                         .accessibilityIdentifier(review.id == app.reviews.first?.id ? "openLatest" : "openReview")
@@ -331,21 +388,93 @@ struct DateSelection: View {
     }
 }
 
+struct AudioPermission: View {
+    let mode: Mode
+    @Binding var allowed: Bool
+    var identifier = "audioOptIn"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let explanation = mode == .live
+                ? "If you allow it, your Mac gets up to 6 seconds of playable audio per request. OpenAI gets measured sound levels only."
+                : "If you allow it, your Mac gets up to 6 seconds of playable audio per request. No audio or levels go to OpenAI."
+            Text(explanation)
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline)
+                .accessibilityIdentifier("audioRecipient")
+            Toggle("Send audio to my Mac", isOn: $allowed)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHint(explanation)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+}
+
 struct Consent: View {
     @Environment(Curator.self) private var app
     @State private var audio = false
+    @State private var allowAI = false
+
+    private func price(_ cents: Int) -> String {
+        (Double(cents) / 100).formatted(.currency(code: "USD"))
+    }
+
     var body: some View {
         if let offer = app.offer, let endpoint = app.connection?.endpoint {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Destination(endpoint: endpoint)
                     Text("\(offer.title) · \(offer.items.count) items").font(.headline)
+                    let returning = app.returningID != nil
+                    let previousAudio = returning && app.selected?.approvedAudio == true
+                    let hasJob = returning && app.selected?.job != nil
+                    if returning {
+                        Text("Review permission again before continuing. After you allow access, choose an action in your saved review.")
+                    }
+                    if let message = app.offerWarning, !app.blockedByBalance {
+                        Text(message).font(.subheadline.weight(.medium))
+                    }
                     let missing = offer.items.filter { !$0.asset.available }.count
                     if missing > 0 { Text("\(missing) unavailable locally. These will show as gaps.") }
-                    Text("Send relative capture times, small previews, timed frames and requested details to this server\(endpoint.mode == .live ? " and OpenAI" : ""). Originals stay here.")
-                    Toggle("Allow audio up to 6 seconds per request", isOn: $audio)
-                        .accessibilityIdentifier("audioOptIn")
-                    Primary("Allow & start", "sparkle.magnifyingglass", "startReview") { app.start(audio: audio) }
+                    Text("Send relative times, media types, durations, small previews and sampled frames to your Mac. Originals stay in Photos.")
+                    if !offer.isFixture { Text("You approve closer photo details separately. Temporary samples expire within 30 minutes.") }
+                    if endpoint.mode == .live, let budget = app.connection?.budget {
+                        Text("OpenAI · GPT-6 Luna Medium").font(.headline)
+                        Text("Your Mac forwards visual samples, review context and your instructions. Faces and text may be visible.")
+                        Text("Estimated USD limits · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this Mac. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known.")
+                            .font(.subheadline)
+                        if app.blockedByBalance {
+                            Text("Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityIdentifier("insufficientCredit")
+                            Button("Check balance again") { app.refreshOffer() }
+                                .disabled(app.busy).frame(minHeight: 44)
+                                .accessibilityIdentifier("checkBalance")
+                        }
+                        Toggle("Allow OpenAI to review this selection", isOn: $allowAI)
+                            .accessibilityIdentifier("allowAI")
+                    }
+                    if !returning || previousAudio {
+                        AudioPermission(mode: endpoint.mode, allowed: $audio)
+                    }
+                    if previousAudio && !hasJob {
+                        Text("Leave audio off to continue without sound. No audio will be sent.")
+                            .font(.subheadline)
+                    }
+                    if previousAudio, app.selected?.job?.audio == true {
+                        Button("Turn off audio on Mac") {
+                            app.sheet = nil
+                            app.act(Action(action: "audio", enabled: false))
+                        }.frame(minHeight: 44)
+                    }
+                    Primary(returning ? "Allow for this review" : "Allow & start", "sparkle.magnifyingglass", "startReview") {
+                        app.start(audio: audio, allowAI: allowAI)
+                    }
+                    .disabled(app.busy || app.blockedByBalance || (endpoint.mode == .live && !allowAI)
+                              || (hasJob && previousAudio && !audio))
+                    Button("Cancel") { app.sheet = nil }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("declineReview")
                 }.padding()
             }
             .navigationTitle("Review permission")
@@ -363,15 +492,15 @@ struct ConnectionSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Destination(endpoint: endpoint)
                     Text("Revoking deletes all this phone’s reviews from the server and clears the local library. Export decisions first.")
-                    Button("Revoke connection", role: .destructive) { confirm = true }.frame(minHeight: 44)
+                    DestructiveAction("Revoke connection") { confirm = true }.frame(minHeight: 44)
                         .accessibilityIdentifier("revoke")
                         .confirmationDialog("Revoke and delete all reviews on this device and server?", isPresented: $confirm, titleVisibility: .visible) {
                             Button("Revoke and clear", role: .destructive) { app.revoke() }
                                 .accessibilityIdentifier("confirmRevoke")
                         }
                     Text("Server unreachable or certificate changed? You can forget the connection locally. The server will still hold your pairing and reviews.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button("Forget on this phone only", role: .destructive) { forgetting = true }.frame(minHeight: 44)
+                        .font(.footnote).foregroundStyle(Color.curatorSupportingText)
+                    DestructiveAction("Forget on this phone only") { forgetting = true }.frame(minHeight: 44)
                         .confirmationDialog("Clear this phone’s library and pairing without revoking server access?",
                                             isPresented: $forgetting, titleVisibility: .visible) {
                             Button("Forget locally", role: .destructive) { app.forget() }

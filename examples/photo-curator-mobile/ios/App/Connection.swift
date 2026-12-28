@@ -6,6 +6,7 @@ struct Connection: Codable {
     let endpoint: Endpoint
     let token: String
     let scope: UUID
+    var budget: Budget?
 
     static func pair(_ scan: Scan) async throws -> Connection {
         try scan.check()
@@ -15,7 +16,16 @@ struct Connection: Codable {
         let response = try Wire.decode(Paired.self, data)
         guard response.mode == scan.mode, response.provider == scan.provider,
               Wire.opaque(response.token, limit: 256) else { throw Failure.unsafe }
-        return Connection(endpoint: scan.endpoint, token: response.token, scope: UUID())
+        var paired = Connection(endpoint: scan.endpoint, token: response.token, scope: UUID())
+        if scan.mode == .live {
+            do {
+                paired.budget = try await paired.api.budget()
+            } catch {
+                try? await paired.api.remove()
+                throw error
+            }
+        }
+        return paired
     }
 
     var api: API { API(endpoint: endpoint, token: token) }
@@ -62,14 +72,28 @@ private final class PinnedServer: NSObject, URLSessionTaskDelegate, @unchecked S
 struct API {
     let endpoint: Endpoint
     var token: String?
+    private(set) var permission: Budget?
+
+    func allowing(_ terms: Budget?) throws -> API {
+        guard endpoint.mode == .live else { return self }
+        guard let terms else { throw Failure.missingBudget }
+        try terms.validate()
+        var approved = self
+        approved.permission = terms
+        return approved
+    }
 
     func send(_ path: String, method: String = "GET", body: (any Encodable)? = nil) async throws -> Data {
         let base = try endpoint.checkedURL()
-        guard path.hasPrefix("/v1/"), !path.contains(".."), !path.contains("//"),
+        guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/"), !path.contains(".."), !path.contains("//"),
               let url = URL(string: endpoint.origin + path), url.host == base.host, url.port == base.port,
               url.query == nil, url.fragment == nil else { throw Failure.unsafe }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if path.hasPrefix("/v2/"), method == "POST" {
+            guard let permission else { throw Failure.missingBudget }
+            request.setValue(permission.consent, forHTTPHeaderField: "X-Curator-Consent")
+        }
         request.setValue("1", forHTTPHeaderField: "X-Curator-Settings")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let body {
@@ -114,9 +138,23 @@ struct API {
         }
     }
 
+    func budget() async throws -> Budget {
+        do {
+            let limits = try Wire.decode(Budget.self, await send("/v2/budget"))
+            try limits.validate()
+            return limits
+        } catch Failure.http(404) {
+            throw Failure.missingBudget
+        }
+    }
+
     func job(_ id: String, route: String = "", body: (any Encodable)? = nil) async throws -> Job {
         guard UUID(uuidString: id) != nil else { throw Failure.unsafe }
-        let path = body is Create ? "/v1/jobs" : "/v1/jobs/" + id + route
+        // Old hosts only implement v1. Never downgrade a live work command
+        // even if the host was replaced since we fetched its limits.
+        let work = body is Create || route == "/evidence" || (body as? Action)?.needsConsent == true
+        let jobs = endpoint.mode == .live && work ? "/v2/jobs" : "/v1/jobs"
+        let path = body is Create ? jobs : jobs + "/" + id + route
         return try Wire.decode(Job.self, await send(path, method: body == nil ? "GET" : "POST", body: body))
     }
 
@@ -130,7 +168,7 @@ struct API {
 enum Keychain {
     private static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "org.example.curator.Weekend.pair",
+        kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Weekend") + ".pair",
         kSecAttrAccount as String: "review",
         kSecAttrSynchronizable as String: false
     ]

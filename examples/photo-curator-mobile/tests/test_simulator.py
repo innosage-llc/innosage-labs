@@ -97,6 +97,7 @@ class WeekendEntry(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.phones = []
         self.events = []
+        self.suites = []
         self.states = {}
         self.fail_shutdown = self.stuck = self.fail_tests = self.fail_boot = False
         self.already_stopped = self.missing = False
@@ -112,10 +113,16 @@ class WeekendEntry(unittest.TestCase):
         self.enterContext(patch.object(verify, "screenshots"))
 
     @contextlib.contextmanager
-    def service(self, provided, directory, *, focus=False):
+    def service(self, provided, directory, *, focus=False, controls=False):
         qr = directory / "code.json"
         qr.write_text(json.dumps(dict(mode="live" if focus else "fixture", origin="https://127.0.0.1:4567")))
         qr.chmod(0o600)
+        if controls:
+            self.assertTrue(focus, "Only the private focused server provides scripted pairing controls")
+            for name in ("hold.json", "legacy.json", "legacy-fresh.json", "interrupted.json"):
+                path = directory / name
+                path.write_bytes(qr.read_bytes())
+                path.chmod(0o600)
         yield qr
 
     def run_command(self, *args, **kwargs):
@@ -128,6 +135,7 @@ class WeekendEntry(unittest.TestCase):
         elif args[0] == "xcodebuild":
             if args[-1] == "test-without-building":
                 self.events.append(("test", self.phones[-1]))
+                self.suites.append(Path(args[args.index("-resultBundlePath") + 1]).stem)
                 if self.fail_tests:
                     raise verify.GateError("XCTest failed")
         elif args[0] == verify.HELPER or args[2] == "create":
@@ -182,7 +190,9 @@ class WeekendEntry(unittest.TestCase):
         self.assertEqual(self.phones, [FIRST, SECOND])
         self.assertEqual([value for event, value in self.events if event == "create"],
                          ["test.iPhone-SE-3rd-generation", "test.iPhone-16-Pro-Max"])
-        self.assertEqual([u for event, u in self.events if event == "test"], [FIRST]*3 + [SECOND]*3)
+        self.assertEqual([u for event, u in self.events if event == "test"], [FIRST]*8 + [SECOND]*8)
+        self.assertEqual(self.suites, ["WeekendTests", "RevocationTests", "Accessibility", "Consent",
+                                       "Interrupted", "Recovery", "Pairing", "WeekendJourney"] * 2)
         self.assertEqual(self.states, {FIRST: "Shutdown", SECOND: "Shutdown"})
         self.assertFalse(any(event == "delete" for event, _ in self.events))
 
@@ -252,10 +262,10 @@ class WeekendEntry(unittest.TestCase):
         self.assertFalse(any(event == "install" for event, _ in self.events))
 
     def test_late_report_during_last_suite_fails_without_retry(self):
-        self.health[FIRST] = iter(["ready"]*4 + ["crash"])
+        self.health[FIRST] = iter(["ready"]*9 + ["crash"])
         with self.assertRaisesRegex(verify.GateError, "PosterBoard.*complete"):
             self.invoke()
-        self.assertEqual(self.events.count(("test", FIRST)), 3)
+        self.assertEqual(self.events.count(("test", FIRST)), 8)
         self.assertEqual(self.phones, [FIRST])
 
     def test_shutdown_failure_prevents_replacement(self):

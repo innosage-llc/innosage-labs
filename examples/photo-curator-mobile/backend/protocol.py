@@ -38,7 +38,8 @@ class Error(Exception):
     def __init__(self, code=400):
         self.code = code
         self.label = {
-            400: "invalid_request", 401: "unpaired", 404: "not_found", 409: "stale",
+            400: "invalid_request", 401: "unpaired", 403: "consent_required",
+            404: "not_found", 409: "stale",
             410: "expired", 413: "too_large", 422: "invalid_media", 429: "limit",
             503: "unavailable",
         }[code]
