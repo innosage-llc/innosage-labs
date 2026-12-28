@@ -107,6 +107,18 @@ class TestReviewCoverage(unittest.TestCase):
             self.assertEqual(expected['videos']['grounded'], grounded)
             self.assertEqual(review_help.status()['review_summary'], expected)
 
+    def test_video_coverage_is_independent_of_the_user_choice(self):
+        import review_help
+        video = dict(kind='video', id='clip', path='clip.mp4')
+        data = dict(status='adjusting', items=[video])
+        row = dict(video, recommendation='review')
+        view = dict(items=[row])
+        self.assertEqual(review_help.build_review_summary(data, view)['videos']['grounded'], 0)
+        row['visual_review'] = dict(recommendation='review', reason='Check the ending')
+        for choice in ('review', 'keep', 'discard'):
+            row['selection'] = choice
+            self.assertEqual(review_help.build_review_summary(data, view)['videos']['grounded'], 1)
+
     def test_legacy_decisions_inform_usage_without_claiming_current_coverage(self):
         import review_help
         save = self.mods['journal'].save

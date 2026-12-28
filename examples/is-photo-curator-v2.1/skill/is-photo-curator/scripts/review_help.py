@@ -118,10 +118,12 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         # A retained decision can inform usage without proving current coverage.
         non_screen_videos.append({'unprepared': True} if not v or v.get('preview_unavailable') else v)
 
+    # Preparation defaults to "review" with no visual evidence. A submitted
+    # visual review can also say "review" and leave the choice to the user.
     grounded_videos = sum(
         1 for v in non_screen_videos
         if not v.get('unprepared') and (
-            (v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard')
+            (v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard', 'review')
             or v.get('recommendation') in ('keep', 'discard')
         )
     )
