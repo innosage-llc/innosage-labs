@@ -120,13 +120,16 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
 
     # Preparation defaults to "review" with no visual evidence. A submitted
     # visual review can also say "review" and leave the choice to the user.
-    grounded_videos = sum(
-        1 for v in non_screen_videos
-        if not v.get('unprepared') and (
-            (v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard', 'review')
-            or v.get('recommendation') in ('keep', 'discard')
-        )
-    )
+    grounded_videos = protected_videos = 0
+    for v in non_screen_videos:
+        if v.get('unprepared'):
+            continue
+        if ((v.get('visual_review') or {}).get('recommendation') in ('keep', 'discard', 'review')
+                or v.get('recommendation') in ('keep', 'discard')):
+            grounded_videos += 1
+        elif v.get('analysis') and cur.batches.selection_protected(v):
+            # The review gate preserves existing edits in lieu of a new decision.
+            protected_videos += 1
     highlight_videos = sum(
         1 for v in non_screen_videos
         if not v.get('unprepared') and (
@@ -199,6 +202,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         'videos': {
             'total': len(non_screen_videos),
             'grounded': grounded_videos,
+            'protected': protected_videos,
             'highlights': highlight_videos,
             'excerpts': excerpt_videos,
             'silent_kept': silent_kept_videos,

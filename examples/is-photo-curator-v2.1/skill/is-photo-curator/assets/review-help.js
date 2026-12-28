@@ -688,6 +688,10 @@ addEventListener('DOMContentLoaded', () => {
       verifyCard.append(vHead);
       const ul = el('ul');
       const ph = rs.photos || {}, lp = rs.live_photos || {}, vd = rs.videos || {}, ev = rs.events || {};
+      const reviewable = (vd.total || 0) - (vd.protected || 0);
+      const coverage = [];
+      if (reviewable) coverage.push(t(`已核验 ${vd.grounded ?? 0}/${reviewable} 条`, `${vd.grounded ?? 0}/${reviewable} checked`));
+      if (vd.protected) coverage.push(t(`${vd.protected} 条沿用手动编辑`, `edits preserved on ${vd.protected}`));
       const lines = [
         t(
           `照片：已逐张查看 ${ph.reviewed ?? 0}/${ph.total ?? 0} 张（保留 ${ph.kept ?? 0} · 待淘汰 ${ph.discarded ?? 0} · 质量观察 ${ph.quality_tagged ?? 0} 张 · 同组复核 ${ph.groups_checked ?? 0} 组 · 相邻分界 ${ph.boundaries_checked ?? 0} 处）`,
@@ -697,9 +701,9 @@ addEventListener('DOMContentLoaded', () => {
           `实况照片：共 ${lp.total ?? 0} 张（最佳瞬间建议 ${lp.best_moment_suggested ?? 0} 张 · 原声核对 ${lp.sound_reviewed ?? 0} 张）`,
           `Live Photos: ${lp.total ?? 0} total (${lp.best_moment_suggested ?? 0} Best Moment suggestions, ${lp.sound_reviewed ?? 0} sound reviewed)`
         ),
-        t(
-          `视频：已核验 ${vd.grounded ?? 0}/${vd.total ?? 0} 条（三帧高光 ${vd.highlights ?? 0} 条 · 精选片段 ${vd.excerpts ?? 0} 条 · 无声静景保留 ${vd.silent_kept ?? 0} 条）`,
-          `Videos: ${vd.grounded ?? 0}/${vd.total ?? 0} grounded (${vd.highlights ?? 0} highlights, ${vd.excerpts ?? 0} excerpts, ${vd.silent_kept ?? 0} silent kept)`
+        vd.total && t(
+          `视频：${coverage.join(' · ')}（三帧高光 ${vd.highlights ?? 0} 条 · 精选片段 ${vd.excerpts ?? 0} 条 · 无声静景保留 ${vd.silent_kept ?? 0} 条）`,
+          `Videos: ${coverage.join(' · ')} (${vd.highlights ?? 0} highlights, ${vd.excerpts ?? 0} excerpts, ${vd.silent_kept ?? 0} silent kept)`
         ),
         t(
           `已记录事件：${ev.total_events ?? 0} 个（日常随拍 ${ev.daily_snapshots ?? 0} 个）`,
@@ -710,7 +714,7 @@ addEventListener('DOMContentLoaded', () => {
           `Review scope: ${rs.scope === 'visual_and_sound' ? 'Visual + Local Sound' : 'Visual only'} · ${rs.storage_slot || '.photo-curator/v2.1'}`
         ),
       ];
-      for (const line of lines) ul.append(el('li', line));
+      for (const line of lines) if (line) ul.append(el('li', line));
       verifyCard.append(ul);
     } else {
       verifyCard.append(el('p', t(

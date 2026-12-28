@@ -119,6 +119,21 @@ class TestReviewCoverage(unittest.TestCase):
             row['selection'] = choice
             self.assertEqual(review_help.build_review_summary(data, view)['videos']['grounded'], 1)
 
+    def test_user_edited_video_is_separate_from_checks_and_gaps(self):
+        import review_help
+        video = dict(kind='video', id='clip', path='clip.mp4')
+        data = dict(status='adjusting', items=[video])
+        row = dict(video, recommendation='review', selection='keep', analysis=dict(duration=4),
+                   discovery=dict(owner_edited=True, picks=[dict(at=1, end=3)]))
+        def counts():
+            result = review_help.build_review_summary(data, dict(items=[row]))['videos']
+            return result['grounded'], result['protected']
+        self.assertEqual(counts(), (0, 1))
+        row['visual_review'] = dict(recommendation='keep')
+        self.assertEqual(counts(), (1, 0))
+        row['preview_unavailable'] = True
+        self.assertEqual(counts(), (0, 0))
+
     def test_legacy_decisions_inform_usage_without_claiming_current_coverage(self):
         import review_help
         save = self.mods['journal'].save

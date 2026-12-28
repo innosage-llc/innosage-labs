@@ -1558,7 +1558,8 @@
         else facts.push(`${label} ${count}`);
       }
       coverage(t('照片', 'Photos'), ph.reviewed, ph.total);
-      coverage(t('视频', 'Videos'), vd.grounded, vd.total);
+      coverage(t('视频', 'Videos'), vd.grounded, (vd.total || 0) - (vd.protected || 0));
+      if (vd.protected) facts.push(t(`${vd.protected} 条视频沿用手动编辑`, `Edits preserved on ${vd.protected} video${vd.protected === 1 ? '' : 's'}`));
       const kept = vd.total ? counts.keep : ph.kept;
       const discarded = vd.total ? counts.discard : ph.discarded;
       if (!ph.total && !vd.total) facts.push(t('当前无可选照片或视频', 'No eligible photos or videos'));
@@ -1596,8 +1597,10 @@
       [t('最佳瞬间建议', 'Best Moment suggestions'), lp.best_moment_suggested],
       [t('原声核对', 'Sound checked'), lp.sound_reviewed]
     );
+    const reviewable = (vd.total || 0) - (vd.protected || 0);
     if (vd.total) group(
-      [t('视频核验', 'Videos checked'), `${vd.grounded ?? 0}/${vd.total}`],
+      [t('视频核验', 'Videos checked'), reviewable && `${vd.grounded ?? 0}/${reviewable}`],
+      [t('沿用手动编辑', 'Video edits preserved'), vd.protected],
       [t('三帧高光', 'Highlights'), vd.highlights],
       [t('精选片段', 'Excerpts'), vd.excerpts],
       [t('无声静景保留', 'Silent videos kept'), vd.silent_kept]

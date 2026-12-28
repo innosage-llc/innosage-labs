@@ -281,10 +281,14 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
     } else if (state === 'screen') {
       w.extras = { screen: ['recording'] };
       w.video.items = [{ id: 'recording', preview_unavailable: true }];
-    } else if (state === 'video') {
+    } else if (state === 'video' || state === 'editedVideo') {
       rs.photos = { total: 0, reviewed: 0, kept: 0 };
       rs.videos = { total: 1, grounded: 0 };
       w.counts = { all: 1, photos: 0, videos: 1, keep: 0, hold: 1, discard: 0 };
+      if (state === 'editedVideo') {
+        rs.videos.protected = 1;
+        Object.assign(w.counts, { keep: 1, hold: 0 });
+      }
       rs.usage = { status: 'no_calls' };
     } else if (state !== 'complete') {
       rs.verification = { status: state, passed: false, pending_count: state === 'pending' ? 0 : 2 };
@@ -382,6 +386,12 @@ async function checkReviewOutcome(page, captureDir, sampleDir) {
       await page.click('[data-media="all"]');
     }
   }
+  state = 'editedVideo';
+  await page.evaluate(() => window.eventReload());
+  assert.match(await host.innerText(), /核验通过[\s\S]*1 条视频沿用手动编辑[\s\S]*已保留 1 项[\s\S]*无待办/);
+  assert.doesNotMatch(await host.innerText(), /仅核验|0\/1|0\/0/);
+  if (await review.getAttribute('aria-expanded') !== 'true') await review.press('Enter');
+  assert.match(await host.locator('#wb-evidence').innerText(), /沿用手动编辑\s*1/);
   await page.unroute(clipPreview);
   await page.unroute(endpoint);
   await page.setViewportSize({ width: 1280, height: 900 });
