@@ -5,7 +5,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./backend/
 RUN python -m pip install --no-cache-dir --disable-pip-version-check -r backend/requirements.txt \
     && python -m pip check
-COPY backend/credentials.py backend/comparison.py backend/hosted.py backend/hosted_worker.py backend/jobs.py backend/protocol.py backend/replay.py backend/reviewer.py backend/server.py backend/storage.py ./backend/
+COPY backend/credentials.py backend/comparison.py backend/hosted.py backend/hosted_deploy_runtime.py backend/hosted_worker.py backend/jobs.py backend/protocol.py backend/replay.py backend/reviewer.py backend/server.py backend/storage.py ./backend/
 COPY backend/review_support/answer.py backend/review_support/evidence.py backend/review_support/transport.py backend/review_support/turn.py backend/review_support/linux_sandbox.py backend/review_support/SKILL.md ./backend/review_support/
 RUN chmod -R a=rX /app/backend
 USER 10001:10001
@@ -17,7 +17,7 @@ CMD ["python", "-B", "-m", "backend.hosted", "--help"]
 # deployed service/startup commands or a real provider.
 FROM runtime AS verification
 USER root
-COPY backend/test_linux_sandbox.py backend/test_linux_sdk.py ./backend/
-RUN chmod a=r /app/backend/test_linux_*.py
+COPY backend/hosted_deployment.py backend/test_hosted_deployment.py backend/test_linux_sandbox.py backend/test_linux_sdk.py ./backend/
+RUN chmod a=r /app/backend/test_linux_*.py /app/backend/test_hosted_deployment.py /app/backend/hosted_deployment.py
 USER 10001:10001
-CMD ["python", "-B", "-m", "unittest", "-v", "backend.test_linux_sandbox", "backend.test_linux_sdk"]
+CMD ["python", "-B", "-m", "unittest", "-v", "backend.test_linux_sandbox", "backend.test_linux_sdk", "backend.test_hosted_deployment"]

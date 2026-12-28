@@ -5,6 +5,9 @@ backend/**
 !backend/credentials.py
 !backend/comparison.py
 !backend/hosted.py
+!backend/hosted_deploy_runtime.py
+!backend/hosted_deployment.py
+!backend/test_hosted_deployment.py
 !backend/hosted_worker.py
 !backend/jobs.py
 !backend/protocol.py

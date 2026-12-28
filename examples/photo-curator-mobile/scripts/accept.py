@@ -90,7 +90,7 @@ def container():
             runtime = run("docker", "run", "--rm", "--network", "none", "--read-only",
                           "--cap-drop", "ALL", "--security-opt", "no-new-privileges", hosted,
                           "python", "-B", "-c",
-                          "import os,pathlib,backend.hosted,backend.hosted_worker; "
+                          "import os,pathlib,backend.hosted,backend.hosted_worker,backend.hosted_deploy_runtime; "
                           "assert os.getuid()!=0 and not list(pathlib.Path('/app/backend').glob('test_*.py')); "
                           "print('HOSTED_RUNTIME_OK')")
             check("HOSTED_RUNTIME_OK" in runtime, "hosted package isolation")
@@ -99,7 +99,7 @@ def container():
             linux = run("docker", "run", "--rm", "--network", "none", "--read-only",
                         "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", "--cap-drop", "ALL",
                         "--security-opt", "no-new-privileges", hosted_test)
-            check(re.search(r"^Ran 2 tests? in ", linux, re.MULTILINE)
+            check(re.search(r"^Ran 7 tests? in ", linux, re.MULTILINE)
                   and re.search(r"^OK$", linux, re.MULTILINE), "Linux hosted SDK/confinement check incomplete")
         finally:
             for tag in (hosted_test, hosted):
@@ -110,7 +110,7 @@ def container():
         if cached:
             run("docker", "image", "rm", base)
     return {"network": "none", "base": image, "smoke": "passed",
-            "hostedRuntime": "non-root no tests packaged", "linuxSDKConfinement": 2}
+            "hostedRuntime": "non-root no tests packaged", "linuxSDKConfinement": 2, "linuxDeploymentPlan": 5}
 
 
 def review(out):

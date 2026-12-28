@@ -11,8 +11,8 @@ import threading
 import time
 import unittest
 
-from .hosted_deployment import AUTHORITY, build_plan, validate, validate_bundle, write_plan
-from .hosted_deploy_runtime import FixedRelay
+from backend.hosted_deployment import AUTHORITY, build_plan, validate, validate_bundle, write_plan
+from backend.hosted_deploy_runtime import FixedRelay
 
 # Pure declarative fixture, never used as a network destination. Not OpenAI.
 IP = "93.184.216.34"

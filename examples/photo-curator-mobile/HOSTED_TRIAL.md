@@ -53,7 +53,8 @@ no untrusted signup or unauthenticated data endpoints.
 
 Deploy the dedicated non-root gateway and exactly three tenant workers from
 the reviewed image and commit, on isolated private links and owner-only
-persistent encrypted state. See [gateway runtime/config](backend/HOSTED_GATEWAY.md).
+persistent encrypted state. See [gateway runtime/config](backend/HOSTED_GATEWAY.md) and the
+[app-specific deployment plan](backend/HOSTED_DEPLOYMENT.md).
 Separate UIDs, files, TLS identities, bootstrap references, vault master keys,
 and provider credentials for the workers. No Docker socket, privilege or
 shared writable volumes. Gateway only receives its corresponding private
@@ -85,7 +86,11 @@ two worst-case reservations per tenant, not a promised count of actual
 cheap turns). No silent retry, fallback, replenishment or budget reset.
 Actual provider charges, taxes and regional premiums can differ from a local
 estimate; verify Standard terms and preserve unexpected observed overages and
-hold further work, not clip amounts to a cap. BYOK uses the user's own project,
+hold further work, not clip amounts to a cap. Gateway admission checks
+fresh private state for all three workers and blocks new paid requests while
+a provider turn, uncertain dispatch, crash marker or metering anomaly is
+unresolved; safe local/edit/read/delete/revoke functions remain available.
+No automatic cohort reset or unknown-provider retry. BYOK uses the user's own project,
 the same conservative local limit, and never falls back to company credits.
 
 ## Qualification and handoff
