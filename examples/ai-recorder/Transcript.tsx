@@ -444,7 +444,12 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
 
   function cleanupCompleted(paid: ProOperation, lifetime: AbortSignal | undefined) {
     if (lifetime?.aborted || !canAccessRecording()) return;
-    void clientForOperation(paid).cleanup(paid, recording.name, requireOriginalProSession(paid), lifetime).catch(() => {
+    void clientForOperation(paid).cleanup(paid, recording.name, requireOriginalProSession(paid), lifetime).catch(async () => {
+      if (lifetime?.aborted) return;
+      if (requireOriginalProSession(paid)) {
+        try { await assertSavedProBinding(paid, lifetime); }
+        catch { return; }
+      }
       if (!lifetime?.aborted) setCleanupRetryNeeded(true);
     });
   }
@@ -598,9 +603,11 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       const { controller, result } = readStatus();
       try {
         const observation = await result;
-        if (active && !controller.signal.aborted && pending.has(observation.state)) timer = setTimeout(poll, 3000);
+        if (active && !controller.signal.aborted && !owner?.signal.aborted &&
+            owner === restoreLifetime.current && pending.has(observation.state)) timer = setTimeout(poll, 3000);
       } catch (error) {
-        if (active && !controller.signal.aborted && !manualStatusCheck.current) {
+        if (active && !controller.signal.aborted && !owner?.signal.aborted &&
+            owner === restoreLifetime.current && !manualStatusCheck.current) {
           const denied = speakerUnavailable(error);
           if (denied) setJob({ state: 'FAILED' });
           setStatusUnknown(!denied);
@@ -613,7 +620,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }, [freeOperation, connecting, serviceReady, busy, retryingHandoff, complete, paidOperation, statusUnknown, operationEnded, job?.outcomeReadOnly]);
 
   async function checkOperationStatus() {
-    if ((!freeOperation && !paidOperation) || busy || submission.current || manualStatusCheck.current || restoreLifetime.current?.signal.aborted) return;
+    const owner = restoreLifetime.current;
+    if ((!freeOperation && !paidOperation) || busy || submission.current || manualStatusCheck.current || owner?.signal.aborted) return;
     if (job?.outcomeReadOnly && job.state === 'NO_SPEECH') {
       setRestoreAttempt(attempt => attempt + 1);
       return;
@@ -622,9 +630,19 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     setCheckingStatus(true);
     setMessage('');
     const { controller, result } = readStatus();
+    // readStatus releases its controller before this continuation. Back can
+    // still abort the screen while the committed result starts cleanup.
+    let replaced = false;
+    const active = () => !replaced && !controller.signal.aborted && !owner?.signal.aborted &&
+      owner === restoreLifetime.current;
     try {
       const observation = await result;
-      if (controller.signal.aborted) return;
+      if (!active()) return;
+      if (observation.state === 'COMPLETED' && paidOperation?.identifySpeakers && requireOriginalProSession(paidOperation)) {
+        try { await assertSavedProBinding(paidOperation, owner?.signal); }
+        catch { replaced = true; return; }
+        if (!active()) return;
+      }
       setStatusUnknown(false);
       // The completed reader already shows the result and any local recovery warning.
       if (observation.state === 'COMPLETED' || observation.state === 'NO_SPEECH' || observation.outcomeReadOnly) return;
@@ -645,14 +663,14 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         setMessage('This operation has ended.', 'error', observation);
       }
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (!active()) return;
       const denied = speakerUnavailable(error);
       if (denied) setJob({ state: 'FAILED' });
       setStatusUnknown(!denied);
       setMessage(statusRecoveryMessage(error));
     } finally {
       manualStatusCheck.current = false;
-      if (!controller.signal.aborted) setCheckingStatus(false);
+      if (active()) setCheckingStatus(false);
     }
   }
 

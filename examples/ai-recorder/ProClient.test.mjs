@@ -447,6 +447,61 @@ test('a refusal locks setup before retirement even if a competing process retain
   }
 });
 
+test('manual completion cannot publish status or spinner changes after Back during the cleanup proof read', async () => {
+  const source = readFileSync(new URL('./Transcript.tsx', import.meta.url),'utf8');
+  const section = (a,b) => source.slice(source.indexOf(a), source.indexOf(b,source.indexOf(a)));
+  const handlers = stripTypeScriptTypes([
+    section('async function assertSavedProBinding(', 'async function fetchJob('),
+    section('function cleanupCompleted(', 'async function readNoSpeech('),
+    section('async function checkOperationStatus()', 'async function submit() {'),
+    section('const canGoBack =', '// Web can switch an inspector'),
+  ].join('\n')) + ';return {checkOperationStatus,requestClose};';
+  for (const change of ['Back','replacement','active']) {
+    const f = await readySpeaker();
+    const operationKey = 'transcription.' + entry;
+    const owner = new AbortController(), controller = new AbortController();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const read = f.store.getItemAsync;
+    f.store.getItemAsync = async key => {
+      if (key === f.key + '.confirmed-cleanup') { entered.resolve(); await release.promise; }
+      return read(key);
+    };
+    const updates = [];
+    const deps = {
+      freeOperation:undefined, paidOperation:f.operation, busy:false, job:{state:'PROCESSING'},
+      restoreLifetime:{current:owner}, statusRead:{current:null}, manualStatusCheck:{current:false},
+      submission:{current:null}, copying:{current:false}, exportPending:{current:false},
+      preparingCopy:false, summaryLocked:false, showInfo:false, showSummaryTools:false, showOriginal:false,
+      editingReader:false, dirty:false, workspace:undefined, canLeaveTranscript, unsavedOpenAI:undefined,
+      onClose(){}, operationKey, SecureStore:f.store, recording:{name:entry}, ProServiceError,
+      canAccessRecording:()=>true, requireOriginalProSession:()=>true, clientForOperation:()=>f.client,
+      setMessage(){}, setCheckingStatus:v=>updates.push(['spinner',v]),
+      setStatusUnknown:v=>updates.push(['unknown',v]), setCleanupRetryNeeded:v=>updates.push(['retry',v]),
+    };
+    // Model the controller already unregistered when the read promise settles.
+    const finished = Promise.withResolvers();
+    const ui = new Function(...Object.keys(deps),'controller','finished',
+      'function readStatus(){cleanupCompleted(paidOperation,restoreLifetime.current.signal);' +
+      'return {controller,result:finished.then(()=>({state:"COMPLETED"}))};}\n' + handlers
+    )(...Object.values(deps),controller,finished.promise);
+    const checking = ui.checkOperationStatus();
+    await entered.promise;
+    assert.deepEqual(updates,[['spinner',true]]);
+    if (change === 'Back') ui.requestClose();
+    if (change === 'replacement') f.values.set(operationKey,JSON.stringify({...f.operation,id:'new'}));
+    release.resolve();
+    finished.resolve();
+    await checking;
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(controller.signal.aborted,false);
+    assert.equal(owner.signal.aborted,change === 'Back');
+    assert.deepEqual(updates,change === 'active'
+      ? [['spinner',true],['unknown',false],['spinner',false]] : [['spinner',true]]);
+    assert.deepEqual([f.state.cleanup,f.state.stops,f.state.uploads,f.values.has(f.key)],
+      [Number(change === 'active'),undefined,0,change !== 'active']);
+  }
+});
+
 test('in-flight cleanup rechecks screen lifetime and the full saved binding before posting or deleting', async () => {
   for (const stage of ['before POST', 'before delete']) for (const change of ['Back', 'replacement', 'same ID', 'none']) {
     const f = await readySpeaker();
