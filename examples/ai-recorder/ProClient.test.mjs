@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { ProClient, deniedSpeakerSetup, SpeakerReservationDenied, MissingSpeakerSession, ProServiceError, PRO_SOURCE_LIMIT } from './ProClient.ts';
+import { ProClient, deniedSpeakerSetup, SpeakerReservationDenied, MissingSpeakerSession, ProServiceError, PRO_SOURCE_LIMIT, keyDigest } from './ProClient.ts';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { NoTranscribedSpeech } from './transcriptCompletion.ts';
@@ -24,7 +24,10 @@ function fixture(deviceVoice = false, allowHandoffStop = false) {
     if (url.startsWith(worker)) {
       assert.equal(init.headers.Authorization, 'Bearer ' + (state.currentKey ?? 'synthetic-pro-key'));
       if (!state.authorized) return Response.json({ error: 'unauthorized' }, { status: 401 });
-      if (url.endsWith('/identity')) return Response.json({ success: true, accountScope: state.scope });
+      if (url.endsWith('/identity')) {
+        await state.onIdentity?.();
+        return Response.json({ success: true, accountScope: state.scope });
+      }
       state.reservations++;
       state.mode = JSON.parse(init.body).diarization.enabled;
       state.requestKey = JSON.parse(init.body).idempotencyKey;
@@ -129,6 +132,56 @@ for (const phase of ['PROCESSING', 'COMPLETED']) {
   }
 }
 
+test('an interrupted first transfer keeps the original receipt when final authorization fails', async () => {
+  const f = fixture(true, true);
+  f.operation.identifySpeakers = true;
+  await f.client.configure('synthetic-pro-key');
+  let count = 0;
+  f.state.onStatus = () => { if (++count === 2) f.state.authorized = false; };
+  await assert.rejects(initialSpeaker(f, async () => 'b'.repeat(64)), { code: 'recovery_unavailable' });
+  const saved = JSON.parse(f.values.get('transcription.' + entry));
+  assert.deepEqual(saved, f.operation);
+  f.state.phase = 'PROCESSING';
+  assert.equal((await f.client.readExistingOperation(saved, entry)).state, 'PROCESSING');
+  assert.deepEqual([f.state.created, f.state.reservations, f.state.uploads], [1, 1, 0]);
+});
+
+for (const renewal of [false, true]) {
+  test('a deferred final status cannot authorize transfer after Worker revocation' + (renewal ? ' with renewal' : ''), async () => {
+    for (const change of ['revoked', 'unreachable', 'different scope', 'local removal during identity']) {
+      const f = await readySpeaker();
+      if (renewal) f.change({ uploadExpiresAt: 1 });
+      const original = f.values.get(f.profile);
+      const held = Promise.withResolvers(), release = Promise.withResolvers();
+      let reads = 0;
+      f.state.onStatus = async () => {
+        if (++reads === 2) {
+          held.resolve();
+          await release.promise;
+        }
+      };
+      const transfer = f.upload();
+      await held.promise;
+      f.zero();
+      const boundary = f.calls.length;
+      if (change === 'revoked') f.state.authorized = false;
+      if (change === 'different scope') f.state.scope = 'd'.repeat(64);
+      if (change === 'unreachable') f.state.onIdentity = () => { throw new TypeError('offline'); };
+      if (change === 'local removal during identity') f.state.onIdentity = () => f.client.remove();
+      release.resolve();
+      await assert.rejects(transfer, { code: 'recovery_unavailable' });
+      f.zero();
+      assert.ok(f.calls.slice(boundary).some(c => c.url.endsWith('/identity')));
+      if (change !== 'local removal during identity') assert.equal(f.values.get(f.profile), original);
+      f.state.phase = 'COMPLETED';
+      const beforeRead = f.calls.length;
+      assert.equal((await f.status()).state, 'COMPLETED');
+      assert.ok(f.calls.slice(beforeRead).every(c => c.url.startsWith('https://router.test/')));
+      assert.deepEqual([f.state.created, f.state.reservations], [1, renewal ? 2 : 1]);
+    }
+  });
+}
+
 for (const when of ['before', 'hash', 'renewal', 'status']) {
   test('removed or replaced Pro key cannot use retained authority ' + when, async () => {
     for (const mode of ['remove', 'other-account', 'same-account']) {
@@ -147,6 +200,62 @@ for (const when of ['before', 'hash', 'renewal', 'status']) {
       assert.ok(result instanceof Error);
       f.state.phase='COMPLETED';
       assert.equal((await f.status()).state,'COMPLETED');
+    }
+  });
+}
+
+for (const failure of ['read failure', 'malformed JSON', 'invalid profile']) {
+  test('saved speaker outcomes and control access survive profile errors: ' + failure, async () => {
+    const source = readFileSync(new URL('./Transcript.tsx', import.meta.url), 'utf8');
+    const body = source.slice(source.indexOf('async function restore() {'), source.indexOf('\n    void restore().catch'));
+    for (const marker of ['pending', 'cleaned', 'speakerDeniedBeforeUpload', 'authorizationDeniedBeforeUpload', 'active']) {
+      const f = await readySpeaker();
+      if (marker.endsWith('BeforeUpload')) {
+        f.values.delete(f.key);
+        f.values.set('transcription.' + entry, JSON.stringify({ ...f.operation, [marker]: true }));
+      }
+      const read = f.store.getItemAsync;
+      f.store.getItemAsync = async key => {
+        if (key !== f.profile) return read(key);
+        if (failure === 'read failure') throw new Error('unreadable profile');
+        return failure === 'malformed JSON' ? '{' : JSON.stringify({ key: 42, accountScope: f.state.scope });
+      };
+      const restored = { cleanups: 0 };
+      const deps = {
+        active: true, android: true, lifetime: new AbortController(), canAccessRecording: () => true,
+        committedResult: async () => undefined, readSavedTranscriptEdit: async () => ({}),
+        operationKey: 'transcription.' + entry, recording: { name: entry }, SecureStore: f.store,
+        publicStore: false, stagingInterviewBridge: false, supportsPro: true, NoTranscribedSpeech, keyDigest,
+        serviceForWorker: () => 'staging', assertServiceAllowed() {}, clientForService: () => f.client,
+        readNoSpeech: async () => ['pending', 'cleaned'].includes(marker) ? marker : undefined,
+        cleanupNoSpeech(paid, signal) { assert.equal(paid.id, f.operation.id); assert.ok(!signal.aborted); restored.cleanups++; },
+        setIdentifySpeakers() {}, setOperation() {}, setPaidOperation() {}, setFreeOperation() {}, setUsePro() {},
+        setService() {}, setProDenied() {}, setMessage(value) { restored.message = value; },
+        setServiceReady(value) { restored.ready = value; }, setJob(job) { restored.job = job.state; },
+        setProAvailable(value) { assert.equal(value, false); }, setProUploadBinding(value) { assert.equal(value, undefined); },
+      };
+      const restore = new Function(...Object.keys(deps), 'return (' + stripTypeScriptTypes(body) + ')')(...Object.values(deps));
+      const saved = [...f.values];
+      const before = f.calls.length;
+      await restore();
+      assert.equal(restored.cleanups, marker === 'pending' ? 1 : 0);
+      assert.deepEqual([...f.values], saved);
+      assert.equal(f.calls.length, before);
+      if (marker === 'active') {
+        assert.equal(restored.ready, true);
+        assert.deepEqual(await f.status(), { state: 'RESERVED', uploadBlocked: true });
+        await assert.rejects(f.upload());
+        f.state.phase = 'PROCESSING';
+        assert.equal((await f.status()).state, 'PROCESSING');
+        f.state.phase = 'COMPLETED';
+        assert.equal((await f.status()).state, 'COMPLETED');
+        assert.ok(f.calls.slice(before).every(c => c.url.startsWith('https://router.test/')));
+      } else {
+        assert.equal(restored.job, marker.endsWith('BeforeUpload') ? 'FAILED' : 'NO_SPEECH');
+        assert.ok(restored.message);
+        assert.equal(restored.ready, false);
+      }
+      f.zero();
     }
   });
 }

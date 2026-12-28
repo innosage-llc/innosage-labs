@@ -323,29 +323,23 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       setUsePro(!!paid);
       const noSpeech = !committed && paid ? await readNoSpeech(paid) : undefined;
       if (!active || !canAccessRecording()) return;
-      const profile = !committed && restoredService !== 'openai' && supportsPro
-        ? await clientForService(restoredService).profile() : undefined;
-      if (!active || !canAccessRecording()) return;
-      // Bind confirmation to the profile shown before lock acquisition.
-      if (android && restoredService === 'staging') setProUploadBinding(profile?.key
-        ? { accountScope: profile.accountScope, uploadKeyDigest: keyDigest(profile.key) }
-        : undefined);
+      // These outcomes and their cleanup belong to the saved operation.
+      // A failure reading settings cannot replace them with a network error.
       if (paid && noSpeech) {
         const result = { state: 'NO_SPEECH' };
         setJob(result);
         setMessage(new NoTranscribedSpeech().message, 'error', result);
-        setServiceReady(true);
         if (noSpeech === 'pending') void cleanupNoSpeech(paid, lifetime.signal);
-        return;
-      }
-      if (!committed && paid?.speakerDeniedBeforeUpload === true && paid.identifySpeakers) {
-        setJob({ state: 'FAILED' });
-        setMessage('Speaker identification was unavailable. No audio was sent. Start again when the service is ready.');
-      }
-      if (!committed && paid?.authorizationDeniedBeforeUpload === true) {
-        setJob({ state: 'FAILED' });
-        setProDenied(true);
-        setMessage('Pro authorization is unavailable or expired. Check your API key.');
+      } else {
+        if (!committed && paid?.speakerDeniedBeforeUpload === true && paid.identifySpeakers) {
+          setJob({ state: 'FAILED' });
+          setMessage('Speaker identification was unavailable. No audio was sent. Start again when the service is ready.');
+        }
+        if (!committed && paid?.authorizationDeniedBeforeUpload === true) {
+          setJob({ state: 'FAILED' });
+          setProDenied(true);
+          setMessage('Pro authorization is unavailable or expired. Check your API key.');
+        }
       }
       if (committed) {
         setServiceReady(true);
@@ -356,9 +350,22 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         const configured = await openAIAccess.profile();
         if (active) { setOpenAIConfigured(configured); setServiceReady(true); }
       } else {
+        let profileReadFailed = false;
+        const profile = supportsPro ? await clientForService(restoredService).profile().catch(error => {
+          if (!paid) throw error;
+          profileReadFailed = true;
+          return undefined;
+        }) : undefined;
+        if (!active || !canAccessRecording()) return;
+        // Bind confirmation to the profile shown before lock acquisition.
+        if (android && restoredService === 'staging') setProUploadBinding(profile?.key
+          ? { accountScope: profile.accountScope, uploadKeyDigest: keyDigest(profile.key) }
+          : undefined);
         setProAvailable(!!profile);
         setUsePro(!!paid || (!saved && !!profile));
-        setServiceReady(true);
+        const canReadOriginal = android && restoredService === 'staging' && paid?.identifySpeakers === true &&
+          !noSpeech && !paid.speakerDeniedBeforeUpload && !paid.authorizationDeniedBeforeUpload;
+        setServiceReady(!profileReadFailed || canReadOriginal);
       }
     }
     void restore().catch(error => {
@@ -683,6 +690,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }
   async function submitCurrent(controller: AbortController) {
     if (controller.signal.aborted || connecting || !serviceReady || workspace?.disabled) return;
+    if (usePro && paidOperation?.identifySpeakers && android && service === 'staging' && !proUploadBinding) return;
     if (!canAccessRecording()) return;
     if (publicStore && (service !== 'production' || usePro || identifySpeakers)) return;
     if (stagingInterviewBridge && (service !== 'staging' || usePro || identifySpeakers)) return;
@@ -1191,7 +1199,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     && !canExportSubtitles && recording.exists && (recording.size > 0 || !!workspace?.web?.prepareAudio);
   const originalAvailable = hasSavedTranscriptEdit || revisionReadFailed || readerText !== originalText || !!job?.speakerLabeling?.transcript;
   const reservedAudioBlocked = job?.state === 'RESERVED' && !!workspace?.web?.audioNeedsProof;
-  const checkedMessage = job?.uploadBlocked && !statusUnknown
+  const missingProBinding = usePro && paidOperation?.identifySpeakers && android && service === 'staging' && !proUploadBinding;
+  const statusOnly = job?.uploadBlocked || (job?.state === 'RESERVED' && missingProBinding);
+  const checkedMessage = statusOnly && !statusUnknown
     ? 'The original Pro key cannot be verified. Keep this recording and check status only.'
     : reservedAudioBlocked
     ? 'This upload cannot resume with unverified audio. Create a verified audio copy on this device.'
@@ -1415,7 +1425,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         ) : (
           <InnoSageTranscriptAction
             loading={connecting}
-            serviceReady={serviceReady}
+            serviceReady={serviceReady && !(operationEnded && missingProBinding)}
             canUseFree={canUseFree}
             supportsPro={supportsPro}
             publicMode={publicStore}
@@ -1429,7 +1439,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             proDenied={proDenied}
             isProduction={service === 'production'}
             hasOperation={!!operation}
-            jobState={job?.uploadBlocked ? 'Reserved · status only' :
+            jobState={statusOnly ? 'Reserved · status only' :
               reservedAudioBlocked ? 'Original upload reserved' : job && (stateLabels[job.state] ?? job.state)}
             operationEnded={operationEnded}
             operationPending={!!operation && (!job || pending.has(job.state))}

@@ -183,7 +183,13 @@ export class ProClient {
 
   async profile(): Promise<ProProfile | undefined> {
     const saved = await this.store.getItemAsync(this.profileKey);
-    return saved ? JSON.parse(saved) : undefined;
+    if (saved === null) return undefined;
+    const profile = JSON.parse(saved);
+    if (this.androidStaging && (typeof profile?.key !== 'string' || !profile.key ||
+        /\s/.test(profile.key) || profile.key.length > 8192 ||
+        typeof profile.accountScope !== 'string' || !/^[a-f0-9]{64}$/.test(profile.accountScope)))
+      throw unavailable();
+    return profile;
   }
 
   async identity(key: string, signal?: AbortSignal): Promise<string> {
@@ -413,7 +419,8 @@ export class ProClient {
   }
 
   private async originalKeyMatches(operation: ProOperation) {
-    const profile = await this.profile();
+    // The Router control receipt remains readable without upload permission.
+    const profile = await this.profile().catch(() => undefined);
     return !!profile?.key && profile.accountScope === operation.accountScope &&
       operation.uploadKeyDigest === keyDigest(profile.key);
   }
@@ -584,6 +591,16 @@ export class ProClient {
       throw unavailable();
   }
 
+  private async verifyUploadPermission(operation: ProOperation, key: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const scope = await this.identity(key, signal).catch(() => {
+      signal?.throwIfAborted();
+      // A reservation already exists. Never treat this as a first refusal.
+      throw unavailable();
+    });
+    if (scope !== operation.accountScope) throw unavailable();
+  }
+
   // Only the original confirmation can make the first reservation. Resume
   // requires the durable receipt and cannot silently turn into setup.
   private async sendSpeakerAudio(operation: ProOperation, recording: string, file: Blob,
@@ -615,14 +632,13 @@ export class ProClient {
     // Hashing or renewing authority can take long enough for another
     // submission to finish. Only the last authoritative read can permit POST.
     await this.checkBinding(operation, recording, key, signal, session);
-    const scope = await this.identity(key, signal).catch(error => {
-      if (error instanceof ProServiceError && error.code === 'authorization') throw unavailable();
-      throw error;
-    });
-    if (scope !== operation.accountScope) throw unavailable();
+    await this.verifyUploadPermission(operation, key, signal);
     const latest = await this.readExistingOperation(operation, recording, signal);
     if (latest.state !== "RESERVED") return latest;
     if (latest.uploadBlocked) throw unavailable();
+    // Router status can outlive the Worker's authorization. Recheck both the
+    // remote grant and the local binding before handing bytes to the uploader.
+    await this.verifyUploadPermission(operation, key, signal);
     await this.checkBinding(operation, recording, key, signal, session);
     this.requireUploadFields(session, operation);
     if (session.uploadExpiresAt * 1000 <= Date.now() + 5000 ||

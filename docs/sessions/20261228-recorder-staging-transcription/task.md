@@ -7,11 +7,16 @@ audio. A new upload always requires a separate action. See the
 
 Offline verification covers a synthetic 44-minute 45-second submission,
 reopen after denial, missing receipt, interrupted response, repeated
-confirmation, processing and completed operations. TypeScript and the
-339 example tests passed after addressing review. The first candidate
-allowed stale upload authority. Thirteen regression cases failed before
-the repair. The revised upload checks the durable receipt, request, current
-credentials and fresh service status after hashing and renewal. Revoked
-access and advanced jobs make zero transfer calls. Check status remains
-available without upload permission. Native update and startup checks are tracked on
-the PR. No live account, recording, release or store rollout is included.
+confirmation, processing and completed operations. Older requests without
+original key proof retain control-only access. New requests recheck Pro
+authorization after the final status response and recheck local permission
+before transfer. A rejected or uncertain verification leaves the same
+reservation available for status checks. Unreadable profiles preserve
+known outcomes, pending cleanup and receipt-based result reads.
+
+TypeScript and 370 tests passed with Node 24. The delayed-status cases
+cover a fresh request and both current and renewed upload permissions.
+These separate service reads cannot guarantee atomic admission. Earlier
+native upgrade results apply only to the revisions tested. Independent
+review and platform checks remain required for this revision. No live
+account, personal recording, signing, distribution or rollout was involved.
