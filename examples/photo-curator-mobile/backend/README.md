@@ -208,3 +208,35 @@ linux/arm64 using the cached image procedure after the registry timed out.
 Coverage includes killing a disposable process during a simulated paid call
 and checking that only explicit retry starts another attempt. No billed
 provider or physical device was used in these checks.
+
+### Managed trial admission ledger
+
+A credential-backed hosted trial worker additionally uses the managed trial
+policy (`managed_trial=True`, exact 110-cent job and lifetime limits). The
+first accepted review creation consumes its slot in the same SQLite
+transaction as the review. Repeating that exact create while the review
+exists returns its existing snapshot; a different create, or any create after
+its deletion, is denied. Cancellation, device revocation, funding changes,
+process restart and settlement do not replenish the slot. The lifetime
+maximum is two reserved turns, each reserving 54 cents before dispatch;
+measured lower usage may return monetary reserve but **not** a turn. Unknown
+usage retains the monetary reserve and all existing metering holds apply.
+
+Public `remainingCents` is available credit: it is zero when the two turns
+are consumed or the admitted review is gone. The private operator accounting
+continues reporting raw settled/reserved USD micros. Read/export, deletion,
+audio withdrawal, cancellation and applicable human corrections remain
+available despite exhaustion. Device revocation cascades through reports
+and temporary evidence, not through spend, holds or trial admission.
+
+Pre-policy databases cannot establish that a review was never admitted, even
+with zero recorded spend. They are conservatively exhausted and placed on a
+persistent metering hold; existing data remains readable/deletable. A missing
+admission row or attempted downgrade fails startup. Do not reset either
+ledger or replace state to make an apparently fresh slot; reconciliation
+requires explicit operator approval and evidence. The standalone self-host
+mode retains its existing multi-review behavior and monetary limits.
+
+`python -B -m unittest backend.test_managed_admission -v` verifies these
+admission and lifetime turn rules with synthetic media and an injected local
+reviewer only. No provider access is required.

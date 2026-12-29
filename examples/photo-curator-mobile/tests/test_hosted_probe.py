@@ -32,6 +32,10 @@ class HostedProbe(unittest.TestCase):
         client.assert_not_called(); read.assert_not_called(); source.assert_not_called()
         self.assertEqual(json.loads(stream.getvalue())["status"], "plan-only")
         self.assertEqual(probe.DATA["reviewAndLifetimeCents"], 110)
+        self.assertEqual([r["kind"] for r in probe.SELECTION], ["photo"] * 6)
+        self.assertEqual(len({r["id"] for r in probe.SELECTION}),6)
+        with self.assertRaises(ValueError):
+            probe.six_stills(probe.SELECTION[:5])
 
     def test_requires_separate_current_approval_and_verified_synthetic_deployment(self):
         revision = "a" * 40

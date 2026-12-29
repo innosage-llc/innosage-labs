@@ -31,11 +31,17 @@ ORIGIN = "https://" + HOST
 CAP = 110
 HOLD = 54
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
-SELECTION = manifest("small")[:6]
+def six_stills(rows):
+    selected = [r for r in rows if r["kind"] == "photo" and r["available"] and r["durationMs"] == 0][:6]
+    require(len(selected) == 6 and len({r["id"] for r in selected}) == 6, "need six distinct generated stills")
+    return selected
+
+
+SELECTION = six_stills(manifest("small"))
 DATA = {"model": "gpt-6-luna", "effort": "medium", "serviceTier": "default",
         "maxOutputTokens": 8192, "worstCaseStandardUSD": 0.531144,
         "reserveCents": HOLD, "reviewAndLifetimeCents": CAP,
-        "origin": ORIGIN, "selectedSynthetic": len(SELECTION), "audio": False,
+        "origin": ORIGIN, "selectedSynthetic": len(SELECTION), "media": "generated-stills-only", "audio": False,
         "originalUploads": False, "setupNetwork": False, "status": "plan-only"}
 
 
@@ -231,7 +237,7 @@ class HostedClient:
                 "unexpected hosted identity")
         self.token = result["token"]
         s = self.call("GET", "/v3/service")
-        require(s == {"funding": "trial", "provider": "OpenAI", "supportsBYOK": True, "ready": True},
+        require(s == {"funding": "trial", "provider": "OpenAI", "supportsBYOK": False, "ready": True},
                 "not approved trial funding")
         b = self.call("GET", "/v2/budget")
         require(b == {"jobCents": CAP, "totalCents": CAP, "remainingCents": CAP, "holdCents": HOLD},
@@ -240,7 +246,8 @@ class HostedClient:
 
 def run_probe(client, base):
     generate(base, "small")
-    rows = json.loads((base / "manifest.json").read_text())[:6]
+    rows = six_stills(json.loads((base / "manifest.json").read_text()))
+    require(rows == SELECTION, "unexpected synthetic selection")
     assets = [{k: r[k] for k in ("id", "kind", "durationMs", "day", "minute", "available")} for r in rows]
     before = {p.name: digest(p.read_bytes()) for p in base.iterdir()}
     samples = Evidence(base, rows)
@@ -293,6 +300,7 @@ def run_probe(client, base):
         report = {"status": "passed-transport-and-user-override" if assessed["burstComparisons"] == 2
                   else "held-model-quality-needs-review", "mode": job["mode"], "model": job["model"],
                 "effort": job["effort"], "reviewed": job["reviewed"],
+                "selectedSyntheticStills": len(SELECTION), "media": "generated-stills-only",
                 "fixtureCriterionMatches": assessed["burstComparisons"],
                 "fixtureCriterionMatchedAll": assessed["burstComparisons"] == 2,
                 "actualUsage": job["usage"], "remainingCents": remaining, "serverBytes": job["bytes"],

@@ -176,10 +176,14 @@ struct ServiceStatus: Codable, Equatable {
     let ready, supportsBYOK: Bool
     let provider: String
     func validate(hosted: Bool) throws {
-        guard provider == "OpenAI", !(funding == .disabled && ready),
-              !(funding == .byok && !supportsBYOK),
-              !(hosted && (funding == .owner || !supportsBYOK)), !(!hosted && funding == .trial)
-        else { throw Failure.unsafe }
+        guard provider == "OpenAI", !(funding == .disabled && ready) else { throw Failure.unsafe }
+        if hosted {
+            // Internal beta has one funding source. Never accept a legacy
+            // hosted BYOK-capable status, including a nominally ready trial.
+            guard !supportsBYOK, funding == .trial || funding == .disabled else { throw Failure.unsafe }
+        } else {
+            guard funding != .trial, !(funding == .byok && !supportsBYOK) else { throw Failure.unsafe }
+        }
     }
 }
 struct Invite: Encodable { let code: String }

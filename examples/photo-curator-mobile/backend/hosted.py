@@ -30,7 +30,6 @@ MAX_REPLY = 2 * 1024 * 1024
 METHODS = {
     "/v1/budget": {"GET"}, "/v2/budget": {"GET"},
     "/v1/device": {"DELETE"}, "/v3/service": {"GET"},
-    "/v3/credentials": {"POST", "DELETE"}, "/v3/funding": {"POST"},
     "/v1/jobs": {"POST"}, "/v2/jobs": {"POST"},
 }
 CONSENT = f"openai-luna-medium-1/{LIMIT}/{LIMIT}/54"
@@ -62,9 +61,8 @@ def paid_route(method, path, body):
         name = validate_action(body)
         return not (name in ("cancel", "finish", "lock", "unlock", "keep", "exclude", "replace")
                     or name == "audio" and body["enabled"] is False)
-    # Only these explicit non-review settings routes are safe. A newly added
-    # POST route is guarded by default until its semantics are independently read.
-    return path not in ("/v3/credentials", "/v3/funding")
+    # A newly added POST route is guarded until its semantics are reviewed.
+    return True
 
 
 class WorkerRejected(Error):
@@ -321,7 +319,7 @@ def inventory(state, authority, targets):
 
 class GatewayHandler(Handler):
     def _body(self):
-        limit = {"/v3/invite/claim": 512, "/v3/credentials": 4096, "/v3/funding": 512}.get(self.path)
+        limit = {"/v3/invite/claim": 512}.get(self.path)
         if limit is not None and self.command == "POST":
             lengths = self.headers.get_all("Content-Length", [])
             require(len(lengths) == 1 and re.fullmatch(r"[0-9]{1,12}", lengths[0]))

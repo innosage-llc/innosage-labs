@@ -28,35 +28,30 @@ repeated; obtain operator help. TestFlight membership is not a backend account.
 
 ## Service and funding
 
-These routes require the exact paired device bearer, over the chosen TLS service.
-The existing review/consent/limits APIs are unchanged. In a managed service:
+These routes require the exact paired device bearer over TLS.
 
-| Method | Path | Body |
+| Endpoint | InnoSage hosted internal beta | Explicitly selected self-host |
 |---|---|---|
-| GET | /v3/service | none |
-| POST | /v3/credentials | {"key":"<user-supplied OpenAI project key>"} |
-| DELETE | /v3/credentials | none |
-| POST | /v3/funding | {"funding":"trial"} (hosted) or {"funding":"owner"} (self-host) |
+| GET /v3/service | trial or disabled; supportsBYOK=false; OpenAI | owner, byok or disabled; legacy response supported |
+| POST /v3/credentials | unavailable (404 before reading the submitted body) | save personal project key when enabled |
+| DELETE /v3/credentials | unavailable; delete review/revoke device instead | disable funding and erase key |
+| POST /v3/funding | unavailable; the phone cannot grant or renew credits | select owner funding explicitly at a new review boundary |
 
-All four return exactly `{"funding":"trial|owner|byok|disabled","ready":true|false,"supportsBYOK":true,"provider":"OpenAI"}`.
-A legacy self-host service may return its owner-managed status with BYOK false,
-or HTTP 404 on GET if older; it continues the old flow. Hosted incompatible
-status is a hold. Disabled is never ready. Ready means an explicitly chosen
-credential is available locally; it is not a live provider access or billing
-check. Saving the key does not contact OpenAI. The server will validate actual
-access only on an explicitly consented review. After secure entry, the phone
-clears the key input; no stored phone copy, URL or echoed secret. Credential
-storage is encrypted in the chosen backend with a separately supplied
-owner-controlled key, never a common tenant vault or source file.
+Hosted personal keys are not accepted, stored or dispatched. A legacy hosted BYOK
+record becomes disabled with no key and **never** switches the payer. Devices
+reject hosted statuses advertising personal keys. A future hosted “use your
+own account” option requires a separately reviewed provider-supported authorization
+mechanism; do not route personal raw keys through this beta. Self-host BYOK remains
+optional, encrypted on the selected private server, never implicitly checked,
+returned or used for another account. Removing a self-host key does not activate
+owner funding. Already-submitted requests cannot be recalled.
 
-Funding/key replacement requires no retained reviews: share locally first and
-delete deliberately. Removing a BYOK key disables new AI requests immediately
-and never silently enables company/owner funding. Requests already sent to a
-provider cannot be recalled. Previously saved results can still be read,
-human-reviewed, shared locally, deleted or cancelled; do not imply a disabled
-credential can resume paid work. Explicitly choose available default funding
-only after the review boundary permits it. The same durable spending guard
-applies when funding changes; revoke/deletion/restoration do not restore credit.
+For hosted, ready means the operator's private, purpose-bound managed lease
+is currently valid locally; it is not proof of model access. One durable review,
+at most two metered turns and the $1.10 app limit per slot. Deleting a review,
+restarting or revoking a device does not return that admission or its budget.
+Saved results remain available for read/override/export/delete when funding is held.
+Expired, disabled or unknown funding never starts a paid request.
 
 ## First user value
 

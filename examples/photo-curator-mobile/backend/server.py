@@ -103,7 +103,7 @@ class Service(socketserver.ThreadingTCPServer):
     daemon_threads = False
 
     def __init__(self, state, host, port, mode="fixture", *, clock=time.time, reviewer=None,
-                 limits=None, network=None, credentials=None):
+                 limits=None, network=None, credentials=None, managed_trial=False):
         address = ipaddress.IPv4Address(host)
         if not any(address in net for net in HOSTS) or mode not in PROVIDERS:
             raise ValueError("a local unicast address and supported mode are required")
@@ -143,7 +143,8 @@ class Service(socketserver.ThreadingTCPServer):
             self.context, self.pin = identity(state, address)
             self.authority = f"{address}:{self.server_address[1]}"
             self.origin = "https://" + self.authority
-            self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer, limits, credentials)
+            self.ledger = Ledger(state, self.origin, mode, self.provider, clock, reviewer, limits, credentials,
+                                 managed_trial=managed_trial)
             self.resources.callback(self.ledger.close)
         except BaseException:
             if hasattr(self, "socket"):

@@ -14,9 +14,19 @@ import AVKit
     private(set) var serviceChecked = false
     var serviceBlocked: Bool {
         guard let endpoint = connection?.endpoint, endpoint.mode == .live else { return false }
-        return !serviceChecked || connection?.budget == nil || serviceStatus?.ready == false
+        if !serviceChecked || connection?.budget == nil { return true }
+        if endpoint.hosted {
+            guard let status = serviceStatus, (try? status.validate(hosted: true)) != nil else { return true }
+            return status.funding != .trial || !status.ready
+        }
+        return serviceStatus?.ready == false
     }
-    var fundingLabel: String { serviceStatus?.funding.label ?? "Server-managed OpenAI project" }
+    var fundingLabel: String {
+        if connection?.endpoint.hosted == true {
+            return serviceChecked ? serviceStatus?.funding.label ?? "AI service unconfirmed" : "AI service unconfirmed"
+        }
+        return serviceStatus?.funding.label ?? "Server-managed OpenAI project"
+    }
     private(set) var reviews = [Review]()
     private(set) var offer: Catalog?
     private(set) var returningID: String?
@@ -263,7 +273,8 @@ import AVKit
     }
 
     func changeService(key: String? = nil, remove: Bool = false, funding: Funding? = nil) {
-        guard let phone = connection, phone.endpoint.mode == .live, serviceStatus?.supportsBYOK == true,
+        guard let phone = connection, phone.endpoint.mode == .live, !phone.endpoint.hosted,
+              serviceStatus?.supportsBYOK == true, funding != .trial,
               !busy, sceneActive else { return }
         grants.removeAll()
         serviceChecked = false
@@ -384,6 +395,10 @@ import AVKit
             serviceChecked = true
             return terms
         } catch {
+            if connection?.scope == phone.scope, phone.endpoint.hosted {
+                serviceStatus = nil
+                offerRevision = UUID()
+            }
             grants.removeAll()
             throw error
         }

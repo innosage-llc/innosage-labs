@@ -43,8 +43,8 @@ authorization. Do not run its production entry point until those gates pass.
   worker operator, never the combined identity.pem (contains private key).
 - Gateway uses only /v1/v2 job, evidence, action, export, delete, revoke,
   budget routes and /v3/invite/claim plus bounded authenticated
-  /v3/service, /v3/credentials and /v3/funding. Funding/key management is
-  enforced in the worker and cannot select a different tenant or ledger.
+  GET /v3/service. Both the gateway and worker reject /v3/credentials and
+  /v3/funding before reading a body. Self-host settings are separate.
 
 ## Configuration (schema, no executable secrets)
 
@@ -58,7 +58,9 @@ The JSON must contain exactly:
       "gatewayIP": "<exact permitted source IPv4>",
       "bootstrapFile": "/run/secrets/this-worker-bootstrap",
       "vaultKeyFile": "/run/secrets/this-worker-vault",
-      "trialKeyFile": "/run/secrets/this-worker-provider"
+      "trialKeyFile": "/run/secrets/this-worker-provider",
+      "cohort": "synthetic",
+      "slot": "a"
     }
 
 The operator precreates state as mode 0700, owned by the dedicated worker
@@ -70,6 +72,22 @@ For the two intentionally inactive synthetic spare slots only, set
 claim policy refuses every device registration, the private inventory remains
 readable, and the deployment gives them no provider relay or egress. They
 cannot become a real or funded slot by restarting the same worker state.
+
+For the current beta the existing per-worker provider mount is an expiring private
+JSON lease, not a bare key. A missing/malformed/old plaintext value, mismatched
+slot or time, or legacy config lacking cohort/slot keeps the provider held.
+After **separate** owner authorization only, the operator provisions these exact
+fields: schema=managed-trial-v1; cohort=synthetic or testers; slot=a for synthetic
+or a/b/c for testers; workerBinding=SHA-256 of that worker's private bootstrap
+token; provider=OpenAI; model=gpt-6-luna; effort=medium; integer maxCents=110,
+maxReviews=1 and maxTurns=2; integer Unix notBefore/expiresAt, a window no more
+than 24h; projectKey=the applicable operator-funded project key. Bind that grant
+to the independently checked revision, device/invite, real rate and operator
+approval. This file must never be sent through a phone or committed.
+The worker revalidates at HTTP send; expiry or model/cohort/slot mismatch holds
+without reading other workers, accepting a personal key, renewing credit or
+contacting the provider. Do not issue or replace leases in a source-only gate.
+Legacy admitted/ambiguous state remains held; do not erase state to regain credit.
 
 No source file, shell argument, environment fallback, example credential or
 production secret creation is part of this code. Use existing reviewed
@@ -112,7 +130,7 @@ A private operator aggregate is available via
 `python -m backend.hosted budget --config ...` with the gateway stopped
 (workers continue running). It uses authenticated private worker-only
 budget reads. Each live worker's immutable limit is 110 cents per review
-and lifetime, regardless of trial/BYOK; reservations survive failures,
+and lifetime, with managed trial funding only; reservations survive failures,
 restart, deletion/revocation and have no automatic replenish. Three fixed
 partitions imply no more than 330 cents total authorized reservation
 under the reviewed pricing assumptions. This is not proof of provider

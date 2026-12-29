@@ -492,6 +492,9 @@ struct ReviewScreen: View {
         Text("\(job.usage.input) input and \(job.usage.output) output tokens · \(job.usage.elapsedMs) ms")
             .font(.subheadline).monospacedDigit()
         Text("Estimated cost · \(job.usage.usd.formatted(.currency(code: "USD").precision(.fractionLength(2...6))))")
+        if app.connection?.endpoint.hosted == true {
+            Text("InnoSage trial estimate, not a provider invoice.").font(.footnote)
+        }
         AudioPermission(mode: job.mode, allowed: Binding(get: { review.approvedAudio }, set: { enabled in
             if enabled { enabling = true } else { app.act(Action(action: "audio", enabled: false)) }
         }), identifier: "audioConsent", recipient: app.connection?.endpoint.destination ?? "your server")

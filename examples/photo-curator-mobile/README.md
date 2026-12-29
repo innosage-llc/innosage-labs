@@ -9,7 +9,7 @@ The [iPhone app](ios/) handles Photos access, local previews, playback and
 output. The [server](backend/) holds decisions and runs either a free
 synthetic replay or the [Photo Curator v2.1 review skill](backend/review_support/SKILL.md)
 through the official Codex SDK and private App Server. No InnoSage account,
-relay or hosting is required for the self-hosted path. The invitation-only hosted path is subject to separate deployment and real-provider approval; it is not a public service. Optional BYOK is available on explicitly managed services.
+relay or hosting is required for the self-hosted path. The invitation-only hosted path is subject to separate deployment and real-provider approval; it is not a public service. Optional personal-key funding remains available only on explicitly selected self-hosted services.
 
 <p>
   <img src="walkthrough/01-review.png" width="30%" alt="Sunny Park with 11 items reviewed, eight photos and three videos">

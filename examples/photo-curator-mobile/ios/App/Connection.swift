@@ -103,7 +103,19 @@ struct API {
         return approved
     }
 
+    func checkServiceRoute(_ path: String, method: String, body: (any Encodable)?) throws {
+        // Refuse hosted credential/funding mutations before encoding or transport,
+        // regardless of cached service status or caller.
+        if endpoint.hosted {
+            guard path != "/v3/credentials", path != "/v3/funding",
+                  !(body is Credential), !(body is FundingSelection),
+                  path != "/v3/service" || (method == "GET" && body == nil)
+            else { throw Failure.unsafe }
+        }
+    }
+
     func send(_ path: String, method: String = "GET", body: (any Encodable)? = nil) async throws -> Data {
+        try checkServiceRoute(path, method: method, body: body)
         let base = try endpoint.checkedURL()
         let v3 = ["/v3/invite/claim", "/v3/service", "/v3/credentials", "/v3/funding"]
         guard path.hasPrefix("/v1/") || path.hasPrefix("/v2/") || v3.contains(path), !path.contains(".."), !path.contains("//"),

@@ -166,11 +166,15 @@ class Hosted(unittest.TestCase):
             worker.ledger.review = unavailable
 
         def review(slot):
-            for _ in range(2):
-                body = job(count=1)
-                path = "/v2/jobs/"+body["id"]
-                state = self.call("POST","/v2/jobs",body,tokens[slot])
-                state = self.call("POST",path+"/evidence",upload(state["requests"][0]),tokens[slot])
+            for index in range(2):
+                if index and self.workers[slot].ledger.managed_trial:
+                    state = self.call("POST",path+"/action",{"action":"retry","revision":state["revision"]},tokens[slot])
+                else:
+                    body = job(count=1)
+                    path = "/v2/jobs/"+body["id"]
+                    state = self.call("POST","/v2/jobs",body,tokens[slot])
+                if state["requests"]:
+                    state = self.call("POST",path+"/evidence",upload(state["requests"][0]),tokens[slot])
                 for _ in range(100):
                     if state["status"] != "reviewing":
                         break
