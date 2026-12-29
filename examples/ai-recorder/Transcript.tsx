@@ -910,7 +910,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     setBusy(true);
     setMessage('');
     try {
-      const result = await exportRecordingSubtitles(recording, recordingTitle, originalText, range?.startMs,
+      const result = await exportRecordingSubtitles(recording, recordingTitle, originalText, range,
         sessions && totalMs(sessions.timeline));
       if (result === 'incomplete') setMessage('The destination may contain an incomplete subtitle file. Save again with a new filename.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
@@ -1033,8 +1033,9 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     // the player already use the movie clock.
     const videoOffset = videoTiming?.uri === recordingUri ? videoTiming.offsetMs : undefined;
     const offsetMs = videoDetail ? videoOffset : 0;
-    const time = trusted && !showOriginal && offsetMs !== undefined
-      ? playableTranscriptTime(start, workspace?.duration, offsetMs + (range?.startMs ?? 0)) : undefined;
+    const localTime = trusted && !showOriginal && offsetMs !== undefined
+      ? playableTranscriptTime(start, range ? range.durationMs / 1000 : workspace?.duration, offsetMs) : undefined;
+    const time = localTime === undefined ? undefined : localTime + (range?.startMs ?? 0) / 1000;
     const seek = workspace?.seekTo;
     const caption = <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{label}</Text>;
     if (time === undefined || !seek) return <View style={{
@@ -1210,15 +1211,36 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     readerControls.more.unshift({ label: 'Continue recording', disabled: sessionLocked,
       onPress: () => { if (!sessionLocked) { workspace.pause(); start(); } } });
   }
+  // Inspect only local documents and operation receipts for other sessions.
+  // Selecting a range must not start a job, send audio or poll another take.
+  const [coverage, setCoverage] = useState(new Map<string, string>());
+  const sessionIds = sessions?.files.map(file => file.uri).join('\n');
+  useEffect(() => {
+    if (!sessions) return;
+    let live = true;
+    void Promise.all(sessions.files.map(async file => {
+      try {
+        if (new File(file.parentDirectory, file.name + '.original.txt').exists ||
+            (await readSavedTranscriptEdit(file)).text !== undefined) return [file.uri, 'Transcript'] as const;
+        const saved = await SecureStore.getItemAsync('transcription.' + file.name);
+        return [file.uri, saved ? 'Job saved' : 'Untranscribed'] as const;
+      } catch { return [file.uri, 'Check status'] as const; }
+    })).then(entries => { if (live) setCoverage(new Map(entries)); });
+    return () => { live = false; };
+  }, [sessionIds]);
   const sessionBar = sessions && range ? <View style={{ marginHorizontal: spacing.lg }}>
     <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: spacing.xs }}>
       {ranges.map((item, index) => {
         const selected = index === sessions.selected;
         const file = sessions.files[index];
-        const ready = (selected && !!originalText) || new File(file.parentDirectory, file.name + '.original.txt').exists;
+        const ready = (selected && (originalText || hasSavedTranscriptEdit || revisionOnly && !revisionReadFailed))
+          || new File(file.parentDirectory, file.name + '.original.txt').exists
+          || new File(file.parentDirectory, file.name + '.revision.txt').exists;
+        const status = selected && job ? stateLabels[job.state] ?? job.state
+          : selected && operation ? 'Job saved' : coverage.get(file.uri) ?? 'Checking';
         const label = formatRecordingTime(item.startMs / 1000) + '–' + formatRecordingTime(item.endMs / 1000)
           + ' · ' + new Date(item.recordedAt).toLocaleDateString() + (item.hasAudio === false ? ' · Silent'
-            : ready ? ' · Transcript' : ' · Untranscribed');
+            : ready ? ' · Transcript' : ' · ' + status);
         return <ActionButton key={item.id} title={label} fullWidth={false} disabled={sessionLocked}
           variant={selected ? 'tonal' : 'text'} onPress={() => {
             workspace?.pause();

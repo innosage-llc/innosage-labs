@@ -74,6 +74,16 @@ final class InterviewStore {
         return file;
     }
 
+    // A continuation ID is reserved before the preview opens, sometimes on a
+    // different day. Stamp the actual Record action, also for a later retry.
+    void startContinuation(String id) throws IOException {
+        File joins = new File(exports.getParentFile(), "recorder-joins");
+        require(matches(SAVED, id) && realDirectory(joins) && regular(new File(joins, id + ".intent")),
+                "Missing continuation");
+        File start = new File(joins, id + ".started");
+        require(start.createNewFile(), "Continuation already started");
+    }
+
     File newDraftDirectory() throws IOException {
         prepare();
         File file = new File(drafts, "draft-" + UUID.randomUUID().toString().replace("-", ""));

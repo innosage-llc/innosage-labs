@@ -1,7 +1,7 @@
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { totalMs, type Timeline } from './continuation';
 import { abandonTake, discardOnStop, playbackFile, publishTake, removeContinuations, reserveTake,
-  scanContinuations, sourceTimeline, transcriptFile, wantsDiscard, type Attempt } from './nativeContinuation';
+  pendingChoices, scanContinuations, sourceTimeline, transcriptFile, wantsDiscard, type Attempt, type PendingChoice } from './nativeContinuation';
 import { clearMeetingShares } from './meetingTransfer';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
@@ -151,11 +151,11 @@ function RecorderScreen() {
       if (!current) return;
       if (recordings && session.getSnapshot().phase === 'idle') {
         session.setPhase('deleting');
-        try { await recoverRecordingDeletions(recordings); }
+        try { await recoverRecordingDeletions(recordings, removeContinuations); }
         catch { session.setMessage('Could not finish a recording deletion. Reopen the app or try again from Library.'); }
         finally { session.setPhase('idle'); }
       }
-      if (current) setFiles(listRecordings());
+      if (current) { setFiles(listRecordings()); setIndex(scanContinuations()); }
     });
     return () => { current = false; };
   }, [session]);
@@ -173,8 +173,7 @@ function RecorderScreen() {
     const timeline = index.timelines.get(clip.id);
     return timeline ? { ...clip, durationMs: totalMs(timeline) } : clip;
   }), [index, interview?.videos]);
-  const pendingJoin = index.pending.find(item => files.some(file => file.name === item.id)
-    || interview?.videos.some(video => video.id === item.id));
+  const pendingJoins = useMemo(() => pendingChoices(index, interview?.videos), [index, interview?.videos]);
   const librarySummaries = useMemo(() => videos?.length ? [...summaries, ...videos.map(interviewSummary)] : summaries, [summaries, videos]);
   useEffect(() => {
     if (phase === 'idle' && session.getSnapshot().phase === 'idle') releaseAudioClaim();
@@ -285,6 +284,20 @@ function RecorderScreen() {
       dispatchHandoff({ type: 'saved', uri: capture.savedUri });
     }
   }, [capture.savedUri, capture.saveVersion, capture.phase, androidCameraHandoff, setMessage, audioSaved, session]);
+  useEffect(() => {
+    const item = attempt.current;
+    if (!continuing || !item || !message || phase !== 'idle' || capture.savedUri || joinLock.current ||
+        session.canRetrySave() || item.parent.mode !== 'audio') return;
+    // A failed iOS move has no savedUri. Surface its exact Stop journal
+    // immediately instead of allowing another recording over this attempt.
+    const fresh = scanContinuations();
+    if (pendingChoices(fresh).some(choice => choice.attempt.id === item.id)) {
+      setIndex(fresh);
+      setContinuing(undefined);
+      setDestination('library');
+      attempt.current = undefined;
+    }
+  }, [continuing, phase, message, capture.savedUri, session]);
   const { durationMillis } = useAudioRecorderState(recorder, 500);
 
   useEffect(() => {
@@ -533,13 +546,13 @@ function RecorderScreen() {
     }
   }
 
-  async function shareAudio(file: File, label: string) {
+  async function shareAudio(file: File, label: string, combined?: File) {
     if (!recordings || sharing.current || session.getSnapshot().phase !== 'idle') return;
     sharing.current = true;
     setSharePending(true);
     setMessage('');
     try {
-      const result = await shareRecording(file, label);
+      const result = await shareRecording(combined ?? file, label, file);
       if (result === 'missing') setMessage('This recording is unavailable on this device.');
       if (result === 'unavailable') setMessage('Audio sharing is unavailable on this device.');
       if (result === 'no-space') setMessage('Free up storage to share a copy of this recording.');
@@ -557,8 +570,7 @@ function RecorderScreen() {
     setCapturePhase('deleting');
     setMessage('');
     try {
-      await removeContinuations(file.name);
-      await deleteLocalRecording(file, recordings, label);
+      await deleteLocalRecording(file, recordings, label, removeContinuations);
       setIndex(scanContinuations());
       closeRecording();
       setMessage('Recording deleted from this device.');
@@ -578,8 +590,9 @@ function RecorderScreen() {
 
   function chooseContinuation(summary: RecordingSummary, id: string, hasAudio?: boolean) {
     if (!canNavigate || phase !== 'idle' || session.canRetrySave() || !summary.durationSeconds) return;
-    if (interview?.retrySave || index.pending.some(item => item.parent.takes[0].id === id &&
-      (files.some(file => file.name === item.id) || interview?.videos.some(video => video.id === item.id)))) {
+    const fresh = scanContinuations();
+    if (interview?.retrySave || pendingChoices(fresh, interview?.videos).some(({ attempt }) => attempt.parent.takes[0].id === id)) {
+      setIndex(fresh);
       setMessage('Finish saving the previous session in Library first.');
       return;
     }
@@ -587,7 +600,7 @@ function RecorderScreen() {
     setMessage('');
     setDetailUri(undefined);
     setVideoDetailId(undefined);
-    setContinuing({ summary, parent: sourceTimeline(summary, id, index.timelines.get(id), hasAudio) });
+    setContinuing({ summary, parent: sourceTimeline(summary, id, fresh.timelines.get(id), hasAudio) });
     setDestination('record');
   }
 
@@ -608,23 +621,25 @@ function RecorderScreen() {
     }
   }
 
-  async function saveFollowUp(item: Attempt, discard = false) {
-    if (joinLock.current) return;
+  async function saveFollowUp(item: Attempt, discard = false, choice?: PendingChoice) {
+    if (joinLock.current || (choice && session.getSnapshot().phase !== 'idle')) return;
     joinLock.current = true;
     setJoining(true);
     try {
-      if (discard || wantsDiscard(item.id)) {
-        await abandonTake(item);
+      if (discard || (choice ? choice.discarding : wantsDiscard(item.id))) {
+        await abandonTake(item, choice);
         interview?.forgetTake?.(item.id);
-      } else await publishTake(item);
+      } else await publishTake(item, choice);
       setMessage('');
       returnToItem(item.parent);
-    } catch {
+    } catch (error) {
       setContinuing(undefined);
       setFiles(listRecordings());
       setIndex(scanContinuations());
       setDestination('library');
-      setMessage('Earlier sessions are safe. Free up space and retry saving this session.');
+      setMessage(error instanceof Error && error.message === 'Recording changed.'
+        ? 'This recording changed. Check the sessions in Library before trying again.'
+        : 'Earlier sessions are safe. Check available space and try again.');
     } finally {
       joinLock.current = false;
       setJoining(false);
@@ -635,6 +650,15 @@ function RecorderScreen() {
     if (!continuing || phase !== 'idle' || joining || camera?.busy || session.canRetrySave()) return;
     let item: Attempt;
     try {
+      const fresh = scanContinuations();
+      if (pendingChoices(fresh, interview?.videos).some(({ attempt }) =>
+        attempt.parent.takes[0].id === continuing.parent.takes[0].id)) {
+        setIndex(fresh);
+        setContinuing(undefined);
+        setDestination('library');
+        setMessage('Finish saving the previous session in Library first.');
+        return;
+      }
       item = reserveTake(continuing.parent);
       attempt.current = item;
       setIndex(scanContinuations());
@@ -827,12 +851,39 @@ function RecorderScreen() {
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
       libraryImport={librarySummaries.length ? libraryImport : undefined}>
-      {destination === 'library' && pendingJoin ? <View style={{ padding: spacing.md }}>
-        <Text style={{ color: palette.onSurface }}>A follow-up is waiting to be saved.</Text>
-        <ActionButton title="Retry saving session" disabled={!canNavigate} onPress={() => { void saveFollowUp(pendingJoin); }} />
-        <ActionButton title="Discard this attempt" variant="text" disabled={!canNavigate}
-          onPress={() => { void saveFollowUp(pendingJoin, true); }} />
-      </View> : null}
+      {destination === 'library' && pendingJoins.length > 0 && <ScrollView
+        style={{ maxHeight: '45%', flexGrow: 0 }} contentContainerStyle={{ padding: spacing.md, gap: spacing.md }}>
+        {pendingJoins.map(choice => {
+          const { attempt: item, latest, discarding } = choice;
+          const owner = item.parent.takes[0];
+          const video = item.parent.mode === 'camera';
+          const uri = video ? interviewKey(owner.id) : new File(recordings!, owner.id).uri;
+          const title = librarySummaries.find(row => row.uri === uri)?.label ?? (video ? 'Camera' : 'Audio');
+          const when = new Date(item.recordedAt).toLocaleString();
+          const code = item.id.slice(-12, -4);
+          const later = latest.takes.length > item.parent.takes.length;
+          const action = later ? 'Append after latest session' : 'Retry saving session';
+          const description = title + ' · ' + new Date(owner.recordedAt).toLocaleString() + ' · ' + owner.id.slice(-12, -4);
+          const take = when + ' · ' + code;
+          return <View key={item.id} style={{ gap: spacing.sm }}>
+            <Text style={[typography.body, { color: palette.onSurface }]}>
+              {description}
+            </Text>
+            <Text style={{ color: palette.onSurface }}>
+              {discarding ? 'Discard pending' : 'Unsaved session'} · {take}
+            </Text>
+            {!discarding && <ActionButton title={action} accessibilityLabel={action + ', ' + description + ', ' + take}
+              disabled={!canNavigate} onPress={() => { void saveFollowUp(item, false, choice); }} />}
+            <ActionButton title={discarding ? 'Retry discard' : 'Discard this attempt'} variant="text" destructive
+              accessibilityLabel={(discarding ? 'Retry discard' : 'Discard this attempt') + ', ' + description + ', ' + take}
+              disabled={!canNavigate} onPress={() => Alert.alert('Discard this session?',
+                description + '\n' + take + '\nSaved sessions will stay in Library.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Discard session', style: 'destructive', onPress: () => { void saveFollowUp(item, true, choice); } },
+                ])} />
+          </View>;
+        })}
+      </ScrollView>}
       {destination === 'library' && interview?.error ?
         <Text accessibilityRole="alert" style={[typography.body, { color: palette.onErrorContainer, padding: spacing.md }]}>
           {interview.error}
@@ -888,7 +939,7 @@ function RecorderScreen() {
             disabled={phase !== 'idle'} onToggle={() => { void togglePlayback(detailFile); }} />,
           duration: seek?.max, seekTo: seek ? seekToTime : undefined, pause: parkPlayback,
           disabled: phase !== 'idle', message,
-          share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(combined ?? detailFile, detailRecording.label); } },
+          share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(detailFile, detailRecording.label, combined); } },
           remove: () => { void removeRecording(detailFile, detailRecording.label); },
           native: {
             position: detailOwnsPlayer ? position : 0,

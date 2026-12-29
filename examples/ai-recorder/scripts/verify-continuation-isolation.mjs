@@ -211,6 +211,54 @@ async function testMixed(page, order) {
   console.log('EXPORT', order, stream.duration, 'seconds', measured, 'Hz', positions, 'markers');
 }
 
+async function testCoverage(page, uploads) {
+  await page.evaluate(async ids => {
+    const db = await window.openLibrary();
+    const tx = db.transaction('files','readwrite');
+    const files = tx.objectStore('files');
+    const name = ids[0] + '.original.txt';
+    files.put({ name, content: '[00:02.000 - 00:03.500] Final words.' }, name);
+    files.delete(ids[0] + '.revision.txt');
+    files.delete(ids[1] + '.original.txt');
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+    db.close();
+  }, ids);
+  await open(page);
+  await page.getByText('Saved wording 2.', { exact: false }).first().waitFor();
+  const ready = btn(page, /–.* · .* · Transcript$/);
+  await ready.nth(1).waitFor();
+  await ready.first().click();
+  await page.getByText('Final words.', { exact: false }).first().waitFor();
+  await ready.nth(1).waitFor();
+  await page.screenshot({ path: join(out, 'partial.png') });
+  const download = page.waitForEvent('download');
+  await menu(page, 'Save subtitles (.srt)');
+  const path = join(out, 'partial.srt');
+  await (await download).saveAs(path);
+  const srt = await readFile(path, 'utf8');
+  assert.match(srt, /00:00:02,000 --> 00:00:02,400\nFinal words\./);
+  assert.match(srt, /00:00:02,400 --> 00:00:05,700\n\u200b/);
+  assert.equal(uploads.length, 0);
+}
+
+async function testPending(page, uploads) {
+  await page.evaluate(async ids => {
+    const db = await window.openLibrary();
+    const tx = db.transaction('files','readwrite');
+    for (const suffix of ['.original.txt', '.revision.txt']) tx.objectStore('files').delete(ids[1] + suffix);
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+    db.close();
+  }, ids);
+  await open(page);
+  await btn(page, 'Send audio and transcribe').click();
+  await btn(page, /–.* · Transcribing$/).waitFor();
+  await btn(page, /–.* · Transcript$/).first().click();
+  await page.getByText('Saved wording 1.', { exact: false }).first().waitFor();
+  await btn(page, /–.* · (Job saved|Transcribing)$/).waitFor();
+  await page.screenshot({ path: join(out, 'pending.png') });
+  assert.equal(uploads.length, 1);
+}
+
 async function testCopy(page, index, uploads) {
   const before = await snapshot(page, ids);
   await open(page);
@@ -299,7 +347,7 @@ async function testCopy(page, index, uploads) {
 }
 
 try {
-  for (const name of selected.length ? selected : ['later-first', 'zero-first', 'concurrent', 'first', 'later', 'mono-first', 'stereo-first']) {
+  for (const name of selected.length ? selected : ['coverage', 'pending', 'later-first', 'zero-first', 'concurrent', 'first', 'later', 'mono-first', 'stereo-first']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
     const uploads = [];
     await context.route('**/*', route => {
@@ -312,6 +360,7 @@ try {
       if (request.url().endsWith('/guests')) return route.fulfill({ headers, json: {
         token: 'test-guest-'.padEnd(45,'x'), environment: 'staging' } });
       if (request.method() === 'PUT') uploads.push(request.postDataBuffer());
+      if (name === 'pending') return route.fulfill({ headers, json: { state: 'PROCESSING' } });
       return route.fulfill({ headers, json: { state: 'COMPLETED',
         transcript: '[00:00.200 - 00:00.800] Synthetic copy.' } });
     });
@@ -331,7 +380,9 @@ try {
     const page = await context.newPage();
     try {
       await seed(page);
-      if (name === 'first' || name === 'later') await testCopy(page, name === 'later' ? 1 : 0, uploads);
+      if (name === 'coverage') await testCoverage(page, uploads);
+      else if (name === 'pending') await testPending(page, uploads);
+      else if (name === 'first' || name === 'later') await testCopy(page, name === 'later' ? 1 : 0, uploads);
       else if (name === 'mono-first' || name === 'stereo-first') await testMixed(page, name);
       else await testMarkers(context, page, name);
       console.log('PASS', name);

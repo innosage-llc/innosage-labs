@@ -5,7 +5,7 @@ type Source = { content: Blob; videos?: VideoSources };
 
 // Use the saved mix for both the audio and video exports. In particular, a
 // camera pause can have uninterrupted sound and a sparse run of black frames.
-export async function joinRecording(takes: Source[]) {
+async function prepareRenderer(takes: Source[]) {
   const { Input, BlobSource, ALL_FORMATS, StreamTarget, Output, Mp4OutputFormat, WebMOutputFormat,
     AudioSample, AudioSampleSink, AudioSampleSource, CanvasSink, CanvasSource, Quality, canEncodeAudio, canEncodeVideo } =
     await import('mediabunny');
@@ -20,7 +20,7 @@ export async function joinRecording(takes: Source[]) {
   }));
   const hasVideo = !!takes[0].videos;
   const mp4 = await canEncodeAudio('aac') && (!hasVideo || await canEncodeVideo('avc'));
-  async function render(view?: keyof VideoSources) {
+  async function render(view?: keyof VideoSources, paired = false) {
     const type = (view ? 'video/' : 'audio/') + (mp4 ? 'mp4' : 'webm');
     const controller = new AbortController();
     const target = movieTarget(controller.signal, type);
@@ -38,8 +38,8 @@ export async function joinRecording(takes: Source[]) {
       try {
         const track = await first.getPrimaryVideoTrack();
         if (!track) throw new Error('Missing video.');
-        canvas.width = Math.ceil(await track.getDisplayWidth() / 2) * 2;
-        canvas.height = Math.ceil(await track.getDisplayHeight() / 2) * 2;
+        canvas.width = paired ? 1280 : Math.ceil(await track.getDisplayWidth() / 2) * 2;
+        canvas.height = paired ? 720 : Math.ceil(await track.getDisplayHeight() / 2) * 2;
       } finally { first.dispose(); }
       video = new CanvasSource(canvas, { codec: mp4 ? 'avc' : 'vp8', quality: new Quality({ bitrate: 4000000 }),
         keyFrameInterval: 2 });
@@ -110,9 +110,33 @@ export async function joinRecording(takes: Source[]) {
           if (!image || !video) return;
           const track = await image.getPrimaryVideoTrack();
           if (!track) throw new Error('Missing video.');
-          const sink = new CanvasSink(track, { width: canvas.width, height: canvas.height, fit: 'contain' });
+          const sink = new CanvasSink(track, { width: paired ? 960 : canvas.width, height: canvas.height, fit: 'contain' });
           const paint = canvas.getContext('2d', { alpha: false })!;
           const first = await track.getFirstTimestamp();
+          if (paired) {
+            // Both joined views have the same clock and audio. Sample them
+            // together so a static screen cannot freeze a moving camera.
+            const camera = await sound.getPrimaryVideoTrack();
+            if (!camera) throw new Error('Missing camera.');
+            const inset = new CanvasSink(camera, { width: 320, height: 720, fit: 'contain' });
+            const fps = 24;
+            function* times(offset: number) {
+              for (let frame = 0; frame / fps < span; frame++) yield offset + frame / fps;
+            }
+            const screens = sink.canvasesAtTimestamps(times(first));
+            const cameras = inset.canvasesAtTimestamps(times(await camera.getFirstTimestamp()));
+            try {
+              for (let frame = 0; frame / fps < span; frame++) {
+                const [left, right] = await Promise.all([screens.next(), cameras.next()]);
+                paint.fillStyle = 'black';
+                paint.fillRect(0, 0, canvas.width, canvas.height);
+                if (left.value) paint.drawImage(left.value.canvas, 0, 0);
+                if (right.value) paint.drawImage(right.value.canvas, 960, 0);
+                await video.add(cursor + frame / fps, Math.min(1 / fps, span - frame / fps));
+              }
+            } finally { await Promise.all([screens.return(), cameras.return()]); }
+            return;
+          }
           for await (const frame of sink.canvases()) {
             const local = Math.max(0, frame.timestamp - first);
             if (local >= span) break;
@@ -140,8 +164,19 @@ export async function joinRecording(takes: Source[]) {
       return blob;
     } finally { check.dispose(); }
   }
+  return { clocks, render };
+}
+
+export async function combinedViews(videos: VideoSources) {
+  if (!videos.screen) throw new Error('Missing screen.');
+  const { render } = await prepareRenderer([{ content: videos.camera, videos }]);
+  return render('screen', true);
+}
+
+export async function joinRecording(takes: Source[]) {
+  const { clocks, render } = await prepareRenderer(takes);
   const content = await render();
-  const videos = hasVideo ? { camera: await render('camera'),
+  const videos = takes[0].videos ? { camera: await render('camera'),
     screen: takes[0].videos?.screen ? await render('screen') : undefined } : undefined;
   return { content, videos, clocks };
 }

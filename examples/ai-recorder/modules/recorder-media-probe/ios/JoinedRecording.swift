@@ -6,6 +6,42 @@ import Foundation
 enum JoinedRecording {
   enum Failure: Error { case source, output }
 
+  // A gap in a composition track can be exported as an empty MP4 edit.
+  // Some players concatenate the AAC packets and play the next voice early.
+  // Mix against actual silent PCM for the whole movie, including both ends.
+  private static func continuousAudio(_ composition: AVMutableComposition, duration: CMTime,
+                                      voice: AVCompositionTrack?, file: URL) async throws -> AVAudioMix {
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96000),
+          let samples = buffer.floatChannelData?[0],
+          let bed = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw Failure.output }
+    buffer.frameLength = buffer.frameCapacity
+    samples.update(repeating: 0, count: Int(buffer.frameLength))
+    do {
+      let silence = try AVAudioFile(forWriting: file, settings: format.settings)
+      try silence.write(from: buffer)
+    }
+    let asset = AVURLAsset(url: file)
+    guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw Failure.output }
+    let block = try await track.load(.timeRange)
+    guard block.duration.isNumeric, block.duration.seconds > 0 else { throw Failure.output }
+    var at = CMTime.zero
+    while at < duration {
+      let length = CMTimeMinimum(block.duration, duration - at)
+      try bed.insertTimeRange(CMTimeRange(start: block.start, duration: length), of: track, at: at)
+      at = at + length
+    }
+    let mix = AVMutableAudioMix()
+    mix.inputParameters = [bed, voice].compactMap { track in
+      guard let track else { return nil }
+      let parameters = AVMutableAudioMixInputParameters(track: track)
+      parameters.setVolume(1, at: .zero)
+      return parameters
+    }
+    return mix
+  }
+
   static func render(_ inputs: [String], to destination: String, video: Bool) async throws -> [Double] {
     let manager = FileManager.default
     let documents = try manager.url(for: .documentDirectory, in: .userDomainMask,
@@ -65,6 +101,9 @@ enum JoinedRecording {
       cursor = cursor + duration
       lengths.append((duration.seconds * 1000).rounded())
     }
+    let silence = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+    defer { if video { try? manager.removeItem(at: silence) } }
+    let mix = video ? try await continuousAudio(composition, duration: cursor, voice: audio, file: silence) : nil
     let preset = video ? AVAssetExportPresetHighestQuality : AVAssetExportPresetAppleM4A
     guard let exporter = AVAssetExportSession(asset: composition, presetName: preset) else { throw Failure.output }
     if video {
@@ -73,6 +112,7 @@ enum JoinedRecording {
       visual.frameDuration = CMTime(value: 1, timescale: 30)
       visual.instructions = instructions
       exporter.videoComposition = visual
+      exporter.audioMix = mix
     }
     exporter.outputURL = target
     exporter.outputFileType = video ? .mp4 : .m4a
@@ -84,6 +124,12 @@ enum JoinedRecording {
           abs(try await check.load(.duration).seconds - cursor.seconds) < 0.12,
           !(try await check.loadTracks(withMediaType: video ? .video : .audio)).isEmpty
     else { throw Failure.output }
+    if video {
+      let sounds = try await check.loadTracks(withMediaType: .audio)
+      guard sounds.count == 1 else { throw Failure.output }
+      let span = try await sounds[0].load(.timeRange)
+      guard abs(span.start.seconds) < 0.06, abs(span.end.seconds - cursor.seconds) < 0.12 else { throw Failure.output }
+    }
     return lengths
   }
 }

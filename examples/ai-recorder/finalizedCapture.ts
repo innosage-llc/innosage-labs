@@ -11,3 +11,6 @@ export function getFinalizedCapture(
 ): CapturePersistence | undefined { return undefined; }
 
 export function forgetLocalCapture(_name: string) {}
+
+export function hasStoppedCapture(_name: string) { return false; }
+export async function restoreStoppedCapture(_name: string): Promise<void> { throw new Error('Recording changed.'); }

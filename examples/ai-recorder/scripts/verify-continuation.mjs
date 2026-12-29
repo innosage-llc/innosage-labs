@@ -188,8 +188,17 @@ try {
       const file = await download;
       const path = join(out, mode + '-' + file.suggestedFilename());
       await file.saveAs(path);
-      if (mode !== 'screen-camera') {
-        const meta = JSON.parse(execFileSync('ffprobe', ['-v','error','-show_streams','-show_format','-of','json',path]));
+      let movie = path;
+      if (mode === 'screen-camera') {
+        const combined = page.waitForEvent('download', { timeout: 60000 });
+        await click('Download combined video');
+        const download = await combined;
+        movie = join(out, mode + '-' + download.suggestedFilename());
+        await download.saveAs(movie);
+        execFileSync('ffmpeg', ['-v','error','-xerror','-i',movie,'-f','null','-']);
+      }
+      {
+        const meta = JSON.parse(execFileSync('ffprobe', ['-v','error','-show_streams','-show_format','-of','json',movie]));
         assert(meta.streams.some(track => track.codec_type === 'audio'));
         assert.equal(meta.streams.some(track => track.codec_type === 'video'), camera);
         assert(Math.abs(+meta.format.duration - item.duration/1000) < .25);

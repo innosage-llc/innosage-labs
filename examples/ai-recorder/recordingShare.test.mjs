@@ -245,3 +245,40 @@ test('an old share with an incomplete owner marker survives low-space retry and 
   assert.equal(previous.exists, false);
   assert.equal(recording.exists, true);
 });
+
+for (const os of ['ios', 'android']) test(os + ' clears every generation after eviction despite missing markers and an overlapping chooser', async () => {
+  Platform.OS = os;
+  failMarker = true;
+  freeSpace = 200;
+  const file = name => new File('file:///recordings/' + name + '.m4a');
+  const owner = file('owner'), other = file('unrelated'), first = file('one.joined'), later = file('two.joined');
+  const userExport = 'file:///Downloads/Interview.m4a';
+  for (const item of [owner, other, first, later]) files.set(item.uri, item.name);
+  files.set(userExport, 'user copy');
+  assert.equal(await shareRecording(first, 'Interview', owner), 'dismissed');
+  assert.equal(await shareRecording(first, 'Interview', owner), 'dismissed');
+  files.delete(first.uri);
+  assert.equal(await shareRecording(other, 'Interview'), 'dismissed');
+  let finish;
+  whileChooserOpen = () => {
+    files.set(owner.uri + '.delete-pending', 'Interview');
+    finish = forgetLocalAudioShares(owner, 'Renamed');
+  };
+  assert.equal(await shareRecording(later, 'Interview', owner), 'dismissed');
+  await finish;
+  assert.equal(await shareRecording(later, 'Interview', owner), 'missing');
+  assert.deepEqual(shown.map(copy => files.has(copy.uri)), [false, false, true, false]);
+  assert.equal(files.get(userExport), 'user copy');
+  assert.equal(files.get(other.uri), other.name);
+});
+
+test('legacy owner markers identify older evicted joined renders at deletion', async () => {
+  const render = new File('file:///recorder-joins/old.joined.m4a');
+  new Directory('file:///cache/recording-shares').create();
+  const dir = new Directory('file:///cache/recording-shares/' + 'd'.repeat(64));
+  dir.create();
+  files.set(dir.uri + '/.source-id', createHash('sha256').update(render.name).digest('hex'));
+  files.set(dir.uri + '/Meeting.m4a', 'old snapshot');
+  await forgetLocalAudioShares(render, render.name);
+  assert.equal(dir.exists, false);
+});

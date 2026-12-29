@@ -528,6 +528,7 @@ final class InterviewCaptureController implements StopHandoff.Receiver {
         try {
             store.prepare();
             nextDir = store.newDraftDirectory();
+            if (continuation != null) store.startContinuation(continuation);
         } catch (IOException failure) {
             note = "Could not start a private local session."; redraw(); return;
         }

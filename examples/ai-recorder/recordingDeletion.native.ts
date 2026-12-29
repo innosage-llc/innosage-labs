@@ -11,6 +11,7 @@ import { forgetDraftDocuments } from './draftDocumentStore';
 import { forgetLocalCapture } from './finalizedCapture';
 import { recordingMarkerSuffix } from './recordingMarkers';
 
+type RemoveSessions = (owner: string) => Promise<void>;
 const markerSuffix = '.delete-pending';
 const sidecars = ['.name', '.subtitle-offset-ms', '.capture.json', '.original.txt', '.revision.txt', '.speakers.json', '.summary.json', recordingMarkerSuffix];
 
@@ -39,13 +40,13 @@ async function removeOperation(recording: File) {
   await SecureStore.deleteItemAsync(key);
 }
 
-export async function deleteLocalRecording(recording: File, recordings: Directory, label?: string) {
+export async function deleteLocalRecording(recording: File, recordings: Directory, label?: string, removeSessions?: RemoveSessions) {
   const canonical = new Directory(Paths.document, 'recordings');
   if (recordings.uri !== canonical.uri || !verifiedName(recording.name) ||
       new File(recordings, recording.name).uri !== recording.uri) {
     throw new Error('Recording does not belong to the Library.');
   }
-  await removeOwnedData(recording, recordings, label, false);
+  await removeOwnedData(recording, recordings, label, false, removeSessions);
 }
 
 // Only a validated saved-video ID can address this separate private directory.
@@ -57,7 +58,8 @@ export async function deleteLocalVideoData(id: string) {
   await removeOwnedData(new File(directory, name), directory, 'Camera video', true);
 }
 
-async function removeOwnedData(recording: File, recordings: Directory, label: string | undefined, derivative: boolean) {
+async function removeOwnedData(recording: File, recordings: Directory, label: string | undefined,
+  derivative: boolean, removeSessions?: RemoveSessions) {
   const marker = markerFor(recording);
   const original = new File(recordings, recording.name + '.original.txt');
   await inCompletionLane(original.uri, async () => {
@@ -65,6 +67,8 @@ async function removeOwnedData(recording: File, recordings: Directory, label: st
       if (!derivative && !recording.exists) return;
       await marker.write(label ?? recording.name);
     }
+    // Journal the owner before touching its children. Cold start replays the same cleanup.
+    await removeSessions?.(recording.name);
     await forgetLocalAudioShares(recording, (await marker.text()) || recording.name);
     await forgetLocalTranscriptShares(recording.name);
     await clearMeetingShares(recording.name);
@@ -95,14 +99,14 @@ async function removeOwnedData(recording: File, recordings: Directory, label: st
   });
 }
 
-export async function recoverRecordingDeletions(recordings: Directory) {
+export async function recoverRecordingDeletions(recordings: Directory, removeSessions?: RemoveSessions) {
   if (!recordings.exists) return;
   let failed = false;
   for (const marker of recordings.list()) {
     if (!(marker instanceof File) || !marker.name.endsWith(markerSuffix)) continue;
     const filename = marker.name.slice(0, -markerSuffix.length);
     if (!verifiedName(filename)) continue;
-    try { await deleteLocalRecording(new File(recordings, filename), recordings); }
+    try { await deleteLocalRecording(new File(recordings, filename), recordings, undefined, removeSessions); }
     catch { failed = true; }
   }
   if (failed) throw new Error('Could not finish a recording deletion.');

@@ -409,6 +409,19 @@ function RecordingDetail({ recording, onContinue, onLibraryRefresh, disabled, de
   } : shareError
     ? { label: 'Download audio', icon: 'download', disabled: pending || !downloadUrl, onPress: download }
     : { label: sessions ? 'Share recording' : extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
+  async function downloadCombined() {
+    if (downloading || !video?.sources.screen) return;
+    setDownloading(true);
+    setShareError('');
+    try {
+      const { combinedViews } = await import('./joinedRecording.web');
+      const movie = await combinedViews(video.sources);
+      const base = video.name.replace(/\.[^.]+$/, '') + '-combined';
+      await downloadSelection(base, [[base + (movie.type === 'video/mp4' ? '.mp4' : '.webm'), movie]]);
+    } catch {
+      setShareError('Could not combine the views. Retry or download both files.');
+    } finally { setDownloading(false); }
+  }
   const localMessage = message || mediaError || shareError;
   function remove() {
     audio.current?.pause();
@@ -466,7 +479,10 @@ function RecordingDetail({ recording, onContinue, onLibraryRefresh, disabled, de
         share,
         remove, disabled: pending || saving, message: localMessage || audioNotice,
         web: { registerNavigation, renderTabs: props => <WebRecordingTabs {...props} />,
-          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={video && !sessions &&
+          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={sessions && video?.sources.screen ?
+            <ActionButton title={downloading ? 'Preparing video…' : 'Download combined video'} variant="outlined"
+              fullWidth={false} disabled={downloading || props.workspaceHeader?.share.disabled}
+              onPress={() => { void downloadCombined(); }} /> : video && !sessions &&
             <SmallerVideo source={video.sources.camera} title={title} duration={recording.durationSeconds}
               cameraOnly={!!video.sources.screen} disabled={props.workspaceHeader?.share.disabled}
               pause={() => audio.current?.pause()} onBusy={setConverting} onSaved={onVideoSaved} />} />,

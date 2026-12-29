@@ -25,3 +25,6 @@ export function forgetLocalCapture(name: string) {
   const source = new File(new Directory(Paths.document, 'Audio'), name);
   if (source.exists) source.delete();
 }
+
+export function hasStoppedCapture(_name: string) { return false; }
+export async function restoreStoppedCapture(_name: string): Promise<void> { throw new Error('Recording changed.'); }

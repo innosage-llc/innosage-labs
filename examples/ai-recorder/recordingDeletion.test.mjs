@@ -146,3 +146,21 @@ test('deleting a silent movie clears its markers without an extracted audio file
   await f.deleteLocalVideoData(id);
   assert.equal(marker.exists, false);
 });
+
+test('the owner marker precedes removal of any generation and retries interrupted cleanup on restart', async () => {
+  const f = fixture();
+  const parent = new f.File(f.library, 'parent.m4a');
+  await parent.write('prior');
+  const calls = [];
+  const cleanup = async id => {
+    assert(f.recordingDeletionPending(parent));
+    assert(parent.exists);
+    calls.push(id);
+    if (calls.length === 1) throw new Error('Interrupted');
+  };
+  await assert.rejects(f.deleteLocalRecording(parent, f.library, 'same', cleanup), /Interrupted/);
+  await f.recoverRecordingDeletions(f.library, cleanup);
+  await f.recoverRecordingDeletions(f.library, cleanup);
+  assert.deepEqual(calls, [parent.name, parent.name]);
+  assert(!parent.exists && !f.recordingDeletionPending(parent));
+});
