@@ -100,8 +100,17 @@ async function videoInputs(mode, name) {
     const result = {};
     for (const view of views) {
       const file = join(out, name + '-' + view + '-' + i + '.mp4');
-      const color = (view === 'screen' ? ['yellow', 'lime'] : ['red', 'blue'])[i - 1];
-      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=192x108:r=12:d=3',
+      // Distinct starts and endings per source. An intentional black camera
+      // pause occupies the middle third while the screen continues changing.
+      const colors = view === 'screen'
+        ? (i === 1 ? ['yellow', 'cyan', 'white'] : ['lime', 'magenta', 'orange'])
+        : (i === 1 ? ['red', 'black', 'lime'] : ['blue', 'black', 'yellow']);
+      const span = i === 1 ? 2.4 : 1.65;
+      const paint = (color, from) =>
+        ",drawbox=w=iw:h=ih:c=" + color + ":t=fill:enable='gte(t," + from + ")'";
+      const movie = 'color=c=' + colors[0] + ':s=192x108:r=20:d=' + span
+        + paint(colors[1], span / 3) + paint(colors[2], span * 2 / 3);
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', movie,
         '-i', join(out, i + '.m4a'), '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-threads', '1',
         '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-shortest', file]);
       result[view] = await readFile(file, 'base64');
@@ -276,6 +285,54 @@ function measureTones(bytes, second = 911) {
   });
 }
 
+// Decode each presentation sample independently of the app. The last view
+// may end slightly before its audio, so compare with its final sample there.
+function verifyFrames(files, movie, view) {
+  const decode = input => execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf', 'scale=4:4',
+    '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { input });
+  const samples = decode(movie);
+  const times = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    'frame=best_effort_timestamp_time', '-of', 'json', 'pipe:0'], { input: movie })).frames
+    .map(frame => Math.round(Number(frame.best_effort_timestamp_time) * 1000));
+  assert.equal(samples.length, times.length * 48);
+  const frames = files.filter(([key]) => key.startsWith(view + '-') && key.endsWith('.jpg'));
+  assert.equal(frames.length, 3);
+  const values = frames.map(([key, jpeg], index) => {
+    const [hours, minutes, seconds, ms] = key.slice(view.length + 1, -4).split('-').map(Number);
+    const time = ((hours * 60 + minutes) * 60 + seconds) * 1000 + ms;
+    const sample = times.findLastIndex(t => t <= time);
+    assert(sample >= 0);
+    if (index === 0) assert.equal(time, 0);
+    if (index === 2) assert.equal(sample, times.length - 1);
+    const expected = [...samples.subarray(sample * 48, sample * 48 + 3)];
+    const actual = [...decode(jpeg).subarray(0, 3)];
+    assert(actual.every((v, k) => Math.abs(v - expected[k]) < 35), JSON.stringify({ key, expected, actual }));
+    assert.equal(actual.every(v => v < 12), view === 'camera' && index === 1);
+    return { time, sample: times[sample], expected, actual };
+  });
+  assert.notDeepEqual(values[0].expected, values[2].expected);
+  return values;
+}
+
+async function addFrames(page, views) {
+  const slider = page.getByRole('slider', { name: 'Frame position', exact: true });
+  for (const view of views) {
+    const end = Number(await slider.getAttribute('max'));
+    for (const at of [0, end / 2, end]) {
+      // A range input normalizes fractions such as 1.5999999999999999.
+      // Native input events avoid strict string comparisons by fill().
+      await slider.evaluate((element, value) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, value);
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+      }, at);
+      await button(page, 'Add ' + view + ' frame').click();
+      await button(page, 'Remove frame').waitFor();
+      await button(page, 'Back').click();
+    }
+  }
+}
+
 async function run(engine, mode) {
   const name = engine.name() + '-' + mode;
   const profile = await mkdtemp(join(process.env.BUILD_SCRATCH_DIR || tmpdir(), 'recorder-test-'));
@@ -434,6 +491,7 @@ async function run(engine, mode) {
     if (mode === 'session-send' || videos) {
       for (const [i, id] of ids.entries()) {
         await select(i);
+        if (videos) await addFrames(page, Object.keys(videos[i]));
         await button(page, 'Share files').click();
         await page.waitForFunction(n => window.shares.length === n, i + 1);
         const shared = await page.evaluate(async () => Promise.all(window.shares.at(-1).map(async file => {
@@ -445,13 +503,17 @@ async function run(engine, mode) {
         const media = names.find(n => /^audio\.(m4a|webm|ogg)$/.test(n));
         assert(media);
         const views = Object.entries(videos?.[i] ?? {});
-        assert.deepEqual(names.sort(), [media, 'meeting.txt', 'revision.txt', 'subtitles.srt',
+        names.sort();
+        const frames = {};
+        assert.equal(names.filter(n => n.endsWith('.jpg')).length, views.length * 3);
+        assert.deepEqual(names.filter(n => !n.endsWith('.jpg')), [media, 'meeting.txt', 'revision.txt', 'subtitles.srt',
           ...views.map(([key]) => key + '.mp4')].sort());
         const files = names.map(key => [key, execFileSync('unzip', ['-p', zip, key])]);
         assert.deepEqual(shared.sort(), files.map(([key, bytes]) => [key, sha(bytes)]));
         for (const [key, data] of views) {
           const bytes = files.find(([name]) => name === key + '.mp4')[1];
           assert.equal(sha(bytes), sha(Buffer.from(data, 'base64')));
+          frames[key] = verifyFrames(files, bytes, key);
         }
         for (const [, bytes] of files.filter(([key]) => /\.(txt|srt)$/.test(key))) {
           assert.match(bytes.toString(), i ? /Bravo/ : /Alpha/);
@@ -461,7 +523,7 @@ async function run(engine, mode) {
         assert.equal(sha(original), details[id].digest);
         const signal = measureTones(original, videos ? 789 : 911);
         assert(signal[i] > .03 && signal[1 - i] < signal[i] / 8, JSON.stringify(signal));
-        evidence['session' + (i + 1)] = { shared, signal };
+        evidence['session' + (i + 1)] = { shared, signal, frames };
         await button(page, 'Close').click();
       }
       assert.equal(downloads.length, 2);
