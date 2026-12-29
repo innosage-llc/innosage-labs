@@ -41,7 +41,8 @@ import { HandoffDiagnosticButton } from './ui/HandoffDiagnosticButton';
 import { confirmRetranscription, InnoSageTranscriptAction, RetranscribeAction, SpeakerIdentificationNotice } from './ui/InnoSageTranscriptAction';
 import { KnownServiceFailure, readOperationWithDeadline, retrySavedHandoff, statusRecoveryMessage } from './operationRecovery';
 import { readSavedTranscriptEdit, type RecordingDocumentDestination } from './savedRecordingDocuments';
-import { knownRecordingDuration, recordingDate, recordingDayLabel, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
+import { boundaries, totalMs } from './continuation';
+import { formatRecordingTime, knownRecordingDuration, recordingDate, recordingDayLabel, recordingTimeLabel, type RecordingSummary } from './ui/recording-display';
 import { DeviceVoiceReader } from './DeviceVoiceScreens';
 import { deviceProfilesEnabled } from './DeviceVoice';
 import { playableTranscriptTime, transcriptReaderBlocks } from './ui/document-content';
@@ -93,7 +94,20 @@ type TranscriptProps = {
 };
 
 export function Transcript({ initialDocument, ...props }: TranscriptProps) {
-  return initialDocument === 'summary' && !publicStore ? <SavedRecordingSummary {...props} /> : <RecordingTranscript {...props} />;
+  const sessions = props.workspace?.sessions;
+  const [selection, select] = useState<number>();
+  if (initialDocument === 'summary' && !publicStore) return <SavedRecordingSummary {...props} />;
+  if (!sessions || !props.workspace) return <RecordingTranscript {...props} />;
+  const selected = selection ?? sessions.files.length - 1;
+  const recording = sessions.files[selected];
+  const video = sessions.audioForVideo?.(selected);
+  const native = props.workspace.native;
+  // A new component instance cannot inherit an old operation or an unsaved editor.
+  return <RecordingTranscript {...props} key={recording.uri} recording={recording}
+    audioSubmissionBlocked={video ? !!video.unavailable : props.audioSubmissionBlocked}
+    onCopyRecording={selected === 0 ? props.onCopyRecording : undefined}
+    workspace={{ ...props.workspace, sessions: { ...sessions, selected, select },
+      native: video && native ? { ...native, video } : native }} />;
 }
 
 // Each subpage starts at the top. Returning to the saved transcript restores its own reading position.
@@ -117,6 +131,9 @@ function TranscriptScroll({ readingPosition, ...props }: ScrollViewProps & { rea
 function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy, recording, recordingTitle, recordingSummary, backLabel = 'Back to library', onClose, onDeletionPending, workspace }: TranscriptProps) {
   const { palette, spacing, typography } = useTheme();
   const { width, fontScale } = useWindowDimensions();
+  const sessions = workspace?.sessions;
+  const ranges = sessions ? boundaries(sessions.timeline) : [];
+  const range = ranges[sessions?.selected ?? 0];
   const nativeDetail = workspace?.native;
   const videoDetail = nativeDetail?.video;
   const [pane, setPane] = useState<RecordingPane>('transcript');
@@ -893,7 +910,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     setBusy(true);
     setMessage('');
     try {
-      const result = await exportRecordingSubtitles(recording, recordingTitle, originalText);
+      const result = await exportRecordingSubtitles(recording, recordingTitle, originalText, range?.startMs,
+        sessions && totalMs(sessions.timeline));
       if (result === 'incomplete') setMessage('The destination may contain an incomplete subtitle file. Save again with a new filename.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
       if (result === 'saved') setMessage('Subtitle file saved.', 'success');
@@ -1016,7 +1034,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     const videoOffset = videoTiming?.uri === recordingUri ? videoTiming.offsetMs : undefined;
     const offsetMs = videoDetail ? videoOffset : 0;
     const time = trusted && !showOriginal && offsetMs !== undefined
-      ? playableTranscriptTime(start, workspace?.duration, offsetMs) : undefined;
+      ? playableTranscriptTime(start, workspace?.duration, offsetMs + (range?.startMs ?? 0)) : undefined;
     const seek = workspace?.seekTo;
     const caption = <Text style={[typography.caption, { color: palette.onTertiaryContainer, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{label}</Text>;
     if (time === undefined || !seek) return <View style={{
@@ -1143,7 +1161,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     const share = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
     readerControls = {
       menuLabel: 'More recording actions', more: [
-        { label: 'Send to AI', recordingAction: 'send', disabled: share.disabled,
+        { label: sessions ? 'Send this session to AI' : 'Send to AI', recordingAction: 'send', disabled: share.disabled,
           onPress: () => { workspace.pause(); setSending(true); } },
       ], bottom: [], share,
     };
@@ -1163,7 +1181,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     const audio = { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled };
     const info = { label: 'Recording info', disabled: !canGoBack, onPress: () => { workspace.pause(); setShowInfo(true); } };
     readerControls = { menuLabel: 'More recording actions', more: [info], bottom: [], share: workspace.web || narrow ? undefined : audio };
-    readerControls.more.push({ label: 'Send to AI', disabled: audio.disabled,
+    readerControls.more.push({ label: sessions ? 'Send this session to AI' : 'Send to AI', disabled: audio.disabled,
       onPress: () => { workspace.pause(); setSending(true); } });
     const browserShare = pane === 'transcript' && existing?.share && existing.readShareMarkdown;
     if (browserShare && existing?.share) {
@@ -1184,6 +1202,34 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       label: 'Summary options', disabled: summaryLocked, onPress: () => setShowSummaryTools(true),
     });
   }
+  const sessionLocked = !canGoBack || dirty || !!workspace?.disabled || !!workspace?.share.disabled;
+  if (workspaceVisible && readerControls && workspace?.continueRecording) {
+    const start = workspace.continueRecording;
+    readerControls.more.unshift({ label: 'Continue recording', disabled: sessionLocked,
+      onPress: () => { if (!sessionLocked) { workspace.pause(); start(); } } });
+  }
+  const sessionBar = sessions && range ? <View style={{ marginHorizontal: spacing.lg }}>
+    <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ gap: spacing.xs }}>
+      {ranges.map((item, index) => {
+        const selected = index === sessions.selected;
+        const file = sessions.files[index];
+        const ready = (selected && !!originalText) || new File(file.parentDirectory, file.name + '.original.txt').exists;
+        const label = formatRecordingTime(item.startMs / 1000) + '–' + formatRecordingTime(item.endMs / 1000)
+          + ' · ' + new Date(item.recordedAt).toLocaleDateString() + (item.hasAudio === false ? ' · Silent'
+            : ready ? ' · Transcript' : ' · Untranscribed');
+        return <ActionButton key={item.id} title={label} fullWidth={false} disabled={sessionLocked}
+          variant={selected ? 'tonal' : 'text'} onPress={() => {
+            workspace?.pause();
+            workspace?.seekTo?.(item.startMs / 1000);
+            sessions.select?.(index);
+          }} />;
+      })}
+    </ScrollView>
+    <Text style={[typography.caption, { color: palette.onSurfaceVariant }]}>
+      Session {(sessions.selected ?? 0) + 1} of {ranges.length} · {summaryAvailable && range !== ranges.at(-1)
+        ? 'Summary out of date. Newer sessions are excluded.' : 'Transcripts and summaries cover the selected session.'}
+    </Text>
+  </View> : null;
   const emptyWorkspace = workspaceVisible && !workspace?.disabled && !complete && !original.exists && !revisionOnly
     && !hasSavedTranscriptEdit && !revisionReadFailed && !connecting && !operation && !job && !earlierServiceJob
     && !statusUnknown && !checkingStatus && !proDenied && canGoBack && !busy && !preparingCopy && !unsavedOpenAI;
@@ -1377,8 +1423,11 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     {workspace?.message ? <Text accessibilityLiveRegion="polite" style={{ color: palette.onErrorContainer, backgroundColor: palette.errorContainer }}>{workspace.message}</Text> : null}
   </ScrollView>;
   const sendSheet = sending && workspace ? <MeetingShare source={{
-    uri: videoDetail && !recording.exists ? undefined : recording.uri, clip: workspace.clip,
-    duration: workspace.clip ? workspace.clip.durationMs / 1000 : recordingSummary?.durationSeconds ?? workspace.duration }}
+    uri: videoDetail && !recording.exists ? undefined : recording.uri,
+    clip: range && workspace.clip ? { id: range.id, createdAt: range.recordedAt, durationMs: range.durationMs,
+      hasAudio: range.hasAudio } : workspace.clip,
+    duration: range ? range.durationMs / 1000 : workspace.clip ? workspace.clip.durationMs / 1000
+      : recordingSummary?.durationSeconds ?? workspace.duration }}
     close={() => setSending(false)} /> : null;
   if (workspace?.web) {
     return <>
@@ -1396,17 +1445,21 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         } : undefined,
         workspaceHeader: workspaceVisible ? {
           metadata: recordingProvenance(recordingSummary, 'web-library'),
-          player: pane === 'transcript' ? workspace.player : null,
+          player: pane !== 'summary' ? workspace.player : null,
           share: { ...workspace.share, disabled: workspace.share.disabled || !canGoBack || workspace.disabled },
         } : undefined,
         children: workspaceVisible ? <>
-          {workspace.web.renderTabs({ pane, summary: !publicStore, disabled: !canGoBack || !!workspace.disabled, onSelect: selectPane })}
+          {sessionBar}
+          {workspace.web.renderTabs({ pane, summary: !publicStore, markers: !!workspace.markerPlayer, disabled: !canGoBack || !!workspace.disabled, onSelect: selectPane })}
           {workspace.message ? <Text accessibilityLiveRegion="polite" style={[typography.body, {
             color: palette.onErrorContainer, backgroundColor: palette.errorContainer, marginHorizontal: spacing.xl, padding: spacing.sm,
           }]}>{workspace.message}</Text> : null}
           <View nativeID="recorder-document-panel" accessibilityRole="tabpanel" aria-labelledby={'recorder-tab-' + pane}
             style={{ flex: 1, minHeight: 0 }}>
-            {pane === 'transcript' ? content : summaryContent}
+            {pane === 'markers' && workspace.markerPlayer ? <RecordingMarkers
+              recording={sessions?.files[0] ?? recording} {...workspace.markerPlayer}
+              duration={workspace.duration} disabled={!canGoBack || !!workspace.disabled} seekTo={workspace.seekTo} />
+              : pane === 'transcript' ? content : summaryContent}
           </View>
         </> : showInfo ? infoContent : content,
       })}
@@ -1438,13 +1491,14 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
             {nativeDetail?.metadata ?? recordingProvenance(recordingSummary)}
           </Text>
           {nativeDetail ? workspace.player : null}
+          {sessionBar}
           <RecordingDetailTabs pane={pane} summary={!!nativeDetail || (!publicStore && !stagingInterviewBridge)}
             markers={!!nativeDetail} disabled={!canGoBack || !!workspace.disabled} onSelect={selectPane} />
           {!nativeDetail && pane === 'transcript' ? workspace.player : null}
           {workspace.message ? <Text accessibilityLiveRegion="polite" style={[typography.body, {
             color: palette.onErrorContainer, backgroundColor: palette.errorContainer, marginHorizontal: spacing.xl, padding: spacing.sm,
           }]}>{workspace.message}</Text> : null}
-          {pane === 'markers' && nativeDetail ? <RecordingMarkers recording={recording} position={nativeDetail.position}
+          {pane === 'markers' && nativeDetail ? <RecordingMarkers recording={sessions?.files[0] ?? recording} position={nativeDetail.position}
             currentPosition={nativeDetail.currentPosition} duration={workspace.duration ?? recordingSummary?.durationSeconds}
             disabled={!canGoBack || !!workspace.disabled} available={nativeDetail.available} seekTo={workspace.seekTo} />
             : pane === 'summary' ? summaryContent : content}

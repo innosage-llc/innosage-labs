@@ -62,7 +62,7 @@ export function useMeetingAudio() {
     return () => window.clearInterval(timer);
   }, [phase]);
 
-  function start(options?: CaptureSetup) {
+  function start(options?: CaptureSetup, publish: typeof saveMeeting = saveMeeting) {
     if (active.current || pendingCopy.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -74,7 +74,7 @@ export function useMeetingAudio() {
       if (updateCurrent()) setPhase('saving');
       const storageName = meetingFilename(blob, recordedAt);
       try {
-        const uri = await saveMeeting(storageName, blob, durationMillis, recordedAt);
+        const uri = await publish(storageName, blob, durationMillis, recordedAt);
         if (updateCurrent()) {
           setSavedUri(uri);
           setDuration(durationMillis);

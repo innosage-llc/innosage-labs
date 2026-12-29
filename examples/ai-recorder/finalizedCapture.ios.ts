@@ -47,8 +47,8 @@ export function getFinalizedCapture(
   }
 
   return {
-    prepare: () => recorder.prepareToRecordAsync({
-      ...options, directory: 'document', fileName: `Recording-${Date.now()}-${randomUUID()}`,
+    prepare: name => recorder.prepareToRecordAsync({
+      ...options, directory: 'document', fileName: name ?? `Recording-${Date.now()}-${randomUUID()}`,
     }),
     beforeStop: () => {
       const source = sourceFile(recorder.uri);

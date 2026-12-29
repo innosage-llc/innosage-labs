@@ -18,7 +18,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     var canStart: Bool { camera || mic }
   }
   enum Command {
-    case preview, start(CGAffineTransform), camera, microphone, stop, retry, cancel
+    case preview, start(CGAffineTransform), camera, microphone, stop, retry, cancel, discard
     case inactive, cameraInterrupted(AVCaptureSession), audioInterrupted
   }
   private let queue = DispatchQueue(label: "co.innosage.interview.capture", qos: .userInitiated)
@@ -105,6 +105,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         return
       case .retry: commit(); return
       case .stop: finish(); return
+      case .discard: if storage.continuationID != nil { finish(discard: true) }; return
       default: break
       }
       guard self.epoch == epoch, !state.saving, !state.retry else { return }
@@ -331,7 +332,7 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     }
   }
 
-  private func finish() {
+  private func finish(discard: Bool = false) {
     guard let movie else { return }
     let duration = Self.now - origin
     timer?.cancel()
@@ -343,6 +344,11 @@ final class InterviewSensors: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     stopMic()
     publish()
     movie.finish(at: duration, on: queue) { [self] ok in
+      if discard {
+        try? FileManager.default.removeItem(at: movie.file)
+        close("cancelled")
+        return
+      }
       guard ok else {
         try? FileManager.default.removeItem(at: movie.file)
         close("failed")

@@ -1,3 +1,7 @@
+import { AppState } from 'react-native';
+import { totalMs, type Timeline } from './continuation';
+import { abandonTake, discardOnStop, playbackFile, publishTake, removeContinuations, reserveTake,
+  scanContinuations, sourceTimeline, transcriptFile, wantsDiscard, type Attempt } from './nativeContinuation';
 import { clearMeetingShares } from './meetingTransfer';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
@@ -91,13 +95,19 @@ function RecorderScreen() {
   const [destination, setDestination] = useState<RootDestination>('record');
   const [showPro, setShowPro] = useState(false);
   const [files, setFiles] = useState(listRecordings);
+  const [index, setIndex] = useState(scanContinuations);
+  const [continuing, setContinuing] = useState<{ summary: RecordingSummary; parent: Timeline }>();
+  const [joining, setJoining] = useState(false);
+  const joinLock = useRef(false);
+  const attempt = useRef<Attempt | undefined>(undefined);
   const [recordingDurations, setRecordingDurations] = useState(() => new Map<string, number | undefined>());
   const durationRequests = useRef(new Map<string, Promise<number | undefined>>());
-  const fileSummaries = useMemo(() => summarizeRecordings(files), [files]);
+  const fileSummaries = useMemo(() => summarizeRecordings(files.filter(file => !index.owners.has(file.name))), [files, index]);
   const summaries = useMemo(() => fileSummaries.map(summary => {
-    const durationSeconds = recordingDurations.get(summary.uri);
+    const timeline = index.timelines.get(new File(summary.uri).name);
+    const durationSeconds = timeline ? totalMs(timeline) / 1000 : recordingDurations.get(summary.uri);
     return durationSeconds === undefined ? summary : { ...summary, durationSeconds };
-  }), [fileSummaries, recordingDurations]);
+  }), [fileSummaries, recordingDurations, index]);
   const session = getCaptureSession();
   const importAttempt = useRef<AbortController | null>(null);
   const [savingImportedVideo, setSavingImportedVideo] = useState(false);
@@ -159,7 +169,12 @@ function RecorderScreen() {
   });
   const interviewAudio = useMemo(() => allowVideoAudio
     ? new Directory(Paths.document, 'recorder-interview-audio') : undefined, [allowVideoAudio]);
-  const videos = interview?.videos;
+  const videos = useMemo(() => interview?.videos.filter(clip => !index.owners.has(clip.id)).map(clip => {
+    const timeline = index.timelines.get(clip.id);
+    return timeline ? { ...clip, durationMs: totalMs(timeline) } : clip;
+  }), [index, interview?.videos]);
+  const pendingJoin = index.pending.find(item => files.some(file => file.name === item.id)
+    || interview?.videos.some(video => video.id === item.id));
   const librarySummaries = useMemo(() => videos?.length ? [...summaries, ...videos.map(interviewSummary)] : summaries, [summaries, videos]);
   useEffect(() => {
     if (phase === 'idle' && session.getSnapshot().phase === 'idle') releaseAudioClaim();
@@ -182,7 +197,7 @@ function RecorderScreen() {
     message: setMessage,
   });
   const audioSaved = camera?.audioSaved;
-  const canNavigate = !interviewBusy && !camera?.busy && canSwitchDestination(phase);
+  const canNavigate = !continuing && !joining && !interviewBusy && !camera?.busy && canSwitchDestination(phase);
   const retryAudio = (androidCameraHandoff || !!camera) && session.canRetrySave();
   const library = useRef<LibraryViewHandle>(null);
   const [serviceLabel, setServiceLabel] = useState<string>();
@@ -198,6 +213,8 @@ function RecorderScreen() {
   const [, refreshDetail] = useReducer((revision: number) => revision + 1, 0);
   const detailRecording = summaries.find(recording => recording.uri === detailUri);
   const detailFile = files.find(file => file.uri === detailUri);
+  const timeline = detailFile && index.timelines.get(detailFile.name);
+  const combined = playbackFile(timeline);
   const detailDeletePending = !!detailFile && recordingDeletionPending(detailFile);
   const [playingFile, setPlayingFile] = useState<string>();
   const [speed, setSpeed] = useState<RecordingSpeed>(1);
@@ -242,6 +259,12 @@ function RecorderScreen() {
     if (!capture.savedUri || capture.phase !== 'idle' || capture.saveVersion <= lastHandedOffAudio.current) return;
     if (androidCameraHandoff && !session.hasAndroidLibrarySave(capture.saveVersion, capture.savedUri)) return;
     lastHandedOffAudio.current = capture.saveVersion;
+    const child = scanContinuations().owners.get(new File(capture.savedUri).name);
+    if (child) {
+      session.claimAndroidLibrarySave(capture.saveVersion, capture.savedUri);
+      void saveFollowUp(child);
+      return;
+    }
     const committed = listRecordings();
     setFiles(committed);
     if (androidCameraHandoff) {
@@ -285,6 +308,12 @@ function RecorderScreen() {
     : serviceState === 'loading' ? 'Loading…' : 'Unavailable';
 
   function videoCommitted(clip: InterviewVideo) {
+    const child = scanContinuations().owners.get(clip.id);
+    if (child) {
+      interview?.acknowledgeCommit?.(clip.id);
+      void saveFollowUp(child);
+      return;
+    }
     dispatchHandoff({ type: 'committed', uri: interviewKey(clip.id) });
     setDetailUri(undefined);
     setVideoDetailId(undefined);
@@ -293,7 +322,7 @@ function RecorderScreen() {
   }
 
   function navigate(next: RootDestination) {
-    if (interviewBusy || camera?.busy || !canSwitchDestination(session.getSnapshot().phase) || next === destination) return;
+    if (continuing || joining || interviewBusy || camera?.busy || !canSwitchDestination(session.getSnapshot().phase) || next === destination) return;
     camera?.clear();
     interview?.leave();
     dispatchHandoff({ type: 'leave' });
@@ -528,7 +557,9 @@ function RecorderScreen() {
     setCapturePhase('deleting');
     setMessage('');
     try {
+      await removeContinuations(file.name);
       await deleteLocalRecording(file, recordings, label);
+      setIndex(scanContinuations());
       closeRecording();
       setMessage('Recording deleted from this device.');
     } catch {
@@ -545,7 +576,76 @@ function RecorderScreen() {
     audioClaim.current = null;
   }
 
-  async function start() {
+  function chooseContinuation(summary: RecordingSummary, id: string, hasAudio?: boolean) {
+    if (!canNavigate || phase !== 'idle' || session.canRetrySave() || !summary.durationSeconds) return;
+    if (interview?.retrySave || index.pending.some(item => item.parent.takes[0].id === id &&
+      (files.some(file => file.name === item.id) || interview?.videos.some(video => video.id === item.id)))) {
+      setMessage('Finish saving the previous session in Library first.');
+      return;
+    }
+    parkPlayback();
+    setMessage('');
+    setDetailUri(undefined);
+    setVideoDetailId(undefined);
+    setContinuing({ summary, parent: sourceTimeline(summary, id, index.timelines.get(id), hasAudio) });
+    setDestination('record');
+  }
+
+  function returnToItem(parent: Timeline) {
+    const fresh = scanContinuations();
+    setContinuing(undefined);
+    setDestination('library');
+    setIndex(fresh);
+    setFiles(listRecordings());
+    attempt.current = undefined;
+    const root = parent.takes[0].id;
+    if (parent.mode === 'camera') setVideoDetailId(root);
+    else {
+      const file = new File(recordings!, root);
+      setDetailUri(file.uri);
+      try { preparePlayback(file, fresh.timelines.get(root)); }
+      catch { setMessage('Could not open the saved recording. Reopen Library.'); }
+    }
+  }
+
+  async function saveFollowUp(item: Attempt, discard = false) {
+    if (joinLock.current) return;
+    joinLock.current = true;
+    setJoining(true);
+    try {
+      if (discard || wantsDiscard(item.id)) {
+        await abandonTake(item);
+        interview?.forgetTake?.(item.id);
+      } else await publishTake(item);
+      setMessage('');
+      returnToItem(item.parent);
+    } catch {
+      setContinuing(undefined);
+      setFiles(listRecordings());
+      setIndex(scanContinuations());
+      setDestination('library');
+      setMessage('Earlier sessions are safe. Free up space and retry saving this session.');
+    } finally {
+      joinLock.current = false;
+      setJoining(false);
+    }
+  }
+
+  async function beginFollowUp() {
+    if (!continuing || phase !== 'idle' || joining || camera?.busy || session.canRetrySave()) return;
+    let item: Attempt;
+    try {
+      item = reserveTake(continuing.parent);
+      attempt.current = item;
+      setIndex(scanContinuations());
+    } catch { setMessage('Could not prepare this session. Check available storage.'); return; }
+    if (item.parent.mode === 'audio') await start(item);
+    else if (camera) {
+      if (await camera.open(item.id)) await saveFollowUp(item);
+    } else interview?.openContinuation?.(item.id);
+  }
+
+  async function start(item?: Attempt) {
     if (session.getSnapshot().phase !== 'idle') return;
     const acquired = captureInterlock.tryClaim();
     if (acquired === null) return;
@@ -554,8 +654,13 @@ function RecorderScreen() {
     dispatchHandoff({ type: 'reset' });
     ++playRequest.current;
     cancelAndroidPlayRequest();
-    try { await session.start(); }
-    finally { if (session.getSnapshot().phase === 'idle') releaseAudioClaim(); }
+    let active = AppState.currentState === 'active';
+    const state = AppState.addEventListener('change', next => { if (next === 'background') active = false; });
+    try {
+      if (item) await session.startContinuation(item.id.slice(0, -4), () => active && AppState.currentState === 'active');
+      else await session.start();
+    }
+    finally { state.remove(); if (session.getSnapshot().phase === 'idle') releaseAudioClaim(); }
   }
 
   async function stop() {
@@ -590,11 +695,11 @@ function RecorderScreen() {
     if (detailDeletePending) parkPlayback();
   }, [detailDeletePending]);
 
-  function preparePlayback(file: File) {
+  function preparePlayback(file: File, sequence = index.timelines.get(file.name)) {
     pausePlayback();
     pendingSeek.current = undefined;
     setSeekPosition(undefined);
-    player.replace(file.uri);
+    player.replace(playbackFile(sequence)?.uri ?? file.uri);
     player.setPlaybackRate(1);
     setSpeed(1);
     setPlayingFile(file.uri);
@@ -687,10 +792,47 @@ function RecorderScreen() {
 
   // Keep the camera surface in the activity window, not behind app chrome or inside a scroll view.
   if (interview?.selected) return interview.immersive;
+  if (continuing || joining) {
+    const video = continuing?.parent.mode === 'camera';
+    const idle = phase === 'idle' && !camera?.busy && !joining;
+    return <View style={{ flex: 1, backgroundColor: palette.background, paddingTop: 70, paddingBottom: 40 }}>
+      <View style={{ alignItems: 'center', paddingHorizontal: spacing.lg, gap: spacing.sm }}>
+        <Text accessibilityRole="header" style={[typography.title, { color: palette.onSurface }]}>
+          {joining ? 'Saving session…' : 'Continue recording'}
+        </Text>
+        {continuing && <Text numberOfLines={2} style={[typography.body, { color: palette.onSurface }]}>
+          {continuing.summary.label} · {formatRecordingTime(totalMs(continuing.parent) / 1000)} · {video ? 'Camera' : 'Audio'}
+        </Text>}
+      </View>
+      {!joining && continuing ? <>
+        {video ? <View style={{ flex: 1, justifyContent: 'center', padding: spacing.lg, gap: spacing.md }}>
+          <ActionButton title="Open camera controls" disabled={!idle} onPress={() => { void beginFollowUp(); }} />
+          {message ? <Text style={{ color: palette.onSurface }}>{message}</Text> : null}
+        </View> : <RecordView phase={phase} message={message} durationMillis={durationMillis}
+          recordDisabled={session.canRetrySave()} onViewInLibrary={() => {}}
+          onPressRecord={() => { void (phase === 'recording' ? stop() : beginFollowUp()); }} />}
+        {session.canRetrySave() && <ActionButton title="Retry save" onPress={() => { void retryAudioSave(); }} />}
+        <ActionButton title={idle ? 'Cancel' : 'Discard this attempt'} variant="text"
+          disabled={!idle && phase !== 'recording'} onPress={() => {
+            if (idle) returnToItem(continuing.parent);
+            else if (attempt.current) {
+              try { discardOnStop(attempt.current.id); void stop(); }
+              catch { setMessage('Could not discard this attempt. Check available storage.'); }
+            }
+          }} />
+      </> : null}
+    </View>;
+  }
 
   return (
     <RootShell selected={destination} onSelect={navigate} enabled={canNavigate}
       libraryImport={librarySummaries.length ? libraryImport : undefined}>
+      {destination === 'library' && pendingJoin ? <View style={{ padding: spacing.md }}>
+        <Text style={{ color: palette.onSurface }}>A follow-up is waiting to be saved.</Text>
+        <ActionButton title="Retry saving session" disabled={!canNavigate} onPress={() => { void saveFollowUp(pendingJoin); }} />
+        <ActionButton title="Discard this attempt" variant="text" disabled={!canNavigate}
+          onPress={() => { void saveFollowUp(pendingJoin, true); }} />
+      </View> : null}
       {destination === 'library' && interview?.error ?
         <Text accessibilityRole="alert" style={[typography.body, { color: palette.onErrorContainer, padding: spacing.md }]}>
           {interview.error}
@@ -705,7 +847,10 @@ function RecorderScreen() {
         copy => {
           setVideoDetailId(copy.id);
           dispatchHandoff({ type: 'committed', uri: interviewKey(copy.id) });
-        }, interviewAudio ? prepareInterviewAudio : undefined) : null}
+        }, interviewAudio ? prepareInterviewAudio : undefined, {
+          timeline: index.timelines.get(videoDetail.id),
+          start: () => chooseContinuation(interviewSummary(videoDetail), videoDetail.id, videoDetail.hasAudio),
+        }) : null}
       {detailRecording && detailFile ? detailDeletePending || deletingDetail ? (
         <Modal onRequestClose={closeDeletionRecovery}>
           <DetailShell title={detailRecording.label} compactBack compactRecording backLabel="Back to Library"
@@ -731,9 +876,11 @@ function RecorderScreen() {
         onDeletionPending={refreshDetail}
         onCopyRecording={text => copyForTranscript(detailFile, text)}
         workspace={{
+          continueRecording: detailRecording.durationSeconds ? () => chooseContinuation(detailRecording, detailFile.name) : undefined,
+          sessions: timeline && { timeline, files: timeline.takes.map((_, i) => transcriptFile(timeline, i)) },
           player: <CompactRecordingPlayer title={detailRecording.label} seek={seek}
             duration={detailRecording.durationSeconds} playing={detailOwnsPlayer && (playback.playing || androidPlayPending)}
-            sourceUri={detailFile.uri} speed={speed} onSpeed={rate => {
+            sourceUri={combined?.uri ?? detailFile.uri} speed={speed} onSpeed={rate => {
               if (!detailOwnsPlayer || phase !== 'idle') return;
               try { player.setPlaybackRate(rate); setSpeed(rate); }
               catch { setMessage('Could not change playback speed.'); }
@@ -741,7 +888,7 @@ function RecorderScreen() {
             disabled={phase !== 'idle'} onToggle={() => { void togglePlayback(detailFile); }} />,
           duration: seek?.max, seekTo: seek ? seekToTime : undefined, pause: parkPlayback,
           disabled: phase !== 'idle', message,
-          share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(detailFile, detailRecording.label); } },
+          share: { label: 'Share audio', disabled: sharePending, onPress: () => { void shareAudio(combined ?? detailFile, detailRecording.label); } },
           remove: () => { void removeRecording(detailFile, detailRecording.label); },
           native: {
             position: detailOwnsPlayer ? position : 0,
@@ -773,7 +920,7 @@ function RecorderScreen() {
           ? <ActionButton title="Retry save" onPress={retryAudioSave} />
           : interview?.readyAccessory}
         recordDisabled={retryAudio || camera?.busy}
-        onPressRecord={phase === 'recording' ? stop : start}
+        onPressRecord={phase === 'recording' ? stop : () => { void start(); }}
         onViewInLibrary={viewSavedRecording}
       /> : destination === 'settings' ? Platform.OS !== 'web' ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}>

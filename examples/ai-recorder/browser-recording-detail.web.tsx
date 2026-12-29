@@ -6,7 +6,7 @@ import { openBrowserRecording } from './browserRecording.web';
 import { downloadSelection, downloadVideos } from './videoDownload.web';
 import { SmallerVideo, VideoPreview, videoSize } from './ui/SmallerVideo.web';
 import { boundAudioMessage, makeVerifiedAudioRecoveryCopy, prepareImportedAudio } from './importedVideoAudio.web';
-import { canTranscribeVideoAudio, canUseSavedAudio, readMeetingEntry, recordingPrefix, unverifiedVideoAudio, type VideoSources } from './meetingLibrary.web';
+import { finishFollowUp, canTranscribeVideoAudio, canUseSavedAudio, readMeetingEntry, recordingPrefix, unverifiedVideoAudio, type VideoSources } from './meetingLibrary.web';
 import { runRecordingSubmit } from './recordingSubmit.web';
 import type { LocalAudioCopy } from './localAudioRecoveryPolicy';
 import { Transcript } from './Transcript';
@@ -34,6 +34,7 @@ export function downloadRecordingBlob(url: string, filename: string) {
 
 type DetailProps = {
   recording: RecordingSummary; disabled: boolean; deleting: boolean; message: string; editCopy?: boolean;
+  onContinue: () => void;
   onBack: () => void; onCopy: (revision?: string) => Promise<void>; onDelete: () => void;
   registerNavigation: WebRecordingPresentation['registerNavigation'];
   onVideoSaved(uri: string): Promise<void>;
@@ -187,10 +188,13 @@ function ImportedVideoDetail({ recording, disabled, deleting, message, onBack, o
     }} />;
 }
 
-function RecordingDetail({ recording, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
+function RecordingDetail({ recording, onContinue, onLibraryRefresh, disabled, deleting, message, editCopy, onBack, onCopy, onDelete, onVideoSaved, registerNavigation }: DetailProps) {
   const { palette, spacing, typography } = useTheme();
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState('');
+  const [sessions, setSessions] = useState<RecordingWorkspace['sessions']>();
+  const [unfinished, setUnfinished] = useState<string>();
+  const [saving, setSaving] = useState(false);
   const [mediaError, setMediaError] = useState('');
   const [fileAttempt, setFileAttempt] = useState(0);
   const [audioAttempt, setAudioAttempt] = useState(0);
@@ -216,9 +220,16 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
 
   useEffect(() => {
     let current = true;
-    void openBrowserRecording(recording.uri).then(value => {
-      if (current) setFile(value);
-    }, error => {
+    void (async () => {
+      const entry = await readMeetingEntry(recording.uri, { playback: true });
+      const timeline = entry.timeline;
+      const files = await Promise.all((timeline?.takes.map(take => recordingPrefix + take.id) ?? [recording.uri])
+        .map(uri => openBrowserRecording(uri)));
+      if (!current) return;
+      setUnfinished(entry.pending?.take.name);
+      setSessions(timeline && { timeline, files });
+      setFile(files[0]);
+    })().catch(error => {
       if (current) setFileError(error instanceof Error ? error.message : 'Could not open this recording for transcription.');
     });
     return () => { current = false; };
@@ -366,6 +377,7 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
   }
   function filename() {
     const stored = recording.uri.slice(recording.uri.lastIndexOf('/') + 1);
+    if (sessions) return stored.replace(/\.[^.]+$/, original.current?.type === 'audio/mp4' ? '.m4a' : '.webm');
     if (extracted) return audioShareFilename(title.replace(/\.[^.]+$/, '.m4a'));
     return stored.endsWith('.m4a') && /\.m4a$/i.test(title) ? audioShareFilename(title) : stored;
   }
@@ -395,7 +407,7 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
     },
   } : shareError
     ? { label: 'Download audio', icon: 'download', disabled: pending || !downloadUrl, onPress: download }
-    : { label: extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
+    : { label: sessions ? 'Share recording' : extracted ? 'Share extracted audio' : 'Share original', disabled: pending || !downloadUrl, onPress: shareOriginal };
   const localMessage = message || mediaError || shareError;
   function remove() {
     audio.current?.pause();
@@ -412,7 +424,26 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
     setPlaying(false);
     setAudioAttempt(attempt => attempt + 1);
   }
+  async function retrySession(discard: boolean) {
+    if (!unfinished || saving) return;
+    setSaving(true);
+    audio.current?.pause();
+    try {
+      await finishFollowUp(recording.uri, unfinished, discard);
+      await onLibraryRefresh();
+      setFile(undefined);
+      setFileAttempt(value => value + 1);
+      retryAudio();
+    } catch {
+      setShareError('Earlier sessions are safe. Check free space and retry saving.');
+    } finally { setSaving(false); }
+  }
   const player = <>
+    {unfinished && <View>
+      <Text style={{ color: palette.onSurface }}>A follow-up is waiting to be saved.</Text>
+      <ActionButton title="Retry saving session" disabled={saving} onPress={() => { void retrySession(false); }} />
+      <ActionButton title="Discard this attempt" disabled={saving} variant="text" onPress={() => { void retrySession(true); }} />
+    </View>}
     {video && <WebVideoPreview sources={video.sources} audio={video.audio} />}
     <CompactRecordingPlayer title={title} playing={playing} duration={duration}
       disabled={pending || !downloadUrl || !!mediaError} onToggle={toggle}
@@ -424,14 +455,17 @@ function RecordingDetail({ recording, disabled, deleting, message, editCopy, onB
   if (file) {
     return <Transcript recording={file} recordingTitle={title} recordingSummary={recording} editCopy={editCopy}
       audioSubmissionBlocked={blockAudioSubmission} onCopyRecording={blockAudioSubmission ? undefined : onCopy} onClose={close} backLabel="Back to Library" workspace={{
+        sessions, continueRecording: !unfinished && !!duration ? onContinue : undefined,
+        markerPlayer: { position, currentPosition: () => audio.current?.currentTime ?? 0,
+          available: () => !!audio.current && mediaReady && !mediaError },
         player: <>{player}{mediaError ? <View style={{ marginHorizontal: spacing.xl }}>
           <ActionButton title="Retry playback" fullWidth={false} variant="text" onPress={retryAudio} />
         </View> : null}</>,
         duration: seekDuration, seekTo: seekDuration === undefined ? undefined : seekTo, pause: () => audio.current?.pause(),
         share,
-        remove, disabled: pending, message: localMessage || audioNotice,
+        remove, disabled: pending || saving, message: localMessage || audioNotice,
         web: { registerNavigation, renderTabs: props => <WebRecordingTabs {...props} />,
-          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={video &&
+          renderDetail: props => <WebRecordingDetailShell {...props} videoActions={video && !sessions &&
             <SmallerVideo source={video.sources.camera} title={title} duration={recording.durationSeconds}
               cameraOnly={!!video.sources.screen} disabled={props.workspaceHeader?.share.disabled}
               pause={() => audio.current?.pause()} onBusy={setConverting} onSaved={onVideoSaved} />} />,

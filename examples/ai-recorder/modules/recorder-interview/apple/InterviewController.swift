@@ -72,6 +72,7 @@ private final class CaptureButton: UIControl {
 final class InterviewController: UIViewController {
   private let sensors: InterviewSensors
   private let allowAudio: Bool
+  private let continuing: Bool
   private var done: ((String) -> Void)?
   private let picture = UIView()
   private var preview: AVCaptureVideoPreviewLayer?
@@ -96,6 +97,7 @@ final class InterviewController: UIViewController {
 
   init(storage: InterviewStorage, allowAudio: Bool, done: @escaping (String) -> Void) {
     self.allowAudio = allowAudio
+    continuing = storage.continuationID != nil
     self.done = done
     sensors = InterviewSensors(storage: storage, allowAudio: allowAudio)
     super.init(nibName: nil, bundle: nil)
@@ -352,6 +354,9 @@ final class InterviewController: UIViewController {
     if !state.recording { command(.cancel); return }
     let choice = UIAlertController(title: "End this recording?", message: "Save one video on this iPhone.", preferredStyle: .actionSheet)
     choice.addAction(UIAlertAction(title: "Stop & save", style: .default) { [weak self] _ in self?.shutter() })
+    if continuing {
+      choice.addAction(UIAlertAction(title: "Discard this attempt", style: .destructive) { [weak self] _ in self?.command(.discard) })
+    }
     choice.addAction(UIAlertAction(title: "Keep recording", style: .cancel))
     choice.popoverPresentationController?.sourceView = close
     present(choice, animated: true)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { File } from '../recorderFiles';
 import { readRecordingMarkers, recordingMarkerSuffix, recordingPlayhead, type RecordingMarker } from '../recordingMarkers';
@@ -55,7 +55,7 @@ export function RecordingMarkers({ recording, position, currentPosition, duratio
         if (!available() || recordingDeletionPending(recording)) throw new Error();
         const current = await load();
         const result = [...current, { id: randomUUID(), seconds }].sort((a, b) => a.seconds - b.seconds);
-        if (!recording.parentDirectory.exists) recording.parentDirectory.create({ intermediates: true, idempotent: true });
+        if (Platform.OS !== 'web' && !recording.parentDirectory.exists) recording.parentDirectory.create({ intermediates: true, idempotent: true });
         await saveRecordingText(markerFile(), JSON.stringify(result));
         return result;
       });

@@ -38,12 +38,22 @@ export type WebRecordingPresentation = {
   renderTabs(props: {
     pane: RecordingPane;
     summary: boolean;
+    markers?: boolean;
     disabled: boolean;
     onSelect(pane: RecordingPane): void;
   }): ReactNode;
 };
 
 export type RecordingWorkspace = {
+  continueRecording?: () => void;
+  markerPlayer?: { position: number; currentPosition(): number; available(): boolean };
+  sessions?: {
+    timeline: import('../continuation').Timeline;
+    files: File[];
+    audioForVideo?: (index: number) => NonNullable<NonNullable<RecordingWorkspace['native']>['video']>;
+    selected?: number;
+    select?: (index: number) => void;
+  };
   clip?: import('./interviewLibraryModel').InterviewVideo;
   player: ReactNode;
   seekTo?: (seconds: number) => void;

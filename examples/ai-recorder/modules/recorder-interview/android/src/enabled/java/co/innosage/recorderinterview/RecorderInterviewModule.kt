@@ -89,6 +89,11 @@ class RecorderInterviewModule : Module() {
       if (epoch == sensorEpoch) current()?.begin(mic)
       Unit
     }.runOnQueue(Queues.MAIN)
+    AsyncFunction("continueVideo") { mic: Boolean, epoch: Int, id: String ->
+      require(Regex("interview-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}[.]mp4").matches(id))
+      if (epoch == sensorEpoch) current()?.begin(mic, id)
+      Unit
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("cameraPermissionSheet") { pending: Boolean, epoch: Int ->
       endPermission()
       val active = controller

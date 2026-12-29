@@ -37,8 +37,12 @@ export class VideoSession {
   private closingCamera?: MediaStreamTrack;
   private encoding?: Awaited<ReturnType<typeof startEncoding>>;
 
-  constructor(readonly mobile: boolean, private changed: () => void, private saved: () => void) {
-    this.systemAudio = !mobile;
+  publisher?: typeof saveMeeting;
+  continuationMode?: 'camera' | 'screen-camera';
+  get mobile() { return this.continuationMode ? this.continuationMode === 'camera' : this.isMobile; }
+
+  constructor(private readonly isMobile: boolean, private changed: () => void, private saved: () => void) {
+    this.systemAudio = !this.mobile;
   }
   get screen() { return this.display?.getVideoTracks()[0]; }
   get sound() { return this.display?.getAudioTracks()[0]; }
@@ -368,7 +372,7 @@ export class VideoSession {
     this.changed();
     const { audio, duration, recordedAt, videos } = this.take;
     try {
-      await saveMeeting(this.name, audio, duration, recordedAt, videos);
+      await (this.publisher ?? saveMeeting)(this.name, audio, duration, recordedAt, videos);
       this.stage = 'saved';
     } catch (error) {
       this.stage = 'failed';

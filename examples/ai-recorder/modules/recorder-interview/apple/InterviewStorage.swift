@@ -131,6 +131,7 @@ struct InterviewStorage {
   private static let gate = NSLock()
   private static var busy = Set<String>()
   let root: URL
+  var continuationID: UUID?
   private var staging: URL { root.appendingPathComponent("Pending", isDirectory: true) }
   private var saved: URL { root.appendingPathComponent("Saved", isDirectory: true) }
 
@@ -302,7 +303,7 @@ struct InterviewStorage {
   }
 
   func newFile() -> URL {
-    staging.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
+    staging.appendingPathComponent((continuationID ?? UUID()).uuidString).appendingPathExtension("mp4")
   }
 
   // A writer terminated before finishWriting may have left an incomplete file.

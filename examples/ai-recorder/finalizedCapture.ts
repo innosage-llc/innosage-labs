@@ -2,7 +2,7 @@ import type { AudioRecorder } from 'expo-audio';
 export type CapturePersistence = {
   recover(): Promise<unknown>;
   beforeStop?(): void;
-  prepare(): Promise<void>;
+  prepare(name?: string): Promise<void>;
   save(uri: string): Promise<string>;
 };
 // iOS retains its existing save path; the Android-only module is never loaded.

@@ -26,6 +26,7 @@ function Glyph({ icon, off }: { icon: Icon; off?: boolean }) {
 
 type Props = { session: VideoSession; changeMode: (video: boolean) => void };
 export function ModeBar({ session: s, changeMode, video }: Props & { video: boolean }) {
+  if (s.publisher) return null;
   const preview = video && s.stage === 'preview';
   return <div className="capture-bar">
     {!s.mobile && <div className="capture-modes" role="group" aria-label="Recording mode">

@@ -1,3 +1,4 @@
+import { appendTake, totalMs, type Timeline } from './continuation.ts';
 import { importLibraryMedia as runImport, type ImportSelection } from './libraryImport.ts';
 import { renderEditedAudio, unsupportedCodec } from './editedAudio.web.ts';
 import { subtitleMediaMessage } from './subtitleMediaErrors.ts';
@@ -8,7 +9,12 @@ import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
 export type VideoSources = { camera: Blob; screen?: Blob };
-type AudioEntry = { originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; audioEditPolicy?: 1; audioRecoveryFor?: string; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
+type AudioEntry = {
+  timeline?: Timeline;
+  joined?: { content: Blob; videos?: VideoSources };
+  parent?: string;
+  pending?: { take: AudioEntry; expected: string };
+  originalVideoBytes?: number; videos?: VideoSources; name: string; content: Blob; durationMillis?: number; audioDurationMillis?: number; audioEditPolicy?: 1; audioRecoveryFor?: string; subtitleOffsetMs?: number; subtitleVideoDurationMs?: number; label?: string; recordedAt?: number | null };
 export type RecordingAudioProof = Pick<AudioEntry, 'name' | 'videos' | 'content' | 'audioEditPolicy'>;
 export type RecordingRow = Omit<AudioEntry, 'content'> & { content: Blob | string };
 // Keep this private derivative in the existing owner deletion range. A tab
@@ -66,7 +72,7 @@ export async function saveMeeting(name: string, content: Blob, durationMillis: n
 
 export async function listMeetings(): Promise<RecordingSummary[]> {
   const entries: Array<AudioEntry | {name:string; content:string}> = await transaction('files', 'readonly', files => files.getAll());
-  return entries.filter((row): row is AudioEntry => row.content instanceof Blob && recordingName(row.name) === row.name)
+  return entries.filter((row): row is AudioEntry => row.content instanceof Blob && !('parent' in row && row.parent) && recordingName(row.name) === row.name)
     .map(entry => {
       const { name, label, durationMillis } = entry;
       const storageTime = Number(name.split('-')[1]);
@@ -89,8 +95,74 @@ export async function readMeetingEntry(uri: string, { playback = false } = {}): 
   if (!(entry?.content instanceof Blob) || (!entry.content.size && !(playback && entry.videos))) {
     throw new Error('This recording is unavailable in this browser.');
   }
-  return entry;
+  return playback && entry.joined ? { ...entry, ...entry.joined } : entry;
 }
+
+function mode(entry: AudioEntry): Timeline['mode'] {
+  return entry.videos?.screen ? 'screen-camera' : entry.videos ? 'camera' : 'audio';
+}
+function last(entry: AudioEntry) {
+  return entry.timeline?.takes.at(-1)?.id ?? entry.name;
+}
+
+// Check the owner again in the write transaction. A second tab can delete the
+// item or finish a different session while the encoders are running.
+async function updateOwner(uri: string, change: (entry: AudioEntry, store: IDBObjectStore) => AudioEntry) {
+  const name = fileNameFromURI(uri);
+  await transaction('files', 'readwrite', files => {
+    const request = files.get(name);
+    request.onsuccess = () => {
+      try {
+        if (!request.result || request.result.parent) throw new Error('Unknown recording.');
+        files.put(change(request.result, files), name);
+      } catch { files.transaction.abort(); }
+    };
+    return request;
+  });
+}
+
+export async function saveFollowUp(uri: string, name: string, content: Blob, durationMillis: number, recordedAt: number,
+  videos?: VideoSources) {
+  const take = { name, content, durationMillis, recordedAt, videos };
+  if (recordingName(name) !== name || !content.size || videos?.camera.size === 0 || videos?.screen?.size === 0)
+    throw new Error('Incomplete session.');
+  await updateOwner(uri, owner => {
+    if (mode(owner) !== mode(take) || (owner.pending && owner.pending.take.name !== name)) throw new Error('Session conflict.');
+    if (owner.timeline?.takes.some(item => item.id === name)) return owner;
+    return { ...owner, pending: { take, expected: last(owner) } };
+  });
+}
+
+export async function finishFollowUp(uri: string, id: string, discard = false) {
+  const owner = await readMeetingEntry(uri);
+  if (owner.timeline?.takes.some(item => item.id === id)) return;
+  const pending = owner.pending;
+  if (!pending || pending.take.name !== id) throw new Error('Recording changed.');
+  const current = (entry: AudioEntry) => {
+    if (entry.pending?.take.name !== id || last(entry) !== pending.expected) throw new Error('Recording changed.');
+    return { ...entry, pending: undefined };
+  };
+  if (discard) return updateOwner(uri, current);
+  const parent = owner.timeline ?? { mode: mode(owner), takes: [{ id: owner.name,
+    recordedAt: owner.recordedAt ?? Number(owner.name.split('-')[1]), durationMs: owner.durationMillis ?? 0 }] };
+  const sources = await Promise.all(parent.takes.map(async ({ id }) => {
+    if (id === owner.name) return owner;
+    const take = await readMeetingEntry(recordingPrefix + id);
+    if (take.parent !== owner.name) throw new Error('Missing session.');
+    return take;
+  }));
+  const { joinRecording } = await import('./joinedRecording.web');
+  const { clocks, ...joined } = await joinRecording([...sources, pending.take]);
+  const measured = { ...parent, takes: parent.takes.map((take, i) => ({ ...take, durationMs: clocks[i] })) };
+  const timeline = appendTake(measured, pending.expected, mode(pending.take),
+    { id, recordedAt: pending.take.recordedAt!, durationMs: clocks.at(-1)! });
+  await updateOwner(uri, (entry, files) => {
+    const updated = current(entry);
+    files.add({ ...pending.take, parent: owner.name }, id);
+    return { ...updated, timeline, joined, durationMillis: totalMs(timeline) };
+  });
+}
+
 export async function readMeetingAudio(uri: string) {
   const row = await readMeetingEntry(uri);
   if (!canUseSavedAudio(row)) throw new Error(unverifiedVideoAudio);
@@ -382,12 +454,24 @@ export async function deleteMeeting(uri: string) {
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(['files', 'settings'], 'readwrite');
     const files = tx.objectStore('files');
-    files.delete(name);
-    files.delete(IDBKeyRange.bound(name + '.', name + '.\uffff'));
     const settings = tx.objectStore('settings');
-    settings.delete('value:transcription.' + name);
-    const sessionPrefix = 'value:pro.session.' + name + '.';
-    settings.delete(IDBKeyRange.bound(sessionPrefix, sessionPrefix + '\uffff'));
+    function remove(key: string) {
+      files.delete(key);
+      files.delete(IDBKeyRange.bound(key + '.', key + '.\uffff'));
+      settings.delete('value:transcription.' + key);
+      const sessionPrefix = 'value:pro.session.' + key + '.';
+      settings.delete(IDBKeyRange.bound(sessionPrefix, sessionPrefix + '\uffff'));
+    }
+    const request = files.get(name);
+    request.onsuccess = () => {
+      const owner: AudioEntry | undefined = request.result;
+      if (owner?.parent) { tx.abort(); return; }
+      for (const { id } of owner?.timeline?.takes.slice(1) ?? []) {
+        const child = files.get(id);
+        child.onsuccess = () => { if (child.result?.parent === name) remove(id); };
+      }
+      remove(name);
+    };
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Could not delete the recording.'));
   });

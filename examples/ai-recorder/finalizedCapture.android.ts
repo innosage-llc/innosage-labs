@@ -12,8 +12,8 @@ export function getFinalizedCapture(
   }>('RecorderUpload');
   return {
     recover: () => native.recoverFinalizedRecordings(),
-    prepare: () => recorder.prepareToRecordAsync({ ...options,
-      directory: 'document', fileName: `Recording-${Date.now()}-${randomUUID()}`,
+    prepare: name => recorder.prepareToRecordAsync({ ...options,
+      directory: 'document', fileName: name ?? `Recording-${Date.now()}-${randomUUID()}`,
     }),
     save: uri => native.commitFinalizedRecording(uri),
   };
