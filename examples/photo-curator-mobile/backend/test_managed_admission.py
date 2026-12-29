@@ -8,10 +8,10 @@ import time
 import unittest
 from pathlib import Path
 
-from .protocol import Error
-from .storage import HOLD, Ledger, Limits, digest
-from .test_recovery import final, more
-from .test_server import job, upload
+from backend.protocol import Error
+from backend.storage import HOLD, Ledger, Limits, digest
+from backend.test_recovery import final, more
+from backend.test_server import job, upload
 
 
 class ManagedAdmission(unittest.TestCase):

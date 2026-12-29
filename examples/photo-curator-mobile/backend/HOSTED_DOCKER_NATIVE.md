@@ -296,7 +296,12 @@ It never grants a scheduled bootstrap, refresh of a held/expired lease,
 or a new lease after the old live readback's expiry. Normal scheduler
 restart with the same active deployment is permitted only while the exact
 old lease is independently verifiable and still within its observation
-deadline. A relay/controller/writer restart, even with the same container
+deadline. Recheck the exact wall-clock and monotonic deadline immediately
+before invoking observation, and reject a returned observation whose recorded
+start is at or after the deadline even if the callback had started earlier.
+An observation genuinely started beforehand may finish later only within the
+existing query and prior lease/apply bounds. No later publication is allowed
+when either observation-start gate fails. A relay/controller/writer restart, even with the same container
 ID, requires manual requalification. Preserve the held journal and original
 private receipts, follow the scoped stop/retire/empty-policy procedure above,
 and explicitly create a new journal only after fresh qualification and

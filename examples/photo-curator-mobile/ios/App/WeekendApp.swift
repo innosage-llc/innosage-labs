@@ -466,13 +466,19 @@ struct Consent: View {
                         if !endpoint.hosted && app.serviceStatus?.funding == .byok {
                             Text("Your OpenAI project’s policy and charges apply. The app’s review limits still apply.").font(.footnote)
                         }
+                        if endpoint.hosted {
+                            Text("Each invite allows one review for its lifetime, with at most two paid AI turns within that same review. Deleting a review or refreshing does not reset the trial.")
+                                .font(.subheadline.weight(.semibold))
+                        }
                         Text("Local service limits (estimated USD) · \(price(budget.jobCents)) per review and \(price(budget.totalCents)) for this service. Each request to OpenAI holds \(price(budget.holdCents)) until usage is known. These limits are not a provider invoice.")
                             .font(.subheadline)
                         if app.blockedByBalance {
-                            Text("Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
+                            Text(endpoint.hosted
+                                 ? "Only \(price(budget.remainingCents)) available. New AI work cannot start at this balance. Exhausted trial credits cannot be reset; your saved choices remain available."
+                                 : "Only \(price(budget.remainingCents)) available. Each request needs \(price(budget.holdCents)). If another review is running, check again when it finishes.")
                                 .font(.subheadline.weight(.semibold))
                                 .accessibilityIdentifier("insufficientCredit")
-                            Button("Check balance again") { app.refreshOffer() }
+                            Button(endpoint.hosted ? "Check trial status" : "Check balance again") { app.refreshOffer() }
                                 .disabled(app.busy).frame(minHeight: 44)
                                 .accessibilityIdentifier("checkBalance")
                         }
@@ -548,7 +554,7 @@ struct InviteSheet: View {
     var body: some View {
         Form {
             Text("InnoSage private beta").font(.title2.bold())
-            Text("Paste your one-time invitation code or invitation link. This sends no photos and does not start AI. InnoSage funds the private beta; never enter your own OpenAI API key.")
+            Text("Paste your one-time invitation code or invitation link. This sends no photos and does not start AI. InnoSage funds the private beta; never enter your own OpenAI API key. Each invite allows one lifetime review with at most two paid AI turns within that review.")
             SecureField("Private invite", text: $code)
                 .textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .accessibilityIdentifier("inviteCode")
@@ -576,7 +582,7 @@ struct AIServiceSheet: View {
                     Destination(endpoint: endpoint)
                     if endpoint.hosted {
                         Text("InnoSage managed trial").font(.headline)
-                        Text("InnoSage provides trial credits for approved reviews. There is no personal API key or alternate funding option.")
+                        Text("InnoSage provides trial credits for approved reviews. Each invite allows one lifetime review and at most two paid AI turns within that review. Credits are not replenished by deleting or refreshing a review. There is no personal API key or alternate funding option.")
                         if app.serviceChecked, let status = app.serviceStatus {
                             Text(status.ready ? "Configured. Provider access is checked only during an approved review." : "AI is disabled or not configured.")
                         } else {

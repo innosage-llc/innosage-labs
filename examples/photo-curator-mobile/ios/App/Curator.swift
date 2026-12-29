@@ -199,7 +199,7 @@ import AVKit
                     do { try disconnect() } catch { notice = Failure.storage.localizedDescription; return }
                 }
                 if case Failure.pin = error { pinFailures += 1 }
-                if let failure = error as? Failure { notice = failure.localizedDescription }
+                if let failure = error as? Failure { notice = failure.description(hosted: connection?.endpoint.hosted == true) }
                 else if error is DecodingError { notice = Failure.unsafe.localizedDescription }
                 else { notice = Failure.unavailable.localizedDescription }
             }
@@ -388,7 +388,7 @@ import AVKit
             }
             serviceStatus = status
             let terms = try await requestBudget(phone.api)
-            try terms.validate()
+            try terms.validate(hosted: phone.endpoint.hosted)
             try Task.checkCancellation()
             guard sceneActive, connection?.scope == phone.scope else { throw Failure.disconnected }
             connection?.budget = terms
@@ -426,7 +426,7 @@ import AVKit
         guard !serviceBlocked else { throw Failure.http(403) }
         if connection.endpoint.mode == .live {
             guard let budget = connection.budget else { throw Failure.missingBudget }
-            try budget.validate()
+            try budget.validate(hosted: connection.endpoint.hosted)
         }
         returningID = nil
         offerRevision = UUID()
@@ -467,7 +467,7 @@ import AVKit
             try save(reviews.filter { $0.id != review.id })
             path = []
             try present(review.catalog)
-            offerWarning = Failure.http(code).localizedDescription
+            offerWarning = Failure.http(code).description(hosted: phone.endpoint.hosted)
             if phone.endpoint.mode == .live { _ = try await currentBudget(phone) }
             return nil
         }

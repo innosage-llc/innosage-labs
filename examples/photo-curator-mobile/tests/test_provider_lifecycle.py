@@ -3,6 +3,7 @@ from pathlib import Path
 import fcntl
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from backend.test_docker_native_deployment import plan, readback
 from scripts import provider_lifecycle as lifecycle, provider_renewal as renewal
@@ -59,6 +60,59 @@ class Scheduled(unittest.TestCase):
         self.x.step(self.checkpoint["renewBy"] - int(self.x.now))
         self.table_remaining()
         for _ in range(2):
+            with self.assertRaises(ValueError):
+                self.renew()
+        self.assertEqual((self.queries, self.x.writes), (0, 1))
+
+    def test_deadline_crossed_after_verification_before_query_no_dispatch(self):
+        # Start inside the last fractional second. Verification succeeds but
+        # the scheduler stalls before it starts the observation.
+        self.x.step(self.checkpoint["renewBy"] - self.x.now - 0.25)
+        self.table_remaining()
+        original = lifecycle.verify_active
+        def delayed(*args):
+            original(*args)
+            self.x.step(0.25)
+        with patch.object(lifecycle, "verify_active", side_effect=delayed):
+            with self.assertRaises(ValueError):
+                self.renew()
+        self.assertEqual((self.queries, self.x.writes), (0, 1))
+        with self.assertRaises(ValueError):
+            self.renew()
+
+    def test_observation_callback_delay_past_deadline_no_publication(self):
+        self.x.step(self.checkpoint["renewBy"] - self.x.now - 0.25)
+        self.table_remaining()
+        def delayed():
+            self.x.step(0.25)
+            self.table_remaining()
+            return self.obs()
+        with self.assertRaises(ValueError):
+            self.renew(delayed)
+        self.assertEqual((self.queries, self.x.writes), (1, 1))
+        with self.assertRaises(ValueError):
+            self.renew()
+
+    def test_actual_observation_before_deadline_may_complete_after_it(self):
+        self.x.step(self.checkpoint["renewBy"] - self.x.now - 0.25)
+        self.table_remaining()
+        def observed_in_time():
+            started = int(self.x.now)
+            self.x.step(0.5)
+            self.table_remaining()
+            self.queries += 1
+            return receipt(start=started, complete=int(self.x.now), ttl=40)
+        self.assertEqual(self.renew(observed_in_time)["state"], "verified")
+        self.assertEqual((self.queries, self.x.writes), (1, 2))
+
+    def test_monotonic_deadline_crossing_not_extended_by_small_wall_rollback(self):
+        self.x.step(self.checkpoint["renewBy"] - self.x.now - 0.25)
+        self.table_remaining()
+        original = lifecycle.verify_active
+        def delayed(*args):
+            original(*args)
+            self.x.mono += 0.5
+        with patch.object(lifecycle, "verify_active", side_effect=delayed):
             with self.assertRaises(ValueError):
                 self.renew()
         self.assertEqual((self.queries, self.x.writes), (0, 1))

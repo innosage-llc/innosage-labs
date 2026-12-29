@@ -10,6 +10,17 @@ enum Failure: Error, LocalizedError {
         default: false
         }
     }
+    func description(hosted: Bool) -> String {
+        if hosted {
+            switch self {
+            case .http(429): return "The InnoSage trial limit has been reached. Each invite allows one lifetime review and at most two paid turns. An exhausted trial cannot be reset. Your saved choices remain available."
+            case .missingBudget: return "The InnoSage trial limits couldn’t be confirmed. Check AI Service before continuing. You can still share saved choices or cancel."
+            case .http(403): return "The InnoSage trial couldn’t confirm your review permission. Check AI Service before continuing."
+            default: break
+            }
+        }
+        return localizedDescription
+    }
     var errorDescription: String? {
         switch self {
         case .lostInvite: "Couldn’t safely save the accepted invite. Ask the beta operator to revoke the lost connection and issue a new invite. No automatic retry."
@@ -203,10 +214,15 @@ struct Budget: Codable {
         jobCents == other.jobCents && totalCents == other.totalCents && holdCents == other.holdCents
     }
 
-    func validate() throws {
+    func validate(hosted: Bool = false) throws {
         guard holdCents == 54, (holdCents...1_000_000).contains(jobCents),
               (jobCents...1_000_000).contains(totalCents),
               (0...totalCents).contains(remainingCents) else { throw Failure.unsafe }
+        if hosted {
+            // No expanded or alternative budget may be consented to in
+            // the managed internal beta, even if the server sends it.
+            guard jobCents == 110, totalCents == 110 else { throw Failure.unsafe }
+        }
     }
 }
 

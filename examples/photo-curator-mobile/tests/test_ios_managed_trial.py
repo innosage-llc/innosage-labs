@@ -31,6 +31,24 @@ class ManagedTrialNativeSource(unittest.TestCase):
         self.assertLess(send.index("try checkServiceRoute"), send.index("JSONEncoder()"))
         self.assertLess(send.index("try checkServiceRoute"), send.index("URLSession("))
 
+    def test_hosted_budget_and_admission_disclosed_and_exact(self):
+        source = (APP / "WeekendApp.swift").read_text()
+        self.assertIn("one lifetime review", source)
+        self.assertIn("two paid AI turns within that review", source)
+        self.assertIn("Exhausted trial credits cannot be reset", source)
+        self.assertIn("Deleting a review or refreshing does not reset the trial", source)
+        wire = (APP / "Wire.swift").read_text()
+        self.assertIn("guard jobCents == 110, totalCents == 110", wire)
+        self.assertIn("holdCents == 54", wire)
+        self.assertIn("(0...totalCents).contains(remainingCents)", wire)
+        connection = (APP / "Connection.swift").read_text()
+        self.assertIn("try terms.validate(hosted: endpoint.hosted)", connection)
+        self.assertIn("try limits.validate(hosted: endpoint.hosted)", connection)
+        curator = (APP / "Curator.swift").read_text()
+        self.assertIn("try terms.validate(hosted: phone.endpoint.hosted)", curator)
+        self.assertIn("try budget.validate(hosted: connection.endpoint.hosted)", curator)
+        self.assertIn("Failure.http(code).description(hosted: phone.endpoint.hosted)", curator)
+
     def test_managed_funding_checked_and_never_changed_by_hosted_app(self):
         source = (APP / "Curator.swift").read_text()
         mutation = source.split("func changeService(", 1)[1].split("private func disconnect", 1)[0]

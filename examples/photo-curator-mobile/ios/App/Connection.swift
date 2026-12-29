@@ -97,7 +97,7 @@ struct API {
     func allowing(_ terms: Budget?) throws -> API {
         guard endpoint.mode == .live else { return self }
         guard let terms else { throw Failure.missingBudget }
-        try terms.validate()
+        try terms.validate(hosted: endpoint.hosted)
         var approved = self
         approved.permission = terms
         return approved
@@ -186,7 +186,7 @@ struct API {
     func budget() async throws -> Budget {
         do {
             let limits = try Wire.decode(Budget.self, await send("/v2/budget"))
-            try limits.validate()
+            try limits.validate(hosted: endpoint.hosted)
             return limits
         } catch Failure.http(404) {
             throw Failure.missingBudget

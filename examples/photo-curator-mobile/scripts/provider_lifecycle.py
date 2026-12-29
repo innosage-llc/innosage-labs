@@ -123,9 +123,17 @@ def renew_scheduled(directory, plan, prepared, slot, binding, observe, transport
             raise ValueError("renewal generation changed")
         checkpoint = state["checkpoint"]
         snapshot = transport.snapshot()
-        now = int(wall())
-        verify_active(plan, prepared, slot, binding, checkpoint, snapshot, now)
+        verified_wall, verified_mono = wall(), monotonic()
+        verify_active(plan, prepared, slot, binding, checkpoint, snapshot, int(verified_wall))
         begin_wall, begin_mono = wall(), monotonic()
+        # Verification and DNS dispatch are separate instants: a pause or
+        # clock adjustment in between must not extend the old deadline.
+        renew_by = checkpoint["renewBy"]
+        if (begin_wall < verified_wall or begin_mono < verified_mono
+                or abs((begin_wall - verified_wall) - (begin_mono - verified_mono)) > 1
+                or begin_wall >= renew_by
+                or begin_mono - verified_mono >= renew_by - verified_wall):
+            raise ValueError("scheduled observation deadline or clock changed")
         observation = observe()
         end_wall, end_mono = wall(), monotonic()
         if (end_wall < begin_wall or end_mono < begin_mono
@@ -135,7 +143,8 @@ def renew_scheduled(directory, plan, prepared, slot, binding, observe, transport
                 or type(observation.get("startedAt")) is not int
                 or type(observation.get("completedAt")) is not int
                 or not int(begin_wall) <= observation["startedAt"]
-                <= observation["completedAt"] <= int(end_wall)):
+                <= observation["completedAt"] <= int(end_wall)
+                or observation["startedAt"] >= renew_by):
             raise ValueError("scheduled observation timing or clock changed")
         result = renewal.renew_once(plan, prepared, slot, observation, binding, transport,
                                    wall=wall, monotonic=monotonic, active_checkpoint=checkpoint)
