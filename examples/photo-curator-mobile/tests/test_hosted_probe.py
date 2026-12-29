@@ -142,6 +142,8 @@ class HostedProbe(unittest.TestCase):
         with patch.object(probe.time,"time",side_effect=[99,101]), patch.object(probe.http.client,"HTTPSConnection") as net:
             with self.assertRaises(ValueError):
                 client.call("POST","/v2/jobs",{},paid=True)
+            self.assertEqual(net.call_args.args, ("photo-curator-staging.innosage.co",))
+            self.assertEqual(net.call_args.kwargs["port"], 8443)
             net.return_value.connect.assert_called_once()
             net.return_value.request.assert_not_called()
             net.return_value.close.assert_called_once()

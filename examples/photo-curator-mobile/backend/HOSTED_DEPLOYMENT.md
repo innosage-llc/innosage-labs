@@ -72,7 +72,7 @@ Template, not a real deployment command:
     python -B -m backend.hosted_deployment plan \
       --environment synthetic \
       --image 'sha256:<approved 64 hex local config ID>' \
-      --authority photo-curator-staging.innosage.co \
+      --authority photo-curator-staging.innosage.co:8443 \
       --provider-ip '<independently verified provider IPv4>' \
       --verified-at '<DNS observation Unix seconds>' \
       --expires '<minimum DNS TTL expiry Unix seconds>' \
@@ -181,7 +181,7 @@ single approved refresh, but must not be represented as sustained readiness.
 
 ## Single staged authority, mutually exclusive cohorts
 
-Both bundles accept only photo-curator-staging.innosage.co: no second DNS,
+Both bundles accept only photo-curator-staging.innosage.co:8443: no second DNS,
 proxy site, TLS registration or synthetic hostname. Generated caddy-route.caddy
 is solely the reverse_proxy directive for insertion once into the already
 approved exact staging site block; it is not a whole Caddy configuration or
@@ -189,7 +189,7 @@ instruction to reload, register TLS, trigger DNS or modify any other site.
 Its single target is the active cohort's host-loopback port (synthetic 18743
 or testers 18744). Do not combine fragments, upstreams, weighted routing,
 fallback, another route or wildcard. Caddy default HTTP upstream preserves
-the incoming Host; validate exact behavior and no payload/access logging.
+the incoming Host, including the explicit :8443 port; validate exact behavior and no payload/access logging.
 
 Before any ingress activation, independently inspect actual loaded Caddy
 route/config and listeners (not just file content), source/image/config

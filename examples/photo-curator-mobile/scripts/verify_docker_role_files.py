@@ -77,7 +77,7 @@ try:
         try:
             if role == 'gateway':
                 c = http.client.HTTPConnection('127.0.0.1',8743,timeout=.5)
-                c.request('GET','/not-a-route',headers={'Host':'photo-curator-staging.innosage.co'})
+                c.request('GET','/not-a-route',headers={'Host':'photo-curator-staging.innosage.co:8443'})
                 r = c.getresponse()
                 assert r.status == 404
                 c.close()

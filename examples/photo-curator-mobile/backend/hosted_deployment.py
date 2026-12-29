@@ -16,7 +16,7 @@ REPO_IMAGE = re.compile(r"(?:[a-z0-9.-]+(?::[0-9]+)?/)?"
                         r"(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*"
                         r"[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[a-f0-9]{64}\Z")
 PIN = re.compile(r"[a-f0-9]{64}\Z")
-AUTHORITY = "photo-curator-staging.innosage.co"
+AUTHORITY = "photo-curator-staging.innosage.co:8443"
 
 
 def rules(inbound, outbound, *, provider=False):

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-from backend.hosted import CONSENT, SLOTS, Gateway, Registry, Target, digest, inventory, paid_route
+from backend.hosted import CONSENT, SLOTS, HOSTED_AUTHORITY, Gateway, Registry, Target, digest, inventory, paid_route
 from backend.hosted_worker import Worker
 from backend.test_recovery import final
 from backend.test_server import job, upload
@@ -65,7 +65,7 @@ class Hosted(unittest.TestCase):
 
     def start_gateway(self,invites=None):
         self.registry=Registry(self.root/"gateway",self.targets,invites,clock=lambda:self.now)
-        self.gateway=Gateway(self.registry,0,"beta.example.test")
+        self.gateway=Gateway(self.registry,0,HOSTED_AUTHORITY)
         self.thread=threading.Thread(target=self.gateway.serve_forever,args=(.02,))
         self.thread.start()
 
@@ -82,7 +82,7 @@ class Hosted(unittest.TestCase):
     def call(self,method,path,body=None,token=None,status=200,headers=None):
         link=http.client.HTTPConnection("127.0.0.1",self.gateway.server_address[1],timeout=5)
         try:
-            fields={"Host":"beta.example.test","Content-Type":"application/json",
+            fields={"Host":HOSTED_AUTHORITY,"Content-Type":"application/json",
                     "X-Curator-Consent":CONSENT,"X-Curator-Settings":"1"}
             if token:
                 fields["Authorization"]="Bearer "+token
@@ -148,7 +148,12 @@ class Hosted(unittest.TestCase):
         for path in ("/v1/pair","/internal/claim","/internal/budget","/internal/dispatch-state","/health","/v3/service?tenant=b"):
             self.call("GET",path,token=token,status=400 if "?" in path else 404)
         self.call("GET","/v2/budget",token="z"*43,status=401)
-        self.call("GET","/v2/budget",token=token,status=400,headers={"Host":"evil.test"})
+        for wrong in ("evil.test", "photo-curator-staging.innosage.co",
+                      "photo-curator-staging.innosage.co:443", "photo-curator-staging.innosage.co:08443",
+                      "PHOTO-CURATOR-STAGING.innosage.co:8443", "photo-curator-staging.innosage.co:8444"):
+            self.call("GET","/v2/budget",token=token,status=400,headers={"Host":wrong})
+            with self.assertRaises(ValueError):
+                Gateway(self.registry, 0, wrong)
         self.call("POST","/v2/jobs",job(count=1),token,status=403,
                   headers={"X-Curator-Consent":"unexpected"})
         self.call("GET","/v2/budget",token=token,status=400,headers={"Origin":"https://evil.test"})
@@ -309,11 +314,11 @@ class Hosted(unittest.TestCase):
 
 
     def test_inventory_readonly_and_raw_overcap(self):
-        first = inventory(self.root/"gateway", "beta.example.test", self.targets)
+        first = inventory(self.root/"gateway", HOSTED_AUTHORITY, self.targets)
         self.assertEqual(set(first["slots"]),set(SLOTS))
         self.assertFalse(first["slots"]["a"]["hasRecordedRouteToken"])
         token=self.claim("a")
-        second=inventory(self.root/"gateway","beta.example.test",self.targets)
+        second=inventory(self.root/"gateway",HOSTED_AUTHORITY,self.targets)
         self.assertEqual(first["workerBindingSHA256"],second["workerBindingSHA256"])
         self.assertIs(type(second["observedAt"]),int)
         self.assertLessEqual(first["observedAt"],second["observedAt"])
@@ -333,7 +338,7 @@ class Hosted(unittest.TestCase):
         self.assertFalse(report["workers"]["b"]["overCap"])
         self.call("DELETE","/v1/device",token=token)
         self.call("GET","/v2/budget",token=token,status=401)
-        historical=inventory(self.root/"gateway","beta.example.test",self.targets)
+        historical=inventory(self.root/"gateway",HOSTED_AUTHORITY,self.targets)
         # This flag records a historically issued route token only. The
         # revoked device is no longer authenticated by its worker.
         self.assertTrue(historical["slots"]["a"]["hasRecordedRouteToken"])

@@ -10,7 +10,7 @@ billing and TestFlight delivery remain independently approved steps.
 The primary path is **Continue with InnoSage** on the first screen. Paste the
 one-time private code (or copy the exact reviewed HTTPS invite link); explicitly
 continue. The staging build must be configured with the reviewed HTTPS origin
-`https://photo-curator-staging.innosage.co`. This is a proposed release setting,
+`https://photo-curator-staging.innosage.co:8443`. This is a proposed release setting,
 not evidence that DNS or hosting is available. Absent or incorrect build input
 leaves the hosted option unavailable. The site/account is not user-editable,
 requests use system TLS trust and refuse all redirects. No new Apple associated

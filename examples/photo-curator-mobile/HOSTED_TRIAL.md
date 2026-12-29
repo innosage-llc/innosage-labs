@@ -70,7 +70,7 @@ No endpoint may be shared with existing products merely because it is hosted
 on the same approved infrastructure. Independent restricted container and
 network-level negative probes are required on the actual deployment.
 
-## Proposed shared-VPS ingress profile (separate approval)
+## Exact shared-VPS ingress profile (deployment separately verified)
 
 The existing transcription ingress provides a useful public-address precedent:
 one DNS-only VPS A record and original service aliases, shared VPS Caddy TLS,
@@ -79,15 +79,14 @@ Curator route or resolve the separate outbound OpenAI DNS boundary. Reuse the
 stable public origin and existing :8443 HTTPS owner without moving the
 unrelated :443 owner, subject to a fresh infrastructure preflight.
 
-Candidate, not configured: `https://photo-curator-staging.innosage.co:8443`.
-After explicit origin/ingress approval, revise together the iOS reviewed
+The exact source contract is `https://photo-curator-staging.innosage.co:8443`. The iOS reviewed
 origin, invite parser, release/verification origin checks, exact backend
-authority/Host validation, Caddy fragment and per-cohort proof. Pin that exact
-HTTPS origin including port, keep normal public TLS verification and refuse
-redirects; do not accept both 443 and 8443, alternate hostnames or arbitrary
-ports. Preserve original Host as the exact approved authority. The current
-code still accepts only the earlier default-443 origin; do not publish a
-mismatching build.
+authority/Host validation, Caddy fragment and per-cohort proof must agree.
+Pin that exact HTTPS origin including port, keep normal public TLS
+verification and refuse redirects; do not accept both 443 and 8443, alternate
+hostnames or arbitrary ports. Preserve original Host including :8443 as the
+exact authority. Actual DNS, certificate, private transport and deployed
+service verification remain separate operational evidence.
 
 - Verify public authoritative records and VPS identity. Proposed *new exact*
   DNS-only CNAME `photo-curator-staging.innosage.co` → `vps-01.innosage.co`,

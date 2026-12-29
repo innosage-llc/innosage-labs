@@ -37,7 +37,7 @@ The approved test is the real hosted-first service with an optional own-key or
 self-hosted route, **not** the earlier replay-only build. The release command
 now requires this evidence for upload, assignment, and availability. A
 development archive without the exact compiled
-`PhotoCuratorHostedOrigin=https://photo-curator-staging.innosage.co` remains
+`PhotoCuratorHostedOrigin=https://photo-curator-staging.innosage.co:8443` remains
 useful for development, but cannot pass the TestFlight gate.
 
 - Keep the private, independently read-back deployment record for the exact

@@ -23,7 +23,7 @@ HELPER = Path.home() / ".local/bin/with-build-scratch"
 BOOT_CHECK = ROOT.parents[1] / "scripts/ios_boot.py"
 SIM = ["xcrun", "simctl"]
 PROJECT = ["xcodebuild", "-project", IOS / "Weekend.xcodeproj", "-scheme", "Weekend"]
-HOSTED_ORIGIN = "https://photo-curator-staging.innosage.co"
+HOSTED_ORIGIN = "https://photo-curator-staging.innosage.co:8443"
 HOSTED_CONTRACT_TESTS = frozenset(
     f"ContractTests/{name}()" for name in (
         "testHostedRedirectCannotForwardSecretOrMedia",

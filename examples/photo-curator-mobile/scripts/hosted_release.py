@@ -6,10 +6,8 @@ import re
 from datetime import datetime, timezone
 
 from scripts.first_build import exact_list, instant, require
-from fixtures.hosted_live_probe import network_control, authorize, qualification_context
+from fixtures.hosted_live_probe import HOST, ORIGIN, network_control, authorize, qualification_context
 
-ORIGIN = "https://photo-curator-staging.innosage.co"
-HOST = "photo-curator-staging.innosage.co"
 SLOTS = {"a", "b", "c"}
 
 

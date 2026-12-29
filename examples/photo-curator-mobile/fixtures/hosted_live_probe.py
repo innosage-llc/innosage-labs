@@ -24,8 +24,10 @@ from .reference import compare, require, validate_completion
 from .trial import Evidence
 from .weekend import generate, manifest
 
-ORIGIN = "https://photo-curator-staging.innosage.co"
-HOST = "photo-curator-staging.innosage.co"
+HOSTNAME = "photo-curator-staging.innosage.co"
+PORT = 8443
+HOST = f"{HOSTNAME}:{PORT}"
+ORIGIN = "https://" + HOST
 CAP = 110
 HOLD = 54
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -200,7 +202,7 @@ class HostedClient:
             headers["X-Curator-Consent"] = f"openai-luna-medium-1/{CAP}/{CAP}/{HOLD}"
         ctx = ssl.create_default_context()
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        connection = http.client.HTTPSConnection(HOST, context=ctx, timeout=30)
+        connection = http.client.HTTPSConnection(HOSTNAME, port=PORT, context=ctx, timeout=30)
         try:
             payload = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
             require(payload is None or len(payload) <= 5 * 1024 * 1024, "oversized request")
