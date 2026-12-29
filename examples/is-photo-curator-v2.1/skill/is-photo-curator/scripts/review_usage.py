@@ -159,42 +159,101 @@ def empty():
                 usd=None, model=None, price_date=None)
 
 
-def summary(state, data, videos=(), events=(), live_notes=None, *, clips=None):
+def read_saved(path):
+    import journal
+    import video_context
+    return journal.load(path) if video_context._safe(path).is_file() else {}
+
+
+def saved_review_data(runtime, data, video_view, read=read_saved):
+    """One read model for the workbench, Help and reopened review diagnostics."""
+    import video_review as vr
+    live_notes = read(runtime / 'video-context' / 'live-notes.json')
+    embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
+    if isinstance(video_view, dict) and isinstance(video_view.get('items'), list):
+        v_items = video_view['items']
+    else:
+        if isinstance(embedded_v, list) and embedded_v:
+            v_items = embedded_v
+        else:
+            v_state = read(runtime / 'video-review.json')
+            v_items = v_state.get('items', []) if isinstance(v_state.get('items'), list) else []
+    # The current view can require new previews for legacy decisions. Use
+    # the saved rows only for historical usage and only for the same sources.
+    usage_videos = v_items
+    if (not v_items and isinstance(embedded_v, list) and embedded_v
+            and vr.identities(vr.mixed_sources(data)) == vr.identities(embedded_v)):
+        usage_videos = embedded_v
+    event_map = read(runtime / 'event-map.json')
+    evidence = dict(videos=usage_videos,
+                    events=event_map.get('events', []) if isinstance(event_map.get('events'), list) else [],
+                    live_notes=live_notes if isinstance(live_notes, dict) else {})
+    return v_items, event_map, evidence
+
+
+def summary(state, data, videos=(), events=(), live_notes=None, *, clips=None, runtime=None):
     """A stale, damaged or legacy receipt cannot borrow the current sign-in."""
     try:
-        return _summary(state, data, videos, events, live_notes or {}, clips)
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError, RecursionError):
+        return _summary(state, data, videos, events, live_notes or {}, clips, runtime)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError, RuntimeError, OSError):
         return empty()
 
 
+def combine_response(copies):
+    """A response can serve several tools. Reconcile all copies before aggregation."""
+    first = copies[0]
+    if all(a == first for a in copies):
+        return first, False
+
+    def agreed(field):
+        value = first.get(field)
+        return value if all(a.get(field) == value for a in copies) else None
+
+    parts = []
+    for row in copies:
+        for part in row.get('parts') or [efficiency.part(row)]:
+            if part not in parts:
+                parts.append(part)
+    # Ambiguous work must never inherit the first submission's stage or retry flag.
+    combined = dict(key=first['key'], source=agreed('source'), method=agreed('method') or 'ambiguous',
+                    model=agreed('model'), incomplete=agreed('incomplete'),
+                    context_tokens=agreed('context_tokens'), parts=parts)
+    measured = [a['counts'] for a in copies if counted(a)]
+    if measured:
+        # A conflicting detail invalidates only that detail. A conflicting parent
+        # also invalidates its paired detail. Do not revive it on a third replay.
+        values = []
+        for column in zip(*measured):
+            known = {n for n in column if n is not None}
+            values.append(known.pop() if len(known) == 1 else None)
+        for parent in (0, 2):
+            if values[parent] is None:
+                values[parent+1] = None
+        combined['counts'] = values
+    elif agreed('work'):
+        combined['work'] = first['work']
+    # Distinct tool calls with the same counters are a valid shared response.
+    conflict = (len(measured) != len(copies) or agreed('counts') is None
+                or any(a.get(k) != first.get(k) for a in copies
+                       for k in ('source', 'method', 'model', 'context_tokens', 'incomplete')))
+    return combined, conflict
+
+
 def unique_attempts(attempts):
-    """Count a response once. Multiple tool calls can share one host response."""
-    seen = {}
-    rows = []
+    """Never combine separate, unbound attempts, even when their payloads match."""
+    groups = {}
     conflict = False
-    for attempt in attempts:
+    for index, attempt in enumerate(attempts):
         if not isinstance(attempt, dict):
             conflict = True
             continue
         key = attempt.get('key')
-        if not isinstance(key, str) or not key:
-            rows.append(attempt)
-        elif key not in seen:
-            seen[key] = len(rows)
-            rows.append(attempt)
-        else:
-            old = rows[seen[key]]
-            if old == attempt:
-                continue
-            if (old.get('source') in ('codex_host', 'host') and old.get('source') == attempt.get('source')
-                    and old.get('counts') == attempt.get('counts')):
-                parts = list(old.get('parts', []))
-                parts.extend(p for p in attempt.get('parts', []) if p not in parts)
-                rows[seen[key]] = dict(old, parts=parts)
-                continue
-            conflict = True
-            if not counted(old) and counted(attempt):
-                rows[seen[key]] = attempt
+        groups.setdefault(key if isinstance(key, str) and key else index, []).append(attempt)
+    rows = []
+    for copies in groups.values():
+        row, inconsistent = combine_response(copies)
+        rows.append(row)
+        conflict |= inconsistent
     return rows, conflict
 
 
@@ -204,7 +263,7 @@ def counted(attempt):
             and consistent(counts, None))
 
 
-def _summary(state, data, video_items, events, live_notes, clips):
+def _summary(state, data, video_items, events, live_notes, clips, runtime):
     import curation_control
     ready = curation_control.verified(state)
     if 'usage_record' not in state:
@@ -238,10 +297,18 @@ def _summary(state, data, video_items, events, live_notes, clips):
     if any(isinstance(row, dict) and row.get('ticket') and
            type(row.get('collecting_until')) in (float, int) and time.time() < row['collecting_until'] for row in work):
         result['collecting'] = True
-    work.extend(dict(a['work'], **efficiency.part(a)) for a in attempts
+    work.extend(dict(a['work'], parts=a.get('parts'), **efficiency.part(a)) for a in attempts
                 if isinstance(a.get('work'), dict) and not counted(a))
     if ready and not work and (record['external'] or (not result['simulated'] and
             (attempts or state.get('submitted')) and not any(counted(a) for a in attempts))):
+        if runtime is not None:
+            # Diagnostics have no open desk. Resolve saved decisions for this folder
+            # only after verifying its run and inventory, without opening previews.
+            import video_review
+            unified = data.get('status') in (*video_review.EDITABLE, 'organized')
+            view = video_review.mixed_view(data, verify=False) if unified else None
+            _, _, evidence = saved_review_data(runtime, data, view)
+            video_items, events, live_notes = evidence['videos'], evidence['events'], evidence['live_notes']
         legacy = review_work.legacy(data, video_items, events, state.get('audio'), photos, videos, live_notes)
         if legacy:
             work.append(legacy)
@@ -253,9 +320,9 @@ def _summary(state, data, video_items, events, live_notes, clips):
             result['estimated_submissions'] = len(work)
         result.update(estimate=estimate, status='estimated')
     measured = [a for a in attempts if counted(a)]
-    size = len(attempts) + len(record.get('unmetered', []))
-    if size or work:
-        result['efficiency'] = efficiency.report(state, record, measured, work, size, ready, clips)
+    observations = attempts + list(record.get('unmetered', []))
+    if observations or work:
+        result['efficiency'] = efficiency.report(state, record, measured, work, observations, ready, clips)
     if not attempts:
         if ready and not conflict and not work and not record['external'] and (result['simulated'] or (
                 not state.get('claimed') and photos == videos == 0)):

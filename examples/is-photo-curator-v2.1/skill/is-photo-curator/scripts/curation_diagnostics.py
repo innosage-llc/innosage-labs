@@ -421,9 +421,7 @@ def bundle(runtime, client=None, mismatch=False, *, probe_tools=False, build=Non
         try:
             data = json.loads(inventory.read_text(encoding='utf-8'))
             if isinstance(data.get('items'), list):
-                embedded = data.get('video_review')
-                items = embedded.get('items', []) if isinstance(embedded, dict) else []
-                usage = review_usage.summary(state, data, items, clips=clip_usage)
+                usage = review_usage.summary(state, data, clips=clip_usage, runtime=runtime)
             if data.get('current_round') and data.get('status') not in ('organized','adjusting'):
                 codes.append('RECOVERY_REQUIRED')
             elif state.get('status') in ('review','blocked') and isinstance(data.get('items'),list):

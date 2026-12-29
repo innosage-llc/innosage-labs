@@ -171,6 +171,96 @@ class RunEfficiency(unittest.TestCase):
             self.assertEqual(u['efficiency']['stages']['shared']['measured']['raw'], 1040)
             self.assertFalse(u['efficiency']['photo'])
 
+    def test_response_copies_keep_only_reliable_counters_and_attribution(self):
+        state, data = fixture()
+        def project(*rows):
+            state['usage_record']['attempts'] = list(rows)
+            return usage.summary(state, data)
+
+        photo = sample('same', 'photos', [1000, 1000, 100, 20], sequence=1, retry=False)
+        self.assertEqual(project(photo), project(photo, copy.deepcopy(photo)))
+        event = dict(photo, stage='events', sequence=2, counts=[1000, 0, 100, 20])
+        for pair in ([photo, event], [event, photo], [photo, event, photo]):
+            u = project(*pair)
+            self.assertEqual((u['status'], u['calls'], u['raw'], u['reasoning']), ('partial', 1, 1100, 20))
+            e = u['efficiency']
+            self.assertEqual(list(e['stages']), ['shared'])
+            self.assertFalse(e['photo'] or e['video'])
+            self.assertEqual(e['measured']['cache_coverage'], 0)
+            for name in ('cached', 'matched_input', 'cache_percent', 'uncached'):
+                self.assertIsNone(e['measured'][name])
+            other = sample('other', 'photos', [800, 200, 100, 10])
+            e = project(*pair, other)['efficiency']
+            self.assertEqual(e['photo']['measured']['raw_per_unit'], 450)
+            self.assertEqual((e['measured']['cache_coverage'], e['measured']['cache_percent']), (1, 25))
+        mixed = project(photo, dict(event, counts=photo['counts']))['efficiency']
+        self.assertEqual(mixed['measured']['cached'], 1000)
+        self.assertFalse(mixed['photo'])
+        # A disputed parent cannot support its paired detail. Other fields survive.
+        for counts, expected in [([1200, 1000, 100, 20], [None, None, 100, 20]),
+                                 ([1000, 1000, 150, 20], [1000, 1000, None, None]),
+                                 ([1000, 1000, 100, 30], [1000, 1000, 100, None])]:
+            other = dict(event, counts=counts)
+            self.assertEqual(project(photo, other), project(other, photo))
+            self.assertEqual([project(photo, other)[k] for k in usage.METRICS], expected)
+
+    def test_shared_response_preserves_common_stage_and_counts_resubmissions_separately(self):
+        state, data = fixture(photos=1)
+        first = dict(stage='photos', sequence=1, retry=False)
+        correction = dict(first, sequence=2, retry=True)
+        row = dict(source='host', key='one', method='unknown', incomplete=False, counts=[1000, 500, 100, None])
+        event = sample('two', 'events', row['counts'], retry=False)
+        for copies in ([dict(row, parts=[first, correction])],
+                       [dict(row, parts=[correction]), dict(row, parts=[first]), dict(row, parts=[first])]):
+            state['usage_record']['attempts'] = [*copies, event]
+            u = usage.summary(state, data)
+            e = u['efficiency']
+            self.assertEqual((u['raw'], e['observed'], e['submissions']), (2200, 2, 3))
+            self.assertEqual(e['photo']['measured']['raw_per_unit'], 1100)
+            self.assertEqual((e['retry_count'], e['retry_coverage'], e['retry_input_coverage']), (1, 3, 0))
+            self.assertFalse(e['retries'])
+        for n, same in [(1, True), (2, False)]:
+            clips = {}
+            a = dict(first, stage='video', clip=1, round=1)
+            b = dict(correction, stage='video', clip=n, round=1)
+            state['usage_record']['attempts'] = [dict(row, parts=[a, b])]
+            e = usage.summary(state, data, clips=clips)['efficiency']
+            self.assertEqual('video:1' in clips, same)
+            self.assertEqual(e['video']['measured']['raw_per_unit'], 1100)
+
+    def test_reopened_legacy_events_and_live_notes_agree_in_help_and_export(self):
+        import event_desk
+        import review_help
+        import usage_demo
+        state, _ = fixture(photos=1, seconds=False)
+        state.pop('usage_record')
+        state['timing_inventory'] = event_desk.digest([['photo', 123, 456]])
+        photo = dict(id='photo', kind='photo', recommendation=True, size=123, mtime_ns=456,
+                     reason=usage_demo.PHOTO['decisions'][0]['reason'], paired_id='motion')
+        data = dict(status='adjusting', items=[photo, dict(id='motion', kind='live_attachment', paired_id='photo')])
+        plan = copy.deepcopy(usage_demo.EVENT)
+        plan['events'][0]['scenes'][0]['ids'] = ['photo']
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(diagnostics, 'audio_report', return_value={}):
+            runtime = Path(tmp).resolve()
+            (runtime / diagnostics.STATE_FILENAME).write_text(json.dumps(data))
+            (runtime / 'video-context').mkdir()
+            (runtime / 'video-context/live-notes.json').write_text(json.dumps(dict(photo=dict(reason='Private laughter.'))))
+            for audio, events in ((False, {}), (False, plan), (True, plan)):
+                state['audio'] = audio
+                (runtime / 'curation-progress.json').write_text(json.dumps(state))
+                (runtime / 'event-map.json').write_text(json.dumps(events))
+                with mock.patch.object(review_help.cur, 'load', return_value=state), mock.patch.object(review_help, 'HERE', runtime):
+                    e = review_help.build_review_summary(data, dict(items=[]))['usage']['efficiency']
+                with zipfile.ZipFile(io.BytesIO(diagnostics.bundle(runtime))) as z:
+                    report = z.read('review-usage.json')
+                    self.assertEqual(json.loads(report)['efficiency'], e)
+                    self.assertNotRegex(report, b'Private laughter|open smile|Sunny park')
+                raw = e['estimated']['raw']
+                if audio:
+                    self.assertGreater(raw, 61)
+                else:
+                    self.assertEqual(raw, 61 if events else 16)
+
     def test_provider_optional_cache_reasoning_and_rollups(self):
         direct = {}
         provider.response_usage(direct, dict(object='response', id='test', status='completed',

@@ -149,7 +149,7 @@ addEventListener('DOMContentLoaded', () => {
         `复核耗时 ${fmt(e.seconds_per_minute)} 秒/原视频分钟`,
         `Review ${fmt(e.seconds_per_minute)} s/source min`) : t('每分钟复核用时未知', 'Review time per min unknown'));
       if (known(e.retry_count)) {
-        const observed = e.retry_coverage < e.observed ? ` (${e.retry_coverage}/${e.observed})` : '';
+        const observed = e.retry_coverage < e.submissions ? ` (${e.retry_coverage}/${e.submissions})` : '';
         lines.push(t(`重复提交 ${e.retry_count} 次`, `Resubmissions ${e.retry_count}`) + observed);
       }
     }
@@ -224,11 +224,14 @@ addEventListener('DOMContentLoaded', () => {
       section.append(grid);
     }
     const stages = fields.filter(([key]) => e.stages[key]).map(([key, label]) => [label, e.stages[key]]);
-    if (e.retry_count) stages.push([t('其中重复提交', 'Of which repeated'), e.retries]);
+    if (e.retries.measured || e.retries.estimated) stages.push([t('其中重复提交', 'Of which repeated'), e.retries]);
     table(t('各阶段 Token', 'Tokens by stage'), stages);
     if (e.observed) section.append(el('div', t(
-      `重复提交 ${fmt(e.retry_count)} · 可识别 ${e.retry_coverage}/${e.observed} 条。重复输入已计入各阶段。`,
-      `Resubmissions ${fmt(e.retry_count)} · Known for ${e.retry_coverage}/${e.observed} records. Repeated input is already included in each stage.`)));
+      `重复提交 ${fmt(e.retry_count)} · 可识别 ${e.retry_coverage}/${e.submissions} 次提交。重复输入已计入各阶段。`,
+      `Resubmissions ${fmt(e.retry_count)} · Known for ${e.retry_coverage}/${e.submissions} submissions. Repeated input is already included in each stage.`)));
+    if (e.retry_input_coverage < e.retry_count) section.append(el('div', t(
+      `可单独归属输入的重复提交 ${e.retry_input_coverage}/${e.retry_count} 次。共用回复中的重复输入未知。`,
+      `Input attributable to ${e.retry_input_coverage}/${e.retry_count} resubmissions. Repeated input within a shared response is unknown.`)));
     if (e.timeline.length > 1 || known(e.first_input)) {
       const occupancy = known(e.first_context) ? fmt(e.first_context) + ' → ' + fmt(e.last_context) : fmt(null);
       const input = known(e.first_input) ? fmt(e.first_input) + ' → ' + fmt(e.last_input) : fmt(null);

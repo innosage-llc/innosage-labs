@@ -60,10 +60,13 @@ def part(row):
 
 def point(row, counts, estimated=False):
     parts = row.get('parts') or [row]
-    # A single tool response can include multiple submissions. Do not split its tokens.
-    meta = parts[0] if len(parts) == 1 else {}
-    stage = meta.get('stage')
-    clip, revision = meta.get('clip'), meta.get('round')
+    # One response can cover multiple submissions. Preserve only agreed attribution.
+    def agreed(field):
+        value = parts[0].get(field)
+        return value if all(p.get(field) == value for p in parts) else None
+
+    stage = agreed('stage')
+    clip, revision = agreed('clip'), agreed('round')
     subject = None
     if (stage in VIDEO_TASKS and number(clip) and 0 < clip < 10**8
             and number(revision) and 0 < revision < 10**8):
@@ -71,7 +74,7 @@ def point(row, counts, estimated=False):
     at = min((p['elapsed_ms'] for p in parts if number(p.get('elapsed_ms'))), default=None)
     ctx = row.get('context_tokens')
     return dict(stage=stage if stage in STAGES else 'shared', subject=subject, at=at,
-                retry=meta.get('retry') if type(meta.get('retry')) is bool else None,
+                retry=all(p.get('retry') is True for p in parts), contributions=len(parts),
                 estimated=estimated, counts=counts, context=ctx if number(ctx) else None,
                 partial=bool(row.get('missing') or row.get('incomplete')))
 
@@ -142,12 +145,12 @@ def timeline(rows):
     return result
 
 
-def report(state, record, measured, work, size, ready, clips=None):
+def report(state, record, measured, work, observations, ready, clips=None):
     rows = [point(a, a['counts']) for a in measured]
     rows += [p for row in work if (p := estimate_point(row))]
     photos, videos, seconds = (record.get(k) for k in ('photos', 'videos', 'seconds'))
     minutes = seconds / 60 if videos and seconds else None
-    result = dict(observed=size, attributed=sum(r['stage'] != 'shared' for r in rows),
+    result = dict(observed=len(observations), attributed=sum(r['stage'] != 'shared' for r in rows),
                   photos=photos, videos=videos, source_seconds=seconds,
                   measured=aggregate([r for r in rows if not r['estimated']]),
                   estimated=aggregate([r for r in rows if r['estimated']], True))
@@ -170,9 +173,13 @@ def report(state, record, measured, work, size, ready, clips=None):
     if (ready and minutes and timing.get('active') == 'ready' and durations and all(
             type(v) in (int, float) and 0 <= v < 10**8 for v in durations)):
         result.update(review_seconds=sum(durations), seconds_per_minute=sum(durations) / minutes)
+    # Resubmissions are attempts. Tokens belong to a response and only count
+    # as repeated input if every contribution to that response is a retry.
+    parts = [p for a in observations for p in (a.get('parts') or [a] if isinstance(a, dict) else [{}])]
+    flags = [p['retry'] for p in parts if type(p.get('retry')) is bool]
     retries = [r for r in rows if r['retry']]
-    covered = sum(r['retry'] is not None for r in rows)
-    result.update(retry_count=len(retries) if covered else None, retry_coverage=covered,
+    result.update(submissions=len(parts), retry_count=sum(flags) if flags else None, retry_coverage=len(flags),
+                  retry_input_coverage=sum(r['contributions'] for r in retries if r['counts'][0] is not None),
                   retries=breakdown(retries), timeline=timeline(rows))
     # Per-response input includes context but is not a measure of window occupancy.
     requests = sorted((r for r in rows if not r['estimated'] and r['at'] is not None

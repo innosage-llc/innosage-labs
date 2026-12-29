@@ -28,7 +28,7 @@ MUTEX = threading.Lock()
 
 
 def read(path):
-    return journal.load(path) if context._safe(path).is_file() else {}
+    return review_usage.read_saved(path)
 
 
 def digest(value):
@@ -78,8 +78,8 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         1 for p in live_photos
         if isinstance(p.get('live_suggestion'), dict) and p['live_suggestion'].get('frame') is not None
     )
-    live_notes = read(context._live_notes())
-    live_note_items = live_notes if isinstance(live_notes, dict) else {}
+    v_items, event_map, evidence = review_usage.saved_review_data(HERE, data, video_view, read)
+    live_note_items = evidence['live_notes']
     live_sound_reviewed = sum(
         1 for p in live_photos
         if isinstance(live_note_items.get(p.get('id')), dict)
@@ -87,21 +87,6 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         or bool(p.get('live_sound_keep'))
     )
 
-    embedded_v = (data.get('video_review') or {}).get('items') if isinstance(data.get('video_review'), dict) else None
-    if isinstance(video_view, dict) and isinstance(video_view.get('items'), list):
-        v_items = video_view['items']
-    else:
-        if isinstance(embedded_v, list) and embedded_v:
-            v_items = embedded_v
-        else:
-            v_state = read(vr.STATE)
-            v_items = v_state.get('items', []) if isinstance(v_state.get('items'), list) else []
-    # The current view can require new previews for legacy decisions. Use
-    # the saved rows only for historical usage and only for the same sources.
-    usage_videos = v_items
-    if (not v_items and isinstance(embedded_v, list) and embedded_v
-            and vr.identities(vr.mixed_sources(data)) == vr.identities(embedded_v)):
-        usage_videos = embedded_v
     videos_by_id = {v['id']: v for v in v_items if isinstance(v, dict) and 'id' in v}
     # Help may run without a desk or prepared videos. Use the same source
     # classification as the workbench, even before a preview is available.
@@ -148,8 +133,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
         and vr.effective(v) == 'keep'
     )
 
-    event_map = read(cur.events.PLAN)
-    event_list = event_map.get('events', []) if isinstance(event_map.get('events'), list) else []
+    event_list = evidence['events']
     # Saved clip-only events also appear on the desk. They are manual groups,
     # separate from the decision evidence used to reconstruct usage.
     clip_events = event_map.get('clip_events') if isinstance(event_map.get('clip_events'), list) else []
@@ -182,7 +166,7 @@ def build_review_summary(state_data=None, video_view=None, desk=None):
     audio_on = bool(receipt.get('audio'))
     return {
         'storage_slot': RUNTIME,
-        'usage': review_usage.summary(receipt, data, usage_videos, event_list, live_note_items),
+        'usage': review_usage.summary(receipt, data, **evidence),
         'scope': 'visual_and_sound' if audio_on else 'visual_only',
         'photos': {
             'total': len(photos),
