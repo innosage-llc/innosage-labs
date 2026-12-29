@@ -91,6 +91,9 @@ test('same-operation recovery requires the exact hosted origin or a sanctioned l
     ['android',undefined,'staging',false,true],
     ['android',undefined,'production',false,false],
     ['android',undefined,'staging',true,false],
+    ['ios',undefined,'staging',false,true],
+    ['ios',undefined,'staging',true,false],
+    ['ios',undefined,'openai',false,false],
     ['ios',undefined,'production',false,false],
   ]) assert.equal(permitsSavedProRecovery(platform, origin, service, store),expected,[platform,origin,service,store].join('/'));
 });

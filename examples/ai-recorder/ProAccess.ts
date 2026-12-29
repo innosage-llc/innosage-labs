@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { fetch } from "./recorderHttp";
 import * as SecureStore from "./credentialStore";
+import { privateProConfig } from './privateProConfig';
 import { ProClient } from "./ProClient";
 import { uploadRecording } from "./NativeUpload";
 import { services, serviceForWorker, SERVICE_KEY, serviceId, type ServiceId, type InnoSageServiceId } from "./ServiceConfig";
@@ -14,9 +15,10 @@ export function clientForService(id: InnoSageServiceId) {
   let client = clients.get(id);
   if (!client) {
     const config = services[id];
-    client = new ProClient(config.workerURL, config.routerURL,
+    const route = id === 'staging' && Platform.OS === 'ios' && !publicStore ? privateProConfig() : undefined;
+    client = new ProClient(config.workerURL, route?.origin ?? config.routerURL,
       (url, init) => fetch(url, init), SecureStore, uploadRecording,
-      supportsVoiceRealm(id), Platform.OS === 'android' && !publicStore && id === 'staging');
+      supportsVoiceRealm(id), Platform.OS === 'android' && !publicStore && id === 'staging', route);
     clients.set(id, client);
   }
   return client;

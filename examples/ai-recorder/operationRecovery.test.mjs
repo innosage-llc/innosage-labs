@@ -86,7 +86,7 @@ test('a completed same-operation read returns its result without cancelling its 
 test('status reads retain authorization guidance and treat speaker denial as terminal', async () => {
   // Exercise the real component handlers without mounting native React views.
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function stopUnconfirmedHandoff() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function saveReadyTranscript() {'));
   const poll = component.slice(component.indexOf('async function poll() {'), component.indexOf('\n    void poll();'));
   const cases = [
     new ProServiceError('Pro authorization is unavailable or expired. Check your API key.', 'authorization'),
@@ -95,7 +95,7 @@ test('status reads retain authorization guidance and treat speaker denial as ter
   for (const denied of cases) {
     const state = { busy: false, message: '', unknown: false, job: undefined };
     const dependencies = {
-      freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
+      phoneRecovery: false, freeOperation: undefined, paidOperation: { id: 'synthetic-operation' },
       busy: false, submission: { current: null }, manualStatusCheck: { current: false }, active: true,
       readStatus: () => ({ controller: new AbortController(), result: Promise.reject(denied) }), pending: new Set(), recoveryInProgress: { current: false },
       setCheckingStatus: value => { state.busy = value; },
@@ -118,13 +118,13 @@ test('status reads retain authorization guidance and treat speaker denial as ter
 
 test('manual handoff feedback clears when automatic polling observes a different status', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function stopUnconfirmedHandoff() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function saveReadyTranscript() {'));
   const message = component.match(/const message = (!observedStatus[^;]+);/)[1];
   const visibleMessage = new Function('text', 'observedStatus', 'job', 'return ' + message);
   const handoff = { state: 'QUEUED', handoffUnconfirmed: true };
   let feedback;
   const deps = {
-    freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
+    phoneRecovery: false, freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
     submission: { current: null }, manualStatusCheck: { current: false },
     readStatus: () => ({ controller: new AbortController(), result: Promise.resolve(handoff) }),
     setCheckingStatus() {}, setStatusUnknown() {},
@@ -151,7 +151,7 @@ test('remote cleanup neither delays completion nor replaces a saved-revision war
   let cleanupRetryNeeded = false;
   const deps = {
     requireOriginalProSession: () => false, canAccessRecording: () => true, assertRecordingAvailable() {},
-    freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
+    phoneRecovery: false, freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, recording: { name: 'synthetic.m4a' },
     statusRead: { current: null }, restoreLifetime: { current: new AbortController() },
     fetchJob: async () => saved,
     persistResult: async result => { order.push('persist'); message = revisionWarning; return result; },
@@ -180,13 +180,13 @@ test('remote cleanup neither delays completion nor replaces a saved-revision war
 
 test('manual completion leaves any saved-revision or cleanup warning visible', async () => {
   const component = await readFile(new URL('./Transcript.tsx', import.meta.url), 'utf8');
-  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function stopUnconfirmedHandoff() {'));
+  const manual = component.slice(component.indexOf('async function checkOperationStatus() {'), component.indexOf('\n  async function saveReadyTranscript() {'));
   for (const warning of ['Could not recover the saved revision.', 'Service cleanup will retry when reopened.']) {
     let message;
     let checking;
     let statusUnknown = true;
     const deps = {
-      freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
+      phoneRecovery: false, freeOperation: undefined, paidOperation: { id: 'synthetic-operation' }, busy: false,
       submission: { current: null }, manualStatusCheck: { current: false },
       readStatus: () => ({
         controller: new AbortController(),
@@ -219,7 +219,7 @@ test('opening Transcript reads local state and does not activate a guest', async
     const restored = {};
     let hasProProfile;
     const dependencies = {
-      active: true, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
+      active: true, iphoneSavedSession: () => false, canAccessRecording: () => true, committedResult: async () => undefined, operationKey: 'synthetic-operation-key',
       recording: { name: 'selected-recording.m4a' },
       readSavedTranscriptEdit: async () => ({ text: undefined }),
       SecureStore: { getItemAsync: async () => saved }, readFreeOperation, readNoSpeech: async () => undefined,
@@ -298,7 +298,7 @@ test('explicit submission checks known tier limits before access or upload, not 
       service, connecting: false, publicStore, stagingInterviewBridge, supportsPro: !publicStore, usePro, serviceReady: true,
       PRO_SOURCE_LIMIT, proClient: { profile: async () => { events.push('profile'); return undefined; } },
       canAccessRecording: () => true, assertRecordingAvailable() { assert.equal(audioExists, true); },
-      submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
+      phoneRecovery: false, iphoneSavedSession: () => false, submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: resumed ? operationId : undefined, freeOperation: resumed ? prior : undefined,
       paidOperation: resumed && usePro ? { lane: 'pro', id: operationId, sourceBytes: size } : undefined,
       job: state ? { state } : undefined, identifySpeakers,
@@ -439,7 +439,7 @@ test('Pro denial offers Free only before transfer on a fresh attempt', async () 
     const dependencies = {
       connecting: false, publicStore: false, stagingInterviewBridge: false, supportsPro: true, usePro: true, serviceReady: true,
       canAccessRecording: () => true, assertRecordingAvailable() {},
-      submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
+      phoneRecovery: false, iphoneSavedSession: () => false, submission: { current: null }, busy: false, isOpenAI: false, statusUnknown: false,
       operation: prior?.id, paidOperation: prior, job, identifySpeakers: false,
       workspace: undefined, committedResult: async () => undefined, recording: { size: 1234 }, PRO_SOURCE_LIMIT,
       recordingDurationMillis: async () => undefined,
