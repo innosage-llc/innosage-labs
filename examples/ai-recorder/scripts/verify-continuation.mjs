@@ -97,11 +97,20 @@ try {
       const db = await result(indexedDB.open('innosage.audio-recorder'));
       const rows = await result(db.transaction('files').objectStore('files').getAll());
       db.close();
-      return rows.filter(r => r.content instanceof Blob && !r.parent).map(r => ({
-        id: r.name, label: r.label, recordedAt: r.recordedAt, size: r.content.size,
-        count: r.timeline?.takes.length ?? 1, duration: r.durationMillis,
-        pending: !!r.pending, takes: r.timeline?.takes, joined: r.joined?.content.size,
-      }));
+      const byName = new Map(rows.map(row => [row.name, row]));
+      return rows.filter(r => r.content instanceof Blob && !r.parent).map(r => {
+        const published = byName.get(r.name + '.joined-sessions') ?? r;
+        const pending = byName.get(r.name + '.pending-session')?.pending ?? r.pending;
+        if (pending) {
+          const staged = byName.get(pending.take.name);
+          if (staged?.parent !== r.name || !staged.content.size) throw new Error('Pending media missing.');
+        }
+        return {
+          id: r.name, label: r.label, recordedAt: r.recordedAt, size: r.content.size,
+          count: published.timeline?.takes.length ?? 1, duration: published.durationMillis,
+          pending: !!pending, takes: published.timeline?.takes, joined: published.joined?.content.size,
+        };
+      });
     });
     try {
       await page.goto(url);

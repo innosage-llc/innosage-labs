@@ -1,5 +1,5 @@
 import { transaction } from './browserDatabase.web';
-import { canUseSavedAudio, effectiveRecording, fileNameFromURI, importedAudioKey, readRecordingRows,
+import { canUseSavedAudio, effectiveRecording, fileNameFromURI, privateRecordingKey, readRecordingRows,
   recordingName, recordingPrefix, type RecordingRow } from './meetingLibrary.web';
 import { browserUploadAudio } from './browserUploadAudio.web';
 
@@ -18,7 +18,7 @@ export async function openRecordingFile(uri: string, owner?: string) {
   if (owner && (entry.name === owner ? entry.parent !== undefined : entry.parent !== owner)) {
     throw new Error('This session does not belong to the recording.');
   }
-  const entries = new Map([...rows].filter(([key]) => key !== importedAudioKey(name)
+  const entries = new Map([...rows].filter(([key]) => !privateRecordingKey(name, key)
     && (key === name || key.startsWith(name + '.'))));
   const localAudio = canUseSavedAudio(entry) ? entry.content : new Blob([], { type: entry.content.type });
   entries.set(name, { ...entry, content: localAudio });
@@ -36,7 +36,7 @@ export class File extends Blob {
   readonly uri: string;
   constructor(readonly parentDirectory: RecordingDirectory, readonly name: string, bytes?: Blob) {
     const parent = parentDirectory.name;
-    if (name === importedAudioKey(parent) || recordingName(name) !== parent ||
+    if (privateRecordingKey(parent, name) || recordingName(name) !== parent ||
       name.includes('/') || (name !== parent && !name.startsWith(parent + '.'))) {
       throw new Error('Unknown local recording.');
     }

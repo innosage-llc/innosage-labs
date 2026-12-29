@@ -170,7 +170,7 @@ async function testMixed(page, order) {
   assert.equal(saved[ids[0]].content, bytes[first]);
   assert.equal(saved[ids[1]].content, bytes[second]);
   assert.equal(saved[ids[1]].parent, ids[0]);
-  assert.equal(saved[ids[0]].timeline.takes.length, 2);
+  assert.equal(saved[ids[0] + '.joined-sessions'].timeline.takes.length, 2);
   assert(!saved[ids[0]].pending);
   await ranges(page).nth(1).click();
   await page.waitForFunction(time => Math.abs(window.player.currentTime - time) < .06, boundary);
@@ -322,9 +322,11 @@ async function testCopy(page, index, uploads) {
   await btn(page, 'Retry saving session').click();
   await page.getByText(/Session 2 of 2/).waitFor();
   const retried = await snapshot(page);
-  const child = retried[copy].timeline.takes[1].id;
+  const joined = retried[copy + '.joined-sessions'];
+  const child = joined.timeline.takes[1].id;
   assert.equal(retried[child].parent, copy);
-  assert.equal(retried[copy].timeline.takes.length, 2);
+  assert.equal(joined.timeline.takes.length, 2);
+  assert(!retried[copy + '.pending-session']);
   assert.deepEqual(await snapshot(page, ids), before);
   const keep = index ? ids : [copy, child];
   const remove = index ? [copy, child] : ids;
