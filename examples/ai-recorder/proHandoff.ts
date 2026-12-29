@@ -1,6 +1,6 @@
 /** No storage or network. Older Router versions do not report a mapping. */
 export type ProPhase = 'reserved' | 'uploading' | 'staged' | 'unconfirmed' | 'protected' |
-  'accepted' | 'processing' | 'ready' | 'failed' | 'cancelled' | 'refused';
+  'accepted' | 'processing' | 'ready' | 'failed' | 'cancelled' | 'refused' | 'cleanup' | 'removed' | 'unavailable';
 
 export const proPhaseCopy: Record<ProPhase, { title: string; detail: string }> = {
   reserved: { title: 'Upload not confirmed', detail: 'A reservation exists. Check this recording again before sending any other copy.' },
@@ -10,6 +10,9 @@ export const proPhaseCopy: Record<ProPhase, { title: string; detail: string }> =
   protected: { title: 'Upload on hold', detail: 'The service is preserving this upload for review. Keep your recording and don’t send another copy.' },
   accepted: { title: 'Accepted for transcription', detail: 'The transcription service accepted the recording. Check back here for the result.' },
   processing: { title: 'Transcribing', detail: 'The service is processing the recording. Check back here for the result.' },
+  cleanup: { title: 'Service cleanup pending', detail: 'Processing finished. The service copy can’t be downloaded during cleanup. Keep your local recording and any saved transcript.' },
+  removed: { title: 'Service copy removed', detail: 'The service no longer has a downloadable transcript. Keep your local recording and any saved transcript.' },
+  unavailable: { title: 'Transcript unavailable', detail: 'Processing finished, but the service can’t verify this result. Keep the original and don’t send it again.' },
   ready: { title: 'Transcript ready', detail: 'Save the transcript on this device. After saving, the app requests removal of the service copy.' },
   failed: { title: 'Transcription failed', detail: 'The service reported a failure. Your recording stays on this device.' },
   cancelled: { title: 'Transcription cancelled', detail: 'The service confirmed cancellation. Your recording stays on this device.' },
@@ -19,6 +22,15 @@ export const proPhaseCopy: Record<ProPhase, { title: string; detail: string }> =
 export function classifyProStatus(value: unknown, sourceBytes: number): ProPhase | undefined {
   if (!value || typeof value !== 'object' || !Number.isSafeInteger(sourceBytes) || sourceBytes <= 0) return;
   const { state, handoff, stagedBytes, receivedBytes, failureCode } = value as Record<string, unknown>;
+  const availability = (value as Record<string, unknown>).transcriptAvailability;
+  if (availability !== undefined) {
+    if (availability === 'removed' && state === 'CLEANED') return 'removed';
+    if (availability === 'removed' && state === 'CANCELLED' && handoff === 'failed') return 'cancelled';
+    if (state !== 'COMPLETED') return;
+    if (availability === 'cleanup_pending') return 'cleanup';
+    if (availability === 'unavailable') return handoff === 'protected' ? 'protected' : 'unavailable';
+    if (availability !== 'available' || handoff !== 'accepted') return;
+  }
   if (failureCode != null && typeof failureCode !== 'string') return;
   if (failureCode === 'edge_submit_uncertain' && state !== 'QUEUED') return;
   if (state === 'FAILED' || state === 'CANCELLED') {

@@ -1,5 +1,6 @@
 """Check the finished Recorder device archive before a TestFlight upload."""
 import hashlib
+import os
 import plistlib
 import re
 import subprocess
@@ -23,6 +24,23 @@ def verify_internal_recovery(bundle):
         raise ValueError("internal TestFlight bundle lacks Staging Pro status or recovery controls")
 
 
+def verify_private_route(info, bundle, executable):
+    expected=os.environ.get("RECORDER_IOS_PRIVATE_PRO_ORIGIN")
+    epoch=os.environ.get("RECORDER_IOS_PRIVATE_PRO_EPOCH")
+    if expected is None and epoch is None and not any(
+            k in info for k in ("RecorderPrivateProOrigin","RecorderPrivateProEpoch")):
+        return
+    if (info.get("RecorderInternalTestFlight") is not True or
+            not re.fullmatch(r"https://[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.ts\.net:[1-9][0-9]{3,4}",expected or "") or
+            not 1024<=int(expected.rsplit(":",1)[1])<=65535 or
+            not re.fullmatch(r"[1-9][0-9]{9}",epoch or "") or int(epoch)<1700000000 or
+            info.get("RecorderPrivateProOrigin")!=expected or type(info.get("RecorderPrivateProEpoch")) is not int or
+            info["RecorderPrivateProEpoch"]!=int(epoch) or b"privateProConfiguration" not in executable or
+            any(marker not in bundle for marker in (b"privateProConfiguration",b"/ready/recorder-pro",
+                        b"privateEpoch",b"Service cleanup pending",b"Service copy removed",b"Send new clip"))):
+        raise ValueError("private Staging identity or iPhone recovery controls differ from review")
+
+
 def read_plist(path):
     with path.open("rb") as stream:
         return plistlib.load(stream)
@@ -42,6 +60,8 @@ def verify(archive):
     errors = []
     if app_info.get("ITSAppUsesNonExemptEncryption") is not False:
         errors.append("missing or incorrect boolean export declaration")
+    verify_private_route(app_info,(app / "main.jsbundle").read_bytes(),
+                         (app / app_info["CFBundleExecutable"]).read_bytes())
     if app_info.get("RecorderInternalTestFlight") is True:
         if not all(app_info.get(key) for key in ("NSCameraUsageDescription", "NSMicrophoneUsageDescription")):
             errors.append("internal TestFlight archive lacks capture permission copy")

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { verifiedPrivatePro, checkNewClip, PRIVATE_PRO_MAX_BYTES } from './privatePro.ts';
 import { ProClient } from './ProClient.ts';
 import { services } from './ServiceConfig.ts';
 import { classifyProStatus, canPollFresh, withProAction } from './proHandoff.ts';
@@ -69,6 +70,50 @@ function fixture() {
   });
   return f;
 }
+
+test('cleanup is not a promise of availability, even during repeated or explicit save checks',async()=>{
+  const f=fixture(); f.seed();
+  for (const [state, handoff, transcriptAvailability, phase] of [
+    ['COMPLETED','accepted','cleanup_pending','cleanup'],
+    ['COMPLETED','accepted','unavailable','unavailable'],
+    ['CLEANED',undefined,'removed','removed'],
+    ['CANCELLED','failed','removed','cancelled'],
+  ]) {
+    f.status={state,handoff,transcriptAvailability};
+    for (const mode of ['status','save']) {
+      const result=await f.check(mode);
+      assert.equal(result.proPhase,phase);
+      assert.equal(canPollFresh(result.proPhase),false);
+      assert.equal(result.transcript,undefined);
+    }
+  }
+  assert.ok(f.calls.every(([method,url])=>method==='GET'&&url===sessionPath));
+  assert.deepEqual(f.writes,[]);
+  assert.equal(classifyProStatus({state:'COMPLETED',handoff:'accepted',stagedBytes:32,transcriptAvailability:'unknown'},32),undefined);
+});
+
+test('private builds never transfer, refresh or clean a prior request on a different route',async()=>{
+  const f=fixture();
+  const route=verifiedPrivatePro('https://recorder-fixture.sandbox.ts.net:19443',now()-10);
+  const never=async()=>{throw Error('unexpected private request')};
+  const client=new ProClient(environment.workerURL,route.origin,never,
+    {getItemAsync:async k=>f.values.get(k)??null,setItemAsync:never,deleteItemAsync:never},never,false,false,route);
+  f.seed();
+  for(const op of [operation,{...operation,privateEpoch:route.epoch-1},{...operation,privateEpoch:route.epoch,identifySpeakers:true}]){
+    await assert.rejects(()=>client.readExistingOperation(op,name,undefined,'status'),{code:'recovery_unavailable'});
+    await assert.rejects(()=>client.cleanup(op,name,true),{code:'recovery_unavailable'});
+  }
+  assert.equal(f.values.get(key),JSON.stringify(f.session));
+  assert.throws(()=>new ProClient(services.production.workerURL,route.origin,never,{},never,false,false,route));
+  for(const invalid of [environment.routerURL,'http://example.test',route.origin+'/path',route.origin+'?more',route.origin+'@example.test'])
+    assert.throws(()=>verifiedPrivatePro(invalid,route.epoch));
+  const nowMs=Date.now();
+  assert.equal(checkNewClip(route,1,nowMs,nowMs,false,false,false),route.epoch);
+  for (const args of [[0,nowMs],[PRIVATE_PRO_MAX_BYTES+1,nowMs],[10,null],[10,route.epoch*1000],[10,nowMs+1]])
+    assert.throws(()=>checkNewClip(route,...args,nowMs,false,false,false));
+  for(const flags of [[true,false,false],[false,true,false],[false,false,true]])
+    assert.throws(()=>checkNewClip(route,10,nowMs,nowMs,...flags));
+});
 
 test('cold build 89 intent with saved control can only check the original operation',async()=>{
   const f=fixture();

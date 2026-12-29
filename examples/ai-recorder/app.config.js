@@ -6,6 +6,16 @@ module.exports = ({ config }) => {
   const iosVoice = process.env.RECORDER_IOS_VOICE_ENVIRONMENT;
   const localVoiceProfiles = process.env.EXPO_PUBLIC_RECORDER_LOCAL_VOICE_PROFILES === '1';
   const internalTestFlight = process.env.RECORDER_IOS_INTERNAL_TESTFLIGHT === '1';
+  const privateOrigin = process.env.RECORDER_IOS_PRIVATE_PRO_ORIGIN;
+  const privateEpoch = process.env.RECORDER_IOS_PRIVATE_PRO_EPOCH;
+  if (privateOrigin !== undefined || privateEpoch !== undefined) {
+    if (!internalTestFlight || !privateOrigin || !privateEpoch ||
+        !/^https:\/\/[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.ts\.net:[1-9][0-9]{3,4}$/.test(privateOrigin) ||
+        new URL(privateOrigin).origin !== privateOrigin ||
+        !/^[1-9][0-9]{9}$/.test(privateEpoch) || Number(privateEpoch) < 1700000000) {
+      throw new Error('An isolated Staging route requires a verified internal iPhone build and generation.');
+    }
+  }
   const iosStore = process.env.EXPO_PUBLIC_RECORDER_IOS_APP_STORE === '1';
   const androidStore = process.env.EXPO_PUBLIC_RECORDER_ANDROID_STORE === '1';
   const cameraPreview = process.env.RECORDER_ANDROID_INTERVIEW_VERIFICATION === '1';
@@ -66,6 +76,7 @@ module.exports = ({ config }) => {
       ios: { ...config.ios, infoPlist: { ...config.ios.infoPlist, ITSAppUsesNonExemptEncryption: false,
         ...(internalTestFlight ? {
           RecorderInternalTestFlight: true,
+          ...(privateOrigin ? { RecorderPrivateProOrigin: privateOrigin, RecorderPrivateProEpoch: Number(privateEpoch) } : {}),
           RecorderVoiceEnvironment: iosVoice,
           NSCameraUsageDescription: 'In Add camera mode, use the rear camera for video only when you turn it on.',
         } : {}) } },

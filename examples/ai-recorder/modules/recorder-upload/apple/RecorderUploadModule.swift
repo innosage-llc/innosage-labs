@@ -62,6 +62,14 @@ public final class RecorderUploadModule: Module {
   }
   public func definition() -> ModuleDefinition {
     Name("RecorderUpload")
+    Function("privateProConfiguration") { () throws -> [String: Any] in
+      let info = Bundle.main.infoDictionary ?? [:]
+      if info["RecorderPrivateProOrigin"] == nil && info["RecorderPrivateProEpoch"] == nil { return [:] }
+      guard info["RecorderInternalTestFlight"] as? Bool == true,
+            let origin = info["RecorderPrivateProOrigin"] as? String,
+            let epoch = info["RecorderPrivateProEpoch"] as? Int else { throw UploadError() }
+      return ["origin": origin, "epoch": epoch]
+    }
     AsyncFunction("recordingDurationMillis") { (uri: String) async throws -> Double? in
       let seconds = try await AVURLAsset(url: self.recording(uri)).load(.duration).seconds
       return seconds.isFinite && seconds > 0 ? seconds * 1000 : nil

@@ -1,3 +1,4 @@
+import { checkNewClip } from './privatePro';
 import { runRecordingSubmit } from './recordingSubmit';
 import { assertServiceAllowed } from './serviceEnvironment';
 import { useTranscriptUnloadGuard } from './recorderConfirm';
@@ -340,7 +341,10 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       }
       if (!committed && paid && iphoneSavedSession(paid) && paid.authorizationDeniedBeforeUpload !== true) {
         freshPhoneOperation.current = undefined;
-        if (paid.requestRefused && !paid.transferStarted) {
+        if (paid.privateEpoch !== clientForOperation(paid).privateRoute?.epoch) {
+          setStatusUnknown(true);
+          setMessage('This request belongs to an earlier Staging connection. Keep your recording. No audio was sent.', 'info');
+        } else if (paid.requestRefused && !paid.transferStarted) {
           setJob({ state: 'FAILED', proPhase: 'refused' });
           setStatusUnknown(false);
         } else {
@@ -394,7 +398,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     signal?.throwIfAborted();
     if (saved?.lane !== 'pro' || saved.id !== paid.id || saved.workerURL !== paid.workerURL ||
         saved.accountScope !== paid.accountScope || saved.identifySpeakers !== paid.identifySpeakers ||
-        saved.sourceBytes !== paid.sourceBytes)
+        saved.privateEpoch !== paid.privateEpoch || saved.sourceBytes !== paid.sourceBytes)
       throw new ProServiceError('Reopen this recording to check its latest saved transcription. Your audio wasn’t sent again.', 'recovery_unavailable');
   }
 
@@ -708,6 +712,16 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         setMessage(error instanceof Error ? error.message : 'Could not open the saved transcription.');
       }
     }
+    if (ios && service === 'staging' && usePro && proClient?.privateRoute) {
+      if (operation || paidOperation || identifySpeakers || recordingSummary?.recoveryAudioCopy || workspace?.native?.video) {
+        setMessage('Only a new Staging audio recording with speaker identification off can use this connection. Keep any earlier recording.');
+        return;
+      }
+      confirmRecorderAction('Use private Staging?',
+        'Send this new clip to the internal Staging service. It verifies your saved Pro key with InnoSage. Your recording stays on this device.',
+        'Send new clip', () => { void submitWithLock(); });
+      return;
+    }
     if (!unsavedOpenAI && confirmRecoveryCopyUpload(!!recordingSummary?.recoveryAudioCopy, operation, operationEnded, isOpenAI)) {
       confirmRecorderAction('Start a separate transcription?',
         'The earlier submission may have succeeded. Sending this copy can duplicate the work or incur another charge. The earlier submission is not changed.',
@@ -789,6 +803,15 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         if (duration !== undefined && Number.isFinite(duration) && duration > 4 * 60 * 60_000) {
           throw new KnownServiceFailure('This recording is longer than the Pro limit of 4 hours.');
         }
+        let privateEpoch: number | undefined;
+        if (proClient.privateRoute) {
+          try {
+            privateEpoch = checkNewClip(proClient.privateRoute, audio.size, audio.info().creationTime,
+              Date.now(), identifySpeakers, !!recordingSummary?.recoveryAudioCopy || !!prepare, !!operation || !!paidOperation);
+          } catch {
+            throw new KnownServiceFailure('Record a new audio clip under 16 MiB with speaker identification off. No request was sent.');
+          }
+        }
         const profile = await proClient.profile();
         if (!profile) throw new Error('Configure your InnoSage Pro API key first.');
         controller.signal.throwIfAborted();
@@ -796,7 +819,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         const accountScope = await proClient.identity(profile.key, controller.signal);
         controller.signal.throwIfAborted();
         paid = { lane: 'pro', id: `recorder-transcription-v2-${Math.floor(Date.now() / 1000) + 86400}-${randomUUID()}`,
-          identifySpeakers, workerURL: proClient.workerURL, accountScope, sourceBytes: audio.size };
+          identifySpeakers, workerURL: proClient.workerURL, accountScope, sourceBytes: audio.size, privateEpoch };
         freshPaid = paid;
       } else if (!paid) {
         if (!gatewayAvailable(service)) throw new KnownServiceFailure('Free transcription is unavailable for this environment in this build.');

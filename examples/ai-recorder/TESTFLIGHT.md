@@ -59,6 +59,12 @@ Check that the signed app has the boolean `RecorderInternalTestFlight=true` and 
 3. Check that **Audio received** can precede **Accepted for transcription** and **Transcribing**. Verify that **Save transcript** rechecks a ready job, stores the correct result durably and requests cleanup only for that operation. Reopen offline to verify the saved result. Test an interrupted cleanup without starting a new transcription.
 4. Require separate service clearance and a successful authorized end-to-end check before any live exercise. Verify the exact build installed on the test phone. Use only a new, disposable ordinary Pro clip, with speaker identification off. Require one reservation, one verified upload, one accepted job, a matching saved result, confirmed cleanup, and zero duplicate work. Stop on an unexpected state. Retain only sanitized evidence. Never use a previous uncertain recording for the check.
 
+### Optional private Staging verification
+
+Keep both private routing inputs absent from regular builds. A separately authorized internal iPhone build may pin `RECORDER_IOS_PRIVATE_PRO_ORIGIN` and `RECORDER_IOS_PRIVATE_PRO_EPOCH` together at native build time. Compare the signed archive against the independent reviewed values with the archive verifier. Never log private hostnames. Reject an unexpected origin, mismatched generation, unavailable private network, invalid certificate or unsupported account. Confirm the existing app identifier, signing team, Keychain access, Library entries, settings and earlier pending requests survive an in-place upgrade from 89. No reinstall or reset.
+
+Test the private path with a newly captured audio recording under 16 MiB, speaker identification off, using explicit consent. The original connection remains bound to earlier operations. Require zero send, cancellation, cleanup or permission renewal for those operations. Check that a request in cleanup cannot display **Save transcript**, including across a relaunch. A failed service retirement must preserve the local result.
+
 ## Commands after account/project/signing prerequisites are authorized
 
 Run from `examples/ai-recorder`, using the official `eas-cli` npm package:

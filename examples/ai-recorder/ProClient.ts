@@ -1,3 +1,5 @@
+import { PRIVATE_PRO_MAX_BYTES, verifiedPrivatePro, type PrivatePro } from './privatePro.ts';
+import { services } from './ServiceConfig.ts';
 import { classifyProStatus, type ProPhase } from './proHandoff.ts';
 import { localMatchPlan, type LocalMatchPlan } from './deviceMatchPlan.ts';
 import { completedSpeakerOutcome } from './transcriptCompletion.ts';
@@ -8,6 +10,7 @@ export type ProOperation = {
   id: string;
   identifySpeakers: boolean;
   lane: "pro";
+  privateEpoch?: number;
   workerURL: string;
   accountScope: string;
   sourceBytes: number;
@@ -94,7 +97,14 @@ export class ProClient {
     private readonly uploadFile: Upload,
     private readonly deviceVoice = false,
     private readonly allowHandoffStop = false,
+    readonly privateRoute?: PrivatePro,
   ) {
+    if (privateRoute) {
+      const route = verifiedPrivatePro(privateRoute.origin, privateRoute.epoch);
+      if (workerURL !== services.staging.workerURL || routerURL !== route.origin || allowHandoffStop)
+        throw new Error('Invalid internal Staging route.');
+      this.privateRoute = route;
+    }
     for (const url of [workerURL, routerURL]) {
       const parsed = new URL(url);
       if (parsed.protocol !== "https:" || parsed.origin !== url)
@@ -102,6 +112,15 @@ export class ProClient {
     }
     this.profileKey =
       "recorder.pro." + new URL(workerURL).hostname.replace(/[^\w.-]/g, "_");
+  }
+
+  private requireRoute(operation: ProOperation) {
+    if (operation.privateEpoch !== this.privateRoute?.epoch || (this.privateRoute && (
+        operation.workerURL !== services.staging.workerURL || operation.identifySpeakers !== false ||
+        operation.sourceBytes > PRIVATE_PRO_MAX_BYTES || !Number.isSafeInteger(operation.sourceBytes) ||
+        operation.sourceBytes < 1 || !/^recorder-transcription-v2-[0-9]{10}-[a-f0-9-]{36}$/.test(operation.id) ||
+        Number(operation.id.split('-')[3]) - 86400 < this.privateRoute.epoch)))
+      throw new ProServiceError('This earlier request is on a different Staging connection. Keep the original. No audio was sent.', 'recovery_unavailable');
   }
 
   private async request(url: string, init: RequestInit = {}, firstReservation = false) {
@@ -205,7 +224,17 @@ export class ProClient {
     recording: string,
     signal?: AbortSignal,
     firstReservation = false,
+    sourceDigest?: string,
   ): Promise<Session> {
+    this.requireRoute(operation);
+    if (this.privateRoute) {
+      if (!firstReservation || !sourceDigest || !/^[a-f0-9]{64}$/.test(sourceDigest))
+        throw new ProServiceError('Only new Staging recordings can use this connection.', 'recovery_unavailable');
+      const response = await this.request(this.privateRoute.origin + '/ready/recorder-pro', { signal });
+      const status = await response.json();
+      if (status?.ready !== true || status.epoch !== this.privateRoute.epoch || status.maxBytes !== PRIVATE_PRO_MAX_BYTES)
+        throw new ProServiceError('The private Staging service is unavailable. Keep your recording.', 'recovery_unavailable');
+    }
     const profile = await this.profile();
     if (
       operation.workerURL !== this.workerURL ||
@@ -216,7 +245,7 @@ export class ProClient {
         "Restore the Pro key for this recording’s original account and environment.",
       );
     const response = await this.request(
-      this.workerURL + "/api/transcriptions/reserve",
+      (this.privateRoute?.origin ?? this.workerURL) + "/api/transcriptions/reserve",
       {
         method: "POST",
         signal,
@@ -226,6 +255,8 @@ export class ProClient {
         },
         body: JSON.stringify({
           idempotencyKey: operation.id,
+          ...(this.privateRoute ? { epoch: this.privateRoute.epoch, sourceDigest,
+            sourceBytes: operation.sourceBytes, accountScope: operation.accountScope } : {}),
           diarization: { enabled: operation.identifySpeakers },
         }),
       },
@@ -246,6 +277,10 @@ export class ProClient {
       !Number.isSafeInteger(value.controlExpiresAt) ||
       !Number.isSafeInteger(value.maxBytes) ||
       value.maxBytes <= 0 ||
+      (this.privateRoute && (value.maxBytes !== PRIVATE_PRO_MAX_BYTES ||
+        value.epoch !== this.privateRoute.epoch || value.accountScope !== operation.accountScope ||
+        value.sourceDigest !== sourceDigest || value.sourceBytes !== operation.sourceBytes ||
+        !/^tx_[A-Za-z0-9_-]{32}$/.test(value.sessionId))) ||
       (operation.identifySpeakers
         ? value.diarization?.enabled !== true ||
           value.speakerResultContract !== "draft-speaker-attribution/v1"
@@ -270,7 +305,8 @@ export class ProClient {
     signal?: AbortSignal,
     forceRecovery = false,
   ): Promise<Session> {
-    if (operation.workerURL !== this.workerURL)
+    this.requireRoute(operation);
+    if (this.privateRoute || operation.workerURL !== this.workerURL)
       throw new Error("This operation belongs to another environment.");
     const saved = await this.store.getItemAsync(
       this.sessionKey(recording, operation),
@@ -374,6 +410,9 @@ export class ProClient {
     operation: ProOperation, recording: string, signal?: AbortSignal,
     mode: 'result' | 'status' | 'save' = 'result',
   ): Promise<TranscriptionResult> {
+    this.requireRoute(operation);
+    if (this.privateRoute && mode === 'result')
+      throw new ProServiceError('Check the saved Staging request first.', 'recovery_unavailable');
     const strict = mode !== 'result';
     if (operation.workerURL !== this.workerURL)
       throw new ProServiceError("This transcription is not available for recovery here.", "recovery_unavailable");
@@ -395,7 +434,8 @@ export class ProClient {
     signal?.throwIfAborted();
     try {
       const status = await this.status(session, signal);
-      this.assertNotExpiredReceipt(status.state);
+      if (!strict || status.state !== 'CLEANED' || status.transcriptAvailability !== 'removed')
+        this.assertNotExpiredReceipt(status.state);
       if (strict) {
         signal?.throwIfAborted();
         const proPhase = classifyProStatus(status, operation.sourceBytes);
@@ -416,7 +456,10 @@ export class ProClient {
         }
         const ambiguous = proPhase === 'unconfirmed' || proPhase === 'protected';
         const diagnostic = ambiguous ? diagnosticFromObservation(operation, session, status, Date.now()) : undefined;
-        return { state: proPhase === 'ready' ? 'RESULT_READY' : proPhase === 'protected' ? 'PROTECTED' : status.state, proPhase,
+        const state = proPhase === 'ready' ? 'RESULT_READY' : proPhase === 'protected' ? 'PROTECTED'
+          : proPhase === 'cleanup' ? 'CLEANUP_PENDING' : proPhase === 'removed' ? 'RESULT_REMOVED'
+          : proPhase === 'unavailable' ? 'RESULT_UNAVAILABLE' : status.state;
+        return { state, proPhase,
           ...(ambiguous ? { handoffUnconfirmed: true as const } : {}),
           ...(diagnostic ? { localHandoffDiagnostic: diagnostic } : {}) };
       }
@@ -495,7 +538,12 @@ export class ProClient {
     const key = this.sessionKey(recording, operation);
     if (await this.store.getItemAsync(key) !== null || this.recoveries.has(key))
       throw new ProServiceError("Check the saved transcription before continuing.", "recovery_unavailable");
-    const task = this.reserve(operation, recording, signal, true);
+    this.requireRoute(operation);
+    const digest = this.privateRoute ? await hash() : undefined;
+    if (this.recoveries.has(key) || await this.store.getItemAsync(key) !== null || this.recoveries.has(key))
+      throw new ProServiceError("This recording already has a request.", "recovery_unavailable");
+    signal?.throwIfAborted();
+    const task = this.reserve(operation, recording, signal, true, digest);
     this.recoveries.set(key, task);
     const session = await task.finally(() => this.recoveries.delete(key));
     const check = () => this.readExistingOperation(operation, recording, signal, 'status');
@@ -504,7 +552,7 @@ export class ProClient {
     if (file.size > session.maxBytes) throw new Error("This source exceeds the service limit.");
     const observation = await check();
     if (observation.proPhase !== 'reserved') return observation;
-    const sha256 = await hash();
+    const sha256 = digest ?? await hash();
     if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error("Could not verify the recording.");
     if (this.deviceVoice && operation.identifySpeakers)
       await this.store.setItemAsync(key + ".voice-source",
@@ -607,6 +655,9 @@ export class ProClient {
   }
 
   async cleanup(operation: ProOperation, recording: string, existingOnly = false) {
+    this.requireRoute(operation);
+    if (this.privateRoute && !existingOnly)
+      throw new ProServiceError('Use the original saved request for cleanup.', 'recovery_unavailable');
     const key = this.sessionKey(recording, operation);
     const saved = await this.store.getItemAsync(key);
     if (!saved) return;
