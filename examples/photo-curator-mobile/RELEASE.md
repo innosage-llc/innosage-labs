@@ -33,8 +33,8 @@ Extract the local IPA into private storage and inspect that exported .app, not t
 - Wait for processing, resolve any required compliance gate with the owner and assign only to the checked manual group. Recheck the actual build and eligible tester list. For `available`, require the observed existing build, testing state, eligibility, availableTo and assignedGroups. Run the same command with `available` instead of `upload`. Neither a receipt nor processing establishes tester access or physical installation.
 ### Hosted-first P0 is the only eligible beta for the current release
 
-The approved test is the real hosted-first service with an optional own-key or
-self-hosted route, **not** the earlier replay-only build. The release command
+The approved test is the real InnoSage-funded hosted service with an optional self-hosted
+route (including self-host BYOK), **not** the earlier replay-only build. The release command
 now requires this evidence for upload, assignment, and availability. A
 development archive without the exact compiled
 `PhotoCuratorHostedOrigin=https://photo-curator-staging.innosage.co:8443` remains

@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS media (
 # 1,050,000 x $0.50/M + 8,192 x $0.75/M = $0.531144, rounded up.
 HOLD = 540_000
 CENT = 10_000
+TRIAL_LIMIT = 110
+TRIAL_TURNS = 2
 
 
 @dataclass(frozen=True)
@@ -96,13 +98,19 @@ def database(path):
 class Ledger:
     """Serialize state transitions, never a model call, under the database lock."""
 
-    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None, credentials=None):
+    def __init__(self, path, origin, mode, provider, clock, reviewer, limits=None, credentials=None,
+                 *, managed_trial=False):
         self.scope = origin + "/" + mode
         self.mode, self.provider = mode, provider
         self.clock, self.review = clock, reviewer
         self.limits = limits
         self.credentials = credentials
         self.lock = threading.Lock()
+        if type(managed_trial) is not bool or (managed_trial and (
+                mode != "live" or limits != Limits(TRIAL_LIMIT, TRIAL_LIMIT))):
+            raise ValueError("Managed trial requires exact live trial limits")
+        self.managed_trial = managed_trial
+        existing_db = (path / "curator.sqlite").exists()
         if credentials is None and (path / "credentials.vault").exists():
             raise ValueError("Credential-enabled state needs its configured vault")
         if credentials is not None and credentials.path.exists() and not (path / "curator.sqlite").is_file():
@@ -130,6 +138,31 @@ class Ledger:
             except BaseException:
                 self.db.close()
                 raise
+        try:
+            with self.db:
+                admitted = self.db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_admission'").fetchone()
+                if admitted and not managed_trial:
+                    raise ValueError("Managed trial state requires managed trial policy")
+                if managed_trial:
+                    if not admitted:
+                        self.db.execute("CREATE TABLE trial_admission ("
+                                        "singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                                        "admitted INTEGER NOT NULL CHECK(admitted IN (0,1)), "
+                                        "turns INTEGER NOT NULL CHECK(turns BETWEEN 0 AND 2), "
+                                        "CHECK(admitted=1 OR turns=0))")
+                        # Prior zero observed spend cannot prove a free turn or
+                        # review was never admitted (including after deletion).
+                        # Preserve reads; fail closed until operator reconciliation.
+                        self.db.execute("INSERT INTO trial_admission VALUES(1,?,?)",
+                                        (int(existing_db), TRIAL_TURNS if existing_db else 0))
+                        if existing_db:
+                            self.db.execute("INSERT OR IGNORE INTO metering_hold VALUES(1)")
+                    elif self.db.execute("SELECT COUNT(*) FROM trial_admission").fetchone()[0] != 1:
+                        raise ValueError("Missing managed trial admission; operator recovery required")
+        except BaseException:
+            self.db.close()
+            raise
         self.queue = queue.SimpleQueue()
         self.closing = False
         self.dispatching = False
@@ -205,13 +238,20 @@ class Ledger:
             return 0
         return max(0, self.limits.total * CENT - self._raw_spent())
 
+    def _trial_state(self):
+        return self.db.execute("SELECT admitted,turns FROM trial_admission WHERE singleton=1").fetchone()
+
     def _funded(self, job):
+        if self.managed_trial and self._trial_state()[1] >= TRIAL_TURNS:
+            return False
         return self.limits is None or min(self._remaining(), self.limits.job * CENT
                                           - job.work.get("micros", 0)) >= HOLD
 
     def _exhausted(self, key, job):
         if self._funded(job):
             return False
+        if self.managed_trial and self._trial_state()[1] >= TRIAL_TURNS:
+            return True
         if self._metering_hold():
             return True
         # Another job's in-flight reservation may be refunded. Never erase this
@@ -226,6 +266,12 @@ class Ledger:
     def _reserve(self, job):
         if self.limits is not None:
             require(self._funded(job), 429)
+            if self.managed_trial:
+                # Debit the lifetime turn together with the ordinary spend and
+                # persisted job, before dispatch; no refund of turn on failure.
+                require(self.db.execute("UPDATE trial_admission SET turns=turns+1 "
+                                        "WHERE singleton=1 AND admitted=1 AND turns<?",
+                                        (TRIAL_TURNS,)).rowcount == 1, 429)
             self.db.execute("UPDATE spend SET micros=micros+?", (HOLD,))
             job.work["micros"] = job.work.get("micros", 0) + HOLD
 
@@ -310,6 +356,11 @@ class Ledger:
         require(count < 16, 429)
         new = Job.new(body, self.mode, self.provider, self.clock())
         require(self._funded(new), 429)
+        if self.managed_trial:
+            # A successful create irreversibly consumes the trial slot, even
+            # when the review is cancelled, deleted, or never dispatched.
+            require(self.db.execute("UPDATE trial_admission SET admitted=1 "
+                                    "WHERE singleton=1 AND admitted=0").rowcount == 1, 429)
         return self._save(key, new)
 
     def _params(self, key, job):
@@ -350,8 +401,16 @@ class Ledger:
             self.authorize(owner)
             if operation == "budget":
                 require(self.limits is not None, 404)
+                remaining = self._remaining()
+                if self.managed_trial:
+                    admitted, turns = self._trial_state()
+                    if turns >= TRIAL_TURNS or (admitted and not self.db.execute(
+                            "SELECT 1 FROM jobs LIMIT 1").fetchone()):
+                        # No further authorized work. Private operator budget
+                        # still reports actual unclipped spend, not this value.
+                        remaining = 0
                 return dict(jobCents=self.limits.job, totalCents=self.limits.total,
-                            remainingCents=self._remaining() // CENT, holdCents=HOLD // CENT)
+                            remainingCents=remaining // CENT, holdCents=HOLD // CENT)
             if operation == "service":
                 if self.credentials is not None:
                     return self.credentials.status()
@@ -453,6 +512,7 @@ class Ledger:
             params = self._params(key, job)
         unavailable = False
         anomaly = False
+        result = None
         try:
             guard = partial(self._permission, key, correlation, job.view["audio"])
             result = self.review(**params, guard=guard)
