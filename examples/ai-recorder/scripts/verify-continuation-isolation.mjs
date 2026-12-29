@@ -162,7 +162,7 @@ async function testMixed(page, order) {
   const before = await snapshot(page, ids);
   await page.evaluate(() => { window.failPublish = true; });
   await btn(page, 'Retry saving session').click();
-  await page.getByText(/Earlier sessions are safe/).waitFor();
+  await page.getByText(/Could not update this session/).waitFor();
   assert.deepEqual(await snapshot(page, ids), before);
   await play(page, .25);
   await open(page);

@@ -1,5 +1,5 @@
 import { transaction } from './browserDatabase.web';
-import { canUseSavedAudio, effectiveRecording, fileNameFromURI, privateRecordingKey, readRecordingRows,
+import { MissingSessionSource, canUseSavedAudio, effectiveRecording, fileNameFromURI, privateRecordingKey, readRecordingRows,
   recordingName, recordingPrefix, type RecordingRow } from './meetingLibrary.web';
 import { browserUploadAudio } from './browserUploadAudio.web';
 
@@ -15,6 +15,7 @@ export async function openRecordingFile(uri: string, owner?: string) {
   const name = fileNameFromURI(uri);
   const rows = new Map((await readRecordingRows(name, owner)).map(row => [row.name, row]));
   const entry = effectiveRecording(rows, name);
+  if (owner && owner !== name && !rows.has(name)) throw new MissingSessionSource();
   if (!entry) throw new Error('The recording is no longer in Library.');
   if (owner && (entry.name === owner ? entry.parent !== undefined : entry.parent !== owner)) {
     throw new Error('This session does not belong to the recording.');

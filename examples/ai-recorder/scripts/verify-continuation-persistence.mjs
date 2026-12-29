@@ -89,7 +89,7 @@ function setup() {
     getUserMedia: { value: input },
     getDisplayMedia: { value: () => input({ video: true }) },
   });
-  Object.defineProperty(navigator, 'canShare', { value: () => false });
+  Object.defineProperty(navigator, 'canShare', { value: () => false, configurable: true });
 }
 
 async function seed(page, legacy, joined, separate) {
@@ -241,6 +241,7 @@ async function inspect(page, other) {
 async function run(engine, mode) {
   const name = engine.name() + '-' + mode;
   const profile = await mkdtemp(join(process.env.BUILD_SCRATCH_DIR || tmpdir(), 'recorder-test-'));
+  const guard = mode.startsWith('guard-');
   const separate = mode.startsWith('separate');
   const legacy = /^(legacy|joined|separate)/.test(mode);
   const joined = mode.startsWith('joined') || separate;
@@ -257,6 +258,7 @@ async function run(engine, mode) {
     context = await engine.launchPersistentContext(profile, { headless: true,
       ...(engine === chromium ? { channel: 'chrome' } : {}), viewport: { width: 1432, height: 940 } });
     await context.addInitScript(setup);
+    if (guard) await context.addInitScript(() => { window.BroadcastChannel = undefined; });
     page = await context.newPage();
     page.setDefaultTimeout(12000);
     page.on('pageerror', error => errors.push(error.message));
@@ -323,6 +325,151 @@ async function run(engine, mode) {
   async function saved() {
     await page.getByText(new RegExp('Session ' + count + ' of ' + count)).first().waitFor();
   }
+  async function staleDetail() {
+    const single = mode.includes('single');
+    const target = mode.split('-').at(-1);
+    const details = await check('live');
+    const share = button(page, single ? 'Share original' : 'Share recording');
+    const playButton = button(page, /^Play /).first();
+    await page.evaluate(() => {
+      window.played = [];
+      window.released = [];
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        if (!this.muted) window.played.push(this);
+        return play.call(this);
+      };
+      Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+    });
+    await playButton.click();
+    await page.waitForFunction(() => window.played.some(p => p.currentTime > .05));
+    await button(page, /^Pause /).first().click();
+    const [download] = await Promise.all([page.waitForEvent('download'), share.click()]);
+    assert.equal(sha(await readFile(await download.path())), details.details[single ? original : 'joined-2'].digest);
+    // A transient storage error must not fall through to the already-loaded URL.
+    const downloads = [];
+    page.on('download', file => downloads.push(file.suggestedFilename()));
+    await page.evaluate(() => {
+      const read = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (key) {
+        const result = read.call(this, key);
+        if (String(key).endsWith('.joined-sessions')) {
+          IDBObjectStore.prototype.get = read;
+          this.transaction.abort();
+        }
+        return result;
+      };
+    });
+    await share.click();
+    await page.getByText(/Could not check browser storage/).first().waitFor();
+    assert.deepEqual(downloads, []);
+    await play();
+    const originalUrl = await page.evaluate(() => window.played[0].src);
+    if (target === 'markdown') {
+      await ranges(page).first().click();
+      await button(page, 'Share transcript').click();
+      await button(page, 'Download Markdown').waitFor();
+    }
+    if (target === 'playing') {
+      await playButton.click();
+      await button(page, /^Pause /).first().waitFor();
+    }
+    const attempts = await page.evaluate(() => {
+      Object.defineProperties(navigator, {
+        canShare: { value: () => true },
+        share: { value: async () => window.released.push('shared') },
+      });
+      return window.played.length;
+    });
+    const deleting = await context.newPage();
+    await deleting.goto(url);
+    await button(deleting, 'Library').click();
+    await rows(deleting).first().click();
+    await button(deleting, 'More recording actions').click();
+    await button(deleting, 'Recording info').press('Enter');
+    deleting.once('dialog', d => d.accept());
+    await button(deleting, /^Delete recording /).click();
+    await rows(deleting).first().waitFor();
+    const stale = target === 'play' ? playButton : target === 'markdown' ? button(page, 'Download Markdown') : share;
+    // Do not rely on focus, a reload or a notification from the deleting tab.
+    if (target !== 'playing') await stale.evaluateAll(nodes => nodes[0]?.click());
+    await rows(page).first().waitFor();
+    await page.waitForFunction(() => window.played.every(p => p.paused && !p.hasAttribute('src')));
+    const result = await page.evaluate(async url => ({
+      playAttempts: window.played.length, shares: window.released, revoked: !await fetch(url).then(r => r.ok, () => false),
+    }), originalUrl);
+    assert.deepEqual(result, { playAttempts: attempts, shares: [], revoked: true });
+    assert.deepEqual(downloads, []);
+    assert.equal(await share.count(), 0);
+    const left = await inspect(page, other);
+    assert.deepEqual(left.keys, [other]);
+    assert.equal(left.details[other].digest, sources.get(other));
+    assert.deepEqual(errors, []);
+    await writeFile(join(out, name + '.json'), JSON.stringify({ ...evidence, target, result, downloads, left }, null, 2));
+    console.log(name, 'PASS');
+  }
+
+  async function damagedPreview() {
+    const removed = discard ? clip(3) : clip(2);
+    await page.evaluate(async ({ removed, discard, owner, staged }) => {
+      const db = await window.library();
+      const tx = db.transaction('files', 'readwrite');
+      const files = tx.objectStore('files');
+      files.delete(removed);
+      if (!discard) {
+        files.delete(removed + '.revision.txt');
+        files.delete(owner + '.pending-session');
+        files.delete(staged);
+      }
+      await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+      db.close();
+    }, { removed, discard, owner: clip(1), staged: clip(3) });
+    for (const stage of ['upgrade', 'cold']) {
+      await open(page);
+      await play();
+      if (discard) {
+        await button(page, 'Retry saving session').click();
+        await page.getByText(/The pending session is missing/).first().waitFor();
+      } else {
+        assert(await button(page, /Source unavailable$/).isDisabled());
+        await page.getByText(/Session 1 of 2/).first().waitFor();
+        await button(page, 'More recording actions').click();
+        assert.equal(await page.getByText('Continue recording', { exact: true }).count(), 0);
+        await page.keyboard.press('Escape');
+        const [download] = await Promise.all([page.waitForEvent('download'), button(page, 'Share recording').click()]);
+        assert.equal(sha(await readFile(await download.path())), sha(Buffer.from(combined, 'base64')));
+        if (stage === 'upgrade') {
+          await page.getByRole('tab', { name: 'Markers' }).click();
+          await button(page, /^Add marker at /).click();
+          await button(page, /^Seek to marker at /).waitFor();
+        }
+      }
+      const snapshot = await inspect(page, other);
+      assert.equal(snapshot.pending, discard ? removed : undefined);
+      assert(!snapshot.keys.some(key => key.endsWith(removed)));
+      assert.equal(snapshot.details[clip(1)].digest, sources.get(clip(1)));
+      assert.equal(snapshot.details[other].digest, sources.get(other));
+      assert.equal(snapshot.details['joined-2'].digest, sha(Buffer.from(combined, 'base64')));
+      if (!discard) assert(snapshot.keys.includes(clip(1) + '.markers.json'));
+      evidence[stage] = snapshot;
+      if (stage === 'upgrade') { await context.close(); await launch(); }
+    }
+    if (discard) {
+      await button(page, 'Discard this attempt').click();
+      await button(page, 'Retry saving session').waitFor({ state: 'detached' });
+      await check('cleared');
+      await append(page, 1327);
+      count++;
+      await saved();
+      await context.close(); await launch(); await open(page);
+      const preserved = await check('continued');
+      assert(!preserved.ids.includes(removed));
+    }
+    assert.deepEqual(errors, []);
+    await writeFile(join(out, name + '.json'), JSON.stringify(evidence, null, 2));
+    console.log(name, 'PASS');
+  }
+
   async function deleteFromMain() {
     // Keep the old app loaded before the candidate stages any media. Both
     // pages must share the same origin, IndexedDB and browser process.
@@ -354,6 +501,13 @@ async function run(engine, mode) {
       await button(page, 'Seek to 00:00.200').waitFor();
     } else await button(page, 'Retry saving session').waitFor();
     const staged = await check('before-delete', !published);
+    if (!race) {
+      await button(old, 'Back to Library').click();
+      await rows(old).nth(1).waitFor();
+      assert.equal(await rows(old).count(), 2);
+      await rows(old).first().click();
+      await button(old, 'More recording actions').waitFor();
+    }
     const child = published ? staged.ids.at(-1) : staged.pending;
     const key = original + '.session.' + child;
     assert(staged.keys.includes(key));
@@ -397,7 +551,8 @@ async function run(engine, mode) {
       await page.evaluate(() => window.resumeRetry());
       // The encoder may lose its source or the final write transaction may
       // reject the stale owner. Either failure must leave storage unchanged.
-      await page.getByText('Earlier sessions are safe. Check free space and retry saving.').first().waitFor();
+      await rows(page).first().waitFor();
+      assert.equal(await button(page, 'Retry saving session').count(), 0);
       await absent('stale-retry');
     }
     await page.reload();
@@ -418,7 +573,8 @@ async function run(engine, mode) {
       await page.waitForFunction(async () => (await window.saved()).some(row => row.content instanceof Blob));
     }
     await seed(page, legacy, joined, separate);
-    if (separate && !discard) {
+    if (mode.startsWith('separate-missing-')) return await damagedPreview();
+    if (mode === 'separate-retry') {
       await page.evaluate(() => sessionStorage.setItem('fail-upgrade', '1'));
       await page.reload();
       await button(page, 'Library').click();
@@ -443,6 +599,23 @@ async function run(engine, mode) {
     if (!legacy) {
       await check('original');
       if (mode.startsWith('main-delete-')) return await deleteFromMain();
+      if (guard) {
+        if (!mode.includes('single')) {
+          await append(page, 911); count++; await saved();
+        }
+        if (mode.endsWith('markdown')) {
+          await page.evaluate(async name => {
+            const db = await window.library();
+            const tx = db.transaction('files', 'readwrite');
+            const key = name + '.original.txt';
+            tx.objectStore('files').put({ name: key, content: 'A saved transcript.' }, key);
+            await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+            db.close();
+          }, original);
+          await open(page);
+        }
+        return await staleDetail();
+      }
       if (upgrade) {
         await append(page, 568, 'stage');
         await open(page);
@@ -552,5 +725,7 @@ async function run(engine, mode) {
 }
 
 const modes = cases.length ? cases : ['discard', 'retry', 'control', 'legacy-discard', 'legacy-retry',
-  'joined-discard', 'joined-retry', 'separate-discard', 'separate-retry', ...(previous ? ['upgrade', 'main-delete-published', 'main-delete-pending', 'main-delete-combined', 'main-delete-during-retry'] : [])];
+  'joined-discard', 'joined-retry', 'separate-discard', 'separate-retry', 'separate-missing-discard', 'separate-missing-published',
+  'guard-single-play', 'guard-single-share', 'guard-joined-play', 'guard-joined-share', 'guard-joined-playing',
+  'guard-joined-markdown', ...(previous ? ['upgrade', 'main-delete-published', 'main-delete-pending', 'main-delete-combined', 'main-delete-during-retry'] : [])];
 for (const engine of [webkit, chromium]) for (const mode of modes) await run(engine, mode);

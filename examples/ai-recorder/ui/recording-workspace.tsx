@@ -22,6 +22,7 @@ export type WebRecordingNavigation = {
 };
 
 export type WebRecordingPresentation = {
+  handoff?(source: string): import('./reader-controls').MediaHandoff;
   prepareAudio?(signal: AbortSignal, resumeBoundAudio: boolean): Promise<import('../recorderFiles').File>;
   audioNeedsProof?: boolean;
   registerNavigation(navigation: WebRecordingNavigation): () => void;
@@ -49,7 +50,7 @@ export type RecordingWorkspace = {
   markerPlayer?: { position: number; currentPosition(): number; available(): boolean };
   sessions?: {
     timeline: import('../continuation').Timeline;
-    files: File[];
+    files: (File | undefined)[];
     audioForVideo?: (index: number) => NonNullable<NonNullable<RecordingWorkspace['native']>['video']>;
     selected?: number;
     select?: (index: number) => void;

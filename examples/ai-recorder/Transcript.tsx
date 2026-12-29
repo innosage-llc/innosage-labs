@@ -98,8 +98,14 @@ export function Transcript({ initialDocument, ...props }: TranscriptProps) {
   const [selection, select] = useState<number>();
   if (initialDocument === 'summary' && !publicStore) return <SavedRecordingSummary {...props} />;
   if (!sessions || !props.workspace) return <RecordingTranscript {...props} />;
-  const selected = selection ?? sessions.files.length - 1;
-  const recording = sessions.files[selected];
+  // Never substitute the joined audio for a missing source. Keep indexes
+  // aligned with the original recording clock, including unavailable slots.
+  let selected = selection ?? sessions.files.length - 1;
+  if (!sessions.files[selected]) {
+    selected = sessions.files.length - 1;
+    while (selected > 0 && !sessions.files[selected]) selected--;
+  }
+  const recording = sessions.files[selected] ?? props.recording;
   const video = sessions.audioForVideo?.(selected);
   const native = props.workspace.native;
   // A new component instance cannot inherit an old operation or an unsaved editor.
@@ -131,6 +137,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   const { palette, spacing, typography } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const sessions = workspace?.sessions;
+  const handoff = workspace?.web?.handoff?.(recording.name);
   const ranges = sessions ? boundaries(sessions.timeline) : [];
   const range = ranges[sessions?.selected ?? 0];
   const copyScope = range ? 'session ' + ((sessions?.selected ?? 0) + 1) : undefined;
@@ -475,6 +482,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   }
 
   async function request(free: FreeOperation | LegacyFreeOperation | undefined, upload: File | undefined, signal: AbortSignal | undefined, paid: ProOperation | undefined, onTransfer?: () => void) {
+    if (upload) await workspace?.web?.handoff?.(recording.name)(() => {});
     const result = await fetchJob(free, upload, signal, paid, onTransfer);
     return finishObservation(result, free, paid, signal);
   }
@@ -691,6 +699,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         return;
       }
       // Keep the same operation key when a confirmed submission prepares video audio.
+      await workspace?.web?.handoff?.(recording.name)(() => {});
       const prepare = prepareVideoAudio ?? workspace?.web?.prepareAudio;
       const audio = prepare && !unsavedOpenAI ? await prepare(controller.signal, !!operation && !terminalJob) : recording;
       controller.signal.throwIfAborted();
@@ -708,6 +717,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         assertRecordingAvailable();
         setOperation(id);
         openAIRequestStarted = !unsavedOpenAI;
+        await workspace?.web?.handoff?.(recording.name)(() => {});
         const transcript = unsavedOpenAI ?? await openAIAccess.transcribe(audio, controller.signal);
         setUnsavedOpenAI(transcript);
         try {
@@ -892,7 +902,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     setMessage('');
     try {
       const { filename, markdown } = await readTranscriptMarkdown();
-      const result = await transferTranscript(filename, markdown, saveFile, recording.name);
+      const start = () => transferTranscript(filename, markdown, saveFile, recording.name);
+      const result = await (handoff ? handoff(start) : start());
       if (result === 'incomplete') setMessage('The destination may contain an incomplete file. Save again with a new filename, then check the last line.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
       if (result === 'saved') setMessage('Markdown file saved.', 'success');
@@ -911,7 +922,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     setMessage('');
     try {
       const result = await exportRecordingSubtitles(recording, recordingTitle, originalText, range,
-        sessions && totalMs(sessions.timeline));
+        sessions && totalMs(sessions.timeline), handoff);
       if (result === 'incomplete') setMessage('The destination may contain an incomplete subtitle file. Save again with a new filename.');
       if (result === 'occupied') setMessage('That document already contains data. Save again with a new filename.');
       if (result === 'saved') setMessage('Subtitle file saved.', 'success');
@@ -923,8 +934,8 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
     }
   }
 
-  function readTranscriptMarkdown() {
-    return transcriptMarkdown(recordingTitle, recording.name, {
+  async function readTranscriptMarkdown() {
+    const text = await transcriptMarkdown(recordingTitle, recording.name, {
       readDraft: async () => {
         // Android can retain a Draft document even when the optional editor is disabled.
         if (!android) return undefined;
@@ -941,6 +952,7 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
         return saved && { text: saved.transcript, attribution: saved.speakerLabeling?.transcript };
       },
     });
+    return { ...text, handoff };
   }
 
   async function prepareCopy(plainRevision?: string) {
@@ -1214,11 +1226,11 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
   // Inspect only local documents and operation receipts for other sessions.
   // Selecting a range must not start a job, send audio or poll another take.
   const [coverage, setCoverage] = useState(new Map<string, string>());
-  const sessionIds = sessions?.files.map(file => file.uri).join('\n');
+  const sessionIds = sessions?.files.map(file => file?.uri).join('\n');
   useEffect(() => {
     if (!sessions) return;
     let live = true;
-    void Promise.all(sessions.files.map(async file => {
+    void Promise.all(sessions.files.filter((file): file is File => !!file).map(async file => {
       try {
         if (new File(file.parentDirectory, file.name + '.original.txt').exists ||
             (await readSavedTranscriptEdit(file)).text !== undefined) return [file.uri, 'Transcript'] as const;
@@ -1233,13 +1245,16 @@ function RecordingTranscript({ audioSubmissionBlocked, onCopyRecording, editCopy
       {ranges.map((item, index) => {
         const selected = index === sessions.selected;
         const file = sessions.files[index];
+        const dateRange = formatRecordingTime(item.startMs / 1000) + '–' + formatRecordingTime(item.endMs / 1000)
+          + ' · ' + new Date(item.recordedAt).toLocaleDateString();
+        if (!file) return <ActionButton key={item.id} title={dateRange + ' · Source unavailable'}
+          disabled variant="text" fullWidth={false} onPress={() => {}} />;
         const ready = (selected && (originalText || hasSavedTranscriptEdit || revisionOnly && !revisionReadFailed))
           || new File(file.parentDirectory, file.name + '.original.txt').exists
           || new File(file.parentDirectory, file.name + '.revision.txt').exists;
         const status = selected && job ? stateLabels[job.state] ?? job.state
           : selected && operation ? 'Job saved' : coverage.get(file.uri) ?? 'Checking';
-        const label = formatRecordingTime(item.startMs / 1000) + '–' + formatRecordingTime(item.endMs / 1000)
-          + ' · ' + new Date(item.recordedAt).toLocaleDateString() + (item.hasAudio === false ? ' · Silent'
+        const label = dateRange + (item.hasAudio === false ? ' · Silent'
             : ready ? ' · Transcript' : ' · ' + status);
         return <ActionButton key={item.id} title={label} fullWidth={false} disabled={sessionLocked}
           variant={selected ? 'tonal' : 'text'} onPress={() => {

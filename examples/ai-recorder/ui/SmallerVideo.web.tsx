@@ -22,8 +22,8 @@ export function VideoPreview({ file, player }: { file: Blob; player: React.RefOb
   return <video ref={player} aria-label="Video preview" controls playsInline preload="metadata" />;
 }
 
-export function SmallerVideo({ source, title, duration, cameraOnly, disabled, pause, onBusy, onSaved }: {
-  source: Blob; title: string; duration?: number; cameraOnly?: boolean; disabled?: boolean; pause(): void;
+export function SmallerVideo({ source, sourceUri, title, duration, cameraOnly, disabled, pause, onBusy, onSaved }: {
+  source: Blob; sourceUri: string; title: string; duration?: number; cameraOnly?: boolean; disabled?: boolean; pause(): void;
   onBusy(value: boolean): void; onSaved(uri: string): Promise<void>;
 }) {
   const [profile, setProfile] = useState<VideoProfile>('balanced');
@@ -53,7 +53,7 @@ export function SmallerVideo({ source, title, duration, cameraOnly, disabled, pa
       saving = true;
       setPercent(100);
       const label = title.replace(/\.[^.]+$/, '') + '-smaller.mp4';
-      const uri = await saveVideoItem(label, file, duration ? Math.round(duration * 1000) : undefined, signal, source.size);
+      const uri = await saveVideoItem(label, file, duration ? Math.round(duration * 1000) : undefined, signal, source.size, sourceUri);
       dialog.current?.close();
       await onSaved(uri);
     } catch (e) {

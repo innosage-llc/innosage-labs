@@ -5,7 +5,7 @@ import {
   shareTranscriptFile,
   transcriptMarkdownFile,
 } from '../transcriptTransfer.web';
-import type { ReaderControls } from './reader-controls';
+import type { MediaHandoff, ReaderControls } from './reader-controls';
 import { RecorderGlyph } from './RecorderGlyph';
 
 type Props = {
@@ -14,7 +14,7 @@ type Props = {
   readMarkdown: NonNullable<ReaderControls['readShareMarkdown']>;
   inMenu?: boolean;
 };
-type Snapshot = { markdown: string; file: File; canShare: boolean };
+type Snapshot = { handoff?: MediaHandoff; markdown: string; file: File; canShare: boolean };
 
 export function TranscriptShare({ label, disabled, readMarkdown, inMenu }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -59,10 +59,10 @@ export function TranscriptShare({ label, disabled, readMarkdown, inMenu }: Props
     headingRef.current?.focus();
 
     try {
-      const { filename, markdown } = await readMarkdown();
+      const { filename, markdown, handoff } = await readMarkdown();
       if (!isOpen(current)) return;
       const file = transcriptMarkdownFile(filename, markdown);
-      setSnapshot({ markdown, file, canShare: canShareTranscriptFile(file) });
+      setSnapshot({ markdown, file, handoff, canShare: canShareTranscriptFile(file) });
       setNotice('');
     } catch {
       if (isOpen(current)) setNotice('Could not read the saved transcript. Close this window and try again.');
@@ -75,15 +75,19 @@ export function TranscriptShare({ label, disabled, readMarkdown, inMenu }: Props
     setPending(true);
     setNotice('');
     try {
-      if (action === 'copy') {
-        await navigator.clipboard.writeText(snapshot.markdown);
-        if (isOpen(current)) setNotice('Markdown copied. Paste it into your chat.');
-      } else if (action === 'share') {
-        await shareTranscriptFile(snapshot.file);
-      } else {
-        downloadTranscriptFile(snapshot.file);
-        setNotice('Markdown download started.');
-      }
+      const start = async () => {
+        if (!isOpen(current)) return;
+        if (action === 'copy') {
+          await navigator.clipboard.writeText(snapshot.markdown);
+          if (isOpen(current)) setNotice('Markdown copied. Paste it into your chat.');
+        } else if (action === 'share') {
+          await shareTranscriptFile(snapshot.file);
+        } else {
+          downloadTranscriptFile(snapshot.file);
+          setNotice('Markdown download started.');
+        }
+      };
+      await (snapshot.handoff ? snapshot.handoff(start) : start());
     } catch {
       if (isOpen(current)) setNotice(action === 'copy'
         ? 'Could not copy to the clipboard. Download the Markdown file to attach it.'

@@ -8,7 +8,9 @@ The original remains the owner. Each dated interval seeks on the full recording 
 
 - The shared timeline validates identifiers, durations and the expected previous take. It never derives playback time from the wall clock.
 - Native capture reserves an identifier before recording. A durable intent joins the stopped take to its owner. A new render and a separate publication record commit only after media validation. Original files and documents remain under their own identifiers. A stopped session awaiting publication can be retried from Library.
-- Web keeps a pending take on the original IndexedDB entry before encoding. A final transaction checks the pending identifier and previous tail, saves the hidden take and updates the owner. Reopen detail to retry or discard. Only the selected source audio is eligible for transcription.
+- Web saves each source once under its owner’s dotted key range in IndexedDB. A pending reference protects the stopped take until the final transaction checks the attempt and previous tail, publishes the combined media and timeline, and clears the reference. This keeps earlier sources readable in WebKit and lets older tabs delete all the media together. Reopen detail to retry or discard. Only the selected source audio is eligible for transcription.
+- Earlier private web previews could expose a follow-up as a separate row in an older Library. If that source was deleted, its interval stays visible but unavailable. Save the combined recording and use the surviving sessions for edits. Continuing needs all published sources. If the missing source was still pending, choose **Discard this attempt** to clear just the stale reference. A temporary read error leaves the stored media and reference in place.
+- The open web player checks the saved generation before replay or transfer and checks again after preparing an export. Deletion closes the detail and releases its player URLs. This cannot recall a file already handed to another app or control a tab still running an older build.
 - Joining needs space for the original sessions and a new combined copy. Time and storage grow with duration. Keep the app open during rendering. Closing before the recorder finalizes media can lose the current attempt. On Web the browser must be able to decode the sources and encode a common output using WebCodecs. Original imported videos retain their existing browser audio-verification workflow.
 
 ## Offline verification
@@ -18,9 +20,12 @@ Run `npm run typecheck` and `npm test`. Export the browser app with `npm run exp
 ```sh
 node scripts/verify-continuation.mjs http://127.0.0.1:8080 /tmp/recorder-continuation-evidence
 node scripts/verify-continuation-isolation.mjs http://127.0.0.1:8080 /tmp/recorder-isolation-evidence
+RECORDER_PREVIOUS_EXPORT=/absolute/path/to/previous-export node scripts/verify-continuation-persistence.mjs http://127.0.0.1:8080 /tmp/recorder-persistence-evidence
 ```
 
 The browser journey uses fake inputs, intercepts service requests locally, checks cancellation and discarded takes, forces a quota failure at publication, reloads, retries and saves another session. It checks original identity, media duration, seeking, markers, retained edits, explicit upload scope and subtitle timing. The mobile viewport uses Chromium. Repeat on a supported phone to assess permissions, backgrounding and hardware codecs.
+
+The persistence check uses FFmpeg, Chrome and Playwright WebKit with disposable persistent profiles. Supply an unmodified prior main export to include cross-version cases. It checks original and joined bytes, actual playback, interrupted changes, damaged preview upgrades and open players and dialogs after another tab deletes a recording. Requests to transcription services are intercepted locally.
 
 The isolation check also needs FFmpeg. It seeds two distinct tones on different days. It checks each session’s copy, a saved edit, a marker, a failed save and retry, playback after deleting either item, and simultaneous marker writes in two tabs. It decodes both sides of a downloaded mix of 44.1 kHz mono and 48 kHz stereo in both orders and checks marker times after reload.
 

@@ -9,6 +9,12 @@ import { recorderDatabase, transaction } from './browserDatabase.web';
 import { defaultM4AFilename } from './audioShareFilename';
 import type { RecordingSummary } from './ui/recording-display';
 
+// Only absence of the actual row is permanent. A failed transaction or
+// unreadable Blob must remain retryable and must never imply removal.
+export class MissingSessionSource extends Error {
+  constructor() { super('Session source unavailable.'); }
+}
+
 export type VideoSources = { camera: Blob; screen?: Blob };
 type AudioEntry = {
   storageKey?: string;
@@ -202,10 +208,55 @@ export async function readMeetingEntry(uri: string, { playback = false, owner }:
   const name = fileNameFromURI(uri);
   const rows = await readRecordingRows(name, owner);
   const entry = effectiveRecording(new Map(rows.map(row => [row.name, row])), name);
+  if (owner && owner !== name && !rows.some(row => row.name === name)) throw new MissingSessionSource();
   if (!(entry?.content instanceof Blob) || (!entry.content.size && !(playback && entry.videos))) {
     throw new Error('This recording is unavailable in this browser.');
   }
   return playback && entry.joined ? { ...entry, ...entry.joined } : entry;
+}
+
+// A recording ID names immutable media. A publication adds a new generation
+// with a different ordered list of take IDs. Never hand an old render to the
+// browser after a different generation has replaced it.
+export function mediaIdentity(entry: AudioEntry) {
+  const description = (blob?: Blob) => blob && [blob.size, blob.type];
+  return JSON.stringify([entry.name, entry.recordedAt, entry.timeline?.takes.map(take => take.id),
+    description(entry.content), description(entry.videos?.camera), description(entry.videos?.screen)]);
+}
+export class RecordingChanged extends Error {}
+
+// Use the same serialization point as deletion. Schedule the final synchronous
+// browser action from the read callback. Encoding, ZIP preparation and system
+// choosers must never be awaited while holding this transaction open.
+export async function withSavedMedia<T>(uri: string, expected: string, use: (entry: AudioEntry) => T | Promise<T>,
+  source?: string): Promise<T> {
+  const name = fileNameFromURI(uri);
+  const db = await recorderDatabase();
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction('files', 'readonly');
+    const files = tx.objectStore('files');
+    const owner = files.get(name);
+    const generation = files.get(sessionsKey(name));
+    const prepared = name.startsWith('Import-') ? files.get(importedAudioKey(name)) : undefined;
+    const child = source && source !== name ? files.get(sourceKey(name, source)) : undefined;
+    const earlier = child ? files.get(source!) : undefined;
+    tx.onabort = () => reject(tx.error ?? new Error('Could not check the recording.'));
+    (earlier ?? prepared ?? generation).onsuccess = () => {
+      try {
+        const rows = recordingRows([owner.result, generation.result, prepared?.result].filter(Boolean));
+        const entry = effectiveRecording(new Map(rows.map(row => [row.name, row])), name);
+        if (!entry || entry.parent) throw new RecordingChanged();
+        const playback = entry.joined ? { ...entry, ...entry.joined } : entry;
+        if (mediaIdentity(playback) !== expected) throw new RecordingChanged();
+        if (child) {
+          const take = child.result ?? earlier?.result;
+          if (take?.parent !== name || !(take.content instanceof Blob) ||
+              !entry.timeline?.takes.some(take => take.id === source)) throw new RecordingChanged();
+        }
+        resolve(use(playback));
+      } catch (error) { reject(error); }
+    };
+  });
 }
 
 function mode(entry: AudioEntry): Timeline['mode'] {
@@ -283,6 +334,17 @@ export async function finishFollowUp(uri: string, id: string, discard = false) {
         files.put({ ...entry, ...retained, pending: undefined, joined: previous }, name);
         if (publication?.child) files.add({ ...publication.child, name: storage, parent: name }, storage);
       } else {
+        if (discard && child === undefined) {
+          // A tab running the first preview could expose the staged source
+          // to deletion. Retire only the exact reference the user discarded,
+          // after checking both possible source locations in this transaction.
+          const earlier = files.getKey(id);
+          earlier.onsuccess = () => {
+            if (earlier.result !== undefined) { files.transaction.abort(); return; }
+            files.delete(pendingKey(name));
+          };
+          return;
+        }
         if (child?.parent !== name || child.name !== storage) throw new Error('Missing session.');
         files.delete(pendingKey(name));
         if (!publication) { files.delete(storage); files.delete(keyRange(storage)); }
@@ -564,20 +626,31 @@ async function snapshotBlob(file: Blob, type = file.type, signal?: AbortSignal) 
 // Each generated file has its own immutable movie, document namespace and
 // local audio slot. A copy never inherits a transcript or an upload operation.
 export async function saveVideoItem(label: string, camera: Blob, durationMillis: number | undefined,
-  signal: AbortSignal, originalVideoBytes?: number) {
+  signal: AbortSignal, originalVideoBytes?: number, sourceUri?: string) {
   const name = 'Import-' + Date.now() + '-' + crypto.randomUUID() + '.m4a';
   const entry: AudioEntry = {
     name, label, recordedAt: null, durationMillis, videos: { camera }, originalVideoBytes,
     content: new Blob([], { type: 'audio/mp4' }),
   };
   try {
-    await transaction('files', 'readwrite', files => files.add(entry, name), signal);
+    await transaction('files', 'readwrite', files => {
+      if (sourceUri) requireStoredSource(files, fileNameFromURI(sourceUri));
+      return files.add(entry, name);
+    }, signal);
   } catch {
     throw new Error('Could not save the video in this browser. Check available storage and try again.');
   }
   return recordingPrefix + name;
 }
 
+// A conversion or copy can finish after deletion. Validate the original
+// in the transaction that would create the new Library item.
+function requireStoredSource(files: IDBObjectStore, name: string, parent?: string) {
+  const request = files.get(name);
+  request.onsuccess = () => {
+    if (!(request.result?.content instanceof Blob) || request.result.parent !== parent) files.transaction.abort();
+  };
+}
 export async function copyMeetingForTranscription(uri: string, plainRevision?: string, ownerUri = uri) {
   const source = await readMeetingEntry(uri);
   const owner = ownerUri === uri ? source : await readMeetingEntry(ownerUri);
@@ -596,6 +669,8 @@ export async function copyMeetingForTranscription(uri: string, plainRevision?: s
       durationMillis: source.audioDurationMillis ?? take?.durationMs ?? source.durationMillis,
       label: source.label || new Date(Number(source.name.split('-')[1])).toLocaleString(),
     };
+    requireStoredSource(files, owner.name);
+    if (source !== owner) requireStoredSource(files, source.storageKey ?? source.name, owner.name);
     const added = files.add(copy, name);
     if (plainRevision !== undefined) {
       const revision = name + '.revision.txt';
