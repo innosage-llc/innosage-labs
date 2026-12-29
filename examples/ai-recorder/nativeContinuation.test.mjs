@@ -146,21 +146,41 @@ for (const os of ['android','ios']) {
     assert.deepEqual(f.choices(), []);
   });
 
-  test(os + ' dates camera sessions from Record across midnight and restart', async () => {
+  for (const mode of ['audio', 'camera']) test(os + ' dates pending and saved ' + mode + ' from Record across midnight and restart', async () => {
     const f = fixture(os);
     const api = f.restart();
     const id = os === 'ios' ? randomUUID().toUpperCase() + '.mp4' : 'interview-20251210-101000-12345678.mp4';
     f.movie(id).writeSync('first');
-    const parent = api.sourceTimeline({ videoKind: 'camera', durationSeconds: 2 }, id);
+    const parent = mode === 'audio' ? f.root('first') : api.sourceTimeline({ videoKind: 'camera', durationSeconds: 2 }, id);
     const preview = new Date(2026,11,1,23,59,55).getTime();
     const capture = new Date(2026,11,2,0,0,10).getTime();
     const item = api.reserveTake(parent);
     item.recordedAt = preview;
     f.intent(item.id).writeSync(JSON.stringify(item));
-    f.movie(item.id).writeSync('next');
-    if (os === 'android') f.file('recorder-joins', item.id + '.started').writeSync(String(capture));
-    f.videoEntries.push({ id: item.id, createdAt: os === 'ios' ? capture : capture + 20000 });
-    await f.restart().publishTake(item);
+    if (mode === 'audio') {
+      f.audio(item.id).writeSync('next');
+      const sidecar = f.audio(item.id + '.capture.json');
+      for (const invalid of ['{', '{"recordedAt":-1}', '{"recordedAt":1e30}', '{"recordedAt":"42"}']) {
+        sidecar.writeSync(invalid);
+        assert.equal(f.choices()[0].capturedAt, preview);
+      }
+      sidecar.writeSync(JSON.stringify({ recordedAt: capture }));
+    } else {
+      f.movie(item.id).writeSync('next');
+      const video = { id: item.id, createdAt: os === 'ios' ? 0 : capture + 20000 };
+      f.videoEntries.push(video);
+      assert.equal(f.choices()[0].capturedAt, preview);
+      if (os === 'android') f.file('recorder-joins', item.id + '.started').writeSync(String(capture));
+      else video.createdAt = capture;
+    }
+    assert.equal(f.choices()[0].capturedAt, capture);
+    const cold = f.restart();
+    const [card] = f.choices();
+    assert.equal(card.capturedAt, capture);
+    assert.equal(JSON.stringify(card.attempt), f.intent(item.id).textSync());
+    assert.equal(card.attempt.recordedAt, preview);
+    await cold.publishTake(item, card);
+    f.restart();
     assert.equal(f.saved(parent).takes[1].recordedAt, capture);
   });
 }

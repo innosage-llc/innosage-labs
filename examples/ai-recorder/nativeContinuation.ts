@@ -21,7 +21,7 @@ const camera = () => requireNativeModule<{
   listVideos(): Promise<InterviewVideo[]>;
 }>('RecorderInterview');
 export type Attempt = { parent: Timeline; id: string; recordedAt: number };
-export type PendingChoice = { attempt: Attempt; latest: Timeline; discarding: boolean };
+export type PendingChoice = { attempt: Attempt; latest: Timeline; discarding: boolean; capturedAt: number };
 export type LibraryIndex = {
   timelines: Map<string, Timeline>;
   owners: Map<string, Attempt>;
@@ -78,10 +78,23 @@ function prefix(earlier: Timeline, later: Timeline) {
   return earlier.mode === later.mode && earlier.takes.every((take, i) => take.id === later.takes[i]?.id);
 }
 
-function audioStart(id: string) {
-  const metadata = new File(audioFolder, id + '.capture.json');
-  try { if (metadata.exists) return JSON.parse(metadata.textSync()).recordedAt as number; }
-  catch { /* Older captures may lack optional timing metadata. */ }
+// The immutable intent identifies a reservation. Its timestamp can be a day
+// earlier than Record. Use the same clock for recovery UI and publication.
+function captureTime({ id, parent, recordedAt }: Attempt, clip?: InterviewVideo): number {
+  try {
+    let clock: number | null | undefined;
+    if (parent.mode === 'camera') {
+      // iOS creates the movie at Record. Android creates the MP4 after Stop.
+      clock = Platform.OS === 'ios' ? clip?.createdAt : receipt(id, '.started').lastModified;
+    } else {
+      const metadata = new File(audioFolder, id + '.capture.json');
+      if (metadata.exists) clock = JSON.parse(metadata.textSync()).recordedAt;
+    }
+    if (typeof clock === 'number' && Math.round(clock) > 0 && Number.isFinite(new Date(clock).getTime())) {
+      return Math.round(clock);
+    }
+  } catch { /* Older captures may lack readable timing metadata. */ }
+  return recordedAt;
 }
 
 function stoppedAudio(id: string) {
@@ -93,11 +106,12 @@ function stoppedAudio(id: string) {
 export function pendingChoices(index: LibraryIndex, videos: readonly InterviewVideo[] = []): PendingChoice[] {
   return index.pending.filter(({ id, parent }) => wantsDiscard(id) || (parent.mode === 'audio'
     ? stoppedAudio(id) : videos.some(video => video.id === id)))
-    .sort((a, b) => b.recordedAt - a.recordedAt || a.id.localeCompare(b.id))
     .map(attempt => ({
       attempt, latest: index.timelines.get(attempt.parent.takes[0].id) ?? attempt.parent,
       discarding: wantsDiscard(attempt.id),
-    }));
+      capturedAt: captureTime(attempt, videos.find(video => video.id === attempt.id)),
+    }))
+    .sort((a, b) => b.capturedAt - a.capturedAt || a.attempt.id.localeCompare(b.attempt.id));
 }
 
 export function reserveTake(parent: Timeline): Attempt {
@@ -271,7 +285,7 @@ export function publishTake(attempt: Attempt, choice?: PendingChoice): Promise<v
 }
 
 async function render(attempt: Attempt, choice?: PendingChoice) {
-  const { id, recordedAt } = attempt;
+  const { id } = attempt;
   const root = attempt.parent.takes[0].id;
   if (!choice && scanContinuations().timelines.get(root)?.takes.some(take => take.id === id)) return;
   const parent = verifyAttempt(attempt, choice);
@@ -302,13 +316,8 @@ async function render(attempt: Attempt, choice?: PendingChoice) {
   const lengths = await media.joinRecording(sources, output.uri, video);
   if (!output.size || lengths.length !== ids.length) throw new Error('Incomplete export.');
   const measured = { ...parent, takes: parent.takes.map((take, i) => ({ ...take, durationMs: lengths[i] })) };
-  // iOS creates the movie at Record. Android produces the MP4 after Stop,
-  // so use the start marker created by the capture controller instead.
-  const clock = video ? (Platform.OS === 'ios' ? clip?.createdAt : receipt(id, '.started').lastModified)
-    : audioStart(id);
-  const started = clock && Number.isFinite(clock) && clock > 0 ? Math.round(clock) : recordedAt;
   const timeline = appendTake(measured, parent.takes.at(-1)!.id, parent.mode,
-    { id, recordedAt: started, hasAudio, durationMs: lengths.at(-1)! });
+    { id, recordedAt: captureTime(attempt, clip), hasAudio, durationMs: lengths.at(-1)! });
   if (totalMs(timeline) <= 0) throw new Error('Empty recording.');
   const writing = receipt(id, '.writing');
   writing.writeSync(JSON.stringify(timeline));

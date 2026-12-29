@@ -859,7 +859,7 @@ function RecorderScreen() {
           const video = item.parent.mode === 'camera';
           const uri = video ? interviewKey(owner.id) : new File(recordings!, owner.id).uri;
           const title = librarySummaries.find(row => row.uri === uri)?.label ?? (video ? 'Camera' : 'Audio');
-          const when = new Date(item.recordedAt).toLocaleString();
+          const when = new Date(choice.capturedAt).toLocaleString();
           const code = item.id.slice(-12, -4);
           const later = latest.takes.length > item.parent.takes.length;
           const action = later ? 'Append after latest session' : 'Retry saving session';
